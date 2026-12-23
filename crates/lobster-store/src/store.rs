@@ -57,7 +57,7 @@ impl Store {
 
     fn start(file: PageFile, cache_pages: usize) -> Result<Self> {
         let meta = Meta::load(&file)?;
-        let free = Freelist::load(&file, meta.freelist, meta.page_count)?;
+        let free = Freelist::load(&file, &meta)?;
         Ok(Self(Arc::new(Shared {
             disk: Disk { file, cache: Cache::new(cache_pages) },
             snapshots: Snapshots::new(meta.txid, meta.root),

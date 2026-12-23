@@ -50,12 +50,18 @@ impl Meta {
         if version != VERSION {
             return Err(Error::UnsupportedVersion(version));
         }
-        Ok(Self {
+        let meta = Self {
             txid: page.txid(),
             root: read_u64(body, 12),
             freelist: read_u64(body, 20),
             page_count: read_u64(body, 28),
-        })
+        };
+        // No real file gets near this number, and the next commits must not overflow it.
+        let valid = meta.txid < u64::MAX / 2
+            && meta.page_count >= FIRST_DATA_PAGE
+            && meta.root < meta.page_count
+            && meta.freelist < meta.page_count;
+        if valid { Ok(meta) } else { Err(Error::Corrupt("a meta page is not valid".into())) }
     }
 
     /// Returns the newest valid meta page. A torn write leaves the other one valid.

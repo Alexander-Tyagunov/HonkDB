@@ -23,6 +23,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt"] }
 
 [workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
 unsafe_code = "forbid"
 missing_docs = "warn"
 unused_qualifications = "warn"
@@ -48,6 +49,8 @@ broken_intra_doc_links = "deny"
 lto = "fat"
 codegen-units = 1
 strip = true
+# A wrong number must stop the program and not become a wrong length or position.
+overflow-checks = true
 
 # The model tests do much work. Debug assertions stay on.
 [profile.dev.package.lobster-store]

@@ -12,6 +12,8 @@ use crate::{Error, Result};
 
 /// The largest single write, in pages.
 const WRITE_RUN: usize = 256;
+/// The most memory to reserve for a value before its pages are read.
+const MAX_RESERVE: usize = 1 << 20;
 
 pub(crate) struct Disk {
     pub(crate) file: PageFile,
@@ -21,6 +23,9 @@ pub(crate) struct Disk {
 /// A source of pages: committed pages for a reader, or committed plus private pages for the writer.
 pub(crate) trait PageSource {
     fn page(&self, id: PageId) -> Result<Arc<Page>>;
+
+    /// No chain of pages can be longer than this.
+    fn page_limit(&self) -> Result<u64>;
 }
 
 impl PageSource for Disk {
@@ -31,6 +36,10 @@ impl PageSource for Disk {
         let page = Arc::new(self.file.read(id)?);
         self.cache.insert(id, Arc::clone(&page));
         Ok(page)
+    }
+
+    fn page_limit(&self) -> Result<u64> {
+        self.file.page_count()
     }
 }
 
@@ -68,7 +77,8 @@ pub(crate) fn read_value(source: &dyn PageSource, page: Arc<Page>, i: usize) -> 
 }
 
 pub(crate) fn read_overflow(source: &dyn PageSource, head: PageId, len: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(len);
+    // The length comes from the file, so do not reserve memory for it before the pages exist.
+    let mut out = Vec::with_capacity(len.min(MAX_RESERVE));
     walk_overflow(source, head, len, |_, page| out.extend_from_slice(page.payload()))?;
     Ok(out)
 }
@@ -80,10 +90,17 @@ pub(crate) fn walk_overflow(
     len: usize,
     mut visit: impl FnMut(PageId, &Page),
 ) -> Result<()> {
-    let (mut next, mut seen) = (head, 0);
+    // A loop would repeat the same pages until the length, which can be 2 GiB.
+    let limit = source.page_limit()?;
+    let (mut next, mut seen, mut hops) = (head, 0, 0);
     while next != 0 && seen < len {
         let page = source.page(next)?;
         page.expect(Kind::Overflow, next)?;
+        // Each page except the last one is full. This also stops a loop of empty pages.
+        if page.count() != (len - seen).min(CAPACITY) || hops == limit {
+            break;
+        }
+        hops += 1;
         seen += page.count();
         visit(next, &page);
         next = page.next();
@@ -115,6 +132,10 @@ impl PageSource for Workspace<'_> {
             Some(page) => Ok(Arc::clone(page)),
             None => self.disk.page(id),
         }
+    }
+
+    fn page_limit(&self) -> Result<u64> {
+        Ok(self.page_count)
     }
 }
 
@@ -152,10 +173,17 @@ impl<'s> Workspace<'s> {
         self.page_count - 1
     }
 
-    pub(crate) fn add(&mut self, page: Page) -> PageId {
+    pub(crate) fn add(&mut self, page: Page) -> Result<PageId> {
         let id = self.alloc_id();
-        self.dirty.insert(id, Arc::new(page));
-        id
+        self.insert_new(id, Arc::new(page))?;
+        Ok(id)
+    }
+
+    fn insert_new(&mut self, id: PageId, page: Arc<Page>) -> Result<()> {
+        match self.dirty.insert(id, page) {
+            None => Ok(()),
+            Some(_) => Err(Error::Corrupt(format!("page {id} is free and in use"))),
+        }
     }
 
     pub(crate) fn release(&mut self, id: PageId) {
@@ -173,22 +201,22 @@ impl<'s> Workspace<'s> {
         }
         let page = self.disk.page(id)?;
         let new = self.alloc_id();
-        self.dirty.insert(new, page);
+        self.insert_new(new, page)?;
         self.freed.push(id);
         Ok(new)
     }
 
     /// Gives access to a private page. The first change copies the shared content.
-    pub(crate) fn page_mut(&mut self, id: PageId) -> &mut Page {
-        let page = self.dirty.get_mut(&id).expect("only private pages are changed");
-        Arc::make_mut(page)
+    pub(crate) fn page_mut(&mut self, id: PageId) -> Result<&mut Page> {
+        // The callers make a page private first. In a damaged file, a page with two owners can
+        // lose this state when one of the owners releases it.
+        let missing = || Error::Corrupt(format!("page {id} has two owners"));
+        self.dirty.get_mut(&id).map(Arc::make_mut).ok_or_else(missing)
     }
 
-    pub(crate) fn write_overflow(&mut self, value: &[u8]) -> PageId {
-        value
-            .chunks(CAPACITY)
-            .rev()
-            .fold(0, |next, chunk| self.add(Page::chain(Kind::Overflow, chunk, next)))
+    pub(crate) fn write_overflow(&mut self, value: &[u8]) -> Result<PageId> {
+        let mut chunks = value.chunks(CAPACITY).rev();
+        chunks.try_fold(0, |next, chunk| self.add(Page::chain(Kind::Overflow, chunk, next)))
     }
 
     pub(crate) fn release_overflow(&mut self, head: PageId, len: usize) -> Result<()> {

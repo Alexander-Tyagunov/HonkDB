@@ -40,6 +40,10 @@ impl TreeState {
     }
 }
 
+fn wrong_len() -> Error {
+    Error::Corrupt("a tree has a wrong number of keys".into())
+}
+
 /// A consistent view of one commit. It keeps its pages from reuse until it is dropped.
 pub struct ReadTxn {
     shared: Arc<Shared>,
@@ -154,7 +158,7 @@ impl<'s> WriteTxn<'s> {
         let (root, added) = btree::put(&mut self.pages, state.root, key, value)?;
         self.broken = false;
         state.root = root;
-        state.len += u64::from(added);
+        state.len = state.len.checked_add(u64::from(added)).ok_or_else(wrong_len)?;
         self.remember(tree, state);
         Ok(added)
     }
@@ -169,7 +173,7 @@ impl<'s> WriteTxn<'s> {
             return Ok(false);
         };
         state.root = root;
-        state.len -= 1;
+        state.len = state.len.checked_sub(1).ok_or_else(wrong_len)?;
         self.remember(tree, state);
         Ok(true)
     }

@@ -64,6 +64,18 @@ only when both statements are true:
 Each commit writes the complete freelist. This is small in normal use, but it makes
 commits slower after a very large delete.
 
+## Checks when a page is read
+
+A person can write a file with correct checksums and wrong content. The engine gives an error when
+one of these statements is not true:
+
+- A tree page has one or more cells. All cells are in the page and do not share bytes, and the
+  keys are in order. The first key of a branch is not a part of this order.
+- A tree has a maximum of 32 levels, and a scan never goes back to an earlier key.
+- Each page of an overflow chain is full, except the last one.
+- Each page number in the freelist is in the file, is not a meta page and occurs one time.
+- The schema has valid names, and each link goes to a collection that exists.
+
 ## Database layer
 
 `lobster-core` keeps these trees in the store:

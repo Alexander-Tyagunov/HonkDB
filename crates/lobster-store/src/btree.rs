@@ -29,7 +29,11 @@ fn find_leaf(source: &dyn PageSource, root: PageId, key: &[u8]) -> Result<Arc<Pa
         page.expect(Kind::Branch, id)?;
         id = child(&page, page.child_index(key), id)?;
     }
-    Err(Error::Corrupt("a tree is too deep".into()))
+    Err(too_deep())
+}
+
+fn too_deep() -> Error {
+    Error::Corrupt("a tree is too deep".into())
 }
 
 pub(crate) fn child(page: &Page, i: usize, id: PageId) -> Result<PageId> {
@@ -57,17 +61,17 @@ pub(crate) fn put(
     key: &[u8],
     value: &[u8],
 ) -> Result<(PageId, bool)> {
-    let overflow = needs_overflow(key, value).then(|| ws.write_overflow(value));
+    let overflow = needs_overflow(key, value).then(|| ws.write_overflow(value)).transpose()?;
     let cell = leaf_cell(key, value, overflow);
-    let root = if root == 0 { ws.add(Page::new(Kind::Leaf)) } else { root };
-    let (left, split, added) = put_at(ws, root, key, &cell)?;
+    let root = if root == 0 { ws.add(Page::new(Kind::Leaf))? } else { root };
+    let (left, split, added) = put_at(ws, root, key, &cell, 0)?;
     let root = match split {
         None => left,
         Some(split) => {
             let mut page = Page::new(Kind::Branch);
             page.insert_cell(0, &branch_cell(&[], left));
             page.insert_cell(1, &branch_cell(&split.key, split.right));
-            ws.add(page)
+            ws.add(page)?
         }
     };
     Ok((root, added))
@@ -78,7 +82,11 @@ fn put_at(
     id: PageId,
     key: &[u8],
     cell: &[u8],
+    depth: usize,
 ) -> Result<(PageId, Option<Split>, bool)> {
+    if depth == MAX_DEPTH {
+        return Err(too_deep());
+    }
     // Release the page before the change. A second owner would force a copy.
     let page = ws.page(id)?;
     if page.is(Kind::Leaf) {
@@ -89,32 +97,49 @@ fn put_at(
             remove_leaf_cell(ws, id, i)?;
         }
         let (Ok(i) | Err(i)) = found;
-        return Ok((id, insert_or_split(ws, id, i, cell), found.is_err()));
+        return Ok((id, insert_or_split(ws, id, i, cell)?, found.is_err()));
     }
     page.expect(Kind::Branch, id)?;
     let i = page.child_index(key);
     let old_child = child(&page, i, id)?;
     drop(page);
     let id = ws.cow(id)?;
-    let (new_child, split, added) = put_at(ws, old_child, key, cell)?;
-    ws.page_mut(id).set_child(i, new_child);
-    let split = split.and_then(|s| insert_or_split(ws, id, i + 1, &branch_cell(&s.key, s.right)));
+    let (new_child, split, added) = put_at(ws, old_child, key, cell, depth + 1)?;
+    branch_mut(ws, id, i)?.set_child(i, new_child);
+    let split = match split {
+        Some(s) => insert_or_split(ws, id, i + 1, &branch_cell(&s.key, s.right))?,
+        None => None,
+    };
     Ok((id, split, added))
 }
 
+/// Gives access to child `i` of a private branch. In a damaged file, the page of a parent can
+/// also be the page of its child. Then a change of the child changed the parent.
+fn branch_mut<'w>(ws: &'w mut Workspace<'_>, id: PageId, i: usize) -> Result<&'w mut Page> {
+    let page = ws.page_mut(id)?;
+    page.expect(Kind::Branch, id)?;
+    child(page, i, id)?;
+    Ok(page)
+}
+
 fn remove_leaf_cell(ws: &mut Workspace<'_>, id: PageId, i: usize) -> Result<()> {
-    if let LeafValue::Overflow { head, len } = ws.page_mut(id).value(i) {
+    if let LeafValue::Overflow { head, len } = ws.page_mut(id)?.value(i) {
         ws.release_overflow(head, len)?;
     }
-    ws.page_mut(id).remove_cell(i);
+    ws.page_mut(id)?.remove_cell(i);
     Ok(())
 }
 
-fn insert_or_split(ws: &mut Workspace<'_>, id: PageId, i: usize, cell: &[u8]) -> Option<Split> {
-    if ws.page_mut(id).insert_cell(i, cell) {
-        return None;
+fn insert_or_split(
+    ws: &mut Workspace<'_>,
+    id: PageId,
+    i: usize,
+    cell: &[u8],
+) -> Result<Option<Split>> {
+    if ws.page_mut(id)?.insert_cell(i, cell) {
+        return Ok(None);
     }
-    let old = ws.page_mut(id).clone();
+    let old = ws.page_mut(id)?.clone();
     let kind = if old.is(Kind::Leaf) { Kind::Leaf } else { Kind::Branch };
     let mut cells: Vec<&[u8]> = (0..old.count()).map(|n| old.cell(n)).collect();
     cells.insert(i, cell);
@@ -131,8 +156,8 @@ fn insert_or_split(ws: &mut Workspace<'_>, id: PageId, i: usize, cell: &[u8]) ->
         }
         _ => first.to_vec(),
     };
-    *ws.page_mut(id) = left;
-    Some(Split { key, right: ws.add(right) })
+    *ws.page_mut(id)? = left;
+    Ok(Some(Split { key, right: ws.add(right)? }))
 }
 
 /// Chooses the first position where the left half holds at least half of the bytes.
@@ -161,8 +186,8 @@ pub(crate) fn delete(ws: &mut Workspace<'_>, root: PageId, key: &[u8]) -> Result
     if root == 0 || find_leaf(ws, root, key)?.search(key).is_err() {
         return Ok(None);
     }
-    let mut root = delete_at(ws, root, key)?;
-    loop {
+    let mut root = delete_at(ws, root, key, 0)?;
+    for _ in 0..MAX_DEPTH {
         let page = ws.page(root)?;
         match page.count() {
             0 => {
@@ -176,20 +201,27 @@ pub(crate) fn delete(ws: &mut Workspace<'_>, root: PageId, key: &[u8]) -> Result
             _ => return Ok(Some(root)),
         }
     }
+    Err(too_deep())
 }
 
-fn delete_at(ws: &mut Workspace<'_>, id: PageId, key: &[u8]) -> Result<PageId> {
+fn delete_at(ws: &mut Workspace<'_>, id: PageId, key: &[u8], depth: usize) -> Result<PageId> {
+    if depth == MAX_DEPTH {
+        return Err(too_deep());
+    }
     let page = ws.page(id)?;
     let id = ws.cow(id)?;
     if page.is(Kind::Leaf) {
-        let i = page.search(key).expect("the caller checked that the key exists");
+        // The caller found the key, so only a page with two parents can miss it here.
+        let missing = |_| Error::Corrupt(format!("page {id} has two owners"));
+        let i = page.search(key).map_err(missing)?;
         drop(page);
         remove_leaf_cell(ws, id, i)?;
         return Ok(id);
     }
+    page.expect(Kind::Branch, id)?;
     let i = page.child_index(key);
-    let new_child = delete_at(ws, page.child(i), key)?;
-    ws.page_mut(id).set_child(i, new_child);
+    let new_child = delete_at(ws, child(&page, i, id)?, key, depth + 1)?;
+    branch_mut(ws, id, i)?.set_child(i, new_child);
     rebalance(ws, id, i)?;
     Ok(id)
 }
@@ -200,7 +232,7 @@ fn rebalance(ws: &mut Workspace<'_>, parent: PageId, i: usize) -> Result<()> {
     let small = ws.page(page.child(i))?;
     if small.count() == 0 {
         ws.release(page.child(i));
-        ws.page_mut(parent).remove_cell(i);
+        branch_mut(ws, parent, i)?.remove_cell(i);
         return Ok(());
     }
     if small.used() >= MERGE_BELOW || page.count() < 2 {
@@ -209,6 +241,12 @@ fn rebalance(ws: &mut Workspace<'_>, parent: PageId, i: usize) -> Result<()> {
     let left_at = i.saturating_sub(1);
     let (left_id, right_id) = (page.child(left_at), page.child(left_at + 1));
     let (left, right) = (ws.page(left_id)?, ws.page(right_id)?);
+    let kind = if small.is(Kind::Leaf) { Kind::Leaf } else { Kind::Branch };
+    left.expect(kind, left_id)?;
+    right.expect(kind, right_id)?;
+    if left_id == right_id {
+        return Err(Error::Corrupt(format!("page {left_id} has two owners")));
+    }
 
     // The first key of a branch is not used as a limit, so take the real limit from the parent.
     let limit = page.key(left_at + 1);
@@ -218,14 +256,14 @@ fn rebalance(ws: &mut Workspace<'_>, parent: PageId, i: usize) -> Result<()> {
         return Ok(());
     }
     let left_id = ws.cow(left_id)?;
-    let merged = ws.page_mut(left_id);
+    let merged = ws.page_mut(left_id)?;
     for n in 0..right.count() {
         let cell = first.as_deref().filter(|_| n == 0).unwrap_or_else(|| right.cell(n));
         let at = merged.count();
         assert!(merged.insert_cell(at, cell), "the size of the merged page was checked");
     }
     ws.release(right_id);
-    let parent = ws.page_mut(parent);
+    let parent = branch_mut(ws, parent, left_at + 1)?;
     parent.set_child(left_at, left_id);
     parent.remove_cell(left_at + 1);
     Ok(())

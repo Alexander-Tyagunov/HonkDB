@@ -24,6 +24,9 @@ pub struct Range<'t> {
     path: Vec<Frame>,
     /// The scan stops at this key: exclusive end (forward) or inclusive start (reverse).
     stop: Option<Vec<u8>>,
+    /// The last key of the previous leaf. The next leaf must continue after it: in a damaged
+    /// file, many branches can share a child, and the scan would repeat it without an end.
+    last: Option<Vec<u8>>,
 }
 
 struct Frame {
@@ -64,7 +67,7 @@ impl<'t> Range<'t> {
             Direction::Reverse => (end, Some(start)),
         };
         let stop = stop.map(<[u8]>::to_vec);
-        let mut range = Self { source, direction, path: Vec::new(), stop };
+        let mut range = Self { source, direction, path: Vec::new(), stop, last: None };
         if root != 0 {
             range.descend(root, seek)?;
         }
@@ -98,6 +101,28 @@ impl<'t> Range<'t> {
         Err(Error::Corrupt("a tree is too deep".into()))
     }
 
+    /// Leaves the last page of the path, and remembers the end of a leaf.
+    fn leave(&mut self) {
+        let Some(frame) = self.path.pop().filter(|f| f.page.is(Kind::Leaf)) else { return };
+        let edge = match self.direction {
+            Direction::Forward => frame.page.count().checked_sub(1),
+            Direction::Reverse => (frame.page.count() > 0).then_some(0),
+        };
+        let last = self.last.get_or_insert_default();
+        last.clear();
+        last.extend_from_slice(edge.map_or(&[], |i| frame.page.key(i)));
+    }
+
+    fn check_order(&self) -> Result<()> {
+        let (Some(last), Some(frame)) = (&self.last, self.path.last()) else { return Ok(()) };
+        let page = &frame.page;
+        let continues = match self.direction {
+            Direction::Forward => page.count() > 0 && page.key(0) > last.as_slice(),
+            Direction::Reverse => page.count() > 0 && page.key(page.count() - 1) < last.as_slice(),
+        };
+        if continues { Ok(()) } else { Err(Error::Corrupt("a tree repeats its keys".into())) }
+    }
+
     /// Returns the next entry, or `None` at the end of the range.
     pub fn next_entry(&mut self) -> Result<Option<Entry<'_>>> {
         loop {
@@ -107,7 +132,7 @@ impl<'t> Range<'t> {
                 Direction::Reverse => frame.at.checked_sub(1),
             };
             let Some(cell) = cell else {
-                self.path.pop();
+                self.leave();
                 continue;
             };
             frame.at = match self.direction {
@@ -119,6 +144,7 @@ impl<'t> Range<'t> {
             }
             let id = frame.page.child(cell);
             self.descend(id, None)?;
+            self.check_order()?;
         }
         let Some(frame) = self.path.last() else { return Ok(None) };
         let at = match self.direction {

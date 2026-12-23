@@ -5,7 +5,10 @@
 //! while the other meta page can point to it, so `t` must be older than the
 //! current commit.
 
+use std::collections::HashSet;
+
 use crate::file::PageFile;
+use crate::meta::{FIRST_DATA_PAGE, Meta};
 use crate::page::{CAPACITY, Kind, PageId};
 use crate::{Error, Result};
 
@@ -49,13 +52,18 @@ impl Freelist {
         out
     }
 
-    pub(crate) fn load(file: &PageFile, head: PageId, page_count: u64) -> Result<Self> {
+    /// Reads the list of a commit. The writer overwrites free pages, so a damaged list must not
+    /// point to a meta page, past the end of the file, or two times to one page.
+    pub(crate) fn load(file: &PageFile, meta: &Meta) -> Result<Self> {
         let mut list = Self::default();
         let mut bytes = Vec::new();
-        let mut next = head;
+        let mut seen = HashSet::new();
+        let mut is_new = |id| (FIRST_DATA_PAGE..meta.page_count).contains(&id) && seen.insert(id);
+        let not_valid = || Error::Corrupt("the freelist is not valid".into());
+        let mut next = meta.freelist;
         while next != 0 {
-            if list.chain.len() as u64 > page_count {
-                return Err(Error::Corrupt("the freelist has a loop".into()));
+            if !is_new(next) {
+                return Err(not_valid());
             }
             let page = file.read(next)?;
             page.expect(Kind::Freelist, next)?;
@@ -63,22 +71,29 @@ impl Freelist {
             list.chain.push(next);
             next = page.next();
         }
-        list.decode(&bytes).ok_or_else(|| Error::Corrupt("the freelist is not valid".into()))?;
+        list.decode(&bytes, meta.txid, is_new).ok_or_else(not_valid)?;
         Ok(list)
     }
 
-    fn decode(&mut self, mut bytes: &[u8]) -> Option<()> {
+    fn decode(
+        &mut self,
+        mut bytes: &[u8],
+        last_txid: u64,
+        mut is_new: impl FnMut(PageId) -> bool,
+    ) -> Option<()> {
         while !bytes.is_empty() {
             let txid = read_varint(&mut bytes)?;
             let count = read_varint(&mut bytes)?;
             let mut pages = Vec::new();
             let mut id = 0u64;
             for _ in 0..count {
-                id = id.checked_add(read_varint(&mut bytes)?)?;
+                id = id.checked_add(read_varint(&mut bytes)?).filter(|id| is_new(*id))?;
                 pages.push(id);
             }
             if txid == REUSABLE {
-                self.reusable = pages;
+                self.reusable.append(&mut pages);
+            } else if txid > last_txid {
+                return None;
             } else {
                 self.pending.push(Batch { txid, pages });
             }

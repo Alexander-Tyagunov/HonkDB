@@ -12,7 +12,12 @@ pub(crate) struct PageFile(File);
 impl PageFile {
     /// Opens the file and takes the exclusive lock. With `create`, the file must not exist.
     pub(crate) fn open(path: &Path, create: bool) -> Result<Self> {
-        let file = OpenOptions::new().read(true).write(true).create_new(create).open(path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(create);
+        // Other users of the computer must not read a new database.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path)?;
         match file.try_lock() {
             Ok(()) => Ok(Self(file)),
             Err(TryLockError::WouldBlock) => Err(Error::Locked),
@@ -37,6 +42,10 @@ impl PageFile {
 
     /// Makes all writes durable. On macOS, `sync_all` uses `F_FULLFSYNC`.
     pub(crate) fn sync(&self) -> Result<()> {
+        // A fuzz test makes thousands of commits per second and never cuts the power.
+        if cfg!(fuzzing) {
+            return Ok(());
+        }
         Ok(self.0.sync_all()?)
     }
 }

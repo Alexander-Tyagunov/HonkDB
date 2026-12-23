@@ -1,5 +1,7 @@
 //! A full integrity check.
 
+use std::collections::HashSet;
+
 use crate::btree::MAX_DEPTH;
 use crate::meta::FIRST_DATA_PAGE;
 use crate::page::{Kind, LeafValue, PageId};
@@ -22,8 +24,9 @@ impl Store {
     /// It blocks writers while it runs.
     pub fn check(&self) -> Result<CheckReport> {
         let state = self.lock_writer();
-        let seen = vec![false; state.meta.page_count as usize];
-        let mut checker = Checker { source: self.disk(), seen, last: None };
+        let page_count = state.meta.page_count;
+        let mut checker =
+            Checker { source: self.disk(), page_count, seen: HashSet::new(), last: None };
 
         let mut trees = Vec::new();
         checker.tree(state.meta.root, &mut |value| {
@@ -56,7 +59,10 @@ impl Store {
 
 struct Checker<'s> {
     source: &'s dyn PageSource,
-    seen: Vec<bool>,
+    page_count: u64,
+    /// The pages with an owner. A sparse file can claim many more pages than it has, so the
+    /// memory must depend on the pages that exist.
+    seen: HashSet<PageId>,
     /// The last key of the current tree.
     last: Option<Vec<u8>>,
 }
@@ -65,17 +71,14 @@ type Visit<'v> = dyn FnMut(&[u8]) -> Result<()> + 'v;
 
 impl Checker<'_> {
     fn mark(&mut self, id: PageId) -> Result<()> {
-        match self.seen.get_mut(id as usize) {
-            Some(seen) if id >= FIRST_DATA_PAGE && !*seen => {
-                *seen = true;
-                Ok(())
-            }
-            _ => Err(Error::Corrupt(format!("page {id} has two owners or is out of range"))),
+        if (FIRST_DATA_PAGE..self.page_count).contains(&id) && self.seen.insert(id) {
+            return Ok(());
         }
+        Err(Error::Corrupt(format!("page {id} has two owners or is out of range")))
     }
 
     fn count(&self) -> u64 {
-        self.seen.iter().filter(|s| **s).count() as u64
+        self.seen.len() as u64
     }
 
     fn after_last(&self, key: &[u8], id: PageId) -> Result<()> {

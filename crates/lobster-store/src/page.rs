@@ -60,14 +60,18 @@ impl Page {
         page
     }
 
-    /// Checks the checksum, the kind and, for tree nodes, all cell bounds.
+    /// Checks the checksum, the kind and, for tree nodes, the cells and the key order.
+    ///
+    /// A person can make a file with correct checksums and wrong content. Thus the other code
+    /// depends on these checks, and not on the checksum.
     pub(crate) fn from_disk(bytes: [u8; PAGE_SIZE], id: PageId) -> Result<Self> {
         let page = Self(bytes);
-        if page.u32(0) != page.checksum(id) {
+        // A fuzz test must reach the code after the checksum. An attacker can compute it.
+        if !cfg!(fuzzing) && page.u32(0) != page.checksum(id) {
             return Err(Error::Corrupt(format!("page {id} has a bad checksum")));
         }
         let valid = match page.0[4] {
-            1 | 2 => page.cells_in_bounds(),
+            1 | 2 => page.cells_in_bounds() && page.keys_in_order(),
             3 | 4 => page.count() <= CAPACITY,
             5 => true,
             _ => false,
@@ -122,7 +126,7 @@ impl Page {
         &self.0[HEADER..]
     }
 
-    // Slotted node access. Slots and lengths were checked in `from_disk`.
+    // Slotted node access. `from_disk` checked the slots and lengths.
 
     pub(crate) fn count(&self) -> usize {
         usize::from(self.u16(6))
@@ -247,16 +251,32 @@ impl Page {
     }
 
     fn cells_in_bounds(&self) -> bool {
-        let slots_end = HEADER + self.count() * SLOT;
-        let in_page = slots_end <= self.heap_start() && self.heap_start() <= PAGE_SIZE;
-        in_page
-            && (0..self.count()).all(|i| {
-                let at = self.slot(i);
-                at >= slots_end
-                    && at + self.cell_header() <= PAGE_SIZE
-                    && at + self.cell_len(at) <= PAGE_SIZE
-            })
-            && self.garbage() <= PAGE_SIZE - self.heap_start()
+        let heap = self.heap_start();
+        // The writer never stores an empty node.
+        if self.count() == 0 || HEADER + self.count() * SLOT > heap || heap > PAGE_SIZE {
+            return false;
+        }
+        let mut total = self.garbage();
+        for i in 0..self.count() {
+            let at = self.slot(i);
+            if at < heap || at + self.cell_header() > PAGE_SIZE {
+                return false;
+            }
+            let len = self.cell_len(at);
+            let key = usize::from(self.u16(at));
+            if at + len > PAGE_SIZE || len + SLOT > MAX_CELL || key > MAX_KEY_LEN {
+                return false;
+            }
+            total += len;
+        }
+        // Shared cells would make a page grow when the writer moves its cells.
+        total == PAGE_SIZE - heap
+    }
+
+    /// The first key of a branch is not a limit, so it can be higher than the second one.
+    fn keys_in_order(&self) -> bool {
+        let first = usize::from(self.is(Kind::Branch));
+        (first + 1..self.count()).all(|i| self.key(i - 1) < self.key(i))
     }
 
     fn slot(&self, i: usize) -> usize {

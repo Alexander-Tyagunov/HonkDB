@@ -4,7 +4,7 @@
 //! during disk I/O, so a slow read never blocks other readers.
 
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -12,13 +12,34 @@ use crate::page::{Page, PageId};
 
 const SHARDS: usize = 16;
 
-/// Multiplicative hash for page ids. The ids come from the file and not from an attacker.
-#[derive(Default)]
-pub(crate) struct IdHasher(u64);
+/// Multiplicative hash for page ids. The factor is random, so a prepared file cannot choose
+/// ids that collide.
+pub(crate) struct IdHasher {
+    factor: u64,
+    hash: u64,
+}
+
+#[derive(Clone)]
+pub(crate) struct IdState(u64);
+
+impl Default for IdState {
+    fn default() -> Self {
+        // An even factor would lose bits.
+        Self(RandomState::new().hash_one(0) | 1)
+    }
+}
+
+impl BuildHasher for IdState {
+    type Hasher = IdHasher;
+
+    fn build_hasher(&self) -> IdHasher {
+        IdHasher { factor: self.0, hash: 0 }
+    }
+}
 
 impl Hasher for IdHasher {
     fn finish(&self) -> u64 {
-        self.0
+        self.hash
     }
 
     fn write(&mut self, bytes: &[u8]) {
@@ -28,12 +49,12 @@ impl Hasher for IdHasher {
     }
 
     fn write_u64(&mut self, id: u64) {
-        let x = (self.0 ^ id).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        self.0 = x ^ (x >> 32);
+        let x = (self.hash ^ id).wrapping_mul(self.factor);
+        self.hash = x ^ (x >> 32);
     }
 }
 
-pub(crate) type IdMap<V> = HashMap<PageId, V, BuildHasherDefault<IdHasher>>;
+pub(crate) type IdMap<V> = HashMap<PageId, V, IdState>;
 
 struct Frame {
     id: PageId,
