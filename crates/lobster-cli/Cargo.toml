@@ -18,7 +18,6 @@ clap.workspace = true
 csv.workspace = true
 rmcp.workspace = true
 rustyline.workspace = true
-schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

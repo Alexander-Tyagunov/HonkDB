@@ -1,3 +1,138 @@
-//! The `lobster` command.
+//! The `lobster` command: create, import, export and query a database, or serve it to an agent.
 
-fn main() {}
+mod demo;
+mod describe;
+mod export;
+mod import;
+mod mcp;
+mod shell;
+mod table;
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use lobster_core::{Database, Error, InputError, QueryOptions, write_json_text};
+
+/// A small, fast database in one file.
+#[derive(Parser)]
+#[command(name = "lobster", version, about)]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create an empty database
+    New { db: PathBuf },
+    /// Create a database with about 100,000 records of a shop
+    Demo { db: PathBuf },
+    /// Import a .csv, .json or .jsonl file as one transaction
+    Import(import::Args),
+    /// Write a collection as JSON lines
+    Export {
+        db: PathBuf,
+        collection: String,
+        /// Write to this file, which must not exist, and not to the standard output
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Show the collections, fields, links and indexes
+    Describe { db: PathBuf },
+    /// Run one query and print JSON
+    Query {
+        db: PathBuf,
+        query: String,
+        /// Return at most this number of rows
+        #[arg(long, default_value_t = usize::MAX, hide_default_value = true)]
+        max_rows: usize,
+    },
+    /// Query a database interactively
+    Shell { db: PathBuf },
+    /// Serve a database to an agent over MCP on the standard input and output
+    Mcp {
+        db: PathBuf,
+        /// Let the agent add, change and delete records
+        #[arg(long)]
+        allow_writes: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    match run(Args::parse().command) {
+        Ok(code) => code,
+        // The reader closed the pipe, for example `lobster export ... | head`.
+        Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn is_broken_pipe(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+}
+
+fn run(command: Command) -> Result<ExitCode> {
+    match command {
+        Command::New { db } => {
+            create(&db)?;
+            writeln!(io::stdout(), "created {}", db.display())?;
+        }
+        Command::Demo { db } => demo::run(&create(&db)?, &db)?,
+        Command::Import(args) => import::run(&args)?,
+        Command::Export { db, collection, output } => {
+            export::run(&open(&db)?, &collection, output.as_deref())?;
+        }
+        Command::Describe { db } => {
+            write!(io::stdout(), "{}", describe::text(&open(&db)?.read()?)?)?;
+        }
+        Command::Query { db, query, max_rows } => {
+            return print_query(&open(&db)?, &query, max_rows);
+        }
+        Command::Shell { db } => shell::run(&open(&db)?)?,
+        Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, allow_writes)?,
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn create(path: &Path) -> Result<Database> {
+    Database::create(path).with_context(|| format!("cannot create {}", path.display()))
+}
+
+fn open(path: &Path) -> Result<Database> {
+    Database::open(path).with_context(|| format!("cannot open {}", path.display()))
+}
+
+fn print_query(db: &Database, query: &str, max_rows: usize) -> Result<ExitCode> {
+    match db.query(query, &QueryOptions { max_rows }) {
+        Ok(result) => {
+            writeln!(io::stdout(), "{}", result.to_json())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(Error::Input(error)) => {
+            writeln!(io::stdout(), "{}", error_json(&error))?;
+            Ok(ExitCode::FAILURE)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Writes an input error as JSON, with the position in the query when it is known.
+fn error_json(error: &InputError) -> String {
+    let mut out = String::from("{\"error\":{\"message\":");
+    write_json_text(&error.message, &mut out);
+    if let Some(hint) = &error.hint {
+        out.push_str(",\"hint\":");
+        write_json_text(hint, &mut out);
+    }
+    if let Some(span) = &error.span {
+        out.push_str(&format!(",\"start\":{},\"end\":{}", span.start, span.end));
+    }
+    out.push_str("}}");
+    out
+}

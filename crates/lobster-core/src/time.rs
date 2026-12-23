@@ -27,6 +27,11 @@ impl Date {
         Timestamp::now().date()
     }
 
+    /// Moves back by a number of days. Returns `None` outside the years 1 to 9999.
+    pub fn minus_days(self, days: i64) -> Option<Self> {
+        Self::from_days(i64::from(self.0).checked_sub(days)?)
+    }
+
     /// Returns year, month and day.
     /// This is the `civil_from_days` algorithm of Howard Hinnant.
     pub fn parts(self) -> (i32, u32, u32) {
