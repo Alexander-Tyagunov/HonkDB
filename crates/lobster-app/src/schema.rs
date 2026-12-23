@@ -5,6 +5,7 @@ use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database, Field, Type};
 
 use crate::app::Action;
+use crate::history::BY;
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, icon_button};
 
@@ -230,6 +231,7 @@ impl NewCollection {
     fn create(&self, db: &Database) -> lobster_core::Result<()> {
         let fields = self.fields.iter().map(NewField::finish).collect::<Result<_, _>>()?;
         let mut writer = db.write()?;
+        writer.sign(BY, None);
         writer.create_collection(&self.name, fields)?;
         writer.commit()
     }

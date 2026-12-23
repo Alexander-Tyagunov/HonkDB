@@ -65,7 +65,8 @@ tokens, roles and TLS. See [docs/server.md](docs/server.md).
 `lobster backup shop.lobster copy.lobster` copies the database and checks all of the copy.
 `lobster restore copy.lobster shop.lobster --replace` checks the backup first, and keeps the earlier
 database as `shop.lobster.before-restore`. `lobster upgrade shop.lobster` writes the file again in the
-newest format and as small as possible, and keeps the earlier one as `shop.lobster.before-upgrade`. `lobster check shop.lobster` looks for damage. While the
+newest format and as small as possible, and keeps the earlier one as `shop.lobster.before-upgrade`. `lobster check shop.lobster` looks for damage.
+`lobster history shop.lobster` shows who changed what, and `lobster undo shop.lobster 12` takes a change back. While the
 app has the file open, these commands cannot use it.
 
 ## Security

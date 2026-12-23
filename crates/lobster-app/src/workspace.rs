@@ -12,6 +12,7 @@ use crate::analyze::Analysis;
 use crate::app::Action;
 use crate::command::{Command, CommandMenu};
 use crate::grid::with_separators;
+use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
 use crate::query::QueryView;
@@ -32,6 +33,7 @@ pub struct Workspace {
     pub space: Option<Space>,
     pub query: QueryView,
     pub import: Import,
+    pub history: HistoryView,
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
     pub indexes: Option<Indexes>,
@@ -46,6 +48,7 @@ pub enum View {
     Space,
     Query,
     Import,
+    History,
 }
 
 impl View {
@@ -71,6 +74,7 @@ impl Workspace {
             menu: CommandMenu::default(),
             query: QueryView::default(),
             import: Import::default(),
+            history: HistoryView::default(),
             record: None,
             new_collection: None,
             indexes: None,
@@ -136,6 +140,7 @@ impl Workspace {
             }
             View::Query => actions.extend(self.query.show(ui, &self.db, &snapshot)),
             View::Import => actions.extend(self.import.show(ui, &self.db, &snapshot)),
+            View::History => actions.extend(self.history.show(ui, &self.db, &snapshot)),
         });
         if let Some(dialog) = &mut self.new_collection {
             match dialog.show(ui, &self.db, snapshot.catalog()) {
@@ -223,6 +228,10 @@ impl Workspace {
             }
             if nav(ui, icon::DOWNLOAD_SIMPLE, "Import a file", "", self.view == View::Import) {
                 self.view = View::Import;
+            }
+            let is_history = self.view == View::History;
+            if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
+                self.view = View::History;
             }
             ui.add_space(18.0);
             ui.horizontal(|ui| {

@@ -17,6 +17,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the operators (1000), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
+| An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. The shell removes control characters. |
 
@@ -61,7 +62,11 @@ queries.
   role is for the complete database and not for one collection.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
   write only when you trust the data.
-- **A deleted record can stay in free pages** until the engine writes them again.
+- **A deleted record stays in the history** until its days are over. `lobster purge` removes it and its
+  earlier values. It cannot change your backups.
+- **A deleted or purged record can stay in free pages** until the engine writes them again.
+  `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
+- **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.
 

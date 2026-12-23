@@ -5,6 +5,7 @@ use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database, Type};
 
 use crate::app::Action;
+use crate::history::BY;
 use crate::schema::{Answer, type_name};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
@@ -94,6 +95,7 @@ impl Indexes {
         self.error = None;
         let work = move || {
             let mut writer = db.write()?;
+            writer.sign(BY, None);
             writer.create_index(&collection, &name)?;
             writer.commit()
         };

@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lobster_core::{Computed, Database, Field, QueryOptions, Type};
+use lobster_core::{Computed, Database, Field, QueryOptions, Type, Value};
 use lobster_import::demo;
 
 use crate::analyze::Analysis;
@@ -41,7 +41,7 @@ impl Shop {
         let dir = std::env::temp_dir().join(format!("lobster-app-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shop.lobster");
-        demo::fill(&Database::create(&path).unwrap()).unwrap();
+        demo::fill(&Database::create_with_history(&path).unwrap()).unwrap();
         let mut shop = Self { dir, ui: harness(App::new(Some(&path)), look) };
         shop.settle();
         shop
@@ -60,7 +60,7 @@ impl Shop {
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
                 View::Space => workspace.space.as_ref().is_some_and(Space::is_ready),
                 View::Query => workspace.query.is_ready(),
-                View::Import => workspace.import.is_ready(),
+                View::Import | View::History => workspace.import.is_ready(),
             };
             if dialog && view {
                 break;
@@ -263,10 +263,45 @@ fn a_delete_asks_first_and_never_breaks_a_link() {
     let id = shop.value("orders | take 1 | select customer").parse().unwrap();
     shop.show("customers", id);
     shop.click("Delete");
-    assert!(shop.has("Delete this record for good?"));
+    assert!(shop.has("Delete this record? You can take it back"));
     shop.click("Delete record");
     assert_eq!(shop.value("customers | agg n = count()"), "5000");
     assert!(shop.has(&format!("Record {id} in customers")));
+}
+
+#[test]
+fn a_change_and_a_delete_can_be_taken_back() {
+    let mut shop = Shop::new("undo");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let customers = db.read().unwrap().catalog().collection("customers").unwrap().clone();
+    let name = customers.field("name").unwrap();
+    let mut values = vec![Value::Null; customers.fields.len()];
+    values[name] = Value::Str("Ada".into());
+    let id = db.change(move |w| w.insert("customers", None, &values)).unwrap();
+    let bo = [(name, Value::Str("Bo".into()))];
+    db.change(move |w| w.update("customers", id, &bo)).unwrap();
+    shop.show("customers", id);
+    assert!(shop.has("Changes"));
+    let query = format!("customers | where id = {id} and name = \"Ada\" | agg count()");
+    let undo = |shop: &mut Shop, at: usize| {
+        shop.ui.get_all_by_label("Take back").nth(at).unwrap().click();
+        shop.settle();
+    };
+    undo(&mut shop, 0);
+    assert_eq!(shop.value(&query), "1");
+    // The first change has later changes, so the panel says why it stays.
+    undo(&mut shop, 2);
+    assert!(shop.has("changed again in change"));
+
+    shop.click("Delete");
+    shop.click("Delete record");
+    assert_eq!(shop.value(&query), "0");
+    shop.click("History");
+    shop.ui.get_all_by_label("Show").next().unwrap().click();
+    shop.settle();
+    assert!(shop.has("Deleted"));
+    undo(&mut shop, 0);
+    assert_eq!(shop.value(&query), "1");
 }
 
 #[test]
@@ -475,4 +510,30 @@ fn take_screenshots() {
     shop.click("Checks");
     shop.click("Add a check");
     shop.save_picture("rules.png");
+    shop.ui.key_press(Key::Escape);
+    shop.settle();
+    history_pictures(&mut shop);
+}
+
+/// Shows the work of a person and of an agent.
+fn history_pictures(shop: &mut Shop) {
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let schema = db.read().unwrap().catalog().collection("orders").unwrap().clone();
+    let status = schema.field("status").unwrap();
+    let sign = |by: &'static str, reason: Option<&'static str>, text: &'static str| {
+        db.change(move |writer| {
+            writer.sign(by, reason);
+            writer.update("orders", 7, &[(status, Value::Str(text.into()))])
+        })
+        .unwrap();
+    };
+    sign("Maria", None, "pending");
+    sign("invoice-agent", Some("the bank confirmed the payment"), "paid");
+    shop.go(Action::Browse { collection: "orders".into(), filter: "total > 100".into() });
+    shop.show("orders", 7);
+    shop.save_picture("record-history.png");
+    shop.click("History");
+    shop.ui.get_all_by_label("Show").next().unwrap().click();
+    shop.settle();
+    shop.save_picture("history.png");
 }

@@ -8,6 +8,7 @@ mod charts;
 mod command;
 mod draw;
 mod grid;
+mod history;
 mod import;
 mod indexes;
 mod layout;

@@ -41,6 +41,7 @@ would lose the last commit.
 | `checks` | conditions for each record of a collection |
 | `computed` | fields that a query computes from the other fields of the record |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
+| `history` | who changed which records, and how they were before |
 | `money` | fields with amounts of one currency |
 | `rules` | fields that are required or unique, or have a default value or automatic numbers |
 | `unique_together` | groups of fields that are unique together, each with an index |
@@ -159,6 +160,11 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `records/<collection>`     | id, 8 bytes, big-endian      | the record                   |
 | `index/<collection>/<field>` | value key, then the id     | empty, as lists of ids       |
 | `index/<collection>/<1000 + group>` | value keys of a unique group, then the id | empty, as lists of ids |
+| `schema`                   | `history`                    | the first and the last change and its time, as JSON |
+| `changes`                  | number of the change, u64    | the log line, as JSON        |
+| `history/<collection>`     | number of the change, id     | the record before the change |
+| `created/<collection>`     | first id of a run            | number of the change, number of ids |
+| `index/<collection>/2000`  | id, number of the change     | empty, as lists of ids       |
 
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 
@@ -182,6 +188,26 @@ ends early has null in the remaining fields.
 - timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.
 - money: a decimal, with at most the digits of its currency. The type in the schema is `money EUR`.
 - choice: its number, as an int. A number that is not in the list is damage.
+
+### History
+
+The history needs the feature `history`, and the schema has `history` with the number of days. A
+change is all that one caller does in one transaction. The numbers of the changes have no gaps, and
+the time never goes back. All numbers in the keys are big-endian u64.
+
+A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `records` and `schema`.
+`history/<collection>` has one entry for each record that a change touched. The first byte is:
+
+| Byte | Rest |
+|---|---|
+| 0 | none: the record did not exist |
+| 1 | the values before the change, in the order of the fields. A choice is its text, because its list can change later |
+| 2 | none: somebody removed the state for ever |
+| 3 | a count, u64: this id and the next ones are new records. `created` has the same run, and the index has no entry for it |
+
+The state after a change is the state before the next change of the record, or the record of today.
+A commit removes the changes that are too old, at most 1000 states in one commit. Changes before the
+first one in `schema` can still have states, which no program shows.
 
 ### Index keys
 

@@ -44,8 +44,8 @@ collection invoices
 | Defaults and computed fields | `= value`, `= today()`, `= now()`, `:= expression` | `= expression`; an index on a computed field, and its use over a link | F |
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps | the year in the zone of the database, not UTC | F |
 | Files | no | `file` type, stored in the database, with a size limit | F |
-| Trash and restore | no | delete moves to the trash for 30 days | M3 |
-| History and audit | no | who, when, before and after; `as of`; undo | M3 |
+| Trash and restore | an undo of the delete, for 90 days | | |
+| History and audit | who, when, why, before and after; undo; `purge` | `as of` | M3 |
 | Triggers | no | `on insert`, `on update`, `on delete` in the same transaction | S |
 | Scheduled actions | no | `every day at 09:00` with a time zone | S |
 | Webhooks | no | signed, repeated, safe against SSRF | S |
@@ -168,19 +168,20 @@ shows it as a page, so an HTML file cannot run in the browser.
 ## Trash, history and audit (M3)
 
 ```
-lobster undo 1841
+lobster undo shop.lobster 1841
+lobster history shop.lobster orders 42
 orders as of "2026-12-01" | agg sum(total)
-history orders 42
 ```
 
-- Delete moves a record to the trash. The default is 30 days, as in
-  [Notion](https://www.notion.com/help/duplicate-delete-and-restore-content); Airtable has
-  [7 days](https://support.airtable.com/docs/managing-trash-in-airtable) and Baserow
-  [3 days](https://baserow.io/user-docs/data-recovery-and-deletion).
-- A record in the trash does not hold its `unique` value. A restore that conflicts gives an error.
+- There is no separate trash: the history has a deleted record for 90 days, and an undo gives it back.
+  The time is 30 days in [Notion](https://www.notion.com/help/duplicate-delete-and-restore-content),
+  7 in [Airtable](https://support.airtable.com/docs/managing-trash-in-airtable) and 3 in
+  [Baserow](https://baserow.io/user-docs/data-recovery-and-deletion).
+- A deleted record does not hold its `unique` value. An undo that conflicts gives an error.
 - `purge` deletes for ever and also removes the history. The law can require it for personal data.
 - The history has the token or the user, the time, the fields before and after, and the reason that an
   agent gave. No command changes a line of the history.
+- Only the owner can purge or shorten the history. An agent with write access cannot hide what it did.
 
 ## Triggers (S)
 

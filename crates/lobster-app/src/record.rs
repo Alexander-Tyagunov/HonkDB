@@ -6,6 +6,7 @@ use lobster_core::{Choices, Collection, Database, Field, QueryOptions, Snapshot,
 
 use crate::app::Action;
 use crate::grid::{self, record_name, with_separators};
+use crate::history;
 use crate::schema::type_name;
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, icon_button};
@@ -21,6 +22,8 @@ pub struct RecordPanel {
     draft: Option<Vec<String>>,
     asks_delete: bool,
     error: Option<String>,
+    /// The change that could not be taken back, and why.
+    undo_error: Option<(u64, String)>,
 }
 
 /// What the panel asks for.
@@ -39,6 +42,7 @@ impl RecordPanel {
             draft: None,
             asks_delete: false,
             error: None,
+            undo_error: None,
         }
     }
 
@@ -99,7 +103,7 @@ impl RecordPanel {
                             .collect();
                         self.show_fields(ui, snapshot, schema, &values, &mut answer);
                         self.show_inbound(ui, snapshot, id, &mut answer);
-                        self.show_buttons(ui, db, &values, id, &mut answer);
+                        self.show_buttons(ui, db, snapshot, &values, id, &mut answer);
                     }
                     Ok(None) => {
                         ui.label("This record does not exist anymore.");
@@ -112,6 +116,11 @@ impl RecordPanel {
             if let Some(error) = &self.error {
                 ui.add_space(6.0);
                 ui.colored_label(p.cooked, error);
+            }
+            if let Some(id) = self.id.filter(|_| self.draft.is_none()) {
+                let record = (self.collection.as_str(), id);
+                let (error, actions) = (&mut self.undo_error, &mut answer.actions);
+                history::show_record(ui, db, snapshot, record, error, actions);
             }
         });
         answer
@@ -209,14 +218,20 @@ impl RecordPanel {
         &mut self,
         ui: &mut Ui,
         db: &Database,
+        snapshot: &Snapshot,
         values: &[Value<'_>],
         id: u64,
         answer: &mut PanelAnswer,
     ) {
+        let has_history = snapshot.catalog().history.is_some();
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             if self.asks_delete {
-                ui.label("Delete this record for good?");
+                ui.label(if has_history {
+                    "Delete this record? You can take it back in the history."
+                } else {
+                    "Delete this record for good?"
+                });
             } else {
                 if button(ui, icon::PENCIL_SIMPLE, "Edit", Look::Quiet).clicked() {
                     self.draft = Some(values.iter().map(grid::text).collect());
@@ -227,9 +242,14 @@ impl RecordPanel {
         });
         if self.asks_delete {
             ui.horizontal(|ui| {
-                if button(ui, icon::TRASH, "Delete record", Look::Danger).clicked() {
+                let is_delete = button(ui, icon::TRASH, "Delete record", Look::Danger).clicked();
+                let is_purge = has_history
+                    && button(ui, "", "Delete for ever", Look::Ghost)
+                        .on_hover_text("Also removes its history. No one can take this back.")
+                        .clicked();
+                if is_delete || is_purge {
                     self.asks_delete = false;
-                    match delete(db, &self.collection, id) {
+                    match delete(db, &self.collection, id, is_purge) {
                         Ok(()) => {
                             answer.close = true;
                             let message = format!("Deleted record {id} from {}", self.collection);
@@ -345,6 +365,7 @@ fn save(
         values.push(if text.is_empty() { Value::Null } else { value });
     }
     let mut writer = db.write()?;
+    writer.sign(history::BY, None);
     let id = match id {
         Some(id) => {
             let changes: Vec<_> = values.into_iter().enumerate().collect();
@@ -357,8 +378,13 @@ fn save(
     Ok(id)
 }
 
-fn delete(db: &Database, collection: &str, id: u64) -> lobster_core::Result<()> {
+fn delete(db: &Database, collection: &str, id: u64, is_purge: bool) -> lobster_core::Result<()> {
     let mut writer = db.write()?;
-    writer.delete(collection, id)?;
+    writer.sign(history::BY, None);
+    if is_purge {
+        writer.purge(collection, id)?;
+    } else {
+        writer.delete(collection, id)?;
+    }
     writer.commit()
 }

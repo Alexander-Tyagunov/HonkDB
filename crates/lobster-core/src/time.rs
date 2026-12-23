@@ -121,7 +121,8 @@ impl Timestamp {
 
     pub(crate) const EPOCH: Self = Self(0);
 
-    pub(crate) fn micros(self) -> i64 {
+    /// The microseconds from 1970-01-01 in UTC.
+    pub fn micros(self) -> i64 {
         self.0
     }
 

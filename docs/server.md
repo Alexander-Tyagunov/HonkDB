@@ -31,7 +31,7 @@ Each client sends a token: `Authorization: Bearer lob_...`
 | --- | --- |
 | `read` | describe the database and query it |
 | `write` | also add, change and delete records, and add collections and indexes |
-| `admin` | also make a backup and read the metrics |
+| `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays |
 
 `lobster token add` shows the token one time. It stops after 90 days, or after `--days N`, or never
 with `--no-end`. `lobster token list` shows the names, and `lobster token remove` stops a token at
@@ -47,6 +47,7 @@ each token. Backups do not have the tokens, so make new ones after a restore on 
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100}` | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
+| `POST /v1/history` | write | `{}`, or see [the history](#history-and-undo) | who changed what, when and why |
 | `POST /v1/backup` | admin | | the name of the file and its records |
 | `GET /metrics` | admin | | numbers for Prometheus |
 | `POST /mcp` | read or write | MCP | tools for an agent |
@@ -142,10 +143,46 @@ An error has a message, and often a hint: `{"error": {"message": "...", "hint": 
 If the connection breaks before the answer, the changes can be saved or not. Look before you send
 them again.
 
+## History and undo
+
+A new database keeps its history for 90 days. For an earlier one, start it with
+`lobster history shop.lobster --keep 90`. Each request that writes is one change. Its answer has the
+number, and `reason` beside `changes` tells the others why:
+
+```json
+{"reason": "the bank confirmed the payment", "changes": [
+  {"op": "update", "collection": "orders", "id": 7, "record": {"status": "paid"}}
+]}
+```
+
+`POST /v1/history` shows the newest change first. The name comes from the token, so a client cannot
+write as another one:
+
+| Body | Answer |
+| --- | --- |
+| `{"limit": 50, "before": 1200}` | the last changes, or those before a number |
+| `{"collection": "orders", "id": 7}` | the changes of one record, with its values before and after |
+| `{"change": 1841}` | the records of one change |
+
+`{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
+Send it with `dry_run` first to see them. An undo follows all rules, and you can undo it too. It fails
+when a later change touched one of the records, or when the change also changed the schema.
+
+Only a token with the role `admin`, or the owner of the file, can remove a part of the history:
+
+| Operation | Command | Effect |
+| --- | --- | --- |
+| `{"op": "purge", "collection": "users", "id": 7}` | `lobster purge shop.lobster users 7` | deletes the record and all its earlier values. The log still says that it changed |
+| `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
+| `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all of it |
+
+A purge does not change your backups. Free pages of the file can also have the values until
+`lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
+
 ## Connect an agent
 
-Give the agent the address `/mcp` and a token. An agent with a `read` token does not see the tool
-that writes. For Claude Code:
+Give the agent the address `/mcp` and a token. An agent with a `read` token does not see the tools
+`write` and `history`. For Claude Code:
 
 ```bash
 claude mcp add --transport http shop http://127.0.0.1:7600/mcp --header "Authorization: Bearer $LOBSTER_TOKEN"

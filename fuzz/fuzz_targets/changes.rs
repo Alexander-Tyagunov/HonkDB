@@ -2,7 +2,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Check, Computed, Database, Field, QueryOptions, Type};
+use lobster_core::{Check, Computed, Database, Field, History, QueryOptions, Snapshot, Type};
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
 mod changes;
@@ -51,14 +51,44 @@ fuzz_target!(|bytes: &[u8]| {
     writer.set_unique_together("t", vec![vec!["d".into(), "j".into()]]).unwrap();
     let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
     writer.set_computed("u", vec![twice]).unwrap();
+    writer.set_history(Some(History { days: Some(30) })).unwrap();
     writer.commit().unwrap();
     for request in requests {
-        let _ = request.save(&db, changes::Author { name: "fuzz".to_owned(), is_owner: true });
+        let before = db.read().unwrap();
+        let author = changes::Author { name: "fuzz".to_owned(), is_owner: true };
+        if request.save(&db, author).is_err() {
+            continue;
+        }
+        // An undo gives back exactly the data from before.
+        let last = db.read().unwrap().changes(None, 1).unwrap_or_default();
+        if let Some(last) = last.first()
+            && before.changes(None, 1).unwrap_or_default().first() != Some(last)
+        {
+            let _ = db.dry_run(|_, writer| {
+                writer.undo(last.number)?;
+                for (name, id) in ids(&before) {
+                    assert_eq!(before.full_record(&name, id)?, writer.full_record(&name, id)?);
+                }
+                Ok(())
+            });
+        }
     }
     db.check().unwrap();
-    // Each record is readable, also with its computed fields.
+    // Each record and its history are readable, also with its computed fields.
     let snapshot = db.read().unwrap();
     for collection in &snapshot.catalog().collections {
         snapshot.query(&collection.name, &QueryOptions::default()).unwrap();
     }
+    for change in snapshot.changes(None, 50).unwrap_or_default() {
+        for record in snapshot.changed_records(change.number, 20).unwrap() {
+            let lines = snapshot.record_history(&record.collection, record.id, 50).unwrap();
+            assert!(lines.iter().any(|line| line.change.number == change.number));
+        }
+    }
 });
+
+/// The first records of each collection.
+fn ids(snapshot: &Snapshot) -> Vec<(String, u64)> {
+    let collections = snapshot.catalog().collections.iter();
+    collections.flat_map(|c| (1..20).map(|id| (c.name.clone(), id))).collect()
+}

@@ -6,6 +6,7 @@ use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Check, Collection, Computed, Database, Type};
 
 use crate::app::Action;
+use crate::history::BY;
 use crate::schema::{Answer, type_name};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
@@ -189,6 +190,7 @@ impl Rules {
         self.error = None;
         let work = move || {
             let mut writer = db.write()?;
+            writer.sign(BY, None);
             for (field, required, unique, default) in fields {
                 writer.set_rules(&collection, &field, required, unique, default)?;
             }

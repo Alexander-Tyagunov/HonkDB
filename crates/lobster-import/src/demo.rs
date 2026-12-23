@@ -93,6 +93,7 @@ pub fn fill(db: &Database) -> Result<u64> {
     let day_before = |days: u64| today.minus_days(days as i64).map_or(Value::Null, Value::Date);
 
     let mut w = db.write()?;
+    w.sign("demo", None);
     let link = |target: &str| Type::Link(target.to_owned());
     w.create_collection(
         "customers",

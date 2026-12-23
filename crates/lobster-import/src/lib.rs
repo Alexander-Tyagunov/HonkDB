@@ -65,6 +65,7 @@ impl Plan {
         mut progress: impl FnMut(usize) -> bool,
     ) -> Result<usize> {
         let mut writer = db.write()?;
+        writer.sign("import", None);
         if writer.catalog().collection(&self.into).is_err() {
             writer.create_collection(&self.into, self.fields().cloned().collect())?;
         }
