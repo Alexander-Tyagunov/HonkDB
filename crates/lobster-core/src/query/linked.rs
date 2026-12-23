@@ -142,7 +142,8 @@ fn on_target(filter: &Expr, column: usize, target: &mut Option<usize>) -> Option
             | Expr::Binary(..)
             | Expr::Move(..)
             | Expr::Has(_)
-            | Expr::InZone(..) => return None,
+            | Expr::InZone(..)
+            | Expr::OrHidden(_) => return None,
         })
     }
     let mut found = None;
@@ -152,6 +153,6 @@ fn on_target(filter: &Expr, column: usize, target: &mut Option<usize>) -> Option
     Some(changed)
 }
 
-fn is_calculation(op: BinaryOp) -> bool {
+pub(super) fn is_calculation(op: BinaryOp) -> bool {
     matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div)
 }

@@ -115,6 +115,7 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
     if let Some(limits) = limits {
         let from = bound.reverse.iter().map(|(c, _)| Ok((*c, snapshot.records(c)?)));
         links.limits = Some((limits, from.collect::<Result<_>>()?));
+        *links.budget.get_mut() = budget::Budget::new(options);
     }
     let mut work = budget::Work::new(options);
     if let Some(moment) = &bound.moment {

@@ -58,8 +58,10 @@ the triggers.
 A client with a role can still learn this:
 
 - The names of all fields in its collections, and the names of the collections that they link to.
-- That a hidden record exists: a value of a `unique` field is taken, an `id` is taken or missing, a
-  hidden record links to a record that the client wants to delete, or a trigger stops a change.
+- That a hidden record exists: a value of a `unique` field is taken, a hidden record links to a record
+  that the client wants to delete, or a trigger stops a change.
+- How many records others made between two of its own: the `id` and an automatic number count for all
+  clients.
 - About how much hidden data there is, from the time of a query.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
@@ -70,7 +72,8 @@ It does not limit the number of requests of one client, and it does not stop an 
 your network. Let only the addresses in that you need. A client with a token can use all places for
 queries and files, for example with a slow upload. Others then get "503" after 10 seconds.
 
-[The review of the server](docs/reviews/server.md) lists what an independent reader found.
+Independent readers looked at [the server](docs/reviews/server.md) and at
+[the roles, triggers and scheduled actions](docs/reviews/roles.md). The lists have what they found.
 
 ## What LobsterDB does not protect
 

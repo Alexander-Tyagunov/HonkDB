@@ -297,6 +297,78 @@ fn a_trigger_has_the_rights_of_the_database_but_tells_nothing() {
 }
 
 #[test]
+fn an_error_after_a_trigger_does_not_name_hidden_data() {
+    let shop = shop("roles-errors", None);
+    let mut writer = shop.0.db.write().unwrap();
+    let text = |name: &str| Field::new(name, Type::String);
+    writer.create_collection("audit", vec![text("sign").unique()]).unwrap();
+    let to = Field::new("secret", Type::Link("secrets".into()));
+    writer.create_collection("notes", vec![to]).unwrap();
+    writer.insert_json("notes", &object(json!({"secret": 1}))).unwrap();
+    let rules = [
+        "on insert do insert audit { sign: new.owner }",
+        "on delete do delete secrets where id = 1",
+    ];
+    let triggers = rules.iter().zip(["a", "b"]);
+    let triggers = triggers.map(|(rule, name)| Trigger { name: name.into(), ..trigger(rule) });
+    writer.set_triggers("orders", triggers.collect()).unwrap();
+    writer.commit().unwrap();
+
+    let id = shop.insert("orders", json!({"owner": "anna"})).unwrap();
+    let error = shop.insert("orders", json!({"owner": "anna"})).unwrap_err();
+    assert_eq!(error, "another record has a value that only one can have");
+    let error = shop.change("anna", move |w| w.delete("orders", id)).unwrap_err();
+    assert_eq!(error, "a record that you cannot read links to a deleted record");
+    // The names of the hidden collections are not in the schema that the client gets.
+    let names = shop.change("anna", |w| {
+        Ok(w.catalog().collections.iter().map(|c| c.name.clone()).collect::<Vec<_>>())
+    });
+    assert_eq!(names.unwrap(), ["customers", "products", "orders"]);
+}
+
+#[test]
+fn a_client_cannot_stop_the_others() {
+    let shop = shop("roles-others", None);
+    // The highest id would leave no number for the next record.
+    for id in [1, 700, (1_u64 << 63) - 2] {
+        let error = shop.insert("orders", json!({"id": id, "owner": "anna"})).unwrap_err();
+        assert!(error.contains("cannot choose the id"), "{error}");
+    }
+    let mut writer = shop.0.db.write().unwrap();
+    // The calculation fails for the orders of Bob.
+    let rule = "read orders where total * 10 > 500; read products; write customers";
+    writer.set_roles(vec![role(rule)]).unwrap();
+    writer.commit().unwrap();
+    let count = shop.ask("anna", "orders | where owner = \"bob\" | agg count()");
+    assert_eq!(count.unwrap(), "[[Int(0)]]");
+    assert_ne!(shop.ask("anna", "orders | agg count()").unwrap(), "[[Int(0)]]");
+    assert!(shop.ask("anna", "products | where has(orders)").is_ok());
+}
+
+#[test]
+fn the_defaults_of_a_hidden_record_are_hidden() {
+    let shop = shop("roles-defaults", None);
+    let mut writer = shop.0.db.write().unwrap();
+    let state = Field { default: Some("new".into()), ..Field::new("state", Type::String) };
+    writer.create_collection("tasks", vec![Field::new("owner", Type::String), state]).unwrap();
+    writer.set_roles(vec![role("write tasks where owner = me()")]).unwrap();
+    writer.commit().unwrap();
+    let defaults = |rule: &str| {
+        let mut writer = shop.0.db.write().unwrap();
+        writer.set_triggers("tasks", vec![trigger(rule)]).unwrap();
+        writer.commit().unwrap();
+        let change = |writer: &mut Writer<'_>| {
+            let id = writer.insert_json("tasks", &object(json!({"owner": "anna"})))?;
+            writer.defaults_of("tasks", id, |name| name == "owner")
+        };
+        shop.change("anna", change).unwrap().len()
+    };
+    assert_eq!(defaults("on delete do delete orders where id = 1"), 1);
+    assert_eq!(defaults("on insert do update tasks where id = new.id set owner = \"bob\""), 0);
+    assert_eq!(defaults("on insert do delete tasks where id = new.id"), 0);
+}
+
+#[test]
 fn a_file_belongs_to_its_record() {
     let shop = shop("roles-file", None);
     let file = File::new("a.txt", None, *b"for Bob").unwrap();

@@ -7,9 +7,12 @@ use std::rc::Rc;
 
 use lobster_store::{Bytes, Direction, Tree};
 
+use super::QueryOptions;
 use super::ast::BinaryOp;
+use super::budget::Budget;
 use super::formula::no_links;
 use super::functions::{Func, Step, call, move_date};
+use super::linked::is_calculation;
 use super::past::Past;
 use crate::database::damaged_schema;
 use crate::error::InputError;
@@ -39,6 +42,9 @@ pub(crate) enum Expr {
     Has(usize),
     /// Days and months of the condition of a role are in the zone of the database. It uses no link.
     InZone(Box<Expr>, Zone),
+    /// A condition of a role with a calculation. When it fails, the record is hidden: one record must
+    /// not stop all queries of the clients.
+    OrHidden(Box<Expr>),
 }
 
 /// One step over a link to a field of the linked record.
@@ -87,6 +93,8 @@ pub(crate) struct Links<'s> {
     /// The results of [`Self::has`] for a client with a role, which can need many reads.
     has_cache: RefCell<HashMap<(usize, i64), bool>>,
     bytes: Cell<usize>,
+    /// The time of the query, for the reads of [`Self::has`].
+    pub(super) budget: RefCell<Budget>,
 }
 
 impl<'s> Links<'s> {
@@ -104,6 +112,7 @@ impl<'s> Links<'s> {
             cache: RefCell::default(),
             has_cache: RefCell::default(),
             bytes: Cell::new(0),
+            budget: RefCell::new(Budget::new(&QueryOptions::default())),
         }
     }
 
@@ -125,6 +134,7 @@ impl<'s> Links<'s> {
                 let mut range = index.range(&start, end.as_deref(), Direction::Forward)?;
                 let mut found = false;
                 while !found && let Some(entry) = range.next_entry()? {
+                    self.budget.borrow_mut().step()?;
                     let from = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
                     let bytes = records.get(&keys::record(from))?.ok_or_else(damaged_schema)?;
                     found = limits.shows(collection, from, &bytes)?;
@@ -207,6 +217,10 @@ impl Expr {
                 move_date(*step, &date.eval(row, links)?, &n.eval(row, links)?, links.zone)?
             }
             Self::InZone(inner, zone) => Value::Bool(inner.is_true(row, &no_links(*zone))?),
+            Self::OrHidden(inner) => Value::Bool(match inner.is_true(row, links) {
+                Err(crate::Error::Input(_)) => false,
+                result => result?,
+            }),
             Self::Has(reverse) => Value::Bool(links.has(*reverse, &row.column(0)?)?),
         })
     }
@@ -233,6 +247,16 @@ impl Expr {
         }
     }
 
+    /// Returns `true` for an expression that gives an error for some values.
+    pub(super) fn can_fail(&self) -> bool {
+        match self {
+            Self::Const(_) | Self::Column(..) | Self::Has(_) | Self::OrHidden(_) => false,
+            Self::Negate(_) | Self::Call(..) | Self::Move(..) => true,
+            Self::Not(e) | Self::In(e, _) | Self::InZone(e, _) => e.can_fail(),
+            Self::Binary(op, l, r) => is_calculation(*op) || l.can_fail() || r.can_fail(),
+        }
+    }
+
     /// Calls `visit` for each column that the expression reads.
     pub(crate) fn columns(&self, visit: &mut impl FnMut(usize)) {
         match self {
@@ -243,7 +267,8 @@ impl Expr {
             | Self::Negate(e)
             | Self::In(e, _)
             | Self::Call(_, e)
-            | Self::InZone(e, _) => e.columns(visit),
+            | Self::InZone(e, _)
+            | Self::OrHidden(e) => e.columns(visit),
             Self::Binary(_, l, r) | Self::Move(_, l, r) => {
                 l.columns(visit);
                 r.columns(visit);

@@ -300,10 +300,11 @@ impl Writer<'_> {
         self.change.reason = reason.and_then(short);
     }
 
-    /// The number of this change in the history, or `None` when it did nothing until now.
+    /// The number of this change in the history, or `None` when it did nothing until now. A client
+    /// with a role gets `None`, because the number counts the changes of all clients.
     pub fn change_number(&mut self) -> Result<Option<u64>> {
         let is_in_log = self.change.schema || self.change.records > 0;
-        if self.catalog.history.is_none() || !is_in_log {
+        if self.catalog.history.is_none() || self.change.limits.is_some() || !is_in_log {
             return Ok(None);
         }
         Ok(Some(self.log()?.last + 1))

@@ -8,7 +8,7 @@ use clap::Subcommand;
 use lobster_core::{Database, Error, File, InputError, Snapshot, Value, encode_base64, write_copy};
 use serde::Deserialize;
 
-use crate::changes::Author;
+use crate::changes::{Author, TRIGGER_TIME};
 
 /// The largest file that an agent can read. A larger one fills its context and helps nobody.
 const MAX_FOR_AGENT: u64 = 256 << 10;
@@ -84,6 +84,7 @@ impl Place {
             if let Some(access) = &author.access {
                 writer.limit_to(access)?;
             }
+            writer.limit_triggers(TRIGGER_TIME);
             let field = writer.catalog().collection(&self.collection)?.field(&self.field)?;
             let value = Value::File(Box::new(file.clone()));
             writer.update(&self.collection, self.id, &[(field, value)])?;

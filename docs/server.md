@@ -46,11 +46,12 @@ lobster token add shop.lobster anna --role sales
 - Each part is `read` or `write`, the names of collections and, when only some records are for the
   client, `where` with a condition. A `;` starts the next part. `write` includes `read`.
 - `me()` is the name of the token, here `anna`. The condition can use the fields and the computed
-  fields of the record, and not its links or the clock.
+  fields of the record, and not its links. When a calculation in it fails, for example because a
+  number is too large, the record is hidden.
 - A collection without a part does not exist for the client. A record that the condition refuses does
   not exist either: not in a total, not through a link and not in an error.
-- The client cannot save a record that the condition for `write` refuses. It cannot change the schema or
-  read the history.
+- The client cannot save a record that the condition for `write` refuses. It cannot choose the `id` of a
+  new record, change the schema or read the history.
 - Triggers and scheduled actions have the rights of the database, and not those of the client.
 - `lobster query shop.lobster 'orders' --role sales --user anna` shows what anna sees.
 - A changed role is valid for the next request. The app has the roles under Rules.

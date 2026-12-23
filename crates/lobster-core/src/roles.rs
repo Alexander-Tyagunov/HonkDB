@@ -230,6 +230,16 @@ impl Writer<'_> {
         self.change.limits.clone().filter(|_| !self.change.triggers.is_running())
     }
 
+    /// An id is an open number for all clients: the highest one would stop each later insert, and a
+    /// used one tells about a hidden record.
+    pub(crate) fn refuse_id(&self) -> Result<()> {
+        if self.limits_now().is_none() {
+            return Ok(());
+        }
+        let error = InputError::new("a client with a role cannot choose the id of a new record");
+        Err(error.hint("leave the id out: the answer has it").into())
+    }
+
     /// Finds a collection that the client can write.
     pub(crate) fn writable(&self, name: &str) -> Result<usize> {
         if let Some(limits) = self.limits_now() {

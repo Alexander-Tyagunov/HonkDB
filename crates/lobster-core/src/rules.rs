@@ -325,7 +325,12 @@ impl Writer<'_> {
             if let Some((first, second)) = self.two_with(c, f, &value)? {
                 let (from, field) = (&collection.name, collection.names_in(f));
                 if self.is_hidden(c, first)? || self.is_hidden(c, second)? {
-                    let error = format!("another record has the same '{field}'");
+                    let error = if self.catalog().collection(from).is_ok() {
+                        format!("another record has the same '{field}'")
+                    } else {
+                        // A trigger wrote it.
+                        "another record has a value that only one can have".to_owned()
+                    };
                     return Err(InputError::new(error).into());
                 }
                 let value = collection.values_in(f, &self.load(c, first)?)?;

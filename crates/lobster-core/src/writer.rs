@@ -80,9 +80,10 @@ impl<'s> Writer<'s> {
         }
     }
 
-    /// The schema, with the changes of this transaction.
+    /// The schema, with the changes of this transaction. For a client with a role, it has only what
+    /// the client can see.
     pub fn catalog(&self) -> &Catalog {
-        &self.catalog
+        self.change.limits.as_ref().map_or(&self.catalog, |limits| &limits.catalog)
     }
 
     /// Adds a collection.
@@ -129,6 +130,9 @@ impl<'s> Writer<'s> {
         values: &[Value<'_>],
     ) -> Result<u64> {
         let c = self.writable(collection)?;
+        if id.is_some() {
+            self.refuse_id()?;
+        }
         let next = self.next_id(c)?;
         let id = id.unwrap_or(next);
         if id == 0 || id > MAX_ID {
@@ -306,7 +310,8 @@ impl<'s> Writer<'s> {
                 self.write_index(c, f)?;
                 if let Some(from_id) = self.find_link(c, f, id)? {
                     if self.is_hidden(c, from_id)? {
-                        let error = format!("a record that you cannot read links to {name} {id}");
+                        // A trigger can have deleted the target, so its name can be a secret too.
+                        let error = "a record that you cannot read links to a deleted record";
                         return Err(InputError::new(error).into());
                     }
                     let from = &self.catalog.collections[c].name;

@@ -15,7 +15,7 @@ use super::history::{Lines, difference};
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
 /// The triggers of one request can use this time. All other writers wait for it.
-const TRIGGER_TIME: Duration = Duration::from_secs(5);
+pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 
 /// Who sends the changes. The history shows the name.
 #[derive(Clone)]

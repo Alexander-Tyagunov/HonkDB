@@ -41,6 +41,7 @@ impl Formula {
         binder.user = Some(user.to_owned());
         let bound = binder.condition(condition)?;
         own_record(&binder)?;
+        let bound = if bound.can_fail() { Expr::OrHidden(Box::new(bound)) } else { bound };
         Ok(Self(bound, zone))
     }
 

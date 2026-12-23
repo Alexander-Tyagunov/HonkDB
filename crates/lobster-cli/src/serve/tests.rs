@@ -654,7 +654,9 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     assert!(!text.contains("papers") && !text.contains("role sales"), "{text}");
     assert_eq!(send("GET", "/v1/file?collection=papers&id=1&field=scan", "").await.0, 400);
     let new = "/v1/file?collection=papers&id=1&field=scan&name=a";
-    assert_eq!(send("PUT", new, "x").await.0, 400);
+    let (status, body) = send("PUT", new, "x").await;
+    assert_eq!(status, 400);
+    assert!(body.contains("unknown collection 'papers'") && !body.contains("scan"), "{body}");
     assert_eq!(send("POST", "/v1/history", "{}").await.0, 400);
     let earlier = r#"{"query": "items as of today()"}"#;
     assert_eq!(send("POST", "/v1/query", earlier).await.0, 400);

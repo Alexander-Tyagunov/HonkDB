@@ -65,6 +65,10 @@ impl Writer<'_> {
         if !fields.iter().any(is_own) {
             return Ok(Vec::new());
         }
+        // A trigger can delete the new record, or give it to somebody else.
+        if self.stored(c, id)?.is_none() || self.is_hidden(c, id)? {
+            return Ok(Vec::new());
+        }
         let values = fields.iter().zip(self.load(c, id)?);
         let own = values.filter(|(field, value)| is_own(field) && !value.is_null());
         Ok(own.map(|(field, value)| (field.name.clone(), value)).collect())
