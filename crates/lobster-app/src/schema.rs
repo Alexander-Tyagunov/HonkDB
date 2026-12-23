@@ -1,13 +1,13 @@
 //! Fields: the editor for one field, and the dialog for a new collection.
 
-use eframe::egui::{ComboBox, Id, Modal, TextEdit, Ui};
+use eframe::egui::{ComboBox, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database, Field, Type};
 
 use crate::app::Action;
 use crate::history::BY;
-use crate::theme::{palette, title};
-use crate::ui::{Look, button, icon_button};
+use crate::theme::title;
+use crate::ui::{Look, button, dialog, icon_button, problem};
 
 const SIMPLE_TYPES: [Type; 10] = [
     Type::String,
@@ -160,8 +160,7 @@ pub enum Answer {
 impl NewCollection {
     pub fn show(&mut self, ui: &Ui, db: &Database, catalog: &Catalog) -> Answer {
         let mut answer = Answer::Open;
-        let p = palette(ui);
-        let modal = Modal::new(Id::unique("new collection")).show(ui.ctx(), |ui| {
+        let modal = dialog(ui.ctx(), "new collection").show(ui.ctx(), |ui| {
             ui.set_width(700.0);
             ui.label(title("New collection", 20.0));
             ui.horizontal(|ui| {
@@ -207,7 +206,7 @@ impl NewCollection {
                 self.fields.push(NewField::new(""));
             }
             if let Some(error) = &self.error {
-                ui.colored_label(p.cooked, error);
+                problem(ui, error);
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {

@@ -1,9 +1,9 @@
 //! The parts that all views share: cards, buttons, tabs and the light in the background.
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Id, InnerResponse, Margin, Mesh, Painter, Rect,
-    Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, epaint::RectShape,
-    pos2, vec2,
+    Align2, Color32, Context, CornerRadius, FontId, Frame, Id, InnerResponse, Margin, Mesh, Modal,
+    Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    epaint::RectShape, pos2, vec2,
 };
 
 use crate::theme::{Palette, fade, glide, icons, medium, palette, shadow, strong};
@@ -44,7 +44,7 @@ pub fn button(ui: &mut Ui, icon: &str, text: &str, look: Look) -> Response {
     let down = if response.is_pointer_button_down_on() { 1.0 } else { 0.0 };
     let rect = rect.shrink(down * 0.8);
     let (fill, ink, edge) = match look {
-        Look::Main => (p.press.lerp_to_gamma(p.live, hover * 0.5), p.on_color, None),
+        Look::Main => (p.press.lerp_to_gamma(p.ink, hover * 0.14), p.on_color, None),
         Look::Danger => {
             let ink = if p.is_dark { p.base } else { p.on_color };
             (p.cooked.lerp_to_gamma(p.ink, hover * 0.12), ink, None)
@@ -284,17 +284,17 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
     let hover = fade(ui.ctx(), response.id, response.hovered() || response.has_focus());
     let on = fade(ui.ctx(), response.id.with("on"), selected);
     let painter = ui.painter();
-    painter.rect_filled(rect, 9.0, p.live.gamma_multiply(0.08 * hover + 0.14 * on));
+    painter.rect_filled(rect, 9.0, p.ink.gamma_multiply(0.05 * hover + 0.08 * on));
     if on > 0.01 {
         let height = 18.0 * on;
         let mark = Rect::from_center_size(rect.left_center() + vec2(1.5, 0.0), vec2(3.0, height));
-        let glow = RectShape::filled(mark.expand(2.0), 4.0, p.live.gamma_multiply(0.5 * on));
+        let glow = RectShape::filled(mark.expand(2.0), 4.0, p.hot.gamma_multiply(0.5 * on));
         painter.add(glow.with_blur_width(10.0));
-        painter.rect_filled(mark, 2.0, p.live);
+        painter.rect_filled(mark, 2.0, p.hot);
     }
     let ink = p.muted.lerp_to_gamma(p.ink, on.max(hover));
     let y = rect.center().y;
-    let icon_ink = p.muted.lerp_to_gamma(p.live, on);
+    let icon_ink = p.muted.lerp_to_gamma(p.hot, on);
     let at = pos2(rect.left() + 21.0, y);
     painter.text(at, Align2::CENTER_CENTER, icon, FontId::new(16.0, icons()), icon_ink);
     let at = pos2(rect.left() + 38.0, y);
@@ -329,4 +329,10 @@ pub fn problem(ui: &mut Ui, text: &str) {
         ui.label(sign.font(FontId::new(16.0, icons())).color(p.cooked));
         ui.add(eframe::egui::Label::new(eframe::egui::RichText::new(text).color(p.cooked)).wrap());
     });
+}
+
+/// A dialog in the middle of the window.
+pub fn dialog(ctx: &Context, name: &str) -> Modal {
+    let frame = Frame::popup(&ctx.global_style()).corner_radius(16).inner_margin(24);
+    Modal::new(Id::unique(name)).frame(frame)
 }

@@ -57,8 +57,9 @@ pub fn show(ui: &mut Ui, plates: &[Plate], selected: Option<usize>) -> Option<us
             clicked = Some(i);
         }
         let is_selected = selected == Some(i);
-        let tint = 0.12 + 0.05 * (i % 2) as f32 + if response.hovered() { 0.08 } else { 0.0 };
-        let fill = if is_selected { p.press } else { mix(p.raised, p.live, tint) };
+        let quiet = if i % 2 == 0 { p.quiet } else { p.lit };
+        let hover = if response.hovered() { 0.12 } else { 0.0 };
+        let fill = if is_selected { p.press } else { quiet.lerp_to_gamma(p.live, hover) };
         let ink = if is_selected { p.on_color } else { p.ink };
         let border = Stroke::new(1.5, p.base);
         ui.painter().add(Shape::convex_polygon(outline(rect), fill, border));
@@ -92,10 +93,6 @@ fn outline(rect: Rect) -> Vec<Pos2> {
         points.push(pos2(x, rect.center().y + rect.height() / 2.0 * angle.sin()));
     }
     points
-}
-
-fn mix(a: Color32, b: Color32, amount: f32) -> Color32 {
-    a.lerp_to_gamma(b, amount)
 }
 
 fn shorten(text: &str) -> String {

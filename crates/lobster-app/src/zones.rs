@@ -1,6 +1,6 @@
 //! The dialog that sets the time zone of the database.
 
-use eframe::egui::{Id, Modal, ScrollArea, TextEdit, Ui};
+use eframe::egui::{ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database, Zone};
 
@@ -8,7 +8,7 @@ use crate::app::Action;
 use crate::history::BY;
 use crate::schema::Answer;
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button};
+use crate::ui::{Look, button, dialog, problem};
 
 /// The most zones in the list. More text in the search shows the others.
 const MAX_SHOWN: usize = 60;
@@ -31,7 +31,7 @@ impl Zones {
         let mut answer = Answer::Open;
         let mut chosen = None;
         let p = palette(ui);
-        let modal = Modal::new(Id::unique("time zones")).show(ui.ctx(), |ui| {
+        let modal = dialog(ui.ctx(), "time zones").show(ui.ctx(), |ui| {
             ui.set_width(440.0);
             ui.label(title("Time zone", 20.0));
             ui.label(note(
@@ -70,7 +70,7 @@ impl Zones {
                 }
             });
             if let Some(error) = &self.error {
-                ui.colored_label(p.cooked, error);
+                problem(ui, error);
             }
             ui.add_space(10.0);
             if button(ui, "", "Done", Look::Ghost).clicked() {

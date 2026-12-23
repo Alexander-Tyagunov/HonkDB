@@ -1,7 +1,7 @@
 //! Colors, fonts and motion. `docs/design.md` has the rules.
 //!
-//! The app has no color of its own. Color is an answer: the one thing on a chart that its title
-//! talks about is hot.
+//! The colors are those of the lobster: the night of its mask, the sand of its hat, the blue of its
+//! bandana for what you can select, and its own red for the main action and for the answer of a chart.
 
 use std::sync::Arc;
 
@@ -21,16 +21,20 @@ pub struct Palette {
     pub raised: Color32,
     /// Menus and floating panels.
     pub overlay: Color32,
+    /// A control, and one under the pointer.
+    pub quiet: Color32,
+    pub lit: Color32,
     pub line: Color32,
     pub ink: Color32,
     pub muted: Color32,
-    /// Data, links and the selection.
+    /// Links, the focus and the selection.
     pub live: Color32,
     /// The fill of the main button.
     pub press: Color32,
     /// Text on `press` and on `cooked`.
     pub on_color: Color32,
-    /// A change that is not saved, and errors.
+    /// A change that is not saved, and errors. It is not the red of the lobster, and a sign or a text
+    /// is always with it.
     pub cooked: Color32,
     /// The groups of a chart, in a fixed order.
     pub series: [Color32; 6],
@@ -46,20 +50,25 @@ const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
+/// The sidebar on both themes: the color of the mask at night.
+pub const NIGHT: Color32 = rgb(0x1F1730);
+
 static LIGHT: Palette = Palette {
     is_dark: false,
-    base: rgb(0xFFFFFF),
+    base: rgb(0xFFFCF6),
     raised: rgb(0xFFFFFF),
     overlay: rgb(0xFFFFFF),
-    line: rgb(0xE3E3E3),
-    ink: rgb(0x111111),
-    muted: rgb(0x666666),
-    live: rgb(0x111111),
-    press: rgb(0x111111),
+    quiet: rgb(0xF6EFE1),
+    lit: rgb(0xEFE4CE),
+    line: rgb(0xE8DDC8),
+    ink: rgb(0x241A38),
+    muted: rgb(0x6B5F7D),
+    live: rgb(0x2F55C4),
+    press: rgb(0xC42A22),
     on_color: rgb(0xFFFFFF),
-    cooked: rgb(0xC2182B),
-    hot: rgb(0xE8391D),
-    mark: rgb(0xB9BDC2),
+    cooked: rgb(0x8E1277),
+    hot: rgb(0xE63A1E),
+    mark: rgb(0x8F86A0),
     series: [
         rgb(0x2F6BEB),
         rgb(0xB07A10),
@@ -68,23 +77,25 @@ static LIGHT: Palette = Palette {
         rgb(0x8A55E0),
         rgb(0xC9417F),
     ],
-    scale: [rgb(0xD0D3D8), rgb(0x747B87)],
+    scale: [rgb(0xF3DFB8), rgb(0xB9853F)],
 };
 
 static DARK: Palette = Palette {
     is_dark: true,
-    base: rgb(0x000000),
-    raised: rgb(0x0D0D0D),
-    overlay: rgb(0x1A1A1A),
-    line: rgb(0x262626),
-    ink: rgb(0xF4F4F4),
-    muted: rgb(0x949494),
-    live: rgb(0xF4F4F4),
-    press: rgb(0xF4F4F4),
-    on_color: rgb(0x000000),
-    cooked: rgb(0xFF6470),
+    base: rgb(0x150F20),
+    raised: rgb(0x1D162B),
+    overlay: rgb(0x281F3A),
+    quiet: rgb(0x251C36),
+    lit: rgb(0x33264D),
+    line: rgb(0x3A2E52),
+    ink: rgb(0xF8EBD2),
+    muted: rgb(0xA99DB8),
+    live: rgb(0x8FAEFF),
+    press: rgb(0xFF4B2E),
+    on_color: rgb(0x1A1028),
+    cooked: rgb(0xFF86C0),
     hot: rgb(0xFF4B2E),
-    mark: rgb(0x5C6066),
+    mark: rgb(0x756A8C),
     series: [
         rgb(0x4F86F7),
         rgb(0xB9821A),
@@ -93,12 +104,17 @@ static DARK: Palette = Palette {
         rgb(0xA070F0),
         rgb(0xD65A9A),
     ],
-    scale: [rgb(0x353A44), rgb(0xC3CAD6)],
+    scale: [rgb(0x4B3A7C), rgb(0xF3DFB8)],
 };
 
 /// The colors for the current theme.
 pub fn palette(ui: &Ui) -> &'static Palette {
     if ui.visuals().dark_mode { &DARK } else { &LIGHT }
+}
+
+/// Gives a part of the window the dark theme. The sidebar has it on both themes.
+pub fn at_night(ui: &mut Ui) {
+    *ui.visuals_mut() = visuals(Theme::Dark, &DARK);
 }
 
 /// Text of medium weight, for controls.
@@ -168,27 +184,25 @@ fn visuals(theme: Theme, p: &Palette) -> Visuals {
     v.menu_corner_radius = CornerRadius::same(10);
     v.window_shadow = shadow(p, 48);
     v.popup_shadow = shadow(p, 28);
-    v.extreme_bg_color = if p.is_dark { rgb(0x121212) } else { rgb(0xF4F4F4) };
+    v.extreme_bg_color = p.quiet;
     v.faint_bg_color = p.line.gamma_multiply(0.25);
     v.override_text_color = Some(p.ink);
     v.weak_text_color = Some(p.muted);
     v.hyperlink_color = p.live;
     v.error_fg_color = p.cooked;
-    v.selection.bg_fill = p.ink.gamma_multiply(0.16);
+    v.selection.bg_fill = p.live.gamma_multiply(0.22);
     v.selection.stroke = Stroke::new(1.5, p.live);
     v.table.header_fill = Color32::TRANSPARENT;
     v.table.header_stroke = Stroke::new(1.0, p.line);
     v.table.hovered_row_fill = Some(p.live.gamma_multiply(0.07));
     v.table.cell_margin = Margin::symmetric(12, 0);
     let widgets = &mut v.widgets;
-    let quiet = if p.is_dark { rgb(0x171717) } else { rgb(0xF4F4F4) };
-    let lit = if p.is_dark { rgb(0x232323) } else { rgb(0xEBEBEB) };
     for (widget, fill, line) in [
         (&mut widgets.noninteractive, p.raised, p.line),
-        (&mut widgets.inactive, quiet, p.line),
-        (&mut widgets.hovered, lit, p.live.gamma_multiply(0.6)),
-        (&mut widgets.active, lit, p.live),
-        (&mut widgets.open, lit, p.live),
+        (&mut widgets.inactive, p.quiet, p.line),
+        (&mut widgets.hovered, p.lit, p.live.gamma_multiply(0.6)),
+        (&mut widgets.active, p.lit, p.live),
+        (&mut widgets.open, p.lit, p.live),
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;

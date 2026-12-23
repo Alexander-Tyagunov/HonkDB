@@ -1,8 +1,9 @@
 # Design of the app
 
-The app is a dark, quiet room, and the data is the only thing with light on it. It has no color of
-its own: ink, grays, and one hot color. **Hot is the answer.** The title of a chart says something,
-and the one mark that it talks about is hot. All other color belongs to the data.
+The colors are those of the lobster in `assets/mascot`: the night of its mask, the sand of its hat,
+the blue of its bandana, and its own red. **Red is the answer.** The title of a chart says something,
+and the one mark that it talks about is red. Outside the data, red is only on the main button and on
+the place where you are.
 
 ## The stage
 
@@ -43,16 +44,26 @@ picture. Digits have one width (`tnum`), so numbers in a column line up.
 
 | Token | Dark | Light | Use |
 | --- | --- | --- | --- |
-| `base` | `#000000` | `#FFFFFF` | the page |
-| `raised` | `#0D0D0D` | `#FFFFFF` | the editor, the record panel |
-| `overlay` | `#1A1A1A` | `#FFFFFF` | menus, floating panels |
-| `line` | `#262626` | `#E3E3E3` | borders, grids |
-| `ink` | `#F4F4F4` | `#111111` | text, the main button |
-| `muted` | `#949494` | `#666666` | notes, axes |
-| `hot` | `#FF4B2E` | `#E8391D` | the answer of a chart |
-| `mark` | `#5C6066` | `#B9BDC2` | all other marks |
-| `cooked` | `#FF6470` | `#C2182B` | not saved, delete, errors |
+| `base` | `#150F20` | `#FFFCF6` | the page |
+| `raised` | `#1D162B` | `#FFFFFF` | the editor, the record panel |
+| `overlay` | `#281F3A` | `#FFFFFF` | menus, floating panels |
+| `quiet`, `lit` | `#251C36`, `#33264D` | `#F6EFE1`, `#EFE4CE` | a control, and one under the pointer |
+| `line` | `#3A2E52` | `#E8DDC8` | borders, grids |
+| `ink` | `#F8EBD2` | `#241A38` | text |
+| `muted` | `#A99DB8` | `#6B5F7D` | notes, axes |
+| `live` | `#8FAEFF` | `#2F55C4` | links, the focus, the selection |
+| `press` | `#FF4B2E` | `#C42A22` | the main button |
+| `hot` | `#FF4B2E` | `#E63A1E` | the answer of a chart, the current place |
+| `mark` | `#756A8C` | `#8F86A0` | all other marks |
+| `scale` | `#4B3A7C` to `#F3DFB8` | `#F3DFB8` to `#B9853F` | a low and a high block |
+| `cooked` | `#FF86C0` | `#8E1277` | not saved, errors |
 
+The sidebar is night (`#1F1730`) on both themes.
+
+- **Errors are not lobster red.** They are pink on dark and plum on light, and a warning sign and a
+  text are always with them. So nobody must see the difference between two reds.
+- **Contrast** (WCAG 2.2, AA): text needs 4.5 to 1, and marks need 3 to 1. The lowest text is above
+  4.5 on `base`, `raised`, `overlay` and `quiet`, and `mark` is above 3 on `base` and `raised`.
 - **Groups** use six colors in a fixed order: blue, amber, green, coral, violet, pink. A script
   checked the order for color blindness on both themes.
 - **Points in 3D** cross each other, so each pair of colors must differ. Only the first three do.

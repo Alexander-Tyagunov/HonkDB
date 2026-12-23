@@ -145,7 +145,7 @@ const LAMP_SIZE: f32 = 1.5;
 fn sky(dir: vec3<f32>, is_mirror: bool) -> vec3<f32> {
     let is_dark = stage.state.z > 0.5;
     let up = clamp(dir.y, 0.0, 1.0);
-    var light = select(vec3(0.62, 0.66, 0.72) + 0.38 * up, (vec3(0.012, 0.014, 0.018) + 0.06 * up * up) * vec3(0.72, 0.88, 1.25), is_dark);
+    var light = select(vec3(0.62, 0.66, 0.72) + 0.38 * up, (vec3(0.012, 0.014, 0.018) + 0.06 * up * up) * vec3(0.90, 0.72, 1.60), is_dark);
     if is_mirror {
         // The lamp, and a long light at the back that draws the edges.
         let lamp = smoothstep(0.93, 0.97, dot(dir, normalize(LAMP)));
@@ -207,7 +207,7 @@ fn follow(origin_in: vec3<f32>, dir_in: vec3<f32>) -> vec4<f32> {
                 cover = fade;
                 if fade <= 0.0 { return vec4(0.0); }
             }
-            color = select(vec3(0.80, 0.785, 0.76), vec3(0.026, 0.027, 0.030), is_dark);
+            color = select(vec3(0.86, 0.80, 0.70), vec3(0.026, 0.016, 0.056), is_dark);
             rough = 0.045;
             shine = select(0.03, 0.11, is_dark);
         } else {

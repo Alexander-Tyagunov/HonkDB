@@ -10,7 +10,7 @@ use lobster_core::{
 use crate::app::Action;
 use crate::grid::{self, record_name, with_separators};
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button, card, heading};
+use crate::ui::{Look, button, card, heading, problem};
 
 /// The name of this program in the history.
 pub const BY: &str = "app";
@@ -67,7 +67,7 @@ impl HistoryView {
         let changes = match snapshot.changes(None, self.limit) {
             Ok(changes) => changes,
             Err(error) => {
-                ui.colored_label(p.cooked, error.to_string());
+                problem(ui, &error.to_string());
                 return actions;
             }
         };
@@ -122,7 +122,7 @@ impl HistoryView {
         let records = match snapshot.changed_records(change.number, RECORDS) {
             Ok(records) => records,
             Err(error) => {
-                ui.colored_label(p.cooked, error.to_string());
+                problem(ui, &error.to_string());
                 return;
             }
         };
@@ -173,11 +173,10 @@ pub fn show_record(
     if snapshot.catalog().history.is_none() {
         return;
     }
-    let p = palette(ui);
     let changes = match snapshot.record_history(collection, id, LAST) {
         Ok(changes) => changes,
         Err(error) => {
-            ui.colored_label(p.cooked, error.to_string());
+            problem(ui, &error.to_string());
             return;
         }
     };
@@ -236,7 +235,7 @@ fn take_back(
 
 fn show_error(ui: &mut Ui, error: &Option<(u64, String)>, change: &ChangeInfo) {
     if let Some((_, message)) = error.as_ref().filter(|(number, _)| *number == change.number) {
-        ui.colored_label(palette(ui).cooked, message);
+        problem(ui, message);
     }
 }
 

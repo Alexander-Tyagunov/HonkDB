@@ -1,7 +1,7 @@
 //! The dialog for the rules of an existing collection: types, required and unique fields, checks,
 //! defaults and computed fields.
 
-use eframe::egui::{Grid, Id, Key, Modal, ScrollArea, TextEdit, Ui};
+use eframe::egui::{Grid, Key, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
     Catalog, Check, Collection, Computed, Database, Field, Role, Schedule, Trigger,
@@ -13,7 +13,7 @@ use crate::retype::Retype;
 use crate::schema::Answer;
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button, icon_button, tabs};
+use crate::ui::{Look, button, dialog, icon_button, problem, tabs};
 
 /// A part of the dialog.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,7 +98,7 @@ impl Rules {
         let mut answer = Answer::Open;
         let p = palette(ui);
         let is_running = self.running.is_some();
-        Modal::new(Id::unique("rules")).show(ui.ctx(), |ui| {
+        dialog(ui.ctx(), "rules").show(ui.ctx(), |ui| {
             ui.set_width(620.0);
             ui.label(title(format!("Rules for {}", self.collection), 20.0));
             ui.label(note(
@@ -125,7 +125,7 @@ impl Rules {
                 });
             });
             if let Some(error) = &self.error {
-                ui.colored_label(p.cooked, error);
+                problem(ui, error);
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {

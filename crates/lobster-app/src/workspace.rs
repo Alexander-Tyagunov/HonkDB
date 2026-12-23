@@ -21,7 +21,7 @@ use crate::records::Records;
 use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
 use crate::space::Space;
-use crate::theme::{palette, title};
+use crate::theme::{NIGHT, at_night, palette, title};
 use crate::ui::{Look, button, caption, heading, icon_button, is_narrow, nav, tabs};
 use crate::zones::Zones;
 
@@ -223,15 +223,14 @@ impl Workspace {
     }
 
     fn show_sidebar(&mut self, ui: &mut Ui, snapshot: &Snapshot, actions: &mut Vec<Action>) {
-        let p = palette(ui);
-        let fill = p.raised.gamma_multiply(if p.is_dark { 0.45 } else { 0.6 });
         // The buttons of the window are at the top left on macOS.
         let top = if cfg!(target_os = "macos") { 44 } else { 20 };
         let margin = Margin { left: 12, right: 12, top, bottom: 14 };
         let panel = Panel::left("collections").default_size(236.0).size_range(190.0..=360.0);
         let panel =
-            panel.show_separator_line(false).frame(Frame::new().fill(fill).inner_margin(margin));
+            panel.show_separator_line(false).frame(Frame::new().fill(NIGHT).inner_margin(margin));
         panel.show(ui, |ui| {
+            at_night(ui);
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {
                 ui.add_space(8.0);

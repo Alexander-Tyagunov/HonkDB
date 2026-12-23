@@ -16,7 +16,7 @@ use crate::grid::{self, record_name, with_separators};
 use crate::history;
 use crate::schema::type_name;
 use crate::theme::{palette, title};
-use crate::ui::{Look, button, icon_button};
+use crate::ui::{Look, button, icon_button, problem};
 
 /// The record in the panel, and the changes that are not saved.
 pub struct RecordPanel {
@@ -96,7 +96,6 @@ impl RecordPanel {
 
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> PanelAnswer {
         let mut answer = PanelAnswer::default();
-        let p = palette(ui);
         let Ok(schema) = snapshot.catalog().collection(&self.collection) else {
             answer.close = true;
             return answer;
@@ -123,13 +122,13 @@ impl RecordPanel {
                         ui.label("This record does not exist anymore.");
                     }
                     Err(error) => {
-                        ui.colored_label(p.cooked, error.to_string());
+                        problem(ui, &error.to_string());
                     }
                 }
             }
             if let Some(error) = &self.error {
                 ui.add_space(6.0);
-                ui.colored_label(p.cooked, error);
+                problem(ui, error);
             }
             if let Some(id) = self.id.filter(|_| self.draft.is_none()) {
                 let record = (self.collection.as_str(), id);
@@ -369,7 +368,7 @@ impl RecordPanel {
                     ui.colored_label(p.muted, record_name(snapshot, target, id));
                 }
                 (Err(error), _) => {
-                    ui.colored_label(p.cooked, error.to_string());
+                    problem(ui, &error.to_string());
                 }
                 _ => {}
             }

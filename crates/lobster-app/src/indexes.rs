@@ -1,6 +1,6 @@
 //! The dialog that adds an index to a field of an existing collection.
 
-use eframe::egui::{Grid, Id, Modal, ScrollArea, Ui};
+use eframe::egui::{Grid, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database};
 
@@ -9,7 +9,7 @@ use crate::history::BY;
 use crate::schema::{Answer, type_name};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button};
+use crate::ui::{Look, button, dialog, problem};
 
 pub struct Indexes {
     collection: String,
@@ -35,7 +35,7 @@ impl Indexes {
         }
         let mut answer = Answer::Open;
         let p = palette(ui);
-        let modal = Modal::new(Id::unique("indexes")).show(ui.ctx(), |ui| {
+        let modal = dialog(ui.ctx(), "indexes").show(ui.ctx(), |ui| {
             ui.set_width(480.0);
             ui.label(title(format!("Faster searches in {}", self.collection), 20.0));
             ui.label(note(
@@ -74,7 +74,7 @@ impl Indexes {
                 });
             });
             if let Some(error) = &self.error {
-                ui.colored_label(p.cooked, error);
+                problem(ui, error);
             }
             ui.add_space(10.0);
             if button(ui, "", "Done", Look::Ghost).clicked() {

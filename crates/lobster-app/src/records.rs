@@ -8,7 +8,7 @@ use crate::app::Action;
 use crate::grid::{self, Grid, with_separators};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette};
-use crate::ui::{Look, button, icon_button, is_narrow};
+use crate::ui::{Look, button, icon_button, is_narrow, problem};
 
 type Ids = Result<Vec<u64>, String>;
 
@@ -139,7 +139,7 @@ impl Records {
             ui.label(note(format!("{count} records"), p));
         });
         if let Some(error) = &self.error {
-            ui.colored_label(p.cooked, error);
+            problem(ui, error);
         }
 
         let id_type = Type::Int;
@@ -173,7 +173,7 @@ impl Records {
             match record.value(name) {
                 Ok(value) => actions.extend(grid::cell(ui, snapshot, &value, ty)),
                 Err(error) => {
-                    ui.colored_label(p.cooked, error.to_string());
+                    problem(ui, &error.to_string());
                 }
             }
         });

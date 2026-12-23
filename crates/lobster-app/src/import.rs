@@ -16,7 +16,7 @@ use crate::mascot;
 use crate::schema::{type_name, type_picker};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button, card, heading};
+use crate::ui::{Look, button, card, heading, problem};
 
 const SAMPLES: usize = 3;
 const SAMPLE_LEN: usize = 44;
@@ -109,7 +109,7 @@ impl Import {
         }
         if let Some(error) = &self.error {
             ui.add_space(8.0);
-            ui.colored_label(palette(ui).cooked, error);
+            problem(ui, error);
         }
         if self.file.is_none() && self.reading.is_none() {
             ui.vertical_centered(|ui| {

@@ -124,7 +124,7 @@ impl QueryView {
             self.show_examples(ui, db, snapshot);
             return None;
         }
-        if self.show_problem(ui, p) {
+        if self.show_problem(ui) {
             self.start(ui.ctx(), db);
         }
         ui.add_space(6.0);
@@ -217,11 +217,11 @@ impl QueryView {
     }
 
     /// Shows an error. Returns `true` when the user accepts the correction.
-    fn show_problem(&mut self, ui: &mut Ui, p: &Palette) -> bool {
+    fn show_problem(&mut self, ui: &mut Ui) -> bool {
         let Some(Err(problem)) = &self.answer else { return false };
         let mut fix = None;
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(p.cooked, &problem.message);
+            crate::ui::problem(ui, &problem.message);
             if let Some(input) = &problem.input
                 && let Some(span) = &input.span
                 && let Some(word) = correction(input)
