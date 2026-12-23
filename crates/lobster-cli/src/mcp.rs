@@ -1,5 +1,6 @@
 //! The MCP server. An agent gets `describe` and `query`, and `write` only on request of the user.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -18,6 +19,7 @@ use serde_json::Value as Json;
 
 use crate::changes::{Author, Changes};
 use crate::pool::Pool;
+use crate::serve::place::Disk;
 use crate::token::Role;
 use crate::{describe, error_json, history, log};
 
@@ -64,6 +66,8 @@ pub struct Server {
     /// For a client without a token, on the standard input.
     pub allow_writes: bool,
     pub max_memory: usize,
+    pub max_time: Duration,
+    pub disk: Disk,
     pub pool: Pool,
 }
 
@@ -82,11 +86,17 @@ struct QueryArgs {
 }
 
 /// Serves the database until the client closes the connection.
-pub fn run(db: Database, allow_writes: bool) -> Result<()> {
+pub fn run(db: Database, path: PathBuf, allow_writes: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
-        let service =
-            Server { db, allow_writes, max_memory: MAX_MEMORY, pool: Pool::new(MAX_CALLS) };
+        let service = Server {
+            db,
+            allow_writes,
+            max_memory: MAX_MEMORY,
+            max_time: TIMEOUT,
+            disk: Disk::new(path),
+            pool: Pool::new(MAX_CALLS),
+        };
         let service = service.serve(stdio()).await?;
         service.waiting().await?;
         Ok(())
@@ -153,7 +163,7 @@ impl Server {
                 let options = QueryOptions {
                     max_rows,
                     max_memory: self.max_memory,
-                    timeout: Some(TIMEOUT),
+                    timeout: Some(self.max_time),
                     can_read_history: author.is_some(),
                 };
                 let text = self.db.query(&args.query, &options)?.into_json_within(MAX_TEXT);
@@ -162,7 +172,15 @@ impl Server {
                 })
             }
             "write" => match author {
-                Some(author) => Ok(parse::<Changes>(args)?.save(&self.db, author)?),
+                Some(author) => {
+                    let changes = parse::<Changes>(args)?;
+                    if !changes.only_remove()
+                        && let Some(reason) = self.disk.refusal(&self.db)
+                    {
+                        return Err(Failure::tool(reason));
+                    }
+                    Ok(changes.save(&self.db, author)?)
+                }
                 None => Err(Failure::UnknownTool),
             },
             "history" if author.is_some() => {

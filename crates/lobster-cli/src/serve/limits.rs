@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::mcp;
 use crate::pool::Pool;
 
 const MIB: u64 = 1 << 20;
@@ -39,6 +40,9 @@ pub struct Limits {
     responses: Arc<Semaphore>,
     /// The memory for the rows and groups of one query.
     pub query_memory: usize,
+    pub query_time: Duration,
+    /// The free bytes that the server keeps for deletes, when it is not the usual number.
+    pub disk_reserve: Option<u64>,
     /// The bytes for the page cache.
     pub cache: usize,
 }
@@ -66,6 +70,8 @@ impl Limits {
             requests: kib(memory / 64, MAX_REQUEST),
             responses: kib(memory / 8, MAX_RESPONSE),
             query_memory,
+            query_time: mcp::TIMEOUT,
+            disk_reserve: None,
             cache: (memory / 16).min(1024 * MIB) as usize,
             pool: Pool::new(query_places),
         }

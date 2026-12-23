@@ -171,6 +171,21 @@ fn insert(
 }
 
 impl Changes {
+    /// Returns `true` when the changes need no place for new data.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn only_remove(&self) -> bool {
+        let removes = |change: &Change| {
+            matches!(
+                change,
+                Change::Delete { .. }
+                    | Change::Purge { .. }
+                    | Change::KeepHistory { .. }
+                    | Change::RemoveHistory
+            )
+        };
+        self.dry_run || self.changes.iter().all(removes)
+    }
+
     /// Saves all changes, or none of them. Returns the answer as JSON.
     pub fn save(self, db: &Database, author: Author) -> Result<String> {
         if self.dry_run {

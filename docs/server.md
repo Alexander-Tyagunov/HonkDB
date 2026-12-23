@@ -275,7 +275,8 @@ token, no query and no value. When nobody reads the log, lines are lost and the 
 
 These metrics need an alarm:
 
-- `lobster_disk_free_bytes`: a commit fails when the disk is full.
+- `lobster_disk_free_bytes`: below 128 MiB, or 5% of a small disk, the server refuses new data with the status 507. Reading
+  and deleting still work.
 - `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup.
 - `lobster_requests_total` with a status of 500 or more.
 - `lobster_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.

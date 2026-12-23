@@ -1,8 +1,9 @@
 //! What the computer or the container gives: memory, and the kind and the free space of the disk.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use lobster_core::Database;
 
 const DEFAULT_MEMORY: u64 = 1 << 30;
 
@@ -31,6 +32,35 @@ pub fn memory() -> u64 {
     limit.unwrap_or(DEFAULT_MEMORY).min(most).max(256 << 20)
 }
 
+/// Below this number of free bytes, a server accepts only changes that remove data. Those need new
+/// pages too, so a disk that is completely full would stop them.
+const RESERVE: u64 = 128 << 20;
+
+/// The disk of the database.
+#[derive(Clone)]
+pub struct Disk {
+    path: PathBuf,
+    pub reserve: u64,
+}
+
+impl Disk {
+    pub fn new(path: PathBuf) -> Self {
+        // A small disk keeps 5% free.
+        let reserve = size(&path).map_or(RESERVE, |bytes| RESERVE.min(bytes / 20));
+        Self { path, reserve }
+    }
+
+    /// Returns the reason why there is no place for new data.
+    pub fn refusal(&self, db: &Database) -> Option<&'static str> {
+        let free = free_space(&self.path)?;
+        // The size of the database is only known between two commits, so do not wait for it when
+        // the disk has room.
+        let is_full =
+            free < self.reserve && free.saturating_add(db.usage().free_bytes) < self.reserve;
+        is_full.then_some("the disk is almost full, so the database only accepts deletes")
+    }
+}
+
 /// The bytes that this user can still write to the disk of `path`.
 #[cfg(unix)]
 pub fn free_space(path: &Path) -> Option<u64> {
@@ -38,8 +68,19 @@ pub fn free_space(path: &Path) -> Option<u64> {
     disk.f_bavail.checked_mul(disk.f_frsize)
 }
 
+#[cfg(unix)]
+fn size(path: &Path) -> Option<u64> {
+    let disk = rustix::fs::statvfs(path).ok()?;
+    disk.f_blocks.checked_mul(disk.f_frsize)
+}
+
 #[cfg(not(unix))]
 pub fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(not(unix))]
+fn size(_: &Path) -> Option<u64> {
     None
 }
 

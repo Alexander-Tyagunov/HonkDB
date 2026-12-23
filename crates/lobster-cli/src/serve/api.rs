@@ -22,9 +22,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::{OwnedSemaphorePermit, watch};
 
+use super::State;
 use super::limits::{self, Limits, MAX_REQUEST, MAX_RESPONSE};
 use super::metrics::Metrics;
-use super::{State, place};
+use super::place::{self, Disk};
 use crate::changes::Author;
 use crate::changes::Changes;
 use crate::history;
@@ -41,6 +42,7 @@ const TOOL_ERROR: &[u8] = b"\"isError\":true";
 pub struct App {
     db: Database,
     path: PathBuf,
+    disk: Disk,
     tokens: Tokens,
     pub limits: Limits,
     metrics: Metrics,
@@ -145,10 +147,16 @@ impl App {
         limits: Limits,
         backup_dir: Option<PathBuf>,
     ) -> Self {
+        let mut disk = Disk::new(path.clone());
+        if let Some(bytes) = limits.disk_reserve {
+            disk.reserve = bytes;
+        }
         let server = mcp::Server {
             db: db.clone(),
             allow_writes: false,
             max_memory: limits.query_memory,
+            max_time: limits.query_time,
+            disk: disk.clone(),
             pool: limits.pool.clone(),
         };
         // Each request has a token, which a browser on another page does not add. Thus the name of
@@ -166,7 +174,7 @@ impl App {
         }
         let state = watch::Sender::new(State::Running);
         let is_ready = AtomicBool::new(true);
-        Self { db, path, tokens, limits, metrics, backup_dir, mcp, state, is_ready }
+        Self { db, path, disk, tokens, limits, metrics, backup_dir, mcp, state, is_ready }
     }
 
     pub fn can_read(&self) -> bool {
@@ -303,6 +311,11 @@ impl App {
                 let author = author.ok_or_else(Reply::crashed)?;
                 self.blocking((held, place), move |app| {
                     let changes: Changes = parse(&body)?;
+                    if !changes.only_remove()
+                        && let Some(reason) = app.disk.refusal(&app.db)
+                    {
+                        return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, reason));
+                    }
                     changes
                         .save(&app.db, author)
                         .map(Reply::json)
@@ -362,7 +375,7 @@ impl App {
         let options = QueryOptions {
             max_rows: args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
-            timeout: Some(mcp::TIMEOUT),
+            timeout: Some(self.limits.query_time),
             can_read_history,
         };
         let result = self.db.query(&args.query, &options).map_err(|error| self.failed(&error))?;

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lobster_core::{Database, QueryOptions, Storage};
+use lobster_core::{Database, QueryOptions, Storage, Value};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value as Json, json};
@@ -42,6 +42,10 @@ impl Server {
     }
 
     async fn start_with(dir: PathBuf, db: Database, tls: Option<Tls>) -> Self {
+        Self::start_within(dir, db, tls, Limits::new(256 << 20)).await
+    }
+
+    async fn start_within(dir: PathBuf, db: Database, tls: Option<Tls>, limits: Limits) -> Self {
         db.change(|writer| {
             let fields = json!([{ "name": "name", "type": "string", "required": true }]);
             writer.create_collection("items", serde_json::from_value(fields).unwrap())
@@ -50,7 +54,6 @@ impl Server {
         let path = dir.join("shop.lobster");
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, Some(1)).unwrap());
-        let limits = Limits::new(256 << 20);
         let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -172,6 +175,71 @@ async fn each_role_can_do_only_its_part() {
     let page = format!("Origin: http://a.example\r\n{}", server.login(Role::Admin));
     let answer = exchange(server.connect().await, request("POST", "/v1/query", &page, query));
     assert_eq!(answer.await.0, 403);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_disk_still_permits_reads_and_deletes() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let item = [Value::Str("a".into())];
+    let mut limits = Limits::new(256 << 20);
+    limits.disk_reserve = Some(u64::MAX);
+    let server = Server::start_within(dir, db, None, limits).await;
+    server.db.change(move |writer| writer.insert("items", None, &item)).unwrap();
+
+    let delete = r#"{"op": "delete", "collection": "items", "id": 1}"#;
+    let insert = r#"{"op": "insert", "collection": "items", "record": {"name": "b"}}"#;
+    let write = async |changes: &str| {
+        let body = format!(r#"{{"changes": [{changes}]}}"#);
+        server.send(Role::Write, "POST", "/v1/write", &body).await
+    };
+    for changes in [insert.to_owned(), format!("{delete}, {insert}")] {
+        let (status, answer) = write(&changes).await;
+        assert_eq!(status, 507, "{answer}");
+        assert!(answer.contains("almost full"), "{answer}");
+    }
+    let call = format!(
+        r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {{"name": "write", "arguments": {{"changes": [{insert}]}}}}}}"#
+    );
+    let head =
+        format!("{}Accept: application/json, text/event-stream\r\n", server.login(Role::Write));
+    let answer = exchange(server.connect().await, request("POST", "/mcp", &head, &call)).await;
+    assert!(answer.1.contains("almost full"), "{answer:?}");
+    let query = r#"{"query": "items | agg count()"}"#;
+    let count = async || server.send(Role::Read, "POST", "/v1/query", query).await.1;
+    assert!(count().await.contains("[[1]]"));
+    assert_eq!(write(delete).await.0, 200);
+    assert!(count().await.contains("[[0]]"));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_query_stops_and_the_others_continue() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let mut limits = Limits::new(256 << 20);
+    limits.query_time = Duration::ZERO;
+    let server = Server::start_within(dir, db, None, limits).await;
+    server
+        .db
+        .change(|writer| {
+            for _ in 0..1000 {
+                writer.insert("items", None, &[Value::Str("a".into())])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    // The server looks at the clock after some rows, so a short query always ends.
+    for _ in 0..20 {
+        let long = r#"{"query": "items | where name != \"b\" | sort name | take 1"}"#;
+        let (status, answer) = server.send(Role::Read, "POST", "/v1/query", long).await;
+        assert_eq!(status, 400, "{answer}");
+        assert!(answer.contains("the query took more than"), "{answer}");
+        let short = r#"{"query": "items | take 1"}"#;
+        assert_eq!(server.send(Role::Read, "POST", "/v1/query", short).await.0, 200);
+    }
     server.stop().await;
 }
 

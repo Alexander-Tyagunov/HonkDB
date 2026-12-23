@@ -6,7 +6,7 @@ mod api;
 mod io;
 mod limits;
 mod metrics;
-mod place;
+pub mod place;
 #[cfg(test)]
 mod tests;
 mod tls;

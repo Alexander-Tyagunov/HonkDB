@@ -145,7 +145,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Undo { db, change } => owner::undo(&open(&db)?, change)?,
         Command::Purge { db, collection, id } => owner::purge(&open(&db)?, collection, id)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
-        Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, allow_writes)?,
+        Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, db, allow_writes)?,
         Command::Serve(args) => {
             serve::run(args, |path, cache| opened(path, Database::open_with_cache(path, cache)))?;
         }

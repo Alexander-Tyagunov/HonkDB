@@ -55,7 +55,7 @@ one commit with two syncs, which gives most of the speed without this risk.
 | B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | [deploy.md](deploy.md): 0.9 GB, backup 8 s, restore 5 s on a Mac | part: not measured on a cloud disk |
 | B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | done: `lobster-store/tests/format.rs` |
 | B5 | R | Files of each released version stay in the tests, and each new version opens them | `tests/old_files.rs` with a file of format 1 | part: one file, no released version yet |
-| B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | done: `lobster-core/tests/old_files.rs`. The app has no button for it |
+| B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | done: `lobster-core/tests/old_files.rs`, and a button in the app |
 
 The upload to object storage uses the tool of the cloud, with the identity of the machine. LobsterDB
 holds no cloud keys. The metric "age of the last backup" is the time of the newest checked copy.
@@ -70,7 +70,7 @@ account.
 |---|---|---|---|---|
 | S1 | T | `lobster serve` owns the file. A second process cannot open it | `tests/server.rs` | done |
 | S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | `tests/load.rs` with `LOAD_SECONDS=600` in a container with 1 GiB: 6,390 requests for each second | done |
-| S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address, a query that needs too much memory | part: no server test for the time of a query |
+| S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address, a query that needs too much memory or time | done |
 | S4 | T | A stop signal ends the running requests, and then closes the file | `serve/tests.rs` | done |
 | S5 | T | The program listens on `127.0.0.1`. Another address needs TLS, or a flag that names the danger. The container listens on all its addresses and has the same rule | `tests/server.rs`, and CI for the container | done |
 | S6 | T | `/healthz` and `/readyz` work without a token and give no data | `serve/tests.rs` | done |
@@ -80,7 +80,7 @@ account.
 | S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | ran by hand in a container: a FUSE disk was refused | part: no test in CI |
 | S11 | T | A failed sync ends the server with an error code | `serve/tests.rs` | done |
 | S12 | T | The memory limits come from the memory of the container. 20 heavy queries at the same time do not stop the process | `tests/load.rs` in a container with 1 GiB: 20 clients sort 63,000 rows each | done |
-| S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | test on a small disk | open |
+| S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | `serve/tests.rs`: a server that needs more free space than the disk has. The limit is 128 MiB | done |
 
 ## 4. Security
 
