@@ -1,8 +1,8 @@
 //! TLS 1.2 and 1.3 with a certificate from two PEM files.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use rustls::ServerConfig;
@@ -11,10 +11,10 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::version::{TLS12, TLS13};
 use tokio_rustls::TlsAcceptor;
 
-/// Free certificates change every few weeks, and the server must not need a new start.
-const LOOK_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 60 });
+use crate::log;
 
-type Stamp = [Option<SystemTime>; 2];
+/// The time and the size of the two files.
+type Stamp = [Option<(SystemTime, u64)>; 2];
 
 pub struct Tls {
     cert: PathBuf,
@@ -25,43 +25,43 @@ pub struct Tls {
 struct Current {
     config: Arc<ServerConfig>,
     stamp: Stamp,
-    looked_at: Instant,
 }
 
 impl Tls {
     pub fn load(cert: &Path, key: &Path) -> Result<Self> {
         let stamp = stamp(cert, key);
-        let config = config(cert, key)?;
-        let current = Mutex::new(Current { config, stamp, looked_at: Instant::now() });
+        let current = Mutex::new(Current { config: config(cert, key)?, stamp });
         Ok(Self { cert: cert.into(), key: key.into(), current })
     }
 
-    /// Uses the certificate that is in the files now. When the new one has an error, the server
-    /// continues with the old one and says so in the log.
     pub fn acceptor(&self) -> TlsAcceptor {
-        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
-        if current.looked_at.elapsed() > LOOK_AGAIN {
-            current.looked_at = Instant::now();
-            let stamp = stamp(&self.cert, &self.key);
-            if stamp != current.stamp {
-                match config(&self.cert, &self.key) {
-                    Ok(config) => {
-                        (current.config, current.stamp) = (config, stamp);
-                        super::log(&serde_json::json!({ "event": "new certificate" }));
-                    }
-                    // The next look tries again: one of the two files can be old.
-                    Err(error) => super::log(&serde_json::json!({
-                        "event": "error", "message": format!("{error:#}")
-                    })),
-                }
-            }
+        Arc::clone(&self.lock().config).into()
+    }
+
+    /// Uses the certificate that is in the files now, because free certificates change every few
+    /// weeks. When the new one has an error, the server continues with the old one.
+    pub fn refresh(&self) {
+        let stamp = stamp(&self.cert, &self.key);
+        if stamp == self.lock().stamp {
+            return;
         }
-        Arc::clone(&current.config).into()
+        match config(&self.cert, &self.key) {
+            Ok(config) => {
+                *self.lock() = Current { config, stamp };
+                log::line(&serde_json::json!({ "event": "new certificate" }));
+            }
+            // The next look tries again: one of the two files can be old.
+            Err(error) => log::error(&format!("{error:#}")),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Current> {
+        self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 fn stamp(cert: &Path, key: &Path) -> Stamp {
-    [cert, key].map(|path| path.metadata().and_then(|m| m.modified()).ok())
+    [cert, key].map(|path| path.metadata().and_then(|m| Ok((m.modified()?, m.len()))).ok())
 }
 
 fn config(cert: &Path, key: &Path) -> Result<Arc<ServerConfig>> {

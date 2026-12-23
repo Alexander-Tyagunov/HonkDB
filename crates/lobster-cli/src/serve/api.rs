@@ -1,9 +1,11 @@
 //! The requests: who can make them, what they do, and what the client gets.
 
 use std::convert::Infallible;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -25,7 +27,7 @@ use super::metrics::Metrics;
 use super::{State, place};
 use crate::changes::Changes;
 use crate::token::{Role, Token, Tokens};
-use crate::{describe, error_json, mcp};
+use crate::{describe, error_json, log, mcp};
 
 const DEFAULT_ROWS: usize = 1000;
 const MAX_ROWS: usize = 100_000;
@@ -42,6 +44,9 @@ pub struct App {
     backup_dir: Option<PathBuf>,
     mcp: StreamableHttpService<mcp::Server, LocalSessionManager>,
     pub state: watch::Sender<State>,
+    /// The result of the last look at the disk. It is one independent value, so the order of
+    /// other memory does not matter.
+    pub is_ready: AtomicBool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,8 +138,12 @@ impl App {
         limits: Limits,
         backup_dir: Option<PathBuf>,
     ) -> Self {
-        let server =
-            mcp::Server { db: db.clone(), allow_writes: false, max_memory: limits.query_memory };
+        let server = mcp::Server {
+            db: db.clone(),
+            allow_writes: false,
+            max_memory: limits.query_memory,
+            pool: limits.pool.clone(),
+        };
         // Each request has a token, which a browser on another page does not add. Thus the name of
         // the host is not a protection here. `check_and_run` refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
@@ -149,7 +158,12 @@ impl App {
             metrics.backup_done(at);
         }
         let state = watch::Sender::new(State::Running);
-        Self { db, path, tokens, limits, metrics, backup_dir, mcp, state }
+        let is_ready = AtomicBool::new(true);
+        Self { db, path, tokens, limits, metrics, backup_dir, mcp, state, is_ready }
+    }
+
+    pub fn can_read(&self) -> bool {
+        self.db.read().is_ok()
     }
 
     fn failed(&self, error: &Error) -> Reply {
@@ -159,7 +173,7 @@ impl App {
             }
             // The text can name files and pages, which are for the owner and not for the client.
             error => {
-                super::log(&serde_json::json!({ "event": "error", "message": error.to_string() }));
+                log::error(&error.to_string());
                 self.stop_after_failed_sync();
                 Reply::error(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -183,8 +197,7 @@ impl App {
         });
         let found = secret.and_then(|secret| {
             self.tokens.find(secret).unwrap_or_else(|error| {
-                let message = format!("{error:#}");
-                super::log(&serde_json::json!({ "event": "error", "message": message }));
+                log::error(&format!("{error:#}"));
                 None
             })
         });
@@ -199,7 +212,13 @@ impl App {
         Ok(token)
     }
 
-    async fn read_body(&self, body: Incoming) -> Step<(Bytes, OwnedSemaphorePermit)> {
+    /// Reads the body, and reserves its place in the memory.
+    async fn read_body(&self, route: Route, body: Incoming) -> Step<(Bytes, OwnedSemaphorePermit)> {
+        // Without this check, a client without a token could take the memory for all requests.
+        if !matches!(route, Route::Query | Route::Write | Route::Mcp) && !body.is_end_stream() {
+            let message = "this request has no body";
+            return Err(Reply::error(StatusCode::PAYLOAD_TOO_LARGE, message));
+        }
         let too_large = || {
             let message = format!("a request can have {} MiB", MAX_REQUEST >> 20);
             Reply::error(StatusCode::PAYLOAD_TOO_LARGE, &message)
@@ -242,7 +261,8 @@ impl App {
         match route {
             Route::Health => Ok(Reply::text("ok\n")),
             Route::Ready => {
-                let is_ready = *self.state.borrow() == State::Running && self.db.read().is_ok();
+                let is_running = *self.state.borrow() == State::Running;
+                let is_ready = is_running && self.is_ready.load(Ordering::Relaxed);
                 if is_ready { Ok(Reply::text("ok\n")) } else { Err(Reply::busy()) }
             }
             Route::Metrics => {
@@ -261,7 +281,12 @@ impl App {
             }
             Route::Query => {
                 let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
-                self.blocking((held, place), move |app| app.query(&body)).await
+                let app = Arc::clone(&self);
+                let query = move || {
+                    let _held = (held, place);
+                    app.query(&body)
+                };
+                self.limits.pool.run(query).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
             Route::Write => {
                 let place = limits::place(&self.limits.writes).await.ok_or_else(Reply::busy)?;
@@ -317,12 +342,10 @@ impl App {
             timeout: Some(mcp::TIMEOUT),
         };
         let result = self.db.query(&args.query, &options).map_err(|error| self.failed(&error))?;
-        let text = result.to_json();
-        if text.len() > MAX_RESPONSE {
+        result.into_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
-            return Err(Reply::error(StatusCode::BAD_REQUEST, message));
-        }
-        Ok(Reply::json(text))
+            Reply::error(StatusCode::BAD_REQUEST, message)
+        })
     }
 
     /// The server makes the name, so a client cannot choose a place on the disk.
@@ -331,6 +354,12 @@ impl App {
             let message = "the server has no directory for backups, start it with --backup-dir";
             return Err(Reply::error(StatusCode::CONFLICT, message));
         };
+        // When the database is on the same disk, a full one would also stop its commits.
+        let needed = self.db.usage().bytes / 4 * 5;
+        if place::free_space(dir).is_some_and(|free| free < needed) {
+            let message = "the disk has not enough free space for a backup";
+            return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, message));
+        }
         let time = Timestamp::now().to_string();
         let time: String = time.chars().filter(char::is_ascii_alphanumeric).collect();
         let name = format!("{}-{time}.lobster", stem(&self.path));
@@ -354,13 +383,19 @@ fn stem(path: &Path) -> String {
 fn newest_backup(dir: &Path, db: &Path) -> Option<SystemTime> {
     let start = format!("{}-", stem(db));
     let files = std::fs::read_dir(dir).ok()?.filter_map(Result::ok);
-    let ours = files.filter(|file| file.file_name().to_string_lossy().starts_with(&start));
+    let ours = files.filter(|file| {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        // A backup that is not complete has another end.
+        name.starts_with(&start) && name.ends_with(".lobster")
+    });
     ours.filter_map(|file| file.metadata().ok()?.modified().ok()).max()
 }
 
 /// Checks and runs one request, and writes one line to the log.
 pub async fn answer(
     app: Arc<App>,
+    from: IpAddr,
     request: Request<Incoming>,
 ) -> Response<BoxBody<Bytes, Infallible>> {
     let start = Instant::now();
@@ -380,8 +415,9 @@ pub async fn answer(
     let time = start.elapsed();
     app.metrics.add(name, reply.status.as_u16(), time);
     // The log has no text that the client chose.
-    super::log(&serde_json::json!({
+    log::line(&serde_json::json!({
         "time": Timestamp::now().to_string(),
+        "from": from.to_canonical().to_string(),
         "route": name,
         "status": reply.status.as_u16(),
         "ms": (time.as_secs_f64() * 1e5).round() / 100.0,
@@ -423,7 +459,7 @@ async fn check_and_run(
         parts.extensions.insert(token.role);
         *user = Some(token.name);
     }
-    let body = app.read_body(body).await?;
+    let body = app.read_body(route, body).await?;
     // A client that goes away must not stop a request halfway: its place would be free too early.
     let task = tokio::spawn(Arc::clone(app).run(route, parts, body));
     task.await.unwrap_or_else(|_| Err(Reply::crashed()))

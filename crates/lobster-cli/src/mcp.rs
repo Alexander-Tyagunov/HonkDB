@@ -17,8 +17,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use crate::changes::Changes;
+use crate::pool::Pool;
 use crate::token::Role;
-use crate::{describe, error_json};
+use crate::{describe, error_json, log};
 
 const DEFAULT_ROWS: usize = 100;
 /// More rows than this fill the context of an agent and help nobody.
@@ -26,8 +27,8 @@ const MAX_ROWS: usize = 1000;
 const MAX_TEXT: usize = 1 << 20;
 const MAX_MEMORY: usize = 256 << 20;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
-/// The limit for calls that run at the same time. The protocol uses two of these threads.
-const MAX_THREADS: usize = 6;
+/// The number of calls that run at the same time.
+const MAX_CALLS: usize = 4;
 
 const INSTRUCTIONS: &str = "\
 A LobsterDB database. Call describe first to see the collections, fields and links. \
@@ -57,6 +58,7 @@ pub struct Server {
     /// For a client without a token, on the standard input.
     pub allow_writes: bool,
     pub max_memory: usize,
+    pub pool: Pool,
 }
 
 #[derive(Deserialize)]
@@ -68,12 +70,11 @@ struct QueryArgs {
 
 /// Serves the database until the client closes the connection.
 pub fn run(db: Database, allow_writes: bool) -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .max_blocking_threads(MAX_THREADS)
-        .build()?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
-        let service = Server { db, allow_writes, max_memory: MAX_MEMORY }.serve(stdio()).await?;
+        let service =
+            Server { db, allow_writes, max_memory: MAX_MEMORY, pool: Pool::new(MAX_CALLS) };
+        let service = service.serve(stdio()).await?;
         service.waiting().await?;
         Ok(())
     })
@@ -128,12 +129,10 @@ impl Server {
                 let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
                 let options =
                     QueryOptions { max_rows, max_memory: self.max_memory, timeout: Some(TIMEOUT) };
-                let text = self.db.query(&args.query, &options)?.to_json();
-                if text.len() > MAX_TEXT {
-                    let message = "the result is larger than 1 MiB: select fewer fields or rows";
-                    return Err(Failure::tool(message));
-                }
-                Ok(text)
+                let text = self.db.query(&args.query, &options)?.into_json_within(MAX_TEXT);
+                text.ok_or_else(|| {
+                    Failure::tool("the result is larger than 1 MiB: select fewer fields or rows")
+                })
             }
             "write" if allow_writes => Ok(parse::<Changes>(args)?.save(&self.db)?),
             _ => Err(Failure::UnknownTool),
@@ -206,7 +205,11 @@ impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         match error {
             Error::Input(input) => Self::Tool(error_json(&input)),
-            other => Self::tool(&other.to_string()),
+            // The text can name files, which are for the owner and not for the client.
+            other => {
+                log::error(&other.to_string());
+                Self::tool("the database cannot use its file, see the log")
+            }
         }
     }
 }
@@ -240,8 +243,9 @@ impl ServerHandler for Server {
         let (server, can_write) = (self.clone(), self.can_write(&context));
         let (name, args) = (request.name.clone(), request.arguments.unwrap_or_default());
         // A long query must not stop the protocol loop.
-        let result = tokio::task::spawn_blocking(move || server.call(&name, args, can_write)).await;
-        let result = result.map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let result = self.pool.run(move || server.call(&name, args, can_write)).await;
+        let result =
+            result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))?;
         match result {
             Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
             Err(Failure::Tool(text)) => {

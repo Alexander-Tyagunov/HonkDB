@@ -64,6 +64,8 @@ impl Metrics {
         if let Some(bytes) = free_space {
             one("disk_free_bytes", "gauge", "Free space on the disk", bytes);
         }
+        let lost = crate::log::lost();
+        one("log_lines_lost_total", "counter", "Lines of the log that nobody read", lost);
         if let Some(at) = counts.last_backup {
             let seconds = at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
             let help = "Time of the newest checked backup";

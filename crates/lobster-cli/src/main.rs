@@ -5,7 +5,9 @@ mod changes;
 mod describe;
 mod export;
 mod import;
+mod log;
 mod mcp;
+mod pool;
 mod serve;
 mod shell;
 mod table;
@@ -124,7 +126,9 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Shell { db } => shell::run(&open(&db)?)?,
         Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, allow_writes)?,
-        Command::Serve(args) => serve::run(args, open)?,
+        Command::Serve(args) => {
+            serve::run(args, |path, cache| opened(path, Database::open_with_cache(path, cache)))?;
+        }
         Command::Token(command) => token::run(command)?,
     }
     Ok(ExitCode::SUCCESS)
@@ -149,7 +153,11 @@ fn create(path: &Path) -> Result<Database> {
 }
 
 fn open(path: &Path) -> Result<Database> {
-    let db = Database::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    opened(path, Database::open(path))
+}
+
+fn opened(path: &Path, db: lobster_core::Result<Database>) -> Result<Database> {
+    let db = db.with_context(|| format!("cannot open {}", path.display()))?;
     if db.is_recovered() {
         eprintln!(
             "warning: one of the two meta pages of {} is damaged. After a power cut this is normal. \
@@ -178,7 +186,7 @@ fn check(path: &Path) -> Result<()> {
 fn print_query(db: &Database, query: &str, max_rows: usize) -> Result<ExitCode> {
     match db.query(query, &QueryOptions { max_rows, ..QueryOptions::default() }) {
         Ok(result) => {
-            writeln!(io::stdout(), "{}", result.to_json())?;
+            writeln!(io::stdout(), "{}", result.into_json())?;
             Ok(ExitCode::SUCCESS)
         }
         Err(Error::Input(error)) => {

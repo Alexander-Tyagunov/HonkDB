@@ -4,6 +4,8 @@
 //! ```bash
 //! LOAD_SECONDS=600 cargo test --release -p lobster-cli --test load -- --ignored --nocapture
 //! ```
+//!
+//! `LOAD_MEMORY=1024` gives the server the option `--memory 1024`.
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
@@ -74,6 +76,7 @@ fn start(db: &Path) -> (Child, String) {
         .arg("serve")
         .arg(db)
         .args(["--listen", "127.0.0.1:0"])
+        .args(env::var("LOAD_MEMORY").iter().flat_map(|mib| ["--memory", mib]))
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();

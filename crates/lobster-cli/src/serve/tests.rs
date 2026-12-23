@@ -252,6 +252,26 @@ async fn slow_and_large_requests_end() {
     server.stop().await;
 }
 
+/// A client without a token must not take the memory that others need for their requests.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_a_body_cannot_announce_one() {
+    let server = Server::start().await;
+    let mut open = Vec::new();
+    for path in ["/healthz", "/readyz"].repeat(8) {
+        let mut stream = server.connect().await;
+        let head = format!("GET {path} HTTP/1.1\r\nHost: a\r\nContent-Length: 4194304\r\n\r\n");
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let mut status = [0; 12];
+        stream.read_exact(&mut status).await.unwrap();
+        assert_eq!(&status[9..], b"413");
+        open.push(stream);
+    }
+    let start = Instant::now();
+    assert_eq!(server.insert(Role::Write, "a").await.0, 200);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_does_not_read_loses_its_connection() {
     let server = Server::start().await;
@@ -381,10 +401,13 @@ async fn tls_works_and_takes_a_new_certificate() {
     assert!(!answer.starts_with(b"HTTP"));
 
     let second = make();
+    // The server looks at the files every 50 ms in a test.
+    sleep(Duration::from_millis(500)).await;
     assert_eq!(tls_health(&server, &second).await, Some(200));
     assert_eq!(tls_health(&server, &first).await, None);
     // A broken file must not stop the server.
     fs::write(&files[0], "").unwrap();
+    sleep(Duration::from_millis(500)).await;
     assert_eq!(tls_health(&server, &second).await, Some(200));
     server.stop().await;
 }

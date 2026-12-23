@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use clap::{Subcommand, ValueEnum};
-use lobster_core::Date;
+use lobster_core::{Date, sync_parent};
 use serde::{Deserialize, Serialize};
 
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
@@ -173,7 +173,9 @@ fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Resul
         change(&mut file)?;
         out.write_all(&serde_json::to_vec_pretty(&file)?)?;
         out.sync_all()?;
-        Ok(fs::rename(&new, &path)?)
+        fs::rename(&new, &path)?;
+        // After a power cut, a removed token must not come back.
+        Ok(sync_parent(&path)?)
     })();
     if result.is_err() {
         // This function made the file.
@@ -196,9 +198,21 @@ pub struct Tokens {
     loaded: Mutex<Loaded>,
 }
 
+/// The time, the size and the number of the file. Each change makes a new file, so the number
+/// changes also when the time and the size stay equal.
+type Stamp = (SystemTime, u64, u64);
+
+fn stamp(file: &fs::Metadata) -> io::Result<Stamp> {
+    #[cfg(unix)]
+    let number = std::os::unix::fs::MetadataExt::ino(file);
+    #[cfg(not(unix))]
+    let number = 0;
+    Ok((file.modified()?, file.len(), number))
+}
+
 #[derive(Default)]
 struct Loaded {
-    stamp: Option<(SystemTime, u64)>,
+    stamp: Option<Stamp>,
     by_hash: HashMap<String, Token>,
 }
 
@@ -210,7 +224,7 @@ impl Tokens {
     /// Finds a valid token. An error in the file refuses all tokens.
     pub fn find(&self, secret: &str) -> Result<Option<Token>> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        let stamp = fs::metadata(&self.path).and_then(|m| Ok((m.modified()?, m.len()))).ok();
+        let stamp = fs::metadata(&self.path).and_then(|file| stamp(&file)).ok();
         if stamp.is_none() || stamp != loaded.stamp {
             *loaded = Loaded::default();
             let tokens = read(&self.path)?.tokens;

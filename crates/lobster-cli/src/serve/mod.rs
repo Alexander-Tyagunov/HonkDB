@@ -11,10 +11,10 @@ mod place;
 mod tests;
 mod tls;
 
-use std::io::Write;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -26,16 +26,21 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
+use crate::log;
 use crate::token::Tokens;
 use api::App;
 use limits::Limits;
 use tls::Tls;
 
 /// The time for a TLS handshake, and for the head of a request. It also ends idle connections.
-const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 /// The time that running requests get after a stop signal. It is longer than a query can take.
 const STOP_TIME: Duration = Duration::from_secs(35);
 const MAX_HEAD: usize = 16 << 10;
+/// The time between two looks at the database and at the certificate files.
+const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
+/// A disk that needs more time than this is not ready.
+const LOOK_TIME: Duration = Duration::from_secs(5);
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -59,7 +64,8 @@ pub struct Args {
     /// Let an admin token write backups to this directory
     #[arg(long)]
     backup_dir: Option<PathBuf>,
-    /// The memory for the server in MiB. The default is the limit of the container, or 1024
+    /// The memory for the server in MiB. The default is the limit of the container or service, or
+    /// 1024. It is at most 70% of the computer
     #[arg(long, value_parser = clap::value_parser!(u32).range(256..))]
     memory: Option<u32>,
 }
@@ -73,7 +79,8 @@ enum State {
     Failed,
 }
 
-pub fn run(args: Args, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
+/// `open` gets the path of the database and the bytes for the page cache.
+pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<()> {
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
         _ => None,
@@ -85,7 +92,8 @@ pub fn run(args: Args, open: impl FnOnce(&Path) -> Result<Database>) -> Result<(
             args.listen
         );
     }
-    let db = open(&args.db)?;
+    let limits = Limits::new(args.memory.map_or_else(place::memory, |mib| u64::from(mib) << 20));
+    let db = open(&args.db, limits.cache)?;
     if let Some(kind) = place::network_disk(&args.db)?
         && !args.allow_network_disk
     {
@@ -104,10 +112,9 @@ pub fn run(args: Args, open: impl FnOnce(&Path) -> Result<Database>) -> Result<(
     if tokens.is_empty() {
         eprintln!("there are no tokens yet: lobster token add {} NAME", args.db.display());
     }
-    let limits = Limits::new(args.memory.map_or_else(place::memory, |mib| u64::from(mib) << 20));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .max_blocking_threads(limits.threads())
+        .max_blocking_threads(limits::THREADS)
         .build()?;
     let app = App::new(db, args.db, tokens, limits, args.backup_dir);
     let state = runtime.block_on(async {
@@ -116,8 +123,9 @@ pub fn run(args: Args, open: impl FnOnce(&Path) -> Result<Database>) -> Result<(
             .with_context(|| format!("cannot listen on {}", args.listen))?;
         serve(listener, tls, app, stop_signal()).await
     });
-    // A backup that still runs is not complete, and thus not a database. Do not wait for it.
+    // A backup that still runs has the name of a partial one. Do not wait for it.
     runtime.shutdown_timeout(Duration::from_secs(1));
+    log::flush();
     match state? {
         State::Failed => bail!("the disk failed during a commit, so the server stopped"),
         _ => Ok(()),
@@ -131,62 +139,96 @@ async fn serve(
     app: App,
     stop: impl Future<Output = ()>,
 ) -> Result<State> {
-    let app = Arc::new(app);
+    let (app, tls) = (Arc::new(app), tls.map(Arc::new));
     let mut state = app.state.subscribe();
     let scheme = if tls.is_some() { "https" } else { "http" };
-    log(&serde_json::json!({
+    log::line(&serde_json::json!({
         "event": "start", "address": format!("{scheme}://{}", listener.local_addr()?)
     }));
+    let watch = tokio::spawn(watch(Arc::clone(&app), tls.clone()));
     let mut connections = JoinSet::new();
     tokio::pin!(stop);
     loop {
         let accepted = tokio::select! {
             accepted = listener.accept() => accepted,
             () = &mut stop => {
-                app.state.send_replace(State::Stopping);
+                // A failed disk is the more important reason.
+                app.state.send_if_modified(|state| {
+                    let is_running = *state == State::Running;
+                    if is_running {
+                        *state = State::Stopping;
+                    }
+                    is_running
+                });
                 break;
             }
             _ = state.wait_for(|state| *state != State::Running) => break,
             Some(_) = connections.join_next() => continue,
         };
-        let Ok((stream, _)) = accepted else {
+        let Ok((stream, from)) = accepted else {
             // Usually there are too many open files. Some connections must end first.
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
+        let from = from.ip();
         // Without a free place, the new connection closes. The others continue.
-        let Ok(place) = Arc::clone(&app.limits.connections).try_acquire_owned() else { continue };
+        let Some(place) = app.limits.connection(from) else { continue };
         let _ = stream.set_nodelay(true);
-        let (app, acceptor) = (Arc::clone(&app), tls.as_ref().map(Tls::acceptor));
+        let (app, acceptor) = (Arc::clone(&app), tls.as_ref().map(|tls| tls.acceptor()));
         connections.spawn(async move {
             let _place = place;
             match acceptor {
-                None => connection(stream, app).await,
+                None => connection(stream, from, app).await,
                 Some(acceptor) => {
                     let handshake = tokio::time::timeout(HEAD_TIME, acceptor.accept(stream));
                     if let Ok(Ok(stream)) = handshake.await {
-                        connection(stream, app).await;
+                        connection(stream, from, app).await;
                     }
                 }
             }
         });
     }
     drop(listener);
+    watch.abort();
     let all = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(STOP_TIME, all).await;
     let last = *app.state.borrow();
-    log(&serde_json::json!({ "event": "stop", "reason": format!("{last:?}").to_lowercase() }));
+    log::line(&serde_json::json!({
+        "event": "stop", "reason": format!("{last:?}").to_lowercase()
+    }));
     Ok(last)
 }
 
-async fn connection<S>(stream: S, app: Arc<App>)
+/// Looks at the files again and again, so that no request must wait for a slow disk.
+async fn watch(app: Arc<App>, tls: Option<Arc<Tls>>) {
+    loop {
+        let (look, files) = (Arc::clone(&app), tls.clone());
+        let look = tokio::task::spawn_blocking(move || {
+            if let Some(tls) = files {
+                tls.refresh();
+            }
+            look.can_read()
+        });
+        tokio::pin!(look);
+        let result = tokio::time::timeout(LOOK_TIME, look.as_mut()).await;
+        let is_late = result.is_err();
+        app.is_ready.store(matches!(result, Ok(Ok(true))), Ordering::Relaxed);
+        if is_late {
+            // One look at a time, or they would take all threads.
+            let _ = look.await;
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
+    }
+}
+
+async fn connection<S>(stream: S, from: IpAddr, app: Arc<App>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut state = app.state.subscribe();
     let service = service_fn(move |request| {
         let app = Arc::clone(&app);
-        async move { Ok::<_, std::convert::Infallible>(api::answer(app, request).await) }
+        async move { Ok::<_, std::convert::Infallible>(api::answer(app, from, request).await) }
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
@@ -222,9 +264,4 @@ async fn stop_signal() {
 #[cfg(not(unix))]
 async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
-}
-
-/// One line of JSON. The server continues when nobody reads its log.
-fn log(line: &serde_json::Value) {
-    let _ = writeln!(std::io::stderr(), "{line}");
 }
