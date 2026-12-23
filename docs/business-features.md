@@ -1,0 +1,289 @@
+# Business features
+
+What a small business needs from a database, what LobsterDB has now, and what comes next. The sources
+are the official documents of PostgreSQL, SQLite, Gel, Airtable, Baserow, Notion, Stripe and the
+standards. Each link was read in December 2026. A line that no source confirms says **our choice**.
+
+Status: `now`, `planned`. Milestones: **F** (stored types, before the first release), **S** (server),
+**M3** (safe writes and history), **M4** (search and reports).
+
+## Rules for all features
+
+1. **One text form.** The text that `describe` prints is also the text that creates the schema. A
+   person and an agent learn it one time.
+2. **Nothing hidden.** A default, a trigger or a computed field that changed a record is in the result
+   of the write.
+3. **An error tells the correction**: the field, the value, the rule and the accepted values.
+4. **A program that does not know a feature must refuse the file.** Today an older program ignores an
+   unknown word in the schema, so it would write a record that breaks a `unique` rule. See
+   [File format](#file-format).
+
+```
+collection invoices
+  number:   auto "INV-{year}-{0000}"
+  customer: link customers, required
+  status:   choice [draft, sent, paid, void] = draft
+  total:    money EUR, required
+  issued:   date = today()
+  due:      date = issued + 14
+  overdue:  bool := status = "sent" and due < today()
+  check total >= 0 "the total cannot be negative"
+```
+
+`=` gives a default, which a person can change. `:=` gives a computed field, which nobody can write.
+
+## Summary
+
+| Feature | Now | Next | Milestone |
+|---|---|---|---|
+| Dates | type, `year` `month` `round`, plus and minus days | month steps, weeks, quarters, workdays | F |
+| Timestamps and time zones | UTC only; `today()` is the UTC day | zone of the database, `date(t, zone)`, `appointment` type | F |
+| Choices (enums) | text | `choice [...]` with stable numbers and an order | F |
+| Money | exact decimal, 9 digits | `money EUR`, and `money` with a currency for each value | F |
+| Required, unique, checks | links must exist | `required`, `unique`, `check` | F |
+| Defaults and computed fields | no | `= value` and `:= expression` | F |
+| Automatic numbers | the `id` | `auto "INV-{year}-{0000}"`, no gaps | F |
+| Files | no | `file` type, stored in the database, with a size limit | F |
+| Trash and restore | no | delete moves to the trash for 30 days | M3 |
+| History and audit | no | who, when, before and after; `as of`; undo | M3 |
+| Triggers | no | `on insert`, `on update`, `on delete` in the same transaction | S |
+| Scheduled actions | no | `every day at 09:00` with a time zone | S |
+| Webhooks | no | signed, repeated, safe against SSRF | S |
+| Roles and row rules | no | read, write, admin, and a `where` for each role | S |
+| Repeating dates | no | `repeat` rules, a part of RFC 5545 | S |
+| Full-text search | `contains`, `starts_with` | `search` with an index | M4 |
+| Reports and exports | charts, CSV and JSON | saved queries, export that is safe for spreadsheets | M4 |
+
+## Dates and time zones (F)
+
+A design needs three kinds of time, and must not mix them:
+
+| Kind | Type | Example |
+|---|---|---|
+| A thing that happened | `timestamp`, UTC | an order was paid |
+| A calendar day | `date`, no zone | a birthday, a due date |
+| A future local time | `appointment`: local time and zone name | the dentist on 3 May at 09:00 in Paris |
+
+A future local time must keep the zone **name**. An offset alone is not sufficient, because
+governments change the rules ([RFC 9557](https://www.rfc-editor.org/rfc/rfc9557.html)). PostgreSQL
+keeps only the UTC instant and not the zone
+([documentation](https://www.postgresql.org/docs/current/datatype-datetime.html)). Gel keeps the
+instant and the local types strictly apart ([documentation](https://docs.geldata.com/reference/stdlib/datetime)).
+
+```
+orders | where date(paid, "Europe/Berlin") = today()
+invoices | where due < today() and status = "sent" | select number, late = today() - due
+invoices | select number, reminder = workdays(due, 3)
+subscriptions | select id, next = add_months(started, 1)
+```
+
+- **The database has a zone.** `today()`, `date(t)` and `month(t)` use it. The default is UTC, so
+  existing queries keep their result.
+- **Month steps** go to the last day of a short month: 31 January plus one month is 28 February.
+  PostgreSQL and Gel do the same.
+- **Clock changes.** A local time that occurs two times means the first one. A local time that does not
+  exist uses the offset from before the gap ([RFC 5545, 3.3.5](https://www.rfc-editor.org/rfc/rfc5545)).
+- **Holidays** are data: a normal collection with a date field. The time zone database has none, and we
+  found no official list. `workdays(d, n, holidays)` takes it, as `WORKDAY` in
+  [Airtable](https://support.airtable.com/docs/formula-field-reference) does.
+- **Time zone data changes** a few times each year, sometimes with little notice
+  ([IANA](https://data.iana.org/time-zones/tz-link.html)). The program contains the data, and shows its
+  version in `describe` and in the metrics. An `appointment` stores the local time and the zone, and
+  its instant is computed on read. Thus new rules correct it without a change to the file. An index on
+  such a field uses the local time (**our choice**).
+
+## Choices (F)
+
+```
+status: choice [draft, sent, paid, void] = draft
+
+orders | group status | agg count() | sort status      # in the order of the list
+```
+
+- A record stores the number of the choice. A new name changes the schema and no record.
+- `sort`, `<` and `>` use the order of the list. PostgreSQL has the same rule, but cannot remove or
+  reorder a value ([documentation](https://www.postgresql.org/docs/current/datatype-enum.html)). Here
+  the position is separate from the number, so both are possible. A new order builds the index again.
+- A write with an unknown name fails, and the error gives the nearest name. Airtable has the same rule
+  and creates the choice only with an extra flag
+  ([documentation](https://airtable.com/developers/web/api/field-model)). An agent that writes `payed`
+  must not make a new choice.
+- To remove a choice that records use, you name its replacement. Baserow makes these cells empty
+  ([documentation](https://baserow.io/user-docs/single-select-field)), which loses data without a word.
+
+## Money (F)
+
+```
+total: money EUR          # one currency for the field
+paid:  money              # a currency for each value: "12.50 USD"
+
+payments | group currency(paid) | agg sum(paid)
+```
+
+- The value is an exact decimal, never a float.
+- The number of digits comes from ISO 4217: 2 for EUR, 0 for JPY. A fixed factor of 100 is wrong
+  ([Stripe](https://docs.stripe.com/currencies)). A write with too many digits fails.
+- `sum` over two currencies is an error with the hint to group by currency. A silent sum is the worst
+  answer that a money column can give.
+- **No automatic exchange rates.** Store the rate in the record on the day of the sale (**our choice**):
+  `total_eur: money EUR := round(amount(paid) * rate, 2)`.
+
+## Required, unique, checks, defaults, computed fields (F)
+
+- `required`: null is not permitted. `unique`: an index refuses a second equal value.
+- **Two nulls do not conflict** in a `unique` field. This is also the default of
+  [PostgreSQL](https://www.postgresql.org/docs/current/ddl-constraints.html).
+- **A check must be true.** In PostgreSQL a check also passes when its result is null. LobsterQuery has
+  no third truth value, so `total >= 0` is false for null and the write fails.
+- `unique (customer, month)` for more than one field.
+- A new rule on existing data first reads all records. If some break the rule, nothing changes, and the
+  error gives the number and the first ten ids.
+- A computed field uses only its own record. It is computed on read and takes no space. One that does
+  not use `today()` or `now()` can have an index. PostgreSQL has the same limits
+  ([documentation](https://www.postgresql.org/docs/current/ddl-generated-columns.html)).
+
+## Automatic numbers (F)
+
+```
+number: auto "INV-{year}-{0000}"      # INV-2026-0001, starts again each year
+```
+
+The EU asks for a sequential number, in one or more series, that identifies the invoice
+([Directive 2006/112/EC, article 226](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32006L0112)).
+A PostgreSQL sequence cannot give numbers without gaps
+([documentation](https://www.postgresql.org/docs/current/functions-sequence.html)), because it does not
+go back after a failure. LobsterDB has one writer, so the counter is a part of the same commit as the
+record. A failed write leaves no gap.
+
+A record with an automatic number cannot be deleted for ever. It stays with the status `void`. This is
+**our choice**; the law of your country can ask for more, so ask your accountant.
+
+## Files (F)
+
+`photo: file` stores the bytes, the name, the media type and the SHA-256. One file has a maximum of
+25 MB by default (**our choice**). The content is in the database file, so a backup has everything. A
+query returns the name and the size and never the bytes. The server sends a file as a download and never
+shows it as a page, so an HTML file cannot run in the browser.
+
+## Trash, history and audit (M3)
+
+```
+lobster undo 1841
+orders as of "2026-12-01" | agg sum(total)
+history orders 42
+```
+
+- Delete moves a record to the trash. The default is 30 days, as in
+  [Notion](https://www.notion.com/help/duplicate-delete-and-restore-content); Airtable has
+  [7 days](https://support.airtable.com/docs/managing-trash-in-airtable) and Baserow
+  [3 days](https://baserow.io/user-docs/data-recovery-and-deletion).
+- A record in the trash does not hold its `unique` value. A restore that conflicts gives an error.
+- `purge` deletes for ever and also removes the history. The law can require it for personal data.
+- The history has the token or the user, the time, the fields before and after, and the reason that an
+  agent gave. No command changes a line of the history.
+
+## Triggers (S)
+
+```
+on update orders when status = "paid" and old.status != "paid"
+  insert payments { order: id, amount: total, at: now() }
+```
+
+- A trigger is LobsterQuery with a write, and not a script. It cannot use the network, files or a
+  loop.
+- It runs **in the same transaction**. An error stops the complete write.
+- Triggers of one event run in the order of the schema. PostgreSQL uses the alphabet
+  ([documentation](https://www.postgresql.org/docs/current/trigger-definition.html)).
+- A trigger does not start itself again, which is also the default of
+  [SQLite](https://www.sqlite.org/pragma.html). A chain has a maximum of 8 steps, 10,000 changed
+  records and 1 second. After a limit, the complete write fails.
+- The result of the write lists each trigger that ran and what it changed. A dry run shows it before.
+
+## Scheduled actions (S)
+
+```
+every day at 09:00 "Europe/Berlin"
+  update invoices where status = "sent" and due < today() set reminder = today()
+```
+
+- The server runs them. The app and the command line do not, and `describe` says so.
+- Each run has the name `<action>/<planned time>`. This name is saved in the commit of the run, so a
+  restart cannot run it two times.
+- **After a stop, a missed action runs one time**, not one time for each missed day. systemd does this
+  with `Persistent=`
+  ([documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)).
+  `skip missed` turns it off.
+- A clock change follows the rules above: never two times, never zero times.
+- Each run is in the log with its time, its result and the number of changed records.
+
+## Webhooks (S)
+
+- A trigger or a schedule puts a message into an outbox in the same commit. The server sends it after
+  the commit. A failed write thus sends nothing, and a crash loses nothing.
+- The format is [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md):
+  `webhook-id`, `webhook-timestamp` and `webhook-signature` with HMAC-SHA256 over all three parts.
+- A message can arrive two times or in another order. The receiver uses `webhook-id` to find a repeat.
+- Repeats become slower, and stop after three days. Only a `2xx` answer is a success.
+- **SSRF.** Only `https`, only hosts that the admin listed, no redirects. The server resolves the name,
+  refuses private, loopback, link-local and metadata addresses, and connects to the address that it
+  checked ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)).
+
+## Roles and row rules (S)
+
+```
+role sales
+  read  customers, orders
+  write orders where owner = me()
+```
+
+- A role without a line for a collection cannot see it. The same query gives an "unknown collection"
+  error, so the name does not leak.
+- A rule filters what a role reads and also what it writes. PostgreSQL has the same model
+  ([documentation](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
+- **A known leak:** a `unique` error can tell that a hidden record exists. PostgreSQL documents the same
+  leak. The error text gives no value, and `SECURITY.md` will list it.
+
+## Repeating dates (S)
+
+`repeat: "every month on 31"` uses the rules of RFC 5545. A month without this day is skipped, and
+"last day" is a separate word. We support day, week, month and year, a step, weekdays, an end date and
+a count. We do not support the complete RRULE language.
+
+## Search, reports and exports (M4)
+
+- `notes | search "late delivery" | take 10` uses an index and sorts the best result first, with BM25 as
+  in [SQLite FTS5](https://www.sqlite.org/fts5.html). Punctuation in the text is never an operator.
+- A saved query has a name, and an agent can run it as a tool.
+- An export to CSV puts `'` before a cell that a spreadsheet can run as a formula
+  ([OWASP](https://community.owasp.org/attacks/CSV_Injection)). `--raw` turns this off for programs.
+
+## File format
+
+These features need the following changes. **The owner must approve them before any code**, because the
+file format version changes.
+
+| Change | For |
+|---|---|
+| A list of features in the meta page: a program that does not know one refuses to write, or to open | each later change |
+| Record tag 10, money with a currency: 3 letters and a decimal | `money` |
+| Record tag 11, local time and zone | `appointment` |
+| Record tag 12, reference to file content | `file` |
+| Words in the schema JSON: choices, rules, defaults, computed fields, triggers | F, S |
+| Trees for the counters, the trash, the history, the outbox and the runs | F, M3, S |
+
+A choice is an `int` in the record and `money EUR` is a `decimal`, so they need no new tag. A new program
+opens a version 1 file and changes it only when you use a new feature. Before that it makes a copy.
+
+## Order
+
+1. The feature list in the meta page, then choices, rules, defaults and automatic numbers.
+2. Time zones and date functions, money, computed fields, files.
+3. With the server: roles, triggers, schedules, webhooks, repeating dates.
+4. Trash, history, undo and dry run. Then search and reports.
+
+## Not verified
+
+- How Airtable limits the time of one automation, and in which order automations run.
+- Whether the tax law of each EU country permits a gap in invoice numbers.
+- The date libraries and the source of the time zone data. This is a new dependency of `lobster-core`,
+  so it needs the approval of the owner.

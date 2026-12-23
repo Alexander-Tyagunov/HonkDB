@@ -1,0 +1,211 @@
+# Release-ready: the definition
+
+A line is `done` only when its proof exists in this repository: a test, a CI job, or a measurement
+that you can run again. Status: `done`, `part` (the missing part is in the line), `open`.
+
+There are two gates:
+
+- **T, trial**: the owner installs LobsterDB in a cloud account and tries it with real use.
+- **R, release**: other people can trust it with their data. It needs all T lines too.
+
+The scope is one machine: one process owns one file, and serves many clients. Replication and
+automatic failover are not in this release. A disk that is lost takes the data since the last backup
+with it. The guides must say this.
+
+## 1. Durability and crash recovery
+
+| # | Gate | Must | Proof | Status |
+|---|---|---|---|---|
+| D1 | T | A commit that returned is in the file after a power cut, if the disk obeys a flush | power-cut simulation | on branch `m2` |
+| D2 | T | After a cut at any write, the file opens and has the last or the previous commit, complete | simulation: a cut after each step, with lost, torn and reordered writes | on branch `m2` |
+| D3 | T | After a failed sync, no later commit reports success on the same open file. After a new start, the database continues without loss | fault injection on each sync, then a cut at each step | on branch `m2` |
+| D4 | T | No space, a read error or a short write gives an error, and the last commit stays readable | fault injection on each call | on branch `m2` |
+| D5 | T | On macOS, a commit uses `F_FULLFSYNC` | source of the pinned Rust version, and a check that a release build does not skip the sync | part: no check of the build |
+| D6 | T | A damaged page gives an error and never a wrong answer | flipped bits in each of the five page kinds | part: one kind |
+| D7 | T | `lobster check` reads the complete file: pages, trees, freelist, records, indexes and links. Writers continue | test with damage in each part | part: pages, trees and freelist, no command, and it blocks writers |
+| D8 | T | Open reports when one meta page is damaged and it uses the older commit | test | open |
+| D9 | R | The file can become smaller: `lobster compact` writes a compact copy | test | open |
+
+**Why D3.** Linux file systems can mark pages as clean after a failed `fsync`, so a second `fsync` can
+succeed without the data. The authors tested ext4, XFS and Btrfs, and PostgreSQL, LMDB, LevelDB,
+SQLite and Redis, and found that none of the strategies was sufficient
+([Rebello et al., USENIX ATC 2020](https://www.usenix.org/conference/atc20/presentation/rebello)).
+A new start can also read a meta page that is only in the memory of the system. Thus the first write
+after a start writes the current meta page again and syncs, before it changes any other page.
+
+**Why D2 has reordered writes.** The operating system can write in any order between two syncs
+([SQLite, Atomic Commit](https://www.sqlite.org/atomiccommit.html)).
+
+**Why D8 only reports.** A damaged meta page is the normal result of a power cut during its write. A
+server that refuses to start then would turn each such cut into an outage. The engine cannot see the
+difference between this and a disk that lost a page later, so a person must know about it.
+
+**One sync for each commit is not a must.** It is only safe when recovery can prove that all pages of
+the last commit are in the file. redb does this with a tree of checksums, and warns that a
+non-cryptographic checksum lets an attacker who controls the order of writes defeat it
+([redb design](https://docs.rs/crate/redb/3.1.3/source/docs/design.md)). Several clients can share
+one commit with two syncs, which gives most of the speed without this risk.
+
+## 2. Backup, restore and upgrades
+
+| # | Gate | Must | Proof | Status |
+|---|---|---|---|---|
+| B1 | T | `lobster backup` copies one complete commit to a local file while clients write, and checks the copy | test with writers | open |
+| B2 | T | A restore never overwrites a database without a flag, and checks the copy first | test | open |
+| B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | measurement | open |
+| B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | part: refuses a newer version, no list |
+| B5 | R | Files of each released version stay in the tests, and each new version opens them | stored files in CI | open |
+| B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | open |
+
+The upload to object storage uses the tool of the cloud, with the identity of the machine. LobsterDB
+holds no cloud keys. The metric "age of the last backup" is the time of the newest checked copy.
+
+A snapshot of the one disk that holds the file is like a power cut, so D1 and D2 make it usable. The
+guides still use `lobster backup`, because it is checked before you need it and can go to another
+account.
+
+## 3. Server
+
+| # | Gate | Must | Proof | Status |
+|---|---|---|---|---|
+| S1 | T | `lobster serve` owns the file. A second process cannot open it | test | part: the lock exists, no server |
+| S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | load test | open |
+| S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | a test for each limit | open |
+| S4 | T | A stop signal ends the running requests, and then closes the file | test | open |
+| S5 | T | The program listens on `127.0.0.1`. Another address needs TLS, or a flag that names the danger. The container listens on all its addresses and has the same rule | test | open |
+| S6 | T | `/healthz` and `/readyz` work without a token and give no data | test | open |
+| S7 | T | Metrics: requests, errors, times, commits, file size, free pages, free disk space, oldest snapshot, age of the last backup | test | open |
+| S8 | T | The log has one line for each request, without values, tokens or query text | test | open |
+| S9 | T | Several requests share one commit. A request that fails gets its error, and the others are saved | 100 writers, 10% with errors | open |
+| S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | test on Linux | open |
+| S11 | T | A failed sync ends the server with an error code | test | open |
+| S12 | T | The memory limits come from the memory of the container. 20 heavy queries at the same time do not stop the process | test with 1 GiB | open |
+| S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | test on a small disk | open |
+
+## 4. Security
+
+| # | Gate | Must | Proof | Status |
+|---|---|---|---|---|
+| X1 | T | Each request needs a token. A token has a role: read, write or admin. It can expire and be removed | tests, and a test of each route without a token | open |
+| X2 | T | A token has 256 random bits. The file has only its SHA-256, and the server finds it by this hash | test | open |
+| X3 | T | TLS 1.2 and 1.3 with `rustls`, and no other version | test | open |
+| X4 | T | An admin who lost the token makes a new one on the machine, while the server is stopped | test | open |
+| X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | `docs/reviews/` | open |
+| X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` on each push and each day | part: no daily run, no end dates; 4 libraries of the app have no maintainer |
+| X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
+| X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes in CI, and one run until 30 minutes give no new coverage | logs | part: 10 minutes for three targets, not in CI |
+| X9 | T | An independent review of the network protocol, the tokens and each cryptographic design | `docs/reviews/` | open |
+| X10 | R | Releases have checksums, a signature, a list of components (SBOM) and a build record | release job | open |
+
+No database is impossible to break. `SECURITY.md` says what we defend against, and what we do not.
+
+**Until X5 is done**, the guides use the disk encryption of the cloud and an encrypted bucket. The
+design must solve three problems. A page has no free place for a nonce and a tag. A commit that failed
+is tried again with the same number, so a nonce from the page and the commit can occur two times with
+different content. An old page at its own place looks valid, so no scheme without a tag in the parent
+page can find it. AES-GCM-SIV keeps most of its safety when a nonce occurs two times
+([RFC 8452](https://www.rfc-editor.org/rfc/rfc8452)).
+
+## 5. Data features that change stored types
+
+Gate R. The details, examples and sources are in [business-features.md](business-features.md). Each
+line needs an entry in `format.md`, a round-trip test, a test of the order in an index, and a fuzz
+seed.
+
+| # | Feature | Status |
+|---|---|---|
+| F1 | The feature list of the file (B4) | open, needs approval of the format change |
+| F2 | Choices | open |
+| F3 | Required, unique and checks | open |
+| F4 | Defaults and computed fields | open |
+| F5 | Automatic numbers without gaps | open |
+| F6 | Zone of the database, date functions, `appointment` | open |
+| F7 | Money | open |
+| F8 | Files | open |
+| F9 | Trash, history, undo and dry run | open |
+| F10 | Triggers, schedules, webhooks, roles and row rules | open |
+
+## 6. Speed
+
+| # | Gate | Must | Now | Status |
+|---|---|---|---|---|
+| P1 | R | Read by id, in the process: under 1 µs | about 0.3 µs | part: not in CI |
+| P2 | R | Query by id: under 10 µs | 2.5 µs | part: not in CI |
+| P3 | R | Scan and sum of 31,500 records: under 5 ms | 1.9 ms | part: not in CI |
+| P4 | T | Read by id through the server on the same machine: median under 0.2 ms, 99% under 1 ms | | open |
+| P5 | T | 100 clients that write: over 2,000 saved requests for each second and 99% under 50 ms, on a disk with a sync of 2 ms or less | | open |
+| P6 | R | Open a file of 10 GB: under 100 ms | | open |
+| P7 | R | A database of 10 GB on a machine with 1 GB of memory works without an error | | open |
+| P8 | | The app shows a frame in 16.7 ms or less | 6 to 9 ms, with a copy that a window does not need | done |
+
+P1 to P3 come from an Apple silicon Mac with the demo shop. Times on a shared CI machine change too
+much for a limit, so CI must count instructions, and one fixed machine measures time before a release.
+
+A commit has two syncs. With a sync of 2 ms, one machine makes at most 250 commits for each second, so
+P5 needs S9.
+
+## 7. Install and operate
+
+| # | Gate | Must | Proof | Status |
+|---|---|---|---|---|
+| I1 | T | Container: no root user, small base, read-only root, for x86-64 and ARM | CI builds and starts it | open |
+| I2 | T | Guide for AWS, each step with a link to the official page | steps that need no account ran on this machine | open |
+| I3 | T | Guide for Google Cloud, same rules | same | open |
+| I4 | T | Guide for Azure, same rules | same | open |
+| I5 | T | Each guide has: disk and file system, growth of the disk, firewall, TLS, token, backup to object storage, a restore with its time, upgrade, removal, cost | review | open |
+| I6 | T | Each guide says which steps ran and which were only compared with the documents | review | open |
+| I7 | R | A person who does not know the project installs from the guide without help | owner's trial | open |
+
+The disk decides the service:
+
+- **AWS**: EC2 with an EBS volume. An ECS task cannot attach an existing EBS volume, and a volume that
+  a service makes goes away with its task
+  ([AWS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)).
+- **Google Cloud**: Compute Engine with a Persistent Disk. The guide will give the source.
+- **Azure**: a virtual machine with a managed disk. Not compared with the documents yet.
+
+## 8. Documents and quality
+
+| # | Gate | Must | Status |
+|---|---|---|---|
+| Q1 | T | CI passes on Linux, macOS and Windows | done |
+| Q2 | R | Guides: start, query language, file format, server, backup, security, limits | part: no server, backup or limits |
+| Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | part |
+| Q4 | R | Examples in the documents run in CI | open |
+| Q5 | R | Version numbers follow semantic versioning, and a change log exists | open |
+
+## Order of the work
+
+1. The engine: D1 to D8.
+2. The feature list of the file and the design of X5, because both change the format. Then F2 to F8.
+3. Server, shared commits, tokens, TLS, limits, backup.
+4. Container and guides. **Here the trial can start.**
+5. F9 and F10, encryption when X5 says so.
+6. Long fuzzing, speed on a real disk, reviews and signed releases.
+
+## Review record
+
+An independent critic read the first version, the engine and the tests in December 2026.
+
+| Point of the critic | Result |
+|---|---|
+| The crash test only kills a process, so D2 was not `part` but `open` | Correct. The simulation is now on branch `m2` |
+| Open uses an older commit without a word | D8. We report it and do not refuse to start; the reason is above |
+| "Read the state from the disk again" is not safe after a failed sync | Correct, and the simulation found the same fault. The first write now repeats the meta page. We do not demand a restart of the machine, because this makes the page dirty again; S11 ends the server |
+| Shared commits need a way to drop one bad request | S9 |
+| No `lobster check` command, and `check` blocks writers | D7 |
+| Only one page kind has a test with flipped bits | D6 is `part` |
+| Network file systems | S10 |
+| The container rule contradicted the address rule | S5 |
+| Wrong reason for not using disk snapshots | Section 2 |
+| Encryption: no place for the nonce, repeated commit numbers, old pages | X5, and the trial uses the encryption of the cloud |
+| The data features had no lines to check | Section 5, and B4 has a feature list |
+| P5 counted commits and not requests | P5 |
+| A memory limit of 1 GiB on a machine with 1 GB | S12 |
+| Speed lines were `done` without a check in CI | `part` |
+| D5 had no check, daily `cargo deny` did not exist | D5 and X6 are `part` |
+| Constant-time comparison and slower answers do not help a token of 256 bits | Removed. X4 is now the lost admin token |
+| Nobody owned the upload of the backup | Section 2 |
+| The file never becomes smaller, a full disk stops everything | D9, S13 |
+| A trial and a public release need different gates | The gate column |
+| TLS only in a proxy at first | Not accepted. TLS in the server makes the guides shorter than a second program |
