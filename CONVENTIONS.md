@@ -54,6 +54,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
   `cargo +nightly fuzz run file -- -max_total_time=600`, `query` or `import`. Then run
   `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage.
 - Run `cargo deny check` when you change a dependency.
+- Write each change that a person can notice in `CHANGELOG.md`, after the first release.
+- Run `scripts/check-all.sh all` before a push. GitHub runs no checks for this project now.
 
 ## Comments and documents
 

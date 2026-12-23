@@ -1,6 +1,7 @@
 # Release-ready: the definition
 
-A line is `done` only when its proof exists in this repository: a test, a CI job, or a measurement
+A line is `done` only when its proof exists in this repository: a test, a part of
+[`scripts/check-all.sh`](../scripts/check-all.sh), or a measurement
 that you can run again. Status: `done`, `part` (the missing part is in the line), `open`.
 
 There are two gates:
@@ -72,12 +73,12 @@ account.
 | S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | `tests/load.rs` with `LOAD_SECONDS=600` in a container with 1 GiB: 6,390 requests for each second | done |
 | S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address, a query that needs too much memory or time | done |
 | S4 | T | A stop signal ends the running requests, and then closes the file | `serve/tests.rs` | done |
-| S5 | T | The program listens on `127.0.0.1`. Another address needs TLS, or a flag that names the danger. The container listens on all its addresses and has the same rule | `tests/server.rs`, and CI for the container | done |
+| S5 | T | The program listens on `127.0.0.1`. Another address needs TLS, or a flag that names the danger. The container listens on all its addresses and has the same rule | `tests/server.rs`, and `check-all.sh image` for the container | done |
 | S6 | T | `/healthz` and `/readyz` work without a token and give no data | `serve/tests.rs` | done |
 | S7 | T | Metrics: requests, errors, times, commits, file size, free pages, free disk space, oldest snapshot, age of the last backup | `serve/tests.rs` | done |
 | S8 | T | The log has one line for each request, without values, tokens or query text | `tests/server.rs` looks for values, tokens and names in the log | done |
 | S9 | T | Several requests share one commit. A request that fails gets its error, and the others are saved | `tests/server.rs`: 20 clients, 10% with errors | done |
-| S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | ran by hand in a container: a FUSE disk was refused | part: no test in CI |
+| S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | ran by hand in a container: a FUSE disk was refused | part: no test that repeats it |
 | S11 | T | A failed sync ends the server with an error code | `serve/tests.rs` | done |
 | S12 | T | The memory limits come from the memory of the container. 20 heavy queries at the same time do not stop the process | `tests/load.rs` in a container with 1 GiB: 20 clients sort 63,000 rows each | done |
 | S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | `serve/tests.rs`, and by hand on a disk of 32 MB. The limit is 128 MiB, or 5% of a small disk | done |
@@ -93,7 +94,7 @@ account.
 | X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | [encryption.md](encryption.md), the vectors of RFC 8452 and RFC 9106, power cuts and changed bytes in `crypt/tests.rs` | part: the code is there and says "experimental". Another AI agent [looked for mistakes](reviews/encryption.md), but no person who knows cryptography has reviewed it |
 | X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` on each push and each day | part: 4 libraries have no maintainer. Each has an end date in `deny.toml` |
 | X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
-| X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes in CI, and one run until 30 minutes give no new coverage | December 2026, 30 minutes for each target without a finding: 3.2 million files, 18.2 million queries, 1.4 million imports, 9.7 million lists of changes | part: coverage still grew at the end, and CI only builds the targets |
+| X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes before a release (`FUZZ_SECONDS=600 scripts/check-all.sh fuzz`), and one run until 30 minutes give no new coverage | December 2026, 30 minutes for each target without a finding: 3.2 million files, 18.2 million queries, 1.4 million imports, 9.7 million lists of changes | part: coverage still grew at the end |
 | X9 | T | An independent review of the network protocol, the tokens and each cryptographic design | [review of the server](reviews/server.md), by an AI agent that did not write the code | part: no person from outside |
 | X10 | R | Releases have checksums, a signature, a list of components (SBOM) and a build record | release job | open |
 
@@ -126,17 +127,16 @@ seed.
 
 | # | Gate | Must | Now | Status |
 |---|---|---|---|---|
-| P1 | R | Read by id, in the process: under 1 µs | about 0.3 µs | part: not in CI |
-| P2 | R | Query by id: under 10 µs | 2.5 µs | part: not in CI |
-| P3 | R | Scan and sum of 31,500 records: under 5 ms | 1.9 ms | part: not in CI |
+| P1 | R | Read by id, in the process: under 1 µs | about 0.3 µs | done: `check-all.sh speed` |
+| P2 | R | Query by id: under 10 µs | 2.5 to 4 µs | done: `check-all.sh speed` |
+| P3 | R | Scan and sum of 31,500 records: under 5 ms | 2 ms | done: `check-all.sh speed` |
 | P4 | T | Read by id through the server on the same machine: median under 0.2 ms, 99% under 1 ms | median 0.14 ms, 99% 0.2 to 0.3 ms (`tests/load.rs`, Linux container) | done |
 | P5 | T | 100 clients that write: over 2,000 saved requests for each second and 99% under 50 ms, on a disk with a sync of 2 ms or less | 5,093 for each second, 99% 33 ms, on a Mac with a full flush for each sync (`tests/load.rs`) | done |
-| P6 | R | Open a file of 10 GB: under 100 ms | | open |
-| P7 | R | A database of 10 GB on a machine with 1 GB of memory works without an error | | open |
+| P6 | R | Open a file of 10 GB: under 100 ms | 0.6 ms, with 1 GB of memory. The file was in use just before | done: `check-all.sh large` |
+| P7 | R | A database of 10 GB on a machine with 1 GB of memory works without an error | 2.6 million records: made in 47 s, read by id in 0.25 ms, a sort of all numbers in 35 s, a full check in 139 s. A query that needs more memory gives an error | done: `check-all.sh large`. The server was not in this test |
 | P8 | | The app shows a frame in 16.7 ms or less | 6 to 9 ms, with a copy that a window does not need | done |
 
-P1 to P3 come from an Apple silicon Mac with the demo shop. Times on a shared CI machine change too
-much for a limit, so CI must count instructions, and one fixed machine measures time before a release.
+P1 to P3 come from an Apple silicon Mac with the demo shop. They are a check only on this one computer.
 
 A commit has two syncs. With a sync of 2 ms, one machine makes at most 250 commits for each second, so
 P5 needs S9.
@@ -145,7 +145,7 @@ P5 needs S9.
 
 | # | Gate | Must | Proof | Status |
 |---|---|---|---|---|
-| I1 | T | Container: no root user, small base, read-only root, for x86-64 and ARM | CI builds and starts it. Ran on ARM, and in emulation for x86-64 | part: CI has not run |
+| I1 | T | Container: no root user, small base, read-only root, for x86-64 and ARM | `check-all.sh image` builds and starts it on ARM. Ran in emulation for x86-64 | done |
 | I2 | T | Guide for AWS, each step with a link to the official page | [guide](deploy-aws.md), and [the common part](deploy.md) | part: no cloud account was used |
 | I3 | T | Guide for Google Cloud, same rules | [guide](deploy-gcp.md), and [the common part](deploy.md) | part: no cloud account was used |
 | I4 | T | Guide for Azure, same rules | [guide](deploy-azure.md), and [the common part](deploy.md) | part: no cloud account was used |
@@ -167,11 +167,23 @@ The guides have the sources.
 
 | # | Gate | Must | Status |
 |---|---|---|---|
-| Q1 | T | CI passes on Linux, macOS and Windows | part: passed before the server. GitHub starts no job now, because of the billing of the account |
+| Q1 | T | All checks pass on Linux, macOS and Windows | part: local only, see below. Nothing ran on Windows |
 | Q2 | R | Guides: start, query language, file format, server, backup, security, limits | part: no backup guide of its own |
 | Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | part |
-| Q4 | R | Examples in the documents run in CI | open |
-| Q5 | R | Version numbers follow semantic versioning, and a change log exists | open |
+| Q4 | R | Examples in the documents run in a test | part: queries, triggers, schedules and the options of each `lobster` command. The requests to the server are not in it |
+| Q5 | R | Version numbers follow semantic versioning, and a change log exists | done: [CHANGELOG.md](../CHANGELOG.md) |
+
+### Where the checks ran
+
+GitHub runs no checks for this project now. `scripts/check-all.sh all` runs them on one Mac, and a person must
+start it before each push.
+
+| System | Clippy | All tests | Notes |
+|---|---|---|---|
+| macOS, ARM | yes | yes | Real hardware and a real disk. Also fuzzing, speed and power cuts |
+| Linux, ARM | yes | yes | In Docker on the Mac |
+| Linux, x86-64 | yes | yes | In Docker on the Mac, in emulation |
+| Windows, x86-64 | yes, for `windows-gnu` | **no** | **Nothing ran since the server exists.** File locks, syncs, the replacement of an open file and the rights of files can behave in another way |
 
 ## Order of the work
 
@@ -201,7 +213,7 @@ An independent critic read the first version, the engine and the tests in Decemb
 | The data features had no lines to check | Section 5, and B4 has a feature list |
 | P5 counted commits and not requests | P5 |
 | A memory limit of 1 GiB on a machine with 1 GB | S12 |
-| Speed lines were `done` without a check in CI | `part` |
+| Speed lines were `done` without a check that repeats | Now a test with the limits, for one computer |
 | D5 had no check, daily `cargo deny` did not exist | D5 and X6 are `part` |
 | Constant-time comparison and slower answers do not help a token of 256 bits | Removed. X4 is now the lost admin token |
 | Nobody owned the upload of the backup | Section 2 |

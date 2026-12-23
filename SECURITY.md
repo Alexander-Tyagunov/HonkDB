@@ -108,7 +108,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 ## How we test it
 
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
-  uses each operation. It runs in CI.
+  uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
 - Six fuzz targets take any file, query, import, list of changes, list of ids and change of an encrypted
   file. They need a nightly compiler and `cargo-fuzz`:
@@ -117,5 +117,5 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   cargo +nightly fuzz run file
   ```
 
-- CI runs `cargo deny check`, which stops on known vulnerabilities, unknown sources and licenses
+- `scripts/check-all.sh` runs `cargo deny check`, which stops on known vulnerabilities, unknown sources and licenses
   that are not on the list in [deny.toml](deny.toml). `Cargo.lock` pins all versions.
