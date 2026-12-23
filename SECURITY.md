@@ -109,8 +109,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It runs in CI.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
-- Five fuzz targets take any file, query, import, list of changes and list of ids. They need a nightly compiler and
-  `cargo-fuzz`:
+- Six fuzz targets take any file, query, import, list of changes, list of ids and change of an encrypted
+  file. They need a nightly compiler and `cargo-fuzz`:
 
   ```bash
   cargo +nightly fuzz run file
