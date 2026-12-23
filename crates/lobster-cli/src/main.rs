@@ -1,6 +1,5 @@
 //! The `lobster` command: create, import, export and query a database, or serve it to an agent.
 
-mod demo;
 mod describe;
 mod export;
 mod import;
@@ -11,6 +10,7 @@ mod table;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -67,7 +67,9 @@ fn main() -> ExitCode {
         // The reader closed the pipe, for example `lobster export ... | head`.
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error:#}");
+            // The text can have parts of a file, which must not control the terminal.
+            let clean = |c: char| if c.is_control() && c != '\n' { ' ' } else { c };
+            eprintln!("error: {}", format!("{error:#}").chars().map(clean).collect::<String>());
             ExitCode::FAILURE
         }
     }
@@ -83,7 +85,7 @@ fn run(command: Command) -> Result<ExitCode> {
             create(&db)?;
             writeln!(io::stdout(), "created {}", db.display())?;
         }
-        Command::Demo { db } => demo::run(&create(&db)?, &db)?,
+        Command::Demo { db } => create_demo(&db)?,
         Command::Import(args) => import::run(&args)?,
         Command::Export { db, collection, output } => {
             export::run(&open(&db)?, &collection, output.as_deref())?;
@@ -100,6 +102,20 @@ fn run(command: Command) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn create_demo(path: &Path) -> Result<()> {
+    let start = Instant::now();
+    let records = lobster_import::demo::fill(&create(path)?)?;
+    let path = path.display();
+    writeln!(
+        io::stdout(),
+        "created {path} with {records} records in {:.2} s. Try:\n  \
+         lobster query {path} 'orders | sort -total | take 3 | select id, customer.name, total'\n  \
+         lobster shell {path}",
+        start.elapsed().as_secs_f64()
+    )?;
+    Ok(())
+}
+
 fn create(path: &Path) -> Result<Database> {
     Database::create(path).with_context(|| format!("cannot create {}", path.display()))
 }
@@ -109,7 +125,7 @@ fn open(path: &Path) -> Result<Database> {
 }
 
 fn print_query(db: &Database, query: &str, max_rows: usize) -> Result<ExitCode> {
-    match db.query(query, &QueryOptions { max_rows }) {
+    match db.query(query, &QueryOptions { max_rows, ..QueryOptions::default() }) {
         Ok(result) => {
             writeln!(io::stdout(), "{}", result.to_json())?;
             Ok(ExitCode::SUCCESS)

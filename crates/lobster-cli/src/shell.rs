@@ -34,7 +34,9 @@ pub fn run(db: &Database) -> Result<()> {
             ".quit" | ".exit" => return Ok(()),
             ".help" => println!("{HELP}"),
             ".schema" => print!("{}", describe::text(&db.read()?)?),
-            query => match db.query(query, &QueryOptions { max_rows: MAX_ROWS }) {
+            query => match db
+                .query(query, &QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() })
+            {
                 Ok(result) => table::print(&result, &mut io::stdout().lock())?,
                 Err(Error::Input(error)) => print_error(query, &error),
                 Err(error) => println!("error: {error}"),

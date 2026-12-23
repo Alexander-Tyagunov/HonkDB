@@ -16,7 +16,12 @@ pub fn run(db: &Database, collection: &str, output: Option<&Path>) -> Result<()>
     snapshot.catalog().collection(collection)?;
     let mut out: Box<dyn Write> = match output {
         Some(path) => {
-            let file = OpenOptions::new().write(true).create_new(true).open(path);
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            // Other users of the computer must not read the data.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let file = options.open(path);
             Box::new(file.with_context(|| format!("cannot create {}", path.display()))?)
         }
         None => Box::new(io::stdout()),

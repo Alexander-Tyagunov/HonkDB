@@ -1,0 +1,18 @@
+[package]
+name = "lobster-import"
+description = "Reads CSV, JSON and JSON lines, detects the types and fills a LobsterDB collection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[dependencies]
+lobster-core.workspace = true
+csv.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
