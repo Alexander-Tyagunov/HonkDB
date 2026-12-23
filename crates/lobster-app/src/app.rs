@@ -1,0 +1,112 @@
+//! The window: the start screen or an open database.
+
+use std::path::Path;
+
+use eframe::egui::{Align2, Area, Frame, Id, Order, Ui, Vec2};
+use lobster_core::Database;
+
+use crate::start::Start;
+use crate::theme::palette;
+use crate::workspace::Workspace;
+
+/// How long a message stays, in seconds.
+const NOTICE_TIME: f64 = 4.0;
+
+pub struct App {
+    screen: Screen,
+    /// A short message and the time when it goes away.
+    notice: Option<(String, f64)>,
+}
+
+enum Screen {
+    Start(Start),
+    Open(Box<Workspace>),
+}
+
+/// What a view asks the window to do.
+pub enum Action {
+    /// Shows a record in the side panel.
+    ShowRecord { collection: String, id: u64 },
+    /// Shows the records of a collection that match a condition.
+    Browse { collection: String, filter: String },
+    /// Puts a query in the editor and runs it.
+    Query(String),
+    /// The data changed, so all views must read it again.
+    Changed(String),
+    /// Closes the database.
+    Close,
+}
+
+impl App {
+    /// Makes the app. It opens the database at `path` when there is one.
+    pub fn new(path: Option<&Path>) -> Self {
+        let mut app = Self { screen: Screen::Start(Start::default()), notice: None };
+        if let Some(path) = path {
+            app.screen = match Database::open(path) {
+                Ok(db) => Screen::Open(Box::new(Workspace::new(db, path))),
+                Err(error) => Screen::Start(Start::with_error(path, &error)),
+            };
+        }
+        app
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        match &mut self.screen {
+            Screen::Start(start) => {
+                if let Some((db, path)) = start.show(ui) {
+                    self.screen = Screen::Open(Box::new(Workspace::new(db, &path)));
+                }
+            }
+            Screen::Open(workspace) => {
+                for action in workspace.show(ui) {
+                    match action {
+                        Action::Close => {
+                            self.screen = Screen::Start(Start::default());
+                            break;
+                        }
+                        Action::Changed(message) => {
+                            let until = ui.input(|i| i.time) + NOTICE_TIME;
+                            self.notice = Some((message, until));
+                            workspace.reload();
+                        }
+                        other => workspace.go(ui.ctx(), other),
+                    }
+                }
+            }
+        }
+        self.show_notice(ui);
+    }
+
+    fn show_notice(&mut self, ui: &Ui) {
+        let Some((message, until)) = &self.notice else { return };
+        let left = until - ui.input(|i| i.time);
+        if left <= 0.0 {
+            self.notice = None;
+            return;
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+        let p = palette(ui);
+        Area::new(Id::unique("notice"))
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -20.0))
+            .show(ui.ctx(), |ui| {
+                Frame::new().fill(p.ink).corner_radius(8).inner_margin(12).show(ui, |ui| {
+                    ui.colored_label(p.surface, message);
+                });
+            });
+    }
+
+    #[cfg(test)]
+    pub fn workspace(&mut self) -> &mut Workspace {
+        match &mut self.screen {
+            Screen::Open(workspace) => workspace,
+            Screen::Start(_) => panic!("no database is open"),
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}

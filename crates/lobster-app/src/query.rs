@@ -1,0 +1,284 @@
+//! The query editor: suggestions, errors with a correction, and the rows after each stage.
+
+use std::ops::Range;
+
+use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use eframe::egui::{
+    Button, Context, FontId, Key, Modifiers, RichText, Stroke, TextBuffer, TextEdit, Ui,
+};
+use lobster_core::{Database, Error, InputError, QueryOptions, QueryResult, Snapshot, stages};
+
+use crate::app::Action;
+use crate::grid::{self, with_separators};
+use crate::plates::{self, Plate};
+use crate::suggest::{suggest, word_start};
+use crate::task::{Task, finished};
+use crate::theme::{Palette, palette, title};
+
+/// More rows than this do not help a person, and they use much memory.
+const MAX_ROWS: usize = 100_000;
+
+type Answer = Result<QueryResult, Problem>;
+
+#[derive(Default)]
+pub struct QueryView {
+    text: String,
+    /// The query that ran last. The user can edit `text` after it.
+    ran: String,
+    /// The byte range of each stage in `ran`.
+    stages: Vec<Range<usize>>,
+    /// The stage whose rows are in the table.
+    shown: usize,
+    answer: Option<Answer>,
+    running: Option<Task<Answer>>,
+    /// The number of rows after each stage.
+    counts: Vec<Option<u64>>,
+    counting: Option<Task<Vec<Option<u64>>>>,
+}
+
+/// Why a query failed. An input error has a position in the text.
+struct Problem {
+    message: String,
+    input: Option<InputError>,
+}
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Input(input) => Self { message: input.to_string(), input: Some(input) },
+            other => Self { message: other.to_string(), input: None },
+        }
+    }
+}
+
+impl QueryView {
+    /// Puts `text` in the editor and runs it.
+    pub fn run(&mut self, ctx: &Context, db: &Database, text: String) {
+        self.text = text;
+        self.start(ctx, db);
+    }
+
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.running.is_none() && self.counting.is_none()
+    }
+
+    fn start(&mut self, ctx: &Context, db: &Database) {
+        self.ran = self.text.clone();
+        self.stages = stages(&self.ran).unwrap_or_default();
+        self.shown = self.stages.len().saturating_sub(1);
+        self.read_rows(ctx, db, self.ran.clone());
+        let prefixes: Vec<String> =
+            self.stages.iter().map(|stage| self.ran[..stage.end].to_owned()).collect();
+        let db = db.clone();
+        self.counts = Vec::new();
+        self.counting = Some(Task::start(ctx, move || {
+            prefixes.iter().map(|query| count_rows(&db, query)).collect()
+        }));
+    }
+
+    fn read_rows(&mut self, ctx: &Context, db: &Database, query: String) {
+        let db = db.clone();
+        self.running = Some(Task::start(ctx, move || {
+            let options = QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() };
+            db.query(&query, &options).map_err(Problem::from)
+        }));
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
+        if let Some(answer) = finished(&mut self.running) {
+            self.answer = Some(answer);
+        }
+        if let Some(counts) = finished(&mut self.counting) {
+            self.counts = counts;
+        }
+        let p = palette(ui);
+        ui.label(title("Ask a query", 26.0));
+        ui.add_space(4.0);
+        // The editor must not get this key, because it would add a line.
+        let run_key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+        self.show_editor(ui, snapshot);
+        ui.horizontal(|ui| {
+            let run = Button::new(title("Run query", 14.5).color(p.on_color)).fill(p.live);
+            let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
+            if ui.add(run).on_hover_text(shortcut).clicked() || run_key {
+                self.start(ui.ctx(), db);
+            }
+            if self.running.is_some() {
+                ui.spinner();
+            }
+            self.show_status(ui, p);
+        });
+        if self.answer.is_none() && self.running.is_none() {
+            self.show_examples(ui, db, snapshot);
+            return None;
+        }
+        if self.show_problem(ui, p) {
+            self.start(ui.ctx(), db);
+        }
+        ui.add_space(6.0);
+        if !matches!(self.answer, Some(Ok(_))) {
+            return None;
+        }
+        self.show_plates(ui, db);
+        let Some(Ok(result)) = &self.answer else { return None };
+        grid::result(ui, snapshot, result)
+    }
+
+    fn show_plates(&mut self, ui: &mut Ui, db: &Database) {
+        if self.stages.len() < 2 {
+            return;
+        }
+        let plate = |(i, stage): (usize, &Range<usize>)| Plate {
+            text: self.ran[stage.clone()].to_owned(),
+            rows: self.counts.get(i).copied().flatten(),
+        };
+        let row: Vec<Plate> = self.stages.iter().enumerate().map(plate).collect();
+        if let Some(stage) = plates::show(ui, &row, Some(self.shown)) {
+            self.shown = stage;
+            let query = self.ran[..self.stages[stage].end].to_owned();
+            self.read_rows(ui.ctx(), db, query);
+        }
+        ui.add_space(6.0);
+    }
+
+    fn show_editor(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
+        let p = palette(ui);
+        // The mark is right only while the text is the one that ran.
+        let mark = match &self.answer {
+            Some(Err(problem)) if self.text == self.ran => {
+                problem.input.as_ref().and_then(|input| input.span.clone())
+            }
+            _ => None,
+        };
+        let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
+            let mut job = highlight(text.as_str(), mark.as_ref(), p);
+            job.wrap.max_width = width;
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
+        let output = TextEdit::multiline(&mut self.text)
+            .id_salt("query")
+            .hint_text("orders | where total > 100 | sort -total | take 10")
+            .desired_width(f32::INFINITY)
+            .desired_rows(4)
+            .margin(12)
+            .layouter(&mut layouter)
+            .show(ui);
+        let words = output.cursor_range.map(|cursor| {
+            let chars = self.text.char_indices().map(|(at, _)| at);
+            let at = chars.chain([self.text.len()]).nth(cursor.primary.index.into());
+            let at = at.unwrap_or(self.text.len());
+            (at, suggest(&self.text[..at], snapshot.catalog()))
+        });
+        let (at, words) = words.unwrap_or_default();
+        let mut chosen = None;
+        // The line keeps its height without words, so that the buttons below do not move.
+        ui.horizontal(|ui| {
+            ui.set_min_height(ui.spacing().interact_size.y);
+            for word in words {
+                if ui.button(RichText::new(&word).monospace().size(12.5)).clicked() {
+                    chosen = Some(word);
+                }
+            }
+        });
+        if let Some(word) = chosen {
+            let start = word_start(&self.text[..at]);
+            self.text.replace_range(start..at, &word);
+            let end = self.text[..start + word.len()].chars().count();
+            let mut state = output.state;
+            state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(end))));
+            state.store(ui.ctx(), output.response.id);
+            output.response.request_focus();
+        }
+    }
+
+    fn show_status(&self, ui: &mut Ui, p: &Palette) {
+        let Some(Ok(result)) = &self.answer else { return };
+        let stats = &result.stats;
+        let rows = with_separators(&result.rows.len().to_string());
+        let more = if stats.truncated { ", and more exist" } else { "" };
+        let ms = stats.elapsed.as_secs_f64() * 1000.0;
+        let scanned = with_separators(&stats.scanned.to_string());
+        let plan = &stats.plan;
+        let text = format!("{rows} rows{more} in {ms:.2} ms. Read {scanned} records: {plan}.");
+        ui.colored_label(p.muted, text);
+    }
+
+    /// Shows an error. Returns `true` when the user accepts the correction.
+    fn show_problem(&mut self, ui: &mut Ui, p: &Palette) -> bool {
+        let Some(Err(problem)) = &self.answer else { return false };
+        let mut fix = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(p.cooked, &problem.message);
+            if let Some(input) = &problem.input
+                && let Some(span) = &input.span
+                && let Some(word) = correction(input)
+                && self.text == self.ran
+                && ui.button(format!("Use {word}")).clicked()
+            {
+                fix = Some((span.clone(), word.to_owned()));
+            }
+        });
+        let Some((span, word)) = fix else { return false };
+        self.text.replace_range(span, &word);
+        true
+    }
+
+    fn show_examples(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) {
+        ui.add_space(18.0);
+        ui.label("Start with a collection. Each | sends the rows to the next stage. For example:");
+        for collection in snapshot.catalog().collections.iter().take(4) {
+            let field = collection.fields.first().map_or("id", |f| f.name.as_str());
+            let name = &collection.name;
+            for query in [
+                format!("{name} | sort -id | take 20"),
+                format!("{name} | group {field} | agg n = count() | sort -n | take 10"),
+            ] {
+                if ui.link(RichText::new(&query).monospace()).clicked() {
+                    self.run(ui.ctx(), db, query);
+                }
+            }
+        }
+    }
+}
+
+fn count_rows(db: &Database, query: &str) -> Option<u64> {
+    let query = format!("{query} | agg n = count()");
+    let result = db.query(&query, &QueryOptions::default()).ok()?;
+    match result.rows.first()?.first()? {
+        lobster_core::Value::Int(count) => u64::try_from(*count).ok(),
+        _ => None,
+    }
+}
+
+/// The word in a hint such as `did you mean 'total'?`.
+fn correction(error: &InputError) -> Option<&str> {
+    error.hint.as_ref()?.strip_prefix("did you mean '")?.strip_suffix("'?")
+}
+
+/// Colors the name of each stage, and underlines the problem.
+fn highlight(text: &str, mark: Option<&Range<usize>>, p: &Palette) -> LayoutJob {
+    let mut names = Vec::new();
+    for stage in stages(text).unwrap_or_default() {
+        let part = &text[stage.clone()];
+        let len = part.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(part.len());
+        names.push(stage.start..stage.start + len);
+    }
+    let mut cuts: Vec<usize> = names.iter().chain(mark).flat_map(|r| [r.start, r.end]).collect();
+    cuts.extend([0, text.len()]);
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut job = LayoutJob::default();
+    for pair in cuts.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        let is_in = |range: &Range<usize>| range.start <= start && end <= range.end;
+        let color = if names.iter().any(is_in) { p.live } else { p.ink };
+        let mut format = TextFormat::simple(FontId::monospace(15.0), color);
+        if mark.is_some_and(is_in) {
+            format.color = p.cooked;
+            format.underline = Stroke::new(2.0, p.cooked);
+        }
+        job.append(&text[start..end], 0.0, format);
+    }
+    job
+}

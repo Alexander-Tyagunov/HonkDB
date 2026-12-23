@@ -1,0 +1,249 @@
+//! Tests that use the app like a person: they click, type and read the screen.
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Key, Modifiers, Theme, Vec2, accesskit::Role};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use lobster_core::{Database, QueryOptions};
+use lobster_import::demo;
+
+use crate::analyze::Analysis;
+use crate::app::{Action, App};
+use crate::records::Records;
+use crate::theme;
+use crate::workspace::View;
+
+/// An app with the demo shop in a private directory. Drop removes the directory.
+struct Shop {
+    dir: PathBuf,
+    ui: Harness<'static, App>,
+}
+
+impl Shop {
+    fn new(name: &str) -> Self {
+        Self::with_theme(name, Theme::Light)
+    }
+
+    fn with_theme(name: &str, look: Theme) -> Self {
+        let dir = std::env::temp_dir().join(format!("lobster-app-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shop.lobster");
+        demo::fill(&Database::create(&path).unwrap()).unwrap();
+        let mut shop = Self { dir, ui: harness(App::new(Some(&path)), look) };
+        shop.settle();
+        shop
+    }
+
+    /// Waits for the work on other threads, and then for the end of the animations.
+    fn settle(&mut self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.ui.run_steps(2);
+            let workspace = self.ui.state_mut().workspace();
+            let ready = match workspace.view {
+                View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
+                View::Analyze => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
+                View::Query => workspace.query.is_ready(),
+                View::Import => workspace.import.is_ready(),
+            };
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < end, "the work on another thread does not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.ui.run_steps(90);
+    }
+
+    fn click(&mut self, label: &str) {
+        self.ui.get_by_label(label).click();
+        self.settle();
+    }
+
+    fn has(&self, text: &str) -> bool {
+        self.ui.query_all_by_label_contains(text).next().is_some()
+    }
+
+    /// Reads one value from the database.
+    fn value(&mut self, query: &str) -> String {
+        let db = self.ui.state_mut().workspace().database();
+        let result = db.query(query, &QueryOptions::default()).unwrap();
+        result.rows[0][0].to_string()
+    }
+
+    fn go(&mut self, action: Action) {
+        let ctx = self.ui.ctx.clone();
+        self.ui.state_mut().workspace().go(&ctx, action);
+        self.settle();
+    }
+
+    fn show(&mut self, collection: &str, id: u64) {
+        self.go(Action::ShowRecord { collection: collection.into(), id });
+    }
+
+    fn save_picture(&mut self, name: &str) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots").join(name);
+        self.ui.render().unwrap().save(path).unwrap();
+    }
+}
+
+impl Drop for Shop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn harness(app: App, look: Theme) -> Harness<'static, App> {
+    Harness::builder()
+        .with_size(Vec2::new(1280.0, 820.0))
+        .with_pixels_per_point(2.0)
+        .with_step_dt(1.0 / 60.0)
+        .with_theme(look)
+        .build_eframe(|cc| {
+            theme::install(&cc.egui_ctx);
+            app
+        })
+}
+
+#[test]
+fn a_link_opens_the_record_and_back_returns() {
+    let mut shop = Shop::new("links");
+    shop.show("orders", 7);
+    assert!(shop.has("Record 7 in orders"));
+    let customer = shop.value("orders | where id = 7 | select customer.name");
+    let id = shop.value("orders | where id = 7 | select customer");
+    // The table is on another collection, so only the panel can show this link.
+    shop.ui.get_all_by_role_and_label(Role::Link, &customer).last().unwrap().click();
+    shop.settle();
+    assert!(shop.has(&format!("Record {id} in customers")));
+    shop.click("Back to orders 7");
+    assert!(shop.has("Record 7 in orders"));
+}
+
+#[test]
+fn an_edit_is_saved_only_after_the_button() {
+    let mut shop = Shop::new("edit");
+    shop.show("customers", 3);
+    shop.click("Edit");
+    let old = shop.value("customers | where id = 3 | select name");
+    shop.ui.get_by_label_contains("name  (").focus();
+    shop.settle();
+    shop.ui.key_press(Key::End);
+    shop.ui.get_by_label_contains("name  (").type_text("X");
+    shop.settle();
+    assert_eq!(shop.value("customers | where id = 3 | select name"), old);
+    // Another record must not discard the changes.
+    shop.show("customers", 4);
+    assert!(shop.has("Save or discard these changes first."));
+    shop.click("Save changes");
+    assert_eq!(shop.value("customers | where id = 3 | select name"), format!("{old}X"));
+    assert!(shop.has("Saved record 3 in customers"));
+}
+
+#[test]
+fn a_delete_asks_first_and_never_breaks_a_link() {
+    let mut shop = Shop::new("delete");
+    shop.go(Action::Query("orders | take 1 | select customer".into()));
+    let id = shop.value("orders | take 1 | select customer").parse().unwrap();
+    shop.show("customers", id);
+    shop.click("Delete");
+    assert!(shop.has("Delete this record for good?"));
+    shop.click("Delete record");
+    assert_eq!(shop.value("customers | agg n = count()"), "5000");
+    assert!(shop.has(&format!("Record {id} in customers")));
+}
+
+#[test]
+fn a_wrong_name_in_a_query_has_a_correction() {
+    let mut shop = Shop::new("query");
+    shop.click("Ask a query");
+    shop.ui.get_by_role(Role::MultilineTextInput).focus();
+    shop.settle();
+    shop.ui.get_by_role(Role::MultilineTextInput).type_text("orders | where totl > 100 | take 5");
+    shop.ui.run_steps(2);
+    shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    shop.settle();
+    assert!(shop.has("did you mean 'total'?"));
+    shop.click("Use total");
+    assert!(shop.has("5 rows in"));
+}
+
+#[test]
+fn a_file_becomes_a_collection_with_links() {
+    let mut shop = Shop::new("import");
+    let file = shop.dir.join("Phone Calls.csv");
+    std::fs::write(&file, "customer,when,minutes\n12,2025-01-31,4\n15,2025-02-01,7\n").unwrap();
+    let ctx = shop.ui.ctx.clone();
+    let workspace = shop.ui.state_mut().workspace();
+    workspace.view = View::Import;
+    workspace.import.open(&ctx, file);
+    shop.settle();
+    shop.click("Import 2 records");
+    assert!(shop.has("Imported 2 records"));
+    let query = "phone_calls | where when = \"2025-02-01\" | select customer.id";
+    assert_eq!(shop.value(query), "15");
+}
+
+#[test]
+fn a_damaged_file_gives_a_message() {
+    let dir = std::env::temp_dir().join(format!("lobster-app-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bad.lobster");
+    std::fs::write(&path, vec![7; 20_000]).unwrap();
+    let mut ui = harness(App::new(Some(&path)), Theme::Light);
+    ui.run_steps(5);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(ui.query_by_label_contains("Cannot open bad.lobster").is_some());
+}
+
+/// Writes the pictures of the documentation. It needs a graphics card.
+#[test]
+#[ignore = "it changes docs/screenshots"]
+fn take_screenshots() {
+    let mut start = harness(App::new(None), Theme::Light);
+    start.run_steps(90);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
+    std::fs::create_dir_all(&folder).unwrap();
+    start.render().unwrap().save(folder.join("start.png")).unwrap();
+
+    let mut shop = Shop::new("pictures");
+    shop.go(Action::Query(
+        "orders | where status = \"paid\" | group customer.country | agg revenue = sum(total), \
+         orders = count() | sort -revenue"
+            .into(),
+    ));
+    shop.save_picture("query.png");
+
+    let file = shop.dir.join("invoices.csv");
+    let row = |i: u32| format!("{i},{},2025-03-{:02},{}.50,open\n", i * 7, i % 28 + 1, i * 13);
+    let rows: String = (1..=120).map(row).collect();
+    std::fs::write(&file, format!("number,customer,due,amount,status\n{rows}")).unwrap();
+    let ctx = shop.ui.ctx.clone();
+    shop.ui.state_mut().workspace().import.open(&ctx, file);
+    shop.ui.state_mut().workspace().view = View::Import;
+    shop.settle();
+    shop.save_picture("import.png");
+    shop.go(Action::Browse { collection: "orders".into(), filter: "total > 100".into() });
+    shop.show("orders", 7);
+    shop.save_picture("records.png");
+
+    let mut dark = Shop::with_theme("dark", Theme::Dark);
+    dark.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    dark.click("Analyze");
+    dark.save_picture("analyze.png");
+    dark.ui.get_by_label("Color").scroll_to_me();
+    dark.settle();
+    dark.ui.hover_at(egui::pos2(800.0, 500.0));
+    dark.ui.event(egui::Event::MouseWheel {
+        source: egui::MouseWheelSource::Wheel,
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    dark.settle();
+    dark.save_picture("scatter.png");
+}

@@ -1,0 +1,327 @@
+//! One record in the side panel: read, follow links, change, add and delete.
+
+use eframe::egui::{Button, RichText, ScrollArea, TextEdit, Ui};
+use lobster_core::{Collection, Database, QueryOptions, Snapshot, Type, Value};
+
+use crate::app::Action;
+use crate::grid::{self, record_name, with_separators};
+use crate::schema::type_name;
+use crate::theme::{Palette, palette, title};
+
+/// The record in the panel, and the changes that are not saved.
+pub struct RecordPanel {
+    pub collection: String,
+    /// `None` is a new record.
+    pub id: Option<u64>,
+    /// The records that led here through links.
+    trail: Vec<(String, u64)>,
+    /// One text for each field while the user edits.
+    draft: Option<Vec<String>>,
+    asks_delete: bool,
+    error: Option<String>,
+}
+
+/// What the panel asks for.
+#[derive(Default)]
+pub struct PanelAnswer {
+    pub actions: Vec<Action>,
+    pub close: bool,
+}
+
+impl RecordPanel {
+    pub fn new(collection: String, id: u64) -> Self {
+        Self {
+            collection,
+            id: Some(id),
+            trail: Vec::new(),
+            draft: None,
+            asks_delete: false,
+            error: None,
+        }
+    }
+
+    /// Starts a new record with empty fields.
+    pub fn add(collection: &Collection) -> Self {
+        let mut panel = Self::new(collection.name.clone(), 0);
+        panel.id = None;
+        panel.draft = Some(vec![String::new(); collection.fields.len()]);
+        panel
+    }
+
+    /// Goes to another record and remembers this one for the way back.
+    pub fn follow(&mut self, collection: String, id: u64) {
+        if self.id == Some(id) && self.collection == collection {
+            return;
+        }
+        let mut next = Self::new(collection, id);
+        next.trail = std::mem::take(&mut self.trail);
+        if let Some(id) = self.id {
+            next.trail.push((std::mem::take(&mut self.collection), id));
+        }
+        *self = next;
+    }
+
+    /// Returns `true` while there are changes that are not saved.
+    pub fn is_editing(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// Tells the user why another record does not open.
+    pub fn warn_unsaved(&mut self) {
+        self.error = Some("Save or discard these changes first.".into());
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> PanelAnswer {
+        let mut answer = PanelAnswer::default();
+        let p = palette(ui);
+        let Ok(schema) = snapshot.catalog().collection(&self.collection) else {
+            answer.close = true;
+            return answer;
+        };
+        self.show_head(ui, snapshot, &mut answer);
+        ui.add_space(4.0);
+        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if self.draft.is_some() {
+                self.show_form(ui, db, snapshot, schema, &mut answer);
+            } else if let Some(id) = self.id {
+                match snapshot.get(&self.collection, id) {
+                    Ok(Some(record)) => {
+                        let values: Vec<Value<'_>> = schema
+                            .fields
+                            .iter()
+                            .map(|f| record.value(&f.name).unwrap_or(Value::Null))
+                            .collect();
+                        self.show_fields(ui, snapshot, schema, &values, &mut answer);
+                        self.show_inbound(ui, snapshot, id, &mut answer);
+                        self.show_buttons(ui, db, &values, id, &mut answer);
+                    }
+                    Ok(None) => {
+                        ui.label("This record does not exist anymore.");
+                    }
+                    Err(error) => {
+                        ui.colored_label(p.cooked, error.to_string());
+                    }
+                }
+            }
+            if let Some(error) = &self.error {
+                ui.add_space(6.0);
+                ui.colored_label(p.cooked, error);
+            }
+        });
+        answer
+    }
+
+    fn show_head(&mut self, ui: &mut Ui, snapshot: &Snapshot, answer: &mut PanelAnswer) {
+        let muted = palette(ui).muted;
+        ui.horizontal(|ui| {
+            if let Some((collection, id)) = self.trail.last().cloned() {
+                let name = record_name(snapshot, &collection, id as i64);
+                if ui.button(format!("Back to {name}")).clicked() {
+                    self.trail.pop();
+                    let mut back = Self::new(collection, id);
+                    back.trail = std::mem::take(&mut self.trail);
+                    *self = back;
+                }
+            }
+            if ui.button("Close").clicked() {
+                answer.close = true;
+            }
+        });
+        ui.add_space(6.0);
+        match self.id {
+            Some(id) => {
+                ui.label(title(record_name(snapshot, &self.collection, id as i64), 22.0));
+                ui.colored_label(muted, format!("Record {id} in {}", self.collection));
+            }
+            None => {
+                ui.label(title(format!("New record in {}", self.collection), 22.0));
+            }
+        }
+    }
+
+    fn show_fields(
+        &self,
+        ui: &mut Ui,
+        snapshot: &Snapshot,
+        schema: &Collection,
+        values: &[Value<'_>],
+        answer: &mut PanelAnswer,
+    ) {
+        let p = palette(ui);
+        for (field, value) in schema.fields.iter().zip(values) {
+            ui.add_space(5.0);
+            ui.label(RichText::new(&field.name).small().color(p.muted));
+            if value.is_null() {
+                ui.colored_label(p.muted, "Empty");
+            } else if matches!(field.ty, Type::Link(_)) {
+                answer.actions.extend(grid::cell(ui, snapshot, value, &field.ty));
+            } else {
+                ui.label(RichText::new(grid::text(value)).size(16.0));
+            }
+        }
+    }
+
+    /// Shows how many records link to this one.
+    fn show_inbound(&self, ui: &mut Ui, snapshot: &Snapshot, id: u64, answer: &mut PanelAnswer) {
+        let mut is_first = true;
+        for collection in &snapshot.catalog().collections {
+            for field in &collection.fields {
+                if field.ty != Type::Link(self.collection.clone()) {
+                    continue;
+                }
+                let filter = format!("{} = {id}", field.name);
+                let query = format!("{} | where {filter} | agg n = count()", collection.name);
+                let Ok(result) = snapshot.query(&query, &QueryOptions::default()) else { continue };
+                let count = result.rows.first().map(|row| grid::text(&row[0])).unwrap_or_default();
+                if std::mem::take(&mut is_first) {
+                    ui.add_space(14.0);
+                    ui.label(title("Linked from", 15.0));
+                }
+                let text = format!("{}: {}", collection.name, with_separators(&count));
+                let hover = format!("{} where {filter}", collection.name);
+                if ui.link(text).on_hover_text(hover).clicked() {
+                    let collection = collection.name.clone();
+                    answer.actions.push(Action::Browse { collection, filter });
+                }
+            }
+        }
+    }
+
+    fn show_buttons(
+        &mut self,
+        ui: &mut Ui,
+        db: &Database,
+        values: &[Value<'_>],
+        id: u64,
+        answer: &mut PanelAnswer,
+    ) {
+        let p = palette(ui);
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            if self.asks_delete {
+                ui.label("Delete this record for good?");
+            } else {
+                if ui.button("Edit").clicked() {
+                    self.draft = Some(values.iter().map(grid::text).collect());
+                    self.error = None;
+                }
+                self.asks_delete = ui.button("Delete").clicked();
+            }
+        });
+        if self.asks_delete {
+            ui.horizontal(|ui| {
+                if ui.add(red_button("Delete record", p)).clicked() {
+                    self.asks_delete = false;
+                    match delete(db, &self.collection, id) {
+                        Ok(()) => {
+                            answer.close = true;
+                            let message = format!("Deleted record {id} from {}", self.collection);
+                            answer.actions.push(Action::Changed(message));
+                        }
+                        Err(error) => self.error = Some(error.to_string()),
+                    }
+                }
+                if ui.button("Keep it").clicked() {
+                    self.asks_delete = false;
+                }
+            });
+        }
+    }
+
+    fn show_form(
+        &mut self,
+        ui: &mut Ui,
+        db: &Database,
+        snapshot: &Snapshot,
+        schema: &Collection,
+        answer: &mut PanelAnswer,
+    ) {
+        let p = palette(ui);
+        let Some(draft) = &mut self.draft else { return };
+        for (field, text) in schema.fields.iter().zip(draft.iter_mut()) {
+            ui.add_space(5.0);
+            let label = format!("{}  ({})", field.name, type_name(&field.ty).to_lowercase());
+            let label = ui.label(RichText::new(label).small().color(p.muted));
+            let long = field.ty == Type::Json || text.contains('\n');
+            let input = if long { TextEdit::multiline(text) } else { TextEdit::singleline(text) };
+            let hint = match &field.ty {
+                Type::Date => "2025-01-31".into(),
+                Type::Timestamp => "2025-01-31T10:30:00Z".into(),
+                Type::Bool => "true or false".into(),
+                Type::Link(target) => format!("the id of a record in {target}"),
+                _ => String::new(),
+            };
+            ui.add(input.hint_text(hint).desired_width(f32::INFINITY)).labelled_by(label.id);
+            if text.is_empty() {
+                continue;
+            }
+            match (Value::from_text(text, &field.ty), &field.ty) {
+                (Ok(Value::Int(id)), Type::Link(target)) => {
+                    ui.colored_label(p.muted, record_name(snapshot, target, id));
+                }
+                (Err(error), _) => {
+                    ui.colored_label(p.cooked, error.to_string());
+                }
+                _ => {}
+            }
+        }
+        ui.add_space(14.0);
+        let draft = draft.clone();
+        ui.horizontal(|ui| {
+            // Red: these changes are not saved yet.
+            let text = if self.id.is_some() { "Save changes" } else { "Add record" };
+            if ui.add(red_button(text, p)).clicked() {
+                match save(db, schema, self.id, &draft) {
+                    Ok(id) => {
+                        let message = format!("Saved record {id} in {}", schema.name);
+                        answer.actions.push(Action::Changed(message));
+                        self.id = Some(id);
+                        self.draft = None;
+                        self.error = None;
+                    }
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            }
+            if ui.button("Discard").clicked() {
+                self.draft = None;
+                self.error = None;
+                answer.close = self.id.is_none();
+            }
+        });
+    }
+}
+
+fn red_button(text: &str, p: &Palette) -> Button<'static> {
+    Button::new(title(text, 14.5).color(p.on_color)).fill(p.cooked)
+}
+
+/// Saves the texts of the form. An empty text is null.
+fn save(
+    db: &Database,
+    schema: &Collection,
+    id: Option<u64>,
+    draft: &[String],
+) -> lobster_core::Result<u64> {
+    let mut values = Vec::with_capacity(draft.len());
+    for (field, text) in schema.fields.iter().zip(draft) {
+        let value = Value::from_text(text, &field.ty)?;
+        values.push(if text.is_empty() { Value::Null } else { value });
+    }
+    let mut writer = db.write()?;
+    let id = match id {
+        Some(id) => {
+            let changes: Vec<_> = values.into_iter().enumerate().collect();
+            writer.update(&schema.name, id, &changes)?;
+            id
+        }
+        None => writer.insert(&schema.name, None, &values)?,
+    };
+    writer.commit()?;
+    Ok(id)
+}
+
+fn delete(db: &Database, collection: &str, id: u64) -> lobster_core::Result<()> {
+    let mut writer = db.write()?;
+    writer.delete(collection, id)?;
+    writer.commit()
+}

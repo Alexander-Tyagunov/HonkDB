@@ -1,0 +1,303 @@
+//! The import wizard: pick a file, check the columns, and import.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use eframe::egui::{Button, ComboBox, Context, Grid, ProgressBar, ScrollArea, TextEdit, Ui};
+use lobster_core::{Catalog, Collection, Database, Field, ID, Snapshot, Type, clean_name};
+use lobster_import::{Plan, Source, Target, suggest_link};
+
+use crate::app::Action;
+use crate::grid::with_separators;
+use crate::schema::{type_name, type_picker};
+use crate::task::{Task, finished};
+use crate::theme::{palette, title};
+
+const SAMPLES: usize = 3;
+const SAMPLE_LEN: usize = 44;
+
+#[derive(Default)]
+pub struct Import {
+    file_name: String,
+    reading: Option<Task<Result<Source, String>>>,
+    file: Option<Loaded>,
+    error: Option<String>,
+}
+
+/// A file that was read, and what to do with it.
+struct Loaded {
+    source: Arc<Source>,
+    /// `None` until the first frame, which makes the plan from the catalog.
+    plan: Option<Plan>,
+    into: String,
+    run: Option<Run>,
+}
+
+/// An import that runs on another thread.
+struct Run {
+    task: Option<Task<Result<usize, String>>>,
+    /// The records that are done. It is only for the progress bar, so `Relaxed` is enough.
+    done: Arc<AtomicUsize>,
+    /// Asks the import to stop. No other data depends on it, so `Relaxed` is enough.
+    stop: Arc<AtomicBool>,
+}
+
+impl Import {
+    /// Reads a file.
+    pub fn open(&mut self, ctx: &Context, path: PathBuf) {
+        self.file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.file = None;
+        self.error = None;
+        self.reading =
+            Some(Task::start(ctx, move || Source::read(&path).map_err(|e| e.to_string())));
+    }
+
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.reading.is_none() && self.file.as_ref().is_none_or(|f| f.run.is_none())
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Vec<Action> {
+        ui.label(title("Import a file", 26.0));
+        ui.add_space(4.0);
+        // Another file during an import would hide the result of the import.
+        let is_running = self.file.as_ref().is_some_and(|f| f.run.is_some());
+        ui.add_enabled_ui(!is_running, |ui| self.show_file(ui));
+        match finished(&mut self.reading) {
+            Some(Ok(source)) => {
+                let stem = Path::new(&self.file_name).file_stem().unwrap_or_default();
+                let into = clean_name(&stem.to_string_lossy());
+                self.file = Some(Loaded { source: Arc::new(source), plan: None, into, run: None });
+            }
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        let mut actions = Vec::new();
+        if let Some(file) = &mut self.file {
+            ui.add_space(10.0);
+            match file.show(ui, db, snapshot.catalog()) {
+                Some(Ok(count)) => {
+                    let count = with_separators(&count.to_string());
+                    let collection = std::mem::take(&mut file.into);
+                    actions.push(Action::Changed(format!("Imported {count} records")));
+                    actions.push(Action::Browse { collection, filter: String::new() });
+                    *self = Self::default();
+                }
+                Some(Err(error)) => self.error = Some(error),
+                None => {}
+            }
+        }
+        if let Some(error) = &self.error {
+            ui.add_space(8.0);
+            ui.colored_label(palette(ui).cooked, error);
+        }
+        actions
+    }
+
+    fn show_file(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        ui.horizontal(|ui| {
+            let choose = title("Choose a file", 14.5).color(p.on_color);
+            if ui.add(Button::new(choose).fill(p.live)).clicked() {
+                let kinds = ["csv", "json", "jsonl", "ndjson"];
+                let dialog = rfd::FileDialog::new().add_filter("CSV or JSON", &kinds);
+                if let Some(path) = dialog.pick_file() {
+                    self.open(ui.ctx(), path);
+                }
+            }
+            if self.reading.is_some() {
+                ui.spinner();
+            }
+            if let Some(file) = &self.file {
+                let rows = with_separators(&file.source.rows.len().to_string());
+                ui.label(format!("{}: {rows} records", self.file_name));
+            } else {
+                ui.colored_label(p.muted, "Or drop a CSV, JSON or JSON lines file here.");
+            }
+        });
+    }
+}
+
+impl Loaded {
+    /// Returns the result when an import ends.
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        db: &Database,
+        catalog: &Catalog,
+    ) -> Option<Result<usize, String>> {
+        if let Some(run) = &mut self.run {
+            let result = finished(&mut run.task);
+            show_progress(ui, run, self.source.rows.len());
+            if result.is_some() {
+                self.run = None;
+            }
+            return result;
+        }
+        let p = palette(ui);
+        let mut into = self.into.clone();
+        ui.horizontal(|ui| {
+            ui.label("Import into");
+            ui.add(TextEdit::singleline(&mut into).desired_width(200.0));
+            let existing = ComboBox::from_id_salt("existing").selected_text("Existing collections");
+            existing.show_ui(ui, |ui| {
+                for collection in &catalog.collections {
+                    ui.selectable_value(&mut into, collection.name.clone(), &collection.name);
+                }
+            });
+            let exists = catalog.collection(&into).is_ok();
+            let note = if exists { "Adds to this collection" } else { "Creates this collection" };
+            ui.colored_label(p.muted, note);
+        });
+        if into != self.into || self.plan.is_none() {
+            self.plan = Some(first_plan(&self.source, &into, catalog));
+            self.into = into;
+        }
+        let plan = self.plan.as_mut()?;
+        ui.add_space(8.0);
+        let height = (ui.available_height() - 70.0).max(120.0);
+        ScrollArea::both().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+            show_columns(ui, &self.source, plan, catalog);
+        });
+        ui.add_space(10.0);
+        let rows = with_separators(&self.source.rows.len().to_string());
+        let text = title(format!("Import {rows} records"), 14.5).color(p.on_color);
+        if ui.add(Button::new(text).fill(p.live)).clicked() {
+            self.run = Some(start(ui.ctx(), db, &self.source, plan));
+        }
+        None
+    }
+}
+
+/// Makes a plan, and makes a link of each column that looks like one.
+fn first_plan(source: &Source, into: &str, catalog: &Catalog) -> Plan {
+    let mut plan = Plan::new(source, into, catalog);
+    if catalog.collection(into).is_err() {
+        for target in &mut plan.targets {
+            if let Target::Field(field) = target
+                && let Some(link) = suggest_link(catalog, field)
+            {
+                *field = Field::new(field.name.clone(), Type::Link(link.to_owned()));
+            }
+        }
+    }
+    plan
+}
+
+fn show_columns(ui: &mut Ui, source: &Source, plan: &mut Plan, catalog: &Catalog) {
+    let muted = palette(ui).muted;
+    let existing = catalog.collection(&plan.into).ok();
+    Grid::new("columns").num_columns(5).striped(true).spacing([18.0, 8.0]).show(ui, |ui| {
+        for name in ["Column", "First values", "Use as", "Field", "Type"] {
+            ui.colored_label(muted, name);
+        }
+        ui.end_row();
+        for (column, target) in plan.targets.iter_mut().enumerate() {
+            ui.label(&source.names[column]);
+            ui.colored_label(muted, sample(source, column));
+            show_use(ui, source, column, target, existing);
+            if let Target::Field(field) = target {
+                show_field(ui, column, field, catalog, existing);
+            }
+            ui.end_row();
+        }
+    });
+}
+
+/// The first values of a column.
+fn sample(source: &Source, column: usize) -> String {
+    let values = source.rows.iter().map(|row| &row[column]).filter(|v| !v.is_null());
+    let texts = values.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+    let texts: Vec<String> = texts.take(SAMPLES).collect();
+    texts.join(", ").chars().take(SAMPLE_LEN).collect()
+}
+
+/// Selects a field, the record id, or nothing for a column.
+fn show_use(
+    ui: &mut Ui,
+    source: &Source,
+    column: usize,
+    target: &mut Target,
+    existing: Option<&Collection>,
+) {
+    let name = match target {
+        Target::Skip => "Do not import",
+        Target::Id => "Record id",
+        Target::Field(_) => "Field",
+    };
+    ComboBox::from_id_salt(("use", column)).selected_text(name).show_ui(ui, |ui| {
+        let field = if let Target::Field(field) = target {
+            field.clone()
+        } else {
+            let name = &source.names[column];
+            let known = existing.and_then(|c| c.fields.iter().find(|f| f.name == *name));
+            let name = if name == ID { "ext_id" } else { name };
+            known.cloned().unwrap_or_else(|| Field::new(name, source.detect_type(column)))
+        };
+        ui.selectable_value(target, Target::Field(field), "Field");
+        if source.has_valid_ids(column) {
+            ui.selectable_value(target, Target::Id, "Record id");
+        }
+        ui.selectable_value(target, Target::Skip, "Do not import");
+    });
+}
+
+/// Selects a field of an existing collection, or edits a new field.
+fn show_field(
+    ui: &mut Ui,
+    column: usize,
+    field: &mut Field,
+    catalog: &Catalog,
+    existing: Option<&Collection>,
+) {
+    if let Some(collection) = existing {
+        let known = ComboBox::from_id_salt(("field", column)).selected_text(&field.name);
+        known.show_ui(ui, |ui| {
+            for option in &collection.fields {
+                ui.selectable_value(field, option.clone(), &option.name);
+            }
+        });
+        ui.label(type_name(&field.ty));
+        return;
+    }
+    // The table gives an input only the width of its header.
+    ui.add_sized([150.0, 28.0], TextEdit::singleline(&mut field.name));
+    ui.horizontal(|ui| {
+        type_picker(ui, ("type", column), &mut field.ty, catalog);
+        // A link has an index, and JSON cannot have one.
+        if !matches!(field.ty, Type::Link(_) | Type::Json) {
+            ui.checkbox(&mut field.indexed, "Index")
+                .on_hover_text("An index makes filters and sorts on this field fast");
+        }
+    });
+}
+
+fn start(ctx: &Context, db: &Database, source: &Arc<Source>, plan: &Plan) -> Run {
+    let (done, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+    let task = {
+        let (db, source, plan) = (db.clone(), Arc::clone(source), plan.clone());
+        let (done, stop) = (Arc::clone(&done), Arc::clone(&stop));
+        Task::start(ctx, move || {
+            let progress = |count| {
+                done.store(count, Ordering::Relaxed);
+                !stop.load(Ordering::Relaxed)
+            };
+            plan.run(&db, &source, progress).map_err(|e| e.to_string())
+        })
+    };
+    Run { task: Some(task), done, stop }
+}
+
+fn show_progress(ui: &mut Ui, run: &Run, total: usize) {
+    let done = run.done.load(Ordering::Relaxed);
+    let [count, all] = [done, total].map(|n| with_separators(&n.to_string()));
+    let part = done as f32 / total.max(1) as f32;
+    let bar = ProgressBar::new(part).fill(palette(ui).live);
+    ui.add(bar.text(format!("{count} of {all} records")));
+    if ui.button("Stop").on_hover_text("Nothing is saved").clicked() {
+        run.stop.store(true, Ordering::Relaxed);
+    }
+    ui.ctx().request_repaint_after(Duration::from_millis(60));
+}
