@@ -67,7 +67,7 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
-`create_collection`, `create_index`, `set_rules` and `set_choices` change the schema:
+`create_collection`, `create_index`, `set_rules`, `set_choices` and `set_numbers` change the schema:
 
 ```json
 {"changes": [
@@ -91,6 +91,12 @@ A write is one transaction: the server saves all changes in the list, or none.
   `replace` gives a new choice, or null, for each old one that is not in the list:
   `{"op": "set_choices", "collection": "bills", "field": "status", "choices": ["open", "paid"], "replace": {"draft": "open"}}`.
   If a record has a value without a place in the list, nothing changes, and the error names the value.
+- `"auto": "INV-{year}-{0000}"` gives each new record of a string field the next number, and the answer
+  shows it. The numbers start again each year, or each month with `{month}`. A write that fails leaves
+  no gap. Nobody can write or change a number, and a record that has one cannot be deleted.
+- `set_numbers` starts this for an existing field, after the highest number in its records:
+  `{"op": "set_numbers", "collection": "bills", "field": "number", "auto": "INV-{year}-{0000}"}`. Without
+  `auto`, it stops the numbers. Then a client with a `write` token can change and delete the records.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

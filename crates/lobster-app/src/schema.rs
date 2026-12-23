@@ -20,6 +20,7 @@ const SIMPLE_TYPES: [Type; 8] = [
 ];
 
 const CHOICE: &str = "Choice";
+const NUMBER: &str = "Automatic number";
 
 /// The name of a type for people.
 pub fn type_name(ty: &Type) -> String {
@@ -61,37 +62,58 @@ pub fn type_picker(
 /// A field in the dialog.
 struct NewField {
     field: Field,
-    /// The names of the choices while the user writes them, or `None` for another type.
-    choices: Option<String>,
+    details: Details,
+}
+
+/// The text that a type needs, while the user writes it.
+enum Details {
+    None,
+    Choices(String),
+    /// The template of the automatic numbers.
+    Numbers(String),
 }
 
 impl NewField {
     fn new(name: &str) -> Self {
-        Self { field: Field::new(name, Type::String), choices: None }
+        Self { field: Field::new(name, Type::String), details: Details::None }
     }
 
-    /// Selects the type, which can also be a list of choices.
+    /// Selects the type, which can also be a list of choices or automatic numbers.
     fn show_type(&mut self, ui: &mut Ui, i: usize, catalog: &Catalog) {
         let ty = &mut self.field.ty;
-        let shown = if self.choices.is_some() { CHOICE.into() } else { type_name(ty) };
+        let shown = match self.details {
+            Details::None => type_name(ty),
+            Details::Choices(_) => CHOICE.into(),
+            Details::Numbers(_) => NUMBER.into(),
+        };
         let picker = ComboBox::from_id_salt(("new field", i)).width(170.0).selected_text(shown);
         picker.show_ui(ui, |ui| {
             for option in type_options(catalog) {
-                let is_selected = self.choices.is_none() && *ty == option;
+                let is_selected = matches!(self.details, Details::None) && *ty == option;
                 if ui.selectable_label(is_selected, type_name(&option)).clicked() {
-                    (*ty, self.choices) = (option, None);
+                    (*ty, self.details) = (option, Details::None);
                 }
             }
-            if ui.selectable_label(self.choices.is_some(), CHOICE).clicked() {
-                self.choices.get_or_insert_default();
+            let is_choice = matches!(self.details, Details::Choices(_));
+            if ui.selectable_label(is_choice, CHOICE).clicked() && !is_choice {
+                self.details = Details::Choices(String::new());
+            }
+            let is_number = matches!(self.details, Details::Numbers(_));
+            if ui.selectable_label(is_number, NUMBER).clicked() && !is_number {
+                self.details = Details::Numbers("INV-{year}-{0000}".into());
             }
         });
     }
 
     fn finish(&self) -> lobster_core::Result<Field> {
         let mut field = self.field.clone();
-        if let Some(names) = &self.choices {
-            field.ty = Type::Choice(format!("[{names}]").parse()?);
+        match &self.details {
+            Details::None => {}
+            Details::Choices(names) => field.ty = Type::Choice(format!("[{names}]").parse()?),
+            Details::Numbers(template) => {
+                field.ty = Type::String;
+                field = field.auto(template);
+            }
         }
         Ok(field)
     }
@@ -147,14 +169,18 @@ impl NewCollection {
                         removed = Some(i);
                     }
                 });
-                if let Some(names) = &mut new.choices {
-                    ui.horizontal(|ui| {
-                        ui.add_space(18.0);
-                        let label = ui.label("Choices, in their order");
-                        ui.add(TextEdit::singleline(names).hint_text("draft, sent, paid"))
-                            .labelled_by(label.id);
-                    });
-                }
+                let (label, text, hint) = match &mut new.details {
+                    Details::None => continue,
+                    Details::Choices(names) => {
+                        ("Choices, in their order", names, "draft, sent, paid")
+                    }
+                    Details::Numbers(text) => ("Numbers look like", text, "INV-{year}-{0000}"),
+                };
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    let label = ui.label(label);
+                    ui.add(TextEdit::singleline(text).hint_text(hint)).labelled_by(label.id);
+                });
             }
             if let Some(i) = removed {
                 self.fields.remove(i);

@@ -250,6 +250,11 @@ impl RecordPanel {
             let label =
                 format!("{}  ({}{needed})", field.name, type_name(&field.ty).to_lowercase());
             let label = ui.label(RichText::new(label).small().color(p.muted));
+            if field.auto.is_some() {
+                let number = if text.is_empty() { "Gets the next number" } else { text.as_str() };
+                ui.label(number).labelled_by(label.id);
+                continue;
+            }
             if let Type::Choice(choices) = &field.ty {
                 choice_picker(ui, &field.name, choices, text).labelled_by(label.id);
                 continue;

@@ -238,15 +238,20 @@ fn a_collection_with_choices_gets_a_record_from_the_menu() {
     let mut shop = Shop::new("choices");
     let db = shop.ui.state_mut().workspace().database();
     let ty: Type = "choice [draft, sent, paid]".parse().unwrap();
-    db.change(move |w| w.create_collection("bills", vec![Field::new("status", ty.clone())]))
-        .unwrap();
+    db.change(move |w| {
+        let number = Field::new("number", Type::String).auto("B{000}");
+        w.create_collection("bills", vec![Field::new("status", ty.clone()), number])
+    })
+    .unwrap();
     shop.go(Action::Browse { collection: "bills".into(), filter: String::new() });
     shop.click("Add a record");
     shop.ui.get_by_role(Role::ComboBox).click();
     shop.settle();
+    assert!(shop.has("Gets the next number"));
     shop.click("sent");
     shop.click("Add record");
     assert_eq!(shop.value("bills | select status"), "sent");
+    assert_eq!(shop.value("bills | select number"), "B001");
 }
 
 #[test]

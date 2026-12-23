@@ -41,7 +41,7 @@ impl Field {
     }
 
     pub(crate) fn has_rules(&self) -> bool {
-        self.required || self.unique || self.default.is_some()
+        self.required || self.unique || self.default.is_some() || self.auto.is_some()
     }
 
     /// The value that a new record gets when it does not have this field.
@@ -63,6 +63,7 @@ impl Field {
         if self.unique && !self.indexed {
             return Err(InputError::new(format!("the unique field '{name}' has no index")));
         }
+        self.check_auto()?;
         if self.default.is_none() {
             return Ok(());
         }
@@ -93,7 +94,10 @@ impl Collection {
 /// The text of a field in the schema: `status: string = "draft", indexed, required`.
 impl fmt::Display for Field {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.name, self.ty)?;
+        match &self.auto {
+            Some(template) => write!(f, "{}: auto \"{template}\"", self.name)?,
+            None => write!(f, "{}: {}", self.name, self.ty)?,
+        }
         match (&self.default, &self.ty) {
             (Some(Json::String(call)), Type::Date | Type::Timestamp) if call.ends_with(')') => {
                 write!(f, " = {call}")?;
@@ -184,7 +188,7 @@ impl Writer<'_> {
     }
 
     /// Fails when two records have the same value in the index of the field.
-    fn find_repeated(&self, c: usize, f: usize) -> Result<()> {
+    pub(crate) fn find_repeated(&self, c: usize, f: usize) -> Result<()> {
         let collection = &self.catalog.collections[c];
         let index = self.txn.tree(&collection.index_tree(f))?;
         let mut range = index.range(&keys::after_nulls(), None, Direction::Forward)?;

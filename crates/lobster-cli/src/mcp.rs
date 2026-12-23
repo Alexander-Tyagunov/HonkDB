@@ -153,7 +153,7 @@ fn write_tool() -> Tool {
                     "properties": {
                         "op": { "enum": [
                             "insert", "update", "delete", "create_collection", "create_index",
-                            "set_rules", "set_choices"
+                            "set_rules", "set_choices", "set_numbers"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
@@ -162,7 +162,7 @@ fn write_tool() -> Tool {
                             "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id."
                         },
                         "field": {
-                            "type": "string", "description": "For create_index, set_rules and set_choices"
+                            "type": "string", "description": "For create_index and all set_ operations"
                         },
                         "required": {
                             "type": "boolean",
@@ -171,6 +171,10 @@ fn write_tool() -> Tool {
                         "unique": { "type": "boolean", "description": "For set_rules" },
                         "default": {
                             "description": "For set_rules. Without it, the field has no default"
+                        },
+                        "auto": {
+                            "type": "string",
+                            "description": "For set_numbers: a template such as INV-{year}-{0000}. Without it, the numbers stop"
                         },
                         "choices": {
                             "type": "array", "items": { "type": "string" },
@@ -198,6 +202,10 @@ fn write_tool() -> Tool {
                                     "unique": {
                                         "type": "boolean",
                                         "description": "Refuse a value that another record has"
+                                    },
+                                    "auto": {
+                                        "type": "string",
+                                        "description": "Numbers without gaps for a string field, such as INV-{year}-{0000}. Write records without this field; they cannot be deleted"
                                     },
                                     "default": {
                                         "description": "The value of a new record without this field. A date can use \"today()\", a timestamp \"now()\""

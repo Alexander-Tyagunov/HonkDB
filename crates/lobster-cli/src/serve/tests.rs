@@ -197,7 +197,7 @@ async fn a_write_follows_the_rules_and_shows_the_defaults() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_client_can_change_a_list_of_choices() {
+async fn a_client_can_use_choices_and_automatic_numbers() {
     let server = Server::start().await;
     let write = async |changes: Json| {
         let body = json!({ "changes": changes }).to_string();
@@ -205,7 +205,8 @@ async fn a_client_can_change_a_list_of_choices() {
     };
     let (status, body) = write(json!([
         { "op": "create_collection", "collection": "bills", "fields": [
-            { "name": "status", "type": "choice [draft, paid]", "default": "draft" }
+            { "name": "status", "type": "choice [draft, paid]", "default": "draft" },
+            { "name": "number", "type": "string", "auto": "B{000}" }
         ] },
         { "op": "insert", "collection": "bills", "record": {} },
         { "op": "set_choices", "collection": "bills", "field": "status",
@@ -213,6 +214,8 @@ async fn a_client_can_change_a_list_of_choices() {
     ]))
     .await;
     assert_eq!(status, 200, "{body}");
+    let wanted = r#""defaults":[{"id":1,"status":"draft","number":"B001"}]"#;
+    assert!(body.contains(wanted), "{body}");
     let bad = json!([{ "op": "insert", "collection": "bills", "record": { "status": "payed" } }]);
     let (status, body) = write(bad).await;
     assert_eq!(status, 400);
@@ -220,7 +223,7 @@ async fn a_client_can_change_a_list_of_choices() {
     let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
     assert!(text.contains("status: choice [open, sent, paid] = open"), "{text}");
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", r#"{"query": "bills"}"#).await;
-    assert!(body.contains(r#""rows":[[1,"open"]]"#), "{body}");
+    assert!(body.contains(r#""rows":[[1,"open","B001"]]"#), "{body}");
     server.stop().await;
 }
 

@@ -29,6 +29,7 @@ fuzz_target!(|bytes: &[u8]| {
         ("h", Type::Timestamp),
         ("i", Type::Bool),
         ("j", "choice [x, y, z]".parse().unwrap()),
+        ("k", Type::String),
     ];
     let mut writer = db.write().unwrap();
     let fields = types.iter().map(|(name, ty)| Field::new(*name, ty.clone())).collect();
@@ -37,6 +38,9 @@ fuzz_target!(|bytes: &[u8]| {
     writer.create_index("t", "c").unwrap();
     writer.create_index("t", "g").unwrap();
     writer.create_index("t", "j").unwrap();
+    writer.set_numbers("t", "k", Some("{year}/{00}")).unwrap();
+    let fields = vec![Field::new("a", Type::Int).unique(), Field::new("b", Type::Date).required()];
+    writer.create_collection("u", fields).unwrap();
     writer.commit().unwrap();
     for request in requests {
         let _ = request.save(&db);

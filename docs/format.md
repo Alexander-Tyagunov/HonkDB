@@ -39,7 +39,7 @@ would lose the last commit.
 |---|---|
 | `choices` | fields with a fixed list of values |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
-| `rules` | fields that are required or unique, or have a default value |
+| `rules` | fields that are required or unique, or have a default value or automatic numbers |
 
 ## Versions
 
@@ -151,13 +151,15 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `schema`                   | `catalog`                    | the schema as JSON           |
 | `schema`                   | `version`                    | u64, changes with the schema |
 | `schema`                   | `next_id/<collection>`       | u64, the next free id        |
+| `schema`                   | `number/<collection>/<field>/<period>` | u64, the last automatic number |
 | `records/<collection>`     | id, 8 bytes, big-endian      | the record                   |
 | `index/<collection>/<field>` | value key, then the id     | empty, as lists of ids       |
 
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 
-A field in the schema has a name, a type and `indexed`. It can also have `required`, `unique` and
-`default`. The text `today()` is the default of a date for the current day, and `now()` the one of a
+A field in the schema has a name, a type and `indexed`. It can also have `required`, `unique`,
+`default` and `auto`, the template of automatic numbers. The period of a number is `2026`, `2026-12` or
+empty, from the parts `{year}` and `{month}` of the template. The text `today()` is the default of a date for the current day, and `now()` the one of a
 timestamp for the current time. A field with an unknown word is not valid.
 
 The type of a choice field has its list: `choice [draft, "a, b", paid#7]`. A name with one of `, " [ ] #`

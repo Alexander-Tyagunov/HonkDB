@@ -23,6 +23,7 @@ mod database;
 mod decimal;
 mod error;
 mod keys;
+mod numbers;
 mod query;
 mod record;
 mod rules;

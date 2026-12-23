@@ -42,7 +42,7 @@ collection invoices
 | Money | exact decimal, 9 digits | `money EUR`, and `money` with a currency for each value | F |
 | Required, unique, checks | `required`, `unique`; links must exist | `unique` over more fields, `check` | F |
 | Defaults and computed fields | `= value`, `= today()`, `= now()` | `= expression` and `:= expression` | F |
-| Automatic numbers | the `id` | `auto "INV-{year}-{0000}"`, no gaps | F |
+| Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps | the year in the zone of the database, not UTC | F |
 | Files | no | `file` type, stored in the database, with a size limit | F |
 | Trash and restore | no | delete moves to the trash for 30 days | M3 |
 | History and audit | no | who, when, before and after; `as of`; undo | M3 |
@@ -155,7 +155,7 @@ A PostgreSQL sequence cannot give numbers without gaps
 go back after a failure. LobsterDB has one writer, so the counter is a part of the same commit as the
 record. A failed write leaves no gap.
 
-A record with an automatic number cannot be deleted for ever. It stays with the status `void`. This is
+A record with an automatic number cannot be deleted. It stays with the status `void`. This is
 **our choice**; the law of your country can ask for more, so ask your accountant.
 
 ## Files (F)

@@ -118,7 +118,7 @@ seed.
 | F2 | Choices | done, but the fuzz run is open |
 | F3 | Required, unique and checks | open |
 | F4 | Defaults and computed fields | open |
-| F5 | Automatic numbers without gaps | open |
+| F5 | Automatic numbers without gaps | done, but the fuzz run is open |
 | F6 | Zone of the database, date functions, `appointment` | open |
 | F7 | Money | open |
 | F8 | Files | open |

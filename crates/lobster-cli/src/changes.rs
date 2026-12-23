@@ -31,6 +31,12 @@ enum Change {
         unique: bool,
         default: Option<Json>,
     },
+    /// Gives new records automatic numbers. Without `auto`, it stops them.
+    SetNumbers {
+        collection: String,
+        field: String,
+        auto: Option<String>,
+    },
     /// Changes the list of a choice field, or gives a list to a text field.
     SetChoices {
         collection: String,
@@ -59,7 +65,7 @@ enum Change {
 #[derive(Default)]
 struct Saved {
     ids: Vec<u64>,
-    /// For each new record that got default values: its id and these values.
+    /// For each new record that got default values or a number: its id and these values.
     defaults: Vec<Json>,
 }
 
@@ -81,13 +87,14 @@ fn insert(
             defaults.insert(field.name.clone(), value);
         }
     }
-    if defaults.is_empty() {
-        saved.ids.push(writer.insert_json(collection, record)?);
-        return Ok(());
-    }
     let complete = record.clone().into_iter().chain(defaults.clone()).collect();
     let id = writer.insert_json(collection, &complete)?;
     saved.ids.push(id);
+    let numbers = writer.numbers_of(collection, id)?;
+    defaults.extend(numbers.into_iter().map(|(field, number)| (field, number.into())));
+    if defaults.is_empty() {
+        return Ok(());
+    }
     let shown: Map<_, _> = [("id".to_owned(), id.into())].into_iter().chain(defaults).collect();
     saved.defaults.push(shown.into());
     Ok(())
@@ -115,6 +122,9 @@ impl Changes {
                 Change::CreateIndex { collection, field } => writer.create_index(collection, field),
                 Change::SetRules { collection, field, required, unique, default } => {
                     writer.set_rules(collection, field, *required, *unique, default.clone())
+                }
+                Change::SetNumbers { collection, field, auto } => {
+                    writer.set_numbers(collection, field, auto.as_deref())
                 }
                 Change::SetChoices { collection, field, choices, replace } => {
                     writer.set_choices(collection, field, choices, replace)

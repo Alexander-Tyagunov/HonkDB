@@ -39,13 +39,24 @@ pub struct Field {
     /// The value for new records that do not have this field, see [`Field::default_value`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Json>,
+    /// The template of the automatic numbers, see [`Field::auto`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<String>,
 }
 
 impl Field {
     /// Makes a field. A link gets an index.
     pub fn new(name: impl Into<String>, ty: Type) -> Self {
         let indexed = matches!(ty, Type::Link(_));
-        Self { name: name.into(), ty, indexed, required: false, unique: false, default: None }
+        Self {
+            name: name.into(),
+            ty,
+            indexed,
+            required: false,
+            unique: false,
+            default: None,
+            auto: None,
+        }
     }
 
     /// Adds an index.
@@ -165,6 +176,7 @@ impl Catalog {
         let number = self.collections.len() as u32;
         let mut fields = fields;
         for field in &mut fields {
+            field.unique |= field.auto.is_some();
             field.indexed |= field.unique || matches!(field.ty, Type::Link(_));
         }
         let collection = Collection { number, name: name.to_owned(), fields };

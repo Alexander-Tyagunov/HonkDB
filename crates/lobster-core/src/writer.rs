@@ -8,6 +8,7 @@ use serde_json::{Map, Value as Json};
 use crate::catalog::check_indexable;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::InputError;
+use crate::numbers::{self, Numbers};
 use crate::record::{self, Reader};
 use crate::rules::check_required;
 use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, keys};
@@ -44,6 +45,7 @@ pub struct Writer<'s> {
     pub(crate) doubts: BTreeSet<(usize, usize, Vec<u8>)>,
     /// Records that got a new link or were deleted. The commit checks them.
     link_targets: HashSet<RecordRef>,
+    pub(crate) numbers: Numbers,
 }
 
 impl<'s> Writer<'s> {
@@ -56,6 +58,7 @@ impl<'s> Writer<'s> {
             index_changes: BTreeMap::new(),
             doubts: BTreeSet::new(),
             link_targets: HashSet::new(),
+            numbers: Numbers::new(),
         }
     }
 
@@ -100,7 +103,7 @@ impl<'s> Writer<'s> {
 
     /// Adds a record. Without an id, it gets the next free id. Returns the id.
     ///
-    /// `values` has one value for each field, in schema order.
+    /// `values` has one value for each field, in schema order. An automatic number must be null.
     pub fn insert(
         &mut self,
         collection: &str,
@@ -114,6 +117,13 @@ impl<'s> Writer<'s> {
             return Err(InputError::new(format!("{id} is not a valid id"))
                 .hint("use a positive integer")
                 .into());
+        }
+        let mut with_numbers;
+        let (mut values, mut used) = (values, Vec::new());
+        if self.catalog.collections[c].fields.iter().any(|field| field.auto.is_some()) {
+            with_numbers = values.to_vec();
+            used = self.next_numbers(c, &mut with_numbers)?;
+            values = &with_numbers;
         }
         let target = &self.catalog.collections[c];
         check_values(target, values)?;
@@ -130,6 +140,7 @@ impl<'s> Writer<'s> {
         if id >= next {
             self.next_ids.insert(c, id + 1);
         }
+        self.use_numbers(c, used);
         Ok(id)
     }
 
@@ -147,6 +158,7 @@ impl<'s> Writer<'s> {
             new[*f] = value.clone().into_owned();
         }
         let target = &self.catalog.collections[c];
+        numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
         self.txn.put(
             &target.records_tree(),
@@ -166,6 +178,7 @@ impl<'s> Writer<'s> {
     pub fn delete(&mut self, collection: &str, id: u64) -> Result<()> {
         let c = self.catalog.position(collection)?;
         let old = self.load(c, id)?;
+        numbers::check_delete(&self.catalog.collections[c], id, &old)?;
         self.txn.delete(&self.catalog.collections[c].records_tree(), &keys::record(id))?;
         for (f, value) in old.iter().enumerate() {
             self.remove_from_index(c, f, value, id)?;
@@ -209,6 +222,7 @@ impl<'s> Writer<'s> {
             let key = self.catalog.collections[c].next_id_key();
             self.txn.put(SCHEMA_TREE, key.as_bytes(), &next.to_le_bytes())?;
         }
+        self.save_numbers()?;
         if self.schema_changed {
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
