@@ -23,7 +23,7 @@ pub enum Error {
     TooManyReaders,
     /// An earlier change in this transaction failed, so it cannot be committed.
     TransactionFailed,
-    /// A commit failed after it started to write the meta page.
+    /// A commit failed in a sync or in the write of the meta page.
     /// Open the file again to find the last durable state.
     CommitUnknown,
 }

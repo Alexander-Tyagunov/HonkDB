@@ -7,46 +7,77 @@ use std::path::Path;
 use crate::page::{PAGE_SIZE, Page, PageId};
 use crate::{Error, Result};
 
-pub(crate) struct PageFile(File);
+/// The bytes of a database. A file is the usual storage. Tests use one that loses its power.
+pub trait Storage: Send + Sync {
+    /// The length in bytes.
+    fn size(&self) -> io::Result<u64>;
 
-impl PageFile {
-    /// Opens the file and takes the exclusive lock. With `create`, the file must not exist.
-    pub(crate) fn open(path: &Path, create: bool) -> Result<Self> {
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create_new(create);
-        // Other users of the computer must not read a new database.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let file = options.open(path)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Self(file)),
-            Err(TryLockError::WouldBlock) => Err(Error::Locked),
-            Err(TryLockError::Error(e)) => Err(e.into()),
-        }
+    /// Fills `buf` from `offset`. It is an error when the storage ends before that.
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()>;
+
+    /// Writes all bytes at `offset`, and makes the storage longer when necessary.
+    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()>;
+
+    /// Returns after all earlier writes are durable.
+    fn sync(&self) -> io::Result<()>;
+}
+
+impl Storage for File {
+    fn size(&self) -> io::Result<u64> {
+        Ok(self.metadata()?.len())
     }
 
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        read_at(self, buf, offset)
+    }
+
+    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
+        write_at(self, buf, offset)
+    }
+
+    /// On macOS, `sync_all` uses `F_FULLFSYNC`.
+    fn sync(&self) -> io::Result<()> {
+        // A fuzz test makes thousands of commits per second and never cuts the power.
+        if cfg!(fuzzing) { Ok(()) } else { self.sync_all() }
+    }
+}
+
+/// Opens the file and takes the exclusive lock. With `create`, the file must not exist.
+pub(crate) fn open(path: &Path, create: bool) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(create);
+    // Other users of the computer must not read a new database.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(Error::Locked),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+/// Storage in pages.
+pub(crate) struct PageFile(pub(crate) Box<dyn Storage>);
+
+impl PageFile {
     pub(crate) fn page_count(&self) -> Result<u64> {
-        Ok(self.0.metadata()?.len() / PAGE_SIZE as u64)
+        Ok(self.0.size()? / PAGE_SIZE as u64)
     }
 
     pub(crate) fn read(&self, id: PageId) -> Result<Page> {
         let mut bytes = [0; PAGE_SIZE];
-        read_at(&self.0, &mut bytes, offset(id)?)?;
+        self.0.read_at(&mut bytes, offset(id)?)?;
         Page::from_disk(bytes, id)
     }
 
     /// Writes consecutive pages, starting at `id`.
     pub(crate) fn write(&self, id: PageId, bytes: &[u8]) -> Result<()> {
-        Ok(write_at(&self.0, bytes, offset(id)?)?)
+        Ok(self.0.write_at(bytes, offset(id)?)?)
     }
 
-    /// Makes all writes durable. On macOS, `sync_all` uses `F_FULLFSYNC`.
     pub(crate) fn sync(&self) -> Result<()> {
-        // A fuzz test makes thousands of commits per second and never cuts the power.
-        if cfg!(fuzzing) {
-            return Ok(());
-        }
-        Ok(self.0.sync_all()?)
+        Ok(self.0.sync()?)
     }
 }
 

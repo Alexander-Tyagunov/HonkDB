@@ -201,8 +201,8 @@ impl<'s> WriteTxn<'s> {
     ///
     /// # Errors
     ///
-    /// An error before the meta write discards the transaction. After a failed
-    /// meta write, each later write returns [`Error::CommitUnknown`].
+    /// A failed write of a data page discards the transaction, and the next one can succeed.
+    /// After a failed sync or meta write, each later write returns [`Error::CommitUnknown`].
     pub fn commit(mut self) -> Result<()> {
         if self.broken {
             return Err(Error::TransactionFailed);
@@ -221,9 +221,10 @@ impl<'s> WriteTxn<'s> {
 
         let file = &self.shared.disk.file;
         self.pages.flush(txid)?;
-        file.sync()?;
-
+        // After a failed sync, the system can forget which pages are not on the disk. A second
+        // sync can then succeed without them, so this store must not write again.
         self.pages.state.commit_unknown = true;
+        file.sync()?;
         file.write(meta.slot(), meta.encode().bytes())?;
         file.sync()?;
         self.pages.state.commit_unknown = false;

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::cache::Cache;
-use crate::file::{PageFile, sync_parent};
+use crate::file::{self, PageFile, Storage, sync_parent};
 use crate::freelist::Freelist;
 use crate::meta::Meta;
 use crate::page::PAGE_SIZE;
@@ -29,20 +29,19 @@ pub(crate) struct Shared {
 pub(crate) struct WriterState {
     pub(crate) free: Freelist,
     pub(crate) meta: Meta,
-    /// Set while the meta page is written. It stays set when that write fails.
+    /// Set from the first sync to the end of a commit. It stays set when one of the steps fails.
     pub(crate) commit_unknown: bool,
+    /// `false` until this store knows that the commit it opened survives a power cut.
+    is_durable: bool,
 }
 
 impl Store {
     /// Creates a new file. It is an error if the file exists.
     pub fn create(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let file = PageFile::open(path, true)?;
-        let metas = [Meta::empty(0), Meta::empty(1)];
-        file.write(0, &metas.map(|m| *m.encode().bytes()).concat())?;
-        file.sync()?;
+        let store = Self::create_in(Box::new(file::open(path, true)?), DEFAULT_CACHE_PAGES)?;
         sync_parent(path)?;
-        Self::start(file, DEFAULT_CACHE_PAGES)
+        Ok(store)
     }
 
     /// Opens a file and takes an exclusive lock on it.
@@ -52,16 +51,30 @@ impl Store {
 
     /// Opens a file with a page cache of `pages` pages of 4 KiB.
     pub fn open_with_cache(path: impl AsRef<Path>, pages: usize) -> Result<Self> {
-        Self::start(PageFile::open(path.as_ref(), false)?, pages)
+        Self::open_in(Box::new(file::open(path.as_ref(), false)?), pages)
     }
 
-    fn start(file: PageFile, cache_pages: usize) -> Result<Self> {
+    /// Creates a database in empty storage. Only one [`Store`] can use it at a time.
+    pub fn create_in(storage: Box<dyn Storage>, cache_pages: usize) -> Result<Self> {
+        let file = PageFile(storage);
+        let metas = [Meta::empty(0), Meta::empty(1)];
+        file.write(0, &metas.map(|m| *m.encode().bytes()).concat())?;
+        file.sync()?;
+        Self::start(file, cache_pages, true)
+    }
+
+    /// Opens the database in some storage. Only one [`Store`] can use it at a time.
+    pub fn open_in(storage: Box<dyn Storage>, cache_pages: usize) -> Result<Self> {
+        Self::start(PageFile(storage), cache_pages, false)
+    }
+
+    fn start(file: PageFile, cache_pages: usize, is_durable: bool) -> Result<Self> {
         let meta = Meta::load(&file)?;
         let free = Freelist::load(&file, &meta)?;
         Ok(Self(Arc::new(Shared {
             disk: Disk { file, cache: Cache::new(cache_pages) },
             snapshots: Snapshots::new(meta.txid, meta.root),
-            writer: Mutex::new(WriterState { free, meta, commit_unknown: false }),
+            writer: Mutex::new(WriterState { free, meta, commit_unknown: false, is_durable }),
         })))
     }
 
@@ -76,9 +89,27 @@ impl Store {
         if state.commit_unknown {
             return Err(Error::CommitUnknown);
         }
+        if !state.is_durable {
+            self.keep_opened_commit(&mut state)?;
+        }
         let current = state.meta.txid;
         state.free.reclaim(self.0.snapshots.oldest(), current);
         Ok(WriteTxn::start(&self.0, state))
+    }
+
+    /// Makes the commit that this store opened durable.
+    ///
+    /// The last process can stop between the write and the sync of the meta page. The system then
+    /// shows a commit that is not on the disk. A sync is not sufficient, because after a failed
+    /// sync the system can think that the page is on the disk. The same bytes go to the same
+    /// place, so this cannot damage the page.
+    fn keep_opened_commit(&self, state: &mut WriterState) -> Result<()> {
+        state.commit_unknown = true;
+        self.0.disk.file.write(state.meta.slot(), state.meta.encode().bytes())?;
+        self.0.disk.file.sync()?;
+        state.commit_unknown = false;
+        state.is_durable = true;
+        Ok(())
     }
 
     pub(crate) fn lock_writer(&self) -> MutexGuard<'_, WriterState> {

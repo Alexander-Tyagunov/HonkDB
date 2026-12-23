@@ -31,8 +31,13 @@ the higher commit number is the current one.
 4. Sync the file again.
 5. Publish the commit to new readers.
 
-A crash before step 4 ends keeps the previous commit. If step 3 or 4 fails, the result is
-unknown. The engine then refuses writes until the file is opened again.
+A crash before step 4 ends keeps the previous commit. If step 2, 3 or 4 fails, the engine refuses
+writes until the file is opened again. After a failed sync, the system can forget which pages are not
+on the disk, so a second sync proves nothing.
+
+The first write after an open writes the current meta page again, with the same bytes, and syncs.
+The last process can stop between steps 3 and 4. The system then shows a commit that is not on the
+disk yet.
 
 ## Trees
 

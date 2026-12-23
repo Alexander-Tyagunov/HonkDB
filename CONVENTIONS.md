@@ -35,7 +35,10 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 
 - Write data pages, sync, write the meta page, sync. Do not change this order.
 - Do not reuse a page that an active reader or the previous commit can reach.
-- If the result of a meta write is unknown, stop all writes until the file is opened again.
+- After a failed sync or meta write, stop all writes until the file is opened again.
+- `tests/power.rs` simulates power cuts and disk faults. When you change the commit, the open or the
+  page reuse, run it with `LOBSTER_MORE=20` in a release build. Then break the rule that you changed
+  and see that the test fails.
 
 ## Security
 
