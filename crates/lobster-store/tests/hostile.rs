@@ -226,6 +226,46 @@ fn one_wrong_bit_in_any_page_never_gives_a_wrong_answer() {
     assert!(found[1..].iter().all(|n| *n > 0), "a kind of page was not tested: {found:?}");
 }
 
+/// A branch with a wrong key sends a search to the wrong page, but a scan still finds everything.
+#[test]
+fn a_file_that_passes_the_check_finds_each_key() {
+    let db = TempDb::new("separators");
+    let good = build(&db.path());
+    let branches: Vec<usize> =
+        (0..good.len() / PAGE_SIZE).filter(|id| good[id * PAGE_SIZE + 4] == 2).collect();
+    let mut rng = Rng(29);
+    let mut reported = 0;
+    for _ in 0..600 {
+        let id = branches[rng.below(branches.len() as u64) as usize];
+        let mut file = good.clone();
+        let page = &mut file[id * PAGE_SIZE..][..PAGE_SIZE];
+        let number = |at: usize| usize::from(u16::from_le_bytes([page[at], page[at + 1]]));
+        let cell = number(24 + 2 * rng.below(number(6) as u64) as usize);
+        // The keys start 10 to 22 bytes after the start of the cell.
+        let at = cell + 10 + rng.below(number(cell) as u64 + 12) as usize;
+        page[at.min(PAGE_SIZE - 1)] = rng.next() as u8;
+        seal(&mut file, id);
+        std::fs::write(db.path(), &file).unwrap();
+        let store = Store::open(db.path()).unwrap();
+        if store.check().is_err() {
+            reported += 1;
+            continue;
+        }
+        let read = store.read().unwrap();
+        for name in ["a", "b", "c"] {
+            let tree = read.tree(name).unwrap();
+            let mut range = tree.range(&[], None, Direction::Forward).unwrap();
+            while let Some(entry) = range.next_entry().unwrap() {
+                assert!(
+                    tree.get(entry.key()).unwrap().is_some(),
+                    "page {id} hides a key of {name}"
+                );
+            }
+        }
+    }
+    assert!(reported > 100, "{reported}");
+}
+
 #[test]
 fn a_prepared_file_gives_an_error_and_not_a_crash() {
     let db = TempDb::new("hostile");

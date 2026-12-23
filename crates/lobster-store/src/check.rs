@@ -97,7 +97,7 @@ impl Checker<'_> {
 
     fn after_last(&self, key: &[u8], id: PageId) -> Result<()> {
         if self.last.as_deref().is_some_and(|last| last >= key) {
-            return Err(Error::Corrupt(format!("page {id} has keys in the wrong order")));
+            return Err(wrong_order(id));
         }
         Ok(())
     }
@@ -121,18 +121,27 @@ impl Checker<'_> {
     fn tree(&mut self, root: PageId, visit: &mut Visit<'_>) -> Result<()> {
         self.last = None;
         self.last_id = None;
-        if root == 0 { Ok(()) } else { self.node(root, 0, visit) }
+        if root == 0 { Ok(()) } else { self.node(root, 0, &[], visit) }
     }
 
-    fn node(&mut self, id: PageId, depth: usize, visit: &mut Visit<'_>) -> Result<()> {
+    /// Checks a page and all pages below it. A search goes here only for keys from `low`, so a
+    /// lower key would be in a scan and not in a search.
+    fn node(&mut self, id: PageId, depth: usize, low: &[u8], visit: &mut Visit<'_>) -> Result<()> {
         self.mark(id)?;
         let page = self.source.page(id)?;
         if page.is(Kind::Branch) && depth < MAX_DEPTH {
             for i in 0..page.count() {
+                let mut low = low;
                 if i > 0 {
-                    self.after_last(page.key(i), id)?;
+                    let key = page.key(i);
+                    self.after_last(key, id)?;
+                    // A search does not use the first key of a branch, so it can have any value.
+                    if key < low || (i > 1 && key <= page.key(i - 1)) {
+                        return Err(wrong_order(id));
+                    }
+                    low = key;
                 }
-                self.node(page.child(i), depth + 1, visit)?;
+                self.node(page.child(i), depth + 1, low, visit)?;
                 let child = self.source.page(page.child(i))?;
                 if child.sum() != page.sum_of(i) || child.layout() != page.layout() {
                     return Err(wrong_count(id));
@@ -144,6 +153,9 @@ impl Checker<'_> {
         for i in 0..page.count() {
             let key = page.key(i);
             self.after_last(key, id)?;
+            if key < low {
+                return Err(wrong_order(id));
+            }
             self.last = Some(key.to_vec());
             match page.value(i) {
                 LeafValue::Inline(_) if page.layout() == Layout::Compact => {
@@ -162,4 +174,8 @@ impl Checker<'_> {
         }
         Ok(())
     }
+}
+
+fn wrong_order(id: PageId) -> Error {
+    Error::Corrupt(format!("page {id} has keys in the wrong order"))
 }

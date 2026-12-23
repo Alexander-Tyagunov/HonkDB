@@ -77,7 +77,12 @@ fuzz_target!(|bytes: &[u8]| {
         {
             let _ = db.dry_run(|_, writer| {
                 writer.undo(last.number)?;
-                for (name, id) in ids(&before) {
+                // An undo does not change the schema, so a new computed field stays.
+                let is_same = |name: &str| {
+                    let old = before.catalog().collection(name).ok();
+                    old.is_some() && old == after.catalog().collection(name).ok()
+                };
+                for (name, id) in ids(&before).into_iter().filter(|(name, _)| is_same(name)) {
                     assert_eq!(before.full_record(&name, id)?, writer.full_record(&name, id)?);
                 }
                 Ok(())
