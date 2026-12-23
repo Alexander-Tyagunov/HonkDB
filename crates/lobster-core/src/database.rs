@@ -1,0 +1,136 @@
+//! The database handle and read snapshots.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use lobster_store::{Bytes, ReadTxn, Store, Tree};
+
+use crate::query::{self, QueryOptions, QueryResult};
+use crate::record::Reader;
+use crate::writer::Writer;
+use crate::{Catalog, Collection, Result, Value, keys};
+
+/// The tree for the schema and the id counters.
+pub(crate) const SCHEMA_TREE: &str = "schema";
+pub(crate) const CATALOG_KEY: &[u8] = b"catalog";
+pub(crate) const VERSION_KEY: &[u8] = b"version";
+
+/// An open database. A clone shares the same file.
+#[derive(Clone)]
+pub struct Database {
+    store: Store,
+    /// The last decoded schema. A snapshot uses it only when the versions agree.
+    catalog: Arc<Mutex<Arc<Catalog>>>,
+}
+
+impl Database {
+    /// Creates a database file. It is an error if the file exists.
+    pub fn create(path: impl AsRef<Path>) -> Result<Self> {
+        Ok(Self::new(Store::create(path)?))
+    }
+
+    /// Opens a database file. One process can open a file at a time.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Ok(Self::new(Store::open(path)?))
+    }
+
+    fn new(store: Store) -> Self {
+        Self { store, catalog: Arc::default() }
+    }
+
+    /// Takes a snapshot of the last commit. It does not wait for the writer.
+    pub fn read(&self) -> Result<Snapshot> {
+        let txn = self.store.read()?;
+        let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
+        Ok(Snapshot { txn, catalog })
+    }
+
+    /// Starts the write transaction. It waits for the previous writer.
+    pub fn write(&self) -> Result<Writer<'_>> {
+        let txn = self.store.write()?;
+        let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
+        Ok(Writer::new(txn, Arc::unwrap_or_clone(catalog)))
+    }
+
+    /// Runs one query on a new snapshot.
+    pub fn query(&self, text: &str, options: &QueryOptions) -> Result<QueryResult> {
+        self.read()?.query(text, options)
+    }
+
+    fn load_catalog(&self, schema: &Tree<'_>) -> Result<Arc<Catalog>> {
+        let Some(version) = schema.get(VERSION_KEY)? else { return Ok(Arc::default()) };
+        let version = decode_u64(&version)?;
+        let lock = || self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+        let cached = Arc::clone(&lock());
+        if cached.version == version {
+            return Ok(cached);
+        }
+        let bytes = schema.get(CATALOG_KEY)?.ok_or_else(damaged_schema)?;
+        let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
+        let catalog = Arc::new(catalog);
+        *lock() = Arc::clone(&catalog);
+        Ok(catalog)
+    }
+}
+
+pub(crate) fn decode_u64(bytes: &[u8]) -> Result<u64> {
+    let bytes = bytes.try_into().map_err(|_| damaged_schema())?;
+    Ok(u64::from_le_bytes(bytes))
+}
+
+pub(crate) fn damaged_schema() -> crate::Error {
+    lobster_store::Error::Corrupt("the schema is not valid".into()).into()
+}
+
+/// A consistent view of the database at one commit.
+pub struct Snapshot {
+    txn: ReadTxn,
+    catalog: Arc<Catalog>,
+}
+
+impl Snapshot {
+    /// The schema at this commit.
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// The number of records in a collection.
+    pub fn count(&self, collection: &Collection) -> Result<u64> {
+        Ok(self.records(collection)?.len())
+    }
+
+    /// Finds a record by id.
+    pub fn get(&self, collection: &str, id: u64) -> Result<Option<Record<'_>>> {
+        let collection = self.catalog.collection(collection)?;
+        let bytes = self.records(collection)?.get(&keys::record(id))?;
+        Ok(bytes.map(|bytes| Record { collection, bytes }))
+    }
+
+    /// Runs a LobsterQuery.
+    pub fn query(&self, text: &str, options: &QueryOptions) -> Result<QueryResult> {
+        query::run(self, text, options)
+    }
+
+    pub(crate) fn tree(&self, name: &str) -> Result<Tree<'_>> {
+        Ok(self.txn.tree(name)?)
+    }
+
+    pub(crate) fn records(&self, collection: &Collection) -> Result<Tree<'_>> {
+        self.tree(&collection.records_tree())
+    }
+}
+
+/// One record. It borrows the cached page, so a read makes no copy.
+#[derive(Debug)]
+pub struct Record<'s> {
+    collection: &'s Collection,
+    bytes: Bytes,
+}
+
+impl Record<'_> {
+    /// Reads one field.
+    pub fn value(&self, field: &str) -> Result<Value<'_>> {
+        let index = self.collection.field(field)?;
+        Reader::new(&self.bytes, 0).nth(index)
+    }
+}

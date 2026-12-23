@@ -50,6 +50,9 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
-# The storage tests do much work. Debug assertions stay on.
+# The model tests do much work. Debug assertions stay on.
 [profile.dev.package.lobster-store]
 opt-level = 2
+
+[profile.dev.package.lobster-core]
+opt-level = 1

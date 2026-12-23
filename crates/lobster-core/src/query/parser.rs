@@ -1,0 +1,335 @@
+//! Builds the syntax tree. It accepts common SQL spellings when their meaning is clear.
+
+use super::ast::{BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Span, Stage};
+use super::lexer::{Token, tokenize};
+use crate::Value;
+use crate::error::InputError;
+
+type Result<T> = std::result::Result<T, InputError>;
+
+const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
+/// Deeper nesting could use all of the stack.
+const MAX_DEPTH: usize = 64;
+
+pub(crate) fn parse(text: &str) -> Result<Query> {
+    let mut parser = Parser { tokens: tokenize(text)?, at: 0, depth: 0 };
+    let query = parser.query()?;
+    parser.eat(";");
+    match parser.peek() {
+        Token::End => Ok(query),
+        _ => Err(parser.unexpected("'|' and the next stage")),
+    }
+}
+
+struct Parser {
+    tokens: Vec<(Token, Span)>,
+    at: usize,
+    depth: usize,
+}
+
+impl Parser {
+    fn query(&mut self) -> Result<Query> {
+        const EXAMPLE: &str = "start with a collection: orders | where total > 100 | take 10";
+        let source = match self.name() {
+            Ok(name) if !["select", "from"].contains(&name.text.to_lowercase().as_str()) => name,
+            Ok(name) => {
+                return Err(InputError::new("this is SQL, not LobsterQuery")
+                    .hint(EXAMPLE)
+                    .at(name.span));
+            }
+            Err(error) => return Err(error.hint(EXAMPLE)),
+        };
+        let mut stages = Vec::new();
+        while self.eat("|") {
+            stages.push(self.stage()?);
+        }
+        Ok(Query { source, stages })
+    }
+
+    fn stage(&mut self) -> Result<Stage> {
+        let name = self.name()?;
+        Ok(match name.text.to_lowercase().as_str() {
+            "where" => Stage::Where(self.expr()?),
+            "select" => Stage::Select(self.list(Self::item)?),
+            "sort" => Stage::Sort(self.list(Self::sort_key)?),
+            "take" => Stage::Take(self.count()?),
+            "skip" => Stage::Skip(self.count()?),
+            "agg" => Stage::Aggregate { keys: Vec::new(), items: self.list(Self::item)? },
+            "group" => {
+                let keys = self.list(Self::item)?;
+                if !(self.eat("|") && self.eat_word("agg")) {
+                    let hint = "for example: group status | agg count(), sum(total)";
+                    return Err(self.unexpected("'| agg' after group").hint(hint));
+                }
+                Stage::Aggregate { keys, items: self.list(Self::item)? }
+            }
+            other => {
+                let instead = match other {
+                    "limit" | "top" | "head" | "first" => Some("take"),
+                    "offset" => Some("skip"),
+                    "order" | "orderby" => Some("sort"),
+                    "filter" | "having" => Some("where"),
+                    "project" | "map" | "fields" => Some("select"),
+                    "aggregate" | "summarize" | "stats" => Some("agg"),
+                    _ => None,
+                };
+                let error = match (instead, other) {
+                    (Some(stage), _) => InputError::new(format!("unknown stage '{}'", name.text))
+                        .hint(format!("use '{stage}'")),
+                    (None, "join") => InputError::new("there is no join stage")
+                        .hint("follow a link with a dot: orders | select customer.name"),
+                    _ => InputError::unknown("stage", &name.text, STAGES),
+                };
+                return Err(error.at(name.span));
+            }
+        })
+    }
+
+    fn list<T>(&mut self, mut one: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
+        let mut items = vec![one(self)?];
+        while self.eat(",") {
+            items.push(one(self)?);
+        }
+        Ok(items)
+    }
+
+    fn item(&mut self) -> Result<Item> {
+        let named = matches!(self.peek(), Token::Word(_))
+            && self.tokens.get(self.at + 1).is_some_and(|(t, _)| *t == Token::Symbol("="));
+        let name = if named { Some(self.name()?) } else { None };
+        if named {
+            self.at += 1;
+        }
+        Ok(Item { name, expr: self.expr()? })
+    }
+
+    fn sort_key(&mut self) -> Result<SortKey> {
+        let minus = self.eat("-");
+        let expr = self.expr()?;
+        let descending = minus || self.eat_word("desc");
+        if !descending {
+            self.eat_word("asc");
+        }
+        Ok(SortKey { expr, descending })
+    }
+
+    fn count(&mut self) -> Result<u64> {
+        if let Token::Number(digits) = self.peek()
+            && let Ok(n) = digits.parse()
+        {
+            self.at += 1;
+            return Ok(n);
+        }
+        Err(self.unexpected("a number of rows"))
+    }
+
+    fn expr(&mut self) -> Result<Expr> {
+        self.binary(0)
+    }
+
+    /// Precedence climbing. A higher level binds more tightly.
+    fn binary(&mut self, min_level: u8) -> Result<Expr> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(InputError::new("the expression is too deep").at(self.span()));
+        }
+        let mut left = self.unary()?;
+        loop {
+            if min_level <= 3 && self.at_in() {
+                left = self.in_list(left)?;
+                continue;
+            }
+            let Some((op, level)) = self.operator().filter(|(_, level)| *level >= min_level) else {
+                break;
+            };
+            self.at += 1;
+            let right = self.binary(level + 1)?;
+            if level == 3 && self.operator().is_some_and(|(_, next)| next == 3) {
+                return Err(self.unexpected("'and' or 'or' between two comparisons"));
+            }
+            let span = left.span.start..right.span.end;
+            left = Expr { kind: ExprKind::Binary(op, Box::new(left), Box::new(right)), span };
+        }
+        self.depth -= 1;
+        Ok(left)
+    }
+
+    fn operator(&self) -> Option<(BinaryOp, u8)> {
+        Some(match self.peek() {
+            Token::Symbol(symbol) => match *symbol {
+                "||" => (BinaryOp::Or, 1),
+                "&&" => (BinaryOp::And, 2),
+                "=" | "==" => (BinaryOp::Eq, 3),
+                "!=" | "<>" => (BinaryOp::Ne, 3),
+                "<" => (BinaryOp::Lt, 3),
+                "<=" => (BinaryOp::Le, 3),
+                ">" => (BinaryOp::Gt, 3),
+                ">=" => (BinaryOp::Ge, 3),
+                "+" => (BinaryOp::Add, 4),
+                "-" => (BinaryOp::Sub, 4),
+                "*" => (BinaryOp::Mul, 5),
+                "/" => (BinaryOp::Div, 5),
+                _ => return None,
+            },
+            Token::Word(word) => match word.to_lowercase().as_str() {
+                "or" => (BinaryOp::Or, 1),
+                "and" => (BinaryOp::And, 2),
+                "contains" => (BinaryOp::Contains, 3),
+                "starts_with" => (BinaryOp::StartsWith, 3),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+
+    fn at_in(&self) -> bool {
+        self.is_word(0, "in") || self.is_word(0, "not") && self.is_word(1, "in")
+    }
+
+    fn in_list(&mut self, left: Expr) -> Result<Expr> {
+        let negated = self.eat_word("not");
+        self.at += 1;
+        let close = if self.eat("[") {
+            "]"
+        } else if self.eat("(") {
+            ")"
+        } else {
+            return Err(self.unexpected("a list such as [1, 2]"));
+        };
+        let items = self.list(Self::expr)?;
+        self.expect(close)?;
+        let span = left.span.start..self.previous_end();
+        let kind = ExprKind::In(Box::new(left), items);
+        let inside = Expr { kind, span: span.clone() };
+        Ok(if negated { Expr { kind: ExprKind::Not(Box::new(inside)), span } } else { inside })
+    }
+
+    fn unary(&mut self) -> Result<Expr> {
+        let start = self.span().start;
+        if self.eat_word("not") || self.eat("!") {
+            // `not a = b` is `not (a = b)`.
+            let inner = self.binary(3)?;
+            let span = start..inner.span.end;
+            return Ok(Expr { kind: ExprKind::Not(Box::new(inner)), span });
+        }
+        if self.eat("-") {
+            let inner = self.binary(6)?;
+            let span = start..inner.span.end;
+            return Ok(Expr { kind: ExprKind::Negate(Box::new(inner)), span });
+        }
+        self.primary()
+    }
+
+    fn primary(&mut self) -> Result<Expr> {
+        let span = self.span();
+        let literal = |value| ExprKind::Literal(value);
+        let kind = match self.peek().clone() {
+            Token::Text(text) => literal(Value::Str(text.into())),
+            Token::Number(digits) => literal(number(&digits, &span)?),
+            Token::Word(word) => match word.to_lowercase().as_str() {
+                "true" => literal(Value::Bool(true)),
+                "false" => literal(Value::Bool(false)),
+                "null" => literal(Value::Null),
+                _ => return self.path_or_call(),
+            },
+            Token::Symbol("(") => {
+                self.at += 1;
+                let mut inner = self.expr()?;
+                self.expect(")")?;
+                inner.span = span.start..self.previous_end();
+                return Ok(inner);
+            }
+            _ => return Err(self.unexpected("a field or a value")),
+        };
+        self.at += 1;
+        Ok(Expr { kind, span })
+    }
+
+    fn path_or_call(&mut self) -> Result<Expr> {
+        let first = self.name()?;
+        let start = first.span.start;
+        let kind = if self.eat("(") {
+            let args = if self.eat(")") {
+                Vec::new()
+            } else {
+                let args = self.list(Self::expr)?;
+                self.expect(")")?;
+                args
+            };
+            ExprKind::Call(first, args)
+        } else {
+            let mut path = vec![first];
+            while self.eat(".") {
+                path.push(self.name()?);
+            }
+            ExprKind::Path(path)
+        };
+        Ok(Expr { kind, span: start..self.previous_end() })
+    }
+
+    fn name(&mut self) -> Result<Name> {
+        match self.peek() {
+            Token::Word(word) => {
+                let name = Name { text: word.clone(), span: self.span() };
+                self.at += 1;
+                Ok(name)
+            }
+            _ => Err(self.unexpected("a name")),
+        }
+    }
+
+    fn peek(&self) -> &Token {
+        &self.tokens[self.at].0
+    }
+
+    fn span(&self) -> Span {
+        self.tokens[self.at].1.clone()
+    }
+
+    fn previous_end(&self) -> usize {
+        self.tokens[self.at.saturating_sub(1)].1.end
+    }
+
+    fn eat(&mut self, symbol: &str) -> bool {
+        let found = matches!(self.peek(), Token::Symbol(s) if *s == symbol);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn eat_word(&mut self, word: &str) -> bool {
+        let found = self.is_word(0, word);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn is_word(&self, ahead: usize, word: &str) -> bool {
+        matches!(self.tokens.get(self.at + ahead), Some((Token::Word(w), _)) if w.eq_ignore_ascii_case(word))
+    }
+
+    fn expect(&mut self, symbol: &str) -> Result<()> {
+        if self.eat(symbol) { Ok(()) } else { Err(self.unexpected(&format!("'{symbol}'"))) }
+    }
+
+    fn unexpected(&self, expected: &str) -> InputError {
+        let found = match self.peek() {
+            Token::Word(w) | Token::Number(w) => format!("'{w}'"),
+            Token::Text(t) => format!("text '{t}'"),
+            Token::Symbol(s) => format!("'{s}'"),
+            Token::End => "the end of the query".to_owned(),
+        };
+        InputError::new(format!("expected {expected}, found {found}")).at(self.span())
+    }
+}
+
+fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
+    let value = if digits.contains('.') {
+        // More than nine digits after the point do not fit a decimal.
+        let exact = digits.parse().ok().map(Value::Decimal);
+        exact.or_else(|| digits.parse().ok().map(Value::Float))
+    } else {
+        digits.parse().ok().map(Value::Int)
+    };
+    value.ok_or_else(|| {
+        InputError::new(format!("the number {digits} is too large")).at(span.clone())
+    })
+}

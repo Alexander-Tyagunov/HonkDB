@@ -1,0 +1,108 @@
+//! LobsterQuery: a pipe language with a type checker.
+//!
+//! Text goes through these steps: [`lexer`], [`parser`], [`bind`] (names and
+//! types), [`plan`] (index selection) and [`exec`]. The language is in
+//! `docs/lobsterquery.md`.
+
+mod ast;
+mod bind;
+mod exec;
+mod expr;
+mod lexer;
+mod parser;
+mod plan;
+
+use std::time::{Duration, Instant};
+
+pub use bind::Column;
+
+use crate::database::Snapshot;
+use crate::{Result, Value, write_json_text};
+
+/// Limits for one query.
+#[derive(Clone, Copy, Debug)]
+pub struct QueryOptions {
+    /// The result has at most this number of rows.
+    pub max_rows: usize,
+}
+
+impl Default for QueryOptions {
+    fn default() -> Self {
+        Self { max_rows: usize::MAX }
+    }
+}
+
+/// The rows of a query, with the column types and the work that was done.
+#[derive(Clone, Debug)]
+pub struct QueryResult {
+    /// The columns, in order.
+    pub columns: Vec<Column>,
+    /// The rows. Each row has one value for each column.
+    pub rows: Vec<Vec<Value<'static>>>,
+    /// What the query did.
+    pub stats: Stats,
+}
+
+/// What a query did. An agent can use this to write a faster query.
+#[derive(Clone, Debug)]
+pub struct Stats {
+    /// How the query read the collection, for example `index orders.total`.
+    pub plan: String,
+    /// The number of rows that the query read from the collection.
+    pub scanned: u64,
+    /// `true` when `max_rows` removed rows from the result.
+    pub truncated: bool,
+    /// The time from the text to the last row.
+    pub elapsed: Duration,
+}
+
+pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Result<QueryResult> {
+    let start = Instant::now();
+    let query = parser::parse(text)?;
+    let mut bound = bind::bind(snapshot.catalog(), &query)?;
+    let (access, plan) = plan::plan(snapshot, &mut bound)?;
+    let output = exec::execute(snapshot, &bound, &access, options.max_rows)?;
+    let stats = Stats {
+        plan,
+        scanned: output.scanned,
+        truncated: output.truncated,
+        elapsed: start.elapsed(),
+    };
+    Ok(QueryResult { columns: bound.columns, rows: output.rows, stats })
+}
+
+impl QueryResult {
+    /// Writes compact JSON. The column names occur once, so an agent reads fewer tokens.
+    pub fn to_json(&self) -> String {
+        let mut out = String::from("{\"columns\":[");
+        list(&mut out, &self.columns, |out, column| write_json_text(&column.name, out));
+        out.push_str("],\"types\":[");
+        list(&mut out, &self.columns, |out, column| write_json_text(&column.ty.to_string(), out));
+        out.push_str("],\"rows\":[");
+        list(&mut out, &self.rows, |out, row| {
+            out.push('[');
+            list(out, row, |out, value| value.write_json(out));
+            out.push(']');
+        });
+        out.push_str("],\"stats\":{\"plan\":");
+        write_json_text(&self.stats.plan, &mut out);
+        out.push_str(&format!(
+            ",\"rows\":{},\"scanned\":{},\"truncated\":{},\"elapsed_us\":{}}}}}",
+            self.rows.len(),
+            self.stats.scanned,
+            self.stats.truncated,
+            self.stats.elapsed.as_micros()
+        ));
+        out
+    }
+}
+
+/// Writes items with a comma between them.
+fn list<T>(out: &mut String, items: &[T], mut write: impl FnMut(&mut String, &T)) {
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write(out, item);
+    }
+}

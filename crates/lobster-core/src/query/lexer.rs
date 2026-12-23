@@ -1,0 +1,86 @@
+//! Splits query text into tokens.
+
+use super::ast::Span;
+use crate::error::InputError;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Token {
+    Word(String),
+    Text(String),
+    /// Digits with an optional fraction. The parser selects the type.
+    Number(String),
+    Symbol(&'static str),
+    End,
+}
+
+/// Longer symbols come first, so `<=` is not read as `<`.
+const SYMBOLS: [&str; 24] = [
+    "||", "&&", "==", "!=", "<>", "<=", ">=", "|", "=", "<", ">", "!", "+", "-", "*", "/", "(",
+    ")", "[", "]", ",", ".", ";", "%",
+];
+
+pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let start = at;
+        let rest = &text[at..];
+        let token = if c.is_whitespace() {
+            at += c.len_utf8();
+            continue;
+        } else if c == '#' {
+            at += rest.find('\n').unwrap_or(rest.len());
+            continue;
+        } else if c.is_alphabetic() || c == '_' {
+            let len = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
+            at += len;
+            Token::Word(rest[..len].to_owned())
+        } else if c.is_ascii_digit() {
+            let len = number_len(rest);
+            at += len;
+            Token::Number(rest[..len].replace('_', ""))
+        } else if c == '"' || c == '\'' {
+            let (value, len) = quoted(rest, c).ok_or_else(|| {
+                InputError::new("the text has no closing quote").at(start..text.len())
+            })?;
+            at += len;
+            Token::Text(value)
+        } else if let Some(symbol) = SYMBOLS.iter().find(|s| rest.starts_with(**s)) {
+            at += symbol.len();
+            Token::Symbol(symbol)
+        } else {
+            let error = InputError::new(format!("unexpected character '{c}'"));
+            return Err(error.at(at..at + c.len_utf8()));
+        };
+        tokens.push((token, start..at));
+    }
+    tokens.push((Token::End, text.len()..text.len()));
+    Ok(tokens)
+}
+
+fn number_len(text: &str) -> usize {
+    let digits = |s: &str| s.bytes().take_while(|b| b.is_ascii_digit() || *b == b'_').count();
+    let whole = digits(text);
+    match text[whole..].strip_prefix('.').map(digits) {
+        Some(fraction) if fraction > 0 => whole + 1 + fraction,
+        _ => whole,
+    }
+}
+
+/// Reads quoted text with `\n`, `\t`, `\\` and escaped quotes. Returns the value and its length.
+fn quoted(text: &str, quote: char) -> Option<(String, usize)> {
+    let mut value = String::new();
+    let mut chars = text.char_indices().skip(1);
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => value.push(match chars.next()?.1 {
+                'n' => '\n',
+                't' => '\t',
+                other => other,
+            }),
+            c if c == quote => return Some((value, at + 1)),
+            c => value.push(c),
+        }
+    }
+    None
+}

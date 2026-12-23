@@ -1,0 +1,134 @@
+# LobsterQuery v0
+
+A query starts with a collection. Each `|` sends the rows to the next stage. You read it
+from left to right, and that is also the order in which it runs.
+
+```
+orders | where total > 100 | sort -total | take 10
+```
+
+## Why a new language
+
+- **One order.** SQL starts to run at `FROM`, in the middle of the text. A pipe has the same
+  order for reading, writing and running. A person or an agent can add one stage and look
+  at the result. Google added a pipe syntax to SQL for this reason
+  ([Shute et al., VLDB 2024](https://www.vldb.org/pvldb/vol17/p4051-shute.pdf)).
+- **No joins to get wrong.** The schema knows the links, so `customer.country` is sufficient.
+  A link goes to one record, so it cannot multiply the rows of a sum.
+- **SQL habits work.** Agents know SQL best. In
+  [Elastic's test of agents with a pipe language](https://www.elastic.co/search-labs/blog/text-to-esql-benchmark),
+  the usual errors were wrong join keys, SQL syntax that the parser rejected, and
+  incorrect counts after joins. A one-page syntax card in the prompt was their correction.
+  Thus LobsterQuery accepts `=`, `<>`, `AND`, `desc` and `( )` lists, its errors give the
+  correct word, and the MCP server includes the card below.
+- **Nothing hidden.** Each result tells which index it used and how many rows it read.
+
+## Card
+
+```
+collection | stage | stage ...
+
+where CONDITION                 keep rows
+select a, b.c, name = EXPR      choose columns; a dot follows a link
+sort a, -b                      minus sorts from high to low
+take N        skip N            limit rows
+group a, b.c | agg AGG, ...     one row for each group
+agg AGG, ...                    one row for all rows
+
+AGG         count()  sum(x)  avg(x)  min(x)  max(x)      name = sum(x) gives a name
+CONDITION   = != < <= > >=   and or not   in [1, 2]   contains   starts_with   = null
+EXPR        + - * /   lower upper year month date round(x, 2) today() now()
+VALUES      "text"  12.5  true  false  null  dates as text: "2025-01-31"
+```
+
+## Examples
+
+```
+orders | where id = 42
+orders | where status = "paid" and total > 100 | select id, customer.name, total
+orders | where placed >= today() - 30 | agg count(), revenue = sum(total)
+orders | group customer.country | agg n = count(), revenue = sum(total) | sort -revenue
+orders | group month = month(placed) | agg sum(total) | where sum_total > 1000
+items  | group product.category | agg sold = sum(quantity) | sort -sold | take 5
+items  | where order.customer.country = "DE" | agg sum(quantity)
+customers | where email starts_with "ada" or name contains "Ada"
+```
+
+## Rules
+
+### Columns
+
+- Each record has an `id`. Without `select` or `agg`, the result has all fields.
+- A path keeps its text as its name: `select customer.name` gives the column `customer.name`.
+- An aggregate without a name gets one: `sum(total)` is `sum_total` and `count()` is `count`.
+- Later stages use these names. After `select` or `agg`, only the new columns exist.
+- `where` after `agg` filters the groups. SQL needs `HAVING` for this.
+
+### Values
+
+- `null` is equal only to `null`. The comparisons `<`, `<=`, `>` and `>=` with null are false,
+  and `x != 5` is true when `x` is null. There is no third truth value.
+- A calculation with null gives null. A division by zero gives null.
+- `int / int` gives a decimal. A calculation with a float gives a float.
+- A decimal is exact and has nine digits after the point. Division rounds the last digit.
+- A date plus or minus an int moves by days. A date minus a date gives days.
+- Text comparison uses upper and lower case. Use `lower(name)` to ignore them.
+- Aggregates ignore null. The sum of no values is 0; the other results are null.
+- `month(d)` gives text such as `"2025-03"`, which sorts correctly.
+- Keywords ignore upper and lower case. Names do not. A comment starts with `#`.
+
+### Order
+
+- Null sorts first, or last with `-`.
+- Groups come in the order of their keys.
+- Rows with equal sort values have no fixed order. Add `id` when the order is important:
+  `sort -total, id`.
+
+### Speed
+
+The planner looks at the `where` stages at the start of the query. It uses an index, or the
+id, for `=`, `<`, `<=`, `>`, `>=`, `in` and `starts_with` between one field and a value.
+It reads the B+tree to estimate the number of rows, and scans the collection when that is less
+work. `sort` on one indexed field with `take` reads only the first rows of the index.
+
+A filter over a link (`customer.country = "DE"`) reads the linked record for each row.
+
+## Result
+
+```json
+{"columns":["id","total"],
+ "types":["int","decimal"],
+ "rows":[[981,1874.35],[17,1820.10]],
+ "stats":{"plan":"index orders.total in reverse","rows":2,"scanned":2,"truncated":false,"elapsed_us":41}}
+```
+
+The column names occur once. This keeps large results short for an agent. `truncated` is true
+when the caller's row limit removed rows. Decimals are JSON numbers with all their digits.
+
+An error gives the message, a hint and the position:
+
+```json
+{"error":{"message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
+```
+
+## Not in v0
+
+- Filters inside `json` fields. You can select them and compare them with null.
+- Reverse links, for example the orders of a customer as a column. Start from `orders` and
+  group by `customer`.
+- Writes. Use `import`, the Rust API, or the `write` tool of the MCP server.
+
+## Grammar
+
+```
+query      = name { "|" stage } [ ";" ]
+stage      = "where" expr | "select" items | "sort" keys | "take" int | "skip" int
+           | [ "group" items "|" ] "agg" items
+items      = item { "," item }          item = [ name "=" ] expr
+keys       = key { "," key }            key  = [ "-" ] expr [ "asc" | "desc" ]
+expr       = or-level, then: and < not < comparison < + - < * / < negative < value
+comparison = sum ( "=" | "==" | "!=" | "<>" | "<" | "<=" | ">" | ">="
+           | "contains" | "starts_with" ) sum | sum [ "not" ] "in" "[" expr { "," expr } "]"
+value      = text | number | "true" | "false" | "null" | path | call | "(" expr ")"
+path       = name { "." name }          call = name "(" [ expr { "," expr } ] ")"
+```

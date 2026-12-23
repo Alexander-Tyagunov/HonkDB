@@ -1,0 +1,511 @@
+//! The type checker. It resolves names, checks types and folds constants.
+
+use super::ast::{self, BinaryOp, ExprKind, Name, Span};
+use super::expr::{Expr, Func, Hop, binary, call};
+use crate::error::InputError;
+use crate::{Catalog, Collection, Date, Decimal, ID, Timestamp, Type, Value};
+
+type Result<T> = std::result::Result<T, InputError>;
+
+/// A column of a result, with its type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Column {
+    /// The name, for example `customer.country` or `sum_total`.
+    pub name: String,
+    /// The type.
+    pub ty: Type,
+}
+
+/// A checked query.
+pub(crate) struct Bound<'c> {
+    pub(crate) source: &'c Collection,
+    /// The collections that the query reaches over links.
+    pub(crate) linked: Vec<&'c Collection>,
+    pub(crate) stages: Vec<Stage>,
+    pub(crate) columns: Vec<Column>,
+}
+
+pub(crate) enum Stage {
+    Filter(Expr),
+    Project(Vec<Expr>),
+    /// Expressions, each with `true` for descending order.
+    Sort(Vec<(Expr, bool)>),
+    Take(u64),
+    Skip(u64),
+    Aggregate {
+        keys: Vec<Expr>,
+        aggs: Vec<Agg>,
+    },
+}
+
+pub(crate) struct Agg {
+    pub(crate) func: AggFunc,
+    /// The argument. `count()` has none.
+    pub(crate) arg: Option<Expr>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AggFunc {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+const AGGREGATES: [(&str, AggFunc); 5] = [
+    ("count", AggFunc::Count),
+    ("sum", AggFunc::Sum),
+    ("avg", AggFunc::Avg),
+    ("min", AggFunc::Min),
+    ("max", AggFunc::Max),
+];
+const FUNCTIONS: [&str; 8] = ["lower", "upper", "year", "month", "date", "round", "today", "now"];
+
+pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query) -> Result<Bound<'c>> {
+    let source =
+        catalog.collection(&query.source.text).map_err(|e| e.at(query.source.span.clone()))?;
+    let id = Column { name: ID.to_owned(), ty: Type::Int };
+    let fields = source.fields.iter().map(|f| Column { name: f.name.clone(), ty: f.ty.clone() });
+    let scope = std::iter::once(id).chain(fields).collect();
+    let mut binder = Binder { catalog, linked: Vec::new(), scope };
+    let stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
+    Ok(Bound { source, linked: binder.linked, stages, columns: binder.scope })
+}
+
+/// An expression and its type. The type of the literal `null` is `None`.
+type Typed = (Expr, Option<Type>);
+
+struct Binder<'c> {
+    catalog: &'c Catalog,
+    linked: Vec<&'c Collection>,
+    /// The columns that the current stage can use.
+    scope: Vec<Column>,
+}
+
+impl Binder<'_> {
+    fn stage(&mut self, stage: &ast::Stage) -> Result<Stage> {
+        Ok(match stage {
+            ast::Stage::Where(expr) => Stage::Filter(self.condition(expr)?),
+            ast::Stage::Take(n) => Stage::Take(*n),
+            ast::Stage::Skip(n) => Stage::Skip(*n),
+            ast::Stage::Sort(keys) => Stage::Sort(
+                keys.iter()
+                    .map(|key| {
+                        let (expr, ty) = self.expr(&key.expr)?;
+                        no_json(ty.as_ref(), "sort by", &key.expr.span)?;
+                        Ok((expr, key.descending))
+                    })
+                    .collect::<Result<_>>()?,
+            ),
+            ast::Stage::Select(items) => {
+                let (exprs, columns) = self.items(items)?;
+                self.scope = columns;
+                Stage::Project(exprs)
+            }
+            ast::Stage::Aggregate { keys, items } => {
+                let (key_exprs, mut columns) = self.items(keys)?;
+                for (key, column) in keys.iter().zip(&columns) {
+                    no_json(Some(&column.ty), "group by", &key.expr.span)?;
+                }
+                let mut aggs = Vec::with_capacity(items.len());
+                for item in items {
+                    let (agg, column) = self.aggregate(item)?;
+                    add_column(&mut columns, column, &item.expr.span)?;
+                    aggs.push(agg);
+                }
+                self.scope = columns;
+                Stage::Aggregate { keys: key_exprs, aggs }
+            }
+        })
+    }
+
+    fn items(&mut self, items: &[ast::Item]) -> Result<(Vec<Expr>, Vec<Column>)> {
+        let mut exprs = Vec::with_capacity(items.len());
+        let mut columns = Vec::with_capacity(items.len());
+        for item in items {
+            let (expr, ty) = self.expr(&item.expr)?;
+            let name = match (&item.name, &item.expr.kind) {
+                (Some(name), _) => name.text.clone(),
+                (None, ExprKind::Path(path)) => dotted(path),
+                _ => return Err(needs_name(&item.expr.span)),
+            };
+            let ty = ty.unwrap_or(Type::String);
+            add_column(&mut columns, Column { name, ty }, &item.expr.span)?;
+            exprs.push(expr);
+        }
+        Ok((exprs, columns))
+    }
+
+    fn aggregate(&mut self, item: &ast::Item) -> Result<(Agg, Column)> {
+        let span = &item.expr.span;
+        let hint = "use count(), sum(x), avg(x), min(x) or max(x)";
+        let ExprKind::Call(name, args) = &item.expr.kind else {
+            return Err(InputError::new("agg needs an aggregate function")
+                .hint(hint)
+                .at(span.clone()));
+        };
+        let Some((label, func)) = find_aggregate(&name.text) else {
+            let known = AGGREGATES.iter().map(|(name, _)| *name);
+            return Err(
+                InputError::unknown("aggregate function", &name.text, known).at(span.clone())
+            );
+        };
+        let arg = match (args.as_slice(), func) {
+            ([], AggFunc::Count) => None,
+            ([arg], _) => Some(arg),
+            _ => {
+                return Err(InputError::new(format!("{label} needs one argument")).at(span.clone()));
+            }
+        };
+        let typed = arg.map(|arg| self.expr(arg)).transpose()?;
+        let (expr, ty) = typed.map_or((None, None), |(expr, ty)| (Some(expr), ty));
+        let ty = match (func, ty) {
+            (AggFunc::Count, _) => Type::Int,
+            (AggFunc::Sum, Some(ty @ (Type::Int | Type::Decimal | Type::Float))) => ty,
+            (AggFunc::Avg, Some(Type::Float)) => Type::Float,
+            (AggFunc::Avg, Some(Type::Int | Type::Decimal)) => Type::Decimal,
+            (AggFunc::Min | AggFunc::Max, Some(ty)) if ty != Type::Json => ty,
+            (_, ty) => {
+                let ty = ty.map_or("null".to_owned(), |ty| ty.to_string());
+                return Err(InputError::new(format!("{label} cannot use a {ty}")).at(span.clone()));
+            }
+        };
+        let name = match (&item.name, arg.map(|arg| &arg.kind)) {
+            (Some(name), _) => name.text.clone(),
+            (None, None) => label.to_owned(),
+            (None, Some(ExprKind::Path(path))) => {
+                format!("{label}_{}", dotted(path).replace('.', "_"))
+            }
+            _ => return Err(needs_name(span)),
+        };
+        Ok((Agg { func, arg: expr }, Column { name, ty }))
+    }
+
+    fn condition(&mut self, expr: &ast::Expr) -> Result<Expr> {
+        let (bound, ty) = self.expr(expr)?;
+        if ty.as_ref().is_none_or(|ty| *ty == Type::Bool) {
+            return Ok(bound);
+        }
+        Err(InputError::new("this is not a condition")
+            .hint("compare it with a value: total > 100")
+            .at(expr.span.clone()))
+    }
+
+    fn expr(&mut self, expr: &ast::Expr) -> Result<Typed> {
+        let span = &expr.span;
+        match &expr.kind {
+            ExprKind::Literal(value) => Ok((Expr::Const(value.clone()), type_of(value))),
+            ExprKind::Path(path) => self.path(path),
+            ExprKind::Not(inner) => {
+                Ok((Expr::Not(Box::new(self.condition(inner)?)), Some(Type::Bool)))
+            }
+            ExprKind::Negate(inner) => {
+                let (inner, ty) = self.expr(inner)?;
+                if !ty.as_ref().is_none_or(is_number) {
+                    return Err(InputError::new("only a number can be negative").at(span.clone()));
+                }
+                let zero = Expr::Const(Value::Int(0));
+                match inner {
+                    Expr::Const(value) => fold(BinaryOp::Sub, zero, Expr::Const(value), ty, span),
+                    inner => Ok((Expr::Negate(Box::new(inner)), ty)),
+                }
+            }
+            ExprKind::Binary(op @ (BinaryOp::And | BinaryOp::Or), l, r) => {
+                let (l, r) = (self.condition(l)?, self.condition(r)?);
+                Ok((Expr::Binary(*op, Box::new(l), Box::new(r)), Some(Type::Bool)))
+            }
+            ExprKind::Binary(op, l, r) => {
+                let left = self.expr(l)?;
+                let right = self.expr(r).map_err(|error| quote_hint(error, r))?;
+                match op {
+                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
+                        self.arithmetic(*op, left, right, span)
+                    }
+                    BinaryOp::Contains | BinaryOp::StartsWith => {
+                        let text = |ty: &Option<Type>| *ty == Some(Type::String);
+                        if !text(&left.1) || !text(&right.1) {
+                            let error = InputError::new("contains and starts_with need text");
+                            return Err(error.at(span.clone()));
+                        }
+                        fold(*op, left.0, right.0, Some(Type::Bool), span)
+                    }
+                    _ => {
+                        let (l, r) = unify(left, right, span)?;
+                        fold(*op, l, r, Some(Type::Bool), span)
+                    }
+                }
+            }
+            ExprKind::In(inner, list) => {
+                let (inner, ty) = self.expr(inner)?;
+                let mut values = Vec::with_capacity(list.len());
+                for item in list {
+                    let typed = self.expr(item).map_err(|error| quote_hint(error, item))?;
+                    let (_, value) = unify((inner.clone(), ty.clone()), typed, &item.span)?;
+                    let Expr::Const(value) = value else {
+                        let error = InputError::new("a list can contain only values");
+                        return Err(error.at(item.span.clone()));
+                    };
+                    values.push(value);
+                }
+                Ok((Expr::In(Box::new(inner), values), Some(Type::Bool)))
+            }
+            ExprKind::Call(name, args) => self.call(name, args, span),
+        }
+    }
+
+    /// Resolves a path. A column name can contain dots, so the longest match wins.
+    fn path(&mut self, path: &[Name]) -> Result<Typed> {
+        let found = (1..=path.len()).rev().find_map(|n| {
+            let name = dotted(&path[..n]);
+            self.scope.iter().position(|c| c.name == name).map(|i| (i, n))
+        });
+        let Some((column, used)) = found else {
+            let known = self.scope.iter().map(|c| c.name.as_str());
+            return Err(InputError::unknown("field", &path[0].text, known).at(path[0].span.clone()));
+        };
+        let mut ty = self.scope[column].ty.clone();
+        let mut hops = Vec::new();
+        for (previous, name) in path[used - 1..].iter().zip(&path[used..]) {
+            let Type::Link(target) = &ty else {
+                return Err(InputError::new(format!("'{}' is a {ty}, not a link", previous.text))
+                    .hint("only a link can have a dot after it")
+                    .at(name.span.clone()));
+            };
+            if name.text == ID {
+                // The link value is the id, so no read is necessary.
+                ty = Type::Int;
+                continue;
+            }
+            let target = self.catalog.collection(target)?;
+            let field = target.field(&name.text).map_err(|e| e.at(name.span.clone()))?;
+            let tree =
+                self.linked.iter().position(|c| c.name == target.name).unwrap_or_else(|| {
+                    self.linked.push(target);
+                    self.linked.len() - 1
+                });
+            hops.push(Hop { tree, field });
+            ty = target.fields[field].ty.clone();
+        }
+        Ok((Expr::Column(column, hops), Some(ty)))
+    }
+
+    fn arithmetic(&self, op: BinaryOp, l: Typed, r: Typed, span: &Span) -> Result<Typed> {
+        let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
+        let ty = match (&l.1, &r.1) {
+            (None, other) | (other, None) => other.clone(),
+            (Some(a), Some(b)) if is_number(a) && is_number(b) => Some(match (a, b) {
+                (Type::Float, _) | (_, Type::Float) => Type::Float,
+                (Type::Decimal, _) | (_, Type::Decimal) => Type::Decimal,
+                _ if op == BinaryOp::Div => Type::Decimal,
+                _ => Type::Int,
+            }),
+            (Some(Type::Date), Some(Type::Date)) if op == BinaryOp::Sub => Some(Type::Int),
+            (Some(a), Some(Type::Int))
+                if moment(a) && matches!(op, BinaryOp::Add | BinaryOp::Sub) =>
+            {
+                Some(a.clone())
+            }
+            (Some(a), Some(b)) => {
+                return Err(InputError::new(format!("cannot calculate with {a} and {b}"))
+                    .hint("numbers work together, and a date works with a number of days")
+                    .at(span.clone()));
+            }
+        };
+        fold(op, l.0, r.0, ty, span)
+    }
+
+    fn call(&mut self, name: &Name, args: &[ast::Expr], span: &Span) -> Result<Typed> {
+        let lower = name.text.to_lowercase();
+        match (lower.as_str(), args) {
+            ("today", []) => {
+                return Ok((Expr::Const(Value::Date(Date::today())), Some(Type::Date)));
+            }
+            ("now", []) => {
+                let now = Value::Timestamp(Timestamp::now());
+                return Ok((Expr::Const(now), Some(Type::Timestamp)));
+            }
+            _ => {}
+        }
+        if find_aggregate(&lower).is_some() {
+            return Err(InputError::new(format!("{lower}() works only in agg"))
+                .hint(format!("for example: orders | agg {lower}(total)"))
+                .at(span.clone()));
+        }
+        if !FUNCTIONS.contains(&lower.as_str()) {
+            return Err(
+                InputError::unknown("function", &name.text, FUNCTIONS).at(name.span.clone())
+            );
+        }
+        let wrong = || InputError::new(format!("wrong arguments for {lower}")).at(span.clone());
+        let Some(first) = args.first() else { return Err(wrong()) };
+        let (arg, ty) = self.expr(first)?;
+        let digits = match args.get(1).map(|a| &a.kind) {
+            None => 0,
+            Some(ExprKind::Literal(Value::Int(n @ 0..=9))) if lower == "round" => *n as u32,
+            Some(_) => return Err(wrong().hint("round(x, 2) rounds to 2 digits")),
+        };
+        let moment = matches!(ty, Some(Type::Date | Type::Timestamp));
+        let (func, result) = match lower.as_str() {
+            "lower" if ty == Some(Type::String) => (Func::Lower, Type::String),
+            "upper" if ty == Some(Type::String) => (Func::Upper, Type::String),
+            "year" if moment => (Func::Year, Type::Int),
+            "month" if moment => (Func::Month, Type::String),
+            "date" if moment => (Func::Date, Type::Date),
+            "round" => match ty {
+                Some(ty) if is_number(&ty) && args.len() <= 2 => (Func::Round(digits), ty),
+                _ => return Err(wrong()),
+            },
+            _ => return Err(wrong()),
+        };
+        let expr = match arg {
+            Expr::Const(value) => Expr::Const(call(func, value).into_owned()),
+            arg => Expr::Call(func, Box::new(arg)),
+        };
+        Ok((expr, Some(result)))
+    }
+}
+
+/// Makes a binary expression, or calculates it now when both sides are constant.
+fn fold(op: BinaryOp, l: Expr, r: Expr, ty: Option<Type>, span: &Span) -> Result<Typed> {
+    let expr = match (l, r) {
+        (Expr::Const(l), Expr::Const(r)) => {
+            let value = binary(op, &l, &r).map_err(|error| match error {
+                crate::Error::Input(error) => error.at(span.clone()),
+                other => InputError::new(other.to_string()),
+            })?;
+            Expr::Const(value)
+        }
+        (l, r) => Expr::Binary(op, Box::new(l), Box::new(r)),
+    };
+    Ok((expr, ty))
+}
+
+/// Makes both sides of a comparison comparable. A constant takes the type of the other side.
+fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Expr)> {
+    let (l, r) = match (left, right) {
+        ((Expr::Const(value), from), (r, Some(to))) if !matches!(r, Expr::Const(_)) => {
+            ((Expr::Const(coerce(value, &to, span)?), from), (r, Some(to)))
+        }
+        ((l, Some(to)), (Expr::Const(value), from)) => {
+            ((l, Some(to.clone())), (Expr::Const(coerce(value, &to, span)?), from))
+        }
+        sides => sides,
+    };
+    let ty = |side: &Typed| match &side.0 {
+        Expr::Const(value) => type_of(value),
+        _ => side.1.clone(),
+    };
+    let comparable = match (ty(&l), ty(&r)) {
+        (None, _) | (_, None) => true,
+        (Some(Type::Json), _) | (_, Some(Type::Json)) => {
+            return Err(InputError::new("a json field cannot be compared yet")
+                .hint("select it, or compare it with null")
+                .at(span.clone()));
+        }
+        (Some(a), Some(b)) => {
+            let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
+            let id = |ty: &Type| matches!(ty, Type::Link(_));
+            a == b
+                || (is_number(&a) || id(&a)) && (is_number(&b) || id(&b))
+                || moment(&a) && moment(&b)
+        }
+    };
+    if comparable {
+        return Ok((l.0, r.0));
+    }
+    let name = |ty: Option<Type>| ty.map_or("null".to_owned(), |ty| ty.to_string());
+    let (a, b) = (name(ty(&l)), name(ty(&r)));
+    let mut error = InputError::new(format!("cannot compare {a} with {b}"));
+    if a == "string" || b == "string" {
+        error = error.hint(match a == b || a.starts_with("link") || b.starts_with("link") {
+            true => "a link is an id; compare a field of it: customer.name = \"Ada\"",
+            false => "use quotes for text, and no quotes for numbers, true and false",
+        });
+    }
+    Err(error.at(span.clone()))
+}
+
+/// Changes a constant to type `to` when this loses nothing.
+fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static>> {
+    Ok(match (&value, to) {
+        (Value::Str(text), Type::Date | Type::Timestamp) => {
+            // A date field can also be compared with a timestamp text.
+            match Value::from_text(text, to) {
+                Ok(value) => value.into_owned(),
+                Err(error) => match Value::from_text(text, &Type::Timestamp) {
+                    Ok(value) => value.into_owned(),
+                    Err(_) => return Err(error.at(span.clone())),
+                },
+            }
+        }
+        (Value::Int(v), Type::Decimal) => Value::Decimal(Decimal::from(*v)),
+        (Value::Int(_) | Value::Decimal(_), Type::Float) => {
+            value.as_f64().map_or(value, Value::Float)
+        }
+        (Value::Decimal(v), Type::Int | Type::Link(_)) => v.to_int().map_or(value, Value::Int),
+        (Value::Date(v), Type::Timestamp) => Value::Timestamp(v.midnight()),
+        _ => value,
+    })
+}
+
+fn type_of(value: &Value<'_>) -> Option<Type> {
+    Some(match value {
+        Value::Null => return None,
+        Value::Bool(_) => Type::Bool,
+        Value::Int(_) => Type::Int,
+        Value::Float(_) => Type::Float,
+        Value::Decimal(_) => Type::Decimal,
+        Value::Date(_) => Type::Date,
+        Value::Timestamp(_) => Type::Timestamp,
+        Value::Str(_) => Type::String,
+        Value::Json(_) => Type::Json,
+    })
+}
+
+fn is_number(ty: &Type) -> bool {
+    matches!(ty, Type::Int | Type::Float | Type::Decimal)
+}
+
+fn find_aggregate(name: &str) -> Option<(&'static str, AggFunc)> {
+    AGGREGATES.into_iter().find(|(known, _)| known.eq_ignore_ascii_case(name))
+}
+
+fn dotted(path: &[Name]) -> String {
+    let names: Vec<&str> = path.iter().map(|name| name.text.as_str()).collect();
+    names.join(".")
+}
+
+fn add_column(columns: &mut Vec<Column>, column: Column, span: &Span) -> Result<()> {
+    if columns.iter().any(|c| c.name == column.name) {
+        return Err(InputError::new(format!("two columns have the name '{}'", column.name))
+            .hint("give one a different name: other = ...")
+            .at(span.clone()));
+    }
+    columns.push(column);
+    Ok(())
+}
+
+fn needs_name(span: &Span) -> InputError {
+    InputError::new("this column needs a name")
+        .hint("write name = expression, for example: cost = price * quantity")
+        .at(span.clone())
+}
+
+fn no_json(ty: Option<&Type>, action: &str, span: &Span) -> Result<()> {
+    if ty == Some(&Type::Json) {
+        return Err(InputError::new(format!("cannot {action} a json field")).at(span.clone()));
+    }
+    Ok(())
+}
+
+/// `status = paid` usually means the text "paid".
+fn quote_hint(error: InputError, expr: &ast::Expr) -> InputError {
+    match &expr.kind {
+        ExprKind::Path(path) if path.len() == 1 => {
+            let hint = format!("put text in quotes: \"{}\"", path[0].text);
+            InputError { hint: Some(hint), ..error }
+        }
+        _ => error,
+    }
+}

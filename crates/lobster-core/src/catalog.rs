@@ -1,0 +1,181 @@
+//! The schema: collections, fields and indexes.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Type;
+use crate::error::InputError;
+
+/// The name of the record id. It is not in the field list.
+pub const ID: &str = "id";
+
+/// Words with a meaning in LobsterQuery. A field cannot use them as its name.
+const RESERVED: [&str; 11] =
+    [ID, "and", "or", "not", "in", "contains", "starts_with", "true", "false", "null", "desc"];
+
+/// A field of a collection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Field {
+    /// The name in queries.
+    pub name: String,
+    /// The type of all values.
+    #[serde(rename = "type")]
+    pub ty: Type,
+    /// An index makes filters and sorts on this field fast. A link always has one.
+    #[serde(default)]
+    pub indexed: bool,
+}
+
+impl Field {
+    /// Makes a field. A link gets an index.
+    pub fn new(name: impl Into<String>, ty: Type) -> Self {
+        let indexed = matches!(ty, Type::Link(_));
+        Self { name: name.into(), ty, indexed }
+    }
+
+    /// Adds an index.
+    pub fn indexed(mut self) -> Self {
+        self.indexed = true;
+        self
+    }
+}
+
+/// A set of records with the same fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collection {
+    pub(crate) number: u32,
+    /// The name in queries.
+    pub name: String,
+    /// The fields, in storage order.
+    pub fields: Vec<Field>,
+}
+
+impl Collection {
+    /// Finds a field position by name.
+    pub fn field(&self, name: &str) -> Result<usize, InputError> {
+        self.fields.iter().position(|f| f.name == name).ok_or_else(|| {
+            let known = self.fields.iter().map(|f| f.name.as_str());
+            InputError::unknown(&format!("field in {}", self.name), name, known)
+        })
+    }
+
+    pub(crate) fn records_tree(&self) -> String {
+        format!("records/{}", self.number)
+    }
+
+    pub(crate) fn index_tree(&self, field: usize) -> String {
+        format!("index/{}/{field}", self.number)
+    }
+
+    pub(crate) fn next_id_key(&self) -> String {
+        format!("next_id/{}", self.number)
+    }
+
+    fn validate(&self) -> Result<(), InputError> {
+        validate_name(&self.name)?;
+        for (i, field) in self.fields.iter().enumerate() {
+            validate_name(&field.name)?;
+            if self.fields[..i].iter().any(|f| f.name == field.name) {
+                return Err(InputError::new(format!("field '{}' is there twice", field.name)));
+            }
+            check_indexable(field)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn check_indexable(field: &Field) -> Result<(), InputError> {
+    if field.indexed && field.ty == Type::Json {
+        return Err(InputError::new(format!("json field '{}' cannot have an index", field.name)));
+    }
+    Ok(())
+}
+
+/// All collections of a database.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Catalog {
+    /// Changes with each schema change.
+    pub(crate) version: u64,
+    /// The collections, in the order of their creation.
+    pub collections: Vec<Collection>,
+}
+
+impl Catalog {
+    /// Finds a collection by name.
+    pub fn collection(&self, name: &str) -> Result<&Collection, InputError> {
+        self.position(name).map(|i| &self.collections[i])
+    }
+
+    pub(crate) fn position(&self, name: &str) -> Result<usize, InputError> {
+        self.collections.iter().position(|c| c.name == name).ok_or_else(|| {
+            let known = self.collections.iter().map(|c| c.name.as_str());
+            InputError::unknown("collection", name, known)
+        })
+    }
+
+    pub(crate) fn add(&mut self, name: &str, fields: Vec<Field>) -> Result<(), InputError> {
+        if self.collections.iter().any(|c| c.name == name) {
+            return Err(InputError::new(format!("collection '{name}' exists already")));
+        }
+        let number = self.collections.len() as u32;
+        let mut fields = fields;
+        for field in &mut fields {
+            field.indexed |= matches!(field.ty, Type::Link(_));
+        }
+        let collection = Collection { number, name: name.to_owned(), fields };
+        collection.validate()?;
+        self.collections.push(collection);
+        let added = &self.collections[self.collections.len() - 1];
+        for field in &added.fields {
+            if let Type::Link(target) = &field.ty
+                && let Err(error) = self.collection(target)
+            {
+                self.collections.pop();
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Each field that links to `target`, as positions of the collection and the field.
+    pub(crate) fn links_to(&self, target: &str) -> Vec<(usize, usize)> {
+        let mut links = Vec::new();
+        for (c, collection) in self.collections.iter().enumerate() {
+            for (f, field) in collection.fields.iter().enumerate() {
+                if matches!(&field.ty, Type::Link(to) if to == target) {
+                    links.push((c, f));
+                }
+            }
+        }
+        links
+    }
+}
+
+fn validate_name(name: &str) -> Result<(), InputError> {
+    let mut chars = name.chars();
+    let starts_well = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
+    if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > 100 {
+        return Err(InputError::new(format!("'{name}' is not a valid name"))
+            .hint("use letters, digits and _, and start with a letter"));
+    }
+    if RESERVED.contains(&name) {
+        return Err(InputError::new(format!("'{name}' is a reserved name")));
+    }
+    Ok(())
+}
+
+/// Changes any text to a valid name: `Order Date` becomes `order_date`.
+pub fn clean_name(text: &str) -> String {
+    let mut name = String::new();
+    for c in text.trim().chars() {
+        if c.is_alphanumeric() {
+            name.extend(c.to_lowercase());
+        } else if !name.ends_with('_') && !name.is_empty() {
+            name.push('_');
+        }
+    }
+    let name = name.trim_end_matches('_');
+    if name.is_empty() || name.starts_with(|c: char| c.is_numeric()) || RESERVED.contains(&name) {
+        return format!("f_{name}");
+    }
+    name.to_owned()
+}

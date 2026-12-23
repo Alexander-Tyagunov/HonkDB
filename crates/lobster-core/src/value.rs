@@ -1,0 +1,291 @@
+//! Types and values.
+
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+
+use crate::error::InputError;
+use crate::{Date, Decimal, Timestamp};
+
+/// The type of a field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Type {
+    /// UTF-8 text.
+    String,
+    /// A 64-bit signed integer.
+    Int,
+    /// A 64-bit float.
+    Float,
+    /// An exact number with nine digits after the point. Use it for money.
+    Decimal,
+    /// `true` or `false`.
+    Bool,
+    /// A calendar date.
+    Date,
+    /// A point in time in UTC.
+    Timestamp,
+    /// Any JSON value.
+    Json,
+    /// The id of a record in the named collection.
+    Link(String),
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::String => "string",
+            Self::Int => "int",
+            Self::Float => "float",
+            Self::Decimal => "decimal",
+            Self::Bool => "bool",
+            Self::Date => "date",
+            Self::Timestamp => "timestamp",
+            Self::Json => "json",
+            Self::Link(target) => return write!(f, "link {target}"),
+        })
+    }
+}
+
+impl From<Type> for String {
+    fn from(ty: Type) -> Self {
+        ty.to_string()
+    }
+}
+
+impl TryFrom<String> for Type {
+    type Error = InputError;
+
+    fn try_from(text: String) -> Result<Self, InputError> {
+        text.parse()
+    }
+}
+
+impl FromStr for Type {
+    type Err = InputError;
+
+    fn from_str(text: &str) -> Result<Self, InputError> {
+        const NAMES: [&str; 9] = [
+            "string",
+            "int",
+            "float",
+            "decimal",
+            "bool",
+            "date",
+            "timestamp",
+            "json",
+            "link <collection>",
+        ];
+        Ok(match text {
+            "string" => Self::String,
+            "int" => Self::Int,
+            "float" => Self::Float,
+            "decimal" => Self::Decimal,
+            "bool" => Self::Bool,
+            "date" => Self::Date,
+            "timestamp" => Self::Timestamp,
+            "json" => Self::Json,
+            _ => match text.strip_prefix("link ") {
+                Some(target) => Self::Link(target.trim().to_owned()),
+                None => return Err(InputError::unknown("type", text, NAMES)),
+            },
+        })
+    }
+}
+
+/// A value. Text borrows from the page or from the query when possible.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value<'a> {
+    /// No value.
+    Null,
+    /// A boolean.
+    Bool(bool),
+    /// An integer, or the id in a link.
+    Int(i64),
+    /// A float.
+    Float(f64),
+    /// An exact number.
+    Decimal(Decimal),
+    /// A date.
+    Date(Date),
+    /// A point in time.
+    Timestamp(Timestamp),
+    /// Text.
+    Str(Cow<'a, str>),
+    /// JSON text.
+    Json(Cow<'a, str>),
+}
+
+impl<'a> Value<'a> {
+    /// Copies borrowed text, so that the value has no lifetime limit.
+    pub fn into_owned(self) -> Value<'static> {
+        match self {
+            Self::Null => Value::Null,
+            Self::Bool(v) => Value::Bool(v),
+            Self::Int(v) => Value::Int(v),
+            Self::Float(v) => Value::Float(v),
+            Self::Decimal(v) => Value::Decimal(v),
+            Self::Date(v) => Value::Date(v),
+            Self::Timestamp(v) => Value::Timestamp(v),
+            Self::Str(v) => Value::Str(Cow::Owned(v.into_owned())),
+            Self::Json(v) => Value::Json(Cow::Owned(v.into_owned())),
+        }
+    }
+
+    /// Makes a cheap copy that borrows the text.
+    pub(crate) fn borrow(&self) -> Value<'_> {
+        match self {
+            Self::Str(v) => Value::Str(Cow::Borrowed(v)),
+            Self::Json(v) => Value::Json(Cow::Borrowed(v)),
+            other => other.clone(),
+        }
+    }
+
+    /// Compares two values. Numbers compare by value, and null comes first.
+    pub(crate) fn compare(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a.cmp(b),
+            (Self::Decimal(a), Self::Decimal(b)) => a.cmp(b),
+            (Self::Int(a), Self::Decimal(b)) => Decimal::from(*a).cmp(b),
+            (Self::Decimal(a), Self::Int(b)) => a.cmp(&Decimal::from(*b)),
+            (Self::Str(a), Self::Str(b)) | (Self::Json(a), Self::Json(b)) => a.cmp(b),
+            (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
+            (Self::Date(a), Self::Date(b)) => a.cmp(b),
+            (Self::Timestamp(a), Self::Timestamp(b)) => a.cmp(b),
+            (Self::Date(a), Self::Timestamp(b)) => a.midnight().cmp(b),
+            (Self::Timestamp(a), Self::Date(b)) => a.cmp(&b.midnight()),
+            _ => match (self.as_f64(), other.as_f64()) {
+                (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+                _ => other.is_null().cmp(&self.is_null()),
+            },
+        }
+    }
+
+    /// Returns `true` for null.
+    pub fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
+    }
+
+    /// Returns `true` when a field of type `ty` can store the value.
+    pub(crate) fn fits(&self, ty: &Type) -> bool {
+        match (ty, self) {
+            (_, Self::Null)
+            | (Type::String, Self::Str(_))
+            | (Type::Int, Self::Int(_))
+            | (Type::Decimal, Self::Decimal(_))
+            | (Type::Bool, Self::Bool(_))
+            | (Type::Date, Self::Date(_))
+            | (Type::Timestamp, Self::Timestamp(_))
+            | (Type::Json, Self::Json(_)) => true,
+            (Type::Link(_), Self::Int(id)) => *id > 0,
+            (Type::Float, Self::Float(v)) => v.is_finite(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Int(v) => Some(*v as f64),
+            Self::Float(v) => Some(*v),
+            Self::Decimal(v) => Some(v.to_f64()),
+            _ => None,
+        }
+    }
+
+    /// Reads text as a value of type `ty`. Empty text is null, except for strings.
+    pub fn from_text(text: &'a str, ty: &Type) -> Result<Self, InputError> {
+        if text.is_empty() && *ty != Type::String {
+            return Ok(Self::Null);
+        }
+        let value = match ty {
+            Type::String => Some(Self::Str(Cow::Borrowed(text))),
+            Type::Int | Type::Link(_) => text.parse().ok().map(Self::Int),
+            Type::Float => text.parse().ok().filter(|v: &f64| v.is_finite()).map(Self::Float),
+            Type::Decimal => text.parse().ok().map(Self::Decimal),
+            Type::Bool => match text {
+                "true" => Some(Self::Bool(true)),
+                "false" => Some(Self::Bool(false)),
+                _ => None,
+            },
+            Type::Date => text.parse().ok().map(Self::Date),
+            Type::Timestamp => text.parse().ok().map(Self::Timestamp),
+            Type::Json => {
+                serde_json::from_str::<Json>(text).ok().map(|_| Self::Json(Cow::Borrowed(text)))
+            }
+        };
+        value.ok_or_else(|| mismatch(&format!("'{text}'"), ty))
+    }
+
+    /// Converts a JSON value to type `ty`.
+    pub fn from_json(json: &'a Json, ty: &Type) -> Result<Self, InputError> {
+        match (json, ty) {
+            (Json::Null, _) => Ok(Self::Null),
+            (_, Type::Json) => Ok(Self::Json(Cow::Owned(json.to_string()))),
+            (Json::Bool(v), Type::Bool) => Ok(Self::Bool(*v)),
+            (Json::Number(n), Type::Float) => {
+                n.as_f64().map(Self::Float).ok_or_else(|| mismatch(&n.to_string(), ty))
+            }
+            (Json::Number(n), Type::Decimal) => n
+                .as_i64()
+                .map(Decimal::from)
+                .or_else(|| n.as_f64().and_then(Decimal::from_f64))
+                .map(Self::Decimal)
+                .ok_or_else(|| mismatch(&n.to_string(), ty)),
+            (Json::Number(n), Type::Int | Type::Link(_)) => {
+                n.as_i64().map(Self::Int).ok_or_else(|| mismatch(&n.to_string(), ty))
+            }
+            (Json::String(s), _) => Self::from_text(s, ty),
+            _ => Err(mismatch(&json.to_string(), ty)),
+        }
+    }
+
+    /// Adds the value to `out` as JSON text. Decimals keep all their digits.
+    pub fn write_json(&self, out: &mut String) {
+        match self {
+            Self::Float(v) if !v.is_finite() => out.push_str("null"),
+            Self::Date(_) | Self::Timestamp(_) => {
+                out.push('"');
+                out.push_str(&self.to_string());
+                out.push('"');
+            }
+            Self::Str(v) => write_json_text(v, out),
+            other => out.push_str(&other.to_string()),
+        }
+    }
+}
+
+/// Adds `text` to `out` as a JSON string.
+pub fn write_json_text(text: &str, out: &mut String) {
+    out.push_str(&Json::from(text).to_string());
+}
+
+impl fmt::Display for Value<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Null => f.write_str("null"),
+            Self::Bool(v) => v.fmt(f),
+            Self::Int(v) => v.fmt(f),
+            Self::Float(v) => v.fmt(f),
+            Self::Decimal(v) => v.fmt(f),
+            Self::Date(v) => v.fmt(f),
+            Self::Timestamp(v) => v.fmt(f),
+            Self::Str(v) | Self::Json(v) => v.fmt(f),
+        }
+    }
+}
+
+fn mismatch(found: &str, ty: &Type) -> InputError {
+    let error = InputError::new(format!("{found} is not a valid {ty}"));
+    match ty {
+        Type::Date => error.hint("write a date as 2025-01-31"),
+        Type::Timestamp => error.hint("write a timestamp as 2025-01-31T10:30:00Z"),
+        Type::Decimal => error.hint("a decimal has at most 9 digits after the point"),
+        Type::Bool => error.hint("use true or false"),
+        Type::Link(target) => error.hint(format!("a link is the id of a record in {target}")),
+        _ => error,
+    }
+}

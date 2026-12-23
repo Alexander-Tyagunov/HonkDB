@@ -63,3 +63,36 @@ only when both statements are true:
 
 Each commit writes the complete freelist. This is small in normal use, but it makes
 commits slower after a very large delete.
+
+## Database layer
+
+`lobster-core` keeps these trees in the store:
+
+| Tree                       | Key                          | Value                        |
+|----------------------------|------------------------------|------------------------------|
+| `schema`                   | `catalog`                    | the schema as JSON           |
+| `schema`                   | `version`                    | u64, changes with the schema |
+| `schema`                   | `next_id/<collection>`       | u64, the next free id        |
+| `records/<collection>`     | id, 8 bytes, big-endian      | the record                   |
+| `index/<collection>/<field>` | value key, then the id     | empty                        |
+
+`<collection>` and `<field>` are positions in the schema, starting at 0.
+
+### Records
+
+A record is one tagged value for each field, in schema order. Tags: 0 null, 1 false, 2 true,
+3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json. Int, decimal, date and timestamp are
+zigzag varints. A float has 8 bytes. Text has a varint length and UTF-8 bytes. A record that
+ends early has null in the remaining fields.
+
+- decimal: a count of 10^-9 units. date: days from 1970-01-01.
+- timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.
+
+### Index keys
+
+The byte order of a key is the order of the values. A key starts with 0 for null, or with 1
+and then the value:
+
+- int, decimal, date, timestamp: big-endian with the sign bit inverted (8, 16, 4, 8 bytes).
+- float: big-endian bits; a negative number has all bits inverted, others only the sign bit.
+- bool: one byte. string: the bytes, with `00` written as `00 FF`, and `00 00` at the end.

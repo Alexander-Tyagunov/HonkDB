@@ -1,0 +1,323 @@
+//! The write transaction: records, indexes, links and schema changes.
+
+use std::collections::{BTreeMap, HashSet};
+
+use lobster_store::{Direction, WriteTxn};
+use serde_json::{Map, Value as Json};
+
+use crate::catalog::check_indexable;
+use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
+use crate::error::InputError;
+use crate::record::{self, Reader};
+use crate::{Catalog, Collection, Field, ID, Result, Type, Value, keys};
+
+/// Ids are positive and fit in an [`i64`], also after an increment.
+const MAX_ID: u64 = i64::MAX as u64 - 1;
+
+/// A record position: the collection position and the id.
+type RecordRef = (usize, u64);
+
+/// The write transaction. Drop it without [`Writer::commit`] to discard all changes.
+///
+/// Links are checked at commit. Thus records can link to each other in any
+/// order inside one transaction.
+pub struct Writer<'s> {
+    txn: WriteTxn<'s>,
+    catalog: Catalog,
+    schema_changed: bool,
+    /// The next free id of each collection that this transaction used.
+    next_ids: BTreeMap<usize, u64>,
+    /// Records that got a new link or were deleted. The commit checks them.
+    link_targets: HashSet<RecordRef>,
+}
+
+impl<'s> Writer<'s> {
+    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog) -> Self {
+        Self {
+            txn,
+            catalog,
+            schema_changed: false,
+            next_ids: BTreeMap::new(),
+            link_targets: HashSet::new(),
+        }
+    }
+
+    /// The schema, with the changes of this transaction.
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// Adds a collection.
+    pub fn create_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
+        self.catalog.add(name, fields)?;
+        self.schema_changed = true;
+        Ok(())
+    }
+
+    /// Adds an index to a field and fills it from the records.
+    pub fn create_index(&mut self, collection: &str, field: &str) -> Result<()> {
+        let c = self.catalog.position(collection)?;
+        let f = self.catalog.collections[c].field(field)?;
+        let target = &self.catalog.collections[c];
+        if target.fields[f].indexed {
+            return Ok(());
+        }
+        check_indexable(&target.fields[f].clone().indexed())?;
+
+        let mut entries = Vec::new();
+        let records = self.txn.tree(&target.records_tree())?;
+        let mut range = records.range(&[], None, Direction::Forward)?;
+        while let Some(entry) = range.next_entry()? {
+            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
+            let bytes = entry.value()?;
+            let value = Reader::new(&bytes, 0).nth(f)?;
+            check_index_text(field, &value)?;
+            entries.push(keys::index(&value, id));
+        }
+        // Sorted input fills the pages of the index completely.
+        entries.sort_unstable();
+        let tree = target.index_tree(f);
+        for key in entries {
+            self.txn.put(&tree, &key, &[])?;
+        }
+        self.catalog.collections[c].fields[f].indexed = true;
+        self.schema_changed = true;
+        Ok(())
+    }
+
+    /// Adds a record. Without an id, it gets the next free id. Returns the id.
+    ///
+    /// `values` has one value for each field, in schema order.
+    pub fn insert(
+        &mut self,
+        collection: &str,
+        id: Option<u64>,
+        values: &[Value<'_>],
+    ) -> Result<u64> {
+        let c = self.catalog.position(collection)?;
+        let next = self.next_id(c)?;
+        let id = id.unwrap_or(next);
+        if id == 0 || id > MAX_ID {
+            return Err(InputError::new(format!("{id} is not a valid id"))
+                .hint("use a positive integer")
+                .into());
+        }
+        let target = &self.catalog.collections[c];
+        check_values(target, values)?;
+        let tree = target.records_tree();
+        if id < next && self.txn.tree(&tree)?.get(&keys::record(id))?.is_some() {
+            return Err(InputError::new(format!("{collection} has a record {id} already"))
+                .hint("use an update to change it")
+                .into());
+        }
+        self.txn.put(&tree, &keys::record(id), &record::encode(values))?;
+        for (f, value) in values.iter().enumerate() {
+            self.add_to_index(c, f, value, id)?;
+        }
+        if id >= next {
+            self.next_ids.insert(c, id + 1);
+        }
+        Ok(id)
+    }
+
+    /// Changes the given fields of a record and keeps the others.
+    pub fn update(
+        &mut self,
+        collection: &str,
+        id: u64,
+        changes: &[(usize, Value<'_>)],
+    ) -> Result<()> {
+        let c = self.catalog.position(collection)?;
+        let old = self.load(c, id)?;
+        let mut new = old.clone();
+        for (f, value) in changes {
+            new[*f] = value.clone().into_owned();
+        }
+        let target = &self.catalog.collections[c];
+        check_values(target, &new)?;
+        self.txn.put(&target.records_tree(), &keys::record(id), &record::encode(&new))?;
+        for (f, (old, new)) in old.iter().zip(&new).enumerate() {
+            if old != new {
+                self.remove_from_index(c, f, old, id)?;
+                self.add_to_index(c, f, new, id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes a record. The commit fails if another record still links to it.
+    pub fn delete(&mut self, collection: &str, id: u64) -> Result<()> {
+        let c = self.catalog.position(collection)?;
+        let old = self.load(c, id)?;
+        self.txn.delete(&self.catalog.collections[c].records_tree(), &keys::record(id))?;
+        for (f, value) in old.iter().enumerate() {
+            self.remove_from_index(c, f, value, id)?;
+        }
+        self.link_targets.insert((c, id));
+        Ok(())
+    }
+
+    /// Adds a record from a JSON object. Missing fields become null.
+    pub fn insert_json(&mut self, collection: &str, object: &Map<String, Json>) -> Result<u64> {
+        let target = self.catalog.collection(collection)?.clone();
+        let mut values = vec![Value::Null; target.fields.len()];
+        for (f, value) in fields_from_json(&target, object)? {
+            values[f] = value;
+        }
+        self.insert(collection, id_from_json(object)?, &values)
+    }
+
+    /// Changes the fields of a record that are in the JSON object.
+    pub fn update_json(
+        &mut self,
+        collection: &str,
+        id: u64,
+        object: &Map<String, Json>,
+    ) -> Result<()> {
+        let target = self.catalog.collection(collection)?.clone();
+        if id_from_json(object)?.is_some_and(|new| new != id) {
+            return Err(InputError::new("the id of a record cannot change").into());
+        }
+        self.update(collection, id, &fields_from_json(&target, object)?)
+    }
+
+    /// Checks all links and makes the changes durable.
+    pub fn commit(mut self) -> Result<()> {
+        self.check_links()?;
+        for (c, next) in std::mem::take(&mut self.next_ids) {
+            let key = self.catalog.collections[c].next_id_key();
+            self.txn.put(SCHEMA_TREE, key.as_bytes(), &next.to_le_bytes())?;
+        }
+        if self.schema_changed {
+            self.catalog.version += 1;
+            let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;
+            self.txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes)?;
+            self.txn.put(SCHEMA_TREE, VERSION_KEY, &self.catalog.version.to_le_bytes())?;
+        }
+        Ok(self.txn.commit()?)
+    }
+
+    fn check_links(&self) -> Result<()> {
+        for &(target, id) in &self.link_targets {
+            let target = &self.catalog.collections[target];
+            if self.txn.tree(&target.records_tree())?.get(&keys::record(id))?.is_some() {
+                continue;
+            }
+            for (c, f) in self.catalog.links_to(&target.name) {
+                if let Some(from_id) = self.find_link(c, f, id)? {
+                    let (from, to) = (&self.catalog.collections[c].name, &target.name);
+                    return Err(InputError::new(format!(
+                        "{from} {from_id} links to {to} {id}, which does not exist"
+                    ))
+                    .hint(format!("add {to} {id} in this transaction, or change {from} {from_id}"))
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds a record whose link field `f` has the value `id`.
+    fn find_link(&self, c: usize, f: usize, id: u64) -> Result<Option<u64>> {
+        let mut start = Vec::new();
+        keys::encode(&Value::Int(id as i64), &mut start);
+        let end = keys::successor(start.clone());
+        let tree = self.txn.tree(&self.catalog.collections[c].index_tree(f))?;
+        let mut range = tree.range(&start, end.as_deref(), Direction::Forward)?;
+        Ok(range.next_entry()?.and_then(|entry| keys::id_of(entry.key())))
+    }
+
+    fn next_id(&self, c: usize) -> Result<u64> {
+        if let Some(next) = self.next_ids.get(&c) {
+            return Ok(*next);
+        }
+        let key = self.catalog.collections[c].next_id_key();
+        let stored = self.txn.tree(SCHEMA_TREE)?.get(key.as_bytes())?;
+        stored.map_or(Ok(1), |bytes| decode_u64(&bytes))
+    }
+
+    fn load(&self, c: usize, id: u64) -> Result<Vec<Value<'static>>> {
+        let collection = &self.catalog.collections[c];
+        let bytes = self.txn.tree(&collection.records_tree())?.get(&keys::record(id))?;
+        let bytes = bytes
+            .ok_or_else(|| InputError::new(format!("{} has no record {id}", collection.name)))?;
+        let mut reader = Reader::new(&bytes, 0);
+        collection.fields.iter().map(|_| reader.value().map(Value::into_owned)).collect()
+    }
+
+    fn add_to_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
+        let collection = &self.catalog.collections[c];
+        let field = &collection.fields[f];
+        if !field.indexed {
+            return Ok(());
+        }
+        self.txn.put(&collection.index_tree(f), &keys::index(value, id), &[])?;
+        if let (Type::Link(target), Value::Int(to)) = (&field.ty, value) {
+            self.link_targets.insert((self.catalog.position(target)?, *to as u64));
+        }
+        Ok(())
+    }
+
+    fn remove_from_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
+        let collection = &self.catalog.collections[c];
+        if collection.fields[f].indexed {
+            self.txn.delete(&collection.index_tree(f), &keys::index(value, id))?;
+        }
+        Ok(())
+    }
+}
+
+fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
+    if matches!(value, Value::Str(_)) && keys::index(value, 0).len() > lobster_store::MAX_KEY_LEN {
+        return Err(InputError::new(format!("the text in '{field}' is too long for an index"))
+            .hint("an indexed text has a maximum of approximately 980 bytes")
+            .into());
+    }
+    Ok(())
+}
+
+/// Makes sure that each value fits its field. This runs before the first change.
+fn check_values(collection: &Collection, values: &[Value<'_>]) -> Result<()> {
+    if values.len() != collection.fields.len() {
+        let (n, name) = (collection.fields.len(), &collection.name);
+        return Err(InputError::new(format!("a record of {name} has {n} values")).into());
+    }
+    for (field, value) in collection.fields.iter().zip(values) {
+        if !value.fits(&field.ty) {
+            return Err(InputError::new(format!(
+                "{value} is not a valid {} for field '{}'",
+                field.ty, field.name
+            ))
+            .into());
+        }
+        if field.indexed {
+            check_index_text(&field.name, value)?;
+        }
+    }
+    Ok(())
+}
+
+fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {
+    match object.get(ID) {
+        None | Some(Json::Null) => Ok(None),
+        Some(id) => Ok(Some(id.as_u64().ok_or_else(|| {
+            InputError::new(format!("{id} is not a valid id")).hint("use a positive integer")
+        })?)),
+    }
+}
+
+fn fields_from_json<'j>(
+    collection: &Collection,
+    object: &'j Map<String, Json>,
+) -> Result<Vec<(usize, Value<'j>)>> {
+    let mut values = Vec::with_capacity(object.len());
+    for (name, json) in object.iter().filter(|(name, _)| *name != ID) {
+        let f = collection.field(name)?;
+        let value = Value::from_json(json, &collection.fields[f].ty).map_err(|mut error| {
+            error.message = format!("field '{name}': {}", error.message);
+            error
+        })?;
+        values.push((f, value));
+    }
+    Ok(values)
+}

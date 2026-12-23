@@ -1,0 +1,90 @@
+//! The syntax tree of a query, before the type check.
+
+use std::ops::Range;
+
+use crate::Value;
+
+pub(crate) type Span = Range<usize>;
+
+pub(crate) struct Query {
+    pub(crate) source: Name,
+    pub(crate) stages: Vec<Stage>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Name {
+    pub(crate) text: String,
+    pub(crate) span: Span,
+}
+
+pub(crate) enum Stage {
+    Where(Expr),
+    Select(Vec<Item>),
+    Sort(Vec<SortKey>),
+    Take(u64),
+    Skip(u64),
+    /// `group` with the `agg` stage that follows it. Without `group`, the keys are empty.
+    Aggregate {
+        keys: Vec<Item>,
+        items: Vec<Item>,
+    },
+}
+
+/// An expression with an optional name: `total = price * quantity`.
+pub(crate) struct Item {
+    pub(crate) name: Option<Name>,
+    pub(crate) expr: Expr,
+}
+
+pub(crate) struct SortKey {
+    pub(crate) expr: Expr,
+    pub(crate) descending: bool,
+}
+
+pub(crate) struct Expr {
+    pub(crate) kind: ExprKind,
+    pub(crate) span: Span,
+}
+
+pub(crate) enum ExprKind {
+    Literal(Value<'static>),
+    /// A field, or a path over links: `customer.country`.
+    Path(Vec<Name>),
+    Not(Box<Expr>),
+    Negate(Box<Expr>),
+    Binary(BinaryOp, Box<Expr>, Box<Expr>),
+    In(Box<Expr>, Vec<Expr>),
+    Call(Name, Vec<Expr>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BinaryOp {
+    Or,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Contains,
+    StartsWith,
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl BinaryOp {
+    /// Returns the operator for swapped sides: `5 < x` is `x > 5`.
+    pub(crate) fn flipped(self) -> Option<Self> {
+        Some(match self {
+            Self::Eq => Self::Eq,
+            Self::Lt => Self::Gt,
+            Self::Le => Self::Ge,
+            Self::Gt => Self::Lt,
+            Self::Ge => Self::Le,
+            _ => return None,
+        })
+    }
+}

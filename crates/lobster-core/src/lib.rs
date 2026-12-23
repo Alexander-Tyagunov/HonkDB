@@ -1,1 +1,37 @@
-//! Collections, records, links and LobsterQuery.
+//! Collections, records, links and LobsterQuery on top of [`lobster_store`].
+//!
+//! ```no_run
+//! # fn main() -> lobster_core::Result<()> {
+//! use lobster_core::{Database, Field, QueryOptions, Type, Value};
+//!
+//! let db = Database::create("shop.lobster")?;
+//! let mut writer = db.write()?;
+//! writer.create_collection("customers", vec![Field::new("name", Type::String)])?;
+//! writer.insert("customers", None, &[Value::Str("Ada".into())])?;
+//! writer.commit()?;
+//!
+//! let result = db.query("customers | where name = 'Ada'", &QueryOptions::default())?;
+//! println!("{}", result.to_json());
+//! # Ok(())
+//! # }
+//! ```
+
+mod catalog;
+mod database;
+mod decimal;
+mod error;
+mod keys;
+mod query;
+mod record;
+mod time;
+mod value;
+mod writer;
+
+pub use catalog::{Catalog, Collection, Field, ID, clean_name};
+pub use database::{Database, Record, Snapshot};
+pub use decimal::Decimal;
+pub use error::{Error, InputError, Result};
+pub use query::{Column, QueryOptions, QueryResult, Stats};
+pub use time::{Date, Timestamp};
+pub use value::{Type, Value, write_json_text};
+pub use writer::Writer;
