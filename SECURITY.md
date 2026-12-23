@@ -63,7 +63,8 @@ queries.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
   write only when you trust the data.
 - **A deleted record stays in the history** until its days are over. `lobster purge` removes it and its
-  earlier values. It cannot change your backups.
+  earlier values. It cannot change your backups. Only a client that can write reads the history, also
+  with `as of` in a query.
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
 - **The history is not a proof.** A person who can write the file can change the history too.

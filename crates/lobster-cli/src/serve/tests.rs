@@ -154,6 +154,15 @@ async fn each_role_can_do_only_its_part() {
             assert_eq!(answer.await.0, 401, "{path} {head}");
         }
     }
+    // Earlier data can have values that somebody deleted, so it needs the role of the history.
+    let history = r#"{"changes": [{"op": "keep_history", "days": 30}]}"#;
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", history).await.0, 200);
+    let earlier = r#"{"query": "items as of today()"}"#;
+    for (role, expected) in [(Role::Read, 400), (Role::Write, 200)] {
+        let (status, answer) = server.send(role, "POST", "/v1/query", earlier).await;
+        assert_eq!(status, expected, "{answer}");
+        assert_eq!(answer.contains("cannot read earlier data"), role == Role::Read);
+    }
     for path in ["/healthz", "/readyz"] {
         let answer = exchange(server.connect().await, request("GET", path, "", "")).await;
         assert_eq!(answer, (200, "ok\n".into()));

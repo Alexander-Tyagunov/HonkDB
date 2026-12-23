@@ -95,6 +95,16 @@ pub(crate) fn plan<'s>(
     work: &mut Work,
 ) -> Result<(Access, String)> {
     let source = bound.source;
+    if let Some(past) = &links.past {
+        // An index and the number of keys know only the records of today.
+        let access = Access {
+            column: 0,
+            ranges: vec![KeyRange::all()],
+            direction: Direction::Forward,
+            count: Count::No,
+        };
+        return Ok((access, format!("scan {}{}", source.name, past.describe())));
+    }
     let filters = take_filters(&mut bound.stages);
     let mut planner = Planner { snapshot, linked: &bound.linked, links, work };
     let mut best = planner.choose(source, &filters, &bound.stages, 0)?;

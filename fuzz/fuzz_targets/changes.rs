@@ -2,7 +2,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Check, Computed, Database, Field, History, QueryOptions, Snapshot, Type};
+use lobster_core::{
+    Check, Collection, Computed, Database, Field, History, QueryOptions, Snapshot, Type,
+};
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
 mod changes;
@@ -53,6 +55,7 @@ fuzz_target!(|bytes: &[u8]| {
     writer.set_computed("u", vec![twice]).unwrap();
     writer.set_history(Some(History { days: Some(30) })).unwrap();
     writer.commit().unwrap();
+    let mut states = Vec::new();
     for request in requests {
         let before = db.read().unwrap();
         let author = changes::Author { name: "fuzz".to_owned(), is_owner: true };
@@ -60,7 +63,14 @@ fuzz_target!(|bytes: &[u8]| {
             continue;
         }
         // An undo gives back exactly the data from before.
-        let last = db.read().unwrap().changes(None, 1).unwrap_or_default();
+        let after = db.read().unwrap();
+        let last = after.changes(None, 1).unwrap_or_default();
+        if let Some(last) = last.first() {
+            for collection in &after.catalog().collections {
+                let rows = rows(&after, collection, "").unwrap();
+                states.push((last.number, collection.clone(), rows));
+            }
+        }
         if let Some(last) = last.first()
             && before.changes(None, 1).unwrap_or_default().first() != Some(last)
         {
@@ -79,6 +89,14 @@ fuzz_target!(|bytes: &[u8]| {
     for collection in &snapshot.catalog().collections {
         snapshot.query(&collection.name, &QueryOptions::default()).unwrap();
     }
+    // `as of` gives the same rows as a query at that time, except for the ones that are purged.
+    for (number, collection, then) in states {
+        let is_same = snapshot.catalog().collections.contains(&collection);
+        if is_same && let Ok(now) = rows(&snapshot, &collection, &format!("as of change {number}"))
+        {
+            assert!(now == then || now.contains("removed for ever"), "{now}\n{then}");
+        }
+    }
     for change in snapshot.changes(None, 50).unwrap_or_default() {
         for record in snapshot.changed_records(change.number, 20).unwrap() {
             let lines = snapshot.record_history(&record.collection, record.id, 50).unwrap();
@@ -86,6 +104,18 @@ fuzz_target!(|bytes: &[u8]| {
         }
     }
 });
+
+/// The stored fields of all records, and the text about purged records.
+fn rows(snapshot: &Snapshot, collection: &Collection, time: &str) -> lobster_core::Result<String> {
+    let fields: Vec<&str> = collection.fields.iter().map(|field| field.name.as_str()).collect();
+    let names = [&["id"], &fields[..]].concat().join(", ");
+    let query = format!("{} {time} | select {names}", collection.name);
+    let mut result = snapshot.query(&query, &QueryOptions::default())?;
+    let plan = std::mem::take(&mut result.stats.plan);
+    result.stats.elapsed = std::time::Duration::ZERO;
+    result.stats.plan = plan.split_once(", records").map_or(String::new(), |(_, rest)| rest.into());
+    Ok(result.into_json())
+}
 
 /// The first records of each collection.
 fn ids(snapshot: &Snapshot) -> Vec<(String, u64)> {

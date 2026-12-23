@@ -5,7 +5,9 @@
 mod common;
 
 use common::TestDb;
-use lobster_core::{Field, History, RecordChange, Replace, Result, State, Type, Value, Writer};
+use lobster_core::{
+    Field, History, QueryOptions, RecordChange, Replace, Result, State, Type, Value, Writer,
+};
 use serde_json::{Value as Json, json};
 
 fn add(w: &mut Writer<'_>, record: &Json) -> Result<u64> {
@@ -248,4 +250,84 @@ fn new_records_in_a_row_are_one_entry() {
     undo(&test, 4).unwrap();
     // The undo of a change also is a change of the record.
     assert!(undo(&test, 3).unwrap_err().contains("in change 5"));
+}
+
+/// Change 3 pays bill 1, change 4 deletes bill 2, and change 5 adds bill 3 with two lines.
+fn changed_bills(name: &str) -> TestDb {
+    let test = bills(name);
+    test.db.change(|w| set(w, 1, &json!({ "status": "paid" }))).unwrap();
+    test.db.change(|w| w.delete("bills", 2)).unwrap();
+    test.db
+        .change(|w| {
+            add(w, &json!({ "code": "c" }))?;
+            let fields = vec![Field::new("bill", Type::Link("bills".into()))];
+            w.create_collection("lines", fields)?;
+            w.insert_json("lines", json!({ "bill": 3 }).as_object().unwrap())?;
+            w.insert_json("lines", json!({ "bill": 1 }).as_object().unwrap())
+        })
+        .unwrap();
+    test
+}
+
+#[test]
+fn a_query_shows_the_records_of_an_earlier_time() {
+    let test = changed_bills("as-of");
+    let all = |time: &str| test.rows(&format!("bills {time} | select id, code, status"));
+    assert_eq!(all("as of change 1"), "[]");
+    assert_eq!(all("as of change 2"), r#"[[1,"a","draft"],[2,"b","draft"]]"#);
+    assert_eq!(all("as of change 3"), r#"[[1,"a","paid"],[2,"b","draft"]]"#);
+    assert_eq!(all("as of change 4"), r#"[[1,"a","paid"]]"#);
+    assert_eq!(all("as of change 5"), all(""));
+    assert_eq!(all("AS OF now()"), all(""));
+    assert_eq!(all("as of today()"), all(""));
+
+    // No index and no page has the number of these rows.
+    let rows = |query: &str| test.rows(query);
+    assert_eq!(rows("bills as of change 2 | agg count()"), "[[2]]");
+    assert_eq!(rows(r#"bills as of change 2 | where status = "draft" | agg count()"#), "[[2]]");
+    assert_eq!(rows("bills as of change 2 | group status | agg count()"), r#"[["draft",2]]"#);
+    assert_eq!(rows("bills as of change 2 | where id = 2 | select code"), r#"[["b"]]"#);
+    assert_eq!(rows("bills as of change 2 | sort -code | take 1 | select id"), "[[2]]");
+    assert_eq!(rows("bills as of change 2 | skip 1 | select id"), "[[2]]");
+    let plan = test.query("bills as of change 2").stats.plan;
+    assert_eq!(plan, "scan bills as of change 2");
+}
+
+#[test]
+fn an_earlier_time_includes_the_linked_records() {
+    let test = changed_bills("as-of-links");
+    test.db
+        .change(|w| {
+            set(w, 1, &json!({ "status": "draft" }))?;
+            w.update_json("lines", 1, json!({ "bill": 1 }).as_object().unwrap())
+        })
+        .unwrap();
+    let lines = |time: &str| test.rows(&format!("lines {time} | select id, bill.status"));
+    assert_eq!(lines("as of change 5"), r#"[[1,null],[2,"paid"]]"#);
+    assert_eq!(lines(""), r#"[[1,"draft"],[2,"draft"]]"#);
+    let used = |time: &str| test.rows(&format!("bills {time} | where has(lines) | select id"));
+    assert_eq!(used("as of change 5"), "[[1],[3]]");
+    assert_eq!(used(""), "[[1]]");
+    assert_eq!(used("as of change 4"), "[]");
+}
+
+#[test]
+fn an_earlier_time_has_clear_limits() {
+    let test = changed_bills("as-of-limits");
+    assert!(test.error(r#"bills as of "2020-01-31""#).contains("the history begins at"));
+    assert!(test.error("bills as of change 9").contains('9'));
+    for wrong in ["as of code", "as of 5", "as of \"x\"", "as of null", "as of"] {
+        assert!(test.error(&format!("bills {wrong}")).contains("as of today() - 7"), "{wrong}");
+    }
+    let options = QueryOptions { can_read_history: false, ..QueryOptions::default() };
+    assert!(test.db.query("bills", &options).is_ok());
+    let error = test.db.query("bills as of change 2", &options).unwrap_err().to_string();
+    assert!(error.contains("cannot read earlier data"), "{error}");
+
+    test.db.change(|w| w.purge("bills", 2)).unwrap();
+    let result = test.query("bills as of change 3 | select id");
+    assert!(result.stats.plan.ends_with(", records removed for ever: 1"));
+    assert_eq!(test.rows("bills as of change 3 | select id"), "[[1]]");
+    test.db.change(|w| w.set_history(None)).unwrap();
+    assert!(test.error("bills as of change 3").contains("history"));
 }

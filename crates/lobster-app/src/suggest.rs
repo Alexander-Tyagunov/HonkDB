@@ -27,6 +27,8 @@ const WORDS: [&str; 22] = [
     "lower(",
     "round(",
 ];
+/// What can come directly after the collection.
+const EARLIER: [&str; 3] = ["as of today()", "as of \"", "as of change "];
 const LIMIT: usize = 9;
 
 /// The start of the last word of `text`. A path such as `customer.name` is one word.
@@ -46,8 +48,11 @@ pub fn suggest(text: &str, catalog: &Catalog) -> Vec<String> {
         catalog.collections.iter().map(|c| c.name.clone()).collect()
     } else if before.ends_with('|') {
         STAGES.map(String::from).to_vec()
+    } else if !before.contains('|') {
+        EARLIER.map(String::from).to_vec()
     } else {
-        let name = before.split('|').next().unwrap_or_default().trim();
+        // The first part can have a time: `orders as of today() - 7`.
+        let name = before.split(['|', ' ']).next().unwrap_or_default();
         let Ok(source) = catalog.collection(name) else { return Vec::new() };
         let (path, _) = word.rsplit_once('.').unwrap_or_default();
         let Some(collection) = follow(catalog, source, path) else { return Vec::new() };

@@ -16,6 +16,7 @@ mod group;
 mod lexer;
 mod linked;
 mod parser;
+mod past;
 mod plan;
 mod types;
 
@@ -26,7 +27,7 @@ pub(crate) use formula::Formula;
 pub use parser::stages;
 
 use crate::database::Snapshot;
-use crate::{Result, Type, Value, write_json_text};
+use crate::{InputError, Result, Type, Value, write_json_text};
 
 /// Limits for one query.
 #[derive(Clone, Copy, Debug)]
@@ -37,12 +38,14 @@ pub struct QueryOptions {
     pub max_memory: usize,
     /// The query fails after this time.
     pub timeout: Option<Duration>,
+    /// Whether `as of` works. It shows values that are not in the database any more.
+    pub can_read_history: bool,
 }
 
 impl Default for QueryOptions {
-    /// No limit for the rows or the time, and 1 GiB of memory.
+    /// No limit for the rows or the time, 1 GiB of memory, and all of the history.
     fn default() -> Self {
-        Self { max_rows: usize::MAX, max_memory: 1 << 30, timeout: None }
+        Self { max_rows: usize::MAX, max_memory: 1 << 30, timeout: None, can_read_history: true }
     }
 }
 
@@ -78,8 +81,16 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
     let trees =
         bound.linked.iter().map(|c| Ok((*c, snapshot.records(c)?))).collect::<Result<_>>()?;
     let reverse = bound.reverse.iter().map(|(c, field)| snapshot.tree(&c.index_tree(*field)));
-    let links = expr::Links::new(trees, reverse.collect::<Result<_>>()?);
+    let mut links = expr::Links::new(trees, reverse.collect::<Result<_>>()?);
     let mut work = budget::Work::new(options);
+    if let Some(moment) = &bound.moment {
+        if !options.can_read_history {
+            return Err(InputError::new("this client cannot read earlier data")
+                .hint("as of needs a token with the role write")
+                .into());
+        }
+        links.past = Some(past::Past::read(snapshot, &bound, moment, &mut work.budget)?);
+    }
     let (access, plan) = plan::plan(snapshot, &mut bound, &links, &mut work)?;
     let max_rows = options.max_rows;
     let output = exec::execute(snapshot, &bound, &access, &links, &mut work, max_rows)?;

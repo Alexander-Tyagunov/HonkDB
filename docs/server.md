@@ -164,6 +164,9 @@ write as another one:
 | `{"collection": "orders", "id": 7}` | the changes of one record, with its values before and after |
 | `{"change": 1841}` | the records of one change |
 
+A query can also show earlier data: `orders as of "2026-12-01" | agg sum(total)`. It needs the role `write`
+too. [LobsterQuery](lobsterquery.md#earlier-data) has the rules.
+
 `{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
 Send it with `dry_run` first to see them. An undo follows all rules, and you can undo it too. It fails
 when a later change touched one of the records, or when the change also changed the schema.

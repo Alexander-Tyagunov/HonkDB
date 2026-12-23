@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, Field, QueryOptions, Type, Value, stages};
+use lobster_core::{Database, Field, History, QueryOptions, Type, Value, stages};
 
 static DB: LazyLock<Database> = LazyLock::new(|| {
     let path = std::env::temp_dir().join(format!("lobster-fuzz-query-{}", std::process::id()));
@@ -44,6 +44,13 @@ static DB: LazyLock<Database> = LazyLock::new(|| {
             .collect();
         writer.insert("t", None, &values).unwrap();
     }
+    writer.set_history(Some(History { days: None })).unwrap();
+    writer.commit().unwrap();
+    // Change 2 gives `as of change 1` something to do.
+    let mut writer = db.write().unwrap();
+    writer.update("t", 3, &[(1, Value::Null), (6, Value::Int(2))]).unwrap();
+    writer.delete("t", 5).unwrap();
+    writer.insert("t", None, &vec![Value::Null; types.len()]).unwrap();
     writer.commit().unwrap();
     db
 });
@@ -53,6 +60,7 @@ fuzz_target!(|text: &str| {
         max_rows: 1000,
         max_memory: 64 << 20,
         timeout: Some(Duration::from_secs(5)),
+        can_read_history: true,
     };
     let _ = stages(text);
     if let Ok(result) = DB.query(text, &options) {

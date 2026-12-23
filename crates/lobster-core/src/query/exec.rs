@@ -69,15 +69,28 @@ pub(crate) fn execute<'w>(
     let needed = needed_columns(bound.source, std::iter::empty(), &bound.stages);
     // A `skip` directly after the source does not read the rows that it drops.
     let shorter = match operators.first_mut() {
-        Some(Operator::Skip(left)) => count::skip(snapshot, bound.source, access, left)?,
+        Some(Operator::Skip(left)) if links.past.is_none() => {
+            count::skip(snapshot, bound.source, access, left)?
+        }
         _ => None,
     };
     let access = shorter.as_ref().unwrap_or(access);
-    scan(snapshot, bound.source, access, &needed, |row| {
+    let mut visit = |row: &RecordRow<'_>| {
         *scanned += 1;
         out.budget.step()?;
         push(&mut operators, row, links, &mut out)
-    })?;
+    };
+    if let Some(past) = &links.past {
+        let last = needed.iter().rposition(|n| *n).unwrap_or(0);
+        let mut offsets = Vec::with_capacity(last + 1);
+        let (records, fields) = (snapshot.records(bound.source)?, &bound.source.fields);
+        past.scan(&records, bound.source, |id, bytes| {
+            find_fields(bytes, last, &mut offsets)?;
+            visit(&RecordRow { fields, id, bytes, needed: &needed, offsets: &offsets })
+        })?;
+    } else {
+        scan(snapshot, bound.source, access, &needed, visit)?;
+    }
     finish(&mut operators, links, &mut out)?;
     Ok(out)
 }

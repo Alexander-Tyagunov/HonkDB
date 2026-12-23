@@ -1,6 +1,6 @@
 //! Builds the syntax tree. It accepts common SQL spellings when their meaning is clear.
 
-use super::ast::{BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Span, Stage};
+use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Span, Stage};
 use super::lexer::{Token, tokenize};
 use crate::Value;
 use crate::error::InputError;
@@ -12,6 +12,9 @@ const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "s
 const MAX_DEPTH: usize = 64;
 /// A chain such as `1 + 1 + 1` makes a tree with one level for each operator.
 const MAX_OPERATORS: usize = 1000;
+/// A hint for the time of a query.
+pub(super) const AS_OF: &str =
+    "for example: orders as of \"2026-12-01\", as of today() - 7, or as of change 12";
 const MAX_LEN: usize = 64 * 1024;
 
 pub(crate) fn parse(text: &str) -> Result<Query> {
@@ -75,11 +78,27 @@ impl Parser {
             }
             Err(error) => return Err(error.hint(EXAMPLE)),
         };
+        let as_of = if self.is_word(0, "as") { Some(self.as_of()?) } else { None };
         let mut stages = Vec::new();
         while self.eat("|") {
             stages.push(self.stage()?);
         }
-        Ok(Query { source, stages })
+        Ok(Query { source, as_of, stages })
+    }
+
+    fn as_of(&mut self) -> Result<AsOf> {
+        self.at += 1;
+        if !self.eat_word("of") {
+            return Err(self.unexpected("'of'").hint(AS_OF));
+        }
+        if self.is_word(0, "change")
+            && let Some((Token::Number(digits), _)) = self.tokens.get(self.at + 1)
+            && let Ok(change) = digits.parse()
+        {
+            self.at += 2;
+            return Ok(AsOf::Change(change));
+        }
+        Ok(AsOf::Time(self.expr().map_err(|error| error.hint(AS_OF))?))
     }
 
     fn stage(&mut self) -> Result<Stage> {

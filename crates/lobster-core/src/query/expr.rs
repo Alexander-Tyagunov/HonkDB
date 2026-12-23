@@ -9,6 +9,7 @@ use lobster_store::{Bytes, Tree};
 
 use super::ast::BinaryOp;
 use super::functions::{Func, Step, call, move_date};
+use super::past::Past;
 use crate::error::InputError;
 use crate::record::{Reader, stored_text_is};
 use crate::{Choices, Collection, Decimal, Result, Value, keys};
@@ -72,17 +73,22 @@ pub(crate) struct Links<'s> {
     trees: Vec<(&'s Collection, Tree<'s>)>,
     /// The indexes of the links that point to the source collection.
     reverse: Vec<Tree<'s>>,
+    /// The records of an earlier time.
+    pub(super) past: Option<Past>,
     cache: RefCell<LinkCache>,
     bytes: Cell<usize>,
 }
 
 impl<'s> Links<'s> {
     pub(crate) fn new(trees: Vec<(&'s Collection, Tree<'s>)>, reverse: Vec<Tree<'s>>) -> Self {
-        Self { trees, reverse, cache: RefCell::default(), bytes: Cell::new(0) }
+        Self { trees, reverse, past: None, cache: RefCell::default(), bytes: Cell::new(0) }
     }
 
     /// Looks in the index of a link for a record that links to `id`.
     fn has(&self, reverse: usize, id: &Value<'_>) -> Result<bool> {
+        if let Some(past) = &self.past {
+            return past.has(reverse, &self.reverse[reverse], id);
+        }
         let mut start = Vec::new();
         keys::encode(id, &mut start);
         let end = keys::successor(start.clone());
@@ -93,7 +99,13 @@ impl<'s> Links<'s> {
         if let Some(found) = self.cache.borrow().get(&(tree, id)) {
             return Ok(found.clone());
         }
-        let found = self.trees[tree].1.get(&keys::record(id as u64))?.map(Rc::new);
+        let (collection, records) = &self.trees[tree];
+        let earlier = self.past.as_ref().and_then(|past| past.get(collection, id as u64));
+        let found = match earlier {
+            Some(record) => record.map(|bytes| Bytes::from(bytes.to_vec())),
+            None => records.get(&keys::record(id as u64))?,
+        };
+        let found = found.map(Rc::new);
         let mut cache = self.cache.borrow_mut();
         let len = found.as_ref().map_or(0, |bytes| bytes.len());
         if cache.len() >= MAX_LINKS || self.bytes.get().saturating_add(len) > MAX_LINK_BYTES {

@@ -171,6 +171,8 @@ impl<'a> Value<'a> {
             (Self::Int(a), Self::Decimal(b)) => Decimal::from(*a).cmp(b),
             (Self::Decimal(a), Self::Int(b)) => a.cmp(&Decimal::from(*b)),
             (Self::Str(a), Self::Str(b)) | (Self::Json(a), Self::Json(b)) => a.cmp(b),
+            // An earlier record can have a text that is not in the list any more.
+            (Self::Str(a), Self::Choice(_, b)) | (Self::Choice(_, a), Self::Str(b)) => a.cmp(b),
             (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
             (Self::Choice(a, _), Self::Choice(b, _)) => a.cmp(b),
             (Self::Date(a), Self::Date(b)) => a.cmp(b),

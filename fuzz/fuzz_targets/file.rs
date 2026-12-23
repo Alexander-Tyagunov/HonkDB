@@ -64,6 +64,7 @@ fn use_database() -> Option<()> {
         max_rows: 1000,
         max_memory: 64 << 20,
         timeout: Some(Duration::from_secs(5)),
+        can_read_history: true,
     };
     let db = Database::open(&*PATH).ok()?;
     let snapshot = db.read().ok()?;
@@ -73,6 +74,8 @@ fn use_database() -> Option<()> {
             name.clone(),
             format!("{name} | sort -id | take 5"),
             format!("{name} | agg n = count()"),
+            format!("{name} as of change 1"),
+            format!("{name} as of now() - 1 | agg n = count()"),
         ] {
             let _ = db.query(&query, &options).map(|result| result.into_json());
         }

@@ -108,6 +108,11 @@ impl Date {
         Self::from_days(i64::from(self.0).checked_add(days)?)
     }
 
+    /// The last microsecond of the day in UTC.
+    pub(crate) fn last_moment(self) -> Timestamp {
+        Timestamp((i64::from(self.0) + 1) * MICROS_PER_DAY - 1)
+    }
+
     pub(crate) fn midnight(self) -> Timestamp {
         Timestamp(i64::from(self.0) * MICROS_PER_DAY)
     }

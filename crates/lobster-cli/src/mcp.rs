@@ -44,6 +44,8 @@ collection | stage | stage ...
   take N        skip N            limit rows
   group a, b.c | agg AGG, ...     one row for each group
   agg AGG, ...                    one row for all rows
+  A query can start with an earlier time, if the client can write and the history is on:
+  orders as of "2025-01-31" | ...   (the end of that day)   as of change 12   as of now() - 7
 AGG: count() sum(x) avg(x) min(x) max(x); sum(x) gets the name sum_x; name = sum(x) sets a name
 CONDITION: = != < <= > >=  and or not  in [1, 2]  contains  starts_with  = null
   has(orders)  not has(orders): whether a record of orders links to this one
@@ -148,8 +150,12 @@ impl Server {
             "query" => {
                 let args: QueryArgs = parse(args)?;
                 let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
-                let options =
-                    QueryOptions { max_rows, max_memory: self.max_memory, timeout: Some(TIMEOUT) };
+                let options = QueryOptions {
+                    max_rows,
+                    max_memory: self.max_memory,
+                    timeout: Some(TIMEOUT),
+                    can_read_history: author.is_some(),
+                };
                 let text = self.db.query(&args.query, &options)?.into_json_within(MAX_TEXT);
                 text.ok_or_else(|| {
                     Failure::tool("the result is larger than 1 MiB: select fewer fields or rows")

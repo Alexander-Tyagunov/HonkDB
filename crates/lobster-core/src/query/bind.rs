@@ -3,6 +3,7 @@
 use super::ast::{self, BinaryOp, ExprKind, Name, Span};
 use super::expr::{Expr, Hop};
 use super::functions;
+use super::past::{self, Moment};
 use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::InputError;
 use crate::{Catalog, Collection, Date, Field, ID, Timestamp, Type, Value};
@@ -25,6 +26,8 @@ pub(crate) struct Bound<'c> {
     pub(crate) linked: Vec<&'c Collection>,
     /// The links to the source collection that `has()` uses: a collection and its field.
     pub(crate) reverse: Vec<(&'c Collection, usize)>,
+    /// The earlier time that the query is about.
+    pub(crate) moment: Option<Moment>,
     pub(crate) stages: Vec<Stage>,
     pub(crate) columns: Vec<Column>,
 }
@@ -68,11 +71,13 @@ const AGGREGATES: [(&str, AggFunc); 5] = [
 pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query) -> Result<Bound<'c>> {
     let source =
         catalog.collection(&query.source.text).map_err(|e| e.at(query.source.span.clone()))?;
+    let moment =
+        query.as_of.as_ref().map(|as_of| past::moment(catalog, source, as_of)).transpose()?;
     let mut binder = Binder::new(catalog, source);
     let mut stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
     binder.add_computed(&mut stages)?;
     let Binder { linked, reverse, scope: columns, .. } = binder;
-    Ok(Bound { source, linked, reverse, stages, columns })
+    Ok(Bound { source, linked, reverse, moment, stages, columns })
 }
 
 /// An expression and its type. The type of the literal `null` is `None`.

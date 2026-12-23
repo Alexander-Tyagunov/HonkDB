@@ -290,9 +290,10 @@ impl App {
             Route::Query => {
                 let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
                 let app = Arc::clone(&self);
+                let role = parts.extensions.get::<Client>().map(|client| client.role);
                 let query = move || {
                     let _held = (held, place);
-                    app.query(&body)
+                    app.query(&body, role >= Some(Role::Write))
                 };
                 self.limits.pool.run(query).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
@@ -350,7 +351,7 @@ impl App {
         }
     }
 
-    fn query(&self, body: &[u8]) -> Step<Reply> {
+    fn query(&self, body: &[u8], can_read_history: bool) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -362,6 +363,7 @@ impl App {
             max_rows: args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
             timeout: Some(mcp::TIMEOUT),
+            can_read_history,
         };
         let result = self.db.query(&args.query, &options).map_err(|error| self.failed(&error))?;
         result.into_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {

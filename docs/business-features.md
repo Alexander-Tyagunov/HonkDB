@@ -45,7 +45,7 @@ collection invoices
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps | the year in the zone of the database, not UTC | F |
 | Files | no | `file` type, stored in the database, with a size limit | F |
 | Trash and restore | an undo of the delete, for 90 days | | |
-| History and audit | who, when, why, before and after; undo; `purge` | `as of` | M3 |
+| History and audit | who, when, why, before and after; undo; `purge`; `as of` | - | M3 |
 | Triggers | no | `on insert`, `on update`, `on delete` in the same transaction | S |
 | Scheduled actions | no | `every day at 09:00` with a time zone | S |
 | Webhooks | no | signed, repeated, safe against SSRF | S |

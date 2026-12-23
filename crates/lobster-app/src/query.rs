@@ -64,6 +64,11 @@ impl QueryView {
     }
 
     #[cfg(test)]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         self.running.is_none() && self.counting.is_none()
     }

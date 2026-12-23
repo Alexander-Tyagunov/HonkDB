@@ -3,6 +3,7 @@
 use lobster_store::Direction;
 
 use crate::database::{SCHEMA_TREE, damaged_schema, decode_u64};
+use crate::error::InputError;
 use crate::history::{
     CHANGES_TREE, ChangeInfo, HISTORY_SLOT, LOG_KEY, Log, RUN, RecordChange, State, all_of,
     decode_number, find_run, is_run, no_change, no_history, parts, read_info, read_log, read_run,
@@ -41,6 +42,37 @@ impl Snapshot {
             Some(line) => read_info(number, &line),
             None => Err(no_change(number, &log).into()),
         }
+    }
+
+    /// Checks that the file can show the records after this change.
+    pub(crate) fn known_change(&self, number: u64) -> Result<u64> {
+        let log = self.log()?;
+        if number == log.last || (log.first..=log.last).contains(&number) {
+            return Ok(number);
+        }
+        Err(no_change(number, &log).into())
+    }
+
+    /// The last change that is not later than `at`.
+    pub(crate) fn change_at(&self, at: Timestamp) -> Result<u64> {
+        let log = self.log()?;
+        if at >= log.last_at {
+            return Ok(log.last);
+        }
+        // Without a change, the history begins at the last one that it lost.
+        let begin = if log.first > log.last { log.last_at } else { self.change(log.first)?.at };
+        if at < begin {
+            return Err(InputError::new(format!("the history begins at {begin}"))
+                .hint("use that time or a later one")
+                .into());
+        }
+        // The numbers have no gaps, and the times never go back.
+        let (mut found, mut after) = (log.first, log.last + 1);
+        while after - found > 1 {
+            let middle = found + (after - found) / 2;
+            if self.change(middle)?.at <= at { found = middle } else { after = middle }
+        }
+        Ok(found)
     }
 
     /// The records of one change, with their states before and after it.

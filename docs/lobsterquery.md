@@ -35,6 +35,7 @@ take N        skip N            limit rows
 group a, b.c | agg AGG, ...     one row for each group
 agg AGG, ...                    one row for all rows
 
+FIRST       orders as of "2025-01-31"   as of today() - 7   as of change 12   earlier data
 AGG         count()  sum(x)  avg(x)  min(x)  max(x)      name = sum(x) gives a name
 CONDITION   = != < <= > >=   and or not   in [1, 2]   contains   starts_with   = null
             has(orders)   not has(orders)      a record of orders links to this one
@@ -54,6 +55,7 @@ orders | group month = month(placed) | agg sum(total) | where sum_total > 1000
 items  | group product.category | agg sold = sum(quantity) | sort -sold | take 5
 items  | where order.customer.country = "DE" | agg sum(quantity)
 customers | where not has(orders) | select name, email
+orders as of "2025-01-31" | group status | agg count(), sum(total)
 customers | where email starts_with "ada" or name contains "Ada"
 ```
 
@@ -95,6 +97,19 @@ customers | where email starts_with "ada" or name contains "Ada"
 - `has(orders)` is true when one or more orders link to the record. It works before `select` and
   `agg`. It is also a value: `customers | group buyer = has(orders) | agg count()`.
 - When orders have more than one link to customers, name the link: `has(orders.payer)`.
+
+### Earlier data
+
+- `orders as of "2025-01-31"` reads the records as they were at the end of that day in UTC. It needs a
+  database that keeps a history, and a time after the start of that history.
+- The time is a date, a timestamp, or a calculation such as `today() - 7`. It cannot use a field.
+  `as of change 12` is the state directly after a change, with the number from `lobster history`.
+- It applies to the complete query, so `customer.name` and `has(orders)` also use that time.
+- The fields, their types and the computed fields are those of today. A field that did not exist is null.
+- Records that somebody removed for ever are missing. The plan gives their number.
+- Such a query scans the collection, because the indexes have only the values of today. It also reads all
+  changes after that time, so a time long ago needs more work and memory.
+- With a server, it needs a token with the role `write`, because it shows deleted values.
 
 ### Order
 
@@ -157,7 +172,7 @@ collection: `customer.overdue` is an error.
 ## Grammar
 
 ```
-query      = name { "|" stage } [ ";" ]
+query      = name [ "as" "of" ( "change" int | expr ) ] { "|" stage } [ ";" ]
 stage      = "where" expr | "select" items | "sort" keys | "take" int | "skip" int
            | [ "group" items "|" ] "agg" items
 items      = item { "," item }          item = [ name "=" ] expr

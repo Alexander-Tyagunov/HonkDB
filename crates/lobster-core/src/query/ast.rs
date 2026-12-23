@@ -8,7 +8,16 @@ pub(crate) type Span = Range<usize>;
 
 pub(crate) struct Query {
     pub(crate) source: Name,
+    /// The earlier time of `orders as of "2026-12-01"`.
+    pub(crate) as_of: Option<AsOf>,
     pub(crate) stages: Vec<Stage>,
+}
+
+pub(crate) enum AsOf {
+    /// Directly after the change with this number.
+    Change(u64),
+    /// A date, which means the end of that day, or a timestamp.
+    Time(Expr),
 }
 
 #[derive(Clone)]

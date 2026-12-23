@@ -127,6 +127,17 @@ impl HistoryView {
             }
         };
         let shown = records.len() as u64;
+        let mut names: Vec<&str> = records.iter().map(|r| r.collection.as_str()).collect();
+        names.dedup();
+        ui.horizontal_wrapped(|ui| {
+            for name in names {
+                let text = format!("See all {name} as they were after this change");
+                if ui.link(text).clicked() {
+                    let query = format!("{name} as of change {}", change.number);
+                    actions.push(Action::Query(query));
+                }
+            }
+        });
         for record in records {
             ui.add_space(10.0);
             ui.horizontal(|ui| {

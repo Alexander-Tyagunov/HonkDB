@@ -445,6 +445,25 @@ fn measure_frames() {
 }
 
 #[test]
+fn the_history_opens_the_records_of_an_earlier_time() {
+    let mut shop = Shop::new("earlier");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let last = db.read().unwrap().changes(None, 1).unwrap()[0].number;
+    db.change(|writer| {
+        let name = writer.catalog().collection("customers")?.field("name")?;
+        writer.update("customers", 1, &[(name, Value::Str("Zoe".into()))])
+    })
+    .unwrap();
+    shop.click("History");
+    shop.ui.get_all_by_label("Show").next().unwrap().click();
+    shop.settle();
+    shop.click("See all customers as they were after this change");
+    let query = &shop.ui.state_mut().workspace().query;
+    assert!(query.is_ready());
+    assert_eq!(query.text(), format!("customers as of change {}", last + 1));
+}
+
+#[test]
 #[ignore = "it changes docs/screenshots"]
 fn take_screenshots() {
     let mut start = harness(App::new(None), Theme::Dark);
