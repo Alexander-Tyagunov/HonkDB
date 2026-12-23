@@ -8,10 +8,10 @@ use std::sync::{Arc, MutexGuard};
 use crate::meta::Meta;
 use crate::page::{MAX_KEY_LEN, PageId, read_u64};
 use crate::pages::{Bytes, PageSource, Workspace};
-use crate::range::{Direction, Range, position};
+use crate::range::{Direction, Range};
 use crate::snapshot::Lease;
 use crate::store::{Shared, WriterState};
-use crate::{Error, Result, btree};
+use crate::{Error, Result, btree, estimate};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TreeState {
@@ -107,14 +107,15 @@ impl<'t> Tree<'t> {
         Range::new(self.source, self.state.root, start, end, direction)
     }
 
-    /// Estimates the number of keys in a range. It reads one path for each limit.
+    /// Estimates the number of keys in a range. It reads the two paths to the limits and
+    /// a few pages between them.
     pub fn estimate(&self, start: &[u8], end: Option<&[u8]>) -> Result<u64> {
         if self.state.root == 0 {
             return Ok(0);
         }
-        let low = position(self.source, self.state.root, start)?;
-        let high = end.map_or(Ok(1.0), |end| position(self.source, self.state.root, end))?;
-        Ok(((high - low).max(0.0) * self.state.len as f64).ceil() as u64)
+        let keys = estimate::keys(self.source, self.state.root, start, end)?;
+        // The number of keys in the tree is a limit, also when the sample is not typical.
+        Ok((keys.round() as u64).min(self.state.len))
     }
 }
 

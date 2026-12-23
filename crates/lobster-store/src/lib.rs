@@ -33,6 +33,7 @@ mod cache;
 mod check;
 mod crc32c;
 mod error;
+mod estimate;
 mod file;
 mod freelist;
 mod meta;

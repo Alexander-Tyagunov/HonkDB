@@ -185,22 +185,3 @@ impl<'t> Range<'t> {
         Ok(Some(Entry { source: self.source, page: &frame.page, at }))
     }
 }
-
-/// Estimates the position of `key` in the tree, from 0.0 to 1.0, with one descent.
-pub(crate) fn position(source: &dyn PageSource, root: PageId, key: &[u8]) -> Result<f64> {
-    let (mut id, mut base, mut width) = (root, 0.0, 1.0);
-    for _ in 0..MAX_DEPTH {
-        let page = source.page(id)?;
-        let count = page.count().max(1) as f64;
-        if page.is(Kind::Leaf) {
-            let at = page.search(key).unwrap_or_else(|i| i);
-            return Ok(base + width * at as f64 / count);
-        }
-        page.expect(Kind::Branch, id)?;
-        let i = page.child_index(key);
-        base += width * i as f64 / count;
-        width /= count;
-        id = child(&page, i, id)?;
-    }
-    Err(Error::Corrupt("a tree is too deep".into()))
-}

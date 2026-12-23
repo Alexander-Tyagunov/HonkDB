@@ -124,3 +124,41 @@ fn estimate_is_close_for_a_large_tree() {
     let estimate = tree.estimate(&10_000u32.to_be_bytes(), Some(&20_000u32.to_be_bytes()));
     assert!((8_000..12_000).contains(&estimate.unwrap()));
 }
+
+/// The largest error for ranges of an index with values of different frequency. Keys come in the
+/// order of the ids, as they do in a real index, so some parts of the tree are fuller than others.
+#[test]
+fn estimate_is_close_when_pages_are_not_equally_full() {
+    let db = TempDb::new("estimate-uneven");
+    let store = Store::create(db.path()).unwrap();
+    let mut rng = Rng(3);
+    let mut counts = [0u64; 24];
+    // Some values stop early or start late: their pages stay full, or half full.
+    for batch in 0..30u64 {
+        let mut txn = store.write().unwrap();
+        for i in 0..10_000 {
+            let value = match rng.below(100) {
+                0..50 => 20,
+                50..70 => 21 + batch / 10,
+                _ => rng.below(20),
+            };
+            counts[value as usize] += 1;
+            let key = [&[value as u8][..], &(batch * 10_000 + i).to_be_bytes()].concat();
+            txn.put("t", &key, b"").unwrap();
+        }
+        txn.commit().unwrap();
+    }
+    let snapshot = store.read().unwrap();
+    let tree = snapshot.tree("t").unwrap();
+    let check = |start: u8, end: u8, exact: u64| {
+        let estimate = tree.estimate(&[start], Some(&[end])).unwrap();
+        let error = estimate as f64 / exact as f64;
+        assert!((0.8..1.25).contains(&error), "{start}..{end}: {estimate} of {exact}");
+    };
+    for (value, count) in counts.iter().enumerate() {
+        check(value as u8, value as u8 + 1, *count);
+        check(0, value as u8 + 1, counts[..=value].iter().sum());
+    }
+    assert_eq!(tree.estimate(&[9], Some(&[9])).unwrap(), 0);
+    assert_eq!(tree.estimate(&[9], Some(&[3])).unwrap(), 0);
+}
