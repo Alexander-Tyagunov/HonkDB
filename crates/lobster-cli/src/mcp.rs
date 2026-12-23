@@ -245,7 +245,7 @@ fn change_fields() -> Json {
             "insert", "update", "delete", "create_collection", "create_index",
             "set_rules", "set_choices", "set_numbers",
             "set_currency", "set_checks", "set_computed",
-            "set_unique_together", "set_time_zone", "set_triggers", "undo"
+            "set_unique_together", "set_time_zone", "set_triggers", "set_schedules", "undo"
         ] },
         "collection": { "type": "string" },
         "id": { "type": "integer", "description": "For update and delete" },
@@ -322,6 +322,21 @@ fn change_fields() -> Json {
                     "rule": {
                         "type": "string",
                         "description": "Such as: on update when status = \"paid\" and old.status != \"paid\" do insert payments { order: id, amount: total }. Other actions: update stock where id = new.product set count = count - new.quantity, and delete notes where order = old.id. A ; is between two actions"
+                    }
+                },
+                "required": ["name", "rule"]
+            }
+        },
+        "schedules": {
+            "type": "array",
+            "description": "For set_schedules, which replaces all scheduled actions of the database. Only the owner can save them; anyone can try them with dry_run, which runs each one time and shows its changes",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "rule": {
+                        "type": "string",
+                        "description": "Such as: every day at 09:00 \"Europe/Berlin\" do update invoices where status = \"sent\" and due < today() set status = \"late\". Other times: every 15 minutes, every 2 hours, every weekday at 08:00, every monday, friday at 18:30, every month on 1 at 06:00, every month on last at 23:00. With skip missed before do, a run that is more than 10 minutes late does not happen. The actions are those of set_triggers, without new and old"
                     }
                 },
                 "required": ["name", "rule"]

@@ -193,6 +193,7 @@ impl Writer<'_> {
         if !std::mem::take(&mut self.must_check_all) {
             return Ok(());
         }
+        self.catalog.plans()?;
         for c in 0..self.catalog.collections.len() {
             // A field can have another type now.
             self.catalog.default_formulas(&self.catalog.collections[c])?;

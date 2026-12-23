@@ -9,6 +9,7 @@ mod ast;
 mod bind;
 mod budget;
 mod count;
+mod every;
 mod exec;
 mod expr;
 mod formula;
@@ -24,8 +25,9 @@ mod types;
 
 use std::time::{Duration, Instant};
 
-pub(crate) use action::{On, Rule, Write, rule};
+pub(crate) use action::{Action, On, Rule, Write, rule};
 pub use bind::Column;
+pub(crate) use every::{Plan, plan};
 pub(crate) use formula::Formula;
 pub use parser::stages;
 

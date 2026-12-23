@@ -41,12 +41,12 @@ const FILE_TIME: Duration = Duration::from_secs(120);
 const TOOL_ERROR: &[u8] = b"\"isError\":true";
 
 pub struct App {
-    db: Database,
+    pub(super) db: Database,
     path: PathBuf,
-    disk: Disk,
+    pub(super) disk: Disk,
     tokens: Tokens,
     pub limits: Limits,
-    metrics: Metrics,
+    pub(super) metrics: Metrics,
     backup_dir: Option<PathBuf>,
     mcp: StreamableHttpService<mcp::Server, LocalSessionManager>,
     pub state: watch::Sender<State>,
@@ -117,7 +117,7 @@ impl App {
         }
     }
 
-    fn stop_after_failed_sync(&self) {
+    pub(super) fn stop_after_failed_sync(&self) {
         if matches!(self.db.write(), Err(Error::Store(StoreError::CommitUnknown))) {
             self.state.send_replace(State::Failed);
         }

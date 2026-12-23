@@ -211,16 +211,18 @@ do insert payments { order: id, amount: total, at: now() }
   records and 1 second. After a limit, the complete write fails.
 - The result of the write lists each trigger that ran and what it changed. A dry run shows it before.
 
-## Scheduled actions (S)
+## Scheduled actions (S), done
+
+The language is in [lobsterquery.md](lobsterquery.md#scheduled-actions).
 
 ```
 every day at 09:00 "Europe/Berlin"
-  update invoices where status = "sent" and due < today() set reminder = today()
+do update invoices where status = "sent" and due < today() set reminder = today()
 ```
 
 - The server runs them. The app and the command line do not, and `describe` says so.
-- Each run has the name `<action>/<planned time>`. This name is saved in the commit of the run, so a
-  restart cannot run it two times.
+- The planned time of the newest run is saved in the commit of the run, so a restart cannot run it two
+  times.
 - **After a stop, a missed action runs one time**, not one time for each missed day. systemd does this
   with `Persistent=`
   ([documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)).

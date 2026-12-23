@@ -181,6 +181,11 @@ timestamp for the current time. A field with an unknown word is not valid.
 `triggers` of a collection is a list with a `name` and a `rule`, which is LobsterQuery. It needs the
 feature `triggers`. A file with a rule that is not valid does not open.
 
+`schedules` of the schema is a list with a `name` and a `rule`. It needs the feature `schedules`. The key
+`schedule/<name>` in the tree `schema` has JSON: `until` is the newest planned time that needs no run any
+more, `last` is the planned time of the last run and `error` tells why it failed. The times are
+microseconds.
+
 `zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
 the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so
 another zone does not change the records. A program that does not know the name does not open the file.

@@ -144,6 +144,10 @@ schema change is checked, but its effect on existing records is not in the list.
 - `triggers` are writes that follow a write, see [lobsterquery.md](lobsterquery.md#triggers):
   `{"op": "set_triggers", "collection": "orders", "triggers": [{"name": "pay", "rule": "on update when …"}]}`.
   Only a token with the role admin can save them. The answer has `triggers` with what they did.
+- `schedules` are writes at planned times, see [lobsterquery.md](lobsterquery.md#scheduled-actions):
+  `{"op": "set_schedules", "schedules": [{"name": "late", "rule": "every day at 09:00 do …"}]}`. It replaces
+  all of them, and only a token with the role admin can save them. The log has a line for each run, and
+  `/metrics` has `lobster_schedule_runs_total`.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

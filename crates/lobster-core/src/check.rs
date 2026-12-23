@@ -9,7 +9,7 @@ use crate::history_read::check_history;
 use crate::numbers::{Numbers, check_numbers};
 use crate::record::Reader;
 use crate::writer::check_values;
-use crate::{Choices, Collection, Result, Type, Value, keys};
+use crate::{Choices, Collection, Result, Timestamp, Type, Value, keys};
 
 /// What [`crate::Database::check`] read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +36,7 @@ pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Re
         report.records += records;
         report.index_entries += records * indexes;
     }
+    snapshot.schedules(Timestamp::now())?;
     check_history(snapshot)?;
     check_files(snapshot)?;
     Ok(report)

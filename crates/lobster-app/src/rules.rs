@@ -3,7 +3,7 @@
 
 use eframe::egui::{Grid, Id, Key, Modal, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Check, Collection, Computed, Database, Field, Trigger};
+use lobster_core::{Catalog, Check, Collection, Computed, Database, Field, Schedule, Trigger};
 
 use crate::app::Action;
 use crate::history::BY;
@@ -22,6 +22,7 @@ enum Part {
     Groups,
     Computed,
     Triggers,
+    Schedules,
 }
 
 pub struct Rules {
@@ -41,18 +42,21 @@ pub struct Rules {
     computed: Vec<(String, String)>,
     /// The name and the rule of each trigger.
     triggers: Vec<(String, String)>,
+    /// The name and the rule of each scheduled action of the database.
+    schedules: Vec<(String, String)>,
     /// The rules are saved now, on another thread, which reads all records.
     running: Option<Task<Result<(), String>>>,
     error: Option<String>,
 }
 
 impl Rules {
-    pub fn new(schema: &Collection) -> Self {
+    pub fn new(schema: &Collection, catalog: &Catalog) -> Self {
         let field = |f: &Field| (f.name.clone(), f.required, f.unique);
         let default = |f: &Field| Some((f.name.clone(), f.default_text()?));
         let check = |c: &Check| (c.condition.clone(), c.message.clone().unwrap_or_default());
         let computed = |c: &Computed| (c.name.clone(), c.expression.clone());
         let trigger = |t: &Trigger| (t.name.clone(), t.rule.clone());
+        let schedule = |s: &Schedule| (s.name.clone(), s.rule.clone());
         Self {
             collection: schema.name.clone(),
             part: Part::Fields,
@@ -63,6 +67,7 @@ impl Rules {
             groups: schema.together.iter().map(|g| (g.fields.join(", "), String::new())).collect(),
             computed: schema.computed.iter().map(computed).collect(),
             triggers: schema.triggers.iter().map(trigger).collect(),
+            schedules: catalog.schedules.iter().map(schedule).collect(),
             running: None,
             error: None,
         }
@@ -102,6 +107,7 @@ impl Rules {
                     (Part::Groups, icon::FINGERPRINT, "Unique together"),
                     (Part::Computed, icon::FUNCTION, "Computed fields"),
                     (Part::Triggers, icon::LIGHTNING, "Triggers"),
+                    (Part::Schedules, icon::CLOCK, "Schedules"),
                 ];
                 tabs(ui, "rule parts", &parts, &mut self.part);
                 ui.add_space(10.0);
@@ -196,6 +202,14 @@ impl Rules {
                 add: "Add a trigger",
                 remove: "Remove this trigger",
             },
+            Part::Schedules => List {
+                note: "Actions of the complete database at planned times. Only a server (lobster \
+                       serve) runs them, and not this app.",
+                rows: &mut self.schedules,
+                hints: ["clean up", "every day at 09:00 do delete drafts where day < today() - 30"],
+                add: "Add a scheduled action",
+                remove: "Remove this action",
+            },
         })
     }
 
@@ -245,6 +259,9 @@ impl Rules {
             (!(name.is_empty() && rule.is_empty())).then_some(Trigger { name, rule })
         };
         let triggers: Vec<Trigger> = self.triggers.iter().filter_map(trigger).collect();
+        let schedules = self.schedules.iter().filter_map(trigger);
+        let schedules: Vec<Schedule> =
+            schedules.map(|Trigger { name, rule }| Schedule { name, rule }).collect();
         let types = self.types.clone();
         self.error = None;
         let work = move || {
@@ -261,6 +278,7 @@ impl Rules {
             writer.set_checks(&collection, checks)?;
             writer.set_unique_together(&collection, groups)?;
             writer.set_triggers(&collection, triggers)?;
+            writer.set_schedules(schedules)?;
             writer.commit()
         };
         let task =

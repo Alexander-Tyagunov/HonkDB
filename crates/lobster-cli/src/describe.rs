@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lobster_core::{Snapshot, Zone};
+use lobster_core::{Snapshot, Timestamp, Zone};
 
 use crate::history;
 
@@ -27,6 +27,16 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
         }
         for trigger in &collection.triggers {
             let _ = writeln!(out, "  {trigger}");
+        }
+    }
+    for state in snapshot.schedules(Timestamp::now())? {
+        let _ = writeln!(out, "{}", state.schedule);
+        if let Some(last) = state.last {
+            let result = state.error.map_or("done".into(), |error| format!("failed: {error}"));
+            let _ = writeln!(out, "  last run: {last} {result}");
+        }
+        if let Some(next) = state.next {
+            let _ = writeln!(out, "  next run: {next}, only while lobster serve runs");
         }
     }
     if out.is_empty() {

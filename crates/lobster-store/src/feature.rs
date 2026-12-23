@@ -37,10 +37,12 @@ pub enum Feature {
     Appointments,
     /// Writes that the program does after a write.
     Triggers,
+    /// Writes that a program does at planned times.
+    Schedules,
 }
 
 impl Feature {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -54,6 +56,7 @@ impl Feature {
         Self::Files,
         Self::Appointments,
         Self::Triggers,
+        Self::Schedules,
     ];
 
     /// The name in the file and in errors.
@@ -72,6 +75,7 @@ impl Feature {
             Self::Files => "files",
             Self::Appointments => "appointments",
             Self::Triggers => "triggers",
+            Self::Schedules => "schedules",
         }
     }
 }

@@ -121,7 +121,7 @@ impl Date {
 
 impl Timestamp {
     /// Makes a timestamp from microseconds after 1970-01-01. The year must be from 1 to 9999.
-    pub(crate) fn from_micros(micros: i64) -> Option<Self> {
+    pub fn from_micros(micros: i64) -> Option<Self> {
         DAY_RANGE.contains(&micros.div_euclid(MICROS_PER_DAY)).then_some(Self(micros))
     }
 

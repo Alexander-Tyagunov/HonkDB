@@ -496,6 +496,31 @@ fn an_existing_collection_gets_a_check() {
     let orders = catalog.collection("orders").unwrap();
     assert_eq!(orders.together[0].fields, ["customer", "placed", "total", "note"]);
     assert_eq!(orders.checks.len(), 1);
+
+    // One name and one rule for each part.
+    let mut add = |part: &str, button: &str, rule: &str| {
+        shop.click("Rules");
+        shop.click(part);
+        shop.click(button);
+        for (from_end, text) in [(1, "tidy"), (0, rule)] {
+            let input =
+                |shop: &Shop| shop.ui.get_all_by_role(Role::TextInput).count() - 1 - from_end;
+            let place = input(&shop);
+            shop.ui.get_all_by_role(Role::TextInput).nth(place).unwrap().focus();
+            shop.settle();
+            shop.ui.get_all_by_role(Role::TextInput).nth(place).unwrap().type_text(text);
+            shop.settle();
+        }
+        shop.click("Save rules");
+        assert!(shop.has("Saved the rules of orders"));
+    };
+    let trigger = "on delete do delete orders where note = old.note";
+    add("Triggers", "Add a trigger", trigger);
+    let schedule = "every day at 09:00 do delete orders where total = 0";
+    add("Schedules", "Add a scheduled action", schedule);
+    let catalog = db.read().unwrap().catalog().clone();
+    assert_eq!(catalog.collection("orders").unwrap().triggers[0].rule, trigger);
+    assert_eq!(catalog.schedules[0].rule, schedule);
 }
 
 #[test]

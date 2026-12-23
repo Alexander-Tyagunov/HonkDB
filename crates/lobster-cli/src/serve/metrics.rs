@@ -18,6 +18,7 @@ struct Counts {
     requests: BTreeMap<(&'static str, u16), u64>,
     times: BTreeMap<&'static str, Times>,
     last_backup: Option<SystemTime>,
+    runs: BTreeMap<&'static str, u64>,
 }
 
 #[derive(Default)]
@@ -42,6 +43,11 @@ impl Metrics {
         for (group, limit) in times.groups.iter_mut().zip(TIMES) {
             *group += u64::from(seconds <= limit);
         }
+    }
+
+    /// Counts one run of a scheduled action.
+    pub fn add_run(&self, status: &'static str) {
+        *self.lock().runs.entry(status).or_default() += 1;
     }
 
     pub fn backup_done(&self, at: SystemTime) {
@@ -72,6 +78,11 @@ impl Metrics {
             one("last_backup_timestamp_seconds", "gauge", help, seconds);
         }
 
+        let name = "lobster_schedule_runs_total";
+        let _ = writeln!(out, "# HELP {name} Scheduled actions\n# TYPE {name} counter");
+        for (status, count) in &counts.runs {
+            let _ = writeln!(out, "{name}{{status=\"{status}\"}} {count}");
+        }
         let name = "lobster_requests_total";
         let _ = writeln!(out, "# HELP {name} Requests\n# TYPE {name} counter");
         for ((route, status), count) in &counts.requests {

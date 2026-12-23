@@ -210,6 +210,22 @@ fn the_owner_sets_changes_and_removes_a_trigger() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn the_owner_sets_tries_and_removes_a_scheduled_action() {
+    let dir = directory("schedule");
+    fs::write(dir.join("notes.csv"), "text,size\na,1\nb,2\n").unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    lobster(&dir, &["import", "a.lobster", "notes.csv", "--into", "notes"]);
+    let rule = "every month on last at 23:30 do delete notes where size = 1";
+    let shown = lobster(&dir, &["schedule", "a.lobster", "clean", rule]);
+    assert!(shown.starts_with(&format!("clean: {rule}\n  next run: ")), "{shown}");
+    assert_eq!(lobster(&dir, &["schedule", "a.lobster", "clean", "--run"]), "clean: 1 writes\n");
+    let remove = ["schedule", "a.lobster", "clean", "--remove"];
+    assert_eq!(lobster(&dir, &remove), "");
+    assert!(refused(&dir, &remove).contains("no scheduled action 'clean'"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
     let mut server = Command::new(LOBSTER)
         .current_dir(dir)

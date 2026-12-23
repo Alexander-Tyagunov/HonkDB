@@ -8,6 +8,7 @@ mod io;
 mod limits;
 mod metrics;
 pub mod place;
+mod planned;
 mod route;
 #[cfg(test)]
 mod tests;
@@ -148,6 +149,7 @@ async fn serve(
         "event": "start", "address": format!("{scheme}://{}", listener.local_addr()?)
     }));
     let watch = tokio::spawn(watch(Arc::clone(&app), tls.clone()));
+    let planned = tokio::spawn(planned::run_all(Arc::clone(&app)));
     let mut connections = JoinSet::new();
     tokio::pin!(stop);
     loop {
@@ -192,6 +194,7 @@ async fn serve(
     }
     drop(listener);
     watch.abort();
+    planned.abort();
     let all = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(STOP_TIME, all).await;
     let last = *app.state.borrow();

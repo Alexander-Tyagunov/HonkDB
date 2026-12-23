@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use lobster_core::{
-    Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Rules, State,
-    Trigger, TriggerRun, Writer, Zone,
+    Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Rules, Schedule,
+    State, Trigger, TriggerRun, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
@@ -84,6 +84,10 @@ enum Change {
     SetTriggers {
         collection: String,
         triggers: Vec<Trigger>,
+    },
+    /// Replaces all scheduled actions of the database. A dry run also runs each of them one time.
+    SetSchedules {
+        schedules: Vec<Schedule>,
     },
     /// Gives new records automatic numbers. Without `auto`, it stops them.
     SetNumbers {
@@ -177,11 +181,14 @@ fn insert(
 }
 
 fn runs_json(runs: &[TriggerRun]) -> Json {
-    let one = |run: &TriggerRun| {
-        serde_json::json!({
-            "trigger": run.trigger, "collection": run.collection, "times": run.times,
+    let one = |run: &TriggerRun| match &run.collection {
+        Some(collection) => serde_json::json!({
+            "trigger": run.trigger, "collection": collection, "times": run.times,
             "writes": run.writes, "changed": run.changed,
-        })
+        }),
+        None => serde_json::json!({
+            "schedule": run.trigger, "writes": run.writes, "changed": run.changed,
+        }),
     };
     runs.iter().map(one).collect()
 }
@@ -280,11 +287,22 @@ impl Changes {
                 Change::SetChecks { collection, checks } => {
                     writer.set_checks(collection, checks.clone())
                 }
-                // It runs on the writes of everybody, so a client can only try it.
-                Change::SetTriggers { .. } if !(author.is_owner || self.dry_run) => {
-                    Err(InputError::new("only the owner can save triggers")
-                        .hint("try it with dry_run, then give the owner the rule for: lobster trigger")
+                // They run later without this client, so a client can only try them.
+                Change::SetTriggers { .. } | Change::SetSchedules { .. }
+                    if !(author.is_owner || self.dry_run) =>
+                {
+                    Err(InputError::new("only the owner can save triggers and scheduled actions")
+                        .hint(
+                            "try it with dry_run, then give the owner the rule for: lobster \
+                             trigger, or lobster schedule",
+                        )
                         .into())
+                }
+                Change::SetSchedules { schedules } => {
+                    let tried = if self.dry_run { schedules.as_slice() } else { &[] };
+                    writer.set_schedules(schedules.clone()).and_then(|()| {
+                        tried.iter().try_for_each(|s| writer.try_schedule(&s.name).map(drop))
+                    })
                 }
                 Change::SetTriggers { collection, triggers } => {
                     writer.set_triggers(collection, triggers.clone())

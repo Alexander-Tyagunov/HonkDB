@@ -19,6 +19,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
+| A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory, and saves nothing when it fails. The log, `/metrics` and the history show each run. |
 | A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
 | A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. The shell removes control characters. |
@@ -62,8 +63,8 @@ queries and files, for example with a slow upload. Others then get "503" after 1
   write the file can change the data.
 - **A program that opens the file can do everything.** Only the server has tokens and roles, and a
   role is for the complete database and not for one collection.
-- **A file from another person can have triggers.** They can change or delete records of this file when
-  you write to it. `lobster trigger FILE` shows them.
+- **A file from another person can have triggers and scheduled actions.** They can change or delete
+  records of this file when you write to it or serve it. `lobster describe FILE` shows them.
 - **Nobody looks for viruses in a file.** The name and the media type are only what the writer said.
   Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it

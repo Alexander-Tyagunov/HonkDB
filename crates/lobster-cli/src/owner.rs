@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Args;
-use lobster_core::{Database, History, InputError, Trigger, Zone};
+use lobster_core::{Database, History, InputError, Schedule, Timestamp, Trigger, Zone};
 
 use crate::history::{DEFAULT_LINES, Request, setting};
 
@@ -102,6 +102,66 @@ impl TriggerArgs {
         for collection in &db.read()?.catalog().collections {
             for Trigger { name, rule } in &collection.triggers {
                 writeln!(io::stdout(), "{} {name}: {rule}", collection.name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The arguments of `lobster schedule`.
+#[derive(Args)]
+pub struct ScheduleArgs {
+    pub db: PathBuf,
+    name: Option<String>,
+    /// For example: every day at 09:00 do delete drafts where done
+    #[arg(conflicts_with_all = ["remove", "run"])]
+    rule: Option<String>,
+    /// Remove this action
+    #[arg(long, requires = "name", conflicts_with = "run")]
+    remove: bool,
+    /// Run this action now. Its planned times stay the same
+    #[arg(long, requires = "name")]
+    run: bool,
+}
+
+impl ScheduleArgs {
+    pub fn run(self, db: &Database) -> Result<()> {
+        if let Some(name) = self.name {
+            if self.run {
+                let action = name.clone();
+                let writes = db.change(move |writer| {
+                    writer.sign(BY, Some(&format!("schedule {action}")));
+                    writer.try_schedule(&action)
+                })?;
+                writeln!(io::stdout(), "{name}: {writes} writes")?;
+                return Ok(());
+            }
+            anyhow::ensure!(self.remove || self.rule.is_some(), "give a rule, --run or --remove");
+            let rule = self.rule;
+            db.change(move |writer| {
+                writer.sign(BY, None);
+                let mut all = writer.catalog().schedules.clone();
+                let place = all.iter().position(|schedule| schedule.name == name);
+                match (&rule, place) {
+                    (Some(rule), Some(i)) => all[i].rule.clone_from(rule),
+                    (Some(rule), None) => {
+                        all.push(Schedule { name: name.clone(), rule: rule.clone() });
+                    }
+                    (None, Some(i)) => drop(all.remove(i)),
+                    (None, None) => {
+                        let error = format!("there is no scheduled action '{name}'");
+                        return Err(InputError::new(error).into());
+                    }
+                }
+                writer.set_schedules(all)
+            })?;
+        }
+        for state in db.read()?.schedules(Timestamp::now())? {
+            let next = state.next.map_or("never".into(), |next| next.to_string());
+            let Schedule { name, rule } = state.schedule;
+            writeln!(io::stdout(), "{name}: {rule}\n  next run: {next}")?;
+            if let Some(error) = state.error {
+                writeln!(io::stdout(), "  the last run failed: {error}")?;
             }
         }
         Ok(())

@@ -83,6 +83,8 @@ enum Command {
     Zone { db: PathBuf, zone: Option<String> },
     /// Show the triggers, or set or remove one. A trigger writes after a write, in the same change
     Trigger(owner::TriggerArgs),
+    /// Show the scheduled actions, or set, try or remove one. Only lobster serve runs them
+    Schedule(owner::ScheduleArgs),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -153,6 +155,10 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::Trigger(command) => {
+            let db = open(&command.db)?;
+            command.run(&db)?;
+        }
+        Command::Schedule(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;
         }

@@ -381,6 +381,11 @@ impl Writer<'_> {
 
     /// Writes the log line of the change. The next call of a function starts a new change.
     pub(crate) fn finish_change(&mut self) -> Result<()> {
+        if self.change.triggers.has_failed {
+            // The caller did not look at the error. The first write is there, and the rest is not.
+            let error = "a trigger failed, so this change cannot be saved";
+            return Err(InputError::new(error).into());
+        }
         while let Some(c) = self.change.runs.keys().next().copied() {
             self.write_run(c)?;
         }

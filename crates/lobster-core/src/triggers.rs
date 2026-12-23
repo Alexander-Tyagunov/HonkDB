@@ -14,20 +14,25 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::validate_name;
 use crate::database::View;
 use crate::error::InputError;
-use crate::query::{On, Rule, Write, rule};
+use crate::query::{Action, On, Rule, Write, rule};
 use crate::writer::Writer;
-use crate::{Catalog, Collection, Error, QueryOptions, Result, Value};
+use crate::{Catalog, Collection, Error, QueryOptions, Result, Value, Zone};
 
 /// The most triggers of a collection.
 const MAX_TRIGGERS: usize = 100;
 /// The most bytes of a rule.
-const MAX_RULE: usize = 4000;
+pub(crate) const MAX_RULE: usize = 4000;
 /// A trigger can start another one. A chain has at most this many of them.
 const MAX_STEPS: usize = 8;
 /// The most records that a chain can change.
 const MAX_CHANGED: usize = 10_000;
 /// The longest time of a chain.
 const MAX_TIME: Duration = Duration::from_secs(1);
+/// A scheduled action has no client that waits, but other writers wait for it.
+const MAX_PLANNED_CHANGED: usize = 100_000;
+const MAX_PLANNED_TIME: Duration = Duration::from_secs(5);
+/// Stands for the scheduled action in [`Triggers::running`].
+const PLANNED: (usize, usize) = (usize::MAX, 0);
 /// The most memory of a search in a chain.
 const MAX_MEMORY: usize = 64 << 20;
 /// [`TriggerRun::changed`] has at most this many ids.
@@ -50,12 +55,12 @@ impl fmt::Display for Trigger {
     }
 }
 
-/// What a trigger did in one change.
+/// What a trigger or a scheduled action did in one change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TriggerRun {
-    /// The collection of the trigger.
-    pub collection: String,
-    /// The name of the trigger.
+    /// The collection of the trigger, or `None` for a scheduled action.
+    pub collection: Option<String>,
+    /// The name of the trigger or of the action.
     pub trigger: String,
     /// How many times it ran.
     pub times: u64,
@@ -65,11 +70,16 @@ pub struct TriggerRun {
     pub changed: BTreeMap<String, Vec<u64>>,
 }
 
+/// The id of a record, and its values before and after the write.
+type Written<'r> = (u64, Option<&'r [Value<'static>]>, Option<&'r [Value<'static>]>);
+
 /// The triggers of the change that is open now.
 #[derive(Debug, Default)]
 pub(crate) struct Triggers {
     /// An undo and a purge write exact states, so no trigger runs.
     pub(crate) are_off: bool,
+    /// The change has only a part of its writes, so nobody can save it.
+    pub(crate) has_failed: bool,
     /// The collection and the position of each trigger that runs now.
     running: Vec<(usize, usize)>,
     /// The start of the chain, and the records that it changed.
@@ -194,6 +204,7 @@ impl Writer<'_> {
             if is_first && let Some(started) = state.started.take() {
                 state.used += started.elapsed();
             }
+            state.has_failed |= result.is_err();
             result.map_err(|error| match error {
                 Error::Input(error) => {
                     let of = &self.catalog.collections[c].name;
@@ -211,8 +222,9 @@ impl Writer<'_> {
         (c, i): (usize, usize),
         name: &str,
         rule: &Rule,
-        (id, old, new): (u64, Option<&[Value<'static>]>, Option<&[Value<'static>]>),
+        written: Written<'_>,
     ) -> Result<()> {
+        let (id, old, new) = written;
         let event = rule.event(&self.catalog.collections[c], id, old, new);
         if !rule.applies(&self.catalog, event)? {
             return Ok(());
@@ -223,11 +235,42 @@ impl Writer<'_> {
             return Err(InputError::new(error).into());
         }
         state.running.push((c, i));
-        let of = &self.catalog.collections[c].name;
-        let same = |run: &TriggerRun| run.trigger == name && run.collection == *of;
+        let of = self.catalog.collections[c].name.clone();
+        let place = self.note_run(Some(of), name);
+        self.run_actions(&rule.actions, place, self.catalog.zone()?, Some((c, rule, written)))?;
+        self.change.triggers.running.pop();
+        Ok(())
+    }
+
+    /// Runs the actions of a scheduled action, and returns the number of their writes.
+    pub(crate) fn run_planned(
+        &mut self,
+        name: &str,
+        actions: &[Action],
+        zone: Zone,
+    ) -> Result<u64> {
+        let state = &mut self.change.triggers;
+        state.running.push(PLANNED);
+        (state.started, state.changed) = (Some(Instant::now()), 0);
+        let place = self.note_run(None, name);
+        let result = self.run_actions(actions, place, zone, None);
+        let state = &mut self.change.triggers;
+        state.running.pop();
+        if let Some(started) = state.started.take() {
+            state.used += started.elapsed();
+        }
+        state.has_failed |= result.is_err();
+        result?;
+        Ok(state.runs[place].writes)
+    }
+
+    /// Counts a run, and returns its place in the list.
+    fn note_run(&mut self, collection: Option<String>, name: &str) -> usize {
+        let state = &mut self.change.triggers;
+        let same = |run: &TriggerRun| run.trigger == name && run.collection == collection;
         let place = state.runs.iter().position(same).unwrap_or_else(|| {
             state.runs.push(TriggerRun {
-                collection: of.clone(),
+                collection,
                 trigger: name.to_owned(),
                 times: 0,
                 writes: 0,
@@ -236,7 +279,17 @@ impl Writer<'_> {
             state.runs.len() - 1
         });
         state.runs[place].times += 1;
-        for action in &rule.actions {
+        place
+    }
+
+    fn run_actions(
+        &mut self,
+        actions: &[Action],
+        place: usize,
+        zone: Zone,
+        start: Option<(usize, &Rule, Written<'_>)>,
+    ) -> Result<()> {
+        for action in actions {
             for read in &action.reads {
                 // The changes of an index wait in memory, and the search must see them.
                 self.write_indexes(*read)?;
@@ -246,12 +299,13 @@ impl Writer<'_> {
                 max_memory: MAX_MEMORY,
                 ..QueryOptions::default()
             };
-            let event = rule.event(&self.catalog.collections[c], id, old, new);
-            let left = MAX_CHANGED - self.change.triggers.changed;
-            let writes = action.writes(self, &self.catalog, Some(event), left, &options)?;
+            let event = start.map(|(c, rule, (id, old, new))| {
+                rule.event(&self.catalog.collections[c], id, old, new)
+            });
+            let left = self.limits().0 - self.change.triggers.changed;
+            let writes = action.writes(self, &self.catalog, zone, event, left, &options)?;
             self.write_all(writes, place)?;
         }
-        self.change.triggers.running.pop();
         Ok(())
     }
 
@@ -303,10 +357,11 @@ impl Writer<'_> {
     /// Counts one write of a trigger before it happens.
     fn count_write(&mut self) -> Result<()> {
         self.time_left()?;
+        let most = self.limits().0;
         let state = &mut self.change.triggers;
         state.changed += 1;
-        if state.changed > MAX_CHANGED {
-            let error = format!("one write can change at most {MAX_CHANGED} records with triggers");
+        if state.changed > most {
+            let error = format!("one run can change at most {most} records with triggers");
             return Err(InputError::new(error).into());
         }
         Ok(())
@@ -323,16 +378,24 @@ impl Writer<'_> {
         }
     }
 
+    /// The most records and the longest time of the chain that runs now.
+    fn limits(&self) -> (usize, Duration) {
+        match self.change.triggers.running.first() {
+            Some(first) if *first == PLANNED => (MAX_PLANNED_CHANGED, MAX_PLANNED_TIME),
+            _ => (MAX_CHANGED, MAX_TIME),
+        }
+    }
+
     fn time_left(&self) -> Result<Duration> {
         let state = &self.change.triggers;
         let elapsed = state.started.map_or(Duration::ZERO, |started| started.elapsed());
-        let left = MAX_TIME.checked_sub(elapsed);
+        let left = self.limits().1.checked_sub(elapsed);
         let left = match state.limit {
             Some(limit) => left.min(limit.checked_sub(state.used + elapsed)),
             None => left,
         };
         left.filter(|left| !left.is_zero()).ok_or_else(|| {
-            InputError::new("the triggers of this write need too much time")
+            InputError::new("the triggers and actions need too much time")
                 .hint("add an index for their conditions, or send fewer changes at once")
                 .into()
         })

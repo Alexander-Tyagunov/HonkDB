@@ -3,7 +3,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::{
-    Check, Collection, Computed, Database, Field, History, QueryOptions, Snapshot, Trigger, Type,
+    Check, Collection, Computed, Database, Field, History, QueryOptions, Schedule, Snapshot,
+    Trigger, Type,
 };
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
@@ -61,6 +62,8 @@ fuzz_target!(|bytes: &[u8]| {
     ];
     let triggers = rules.map(|rule| Trigger { name: rule[3..6].into(), rule: rule.into() });
     writer.set_triggers("t", triggers.to_vec()).unwrap();
+    let rule = "every 5 minutes do update t where a > 9 set a = a / 2; delete u where a = 3";
+    writer.set_schedules(vec![Schedule { name: "s".into(), rule: rule.into() }]).unwrap();
     writer.set_history(Some(History { days: Some(30) })).unwrap();
     writer.commit().unwrap();
     let mut states = Vec::new();

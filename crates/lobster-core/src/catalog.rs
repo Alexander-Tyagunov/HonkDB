@@ -8,7 +8,7 @@ use serde_json::Value as Json;
 use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
 use crate::history::History;
-use crate::{Check, Computed, Together, Trigger, Type, ZoneSetting};
+use crate::{Check, Computed, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -177,6 +177,9 @@ pub struct Catalog {
     /// The time zone, or `None` for UTC, see [`Catalog::zone`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<ZoneSetting>,
+    /// The writes at planned times, see [`crate::Writer::set_schedules`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<Schedule>,
 }
 
 impl Catalog {
@@ -209,6 +212,7 @@ impl Catalog {
                 }
             }
         }
+        self.plans()?;
         Ok(())
     }
 

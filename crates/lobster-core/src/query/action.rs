@@ -118,6 +118,10 @@ impl Parser {
         if !self.eat_word("do") {
             return Err(self.unexpected("'do' and an action").hint(EXAMPLE));
         }
+        Ok(Rule { events, condition, actions: self.actions()? })
+    }
+
+    pub(super) fn actions(&mut self) -> Result<Vec<Action>> {
         let mut actions = vec![self.action()?];
         while self.eat(";") && !self.is_end() {
             actions.push(self.action()?);
@@ -125,7 +129,7 @@ impl Parser {
         if actions.len() > MAX_ACTIONS {
             return Err(InputError::new(format!("a rule can have at most {MAX_ACTIONS} actions")));
         }
-        Ok(Rule { events, condition, actions })
+        Ok(actions)
     }
 
     fn action(&mut self) -> Result<Action> {
@@ -259,7 +263,12 @@ impl Action {
     }
 
     /// Checks all names and types, and finds the collections that the action reads.
-    fn check(&mut self, catalog: &Catalog, zone: Zone, event: Option<Event<'_>>) -> Result<()> {
+    pub(super) fn check(
+        &mut self,
+        catalog: &Catalog,
+        zone: Zone,
+        event: Option<Event<'_>>,
+    ) -> Result<()> {
         let bound = self.bind(catalog, zone, event)?;
         let mut names = Vec::new();
         if let Some(records) = &bound.records {
@@ -276,11 +285,11 @@ impl Action {
         &self,
         view: &dyn View,
         catalog: &Catalog,
+        zone: Zone,
         event: Option<Event<'_>>,
         limit: usize,
         options: &QueryOptions,
     ) -> crate::Result<Write> {
-        let zone = catalog.zone()?;
         let BoundAction { target, values, records } = self.bind(catalog, zone, event)?;
         let name = target.name.clone();
         let Some(mut records) = records else {

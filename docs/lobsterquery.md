@@ -239,3 +239,35 @@ on delete do delete notes where order = old.id; insert log { text: old.name }
 Set them in the app under Rules, or with `lobster trigger shop.lobster orders pay 'on update …'`. Over the
 server, `set_triggers` needs a token with the role admin. Other clients can try a trigger with `dry_run`.
 The answer of a write lists the triggers that ran.
+
+## Scheduled actions
+
+A scheduled action belongs to the database. It has a time and the same actions as a trigger:
+
+```text
+every day at 09:00 "Europe/Berlin" do update invoices where status = "sent" and due < today() set status = "late"
+every month on last at 23:30 do insert reports { day: today(), kind: "month" }
+every 15 minutes skip missed do delete sessions where ends < now()
+```
+
+- The times are `every 15 minutes`, `every hour`, `every 2 hours`, `every day at 09:00`,
+  `every weekday at 09:00` (Monday to Friday), `every monday, friday at 09:00`,
+  `every month on 1 at 09:00` and `every month on last at 09:00`. A month without a day 31 has no run for
+  `on 31`.
+- The zone after the time is for the clock and for `today()`. Without it, it is the zone of the database.
+- A day has one run, also when the clock changes. A time that is there two times means the first one,
+  and a time that does not exist moves by the change, for example from 02:30 to 03:30.
+- **Only `lobster serve` runs them.** The app and the commands do not.
+- A run and the note that it is done are one commit, so an action does not run two times for one
+  planned time. After a stop of the server, a missed action runs one time, and not one time for each
+  day. With `skip missed`, a run that is more than 10 minutes late does not happen.
+- A new or changed action runs the first time at its next planned time.
+- A run changes at most 100,000 records in at most 5 seconds, with its triggers. Other writers wait for
+  this time.
+- When a run fails, it saves nothing. `lobster describe` shows the error, and the next try is at the
+  next planned time.
+- The history shows each run with the name `schedule` and the name of the action.
+
+Set them in the app under Rules, or with `lobster schedule shop.lobster late 'every day at …'`. Add `--run` in
+place of the rule to run one now. Over the server, `set_schedules` needs a token with the role admin.
+Other clients can try them: with `dry_run`, each action in the list runs one time and nothing is saved.

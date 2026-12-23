@@ -357,7 +357,7 @@ impl Workspace {
                     self.indexes = Some(Indexes::new(records.collection.clone()));
                 }
                 if icon_button(ui, icon::SHIELD_CHECK, "Rules").clicked() {
-                    self.rules = Some(Rules::new(schema));
+                    self.rules = Some(Rules::new(schema, snapshot.catalog()));
                 }
             });
         });

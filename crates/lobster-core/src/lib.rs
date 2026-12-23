@@ -37,6 +37,7 @@ mod numbers;
 mod query;
 mod record;
 mod rules;
+mod schedules;
 mod sha256;
 mod shared;
 mod time;
@@ -65,6 +66,7 @@ pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_paren
 pub use money::Currency;
 pub use query::{Column, QueryOptions, QueryResult, Stats, stages};
 pub use rules::Rules;
+pub use schedules::{Schedule, ScheduleRun, ScheduleState};
 pub use time::{Date, Timestamp};
 pub use together::Together;
 pub use triggers::{Trigger, TriggerRun};

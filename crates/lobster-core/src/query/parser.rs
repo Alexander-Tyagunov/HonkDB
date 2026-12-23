@@ -348,11 +348,15 @@ impl Parser {
         }
     }
 
-    fn peek(&self) -> &Token {
+    pub(super) fn skip_token(&mut self) {
+        self.at += 1;
+    }
+
+    pub(super) fn peek(&self) -> &Token {
         &self.tokens[self.at].0
     }
 
-    fn span(&self) -> Span {
+    pub(super) fn span(&self) -> Span {
         self.tokens[self.at].1.clone()
     }
 

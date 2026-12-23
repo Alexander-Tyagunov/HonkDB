@@ -543,6 +543,37 @@ async fn a_client_can_try_a_trigger_and_only_an_admin_can_save_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_server_runs_a_scheduled_action_one_time() {
+    let server = Server::start().await;
+    let write = async |role: Role, changes: Json, dry_run: bool| {
+        let body = json!({ "changes": changes, "dry_run": dry_run }).to_string();
+        server.send(role, "POST", "/v1/write", &body).await
+    };
+    let rule = "every minute do insert items { name: \"tick\" }";
+    let set = json!([{ "op": "set_schedules", "schedules": [{ "name": "tick", "rule": rule }] }]);
+    let (status, body) = write(Role::Write, set.clone(), true).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#"{"schedule":"tick","writes":1,"changed":{"items":[1]}}"#), "{body}");
+    assert_eq!(write(Role::Write, set.clone(), false).await.0, 400);
+    assert_eq!(write(Role::Admin, set, false).await.0, 200);
+    let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
+    assert!(text.contains(&format!("schedule tick: {rule}\n  next run: ")), "{text}");
+    let count = async || {
+        let body = r#"{"query": "items | agg count()"}"#;
+        server.send(Role::Read, "POST", "/v1/query", body).await.1
+    };
+    for _ in 0..200 {
+        if count().await.contains("[[1]]") {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    let (_, metrics) = server.send(Role::Admin, "GET", "/metrics", "").await;
+    assert!(metrics.contains("lobster_schedule_runs_total{status=\"done\"}"), "{metrics}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_can_write_query_and_make_a_backup() {
     let server = Server::start().await;
     let (status, body) = server.insert(Role::Write, "lamp").await;
