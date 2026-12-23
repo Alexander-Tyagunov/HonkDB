@@ -1,13 +1,25 @@
 //! The list of changes that an agent or a client sends as JSON.
 
-use lobster_core::{Check, Computed, Database, Error, Field, Replace, Result, Value, Writer};
+use std::collections::HashSet;
+
+use lobster_core::{
+    Check, Computed, Database, Error, Field, FullRecord, Replace, Result, Value, Writer,
+    write_json_text,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
+
+/// A dry run shows at most this many records and bytes, so a large change gives a short answer.
+const MAX_SHOWN: usize = 100;
+const MAX_SHOWN_BYTES: usize = 256 << 10;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Changes {
     changes: Vec<Change>,
+    /// Checks and shows the changes, but does not save them.
+    #[serde(default)]
+    dry_run: bool,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +142,9 @@ fn insert(
 impl Changes {
     /// Saves all changes, or none of them. Returns the answer as JSON.
     pub fn save(self, db: &Database) -> Result<String> {
+        if self.dry_run {
+            return self.show(db);
+        }
         let saved = db.change(move |writer| self.apply(writer))?;
         let mut answer = serde_json::json!({ "committed": true, "inserted_ids": saved.ids });
         // The caller did not write these values, so it must see them.
@@ -137,6 +152,49 @@ impl Changes {
             answer["defaults"] = saved.defaults.into();
         }
         Ok(answer.to_string())
+    }
+
+    /// Returns each record before and after the changes, and saves nothing.
+    fn show(&self, db: &Database) -> Result<String> {
+        db.dry_run(|before, writer| {
+            let saved = self.apply(writer)?;
+            let (mut shown, mut more) = (Vec::new(), 0);
+            let mut bytes = 0;
+            for (collection, id) in self.records(&saved.ids) {
+                // A new collection has no earlier state.
+                let is_old = before.catalog().collection(collection).is_ok();
+                let old = if is_old { before.full_record(collection, id)? } else { None };
+                let Some(text) =
+                    difference(collection, id, old, writer.full_record(collection, id)?)
+                else {
+                    continue;
+                };
+                if shown.len() == MAX_SHOWN || bytes + text.len() > MAX_SHOWN_BYTES {
+                    more += 1;
+                    continue;
+                }
+                bytes += text.len();
+                shown.push(text);
+            }
+            let shown = shown.join(",");
+            Ok(format!(
+                r#"{{"committed":false,"dry_run":true,"records":[{shown}],"more_records":{more}}}"#
+            ))
+        })
+    }
+
+    /// The records that the changes name, each one time and in the order of the changes.
+    fn records<'c>(&'c self, inserted: &[u64]) -> Vec<(&'c str, u64)> {
+        let mut inserted = inserted.iter().copied();
+        let mut seen = HashSet::new();
+        let name = |change: &'c Change| match change {
+            Change::Insert { collection, .. } => Some((collection.as_str(), inserted.next()?)),
+            Change::Update { collection, id, .. } | Change::Delete { collection, id } => {
+                Some((collection.as_str(), *id))
+            }
+            _ => None,
+        };
+        self.changes.iter().filter_map(name).filter(|record| seen.insert(*record)).collect()
     }
 
     fn apply(&self, writer: &mut Writer<'_>) -> Result<Saved> {
@@ -195,4 +253,48 @@ impl Changes {
         }
         Ok(saved)
     }
+}
+
+/// A record before and after a change, as JSON. A changed record has only the fields that differ.
+/// Returns `None` when the record is in neither state.
+fn difference(
+    collection: &str,
+    id: u64,
+    before: Option<FullRecord>,
+    after: Option<FullRecord>,
+) -> Option<String> {
+    if before.is_none() && after.is_none() {
+        return None;
+    }
+    let (mut before, mut after) = (before.map(as_json), after.map(as_json));
+    if let (Some(before), Some(after)) = (&mut before, &mut after) {
+        let old: HashSet<_> = before.iter().cloned().collect();
+        let new: HashSet<_> = after.iter().cloned().collect();
+        before.retain(|field| !new.contains(field));
+        after.retain(|field| !old.contains(field));
+    }
+    let object = |fields: Option<Vec<(String, String)>>| {
+        let Some(fields) = fields else { return "null".to_owned() };
+        let fields: Vec<_> =
+            fields.iter().map(|(name, value)| format!("{}:{value}", quoted(name))).collect();
+        format!("{{{}}}", fields.join(","))
+    };
+    let (collection, before, after) = (quoted(collection), object(before), object(after));
+    Some(format!(r#"{{"collection":{collection},"id":{id},"before":{before},"after":{after}}}"#))
+}
+
+/// The name and the JSON text of each value. A decimal as a JSON number type could lose digits.
+fn as_json(record: FullRecord) -> Vec<(String, String)> {
+    let text = |value: Value<'_>| {
+        let mut out = String::new();
+        value.write_json(&mut out);
+        out
+    };
+    record.into_iter().map(|(name, value)| (name, text(value))).collect()
+}
+
+fn quoted(text: &str) -> String {
+    let mut out = String::new();
+    write_json_text(text, &mut out);
+    out
 }

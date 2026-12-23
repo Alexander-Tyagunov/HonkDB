@@ -260,12 +260,17 @@ fn write_tool() -> Tool {
                     },
                     "required": ["op", "collection"]
                 }
+            },
+            "dry_run": {
+                "type": "boolean",
+                "description": "Check the changes and show each record before and after, but save nothing"
             }
         },
         "required": ["changes"]
     });
     let description = "Changes the database. All changes are one transaction: if one fails, \
-        nothing is saved. Returns the ids of the inserted records.";
+        nothing is saved. Returns the ids of the inserted records. Use dry_run first for a change \
+        that is large or that you are not sure about.";
     Tool::new("write", description, schema).with_annotations(
         ToolAnnotations::new().read_only(false).destructive(true).open_world(false),
     )

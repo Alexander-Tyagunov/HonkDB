@@ -67,6 +67,20 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
+Add `"dry_run": true` beside `changes` to see the result before you save it. The server checks all
+rules, saves nothing, and returns each record before and after. A changed record shows only the
+fields that differ, and the computed fields are included:
+
+```json
+{"committed": false, "dry_run": true, "records": [
+  {"collection": "products", "id": 7, "before": {"price": 19.9}, "after": {"price": 24.5}}
+], "more_records": 0}
+```
+
+It shows at most 100 records or 256 KiB, and `more_records` counts the others. Ids and automatic
+numbers can be different later if another client writes first. Other writes wait during a dry run. A
+schema change is checked, but its effect on existing records is not in the list.
+
 `create_collection`, `create_index`, `set_rules`, `set_choices`, `set_numbers` and
 `set_currency` change the schema:
 

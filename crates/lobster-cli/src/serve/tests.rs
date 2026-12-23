@@ -197,6 +197,54 @@ async fn a_write_follows_the_rules_and_shows_the_defaults() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_dry_run_shows_the_records_and_saves_nothing() {
+    let server = Server::start().await;
+    let write = async |role, dry_run: bool, changes: Json| {
+        let body = json!({ "changes": changes, "dry_run": dry_run }).to_string();
+        server.send(role, "POST", "/v1/write", &body).await
+    };
+    let create = json!([
+        { "op": "create_collection", "collection": "goods",
+          "fields": [{ "name": "name", "type": "string" }, { "name": "price", "type": "decimal" }],
+          "computed": [{ "name": "double", "expression": "price * 2" }] },
+        { "op": "insert", "collection": "goods", "record": { "name": "Lamp", "price": "19.9" } },
+        { "op": "insert", "collection": "goods", "record": { "name": "Desk", "price": "80" } }
+    ]);
+    let (status, body) = write(Role::Write, true, create.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""before":null,"after":{"name":"Lamp","price":19.9,"double":39.8}"#));
+    assert_eq!(write(Role::Write, false, create).await.0, 200);
+
+    let changes = json!([
+        { "op": "update", "collection": "goods", "id": 1, "record": { "price": "24.5" } },
+        { "op": "delete", "collection": "goods", "id": 2 },
+        { "op": "insert", "collection": "goods", "record": { "name": "Cup" } }
+    ]);
+    assert_eq!(write(Role::Read, true, changes.clone()).await.0, 403);
+    let (status, body) = write(Role::Write, true, changes).await;
+    let wanted = concat!(
+        r#"{"committed":false,"dry_run":true,"records":["#,
+        r#"{"collection":"goods","id":1,"before":{"price":19.9,"double":39.8},"#,
+        r#""after":{"price":24.5,"double":49}},"#,
+        r#"{"collection":"goods","id":2,"before":{"name":"Desk","price":80,"double":160},"after":null},"#,
+        r#"{"collection":"goods","id":3,"before":null,"after":{"name":"Cup","price":null,"double":null}}"#,
+        r#"],"more_records":0}"#
+    );
+    assert_eq!((status, body.as_str()), (200, wanted));
+
+    let many: Vec<_> =
+        (0..150).map(|_| json!({ "op": "insert", "collection": "goods", "record": {} })).collect();
+    let (_, body) = write(Role::Write, true, many.into()).await;
+    assert!(body.ends_with(r#""more_records":50}"#), "{body}");
+    let wrong = json!([{ "op": "delete", "collection": "goods", "id": 9 }]);
+    assert_eq!(write(Role::Write, true, wrong).await.0, 400);
+    let query = r#"{"query": "goods | agg count(), sum(price)"}"#;
+    let (_, body) = server.send(Role::Read, "POST", "/v1/query", query).await;
+    assert!(body.contains(r#""rows":[[2,99.9]]"#), "{body}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_can_use_choices_and_automatic_numbers() {
     let server = Server::start().await;
     let write = async |changes: Json| {
