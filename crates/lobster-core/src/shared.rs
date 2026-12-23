@@ -1,0 +1,173 @@
+//! Shared commits: changes from many threads become durable with one commit.
+//!
+//! Each caller adds its change to a queue. The first one becomes the leader. It takes all changes
+//! in the queue, runs them in one transaction and gives each caller its result. While it waits for
+//! the disk, the queue fills again, and then the first caller in the queue is the next leader.
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use lobster_store::Error as StoreError;
+
+use crate::{Database, Error, Result, Writer};
+
+/// A commit with more changes would make the first callers wait too long.
+const MAX_CHANGES: usize = 256;
+
+#[derive(Default)]
+pub(crate) struct Queue(Mutex<Waiting>);
+
+#[derive(Default)]
+struct Waiting {
+    changes: VecDeque<Box<dyn Change>>,
+    has_leader: bool,
+}
+
+/// What a caller waits for.
+enum Message<T> {
+    Lead,
+    Done(Result<T>),
+}
+
+/// One change with the place for its result.
+trait Change: Send {
+    /// Runs in a transaction that can be discarded, so it can run again.
+    fn run(&mut self, writer: &mut Writer<'_>) -> Result<()>;
+    /// Makes its caller the leader.
+    fn lead(&self);
+    fn finish(self: Box<Self>, result: Result<()>);
+}
+
+struct Request<F, T> {
+    change: F,
+    value: Option<T>,
+    caller: SyncSender<Message<T>>,
+}
+
+impl<F, T> Change for Request<F, T>
+where
+    F: FnMut(&mut Writer<'_>) -> Result<T> + Send,
+    T: Send,
+{
+    fn run(&mut self, writer: &mut Writer<'_>) -> Result<()> {
+        self.value = Some((self.change)(writer)?);
+        // A later change in the same commit must not repair or break the links of this one.
+        writer.check_links()
+    }
+
+    // The caller waits until it has its result, so the messages below always arrive.
+    fn lead(&self) {
+        let _ = self.caller.send(Message::Lead);
+    }
+
+    fn finish(self: Box<Self>, result: Result<()>) {
+        let Request { value, caller, .. } = *self;
+        let value = result.and_then(|()| value.ok_or_else(stopped));
+        let _ = caller.send(Message::Done(value));
+    }
+}
+
+/// The right to commit. Drop gives it to the next caller, also after a panic.
+struct Leader<'q>(&'q Queue);
+
+impl Leader<'_> {
+    fn take(&self) -> Vec<Box<dyn Change>> {
+        let mut waiting = self.0.lock();
+        let count = waiting.changes.len().min(MAX_CHANGES);
+        waiting.changes.drain(..count).collect()
+    }
+}
+
+impl Drop for Leader<'_> {
+    fn drop(&mut self) {
+        let mut waiting = self.0.lock();
+        match waiting.changes.front() {
+            Some(next) => next.lead(),
+            None => waiting.has_leader = false,
+        }
+    }
+}
+
+impl Queue {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds a change. Returns `true` when there is no leader, and the caller must become it.
+    fn add(&self, change: Box<dyn Change>) -> bool {
+        let mut waiting = self.lock();
+        waiting.changes.push_back(change);
+        !std::mem::replace(&mut waiting.has_leader, true)
+    }
+}
+
+impl Database {
+    /// Makes one change and returns when it is durable. Changes from other threads can share the
+    /// commit, which is much faster than one commit for each.
+    ///
+    /// All of `change` is saved, or nothing when it returns an error. An error in another change
+    /// has no effect on this one. `change` can run more than one time, and only the last run is
+    /// saved, so it must have no effect outside the writer.
+    pub fn change<T: Send + 'static>(
+        &self,
+        change: impl FnMut(&mut Writer<'_>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        // There is room for both messages, so a leader never waits for a caller.
+        let (caller, messages) = sync_channel(2);
+        let mut must_lead = self.queue.add(Box::new(Request { change, value: None, caller }));
+        loop {
+            if must_lead {
+                let leader = Leader(&self.queue);
+                self.commit_all(leader.take());
+            }
+            match messages.recv() {
+                Ok(Message::Done(result)) => return result,
+                Ok(Message::Lead) => must_lead = true,
+                Err(_) => return Err(stopped()),
+            }
+        }
+    }
+
+    fn commit_all(&self, mut changes: Vec<Box<dyn Change>>) {
+        // A change that fails halfway leaves its first part in the transaction. The others then
+        // run again in a new one, without it.
+        while !changes.is_empty() {
+            match self.try_all(&mut changes) {
+                Ok(()) => return changes.into_iter().for_each(|change| change.finish(Ok(()))),
+                Err((Some(failed), error)) => changes.remove(failed).finish(Err(error)),
+                Err((None, error)) => {
+                    for change in changes {
+                        change.finish(Err(copy(&error)));
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// An error has the position of the change that failed, or `None` when the commit failed.
+    fn try_all(
+        &self,
+        changes: &mut [Box<dyn Change>],
+    ) -> std::result::Result<(), (Option<usize>, Error)> {
+        let mut writer = self.write().map_err(|error| (None, error))?;
+        for (i, change) in changes.iter_mut().enumerate() {
+            change.run(&mut writer).map_err(|error| (Some(i), error))?;
+        }
+        writer.commit().map_err(|error| (None, error))
+    }
+}
+
+/// Another change in the same transaction panicked, so nothing was saved.
+fn stopped() -> Error {
+    StoreError::TransactionFailed.into()
+}
+
+/// All callers of a commit get its error.
+fn copy(error: &Error) -> Error {
+    match error {
+        Error::Store(error) => error.copy().into(),
+        Error::Input(error) => error.clone().into(),
+    }
+}

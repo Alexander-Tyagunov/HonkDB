@@ -24,6 +24,7 @@ mod error;
 mod keys;
 mod query;
 mod record;
+mod shared;
 mod time;
 mod value;
 mod writer;

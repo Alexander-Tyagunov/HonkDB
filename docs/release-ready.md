@@ -76,7 +76,7 @@ account.
 | S6 | T | `/healthz` and `/readyz` work without a token and give no data | test | open |
 | S7 | T | Metrics: requests, errors, times, commits, file size, free pages, free disk space, oldest snapshot, age of the last backup | test | open |
 | S8 | T | The log has one line for each request, without values, tokens or query text | test | open |
-| S9 | T | Several requests share one commit. A request that fails gets its error, and the others are saved | 100 writers, 10% with errors | open |
+| S9 | T | Several requests share one commit. A request that fails gets its error, and the others are saved | 100 writers, 10% with errors | part: the engine, on branch `m2` |
 | S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | test on Linux | open |
 | S11 | T | A failed sync ends the server with an error code | test | open |
 | S12 | T | The memory limits come from the memory of the container. 20 heavy queries at the same time do not stop the process | test with 1 GiB | open |

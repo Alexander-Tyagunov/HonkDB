@@ -28,6 +28,25 @@ pub enum Error {
     CommitUnknown,
 }
 
+impl Error {
+    /// Makes the same error again, for each caller that shares a failed commit. An i/o error keeps
+    /// its kind and its text.
+    #[must_use]
+    pub fn copy(&self) -> Self {
+        match self {
+            Self::Io(e) => Self::Io(io::Error::new(e.kind(), e.to_string())),
+            Self::Locked => Self::Locked,
+            Self::Corrupt(what) => Self::Corrupt(what.clone()),
+            Self::UnsupportedVersion(v) => Self::UnsupportedVersion(*v),
+            Self::KeyTooLong(n) => Self::KeyTooLong(*n),
+            Self::ValueTooLong(n) => Self::ValueTooLong(*n),
+            Self::TooManyReaders => Self::TooManyReaders,
+            Self::TransactionFailed => Self::TransactionFailed,
+            Self::CommitUnknown => Self::CommitUnknown,
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

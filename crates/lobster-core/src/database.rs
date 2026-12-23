@@ -8,6 +8,7 @@ use lobster_store::{Bytes, ReadTxn, Store, Tree};
 use crate::check::{self, CheckReport};
 use crate::query::{self, QueryOptions, QueryResult};
 use crate::record::Reader;
+use crate::shared::Queue;
 use crate::writer::Writer;
 use crate::{Catalog, Collection, Result, Value, keys};
 
@@ -22,6 +23,7 @@ pub struct Database {
     store: Store,
     /// The last decoded schema. A snapshot uses it only when the versions agree.
     catalog: Arc<Mutex<Arc<Catalog>>>,
+    pub(crate) queue: Arc<Queue>,
 }
 
 impl Database {
@@ -36,7 +38,7 @@ impl Database {
     }
 
     fn new(store: Store) -> Self {
-        Self { store, catalog: Arc::default() }
+        Self { store, catalog: Arc::default(), queue: Arc::default() }
     }
 
     /// Takes a snapshot of the last commit. It does not wait for the writer.

@@ -198,8 +198,9 @@ impl<'s> Writer<'s> {
         Ok(self.txn.commit()?)
     }
 
-    fn check_links(&self) -> Result<()> {
-        for &(target, id) in &self.link_targets {
+    /// Checks the links that changed since the last call.
+    pub(crate) fn check_links(&mut self) -> Result<()> {
+        for (target, id) in std::mem::take(&mut self.link_targets) {
             let target = &self.catalog.collections[target];
             if self.txn.tree(&target.records_tree())?.get(&keys::record(id))?.is_some() {
                 continue;
