@@ -27,6 +27,9 @@ export. The app has no web view, does not use the network and never executes the
 
 - **The file is not encrypted.** A person who can read the file can read the data. Use the disk
   encryption of your system.
+- **An old page at its own place is not found.** If a disk loses the write of one page and says
+  nothing, the older page there still has a correct checksum. `lobster check` finds this only when
+  the older page does not fit the rest of the data.
 - **The file is not signed.** The checksum finds damage and not a careful change. A person who can
   write the file can change the data.
 - **There are no users or roles.** A program that opens the file can do everything.

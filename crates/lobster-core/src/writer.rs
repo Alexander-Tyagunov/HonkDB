@@ -278,7 +278,7 @@ fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
 }
 
 /// Makes sure that each value fits its field. This runs before the first change.
-fn check_values(collection: &Collection, values: &[Value<'_>]) -> Result<()> {
+pub(crate) fn check_values(collection: &Collection, values: &[Value<'_>]) -> Result<()> {
     if values.len() != collection.fields.len() {
         let (n, name) = (collection.fields.len(), &collection.name);
         return Err(InputError::new(format!("a record of {name} has {n} values")).into());

@@ -57,6 +57,35 @@ fn import_keeps_the_data_and_export_gives_it_back() {
     assert_eq!(lobster(&dir, &["export", "b.lobster", "people"]), people);
 }
 
+#[test]
+fn check_reports_damage_and_a_lost_meta_page() {
+    let dir = directory("check");
+    let rows: String = (1..=500).map(|i| format!("{i},Name {i}\n")).collect();
+    fs::write(dir.join("people.csv"), format!("id,name\n{rows}")).unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    lobster(&dir, &["import", "a.lobster", "people.csv", "--into", "people"]);
+    assert!(lobster(&dir, &["check", "a.lobster"]).starts_with("no damage: 500 records"));
+
+    let path = dir.join("a.lobster");
+    let good = fs::read(&path).unwrap();
+    let check = |file: &[u8]| {
+        fs::write(&path, file).unwrap();
+        let args = ["check", "a.lobster"];
+        let output = Command::new(LOBSTER).current_dir(&dir).args(args).output().unwrap();
+        (output.status.success(), String::from_utf8(output.stderr).unwrap())
+    };
+    let mut lost = good.clone();
+    lost[100] ^= 1;
+    let (is_good, message) = check(&lost);
+    assert!(is_good && message.contains("one of the two meta pages"), "{message}");
+
+    let place = good.windows(8).rposition(|bytes| bytes == b"Name 250").unwrap();
+    let mut damaged = good;
+    damaged[place] ^= 1;
+    let (is_good, message) = check(&damaged);
+    assert!(!is_good && message.contains("checksum"), "{message}");
+}
+
 /// Opens an MCP session, calls the tools and returns the results.
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
     let mut server = Command::new(LOBSTER)

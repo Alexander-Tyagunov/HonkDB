@@ -134,6 +134,54 @@ fn scan(read: &lobster_store::ReadTxn, name: &str, direction: Direction) -> Resu
     Ok(())
 }
 
+fn content(store: &Store) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let read = store.read()?;
+    let mut entries = Vec::new();
+    for name in ["a", "b"] {
+        let mut range = read.tree(name)?.range(&[], None, Direction::Forward)?;
+        while let Some(entry) = range.next_entry()? {
+            entries.push((entry.key().to_vec(), entry.value()?.to_vec()));
+        }
+    }
+    Ok(entries)
+}
+
+#[test]
+fn one_wrong_bit_in_any_page_never_gives_a_wrong_answer() {
+    let db = TempDb::new("bits");
+    let good = build(&db.path());
+    let expected = content(&Store::open(db.path()).unwrap()).unwrap();
+    let mut rng = Rng(11);
+    // The number of reported errors for each kind of page: 1 leaf to 5 meta.
+    let mut found = [0; 6];
+    for id in 0..good.len() / PAGE_SIZE {
+        for _ in 0..4 {
+            let mut file = good.clone();
+            file[id * PAGE_SIZE + rng.below(PAGE_SIZE as u64) as usize] ^= 1 << rng.below(8);
+            std::fs::write(db.path(), &file).unwrap();
+            let kind = usize::from(good[id * PAGE_SIZE + 4]);
+            let Ok(store) = Store::open(db.path()) else {
+                found[kind] += 1;
+                continue;
+            };
+            if store.is_recovered() {
+                // The store tells that it can be an older commit.
+                assert_eq!(kind, 5, "page {id}");
+                found[kind] += 1;
+                store.check().unwrap();
+                continue;
+            }
+            let is_damaged = store.check().is_err();
+            found[kind] += u32::from(is_damaged);
+            // A page that is free now can have any content.
+            if let Ok(content) = content(&store) {
+                assert!(content == expected, "page {id} gives a wrong answer");
+            }
+        }
+    }
+    assert!(found[1..].iter().all(|n| *n > 0), "a kind of page was not tested: {found:?}");
+}
+
 #[test]
 fn a_prepared_file_gives_an_error_and_not_a_crash() {
     let db = TempDb::new("hostile");

@@ -64,8 +64,9 @@ impl Meta {
         if valid { Ok(meta) } else { Err(Error::Corrupt("a meta page is not valid".into())) }
     }
 
-    /// Returns the newest valid meta page. A torn write leaves the other one valid.
-    pub(crate) fn load(file: &PageFile) -> Result<Self> {
+    /// Returns the newest valid meta page, and `true` when both are valid. A torn write leaves
+    /// the other one valid.
+    pub(crate) fn load(file: &PageFile) -> Result<(Self, bool)> {
         let pages = file.page_count()?;
         let read = |slot| {
             let meta = Self::decode(&file.read(slot)?, slot)?;
@@ -75,8 +76,8 @@ impl Meta {
             Ok(meta)
         };
         match (read(0), read(1)) {
-            (Ok(a), Ok(b)) => Ok(if a.txid > b.txid { a } else { b }),
-            (Ok(m), Err(_)) | (Err(_), Ok(m)) => Ok(m),
+            (Ok(a), Ok(b)) => Ok((if a.txid > b.txid { a } else { b }, true)),
+            (Ok(m), Err(_)) | (Err(_), Ok(m)) => Ok((m, false)),
             (Err(e @ Error::UnsupportedVersion(_)), _) | (_, Err(e)) => Err(e),
         }
     }

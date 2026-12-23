@@ -24,6 +24,8 @@ pub(crate) struct Shared {
     pub(crate) disk: Disk,
     pub(crate) snapshots: Snapshots,
     writer: Mutex<WriterState>,
+    /// `false` when one of the two meta pages was damaged.
+    is_complete: bool,
 }
 
 pub(crate) struct WriterState {
@@ -69,11 +71,12 @@ impl Store {
     }
 
     fn start(file: PageFile, cache_pages: usize, is_durable: bool) -> Result<Self> {
-        let meta = Meta::load(&file)?;
+        let (meta, is_complete) = Meta::load(&file)?;
         let free = Freelist::load(&file, &meta)?;
         Ok(Self(Arc::new(Shared {
             disk: Disk { file, cache: Cache::new(cache_pages) },
             snapshots: Snapshots::new(meta.txid, meta.root),
+            is_complete,
             writer: Mutex::new(WriterState { free, meta, commit_unknown: false, is_durable }),
         })))
     }
@@ -114,6 +117,14 @@ impl Store {
 
     pub(crate) fn lock_writer(&self) -> MutexGuard<'_, WriterState> {
         self.0.writer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns `true` when one of the two meta pages was damaged at the open.
+    ///
+    /// After a power cut during a commit this is normal: that commit did not return. In any other
+    /// case the disk lost a page, and the last commit can be missing.
+    pub fn is_recovered(&self) -> bool {
+        !self.0.is_complete
     }
 
     /// The size of the file that is in use, in bytes.

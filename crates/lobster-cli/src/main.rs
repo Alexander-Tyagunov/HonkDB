@@ -42,6 +42,8 @@ enum Command {
     },
     /// Show the collections, fields, links and indexes
     Describe { db: PathBuf },
+    /// Read the complete file and report damage in pages, records, indexes and links
+    Check { db: PathBuf },
     /// Run one query and print JSON
     Query {
         db: PathBuf,
@@ -93,6 +95,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Describe { db } => {
             write!(io::stdout(), "{}", describe::text(&open(&db)?.read()?)?)?;
         }
+        Command::Check { db } => check(&db)?,
         Command::Query { db, query, max_rows } => {
             return print_query(&open(&db)?, &query, max_rows);
         }
@@ -121,7 +124,30 @@ fn create(path: &Path) -> Result<Database> {
 }
 
 fn open(path: &Path) -> Result<Database> {
-    Database::open(path).with_context(|| format!("cannot open {}", path.display()))
+    let db = Database::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    if db.is_recovered() {
+        eprintln!(
+            "warning: one of the two meta pages of {} is damaged. After a power cut this is normal. \
+             If there was none, the last change can be missing: check your disk.",
+            path.display()
+        );
+    }
+    Ok(db)
+}
+
+fn check(path: &Path) -> Result<()> {
+    let start = Instant::now();
+    let report = open(path)?.check()?;
+    writeln!(
+        io::stdout(),
+        "no damage: {} records, {} index entries, {} pages in use and {} free, in {:.2} s",
+        report.records,
+        report.index_entries,
+        report.live_pages,
+        report.free_pages,
+        start.elapsed().as_secs_f64()
+    )?;
+    Ok(())
 }
 
 fn print_query(db: &Database, query: &str, max_rows: usize) -> Result<ExitCode> {

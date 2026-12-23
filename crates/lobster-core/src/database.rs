@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use lobster_store::{Bytes, ReadTxn, Store, Tree};
 
+use crate::check::{self, CheckReport};
 use crate::query::{self, QueryOptions, QueryResult};
 use crate::record::Reader;
 use crate::writer::Writer;
@@ -55,6 +56,18 @@ impl Database {
     /// Runs one query on a new snapshot.
     pub fn query(&self, text: &str, options: &QueryOptions) -> Result<QueryResult> {
         self.read()?.query(text, options)
+    }
+
+    /// Returns `true` when the file can be one commit older than the last one that returned. See
+    /// [`Store::is_recovered`].
+    pub fn is_recovered(&self) -> bool {
+        self.store.is_recovered()
+    }
+
+    /// Reads the complete file and checks pages, records, indexes and links. Writers can work
+    /// while it runs.
+    pub fn check(&self) -> Result<CheckReport> {
+        check::run(&self.store.check()?, &self.read()?)
     }
 
     fn load_catalog(&self, schema: &Tree<'_>) -> Result<Arc<Catalog>> {

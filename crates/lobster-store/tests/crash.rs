@@ -109,6 +109,7 @@ fn a_torn_meta_page_falls_back_to_the_previous_commit() {
     drop(file);
 
     let store = Store::open(db.path()).unwrap();
+    assert!(store.is_recovered());
     assert_eq!(read_generation(&store), 6);
     store.check().unwrap();
     write_generation(&store, 8);

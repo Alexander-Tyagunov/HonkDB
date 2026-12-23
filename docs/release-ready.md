@@ -21,9 +21,9 @@ with it. The guides must say this.
 | D3 | T | After a failed sync, no later commit reports success on the same open file. After a new start, the database continues without loss | fault injection on each sync, then a cut at each step | on branch `m2` |
 | D4 | T | No space, a read error or a short write gives an error, and the last commit stays readable | fault injection on each call | on branch `m2` |
 | D5 | T | On macOS, a commit uses `F_FULLFSYNC` | source of the pinned Rust version, and a check that a release build does not skip the sync | part: no check of the build |
-| D6 | T | A damaged page gives an error and never a wrong answer | flipped bits in each of the five page kinds | part: one kind |
-| D7 | T | `lobster check` reads the complete file: pages, trees, freelist, records, indexes and links. Writers continue | test with damage in each part | part: pages, trees and freelist, no command, and it blocks writers |
-| D8 | T | Open reports when one meta page is damaged and it uses the older commit | test | open |
+| D6 | T | A damaged page gives an error and never a wrong answer | flipped bits in each of the five page kinds | on branch `m2` |
+| D7 | T | `lobster check` reads the complete file: pages, trees, freelist, records, indexes and links. Writers continue | test with damage in each part | on branch `m2` |
+| D8 | T | Open reports when one meta page is damaged and it uses the older commit | test | on branch `m2` |
 | D9 | R | The file can become smaller: `lobster compact` writes a compact copy | test | open |
 
 **Why D3.** Linux file systems can mark pages as clean after a failed `fsync`, so a second `fsync` can

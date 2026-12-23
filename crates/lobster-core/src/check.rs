@@ -1,0 +1,90 @@
+//! Checks the records, the indexes and the links of one snapshot.
+
+use lobster_store::{Direction, Error as StoreError};
+
+use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
+use crate::record::Reader;
+use crate::writer::check_values;
+use crate::{Collection, Result, Type, Value, keys};
+
+/// What [`crate::Database::check`] read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CheckReport {
+    /// All records.
+    pub records: u64,
+    /// The entries of all indexes.
+    pub index_entries: u64,
+    /// Pages with data.
+    pub live_pages: u64,
+    /// Pages that new data can use.
+    pub free_pages: u64,
+}
+
+pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Result<CheckReport> {
+    let mut report =
+        CheckReport { live_pages: store.live, free_pages: store.free, ..CheckReport::default() };
+    for collection in &snapshot.catalog().collections {
+        let records = check_collection(snapshot, collection)?;
+        let indexes = collection.fields.iter().filter(|field| field.indexed).count() as u64;
+        report.records += records;
+        report.index_entries += records * indexes;
+    }
+    Ok(report)
+}
+
+fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64> {
+    let name = &collection.name;
+    let next_id = snapshot.tree(SCHEMA_TREE)?.get(collection.next_id_key().as_bytes())?;
+    let next_id = next_id.map_or(Ok(1), |bytes| decode_u64(&bytes))?;
+    let records = snapshot.records(collection)?;
+
+    let mut indexes = Vec::new();
+    for (f, field) in collection.fields.iter().enumerate().filter(|(_, field)| field.indexed) {
+        let tree = snapshot.tree(&collection.index_tree(f))?;
+        // Each record has its entry, which the loop below checks. With the same number of
+        // entries, the index has no other ones.
+        if tree.len() != records.len() {
+            return Err(damaged(format!("the index of {name}.{} has a wrong size", field.name)));
+        }
+        let target = match &field.ty {
+            Type::Link(target) => Some(snapshot.records(snapshot.catalog().collection(target)?)?),
+            _ => None,
+        };
+        indexes.push((f, tree, target));
+    }
+
+    let mut range = records.range(&[], None, Direction::Forward)?;
+    while let Some(entry) = range.next_entry()? {
+        let id = keys::id_of(entry.key()).filter(|id| entry.key().len() == 8 && *id > 0);
+        let id = id.ok_or_else(|| damaged(format!("{name} has a record without a valid id")))?;
+        if id >= next_id {
+            return Err(damaged(format!("{name} {id} is above the next free id {next_id}")));
+        }
+        let bytes = entry.value()?;
+        let mut reader = Reader::new(&bytes, 0);
+        let values: Result<Vec<Value<'_>>> =
+            collection.fields.iter().map(|_| reader.value()).collect();
+        let wrong = |why: String| damaged(format!("{name} {id}: {why}"));
+        let values = values.map_err(|error| wrong(error.to_string()))?;
+        check_values(collection, &values).map_err(|error| wrong(error.to_string()))?;
+        if reader.position() != bytes.len() {
+            return Err(wrong("it has more values than fields".into()));
+        }
+        for (f, index, target) in &indexes {
+            let field = &collection.fields[*f].name;
+            if index.get(&keys::index(&values[*f], id))?.is_none() {
+                return Err(wrong(format!("the index of '{field}' does not have it")));
+            }
+            if let (Some(target), Value::Int(to)) = (target, &values[*f])
+                && target.get(&keys::record(*to as u64))?.is_none()
+            {
+                return Err(wrong(format!("'{field}' links to {to}, which does not exist")));
+            }
+        }
+    }
+    Ok(records.len())
+}
+
+fn damaged(what: String) -> crate::Error {
+    StoreError::Corrupt(what).into()
+}

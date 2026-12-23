@@ -28,6 +28,17 @@ pub(crate) trait PageSource {
     fn page_limit(&self) -> Result<u64>;
 }
 
+/// Reads each page from the disk again.
+impl PageSource for PageFile {
+    fn page(&self, id: PageId) -> Result<Arc<Page>> {
+        self.read(id).map(Arc::new)
+    }
+
+    fn page_limit(&self) -> Result<u64> {
+        self.page_count()
+    }
+}
+
 impl PageSource for Disk {
     fn page(&self, id: PageId) -> Result<Arc<Page>> {
         if let Some(page) = self.cache.get(id) {

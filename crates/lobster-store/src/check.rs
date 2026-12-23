@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use crate::btree::MAX_DEPTH;
+use crate::freelist::Freelist;
 use crate::meta::FIRST_DATA_PAGE;
 use crate::page::{Kind, LeafValue, PageId};
 use crate::pages::{PageSource, read_overflow, walk_overflow};
@@ -20,16 +21,22 @@ pub struct CheckReport {
 }
 
 impl Store {
-    /// Reads all trees and checks that each page has exactly one owner.
-    /// It blocks writers while it runs.
+    /// Reads all pages of the last commit from the disk, and checks that each page has exactly one
+    /// owner. It waits for the current writer. Later writers can work while the check runs.
     pub fn check(&self) -> Result<CheckReport> {
-        let state = self.lock_writer();
-        let page_count = state.meta.page_count;
-        let mut checker =
-            Checker { source: self.disk(), page_count, seen: HashSet::new(), last: None };
+        // The writer publishes a commit before it unlocks, so both are the same commit. The
+        // snapshot keeps the pages of the commit, and also those of its freelist.
+        let (meta, _snapshot) = {
+            let state = self.lock_writer();
+            (state.meta, self.read()?)
+        };
+        // Damage on the disk must not hide behind a good page in the cache.
+        let file = &self.disk().file;
+        let page_count = meta.page_count;
+        let mut checker = Checker { source: file, page_count, seen: HashSet::new(), last: None };
 
         let mut trees = Vec::new();
-        checker.tree(state.meta.root, &mut |value| {
+        checker.tree(meta.root, &mut |value| {
             trees.push(TreeState::decode(value)?);
             Ok(())
         })?;
@@ -44,12 +51,13 @@ impl Store {
             }
         }
         let live = checker.count();
-        let pending = state.free.pending.iter().flat_map(|batch| &batch.pages);
-        for &id in state.free.reusable.iter().chain(&state.free.chain).chain(pending) {
+        let free = Freelist::load(file, &meta)?;
+        let pending = free.pending.iter().flat_map(|batch| &batch.pages);
+        for &id in free.reusable.iter().chain(&free.chain).chain(pending) {
             checker.mark(id)?;
         }
         let total = checker.count();
-        let expected = state.meta.page_count - FIRST_DATA_PAGE;
+        let expected = page_count - FIRST_DATA_PAGE;
         if total != expected {
             return Err(Error::Corrupt(format!("{} pages have no owner", expected - total)));
         }
