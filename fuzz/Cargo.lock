@@ -142,6 +142,8 @@ dependencies = [
  "lobster-core",
  "lobster-import",
  "lobster-store",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

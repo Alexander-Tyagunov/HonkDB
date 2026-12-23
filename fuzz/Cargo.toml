@@ -15,6 +15,8 @@ libfuzzer-sys = "0.4"
 lobster-core = { path = "../crates/lobster-core" }
 lobster-import = { path = "../crates/lobster-import" }
 lobster-store = { path = "../crates/lobster-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
 debug = 1
@@ -37,6 +39,13 @@ bench = false
 [[bin]]
 name = "import"
 path = "fuzz_targets/import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "changes"
+path = "fuzz_targets/changes.rs"
 test = false
 doc = false
 bench = false

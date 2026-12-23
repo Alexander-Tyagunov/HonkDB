@@ -70,7 +70,7 @@ queries.
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It runs in CI.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
-- Three fuzz targets take any file, query and import. They need a nightly compiler and
+- Four fuzz targets take any file, query, import and list of changes. They need a nightly compiler and
   `cargo-fuzz`:
 
   ```bash
