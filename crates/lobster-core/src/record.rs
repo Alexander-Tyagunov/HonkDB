@@ -93,14 +93,20 @@ impl<'a> Reader<'a> {
             NULL => Value::Null,
             FALSE => Value::Bool(false),
             TRUE => Value::Bool(true),
-            INT => Value::Int(self.number()? as i64),
+            INT => Value::Int(i64::try_from(self.number()?).map_err(|_| damaged())?),
             FLOAT => {
                 let bytes = self.take(8)?;
                 Value::Float(f64::from_le_bytes(std::array::from_fn(|i| bytes[i])))
             }
             DECIMAL => Value::Decimal(Decimal(self.number()?)),
-            DATE => Value::Date(Date(self.number()? as i32)),
-            TIMESTAMP => Value::Timestamp(Timestamp(self.number()? as i64)),
+            DATE => {
+                let days = i64::try_from(self.number()?).ok().and_then(Date::from_days);
+                Value::Date(days.ok_or_else(damaged)?)
+            }
+            TIMESTAMP => {
+                let micros = i64::try_from(self.number()?).ok().and_then(Timestamp::from_micros);
+                Value::Timestamp(micros.ok_or_else(damaged)?)
+            }
             STRING => Value::Str(self.text()?),
             JSON => Value::Json(self.text()?),
             _ => return Err(damaged()),
@@ -119,7 +125,7 @@ impl<'a> Reader<'a> {
                 self.varint()?;
             }
             STRING | JSON => {
-                let len = self.varint()? as usize;
+                let len = self.len()?;
                 self.take(len)?;
             }
             _ => return Err(damaged()),
@@ -135,9 +141,13 @@ impl<'a> Reader<'a> {
     }
 
     fn text(&mut self) -> Result<Cow<'a, str>> {
-        let len = self.varint()? as usize;
+        let len = self.len()?;
         let text = std::str::from_utf8(self.take(len)?).map_err(|_| damaged())?;
         Ok(Cow::Borrowed(text))
+    }
+
+    fn len(&mut self) -> Result<usize> {
+        usize::try_from(self.varint()?).map_err(|_| damaged())
     }
 
     fn number(&mut self) -> Result<i128> {
@@ -177,7 +187,7 @@ mod tests {
             Value::Decimal(Decimal(i128::MIN)),
             Value::Decimal(Decimal(i128::MAX)),
             Value::Date(Date(-5)),
-            Value::Timestamp(Timestamp(i64::MAX)),
+            Value::Timestamp(Timestamp(1 << 50)),
             Value::Str("héllo".into()),
             Value::Json("{\"a\":1}".into()),
         ];
@@ -186,6 +196,12 @@ mod tests {
             assert_eq!(&Reader::new(&bytes, 0).nth(i).unwrap(), value);
         }
         assert_eq!(Reader::new(&bytes, 0).nth(values.len()).unwrap(), Value::Null);
+        // A number outside the range of its type must not become a different number.
+        for tag in [INT, DATE, TIMESTAMP] {
+            let mut bytes = Vec::new();
+            number(tag, i128::MAX, &mut bytes);
+            assert!(Reader::new(&bytes, 0).value().is_err());
+        }
         assert!(Reader::new(&bytes[..bytes.len() - 1], 0).nth(values.len() - 1).is_err());
     }
 }

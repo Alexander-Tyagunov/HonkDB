@@ -27,6 +27,11 @@ impl Date {
         Timestamp::now().date()
     }
 
+    /// Returns the days after 1970-01-01.
+    pub fn days(self) -> i32 {
+        self.0
+    }
+
     /// Moves back by a number of days. Returns `None` outside the years 1 to 9999.
     pub fn minus_days(self, days: i64) -> Option<Self> {
         Self::from_days(i64::from(self.0).checked_sub(days)?)
@@ -65,6 +70,11 @@ impl Date {
 }
 
 impl Timestamp {
+    /// Makes a timestamp from microseconds after 1970-01-01. The year must be from 1 to 9999.
+    pub(crate) fn from_micros(micros: i64) -> Option<Self> {
+        DAY_RANGE.contains(&micros.div_euclid(MICROS_PER_DAY)).then_some(Self(micros))
+    }
+
     /// The current time.
     pub fn now() -> Self {
         let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -77,8 +87,7 @@ impl Timestamp {
     }
 
     pub(crate) fn checked_add_days(self, days: i64) -> Option<Self> {
-        let micros = self.0.checked_add(days.checked_mul(MICROS_PER_DAY)?)?;
-        DAY_RANGE.contains(&micros.div_euclid(MICROS_PER_DAY)).then_some(Self(micros))
+        Self::from_micros(self.0.checked_add(days.checked_mul(MICROS_PER_DAY)?)?)
     }
 }
 
@@ -126,9 +135,9 @@ fn parse_time(text: &mut &str) -> Option<i64> {
     }
     let sign = if text.starts_with('-') { 1 } else { -1 };
     literal(text, &['+', '-'])?;
-    let offset_hours = digits(text, 2)?;
+    let offset_hours = digits(text, 2).filter(|h| *h < 24)?;
     let _ = literal(text, &[':']);
-    let offset_minutes = digits(text, 2)?;
+    let offset_minutes = digits(text, 2).filter(|m| *m < 60)?;
     Some(micros + sign * (offset_hours * 60 + offset_minutes) * 60_000_000)
 }
 
@@ -151,7 +160,8 @@ impl FromStr for Timestamp {
         }
         literal(&mut text, &['T', 't', ' ']).ok_or(())?;
         let micros = parse_time(&mut text).filter(|_| text.is_empty()).ok_or(())?;
-        Ok(Self(midnight.0 + micros))
+        // An offset can move the time out of the years 1 to 9999.
+        Self::from_micros(midnight.0 + micros).ok_or(())
     }
 }
 
@@ -199,7 +209,14 @@ mod tests {
         assert_eq!(utc("2024-05-01 23:30-01:00"), "2024-05-02T00:30:00Z");
         assert_eq!(utc("1969-12-31T23:59:59.25Z"), "1969-12-31T23:59:59.25Z");
         assert_eq!(utc("2024-05-01"), "2024-05-01T00:00:00Z");
-        assert!("2024-05-01T25:00Z".parse::<Timestamp>().is_err());
-        assert!("2024-05-01T10:00é".parse::<Timestamp>().is_err());
+        for bad in [
+            "2024-05-01T25:00Z",
+            "2024-05-01T10:00é",
+            "2024-05-01T10:00+99:99",
+            "0001-01-01T00:00+01:00",
+            "9999-12-31T23:30-01:00",
+        ] {
+            assert!(bad.parse::<Timestamp>().is_err(), "{bad}");
+        }
     }
 }

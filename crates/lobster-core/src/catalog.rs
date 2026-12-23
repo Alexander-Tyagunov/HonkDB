@@ -1,5 +1,7 @@
 //! The schema: collections, fields and indexes.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Type;
@@ -7,6 +9,9 @@ use crate::error::InputError;
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
+
+/// The most fields of a collection.
+pub const MAX_FIELDS: usize = 1000;
 
 /// Words with a meaning in LobsterQuery. A field cannot use them as its name.
 const RESERVED: [&str; 11] =
@@ -72,6 +77,10 @@ impl Collection {
 
     fn validate(&self) -> Result<(), InputError> {
         validate_name(&self.name)?;
+        if self.fields.len() > MAX_FIELDS {
+            let error = format!("a collection can have at most {MAX_FIELDS} fields");
+            return Err(InputError::new(error));
+        }
         for (i, field) in self.fields.iter().enumerate() {
             validate_name(&field.name)?;
             if self.fields[..i].iter().any(|f| f.name == field.name) {
@@ -103,6 +112,28 @@ impl Catalog {
     /// Finds a collection by name.
     pub fn collection(&self, name: &str) -> Result<&Collection, InputError> {
         self.position(name).map(|i| &self.collections[i])
+    }
+
+    /// Checks a catalog that comes from a file. The names go into queries and into the context
+    /// of agents, so they must follow the same rules as new names.
+    pub(crate) fn validate(&self) -> Result<(), InputError> {
+        let names: HashSet<&str> = self.collections.iter().map(|c| c.name.as_str()).collect();
+        let numbers: HashSet<u32> = self.collections.iter().map(|c| c.number).collect();
+        let count = self.collections.len();
+        if names.len() != count || numbers.len() != count || u32::try_from(count).is_err() {
+            return Err(InputError::new("two collections are the same"));
+        }
+        for collection in &self.collections {
+            collection.validate()?;
+            for field in &collection.fields {
+                if let Type::Link(target) = &field.ty
+                    && !(field.indexed && names.contains(target.as_str()))
+                {
+                    return Err(InputError::new(format!("the link '{}' is not valid", field.name)));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn position(&self, name: &str) -> Result<usize, InputError> {

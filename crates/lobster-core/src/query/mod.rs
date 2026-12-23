@@ -15,6 +15,7 @@ mod plan;
 use std::time::{Duration, Instant};
 
 pub use bind::Column;
+pub use parser::stages;
 
 use crate::database::Snapshot;
 use crate::{Result, Value, write_json_text};
@@ -24,11 +25,16 @@ use crate::{Result, Value, write_json_text};
 pub struct QueryOptions {
     /// The result has at most this number of rows.
     pub max_rows: usize,
+    /// The query fails when its rows and groups need approximately more bytes than this.
+    pub max_memory: usize,
+    /// The query fails after this time.
+    pub timeout: Option<Duration>,
 }
 
 impl Default for QueryOptions {
+    /// No limit for the rows or the time, and 1 GiB of memory.
     fn default() -> Self {
-        Self { max_rows: usize::MAX }
+        Self { max_rows: usize::MAX, max_memory: 1 << 30, timeout: None }
     }
 }
 
@@ -61,7 +67,7 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
     let query = parser::parse(text)?;
     let mut bound = bind::bind(snapshot.catalog(), &query)?;
     let (access, plan) = plan::plan(snapshot, &mut bound)?;
-    let output = exec::execute(snapshot, &bound, &access, options.max_rows)?;
+    let output = exec::execute(snapshot, &bound, &access, options)?;
     let stats = Stats {
         plan,
         scanned: output.scanned,

@@ -1,6 +1,6 @@
 //! Typed expressions and their evaluation.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,6 +14,8 @@ use crate::{Decimal, Result, Value, keys};
 
 /// Linked records to keep in memory during one query.
 const MAX_LINKS: usize = 1 << 16;
+/// The most bytes of linked records to keep in memory.
+const MAX_LINK_BYTES: usize = 64 << 20;
 
 /// An expression with resolved columns and checked types.
 #[derive(Clone, Debug)]
@@ -69,11 +71,12 @@ type LinkCache = HashMap<(usize, i64), Option<Rc<Bytes>>>;
 pub(crate) struct Links<'s> {
     trees: Vec<Tree<'s>>,
     cache: RefCell<LinkCache>,
+    bytes: Cell<usize>,
 }
 
 impl<'s> Links<'s> {
     pub(crate) fn new(trees: Vec<Tree<'s>>) -> Self {
-        Self { trees, cache: RefCell::default() }
+        Self { trees, cache: RefCell::default(), bytes: Cell::new(0) }
     }
 
     fn fetch(&self, tree: usize, id: i64) -> Result<Option<Rc<Bytes>>> {
@@ -82,9 +85,12 @@ impl<'s> Links<'s> {
         }
         let found = self.trees[tree].get(&keys::record(id as u64))?.map(Rc::new);
         let mut cache = self.cache.borrow_mut();
-        if cache.len() >= MAX_LINKS {
+        let len = found.as_ref().map_or(0, |bytes| bytes.len());
+        if cache.len() >= MAX_LINKS || self.bytes.get().saturating_add(len) > MAX_LINK_BYTES {
             cache.clear();
+            self.bytes.set(0);
         }
+        self.bytes.set(self.bytes.get().saturating_add(len));
         cache.insert((tree, id), found.clone());
         Ok(found)
     }

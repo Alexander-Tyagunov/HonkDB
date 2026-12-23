@@ -27,11 +27,12 @@ mod time;
 mod value;
 mod writer;
 
-pub use catalog::{Catalog, Collection, Field, ID, clean_name};
+pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
 pub use database::{Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use error::{Error, InputError, Result};
-pub use query::{Column, QueryOptions, QueryResult, Stats};
+pub use lobster_store::Error as StoreError;
+pub use query::{Column, QueryOptions, QueryResult, Stats, stages};
 pub use time::{Date, Timestamp};
 pub use value::{Type, Value, write_json_text};
 pub use writer::Writer;

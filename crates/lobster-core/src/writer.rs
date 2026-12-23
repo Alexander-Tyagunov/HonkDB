@@ -189,7 +189,8 @@ impl<'s> Writer<'s> {
             self.txn.put(SCHEMA_TREE, key.as_bytes(), &next.to_le_bytes())?;
         }
         if self.schema_changed {
-            self.catalog.version += 1;
+            self.catalog.version =
+                self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;
             self.txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes)?;
             self.txn.put(SCHEMA_TREE, VERSION_KEY, &self.catalog.version.to_le_bytes())?;

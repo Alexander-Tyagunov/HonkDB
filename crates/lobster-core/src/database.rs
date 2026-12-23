@@ -67,6 +67,9 @@ impl Database {
         }
         let bytes = schema.get(CATALOG_KEY)?.ok_or_else(damaged_schema)?;
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
+        if catalog.validate().is_err() || catalog.version != version {
+            return Err(damaged_schema());
+        }
         let catalog = Arc::new(catalog);
         *lock() = Arc::clone(&catalog);
         Ok(catalog)

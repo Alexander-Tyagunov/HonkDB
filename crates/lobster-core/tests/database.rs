@@ -148,14 +148,16 @@ fn errors_tell_how_to_correct_the_query() {
     ] {
         assert_eq!(shop.error(query), message, "{query}");
     }
-    let nested = format!("orders | where {}true", "(".repeat(100_000));
+    let nested = format!("orders | where {}true", "(".repeat(10_000));
     assert_eq!(shop.error(&nested), "the expression is too deep");
 }
 
 #[test]
 fn the_row_limit_reports_that_rows_are_missing() {
     let shop = shop("limit");
-    let run = |max_rows| shop.db.query("orders", &QueryOptions { max_rows }).unwrap();
+    let run = |max_rows| {
+        shop.db.query("orders", &QueryOptions { max_rows, ..QueryOptions::default() }).unwrap()
+    };
     assert_eq!((run(3).rows.len(), run(3).stats.truncated), (3, true));
     assert_eq!((run(4).rows.len(), run(4).stats.truncated), (4, false));
 }

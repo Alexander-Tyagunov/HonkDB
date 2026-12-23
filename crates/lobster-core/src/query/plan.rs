@@ -132,11 +132,11 @@ fn candidate(
     }
     let Some(ranges) = ranges else { return Ok(None) };
     let tree = snapshot.tree(&tree_name(source, column))?;
-    let mut rows = 0;
+    let mut rows = 0u64;
     for range in &ranges {
-        rows += tree.estimate(&range.start, range.end.as_deref())?;
+        rows = rows.saturating_add(tree.estimate(&range.start, range.end.as_deref())?);
     }
-    let cost = if column == 0 { rows } else { rows * LOOKUP_COST };
+    let cost = if column == 0 { rows } else { rows.saturating_mul(LOOKUP_COST) };
     let access = Access { column, ranges, direction: Direction::Forward };
     Ok(Some(Candidate { access, covers, cost }))
 }

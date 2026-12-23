@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -187,7 +188,8 @@ impl<'a> Value<'a> {
         }
     }
 
-    pub(crate) fn as_f64(&self) -> Option<f64> {
+    /// Returns the number in an int, a float or a decimal.
+    pub fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Int(v) => Some(*v as f64),
             Self::Float(v) => Some(*v),
@@ -253,6 +255,12 @@ impl<'a> Value<'a> {
                 out.push('"');
             }
             Self::Str(v) => write_json_text(v, out),
+            // Text that is not JSON can only come from a damaged file. It must stay one value.
+            Self::Json(v) if serde_json::from_str::<IgnoredAny>(v).is_err() => {
+                write_json_text(v, out);
+            }
+            // JSON has line breaks only between its parts. JSON lines need one line.
+            Self::Json(v) => out.extend(v.chars().map(|c| if c.is_control() { ' ' } else { c })),
             other => out.push_str(&other.to_string()),
         }
     }

@@ -4,13 +4,16 @@
 //! filter that rejects a row makes no copy.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use lobster_store::Bytes;
 
+use super::QueryOptions;
 use super::bind::{Agg, AggFunc, Bound, Stage};
 use super::expr::{Expr, Links, Row, binary, overflow};
 use super::plan::{Access, row_limit, tree_name};
 use crate::database::{Snapshot, damaged_schema};
+use crate::error::InputError;
 use crate::query::ast::BinaryOp;
 use crate::record::Reader;
 use crate::{Decimal, Result, Value, keys};
@@ -24,6 +27,61 @@ pub(crate) struct Output {
     /// `true` when the row limit stopped the query.
     pub(crate) truncated: bool,
     max_rows: usize,
+    budget: Budget,
+}
+
+/// Stops a query that uses too much time or memory.
+struct Budget {
+    /// The bytes that the query can still use.
+    memory: usize,
+    max_memory: usize,
+    deadline: Option<(Instant, Duration)>,
+    steps: u32,
+}
+
+impl Budget {
+    fn new(options: &QueryOptions) -> Self {
+        // A timeout past the end of the clock is no timeout.
+        let deadline = options.timeout.and_then(|t| Some((Instant::now().checked_add(t)?, t)));
+        Self { memory: options.max_memory, max_memory: options.max_memory, deadline, steps: 0 }
+    }
+
+    /// Counts one row. A look at the clock costs more than a row, so most calls skip it.
+    fn step(&mut self) -> Result<()> {
+        self.steps = self.steps.wrapping_add(1);
+        match self.deadline {
+            Some((at, limit)) if self.steps.is_multiple_of(256) && Instant::now() > at => {
+                let error = InputError::new(format!("the query took more than {limit:?}"));
+                Err(error.hint("filter on an indexed field, or read fewer records").into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn take(&mut self, bytes: usize) -> Result<()> {
+        self.memory = self.memory.checked_sub(bytes).ok_or_else(|| {
+            let limit = self.max_memory >> 20;
+            InputError::new(format!("the query needs more than {limit} MiB of memory"))
+                .hint("use where or take, or select fewer fields")
+        })?;
+        Ok(())
+    }
+
+    fn give_back(&mut self, bytes: usize) {
+        self.memory = self.memory.saturating_add(bytes).min(self.max_memory);
+    }
+}
+
+fn size(value: &Value<'_>) -> usize {
+    let text = match value {
+        Value::Str(text) | Value::Json(text) => text.len(),
+        _ => 0,
+    };
+    size_of::<Value<'_>>() + text
+}
+
+fn size_of_row(key: &[u8], row: &[Value<'_>]) -> usize {
+    size_of::<Values>() + key.len() + row.iter().map(size).sum::<usize>()
 }
 
 /// A stage with its working state.
@@ -45,12 +103,14 @@ pub(crate) fn execute(
     snapshot: &Snapshot,
     bound: &Bound<'_>,
     access: &Access,
-    max_rows: usize,
+    options: &QueryOptions,
 ) -> Result<Output> {
     let trees = bound.linked.iter().map(|c| snapshot.records(c)).collect::<Result<_>>()?;
     let links = Links::new(trees);
     let mut operators = operators(&bound.stages);
-    let mut out = Output { rows: Vec::new(), scanned: 0, truncated: false, max_rows };
+    let budget = Budget::new(options);
+    let max_rows = options.max_rows;
+    let mut out = Output { rows: Vec::new(), scanned: 0, truncated: false, max_rows, budget };
 
     let needed = needed_columns(bound);
     let records = snapshot.records(bound.source)?;
@@ -66,6 +126,7 @@ pub(crate) fn execute(
         let mut entries = tree.range(&range.start, range.end.as_deref(), access.direction)?;
         while let Some(entry) = entries.next_entry()? {
             out.scanned += 1;
+            out.budget.step()?;
             row.id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
             if read_record {
                 let bytes = if access.column == 0 {
@@ -187,7 +248,9 @@ fn push(
             out.truncated = true;
             return Ok(false);
         }
-        out.rows.push(row.to_values()?);
+        let row = row.to_values()?;
+        out.budget.take(size_of_row(&[], &row))?;
+        out.rows.push(row);
         return Ok(true);
     };
     match first {
@@ -221,12 +284,15 @@ fn push(
             // The row number keeps equal rows in their source order.
             key.extend_from_slice(&seen.to_be_bytes());
             *seen += 1;
-            rows.push((key, row.to_values()?));
+            let row = row.to_values()?;
+            out.budget.take(size_of_row(&key, &row))?;
+            rows.push((key, row));
             if let Some(limit) = *limit
                 && rows.len() >= limit.saturating_mul(2).max(1024)
             {
                 rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-                rows.truncate(limit);
+                let dropped = rows.drain(limit..).map(|(key, row)| size_of_row(&key, &row));
+                out.budget.give_back(dropped.sum());
             }
         }
         Operator::Aggregate { keys, aggs, groups } => {
@@ -236,12 +302,15 @@ fn push(
             }
             if !groups.contains_key(&key) {
                 let values = keys.iter().map(|e| e.eval(row, links).map(Value::into_owned));
-                groups.insert(key.clone(), Group::new(values.collect::<Result<_>>()?, aggs));
+                let group = Group::new(values.collect::<Result<_>>()?, aggs);
+                let states = aggs.len() * size_of::<AggState>();
+                out.budget.take(size_of_row(&key, &group.keys) + states)?;
+                groups.insert(key.clone(), group);
             }
             if let Some(group) = groups.get_mut(&key) {
                 for (agg, state) in aggs.iter().zip(&mut group.states) {
                     match &agg.arg {
-                        Some(expr) => state.add(&expr.eval(row, links)?)?,
+                        Some(expr) => state.add(&expr.eval(row, links)?, &mut out.budget)?,
                         None => state.count += 1,
                     }
                 }
@@ -257,7 +326,9 @@ fn finish(operators: &mut [Operator<'_>], links: &Links<'_>, out: &mut Output) -
     match first {
         Operator::Sort { rows, .. } => {
             rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            for (_, row) in rows.drain(..) {
+            for (key, row) in rows.drain(..) {
+                out.budget.step()?;
+                out.budget.give_back(size_of_row(&key, &row));
                 if !push(rest, &row, links, out)? {
                     break;
                 }
@@ -266,7 +337,9 @@ fn finish(operators: &mut [Operator<'_>], links: &Links<'_>, out: &mut Output) -
         Operator::Aggregate { groups, .. } => {
             let mut sorted: Vec<_> = groups.drain().collect();
             sorted.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            for (_, group) in sorted {
+            for (key, group) in sorted {
+                out.budget.step()?;
+                out.budget.give_back(size_of_row(&key, &group.keys));
                 let mut row = group.keys;
                 for state in group.states {
                     row.push(state.finish()?);
@@ -297,7 +370,7 @@ impl Group {
 }
 
 impl AggState {
-    fn add(&mut self, value: &Value<'_>) -> Result<()> {
+    fn add(&mut self, value: &Value<'_>, budget: &mut Budget) -> Result<()> {
         if value.is_null() {
             return Ok(());
         }
@@ -315,6 +388,8 @@ impl AggState {
             AggFunc::Max => self.value.is_null() || value.compare(&self.value).is_gt(),
         };
         if replace {
+            budget.give_back(size(&self.value));
+            budget.take(size(value))?;
             self.value = value.clone().into_owned();
         }
         Ok(())

@@ -10,9 +10,15 @@ type Result<T> = std::result::Result<T, InputError>;
 const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
 /// Deeper nesting could use all of the stack.
 const MAX_DEPTH: usize = 64;
+/// A chain such as `1 + 1 + 1` makes a tree with one level for each operator.
+const MAX_OPERATORS: usize = 1000;
+const MAX_LEN: usize = 64 * 1024;
 
 pub(crate) fn parse(text: &str) -> Result<Query> {
-    let mut parser = Parser { tokens: tokenize(text)?, at: 0, depth: 0 };
+    if text.len() > MAX_LEN {
+        return Err(InputError::new(format!("the query is longer than {MAX_LEN} bytes")));
+    }
+    let mut parser = Parser { tokens: tokenize(text)?, at: 0, depth: 0, operators: 0 };
     let query = parser.query()?;
     parser.eat(";");
     match parser.peek() {
@@ -21,10 +27,31 @@ pub(crate) fn parse(text: &str) -> Result<Query> {
     }
 }
 
+/// Finds the byte range of the collection and of each stage. A `group` and its `agg` are one stage.
+///
+/// Only the tokens must be valid, so an editor can use it on a query that is not complete.
+pub fn stages(text: &str) -> Result<Vec<Span>> {
+    let mut stages: Vec<Span> = Vec::new();
+    let mut open_group = false;
+    let tokens = tokenize(text)?;
+    for part in tokens.split(|(token, _)| *token == Token::Symbol("|")) {
+        let part = part.strip_suffix(&[(Token::End, text.len()..text.len())]).unwrap_or(part);
+        let (Some((first, start)), Some((_, end))) = (part.first(), part.last()) else { continue };
+        let starts_with = |name| matches!(first, Token::Word(w) if w.eq_ignore_ascii_case(name));
+        match stages.last_mut() {
+            Some(group) if open_group && starts_with("agg") => group.end = end.end,
+            _ => stages.push(start.start..end.end),
+        }
+        open_group = stages.len() > 1 && starts_with("group");
+    }
+    Ok(stages)
+}
+
 struct Parser {
     tokens: Vec<(Token, Span)>,
     at: usize,
     depth: usize,
+    operators: usize,
 }
 
 impl Parser {
@@ -136,12 +163,14 @@ impl Parser {
         let mut left = self.unary()?;
         loop {
             if min_level <= 3 && self.at_in() {
+                self.count_operator()?;
                 left = self.in_list(left)?;
                 continue;
             }
             let Some((op, level)) = self.operator().filter(|(_, level)| *level >= min_level) else {
                 break;
             };
+            self.count_operator()?;
             self.at += 1;
             let right = self.binary(level + 1)?;
             if level == 3 && self.operator().is_some_and(|(_, next)| next == 3) {
@@ -152,6 +181,16 @@ impl Parser {
         }
         self.depth -= 1;
         Ok(left)
+    }
+
+    fn count_operator(&mut self) -> Result<()> {
+        self.operators += 1;
+        if self.operators <= MAX_OPERATORS {
+            return Ok(());
+        }
+        Err(InputError::new("the query has too many operators")
+            .hint("use a list: status in [\"a\", \"b\"]")
+            .at(self.span()))
     }
 
     fn operator(&self) -> Option<(BinaryOp, u8)> {
@@ -332,4 +371,18 @@ fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
     value.ok_or_else(|| {
         InputError::new(format!("the number {digits} is too large")).at(span.clone())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stages;
+
+    #[test]
+    fn stages_keep_a_group_with_its_agg() {
+        let text = "orders | where note = 'a | b' | group status | agg count() | take 5 |";
+        let parts: Vec<&str> =
+            stages(text).expect("the text is valid").into_iter().map(|s| &text[s]).collect();
+        let expected = ["orders", "where note = 'a | b'", "group status | agg count()", "take 5"];
+        assert_eq!(parts, expected);
+    }
 }
