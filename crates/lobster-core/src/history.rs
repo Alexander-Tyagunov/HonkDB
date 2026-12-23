@@ -3,19 +3,23 @@
 //! A change is all that one caller does in one transaction. Its log line is in the tree `changes`.
 //! For each record that it touched, the tree `history/<collection>` has the state before it. The
 //! state after it is the state before the next change of the record, or the record of today.
+//!
+//! New records have no state before, and most of them come in a row. A run is one entry for all of
+//! them: the first id and the number of ids. The tree `created/<collection>` finds the run of a
+//! record. A run has only ids that no record had before, so two runs never have the same id.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
 
-use lobster_store::{Direction, Feature};
+use lobster_store::{Direction, Feature, Tree};
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::Catalog;
-use crate::database::{SCHEMA_TREE, damaged_schema, decode_u64};
+use crate::database::{SCHEMA_TREE, damaged_schema};
 use crate::dry_run::FullRecord;
 use crate::error::InputError;
 use crate::record::{self, Reader};
-use crate::{Collection, Database, Result, Snapshot, Timestamp, Type, Value, Writer};
+use crate::{Collection, Database, Result, Timestamp, Type, Value, Writer, keys};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
 pub(crate) const LOG_KEY: &[u8] = b"history";
@@ -31,6 +35,8 @@ const DEFAULT_DAYS: u32 = 90;
 const ABSENT: u8 = 0;
 const RECORD: u8 = 1;
 pub(crate) const PURGED: u8 = 2;
+/// Not a state: the number of new records from this id.
+pub(crate) const RUN: u8 = 3;
 
 /// The most characters of a name or a reason in the log.
 const MAX_LOG_TEXT: usize = 500;
@@ -115,6 +121,8 @@ pub(crate) struct OpenChange {
     schema: bool,
     records: u64,
     pub(crate) log: Option<Log>,
+    /// For a collection: the first id and the number of ids of the run that still grows.
+    pub(crate) runs: BTreeMap<usize, (u64, u64)>,
 }
 
 /// A time in the file is a number.
@@ -137,6 +145,18 @@ mod micros {
 impl Collection {
     pub(crate) fn history_tree(&self) -> String {
         format!("history/{}", self.number)
+    }
+
+    pub(crate) fn created_tree(&self) -> String {
+        format!("created/{}", self.number)
+    }
+
+    /// Reads an entry of the history: its number of records, and their state.
+    pub(crate) fn entry(&self, bytes: &[u8]) -> Result<(u64, State)> {
+        match bytes.split_first() {
+            Some((&RUN, count)) => Ok((decode_number(count)?, State::Absent)),
+            _ => Ok((1, self.state(bytes)?)),
+        }
     }
 
     /// Reads a state with the names and the types of today.
@@ -189,6 +209,36 @@ pub(crate) fn all_of(first: u64) -> Range<Vec<u8>> {
     two(first, 0)..two(first.saturating_add(1), 0)
 }
 
+/// New records of one change.
+pub(crate) struct Run {
+    pub(crate) number: u64,
+    pub(crate) first: u64,
+    pub(crate) count: u64,
+}
+
+pub(crate) fn is_run(state: &[u8]) -> bool {
+    state.first() == Some(&RUN)
+}
+
+pub(crate) fn read_run(first: &[u8], bytes: &[u8]) -> Result<Run> {
+    let (number, count) = parts(bytes)?;
+    let first = decode_number(first)?;
+    // The end of a run must be a number too.
+    match first.checked_add(count) {
+        Some(_) if count > 0 => Ok(Run { number, first, count }),
+        _ => Err(damaged_schema()),
+    }
+}
+
+/// Finds the run that has this id.
+pub(crate) fn find_run(created: &Tree<'_>, id: u64) -> Result<Option<Run>> {
+    let end = id.saturating_add(1).to_be_bytes();
+    let mut range = created.range(&[], Some(&end), Direction::Reverse)?;
+    let Some(entry) = range.next_entry()? else { return Ok(None) };
+    let run = read_run(entry.key(), &entry.value()?)?;
+    Ok((id - run.first < run.count).then_some(run))
+}
+
 pub(crate) fn no_history() -> InputError {
     InputError::new("this database keeps no history")
         .hint("turn it on with: lobster history DB --keep 90")
@@ -199,7 +249,7 @@ pub(crate) fn read_info(number: u64, bytes: &[u8]) -> Result<ChangeInfo> {
     Ok(ChangeInfo { number, ..info })
 }
 
-fn read_log(bytes: Option<&[u8]>) -> Result<Log> {
+pub(crate) fn read_log(bytes: Option<&[u8]>) -> Result<Log> {
     let Some(bytes) = bytes else {
         return Ok(Log { first: 1, last: 0, last_at: Timestamp::EPOCH });
     };
@@ -279,9 +329,30 @@ impl Writer<'_> {
             return Ok(());
         }
         let number = self.log()?.last + 1;
-        let tree = self.catalog.collections[c].history_tree();
+        if is_new {
+            self.change.records += 1;
+            if let Some((first, count)) = self.change.runs.get_mut(&c)
+                && *first + *count == id
+            {
+                *count += 1;
+                return Ok(());
+            }
+            self.write_run(c)?;
+            self.change.runs.insert(c, (id, 1));
+            return Ok(());
+        }
+        let collection = &self.catalog.collections[c];
+        let is_in = |(first, count): &(u64, u64)| (*first..first + count).contains(&id);
+        if self.change.runs.get(&c).is_some_and(is_in) {
+            return Ok(());
+        }
+        let run = find_run(&self.txn.tree(&collection.created_tree())?, id)?;
+        if run.is_some_and(|run| run.number == number) {
+            return Ok(());
+        }
+        let tree = collection.history_tree();
         let key = two(number, id);
-        if !is_new && self.txn.tree(&tree)?.get(&key)?.is_some() {
+        if self.txn.tree(&tree)?.get(&key)?.is_some() {
             return Ok(());
         }
         let mut state = vec![ABSENT];
@@ -294,8 +365,22 @@ impl Writer<'_> {
         self.change_index(c, HISTORY_SLOT, two(id, number), true)
     }
 
+    fn write_run(&mut self, c: usize) -> Result<()> {
+        let Some((first, count)) = self.change.runs.remove(&c) else { return Ok(()) };
+        let number = self.log()?.last + 1;
+        let collection = &self.catalog.collections[c];
+        let (states, created) = (collection.history_tree(), collection.created_tree());
+        let run = [&[RUN][..], &count.to_be_bytes()].concat();
+        self.txn.put(&states, &two(number, first), &run)?;
+        self.txn.put(&created, &keys::record(first), &two(number, count))?;
+        Ok(())
+    }
+
     /// Writes the log line of the change. The next call of a function starts a new change.
     pub(crate) fn finish_change(&mut self) -> Result<()> {
+        while let Some(c) = self.change.runs.keys().next().copied() {
+            self.write_run(c)?;
+        }
         let change = std::mem::take(&mut self.change);
         if self.catalog.history.is_none() || !(change.schema || change.records > 0) {
             return Ok(());
@@ -334,166 +419,6 @@ pub(crate) fn no_change(number: u64, log: &Log) -> InputError {
 
 pub(crate) fn decode_number(key: &[u8]) -> Result<u64> {
     key.try_into().map(u64::from_be_bytes).map_err(|_| damaged_schema())
-}
-
-impl Snapshot {
-    fn log(&self) -> Result<Log> {
-        if self.catalog().history.is_none() {
-            return Err(no_history().into());
-        }
-        read_log(self.tree(SCHEMA_TREE)?.get(LOG_KEY)?.as_deref())
-    }
-
-    /// The last changes, the newest first. `before` gives only changes with a lower number.
-    pub fn changes(&self, before: Option<u64>, limit: usize) -> Result<Vec<ChangeInfo>> {
-        let log = self.log()?;
-        let end = before.unwrap_or(u64::MAX).to_be_bytes();
-        let tree = self.tree(CHANGES_TREE)?;
-        let mut range = tree.range(&log.first.to_be_bytes(), Some(&end), Direction::Reverse)?;
-        let mut changes = Vec::new();
-        while changes.len() < limit
-            && let Some(entry) = range.next_entry()?
-        {
-            changes.push(read_info(decode_number(entry.key())?, &entry.value()?)?);
-        }
-        Ok(changes)
-    }
-
-    /// The log line of one change.
-    pub fn change(&self, number: u64) -> Result<ChangeInfo> {
-        let log = self.log()?;
-        let line = self.tree(CHANGES_TREE)?.get(&number.to_be_bytes())?;
-        match line.filter(|_| number >= log.first) {
-            Some(line) => read_info(number, &line),
-            None => Err(no_change(number, &log).into()),
-        }
-    }
-
-    /// The records of one change, with their states before and after it.
-    pub fn changed_records(&self, number: u64, limit: usize) -> Result<Vec<RecordChange>> {
-        let change = self.change(number)?;
-        let mut found = Vec::new();
-        for collection in &self.catalog().collections {
-            let tree = self.tree(&collection.history_tree())?;
-            let keys = all_of(number);
-            let mut range = tree.range(&keys.start, Some(&keys.end), Direction::Forward)?;
-            while found.len() < limit
-                && let Some(entry) = range.next_entry()?
-            {
-                let (_, id) = parts(entry.key())?;
-                let before = collection.state(&entry.value()?)?;
-                found.push(RecordChange {
-                    change: change.clone(),
-                    collection: collection.name.clone(),
-                    id,
-                    before,
-                    after: self.state_after(collection, id, number)?,
-                });
-            }
-        }
-        Ok(found)
-    }
-
-    /// The changes of one record, the newest first.
-    pub fn record_history(
-        &self,
-        collection: &str,
-        id: u64,
-        limit: usize,
-    ) -> Result<Vec<RecordChange>> {
-        let log = self.log()?;
-        let collection = self.catalog().collection(collection)?;
-        let index = self.tree(&collection.index_tree(HISTORY_SLOT))?;
-        let states = self.tree(&collection.history_tree())?;
-        let mut range =
-            index.range(&two(id, log.first), Some(&all_of(id).end), Direction::Reverse)?;
-        let mut found: Vec<RecordChange> = Vec::new();
-        while found.len() < limit
-            && let Some(entry) = range.next_entry()?
-        {
-            let (_, number) = parts(entry.key())?;
-            let state = states.get(&two(number, id))?.ok_or_else(damaged_schema)?;
-            let after = match found.last() {
-                Some(later) => later.before.clone(),
-                None => self.state_now(collection, id)?,
-            };
-            found.push(RecordChange {
-                change: self.change(number)?,
-                collection: collection.name.clone(),
-                id,
-                before: collection.state(&state)?,
-                after,
-            });
-        }
-        Ok(found)
-    }
-
-    fn state_after(&self, collection: &Collection, id: u64, number: u64) -> Result<State> {
-        let index = self.tree(&collection.index_tree(HISTORY_SLOT))?;
-        let mut range =
-            index.range(&two(id, number + 1), Some(&all_of(id).end), Direction::Forward)?;
-        let Some(next) = range.next_entry()? else {
-            return self.state_now(collection, id);
-        };
-        let (_, number) = parts(next.key())?;
-        let states = self.tree(&collection.history_tree())?;
-        collection.state(&states.get(&two(number, id))?.ok_or_else(damaged_schema)?)
-    }
-
-    fn state_now(&self, collection: &Collection, id: u64) -> Result<State> {
-        let Some(mut record) = self.full_record(&collection.name, id)? else {
-            return Ok(State::Absent);
-        };
-        record.truncate(collection.fields.len());
-        Ok(State::Record(record))
-    }
-}
-
-/// Checks the log and all states. Without a history, there must be none.
-pub(crate) fn check_history(snapshot: &Snapshot) -> Result<()> {
-    let catalog: &Catalog = snapshot.catalog();
-    let changes = snapshot.tree(CHANGES_TREE)?;
-    let log = read_log(snapshot.tree(SCHEMA_TREE)?.get(LOG_KEY)?.as_deref())?;
-    let mut range = changes.range(&[], None, Direction::Forward)?;
-    let (mut last, mut last_at) = (None, Timestamp::EPOCH);
-    while let Some(entry) = range.next_entry()? {
-        let info = read_info(decode_number(entry.key())?, &entry.value()?)?;
-        if last.is_some_and(|last| info.number != last + 1) || info.at < last_at {
-            return Err(damaged_schema());
-        }
-        (last, last_at) = (Some(info.number), info.at);
-    }
-    // Only the first change can be a part of one, while it goes away.
-    let is_right = match last {
-        Some(last) => {
-            last == log.last
-                && [1, 2].contains(&(changes.len() + log.first).saturating_sub(log.last))
-        }
-        None => log.first == log.last + 1,
-    };
-    if !is_right || (catalog.history.is_none() && last.is_some()) {
-        return Err(damaged_schema());
-    }
-    let first = (log.last + 1).saturating_sub(changes.len());
-    for collection in &catalog.collections {
-        let states = snapshot.tree(&collection.history_tree())?;
-        let index = snapshot.tree(&collection.index_tree(HISTORY_SLOT))?;
-        if states.len() != index.len() {
-            return Err(damaged_schema());
-        }
-        let next = snapshot.tree(SCHEMA_TREE)?.get(collection.next_id_key().as_bytes())?;
-        let next = next.map_or(Ok(1), |bytes| decode_u64(&bytes))?;
-        let mut range = states.range(&[], None, Direction::Forward)?;
-        while let Some(entry) = range.next_entry()? {
-            let (number, id) = parts(entry.key())?;
-            collection.state(&entry.value()?)?;
-            let is_known = (first..=log.last).contains(&number) && (1..next).contains(&id);
-            if !is_known || index.get(&two(id, number))?.is_none() {
-                return Err(damaged_schema());
-            }
-        }
-    }
-    Ok(())
 }
 
 impl Database {

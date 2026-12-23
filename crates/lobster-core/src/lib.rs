@@ -26,6 +26,7 @@ mod decimal;
 mod dry_run;
 mod error;
 mod history;
+mod history_read;
 mod keys;
 mod money;
 mod numbers;

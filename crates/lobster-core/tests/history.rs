@@ -162,10 +162,7 @@ fn a_purge_leaves_no_state_of_the_record() {
     db.change(|w| w.purge("bills", 1)).unwrap();
     let wanted =
         [line(4, "Purged", "Absent"), line(3, "Purged", "Purged"), line(2, "Absent", "Purged")];
-    let mut found = story(&test, 1);
-    // Also the state before the first change is gone, though it had no data.
-    assert_eq!(std::mem::replace(&mut found[2].1, "Absent".into()), "Purged");
-    assert_eq!(found, wanted);
+    assert_eq!(story(&test, 1), wanted);
     assert!(undo(&test, 4).unwrap_err().contains("removed for ever"));
     let error = db.change(|w| w.purge("bills", 99)).unwrap_err();
     assert!(error.to_string().contains("no record 99"));
@@ -208,4 +205,47 @@ fn an_upgrade_and_a_backup_keep_the_history() {
         copy.read().unwrap().get("bills", 1).unwrap().unwrap().value("code").unwrap().into_owned();
     assert_eq!(old, Value::Str("a".into()));
     copy.check().unwrap();
+}
+
+#[test]
+fn new_records_in_a_row_are_one_entry() {
+    let test = bills("runs");
+    let db = &test.db;
+    let pages = || db.check().unwrap().live_pages;
+    let before = pages();
+    // Two collections in turn, a gap in the ids, and records that change again in this change.
+    db.change(|w| {
+        w.create_collection("notes", vec![Field::new("n", Type::Int)])?;
+        for n in 0..1000 {
+            w.insert("notes", None, &[Value::Int(n)])?;
+            if n % 100 == 0 {
+                add(w, &json!({ "code": format!("n{n}") }))?;
+            }
+        }
+        w.insert("notes", Some(5000), &[Value::Null])?;
+        w.insert("notes", Some(3000), &[Value::Null])?;
+        w.insert("notes", None, &[Value::Null])?;
+        for id in [1, 5000, 3000] {
+            w.update("notes", id, &[(0, Value::Int(-1))])?;
+        }
+        w.delete("notes", 5001)
+    })
+    .unwrap();
+    assert!(pages() - before < 15, "{before} {}", pages());
+    let snapshot = db.read().unwrap();
+    assert_eq!(snapshot.change(3).unwrap().records, 1013);
+    assert_eq!(snapshot.changed_records(3, 5000).unwrap().len(), 1013);
+    assert_eq!(snapshot.changed_records(3, 7).unwrap().len(), 7);
+    for id in [1, 500, 1000, 3000, 5000, 5001] {
+        let changes = snapshot.record_history("notes", id, 9).unwrap();
+        assert_eq!(changes.len(), 1, "{id}");
+        assert_eq!(changes[0].before, State::Absent);
+        assert_eq!(changes[0].after == State::Absent, id == 5001);
+    }
+    assert!(snapshot.record_history("notes", 1001, 9).unwrap().is_empty());
+    db.change(|w| w.update("notes", 500, &[(0, Value::Null)])).unwrap();
+    assert!(undo(&test, 3).unwrap_err().contains("notes 500 changed again in change 4"));
+    undo(&test, 4).unwrap();
+    // The undo of a change also is a change of the record.
+    assert!(undo(&test, 3).unwrap_err().contains("in change 5"));
 }

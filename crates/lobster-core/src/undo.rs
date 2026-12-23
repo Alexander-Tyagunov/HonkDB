@@ -8,7 +8,7 @@ use crate::database::{SCHEMA_TREE, damaged_schema};
 use crate::error::InputError;
 use crate::history::{
     CHANGES_TREE, HISTORY_SLOT, History, LOG_KEY, Log, PURGED, State, all_of, decode_number,
-    no_change, no_history, parts, read_info, two,
+    is_run, no_change, no_history, parts, read_info, two,
 };
 use crate::time::MICROS_PER_DAY;
 use crate::{Result, Writer, keys};
@@ -44,25 +44,31 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Removes at most `room` states of a collection, and returns how many.
+    /// Removes at most `room` entries of a collection, and returns how many.
     fn remove_states(&mut self, c: usize, range: &Range<Vec<u8>>, room: usize) -> Result<usize> {
-        let tree = self.catalog.collections[c].history_tree();
+        let collection = &self.catalog.collections[c];
+        let (tree, created) = (collection.history_tree(), collection.created_tree());
         let mut found = Vec::new();
         let states = self.txn.tree(&tree)?;
         let mut range = states.range(&range.start, Some(&range.end), Direction::Forward)?;
         while found.len() < room
             && let Some(entry) = range.next_entry()?
         {
-            found.push(parts(entry.key())?);
+            found.push((parts(entry.key())?, is_run(&entry.value()?)));
         }
-        for (number, id) in &found {
+        for ((number, id), is_run) in &found {
             self.txn.delete(&tree, &two(*number, *id))?;
-            self.change_index(c, HISTORY_SLOT, two(*id, *number), false)?;
+            if *is_run {
+                self.txn.delete(&created, &keys::record(*id))?;
+            } else {
+                self.change_index(c, HISTORY_SLOT, two(*id, *number), false)?;
+            }
         }
         Ok(found.len())
     }
 
     pub(crate) fn remove_history(&mut self) -> Result<()> {
+        self.change.runs.clear();
         let all = two(0, 0)..two(u64::MAX, u64::MAX);
         for c in 0..self.catalog.collections.len() {
             while self.remove_states(c, &all, 10_000)? > 0 {}
@@ -111,8 +117,13 @@ impl Writer<'_> {
             let keys = all_of(number);
             let mut range = states.range(&keys.start, Some(&keys.end), Direction::Forward)?;
             while let Some(entry) = range.next_entry()? {
-                let (_, id) = parts(entry.key())?;
-                let name = &collection.name;
+                let (_, first) = parts(entry.key())?;
+                let (count, before) = collection.entry(&entry.value()?)?;
+                found
+                    .extend((first..first.saturating_add(count)).map(|id| (c, id, before.clone())));
+            }
+            for (_, id, _) in found.iter().filter(|(of, ..)| *of == c) {
+                let (id, name) = (*id, &collection.name);
                 let end = all_of(id).end;
                 let mut later =
                     index.range(&two(id, number + 1), Some(&end), Direction::Reverse)?;
@@ -126,7 +137,6 @@ impl Writer<'_> {
                     };
                     return Err(InputError::new(error).hint(hint).into());
                 }
-                found.push((c, id, collection.state(&entry.value()?)?));
             }
         }
         for (c, id, before) in &found {
@@ -203,8 +213,10 @@ mod tests {
             w.set_history(Some(History { days: Some(30) }))
         })
         .unwrap();
-        // The second change is larger than the part that one commit removes.
+        // The third change is larger than the part that one commit removes.
         db.change(|w| (0..1500).try_for_each(|n| w.insert("a", None, &[Value::Int(n)]).map(drop)))
+            .unwrap();
+        db.change(|w| (1..=1500).try_for_each(|id| w.update("a", id, &[(0, Value::Null)])))
             .unwrap();
         let update = |days: i64, n: i64| {
             db.change(move |w| {
@@ -222,14 +234,14 @@ mod tests {
             changes.iter().map(|change| change.number).collect::<Vec<_>>()
         };
         update(29, -1);
-        assert_eq!(numbers(), [3, 2, 1]);
-        // Half of the second change is still in the file, but no one can use it.
+        assert_eq!(numbers(), [4, 3, 2, 1]);
+        // A part of the third change is still in the file, but no one can use it.
         update(31, -2);
-        assert_eq!(numbers(), [4, 3]);
-        assert!(db.change(|w| w.undo(2)).unwrap_err().to_string().contains("no change 2"));
+        assert_eq!(numbers(), [5, 4]);
+        assert!(db.change(|w| w.undo(3)).unwrap_err().to_string().contains("no change 3"));
         assert_eq!(db.read().unwrap().record_history("a", 1500, 9).unwrap(), []);
         update(31, -3);
-        assert_eq!(numbers(), [5, 4, 3]);
+        assert_eq!(numbers(), [6, 5, 4]);
         let states = |db: &Database| {
             let snapshot = db.read().unwrap();
             let tree = snapshot.catalog().collection("a").unwrap().history_tree();

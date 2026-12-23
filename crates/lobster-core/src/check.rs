@@ -4,7 +4,7 @@ use lobster_store::{Direction, Error as StoreError, Tree};
 
 use crate::conditions::broken_check;
 use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
-use crate::history::check_history;
+use crate::history_read::check_history;
 use crate::numbers::{Numbers, check_numbers};
 use crate::record::Reader;
 use crate::writer::check_values;
