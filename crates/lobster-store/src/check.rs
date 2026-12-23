@@ -1,0 +1,122 @@
+//! A full integrity check.
+
+use crate::btree::MAX_DEPTH;
+use crate::meta::FIRST_DATA_PAGE;
+use crate::page::{Kind, LeafValue, PageId};
+use crate::pages::{PageSource, read_overflow, walk_overflow};
+use crate::store::Store;
+use crate::txn::TreeState;
+use crate::{Error, Result};
+
+/// The page counts that [`Store::check`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckReport {
+    /// Pages of trees and large values.
+    pub live: u64,
+    /// Pages of the freelist, and pages that wait for reuse.
+    pub free: u64,
+}
+
+impl Store {
+    /// Reads all trees and checks that each page has exactly one owner.
+    /// It blocks writers while it runs.
+    pub fn check(&self) -> Result<CheckReport> {
+        let state = self.lock_writer();
+        let seen = vec![false; state.meta.page_count as usize];
+        let mut checker = Checker { source: self.disk(), seen, last: None };
+
+        let mut trees = Vec::new();
+        checker.tree(state.meta.root, &mut |value| {
+            trees.push(TreeState::decode(value)?);
+            Ok(())
+        })?;
+        for tree in trees {
+            let mut len = 0;
+            checker.tree(tree.root, &mut |_| {
+                len += 1;
+                Ok(())
+            })?;
+            if len != tree.len {
+                return Err(Error::Corrupt(format!("a tree has {len} keys, not {}", tree.len)));
+            }
+        }
+        let live = checker.count();
+        let pending = state.free.pending.iter().flat_map(|batch| &batch.pages);
+        for &id in state.free.reusable.iter().chain(&state.free.chain).chain(pending) {
+            checker.mark(id)?;
+        }
+        let total = checker.count();
+        let expected = state.meta.page_count - FIRST_DATA_PAGE;
+        if total != expected {
+            return Err(Error::Corrupt(format!("{} pages have no owner", expected - total)));
+        }
+        Ok(CheckReport { live, free: total - live })
+    }
+}
+
+struct Checker<'s> {
+    source: &'s dyn PageSource,
+    seen: Vec<bool>,
+    /// The last key of the current tree.
+    last: Option<Vec<u8>>,
+}
+
+type Visit<'v> = dyn FnMut(&[u8]) -> Result<()> + 'v;
+
+impl Checker<'_> {
+    fn mark(&mut self, id: PageId) -> Result<()> {
+        match self.seen.get_mut(id as usize) {
+            Some(seen) if id >= FIRST_DATA_PAGE && !*seen => {
+                *seen = true;
+                Ok(())
+            }
+            _ => Err(Error::Corrupt(format!("page {id} has two owners or is out of range"))),
+        }
+    }
+
+    fn count(&self) -> u64 {
+        self.seen.iter().filter(|s| **s).count() as u64
+    }
+
+    fn after_last(&self, key: &[u8], id: PageId) -> Result<()> {
+        if self.last.as_deref().is_some_and(|last| last >= key) {
+            return Err(Error::Corrupt(format!("page {id} has keys in the wrong order")));
+        }
+        Ok(())
+    }
+
+    fn tree(&mut self, root: PageId, visit: &mut Visit<'_>) -> Result<()> {
+        self.last = None;
+        if root == 0 { Ok(()) } else { self.node(root, 0, visit) }
+    }
+
+    fn node(&mut self, id: PageId, depth: usize, visit: &mut Visit<'_>) -> Result<()> {
+        self.mark(id)?;
+        let page = self.source.page(id)?;
+        if page.is(Kind::Branch) && depth < MAX_DEPTH {
+            for i in 0..page.count() {
+                if i > 0 {
+                    self.after_last(page.key(i), id)?;
+                }
+                self.node(page.child(i), depth + 1, visit)?;
+            }
+            return Ok(());
+        }
+        page.expect(Kind::Leaf, id)?;
+        for i in 0..page.count() {
+            let key = page.key(i);
+            self.after_last(key, id)?;
+            self.last = Some(key.to_vec());
+            match page.value(i) {
+                LeafValue::Inline(value) => visit(value)?,
+                LeafValue::Overflow { head, len } => {
+                    let mut chain = Vec::new();
+                    walk_overflow(self.source, head, len, |id, _| chain.push(id))?;
+                    chain.into_iter().try_for_each(|id| self.mark(id))?;
+                    visit(&read_overflow(self.source, head, len)?)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

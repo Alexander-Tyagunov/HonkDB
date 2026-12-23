@@ -1,0 +1,66 @@
+use std::{fmt, io};
+
+/// The result type of this crate.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A storage failure.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// The operating system reported a failure.
+    Io(io::Error),
+    /// Another process has the file open.
+    Locked,
+    /// The file is not a database, or its content is damaged.
+    Corrupt(String),
+    /// The file uses a format version that this build cannot read.
+    UnsupportedVersion(u32),
+    /// The key is longer than [`crate::MAX_KEY_LEN`].
+    KeyTooLong(usize),
+    /// The value is too long to store.
+    ValueTooLong(usize),
+    /// All reader slots are in use.
+    TooManyReaders,
+    /// An earlier change in this transaction failed, so it cannot be committed.
+    TransactionFailed,
+    /// A commit failed after it started to write the meta page.
+    /// Open the file again to find the last durable state.
+    CommitUnknown,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "i/o error: {e}"),
+            Self::Locked => f.write_str("the database is open in another process"),
+            Self::Corrupt(what) => write!(f, "the file is damaged or is not a database: {what}"),
+            Self::UnsupportedVersion(v) => write!(f, "file format version {v} is not supported"),
+            Self::KeyTooLong(n) => {
+                write!(f, "key has {n} bytes, the maximum is {}", crate::MAX_KEY_LEN)
+            }
+            Self::ValueTooLong(n) => write!(f, "value has {n} bytes, the maximum is 2 GiB"),
+            Self::TooManyReaders => f.write_str("too many concurrent readers"),
+            Self::TransactionFailed => {
+                f.write_str("an earlier change failed, start the transaction again")
+            }
+            Self::CommitUnknown => {
+                f.write_str("a commit failed and its result is unknown, open the database again")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}

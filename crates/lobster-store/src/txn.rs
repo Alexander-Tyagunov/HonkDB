@@ -1,0 +1,234 @@
+//! Read and write transactions over named trees.
+//!
+//! The catalog is a tree that maps each tree name to its root page and length.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, MutexGuard};
+
+use crate::meta::Meta;
+use crate::page::{MAX_KEY_LEN, PageId, read_u64};
+use crate::pages::{Bytes, PageSource, Workspace};
+use crate::range::{Direction, Range, position};
+use crate::snapshot::Lease;
+use crate::store::{Shared, WriterState};
+use crate::{Error, Result, btree};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TreeState {
+    pub(crate) root: PageId,
+    pub(crate) len: u64,
+}
+
+impl TreeState {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != 16 {
+            return Err(Error::Corrupt("a catalog entry has a wrong size".into()));
+        }
+        Ok(Self { root: read_u64(bytes, 0), len: read_u64(bytes, 8) })
+    }
+
+    fn encode(self) -> [u8; 16] {
+        let mut out = [0; 16];
+        out[..8].copy_from_slice(&self.root.to_le_bytes());
+        out[8..].copy_from_slice(&self.len.to_le_bytes());
+        out
+    }
+
+    fn load(source: &dyn PageSource, catalog: PageId, name: &str) -> Result<Self> {
+        let entry = btree::get(source, catalog, name.as_bytes())?;
+        entry.map_or(Ok(Self::default()), |bytes| Self::decode(&bytes))
+    }
+}
+
+/// A consistent view of one commit. It keeps its pages from reuse until it is dropped.
+pub struct ReadTxn {
+    shared: Arc<Shared>,
+    lease: Lease,
+}
+
+impl ReadTxn {
+    pub(crate) fn start(shared: Arc<Shared>) -> Result<Self> {
+        let lease = shared.snapshots.acquire()?;
+        Ok(Self { shared, lease })
+    }
+
+    /// The number of the commit that this transaction sees.
+    pub fn txid(&self) -> u64 {
+        self.lease.txid
+    }
+
+    /// Opens a named tree. A name that does not exist gives an empty tree.
+    pub fn tree(&self, name: &str) -> Result<Tree<'_>> {
+        let state = TreeState::load(&self.shared.disk, self.lease.root, name)?;
+        Ok(Tree { source: &self.shared.disk, state })
+    }
+}
+
+impl Drop for ReadTxn {
+    fn drop(&mut self) {
+        self.shared.snapshots.release(self.lease);
+    }
+}
+
+/// A read view of one named tree.
+#[derive(Clone, Copy)]
+pub struct Tree<'t> {
+    source: &'t dyn PageSource,
+    state: TreeState,
+}
+
+impl<'t> Tree<'t> {
+    /// Finds a value.
+    pub fn get(&self, key: &[u8]) -> Result<Option<Bytes>> {
+        btree::get(self.source, self.state.root, key)
+    }
+
+    /// The number of keys. This does not read the tree.
+    pub fn len(&self) -> u64 {
+        self.state.len
+    }
+
+    /// Returns `true` when the tree has no keys.
+    pub fn is_empty(&self) -> bool {
+        self.state.len == 0
+    }
+
+    /// Scans `start <= key < end`. Without `end`, the scan goes to the last key.
+    pub fn range(
+        &self,
+        start: &[u8],
+        end: Option<&[u8]>,
+        direction: Direction,
+    ) -> Result<Range<'t>> {
+        Range::new(self.source, self.state.root, start, end, direction)
+    }
+
+    /// Estimates the number of keys in a range. It reads one path for each limit.
+    pub fn estimate(&self, start: &[u8], end: Option<&[u8]>) -> Result<u64> {
+        if self.state.root == 0 {
+            return Ok(0);
+        }
+        let low = position(self.source, self.state.root, start)?;
+        let high = end.map_or(Ok(1.0), |end| position(self.source, self.state.root, end))?;
+        Ok(((high - low).max(0.0) * self.state.len as f64).ceil() as u64)
+    }
+}
+
+/// The write transaction. Drop it without [`WriteTxn::commit`] to discard all changes.
+pub struct WriteTxn<'s> {
+    shared: &'s Shared,
+    pages: Workspace<'s>,
+    /// The catalog root of the last commit.
+    catalog: PageId,
+    changed: BTreeMap<String, TreeState>,
+    /// Set during each change. It stays set when the change stops halfway.
+    broken: bool,
+}
+
+impl<'s> WriteTxn<'s> {
+    pub(crate) fn start(shared: &'s Shared, state: MutexGuard<'s, WriterState>) -> Self {
+        let catalog = state.meta.root;
+        let pages = Workspace::new(&shared.disk, state);
+        Self { shared, pages, catalog, changed: BTreeMap::new(), broken: false }
+    }
+
+    /// Opens a named tree for reading. It includes the changes of this transaction.
+    pub fn tree(&self, name: &str) -> Result<Tree<'_>> {
+        let state = match self.changed.get(name) {
+            Some(state) => *state,
+            None => TreeState::load(&self.pages, self.catalog, name)?,
+        };
+        Ok(Tree { source: &self.pages, state })
+    }
+
+    /// Stores a value. Returns `true` when the key was new.
+    pub fn put(&mut self, tree: &str, key: &[u8], value: &[u8]) -> Result<bool> {
+        if key.len() > MAX_KEY_LEN {
+            return Err(Error::KeyTooLong(key.len()));
+        }
+        if value.len() >= 1 << 31 {
+            return Err(Error::ValueTooLong(value.len()));
+        }
+        let mut state = self.tree(tree)?.state;
+        self.begin_change()?;
+        let (root, added) = btree::put(&mut self.pages, state.root, key, value)?;
+        self.broken = false;
+        state.root = root;
+        state.len += u64::from(added);
+        self.remember(tree, state);
+        Ok(added)
+    }
+
+    /// Removes a key. Returns `false` when it does not exist.
+    pub fn delete(&mut self, tree: &str, key: &[u8]) -> Result<bool> {
+        let mut state = self.tree(tree)?.state;
+        self.begin_change()?;
+        let root = btree::delete(&mut self.pages, state.root, key)?;
+        self.broken = false;
+        let Some(root) = root else {
+            return Ok(false);
+        };
+        state.root = root;
+        state.len -= 1;
+        self.remember(tree, state);
+        Ok(true)
+    }
+
+    fn begin_change(&mut self) -> Result<()> {
+        if std::mem::replace(&mut self.broken, true) {
+            return Err(Error::TransactionFailed);
+        }
+        Ok(())
+    }
+
+    fn remember(&mut self, tree: &str, state: TreeState) {
+        match self.changed.get_mut(tree) {
+            Some(slot) => *slot = state,
+            None => {
+                self.changed.insert(tree.to_owned(), state);
+            }
+        }
+    }
+
+    /// Makes all changes durable and then visible to new readers.
+    ///
+    /// The order is: data pages, sync, meta page, sync, publish. A crash before
+    /// the meta page is complete leaves the previous commit as the last one.
+    ///
+    /// # Errors
+    ///
+    /// An error before the meta write discards the transaction. After a failed
+    /// meta write, each later write returns [`Error::CommitUnknown`].
+    pub fn commit(mut self) -> Result<()> {
+        if self.broken {
+            return Err(Error::TransactionFailed);
+        }
+        if self.pages.is_clean() {
+            return Ok(());
+        }
+        let mut root = self.catalog;
+        for (name, state) in std::mem::take(&mut self.changed) {
+            (root, _) = btree::put(&mut self.pages, root, name.as_bytes(), &state.encode())?;
+        }
+        let txid = self.pages.state.meta.txid + 1;
+        let free = self.pages.add_freelist(txid);
+        let freelist = free.chain.first().copied().unwrap_or(0);
+        let meta = Meta { txid, root, freelist, page_count: self.pages.page_count };
+
+        let file = &self.shared.disk.file;
+        self.pages.flush(txid)?;
+        file.sync()?;
+
+        self.pages.state.commit_unknown = true;
+        file.write(meta.slot(), meta.encode().bytes())?;
+        file.sync()?;
+        self.pages.state.commit_unknown = false;
+
+        // The cache must have the new pages before a reader can find them.
+        self.pages.share();
+        self.pages.state.free = free;
+        self.pages.state.meta = meta;
+        self.shared.snapshots.publish(txid, root);
+        Ok(())
+    }
+}

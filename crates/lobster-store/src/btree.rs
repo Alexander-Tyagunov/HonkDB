@@ -1,0 +1,232 @@
+//! Copy-on-write B+tree operations. A root of 0 is an empty tree.
+
+use std::sync::Arc;
+
+use crate::page::{
+    CAPACITY, Kind, LeafValue, MAX_CELL, Page, PageId, branch_cell, leaf_cell, needs_overflow,
+};
+use crate::pages::{Bytes, PageSource, Workspace, read_value};
+use crate::{Error, Result};
+
+/// A limit for the tree height. A deeper path means a loop in a damaged file.
+pub(crate) const MAX_DEPTH: usize = 32;
+/// A node with less data than this tries to merge with a sibling.
+const MERGE_BELOW: usize = CAPACITY / 4;
+
+struct Split {
+    key: Vec<u8>,
+    right: PageId,
+}
+
+/// Finds the leaf for `key`.
+fn find_leaf(source: &dyn PageSource, root: PageId, key: &[u8]) -> Result<Arc<Page>> {
+    let mut id = root;
+    for _ in 0..MAX_DEPTH {
+        let page = source.page(id)?;
+        if page.is(Kind::Leaf) {
+            return Ok(page);
+        }
+        page.expect(Kind::Branch, id)?;
+        id = child(&page, page.child_index(key), id)?;
+    }
+    Err(Error::Corrupt("a tree is too deep".into()))
+}
+
+pub(crate) fn child(page: &Page, i: usize, id: PageId) -> Result<PageId> {
+    if i < page.count() {
+        return Ok(page.child(i));
+    }
+    Err(Error::Corrupt(format!("branch page {id} is empty")))
+}
+
+pub(crate) fn get(source: &dyn PageSource, root: PageId, key: &[u8]) -> Result<Option<Bytes>> {
+    if root == 0 {
+        return Ok(None);
+    }
+    let leaf = find_leaf(source, root, key)?;
+    match leaf.search(key) {
+        Ok(i) => read_value(source, leaf, i).map(Some),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Stores a value. Returns the new root, and `true` when the key was new.
+pub(crate) fn put(
+    ws: &mut Workspace<'_>,
+    root: PageId,
+    key: &[u8],
+    value: &[u8],
+) -> Result<(PageId, bool)> {
+    let overflow = needs_overflow(key, value).then(|| ws.write_overflow(value));
+    let cell = leaf_cell(key, value, overflow);
+    let root = if root == 0 { ws.add(Page::new(Kind::Leaf)) } else { root };
+    let (left, split, added) = put_at(ws, root, key, &cell)?;
+    let root = match split {
+        None => left,
+        Some(split) => {
+            let mut page = Page::new(Kind::Branch);
+            page.insert_cell(0, &branch_cell(&[], left));
+            page.insert_cell(1, &branch_cell(&split.key, split.right));
+            ws.add(page)
+        }
+    };
+    Ok((root, added))
+}
+
+fn put_at(
+    ws: &mut Workspace<'_>,
+    id: PageId,
+    key: &[u8],
+    cell: &[u8],
+) -> Result<(PageId, Option<Split>, bool)> {
+    // Release the page before the change. A second owner would force a copy.
+    let page = ws.page(id)?;
+    if page.is(Kind::Leaf) {
+        let found = page.search(key);
+        drop(page);
+        let id = ws.cow(id)?;
+        if let Ok(i) = found {
+            remove_leaf_cell(ws, id, i)?;
+        }
+        let (Ok(i) | Err(i)) = found;
+        return Ok((id, insert_or_split(ws, id, i, cell), found.is_err()));
+    }
+    page.expect(Kind::Branch, id)?;
+    let i = page.child_index(key);
+    let old_child = child(&page, i, id)?;
+    drop(page);
+    let id = ws.cow(id)?;
+    let (new_child, split, added) = put_at(ws, old_child, key, cell)?;
+    ws.page_mut(id).set_child(i, new_child);
+    let split = split.and_then(|s| insert_or_split(ws, id, i + 1, &branch_cell(&s.key, s.right)));
+    Ok((id, split, added))
+}
+
+fn remove_leaf_cell(ws: &mut Workspace<'_>, id: PageId, i: usize) -> Result<()> {
+    if let LeafValue::Overflow { head, len } = ws.page_mut(id).value(i) {
+        ws.release_overflow(head, len)?;
+    }
+    ws.page_mut(id).remove_cell(i);
+    Ok(())
+}
+
+fn insert_or_split(ws: &mut Workspace<'_>, id: PageId, i: usize, cell: &[u8]) -> Option<Split> {
+    if ws.page_mut(id).insert_cell(i, cell) {
+        return None;
+    }
+    let old = ws.page_mut(id).clone();
+    let kind = if old.is(Kind::Leaf) { Kind::Leaf } else { Kind::Branch };
+    let mut cells: Vec<&[u8]> = (0..old.count()).map(|n| old.cell(n)).collect();
+    cells.insert(i, cell);
+
+    // An append fills the left page completely. This keeps sequential loads compact.
+    let middle = if i == old.count() { i } else { balanced_split(&cells) };
+    let (left, right) = (fill(kind, &cells[..middle]), fill(kind, &cells[middle..]));
+    let first = right.key(0);
+    let key = match kind {
+        Kind::Leaf => {
+            let last = left.key(left.count() - 1);
+            let common = first.iter().zip(last).take_while(|(a, b)| a == b).count();
+            first[..common + 1].to_vec()
+        }
+        _ => first.to_vec(),
+    };
+    *ws.page_mut(id) = left;
+    Some(Split { key, right: ws.add(right) })
+}
+
+/// Chooses the first position where the left half holds at least half of the bytes.
+fn balanced_split(cells: &[&[u8]]) -> usize {
+    let total: usize = cells.iter().map(|c| c.len() + 2).sum();
+    let mut left = 0;
+    let fits = cells.iter().take_while(|c| {
+        let more = left < total / 2;
+        left += c.len() + 2;
+        more
+    });
+    fits.count().clamp(1, cells.len() - 1)
+}
+
+fn fill(kind: Kind, cells: &[&[u8]]) -> Page {
+    let mut page = Page::new(kind);
+    for (i, cell) in cells.iter().enumerate() {
+        debug_assert!(cell.len() + 2 <= MAX_CELL);
+        assert!(page.insert_cell(i, cell), "each half of a split fits in a page");
+    }
+    page
+}
+
+/// Removes a key. Returns the new root, or `None` when the key does not exist.
+pub(crate) fn delete(ws: &mut Workspace<'_>, root: PageId, key: &[u8]) -> Result<Option<PageId>> {
+    if root == 0 || find_leaf(ws, root, key)?.search(key).is_err() {
+        return Ok(None);
+    }
+    let mut root = delete_at(ws, root, key)?;
+    loop {
+        let page = ws.page(root)?;
+        match page.count() {
+            0 => {
+                ws.release(root);
+                return Ok(Some(0));
+            }
+            1 if page.is(Kind::Branch) => {
+                ws.release(root);
+                root = page.child(0);
+            }
+            _ => return Ok(Some(root)),
+        }
+    }
+}
+
+fn delete_at(ws: &mut Workspace<'_>, id: PageId, key: &[u8]) -> Result<PageId> {
+    let page = ws.page(id)?;
+    let id = ws.cow(id)?;
+    if page.is(Kind::Leaf) {
+        let i = page.search(key).expect("the caller checked that the key exists");
+        drop(page);
+        remove_leaf_cell(ws, id, i)?;
+        return Ok(id);
+    }
+    let i = page.child_index(key);
+    let new_child = delete_at(ws, page.child(i), key)?;
+    ws.page_mut(id).set_child(i, new_child);
+    rebalance(ws, id, i)?;
+    Ok(id)
+}
+
+/// Drops child `i` when it is empty, or merges it with a sibling when it is small.
+fn rebalance(ws: &mut Workspace<'_>, parent: PageId, i: usize) -> Result<()> {
+    let page = ws.page(parent)?;
+    let small = ws.page(page.child(i))?;
+    if small.count() == 0 {
+        ws.release(page.child(i));
+        ws.page_mut(parent).remove_cell(i);
+        return Ok(());
+    }
+    if small.used() >= MERGE_BELOW || page.count() < 2 {
+        return Ok(());
+    }
+    let left_at = i.saturating_sub(1);
+    let (left_id, right_id) = (page.child(left_at), page.child(left_at + 1));
+    let (left, right) = (ws.page(left_id)?, ws.page(right_id)?);
+
+    // The first key of a branch is not used as a limit, so take the real limit from the parent.
+    let limit = page.key(left_at + 1);
+    let first = right.is(Kind::Branch).then(|| branch_cell(limit, right.child(0)));
+    let grown = first.as_ref().map_or(0, |c| c.len().saturating_sub(right.cell(0).len()));
+    if left.used() + right.used() + grown > CAPACITY {
+        return Ok(());
+    }
+    let left_id = ws.cow(left_id)?;
+    let merged = ws.page_mut(left_id);
+    for n in 0..right.count() {
+        let cell = first.as_deref().filter(|_| n == 0).unwrap_or_else(|| right.cell(n));
+        let at = merged.count();
+        assert!(merged.insert_cell(at, cell), "the size of the merged page was checked");
+    }
+    ws.release(right_id);
+    let parent = ws.page_mut(parent);
+    parent.set_child(left_at, left_id);
+    parent.remove_cell(left_at + 1);
+    Ok(())
+}
