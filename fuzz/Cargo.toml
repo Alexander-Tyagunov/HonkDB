@@ -1,0 +1,42 @@
+[package]
+name = "lobster-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# The fuzzer needs a nightly compiler, so it is not a part of the workspace.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+lobster-core = { path = "../crates/lobster-core" }
+lobster-import = { path = "../crates/lobster-import" }
+lobster-store = { path = "../crates/lobster-store" }
+
+[profile.release]
+debug = 1
+overflow-checks = true
+
+[[bin]]
+name = "file"
+path = "fuzz_targets/file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "query"
+path = "fuzz_targets/query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import"
+path = "fuzz_targets/import.rs"
+test = false
+doc = false
+bench = false
