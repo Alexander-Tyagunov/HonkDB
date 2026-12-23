@@ -97,6 +97,12 @@ pub(crate) struct Ready {
     rule: Rule,
 }
 
+impl Triggers {
+    pub(crate) fn is_running(&self) -> bool {
+        !self.running.is_empty()
+    }
+}
+
 impl Catalog {
     /// Checks the names and the types in the triggers of a collection.
     pub(crate) fn triggers(
@@ -208,6 +214,11 @@ impl Writer<'_> {
             result.map_err(|error| match error {
                 Error::Input(error) => {
                     let of = &self.catalog.collections[c].name;
+                    if self.change.limits.is_some() {
+                        // The error can have data that the client cannot see.
+                        let error = format!("the trigger '{name}' of {of} stopped this change");
+                        return InputError::new(error).into();
+                    }
                     let message = format!("the trigger '{name}' of {of}: {}", error.message);
                     InputError { message, span: None, ..error }.into()
                 }

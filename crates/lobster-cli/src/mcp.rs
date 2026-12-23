@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
-use lobster_core::{Database, Error, QueryOptions, Zone};
+use lobster_core::{Access, Database, Error, QueryOptions, Zone};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode,
     Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
@@ -68,6 +68,7 @@ pub struct Server {
     pub db: Database,
     /// For a client without a token, on the standard input.
     pub allow_writes: bool,
+    pub access: Option<Access>,
     pub max_memory: usize,
     pub max_time: Duration,
     pub disk: Disk,
@@ -90,12 +91,15 @@ struct QueryArgs {
 }
 
 /// Serves the database until the client closes the connection.
-pub fn run(db: Database, path: PathBuf, allow_writes: bool) -> Result<()> {
+pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Access>) -> Result<()> {
+    // A wrong role must not wait for the first call.
+    db.read_as(access.as_ref())?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let service = Server {
             db,
             allow_writes,
+            access,
             max_memory: MAX_MEMORY,
             max_time: TIMEOUT,
             disk: Disk::new(path),
@@ -108,19 +112,20 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool) -> Result<()> {
 }
 
 impl Server {
-    /// Who writes, or `None` for a client that can only read. Over HTTP, the token decides.
-    fn author(&self, context: &RequestContext<RoleServer>) -> Option<Author> {
-        match context.extensions.get::<hyper::http::request::Parts>() {
-            Some(request) => {
-                let client = request.extensions.get::<Client>()?;
-                (client.role >= Role::Write).then(|| client.author.clone())
-            }
-            // An agent never is the owner, so it cannot hide what it did.
-            None => self.allow_writes.then(|| Author { name: "agent".to_owned(), is_owner: false }),
+    /// The client. Over HTTP, the token decides.
+    fn client(&self, context: &RequestContext<RoleServer>) -> Result<Client, ErrorData> {
+        if let Some(request) = context.extensions.get::<hyper::http::request::Parts>() {
+            let client = request.extensions.get::<Client>().cloned();
+            return client.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None));
         }
+        let role = if self.allow_writes { Role::Write } else { Role::Read };
+        let access = self.access.clone();
+        let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
+        // An agent never is the owner, so it cannot hide what it did.
+        Ok(Client { author: Author { name, is_owner: false, access }, role })
     }
 
-    fn tools(allow_writes: bool) -> Vec<Tool> {
+    fn tools(&self, client: &Client) -> Vec<Tool> {
         let read = || ToolAnnotations::new().read_only(true).open_world(false);
         let mut tools = vec![
             Tool::new(
@@ -151,21 +156,23 @@ impl Server {
             .with_annotations(read()),
             read_file_tool().with_annotations(read()),
         ];
-        if allow_writes {
+        let access = client.author.access.as_ref();
+        let can_write = |access| self.db.read_as(Some(access)).is_ok_and(|view| view.can_write());
+        if client.role >= Role::Write && access.is_none_or(can_write) {
             tools.push(write_tool());
+        }
+        if client.role >= Role::Write && access.is_none() {
             tools.push(history_tool().with_annotations(read()));
         }
         tools
     }
 
-    fn call(
-        &self,
-        name: &str,
-        args: JsonObject,
-        author: Option<Author>,
-    ) -> Result<String, Failure> {
+    fn call(&self, name: &str, args: JsonObject, client: Client) -> Result<String, Failure> {
+        let access = client.author.access.clone();
+        let view = || self.db.read_as(access.as_ref());
+        let author = (client.role >= Role::Write).then_some(client.author);
         match name {
-            "describe" => Ok(describe::text(&self.db.read()?)?),
+            "describe" => Ok(describe::text(&view()?)?),
             "query" => {
                 let args: QueryArgs = parse(args)?;
                 let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
@@ -180,12 +187,12 @@ impl Server {
                         .transpose()
                         .map_err(Error::from)?,
                 };
-                let text = self.db.query(&args.query, &options)?.into_json_within(MAX_TEXT);
+                let text = view()?.query(&args.query, &options)?.into_json_within(MAX_TEXT);
                 text.ok_or_else(|| {
                     Failure::tool("the result is larger than 1 MiB: select fewer fields or rows")
                 })
             }
-            "read_file" => Ok(parse::<Place>(args)?.read_json(&self.db)?),
+            "read_file" => Ok(parse::<Place>(args)?.read_json(&view()?)?),
             "write" => match author {
                 Some(author) => {
                     let changes = parse::<Changes>(args)?;
@@ -198,8 +205,8 @@ impl Server {
                 }
                 None => Err(Failure::UnknownTool),
             },
-            "history" if author.is_some() => {
-                Ok(parse::<history::Request>(args)?.answer(&self.db.read()?)?)
+            "history" if author.as_ref().is_some_and(|author| author.access.is_none()) => {
+                Ok(parse::<history::Request>(args)?.answer(&view()?)?)
             }
             _ => Err(Failure::UnknownTool),
         }
@@ -245,7 +252,7 @@ fn change_fields() -> Json {
             "insert", "update", "delete", "create_collection", "create_index",
             "set_rules", "set_choices", "set_numbers",
             "set_currency", "set_checks", "set_computed",
-            "set_unique_together", "set_time_zone", "set_triggers", "set_schedules", "undo"
+            "set_unique_together", "set_time_zone", "set_triggers", "set_schedules", "set_roles", "undo"
         ] },
         "collection": { "type": "string" },
         "id": { "type": "integer", "description": "For update and delete" },
@@ -337,6 +344,21 @@ fn change_fields() -> Json {
                     "rule": {
                         "type": "string",
                         "description": "Such as: every day at 09:00 \"Europe/Berlin\" do update invoices where status = \"sent\" and due < today() set status = \"late\". Other times: every 15 minutes, every 2 hours, every weekday at 08:00, every monday, friday at 18:30, every month on 1 at 06:00, every month on last at 23:00. With skip missed before do, a run that is more than 10 minutes late does not happen. The actions are those of set_triggers, without new and old"
+                    }
+                },
+                "required": ["name", "rule"]
+            }
+        },
+        "roles": {
+            "type": "array",
+            "description": "For set_roles, which replaces all roles of the database. Only the owner can save them",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "rule": {
+                        "type": "string",
+                        "description": "Such as: read customers, products; write orders where owner = me(). me() is the name of the token. Who can write a record can read it. A collection that the rule does not name does not exist for the role"
                     }
                 },
                 "required": ["name", "rule"]
@@ -463,7 +485,7 @@ impl ServerHandler for Server {
         _: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(Self::tools(self.author(&context).is_some())))
+        Ok(ListToolsResult::with_all_items(self.tools(&self.client(&context)?)))
     }
 
     async fn call_tool(
@@ -471,10 +493,10 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let (server, author) = (self.clone(), self.author(&context));
+        let (server, client) = (self.clone(), self.client(&context)?);
         let (name, args) = (request.name.clone(), request.arguments.unwrap_or_default());
         // A long query must not stop the protocol loop.
-        let result = self.pool.run(move || server.call(&name, args, author)).await;
+        let result = self.pool.run(move || server.call(&name, args, client)).await;
         let result =
             result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))?;
         match result {

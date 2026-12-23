@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use lobster_core::{Database, Error, File, InputError, Value, encode_base64, write_copy};
+use lobster_core::{Database, Error, File, InputError, Snapshot, Value, encode_base64, write_copy};
 use serde::Deserialize;
 
 use crate::changes::Author;
@@ -56,12 +56,12 @@ impl Command {
                 let file = File::from_disk(&file, name.as_deref(), media_type.as_deref())
                     .with_context(|| format!("cannot use {}", file.display()))?;
                 let shown = file.to_string();
-                let author = Author { name: "command line".into(), is_owner: true };
+                let author = Author { name: "command line".into(), is_owner: true, access: None };
                 Place { collection, id, field }.save(&open(&db)?, file, author)?;
                 writeln!(io::stdout(), "saved {shown}")?;
             }
             Self::Get { db, collection, id, field, to } => {
-                let (file, content) = Place { collection, id, field }.read(&open(&db)?)?;
+                let (file, content) = Place { collection, id, field }.read(&open(&db)?.read()?)?;
                 write_copy(&to, &content)
                     .with_context(|| format!("cannot write {}", to.display()))?;
                 writeln!(io::stdout(), "wrote {file} to {}", to.display())?;
@@ -81,6 +81,9 @@ impl Place {
     ) -> lobster_core::Result<Option<u64>> {
         db.change(move |writer| {
             writer.sign(&author.name, None);
+            if let Some(access) = &author.access {
+                writer.limit_to(access)?;
+            }
             let field = writer.catalog().collection(&self.collection)?.field(&self.field)?;
             let value = Value::File(Box::new(file.clone()));
             writer.update(&self.collection, self.id, &[(field, value)])?;
@@ -88,16 +91,14 @@ impl Place {
         })
     }
 
-    pub fn read(&self, db: &Database) -> lobster_core::Result<(File, Vec<u8>)> {
-        let snapshot = db.read()?;
+    pub fn read(&self, snapshot: &Snapshot) -> lobster_core::Result<(File, Vec<u8>)> {
         let file = snapshot.file(&self.collection, self.id, &self.field)?;
         let content = snapshot.content(&file)?;
         Ok((file, content))
     }
 
     /// Returns the file as JSON for an agent: `text`, or `content` in base64 when it is not text.
-    pub fn read_json(&self, db: &Database) -> lobster_core::Result<String> {
-        let snapshot = db.read()?;
+    pub fn read_json(&self, snapshot: &Snapshot) -> lobster_core::Result<String> {
         let file = snapshot.file(&self.collection, self.id, &self.field)?;
         if file.size() > MAX_FOR_AGENT {
             let kib = MAX_FOR_AGENT >> 10;

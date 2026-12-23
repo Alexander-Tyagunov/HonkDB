@@ -11,7 +11,7 @@ use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
-use lobster_core::{Database, Error, MAX_FILE, QueryOptions, StoreError, Timestamp, Zone};
+use lobster_core::{Access, Database, Error, MAX_FILE, QueryOptions, StoreError, Timestamp, Zone};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
@@ -70,6 +70,7 @@ impl App {
         let server = mcp::Server {
             db: db.clone(),
             allow_writes: false,
+            access: None,
             max_memory: limits.query_memory,
             max_time: limits.query_time,
             disk: disk.clone(),
@@ -218,8 +219,12 @@ impl App {
                 .await
             }
             Route::Describe => {
-                self.blocking(held, |app| {
-                    let text = app.db.read().and_then(|snapshot| describe::text(&snapshot));
+                let access = access(&parts)?;
+                self.blocking(held, move |app| {
+                    let text = app
+                        .db
+                        .read_as(access.as_ref())
+                        .and_then(|snapshot| describe::text(&snapshot));
                     text.map(Reply::text).map_err(|error| app.failed(&error))
                 })
                 .await
@@ -228,9 +233,10 @@ impl App {
                 let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
                 let app = Arc::clone(&self);
                 let role = parts.extensions.get::<Client>().map(|client| client.role);
+                let access = access(&parts)?;
                 let query = move || {
                     let _held = (held, place);
-                    app.query(&body, role >= Some(Role::Write))
+                    app.query(&body, role >= Some(Role::Write), access.as_ref())
                 };
                 self.limits.pool.run(query).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
@@ -254,9 +260,13 @@ impl App {
             }
             Route::History => {
                 let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
+                let access = access(&parts)?;
                 self.blocking((held, place), move |app| {
                     let request: history::Request = parse(&body)?;
-                    let answer = app.db.read().and_then(|snapshot| request.answer(&snapshot));
+                    let answer = app
+                        .db
+                        .read_as(access.as_ref())
+                        .and_then(|snapshot| request.answer(&snapshot));
                     answer.map(Reply::json).map_err(|error| app.failed(&error))
                 })
                 .await
@@ -271,9 +281,11 @@ impl App {
                 let file_place = limits::place(&self.limits.files).await;
                 let file_place = file_place.ok_or_else(Reply::busy)?;
                 let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
+                let access = access(&parts)?;
                 self.blocking((held, place), move |app| {
                     let address = Address::parse(parts.uri.query().unwrap_or_default());
-                    let file = address.and_then(|address| address.place.read(&app.db));
+                    let file = address
+                        .and_then(|address| address.place.read(&app.db.read_as(access.as_ref())?));
                     let (file, content) = file.map_err(|error| app.failed(&error))?;
                     let name = HeaderValue::try_from(disposition(file.name()));
                     let name = name.map_err(|_| Reply::crashed())?;
@@ -331,7 +343,7 @@ impl App {
         }
     }
 
-    fn query(&self, body: &[u8], can_read_history: bool) -> Step<Reply> {
+    fn query(&self, body: &[u8], can_read_history: bool, access: Option<&Access>) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -348,7 +360,8 @@ impl App {
             timeout: Some(self.limits.query_time),
             can_read_history,
         };
-        let result = self.db.query(&args.query, &options).map_err(|error| self.failed(&error))?;
+        let result = self.db.read_as(access).and_then(|view| view.query(&args.query, &options));
+        let result = result.map_err(|error| self.failed(&error))?;
         result.into_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
             Reply::error(StatusCode::BAD_REQUEST, message)
@@ -375,6 +388,13 @@ impl App {
         let answer = serde_json::json!({ "file": name, "records": report.records });
         Ok(Reply::json(answer.to_string()))
     }
+}
+
+/// The role that limits the client. Without a client there is no answer, so nobody gets all of the
+/// data by mistake.
+fn access(parts: &Parts) -> Step<Option<Access>> {
+    let client = parts.extensions.get::<Client>().ok_or_else(Reply::crashed)?;
+    Ok(client.author.access.clone())
 }
 
 fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
@@ -468,7 +488,8 @@ async fn check_and_run(
     let (mut parts, body) = request.into_parts();
     if let Some(role) = role {
         let token = app.allow(&parts, role)?;
-        let author = Author { name: token.name.clone(), is_owner: token.role == Role::Admin };
+        let is_owner = token.role == Role::Admin;
+        let author = Author { name: token.name.clone(), is_owner, access: token.access() };
         parts.extensions.insert(Client { author, role: token.role });
         *user = Some(token.name);
     }

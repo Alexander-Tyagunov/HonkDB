@@ -3,8 +3,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::{
-    Check, Collection, Computed, Database, Field, History, QueryOptions, Schedule, Snapshot,
-    Trigger, Type,
+    Access, Check, Collection, Computed, Database, Field, History, QueryOptions, Role, Schedule,
+    Snapshot, Trigger, Type,
 };
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
@@ -62,17 +62,19 @@ fuzz_target!(|bytes: &[u8]| {
     ];
     let triggers = rules.map(|rule| Trigger { name: rule[3..6].into(), rule: rule.into() });
     writer.set_triggers("t", triggers.to_vec()).unwrap();
-    let rule = "every 5 minutes do update t where a > 9 set a = a / 2; delete u where a = 3";
+    let rule = "every 5 minutes do update t where a > 9 set a = a - 9; delete u where a = 3";
     writer.set_schedules(vec![Schedule { name: "s".into(), rule: rule.into() }]).unwrap();
+    writer.set_roles(vec![role()]).unwrap();
     writer.set_history(Some(History { days: Some(30) })).unwrap();
     writer.commit().unwrap();
     let mut states = Vec::new();
-    for request in requests {
+    for (i, request) in requests.into_iter().enumerate() {
         let before = db.read().unwrap();
-        let author = changes::Author { name: "fuzz".to_owned(), is_owner: true };
+        let author = changes::Author { name: "fuzz".to_owned(), is_owner: true, access: access(i) };
         if request.save(&db, author).is_err() {
             continue;
         }
+        check_role(&db);
         // An undo gives back exactly the data from before.
         let after = db.read().unwrap();
         let last = after.changes(None, 1).unwrap_or_default();
@@ -120,6 +122,40 @@ fuzz_target!(|bytes: &[u8]| {
         }
     }
 });
+
+fn role() -> Role {
+    Role { name: "some".into(), rule: "read u; write t where a = null or a < 50".into() }
+}
+
+/// Each second request comes from a client with the role.
+fn access(i: usize) -> Option<Access> {
+    (i % 2 == 1).then(|| Access { role: "some".into(), user: "fuzz".into() })
+}
+
+/// The client sees the same records as the owner with the condition of the role.
+fn check_role(db: &Database) {
+    let all = db.read().unwrap();
+    if !all.catalog().roles.contains(&role()) {
+        return;
+    }
+    let some = db.read_as(access(1).as_ref()).unwrap();
+    for (query, same) in [
+        ("t | select id, a, b", "t | where a = null or a < 50 | select id, a, b"),
+        (
+            "t | where g.b != null | agg count()",
+            "t | where (a = null or a < 50) and (g.a = null or g.a < 50) and g.b != null | agg count()",
+        ),
+        ("u | select id, a", "u | select id, a"),
+    ] {
+        let rows = |view: &Snapshot, text| {
+            view.query(text, &QueryOptions::default()).map(|result| format!("{:?}", result.rows))
+        };
+        // A change of the schema can remove a field.
+        if let (Ok(some), Ok(same)) = (rows(&some, query), rows(&all, same)) {
+            assert_eq!(some, same, "{query}");
+        }
+    }
+}
 
 /// The stored fields of all records, and the text about purged records.
 fn rows(snapshot: &Snapshot, collection: &Collection, time: &str) -> lobster_core::Result<String> {

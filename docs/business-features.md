@@ -49,7 +49,7 @@ collection invoices
 | Triggers | no | `on insert`, `on update`, `on delete` in the same transaction | S |
 | Scheduled actions | no | `every day at 09:00` with a time zone | S |
 | Webhooks | no | signed, repeated, safe against SSRF | S |
-| Roles and row rules | no | read, write, admin, and a `where` for each role | S |
+| Roles and row rules | yes | read, write, admin, and a `where` for each role | S |
 | Repeating dates | no | `repeat` rules, a part of RFC 5545 | S |
 | Full-text search | `contains`, `starts_with` | `search` with an index | M4 |
 | Reports and exports | charts, CSV and JSON | saved queries, export that is safe for spreadsheets | M4 |
@@ -244,18 +244,14 @@ do update invoices where status = "sent" and due < today() set reminder = today(
 
 ## Roles and row rules (S)
 
-```
-role sales
-  read  customers, orders
-  write orders where owner = me()
-```
+Done, see [server.md](server.md#tokens): `read customers, orders; write orders where owner = me()`.
 
 - A role without a line for a collection cannot see it. The same query gives an "unknown collection"
   error, so the name does not leak.
 - A rule filters what a role reads and also what it writes. PostgreSQL has the same model
   ([documentation](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
 - **A known leak:** a `unique` error can tell that a hidden record exists. PostgreSQL documents the same
-  leak. The error text gives no value, and `SECURITY.md` will list it.
+  leak. The error text gives no value and no id. `SECURITY.md` lists it.
 
 ## Repeating dates (S)
 

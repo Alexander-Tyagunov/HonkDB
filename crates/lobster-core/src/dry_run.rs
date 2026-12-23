@@ -1,7 +1,7 @@
 //! Changes that run with all rules but are not saved, and complete records for a comparison.
 
 use crate::record::Reader;
-use crate::{Catalog, Choices, Collection, Database, Result, Snapshot, Value, Writer, keys};
+use crate::{Access, Catalog, Choices, Collection, Database, Result, Snapshot, Value, Writer};
 
 /// The names and the values of all fields of a record. The computed fields are at the end.
 pub type FullRecord = Vec<(String, Value<'static>)>;
@@ -14,9 +14,21 @@ impl Database {
         &self,
         run: impl FnOnce(&Snapshot, &mut Writer<'_>) -> Result<T>,
     ) -> Result<T> {
+        self.dry_run_as(None, run)
+    }
+
+    /// The same for a client with a role. `run` sees and changes only what the role permits.
+    pub fn dry_run_as<T>(
+        &self,
+        access: Option<&Access>,
+        run: impl FnOnce(&Snapshot, &mut Writer<'_>) -> Result<T>,
+    ) -> Result<T> {
         // No one can commit after the first line, so both have the same state.
         let mut writer = self.write()?;
-        let before = self.read()?;
+        let before = self.read_as(access)?;
+        if let Some(access) = access {
+            writer.limit_to(access)?;
+        }
         let value = run(&before, &mut writer)?;
         writer.end_change()?;
         Ok(value)
@@ -27,7 +39,7 @@ impl Snapshot {
     /// Reads all fields of a record, also the computed ones.
     pub fn full_record(&self, collection: &str, id: u64) -> Result<Option<FullRecord>> {
         let collection = self.catalog().collection(collection)?;
-        let bytes = self.records(collection)?.get(&keys::record(id))?;
+        let bytes = self.stored(collection, id)?;
         bytes.map(|bytes| full_record(self.catalog(), collection, id, &bytes)).transpose()
     }
 }
@@ -35,8 +47,12 @@ impl Snapshot {
 impl Writer<'_> {
     /// Reads all fields of a record with the changes of this transaction, also the computed ones.
     pub fn full_record(&self, collection: &str, id: u64) -> Result<Option<FullRecord>> {
-        let collection = self.catalog.collection(collection)?;
-        let bytes = self.txn.tree(&collection.records_tree())?.get(&keys::record(id))?;
+        let c = self.catalog.position(collection)?;
+        if self.is_hidden(c, id)? {
+            return Ok(None);
+        }
+        let collection = &self.catalog.collections[c];
+        let bytes = self.stored(c, id)?;
         bytes.map(|bytes| full_record(&self.catalog, collection, id, &bytes)).transpose()
     }
 }

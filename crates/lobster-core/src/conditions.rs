@@ -194,6 +194,7 @@ impl Writer<'_> {
             return Ok(());
         }
         self.catalog.plans()?;
+        self.catalog.check_roles()?;
         for c in 0..self.catalog.collections.len() {
             // A field can have another type now.
             self.catalog.default_formulas(&self.catalog.collections[c])?;

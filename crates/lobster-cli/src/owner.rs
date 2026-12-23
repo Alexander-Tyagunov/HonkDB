@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Args;
-use lobster_core::{Database, History, InputError, Schedule, Timestamp, Trigger, Zone};
+use lobster_core::{
+    Access, Database, History, InputError, Role, Schedule, Timestamp, Trigger, Zone,
+};
 
 use crate::history::{DEFAULT_LINES, Request, setting};
 
@@ -165,6 +167,64 @@ impl ScheduleArgs {
             }
         }
         Ok(())
+    }
+}
+
+/// The arguments of `lobster role`.
+#[derive(Args)]
+pub struct RoleArgs {
+    pub db: PathBuf,
+    name: Option<String>,
+    /// For example: read customers, products; write orders where total < 100
+    #[arg(conflicts_with = "remove")]
+    rule: Option<String>,
+    /// Remove this role. Its tokens can then do nothing
+    #[arg(long, requires = "name")]
+    remove: bool,
+}
+
+impl RoleArgs {
+    pub fn run(self, db: &Database) -> Result<()> {
+        if let Some(name) = self.name {
+            anyhow::ensure!(self.remove || self.rule.is_some(), "give a rule, or --remove");
+            let rule = self.rule;
+            db.change(move |writer| {
+                writer.sign(BY, None);
+                let mut all = writer.catalog().roles.clone();
+                let place = all.iter().position(|role| role.name == name);
+                match (&rule, place) {
+                    (Some(rule), Some(i)) => all[i].rule.clone_from(rule),
+                    (Some(rule), None) => all.push(Role { name: name.clone(), rule: rule.clone() }),
+                    (None, Some(i)) => drop(all.remove(i)),
+                    (None, None) => {
+                        let error = format!("there is no role '{name}'");
+                        return Err(InputError::new(error).into());
+                    }
+                }
+                writer.set_roles(all)
+            })?;
+        }
+        for Role { name, rule } in &db.read()?.catalog().roles {
+            writeln!(io::stdout(), "{name}: {rule}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Reads as a client with a role does.
+#[derive(Args)]
+pub struct AccessArgs {
+    /// Permit only what this role permits, see `lobster role`
+    #[arg(long)]
+    role: Option<String>,
+    /// The name of the client, which is the result of `me()` in the role
+    #[arg(long, requires = "role", default_value = "agent")]
+    user: String,
+}
+
+impl AccessArgs {
+    pub fn access(self) -> Option<Access> {
+        Some(Access { role: self.role?, user: self.user })
     }
 }
 

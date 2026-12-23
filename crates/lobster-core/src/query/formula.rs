@@ -1,6 +1,6 @@
 //! Expressions in the schema: checks and computed fields. They use only one record.
 
-use super::ast::Name;
+use super::ast::{self, BinaryOp, Name};
 use super::bind::{Binder, Column, Result, Stage, Typed};
 use super::expr::{Expr, Links, Row};
 use super::parser;
@@ -11,7 +11,7 @@ use crate::{Catalog, Collection, Computed, Field, Type, Value, Zone};
 const MAX_EXPANDED: usize = 200_000;
 
 /// An expression of the schema with checked types.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Formula(Expr, Zone);
 
 impl Formula {
@@ -27,6 +27,33 @@ impl Formula {
                 .hint("a correct record would become wrong without a change"));
         }
         Ok(Self(bound, zone))
+    }
+
+    /// The condition of a role for the client `user`.
+    pub(crate) fn of_role(
+        catalog: &Catalog,
+        source: &Collection,
+        condition: &ast::Expr,
+        user: &str,
+    ) -> Result<Self> {
+        let zone = catalog.zone()?;
+        let mut binder = Binder::new(catalog, source, zone);
+        binder.user = Some(user.to_owned());
+        let bound = binder.condition(condition)?;
+        own_record(&binder)?;
+        Ok(Self(bound, zone))
+    }
+
+    /// One of the two conditions. Both have the zone of the database.
+    pub(crate) fn or(self, other: &Self) -> Self {
+        let other = Box::new(other.0.clone());
+        Self(Expr::Binary(BinaryOp::Or, Box::new(self.0), other), self.1)
+    }
+
+    /// The condition for a query in another time zone, which must not change its result.
+    pub(super) fn filter(&self, zone: Zone) -> Expr {
+        let condition = self.0.clone();
+        if zone == self.1 { condition } else { Expr::InZone(Box::new(condition), self.1) }
     }
 
     /// The value of a computed field, and its type.

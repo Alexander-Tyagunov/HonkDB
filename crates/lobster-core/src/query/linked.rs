@@ -45,6 +45,10 @@ pub(super) fn candidate(
     }
     let Some(target) = target.filter(|_| depth < MAX_LINKS) else { return Ok(None) };
     let target = planner.linked[target];
+    if planner.links.is_limited(target) {
+        // The search would find records that the client cannot see.
+        return Ok(None);
+    }
 
     // The search for the ids happens before it is clear that it helps. Thus it must be small in
     // comparison to the best path.
@@ -137,7 +141,8 @@ fn on_target(filter: &Expr, column: usize, target: &mut Option<usize>) -> Option
             | Expr::Negate(_)
             | Expr::Binary(..)
             | Expr::Move(..)
-            | Expr::Has(_) => return None,
+            | Expr::Has(_)
+            | Expr::InZone(..) => return None,
         })
     }
     let mut found = None;

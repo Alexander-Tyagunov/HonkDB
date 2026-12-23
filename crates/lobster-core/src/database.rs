@@ -10,8 +10,10 @@ use lobster_store::{
 
 use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
+use crate::error::InputError;
 use crate::query::{self, QueryOptions, QueryResult};
 use crate::record::Reader;
+use crate::roles::{Access, Limits};
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
 use crate::{Catalog, Choices, Collection, Result, Value, keys};
@@ -59,7 +61,18 @@ impl Database {
     pub fn read(&self) -> Result<Snapshot> {
         let txn = self.store.read()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
-        Ok(Snapshot { txn, catalog })
+        Ok(Snapshot { txn, catalog, limits: None })
+    }
+
+    /// Takes a snapshot that shows only what the role of the client permits.
+    pub fn read_as(&self, access: Option<&Access>) -> Result<Snapshot> {
+        let mut snapshot = self.read()?;
+        if let Some(access) = access {
+            let limits = snapshot.catalog.limits(access)?;
+            snapshot.catalog = Arc::clone(&limits.catalog);
+            snapshot.limits = Some(limits);
+        }
+        Ok(snapshot)
     }
 
     /// Starts the write transaction. It waits for the previous writer.
@@ -171,7 +184,9 @@ pub(crate) fn damaged_schema() -> crate::Error {
 /// A consistent view of the database at one commit.
 pub struct Snapshot {
     txn: ReadTxn,
+    /// For a client with a role, only the collections that it can see.
     catalog: Arc<Catalog>,
+    pub(crate) limits: Option<Limits>,
 }
 
 /// The trees that a query reads: a snapshot, or a transaction with its changes until now.
@@ -200,16 +215,37 @@ impl Snapshot {
         &self.catalog
     }
 
-    /// The number of records in a collection.
+    /// The number of records in a collection. It is an error when [`Self::sees_all`] is `false`.
     pub fn count(&self, collection: &Collection) -> Result<u64> {
+        if !self.sees_all(collection) {
+            self.refuse_role()?;
+        }
         Ok(self.records(collection)?.len())
     }
 
     /// Finds a record by id.
     pub fn get(&self, collection: &str, id: u64) -> Result<Option<Record<'_>>> {
         let collection = self.catalog.collection(collection)?;
+        Ok(self.stored(collection, id)?.map(|bytes| Record { collection, bytes }))
+    }
+
+    /// The bytes of a record, or `None` when it does not exist for this client.
+    pub(crate) fn stored(&self, collection: &Collection, id: u64) -> Result<Option<Bytes>> {
         let bytes = self.records(collection)?.get(&keys::record(id))?;
-        Ok(bytes.map(|bytes| Record { collection, bytes }))
+        if let (Some(limits), Some(bytes)) = (&self.limits, &bytes)
+            && !limits.shows(collection, id, bytes)?
+        {
+            return Ok(None);
+        }
+        Ok(bytes)
+    }
+
+    /// Fails for a client with a role.
+    pub(crate) fn refuse_role(&self) -> Result<()> {
+        match self.limits {
+            Some(_) => Err(InputError::new("a client with a role cannot read this").into()),
+            None => Ok(()),
+        }
     }
 
     /// Runs a LobsterQuery.

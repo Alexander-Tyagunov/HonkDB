@@ -4,3 +4,6 @@
 /fuzz/artifacts
 *.lobster
 !/crates/lobster-core/tests/files/*.lobster
+
+# Inputs that a fuzz target writes when it fails.
+/fuzz/crash-*

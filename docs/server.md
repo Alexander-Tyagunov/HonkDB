@@ -33,6 +33,30 @@ Each client sends a token: `Authorization: Bearer lob_...`
 | `write` | also add, change and delete records, and add collections and indexes |
 | `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays |
 
+For a client that must not see everything, make a role of the database and use its name:
+
+```bash
+lobster role shop.lobster sales 'read products; write orders where owner = me()'
+```
+
+```bash
+lobster token add shop.lobster anna --role sales
+```
+
+- Each part is `read` or `write`, the names of collections and, when only some records are for the
+  client, `where` with a condition. A `;` starts the next part. `write` includes `read`.
+- `me()` is the name of the token, here `anna`. The condition can use the fields and the computed
+  fields of the record, and not its links or the clock.
+- A collection without a part does not exist for the client. A record that the condition refuses does
+  not exist either: not in a total, not through a link and not in an error.
+- The client cannot save a record that the condition for `write` refuses. It cannot change the schema or
+  read the history.
+- Triggers and scheduled actions have the rights of the database, and not those of the client.
+- `lobster query shop.lobster 'orders' --role sales --user anna` shows what anna sees.
+- A changed role is valid for the next request. The app has the roles under Rules.
+
+[SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
+
 `lobster token add` shows the token one time. It stops after 90 days, or after `--days N`, or never
 with `--no-end`. `lobster token list` shows the names, and `lobster token remove` stops a token at
 its next request. These commands work while the server runs, and also when all tokens are lost.
@@ -148,6 +172,9 @@ schema change is checked, but its effect on existing records is not in the list.
   `{"op": "set_schedules", "schedules": [{"name": "late", "rule": "every day at 09:00 do …"}]}`. It replaces
   all of them, and only a token with the role admin can save them. The log has a line for each run, and
   `/metrics` has `lobster_schedule_runs_total`.
+- `roles` limit clients to some records, see [Tokens](#tokens):
+  `{"op": "set_roles", "roles": [{"name": "sales", "rule": "write orders where owner = me()"}]}`. It replaces all
+  of them, and only a token with the role admin can save them.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

@@ -9,7 +9,7 @@ use crate::error::InputError;
 use crate::query::Formula;
 use crate::record::Reader;
 use crate::writer::Writer;
-use crate::{Catalog, Choices, Collection, Column, Result, Value, keys};
+use crate::{Catalog, Choices, Collection, Column, Result, Value};
 
 /// The most computed fields of a collection.
 pub(crate) const MAX_COMPUTED: usize = 100;
@@ -60,7 +60,7 @@ impl Snapshot {
         if formulas.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(bytes) = self.records(collection)?.get(&keys::record(id))? else {
+        let Some(bytes) = self.stored(collection, id)? else {
             return Ok(Vec::new());
         };
         let mut reader = Reader::new(&bytes, 0);

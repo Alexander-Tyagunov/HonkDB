@@ -225,6 +225,7 @@ impl Writer<'_> {
     }
 
     fn run_plan(&mut self, schedule: &Schedule, plan: &Plan) -> Result<u64> {
+        self.refuse_role("run a scheduled action")?;
         let zone = plan.zone(&self.catalog)?;
         self.run_planned(&schedule.name, &plan.actions, zone).map_err(|error| match error {
             Error::Input(error) => schedule.wrong(error).into(),

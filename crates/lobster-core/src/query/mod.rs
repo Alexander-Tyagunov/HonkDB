@@ -14,6 +14,7 @@ mod exec;
 mod expr;
 mod formula;
 mod functions;
+mod grant;
 mod group;
 mod lexer;
 mod linked;
@@ -29,6 +30,7 @@ pub(crate) use action::{Action, On, Rule, Write, rule};
 pub use bind::Column;
 pub(crate) use every::{Plan, plan};
 pub(crate) use formula::Formula;
+pub(crate) use grant::grants;
 pub use parser::stages;
 
 use crate::database::Snapshot;
@@ -92,25 +94,44 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
     let start = Instant::now();
     let query = parser::parse(text)?;
     let zone = options.zone.map_or_else(|| snapshot.catalog().zone(), Ok)?;
+    let limits = snapshot.limits.as_ref();
+    if query.as_of.is_some() && !options.can_read_history {
+        return Err(InputError::new("this client cannot read earlier data")
+            .hint("as of needs a token with the role write")
+            .into());
+    }
+    if query.as_of.is_some() {
+        snapshot.refuse_role()?;
+    }
     let mut bound = bind::bind(snapshot.catalog(), &query, zone)?;
+    if let Some(condition) = limits.and_then(|limits| limits.condition(bound.source)) {
+        // It is the first filter, so no other expression sees a record that it refuses.
+        bound.stages.insert(0, bind::Stage::Filter(condition.filter(zone)));
+    }
     let trees =
         bound.linked.iter().map(|c| Ok((*c, snapshot.records(c)?))).collect::<Result<_>>()?;
     let reverse = bound.reverse.iter().map(|(c, field)| snapshot.tree(&c.index_tree(*field)));
     let mut links = expr::Links::new(trees, reverse.collect::<Result<_>>()?, zone);
+    if let Some(limits) = limits {
+        let from = bound.reverse.iter().map(|(c, _)| Ok((*c, snapshot.records(c)?)));
+        links.limits = Some((limits, from.collect::<Result<_>>()?));
+    }
     let mut work = budget::Work::new(options);
     if let Some(moment) = &bound.moment {
-        if !options.can_read_history {
-            return Err(InputError::new("this client cannot read earlier data")
-                .hint("as of needs a token with the role write")
-                .into());
-        }
         links.past = Some(past::Past::read(snapshot, &bound, moment, &mut work.budget)?);
     }
     let (access, plan) = plan::plan(snapshot, &mut bound, &links, &mut work)?;
     let max_rows = options.max_rows;
     let output = exec::execute(snapshot, &bound, &access, &links, &mut work, max_rows)?;
     let (rows, truncated) = (output.rows, output.truncated);
-    let stats = Stats { plan, scanned: work.scanned, truncated, elapsed: start.elapsed() };
+    let mut stats = Stats { plan, scanned: work.scanned, truncated, elapsed: start.elapsed() };
+    let reverse = bound.reverse.iter().map(|(collection, _)| *collection);
+    let mut used = bound.linked.iter().copied().chain(reverse).chain([bound.source]);
+    if !used.all(|collection| snapshot.sees_all(collection)) {
+        // They would tell how many records the client cannot see.
+        stats.plan = "hidden, because the role shows only some records".to_owned();
+        stats.scanned = 0;
+    }
     Ok(QueryResult { columns: bound.columns, rows, stats })
 }
 

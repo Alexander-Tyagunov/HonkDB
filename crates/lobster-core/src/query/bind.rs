@@ -97,6 +97,8 @@ pub(super) struct Binder<'c> {
     pub(super) uses_clock: bool,
     /// The expression is a computed field, which cannot use another one.
     pub(super) is_computed: bool,
+    /// The result of `me()`, which works only in the rule of a role.
+    pub(super) user: Option<String>,
     /// The record that started an action. `new.total` and `old.total` are its values.
     pub(super) event: Option<Event<'c>>,
     /// The bytes of the computed fields that the query used until now.
@@ -117,6 +119,7 @@ impl<'c> Binder<'c> {
             scope,
             uses_clock: false,
             is_computed: false,
+            user: None,
             event: None,
             expanded: 0,
         }
@@ -140,6 +143,7 @@ impl<'c> Binder<'c> {
                 scope: Vec::new(),
                 uses_clock: false,
                 is_computed: false,
+                user: None,
                 event,
                 expanded: 0,
             },
@@ -502,6 +506,14 @@ impl<'c> Binder<'c> {
             ("now", []) => {
                 let now = Value::Timestamp(Timestamp::now());
                 return Ok((Expr::Const(now), Some(Type::Timestamp)));
+            }
+            ("me", []) => {
+                let Some(user) = &self.user else {
+                    return Err(
+                        InputError::new("me() works only in the rule of a role").at(span.clone())
+                    );
+                };
+                return Ok((Expr::Const(Value::Str(user.clone().into())), Some(Type::String)));
             }
             ("has", args) => return Ok((self.has(args, span)?, Some(Type::Bool))),
             _ => {}

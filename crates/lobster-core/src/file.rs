@@ -20,7 +20,7 @@ use crate::error::InputError;
 use crate::history::{State, is_run};
 use crate::record::Reader;
 use crate::sha256::sha256;
-use crate::{Collection, Result, Snapshot, Type, Value, Writer, keys};
+use crate::{Collection, Result, Snapshot, Type, Value, Writer};
 
 /// The most bytes of one file.
 pub const MAX_FILE: usize = 25 << 20;
@@ -376,7 +376,7 @@ impl Snapshot {
                 .hint("only a field of the type file has one")
                 .into());
         }
-        let bytes = self.records(source)?.get(&keys::record(id))?;
+        let bytes = self.stored(source, id)?;
         let bytes =
             bytes.ok_or_else(|| InputError::new(format!("{collection} has no record {id}")))?;
         match Reader::new(&bytes, 0).nth(f)? {

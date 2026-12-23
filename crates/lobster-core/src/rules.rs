@@ -324,6 +324,10 @@ impl Writer<'_> {
             }
             if let Some((first, second)) = self.two_with(c, f, &value)? {
                 let (from, field) = (&collection.name, collection.names_in(f));
+                if self.is_hidden(c, first)? || self.is_hidden(c, second)? {
+                    let error = format!("another record has the same '{field}'");
+                    return Err(InputError::new(error).into());
+                }
                 let value = collection.values_in(f, &self.load(c, first)?)?;
                 return Err(InputError::new(format!(
                     "{from} {first} and {from} {second} have the same '{field}': {value}"

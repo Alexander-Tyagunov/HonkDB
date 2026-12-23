@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use lobster_core::{
-    Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Rules, Schedule,
-    State, Trigger, TriggerRun, Writer, Zone,
+    Access, Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Role,
+    Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
@@ -23,6 +23,8 @@ pub struct Author {
     pub name: String,
     /// Can also remove a record for ever, and change how long the history stays.
     pub is_owner: bool,
+    /// The role that limits the changes to some records.
+    pub access: Option<Access>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +90,10 @@ enum Change {
     /// Replaces all scheduled actions of the database. A dry run also runs each of them one time.
     SetSchedules {
         schedules: Vec<Schedule>,
+    },
+    /// Replaces all roles of the database.
+    SetRoles {
+        roles: Vec<Role>,
     },
     /// Gives new records automatic numbers. Without `auto`, it stops them.
     SetNumbers {
@@ -193,6 +199,12 @@ fn runs_json(runs: &[TriggerRun]) -> Json {
     runs.iter().map(one).collect()
 }
 
+impl Change {
+    fn is_for_records(&self) -> bool {
+        matches!(self, Self::Insert { .. } | Self::Update { .. } | Self::Delete { .. })
+    }
+}
+
 impl Changes {
     /// Returns `true` when the changes need no place for new data.
     #[allow(dead_code, reason = "the fuzz target does not use it")]
@@ -231,7 +243,7 @@ impl Changes {
 
     /// Returns each record before and after the changes, and saves nothing.
     fn show(&self, db: &Database, author: &Author) -> Result<String> {
-        db.dry_run(|before, writer| {
+        db.dry_run_as(author.access.as_ref(), |before, writer| {
             let saved = self.apply(writer, author)?;
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
@@ -263,10 +275,18 @@ impl Changes {
 
     fn apply(&self, writer: &mut Writer<'_>, author: &Author) -> Result<Saved> {
         writer.sign(&author.name, self.reason.as_deref());
+        if let Some(access) = &author.access {
+            writer.limit_to(access)?;
+        }
         writer.limit_triggers(TRIGGER_TIME);
         let mut saved = Saved::default();
         for (i, change) in self.changes.iter().enumerate() {
             let result = match change {
+                // The writer refuses these too, but only at the end, after errors with data.
+                _ if author.access.is_some() && !change.is_for_records() => {
+                    let error = "a client with a role can only insert, update and delete records";
+                    Err(InputError::new(error).into())
+                }
                 Change::CreateCollection {
                     collection,
                     fields,
@@ -288,6 +308,11 @@ impl Changes {
                     writer.set_checks(collection, checks.clone())
                 }
                 // They run later without this client, so a client can only try them.
+                Change::SetRoles { .. } if !author.is_owner => {
+                    let error = InputError::new("only the owner can set roles");
+                    Err(error.hint("use lobster role, or a token with the role admin").into())
+                }
+                Change::SetRoles { roles } => writer.set_roles(roles.clone()),
                 Change::SetTriggers { .. } | Change::SetSchedules { .. }
                     if !(author.is_owner || self.dry_run) =>
                 {
@@ -373,7 +398,10 @@ impl Changes {
                 other => other,
             })?;
         }
-        saved.triggers = writer.trigger_runs().to_vec();
+        if author.access.is_none() {
+            // They name records that a role can hide.
+            saved.triggers = writer.trigger_runs().to_vec();
+        }
         saved.change = writer.change_number()?;
         Ok(saved)
     }

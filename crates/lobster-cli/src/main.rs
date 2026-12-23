@@ -23,7 +23,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lobster_core::{Database, Error, InputError, QueryOptions, Zone, write_json_text};
+use lobster_core::{Database, Error, InputError, QueryOptions, Snapshot, Zone, write_json_text};
 
 /// A small, fast database in one file.
 #[derive(Parser)]
@@ -78,6 +78,8 @@ enum Command {
         /// Use this time zone, and not the one of the database, for example Europe/Berlin
         #[arg(long)]
         zone: Option<String>,
+        #[command(flatten)]
+        access: owner::AccessArgs,
     },
     /// Show the time zone of the database, or set it, for example Europe/Berlin
     Zone { db: PathBuf, zone: Option<String> },
@@ -85,6 +87,8 @@ enum Command {
     Trigger(owner::TriggerArgs),
     /// Show the scheduled actions, or set, try or remove one. Only lobster serve runs them
     Schedule(owner::ScheduleArgs),
+    /// Show the roles, or set or remove one. A role permits only some collections and records
+    Role(owner::RoleArgs),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -102,6 +106,8 @@ enum Command {
         /// Let the agent add, change and delete records
         #[arg(long)]
         allow_writes: bool,
+        #[command(flatten)]
+        access: owner::AccessArgs,
     },
     /// Serve a database to many clients over HTTP and MCP
     Serve(serve::Args),
@@ -148,10 +154,11 @@ fn run(command: Command) -> Result<ExitCode> {
             backup::restore(&open(&backup)?, &db, replace)?;
         }
         Command::Upgrade { db } => backup::upgrade(&db)?,
-        Command::Query { db, query, max_rows, zone } => {
+        Command::Query { db, query, max_rows, zone, access } => {
             let zone = zone.map(|name| Zone::find(&name)).transpose()?;
             let options = QueryOptions { max_rows, zone, ..QueryOptions::default() };
-            return print_query(&open(&db)?, &query, &options);
+            let view = open(&db)?.read_as(access.access().as_ref())?;
+            return print_query(&view, &query, &options);
         }
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::Trigger(command) => {
@@ -159,6 +166,10 @@ fn run(command: Command) -> Result<ExitCode> {
             command.run(&db)?;
         }
         Command::Schedule(command) => {
+            let db = open(&command.db)?;
+            command.run(&db)?;
+        }
+        Command::Role(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;
         }
@@ -170,7 +181,9 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Purge { db, collection, id } => owner::purge(&open(&db)?, collection, id)?,
         Command::File(command) => command.run(open)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
-        Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, db, allow_writes)?,
+        Command::Mcp { db, allow_writes, access } => {
+            mcp::run(open(&db)?, db, allow_writes, access.access())?;
+        }
         Command::Serve(args) => {
             serve::run(args, |path, cache| opened(path, Database::open_with_cache(path, cache)))?;
         }
@@ -228,8 +241,8 @@ fn check(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn print_query(db: &Database, query: &str, options: &QueryOptions) -> Result<ExitCode> {
-    match db.query(query, options) {
+fn print_query(view: &Snapshot, query: &str, options: &QueryOptions) -> Result<ExitCode> {
+    match view.query(query, options) {
         Ok(result) => {
             writeln!(io::stdout(), "{}", result.into_json())?;
             Ok(ExitCode::SUCCESS)

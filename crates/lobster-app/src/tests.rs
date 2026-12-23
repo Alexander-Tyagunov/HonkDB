@@ -518,9 +518,12 @@ fn an_existing_collection_gets_a_check() {
     add("Triggers", "Add a trigger", trigger);
     let schedule = "every day at 09:00 do delete orders where total = 0";
     add("Schedules", "Add a scheduled action", schedule);
+    let role = "read products; write orders where total < 1000";
+    add("Roles", "Add a role", role);
     let catalog = db.read().unwrap().catalog().clone();
     assert_eq!(catalog.collection("orders").unwrap().triggers[0].rule, trigger);
     assert_eq!(catalog.schedules[0].rule, schedule);
+    assert_eq!(catalog.roles[0].rule, role);
 }
 
 #[test]

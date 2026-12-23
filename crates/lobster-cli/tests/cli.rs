@@ -226,6 +226,37 @@ fn the_owner_sets_tries_and_removes_a_scheduled_action() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
+    let dir = directory("role");
+    fs::write(dir.join("notes.csv"), "text,owner\na,anna\nb,bob\n").unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    lobster(&dir, &["import", "a.lobster", "notes.csv", "--into", "notes"]);
+    let rule = "write notes where owner = me()";
+    assert_eq!(lobster(&dir, &["role", "a.lobster", "own", rule]), format!("own: {rule}\n"));
+    assert!(lobster(&dir, &["describe", "a.lobster"]).contains(&format!("role own: {rule}")));
+    let query = ["query", "a.lobster", "notes | select text", "--role", "own", "--user"];
+    let ask = |user: &str| lobster(&dir, &[&query[..], &[user]].concat());
+    assert!(ask("anna").contains(r#"[["a"]]"#) && ask("bob").contains(r#"[["b"]]"#));
+    assert!(refused(&dir, &["query", "a.lobster", "notes", "--role", "x"]).contains("no role 'x'"));
+
+    let note = |owner: &str| {
+        let record = json!({ "text": "new", "owner": owner });
+        let insert = json!({ "op": "insert", "collection": "notes", "record": record });
+        ("write", json!({ "changes": [insert] }))
+    };
+    let flags = ["--allow-writes", "--role", "own", "--user", "anna"];
+    let answers = mcp(&dir, &flags, &[note("anna"), note("bob")]);
+    assert_eq!(answers[0]["result"]["isError"], false, "{answers:?}");
+    assert_eq!(answers[1]["result"]["isError"], true, "{answers:?}");
+
+    let token = ["token", "add", "a.lobster", "anna@example.com", "--role", "own"];
+    assert!(lobster(&dir, &token).contains("lob_"));
+    assert!(lobster(&dir, &["token", "list", "a.lobster"]).contains("own"));
+    assert_eq!(lobster(&dir, &["role", "a.lobster", "own", "--remove"]), "");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
     let mut server = Command::new(LOBSTER)
         .current_dir(dir)

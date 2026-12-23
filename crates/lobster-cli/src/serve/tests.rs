@@ -53,7 +53,7 @@ impl Server {
         .unwrap();
         let path = dir.join("shop.lobster");
         let tokens = [Role::Read, Role::Write, Role::Admin]
-            .map(|role| token::add(&path, &format!("{role:?}"), role, Some(1)).unwrap());
+            .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
         let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -617,6 +617,75 @@ async fn an_agent_gets_the_write_tool_only_with_the_role() {
         assert_eq!(body.contains("committed"), can_write, "{body}");
     }
     assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
+    let server = Server::start().await;
+    add_paper(&server.db);
+    let role = |rule: &str| {
+        let roles = json!([{ "name": "sales", "rule": rule }]);
+        json!({ "changes": [{ "op": "set_roles", "roles": roles }] }).to_string()
+    };
+    let rule = role("write items where name = me()");
+    let (status, body) = server.send(Role::Write, "POST", "/v1/write", &rule).await;
+    assert!(status == 400 && body.contains("only the owner can set roles"), "{body}");
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &rule).await.0, 200);
+    assert_eq!(server.insert(Role::Admin, "unseen").await.0, 200);
+
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let send = async |method: &str, path: &str, body: &str| {
+        exchange(server.connect().await, request(method, path, &head, body)).await
+    };
+    let write = async |body: Json| send("POST", "/v1/write", &body.to_string()).await;
+    assert_eq!(write(insert("anna")).await.0, 200);
+    let (status, body) = write(insert("bob")).await;
+    assert!(status == 400 && body.contains("cannot write this record"), "{body}");
+    let undo = json!({ "changes": [{ "op": "undo", "change": 1 }] });
+    assert!(write(undo).await.1.contains("only insert, update and delete"));
+
+    let count = r#"{"query": "items | agg count()"}"#;
+    assert!(send("POST", "/v1/query", count).await.1.contains("[[1]]"));
+    let (_, text) = send("GET", "/v1/describe", "").await;
+    assert!(text.contains("items (only the records that your role shows)"), "{text}");
+    assert!(!text.contains("papers") && !text.contains("role sales"), "{text}");
+    assert_eq!(send("GET", "/v1/file?collection=papers&id=1&field=scan", "").await.0, 400);
+    let new = "/v1/file?collection=papers&id=1&field=scan&name=a";
+    assert_eq!(send("PUT", new, "x").await.0, 400);
+    assert_eq!(send("POST", "/v1/history", "{}").await.0, 400);
+    let earlier = r#"{"query": "items as of today()"}"#;
+    assert_eq!(send("POST", "/v1/query", earlier).await.0, 400);
+    assert_eq!(send("GET", "/metrics", "").await.0, 403);
+    assert_eq!(send("POST", "/v1/backup", "").await.0, 403);
+
+    let list = rpc("tools/list", &json!({}));
+    let tools = send("POST", "/mcp", &list).await.1;
+    assert!(tools.contains(r#""name":"write""#) && !tools.contains(r#""name":"history""#));
+    for (tool, args, wrong) in [
+        ("query", json!({ "query": "items" }), "unseen"),
+        ("query", json!({ "query": "papers" }), "scan"),
+        ("describe", json!({}), "papers"),
+        ("write", insert("bob"), "committed"),
+        ("history", json!({}), "Admin"),
+        ("read_file", json!({ "collection": "papers", "id": 1, "field": "scan" }), "script"),
+    ] {
+        let call = rpc("tools/call", &json!({ "name": tool, "arguments": args }));
+        let (_, body) = send("POST", "/mcp", &call).await;
+        assert!(!body.contains(wrong), "{tool}: {body}");
+    }
+
+    // A role that can only read has no write tool, and a role that is gone can do nothing.
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &role("read items")).await.0, 200);
+    assert!(!send("POST", "/mcp", &list).await.1.contains(r#""name":"write""#));
+    assert_eq!(write(insert("anna")).await.0, 400);
+    let none = json!({ "changes": [{ "op": "set_roles", "roles": [] }] }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &none).await.0, 200);
+    let (status, body) = send("POST", "/v1/query", count).await;
+    assert!(status == 400 && body.contains("has no role 'sales'"), "{body}");
+    assert_eq!(write(insert("anna")).await.0, 400);
     server.stop().await;
 }
 

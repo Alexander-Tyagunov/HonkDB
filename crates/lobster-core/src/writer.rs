@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use lobster_store::{Direction, Error as StoreError, Feature, WriteTxn};
+use lobster_store::{Bytes, Direction, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
 
 use crate::catalog::check_indexable;
@@ -128,7 +128,7 @@ impl<'s> Writer<'s> {
         id: Option<u64>,
         values: &[Value<'_>],
     ) -> Result<u64> {
-        let c = self.catalog.position(collection)?;
+        let c = self.writable(collection)?;
         let next = self.next_id(c)?;
         let id = id.unwrap_or(next);
         if id == 0 || id > MAX_ID {
@@ -144,6 +144,7 @@ impl<'s> Writer<'s> {
             values = &with_numbers;
         }
         check_values(&self.catalog.collections[c], values)?;
+        self.check_new(c, id, None, values)?;
         self.check_conditions(c, id, values)?;
         let is_new = id >= next;
         self.keep(c, id, None, is_new)?;
@@ -178,8 +179,9 @@ impl<'s> Writer<'s> {
         id: u64,
         changes: &[(usize, Value<'_>)],
     ) -> Result<()> {
-        let c = self.catalog.position(collection)?;
+        let c = self.writable(collection)?;
         let old = self.load(c, id)?;
+        self.check_old(c, id, &old)?;
         let mut new = old.clone();
         for (f, value) in changes {
             new[*f] = value.clone().into_owned();
@@ -187,6 +189,7 @@ impl<'s> Writer<'s> {
         let target = &self.catalog.collections[c];
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
+        self.check_new(c, id, Some(&old), &new)?;
         self.check_conditions(c, id, &new)?;
         if old != new {
             self.keep(c, id, Some(&old), false)?;
@@ -214,8 +217,9 @@ impl<'s> Writer<'s> {
 
     /// Removes a record. The commit fails if another record still links to it.
     pub fn delete(&mut self, collection: &str, id: u64) -> Result<()> {
-        let c = self.catalog.position(collection)?;
+        let c = self.writable(collection)?;
         let old = self.load(c, id)?;
+        self.check_old(c, id, &old)?;
         numbers::check_delete(&self.catalog.collections[c], id, &old)?;
         self.keep(c, id, Some(&old), false)?;
         self.txn.delete(&self.catalog.collections[c].records_tree(), &keys::record(id))?;
@@ -230,7 +234,7 @@ impl<'s> Writer<'s> {
 
     /// Adds a record from a JSON object. Missing fields get their default, or null.
     pub fn insert_json(&mut self, collection: &str, object: &Map<String, Json>) -> Result<u64> {
-        let target = self.catalog.collection(collection)?.clone();
+        let target = self.catalog.collections[self.writable(collection)?].clone();
         let zone = self.catalog.zone()?;
         let mut values = target.defaults(zone)?;
         let given = fields_from_json(&target, object, zone)?;
@@ -250,7 +254,7 @@ impl<'s> Writer<'s> {
         id: u64,
         object: &Map<String, Json>,
     ) -> Result<()> {
-        let target = self.catalog.collection(collection)?.clone();
+        let target = self.catalog.collections[self.writable(collection)?].clone();
         if id_from_json(object)?.is_some_and(|new| new != id) {
             return Err(InputError::new("the id of a record cannot change").into());
         }
@@ -282,6 +286,7 @@ impl<'s> Writer<'s> {
 
     /// Checks all rules that wait for the end of a change, and writes its line in the history.
     pub(crate) fn end_change(&mut self) -> Result<()> {
+        self.check_limits()?;
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
@@ -300,12 +305,12 @@ impl<'s> Writer<'s> {
             for (c, f) in self.catalog.links_to(&name) {
                 self.write_index(c, f)?;
                 if let Some(from_id) = self.find_link(c, f, id)? {
-                    let (from, to) = (&self.catalog.collections[c].name, &name);
-                    return Err(InputError::new(format!(
-                        "{from} {from_id} links to {to} {id}, which does not exist"
-                    ))
-                    .hint(format!("add {to} {id} in this transaction, or change {from} {from_id}"))
-                    .into());
+                    if self.is_hidden(c, from_id)? {
+                        let error = format!("a record that you cannot read links to {name} {id}");
+                        return Err(InputError::new(error).into());
+                    }
+                    let from = &self.catalog.collections[c].name;
+                    return Err(missing_link(from, from_id, &name, id).into());
                 }
             }
         }
@@ -333,12 +338,15 @@ impl<'s> Writer<'s> {
 
     pub(crate) fn load(&self, c: usize, id: u64) -> Result<Vec<Value<'static>>> {
         let collection = &self.catalog.collections[c];
-        let bytes = self.txn.tree(&collection.records_tree())?.get(&keys::record(id))?;
-        let bytes = bytes
-            .ok_or_else(|| InputError::new(format!("{} has no record {id}", collection.name)))?;
+        let bytes = self.stored(c, id)?.ok_or_else(|| no_record(&collection.name, id))?;
         let mut reader = Reader::new(&bytes, 0);
         let read = |field: &Field| Ok(Choices::decode(reader.value()?, &field.ty)?.into_owned());
         collection.fields.iter().map(read).collect()
+    }
+
+    pub(crate) fn stored(&self, c: usize, id: u64) -> Result<Option<Bytes>> {
+        let tree = self.catalog.collections[c].records_tree();
+        Ok(self.txn.tree(&tree)?.get(&keys::record(id))?)
     }
 
     fn add_to_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
@@ -394,6 +402,15 @@ impl<'s> Writer<'s> {
         let unique = self.catalog.collections[c].is_unique(f);
         if unique { self.note_repeated(c, f, &changes) } else { Ok(()) }
     }
+}
+
+pub(crate) fn no_record(collection: &str, id: u64) -> InputError {
+    InputError::new(format!("{collection} has no record {id}"))
+}
+
+pub(crate) fn missing_link(from: &str, from_id: u64, to: &str, id: u64) -> InputError {
+    InputError::new(format!("{from} {from_id} links to {to} {id}, which does not exist"))
+        .hint(format!("add {to} {id} in this transaction, or change {from} {from_id}"))
 }
 
 fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {

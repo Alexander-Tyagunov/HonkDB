@@ -5,13 +5,16 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use lobster_store::{Bytes, Tree};
+use lobster_store::{Bytes, Direction, Tree};
 
 use super::ast::BinaryOp;
+use super::formula::no_links;
 use super::functions::{Func, Step, call, move_date};
 use super::past::Past;
+use crate::database::damaged_schema;
 use crate::error::InputError;
 use crate::record::{Reader, stored_text_is};
+use crate::roles::Limits;
 use crate::{Choices, Collection, Decimal, Result, Value, Zone, keys};
 
 /// Linked records to keep in memory during one query.
@@ -34,6 +37,8 @@ pub(crate) enum Expr {
     Move(Step, Box<Expr>, Box<Expr>),
     /// Another record links to this one. The number is the position in [`Links::reverse`].
     Has(usize),
+    /// Days and months of the condition of a role are in the zone of the database. It uses no link.
+    InZone(Box<Expr>, Zone),
 }
 
 /// One step over a link to a field of the linked record.
@@ -75,8 +80,12 @@ pub(crate) struct Links<'s> {
     reverse: Vec<Tree<'s>>,
     /// The records of an earlier time.
     pub(super) past: Option<Past>,
+    /// The role of the client, and the records with the links of `reverse`.
+    pub(super) limits: Option<(&'s Limits, Vec<(&'s Collection, Tree<'s>)>)>,
     zone: Zone,
     cache: RefCell<LinkCache>,
+    /// The results of [`Self::has`] for a client with a role, which can need many reads.
+    has_cache: RefCell<HashMap<(usize, i64), bool>>,
     bytes: Cell<usize>,
 }
 
@@ -86,7 +95,16 @@ impl<'s> Links<'s> {
         reverse: Vec<Tree<'s>>,
         zone: Zone,
     ) -> Self {
-        Self { trees, reverse, past: None, zone, cache: RefCell::default(), bytes: Cell::new(0) }
+        Self {
+            trees,
+            reverse,
+            past: None,
+            limits: None,
+            zone,
+            cache: RefCell::default(),
+            has_cache: RefCell::default(),
+            bytes: Cell::new(0),
+        }
     }
 
     /// Looks in the index of a link for a record that links to `id`.
@@ -97,7 +115,34 @@ impl<'s> Links<'s> {
         let mut start = Vec::new();
         keys::encode(id, &mut start);
         let end = keys::successor(start.clone());
+        if let (Some((limits, from)), Value::Int(id)) = (&self.limits, id) {
+            let (collection, records) = &from[reverse];
+            if limits.condition(collection).is_some() {
+                if let Some(found) = self.has_cache.borrow().get(&(reverse, *id)) {
+                    return Ok(*found);
+                }
+                let index = &self.reverse[reverse];
+                let mut range = index.range(&start, end.as_deref(), Direction::Forward)?;
+                let mut found = false;
+                while !found && let Some(entry) = range.next_entry()? {
+                    let from = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
+                    let bytes = records.get(&keys::record(from))?.ok_or_else(damaged_schema)?;
+                    found = limits.shows(collection, from, &bytes)?;
+                }
+                let mut cache = self.has_cache.borrow_mut();
+                if cache.len() >= MAX_LINKS {
+                    cache.clear();
+                }
+                cache.insert((reverse, *id), found);
+                return Ok(found);
+            }
+        }
         Ok(self.reverse[reverse].has_key_in(&start, end.as_deref())?)
+    }
+
+    /// Returns `true` when the client can read only some records of a collection.
+    pub(super) fn is_limited(&self, collection: &Collection) -> bool {
+        self.limits.as_ref().is_some_and(|(limits, _)| limits.condition(collection).is_some())
     }
 
     fn fetch(&self, tree: usize, id: i64) -> Result<Option<Rc<Bytes>>> {
@@ -110,6 +155,12 @@ impl<'s> Links<'s> {
             Some(record) => record.map(|bytes| Bytes::from(bytes.to_vec())),
             None => records.get(&keys::record(id as u64))?,
         };
+        let mut found = found;
+        if let (Some((limits, _)), Some(bytes)) = (&self.limits, &found)
+            && !limits.shows(collection, id as u64, bytes)?
+        {
+            found = None;
+        }
         let found = found.map(Rc::new);
         let mut cache = self.cache.borrow_mut();
         let len = found.as_ref().map_or(0, |bytes| bytes.len());
@@ -155,6 +206,7 @@ impl Expr {
             Self::Move(step, date, n) => {
                 move_date(*step, &date.eval(row, links)?, &n.eval(row, links)?, links.zone)?
             }
+            Self::InZone(inner, zone) => Value::Bool(inner.is_true(row, &no_links(*zone))?),
             Self::Has(reverse) => Value::Bool(links.has(*reverse, &row.column(0)?)?),
         })
     }
@@ -187,7 +239,11 @@ impl Expr {
             Self::Const(_) => {}
             Self::Column(i, _) => visit(*i),
             Self::Has(_) => visit(0),
-            Self::Not(e) | Self::Negate(e) | Self::In(e, _) | Self::Call(_, e) => e.columns(visit),
+            Self::Not(e)
+            | Self::Negate(e)
+            | Self::In(e, _)
+            | Self::Call(_, e)
+            | Self::InZone(e, _) => e.columns(visit),
             Self::Binary(_, l, r) | Self::Move(_, l, r) => {
                 l.columns(visit);
                 r.columns(visit);

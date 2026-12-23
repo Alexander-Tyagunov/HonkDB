@@ -20,6 +20,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
 | A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory, and saves nothing when it fails. The log, `/metrics` and the history show each run. |
+| A client with a role of the database | Records that it must not see or change | See [roles](#roles). |
 | A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
 | A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. The shell removes control characters. |
@@ -46,6 +47,25 @@ export. The app has no web view, does not use the network and never executes the
 - An error does not show file names. The log has no token, query or value.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
+### Roles
+
+A role such as `write orders where owner = me()` limits a client to some collections and records. The
+engine applies it to each read and write, so no address of the server can forget it. A token with a role
+that does not exist can do nothing. Hidden records do not come into a result, a total, a link, `has()`,
+a file, a dry run or an error text, and the client cannot read the history, the plan of a query or
+the triggers.
+
+A client with a role can still learn this:
+
+- The names of all fields in its collections, and the names of the collections that they link to.
+- That a hidden record exists: a value of a `unique` field is taken, an `id` is taken or missing, a
+  hidden record links to a record that the client wants to delete, or a trigger stops a change.
+- About how much hidden data there is, from the time of a query.
+- What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
+  of the database.
+
+The name of a token is the result of `me()`. Only the owner of the file can make a token.
+
 It does not limit the number of requests of one client, and it does not stop an attack that fills
 your network. Let only the addresses in that you need. A client with a token can use all places for
 queries and files, for example with a slow upload. Others then get "503" after 10 seconds.
@@ -61,8 +81,8 @@ queries and files, for example with a slow upload. Others then get "503" after 1
   the older page does not fit the rest of the data.
 - **The file is not signed.** The checksum finds damage and not a careful change. A person who can
   write the file can change the data.
-- **A program that opens the file can do everything.** Only the server has tokens and roles, and a
-  role is for the complete database and not for one collection.
+- **A program that opens the file can do everything.** Only the server has tokens. The roles are
+  for its clients, and not for a person who has the file.
 - **A file from another person can have triggers and scheduled actions.** They can change or delete
   records of this file when you write to it or serve it. `lobster describe FILE` shows them.
 - **Nobody looks for viruses in a file.** The name and the media type are only what the writer said.

@@ -10,8 +10,12 @@ use crate::history;
 pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
     let mut out = String::new();
     for collection in &snapshot.catalog().collections {
-        let count = snapshot.count(collection)?;
-        let _ = writeln!(out, "{} ({count} records)\n  id: int", collection.name);
+        let count = if snapshot.sees_all(collection) {
+            format!("{} records", snapshot.count(collection)?)
+        } else {
+            "only the records that your role shows".to_owned()
+        };
+        let _ = writeln!(out, "{} ({count})\n  id: int", collection.name);
         for field in &collection.fields {
             let _ = writeln!(out, "  {field}");
         }
@@ -38,6 +42,9 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
         if let Some(next) = state.next {
             let _ = writeln!(out, "  next run: {next}, only while lobster serve runs");
         }
+    }
+    for role in &snapshot.catalog().roles {
+        let _ = writeln!(out, "{role}");
     }
     if out.is_empty() {
         out.push_str("the database has no collections\n");

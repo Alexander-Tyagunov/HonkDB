@@ -1,0 +1,342 @@
+//! Roles: a client sees and writes only what its role permits.
+
+#![allow(clippy::unwrap_used, clippy::panic, missing_docs, reason = "this is a test")]
+
+use lobster_core::{
+    Access, Computed, Field, File, History, QueryOptions, Role, Schedule, Trigger, Type, Value,
+    Writer, Zone,
+};
+use serde_json::{Map, Value as Json, json};
+
+mod common;
+use common::TestDb;
+
+const SALES: &str = "read customers where region = \"north\" or owner = me(); read products; \
+                     write orders where owner = me()";
+
+struct Shop(TestDb);
+
+fn object(value: Json) -> Map<String, Json> {
+    let Json::Object(object) = value else { panic!("not an object") };
+    object
+}
+
+fn access(user: &str) -> Access {
+    Access { role: "sales".into(), user: user.into() }
+}
+
+fn role(rule: &str) -> Role {
+    Role { name: "sales".into(), rule: rule.into() }
+}
+
+/// With `only`, the database has just the records that this person can see.
+fn shop(name: &str, only: Option<&str>) -> Shop {
+    let test = TestDb::new(name);
+    let mut writer = test.db.write().unwrap();
+    let text = |name: &str| Field::new(name, Type::String);
+    let link = |name: &str, to: &str| Field::new(name, Type::Link(to.into()));
+    let customers = vec![text("name").indexed(), text("region"), text("owner")];
+    writer.create_collection("customers", customers).unwrap();
+    writer.create_collection("products", vec![text("name").unique()]).unwrap();
+    writer.create_collection("secrets", vec![text("name")]).unwrap();
+    let orders = vec![
+        text("owner").indexed(),
+        Field::new("total", Type::Int).indexed(),
+        link("customer", "customers"),
+        link("product", "products"),
+        text("code").unique(),
+        link("secret", "secrets"),
+        Field::new("at", Type::Timestamp),
+        Field::new("scan", Type::File),
+    ];
+    writer.create_collection("orders", orders).unwrap();
+    let less = Computed { name: "less".into(), expression: "total - 1".into() };
+    writer.set_computed("orders", vec![less]).unwrap();
+    let mut seen = Vec::new();
+    for i in 1..=60_u64 {
+        let (region, owner) =
+            (["north", "south"][i as usize % 2], ["anna", "bob"][i as usize % 3 / 2]);
+        let is_seen = only.is_none_or(|user| region == "north" || owner == user);
+        if is_seen {
+            seen.push(i);
+            let record =
+                json!({"id": i, "name": format!("c{i}"), "region": region, "owner": owner});
+            writer.insert_json("customers", &object(record)).unwrap();
+        }
+    }
+    for i in 1..=5 {
+        writer.insert_json("products", &object(json!({"id": i, "name": format!("p{i}")}))).unwrap();
+    }
+    if only.is_none() {
+        writer.insert_json("secrets", &object(json!({"name": "s"}))).unwrap();
+    }
+    for i in 1..=600_u64 {
+        let owner = ["anna", "bob", "anna", "eve"][i as usize % 4];
+        if only.is_some_and(|user| user != owner) {
+            continue;
+        }
+        // Bob has an order that would make a calculation fail.
+        let total = if owner == "bob" { i64::MAX } else { (i * 7 % 101) as i64 };
+        let customer = Some(i % 60 + 1).filter(|id| seen.contains(id));
+        let record = json!({"id": i, "owner": owner, "total": total, "customer": customer,
+            "product": i % 5 + 1, "code": format!("k{i}"),
+            "at": format!("2026-03-{:02}T23:30:00Z", i % 28 + 1)});
+        writer.insert_json("orders", &object(record)).unwrap();
+    }
+    writer.set_roles(vec![role(SALES)]).unwrap();
+    writer.commit().unwrap();
+    Shop(test)
+}
+
+fn options() -> QueryOptions {
+    QueryOptions::default()
+}
+
+impl Shop {
+    fn ask(&self, user: &str, query: &str) -> Result<String, String> {
+        let snapshot = self.0.db.read_as(Some(&access(user))).map_err(|error| error.to_string())?;
+        let result = snapshot.query(query, &options()).map_err(|error| error.to_string())?;
+        Ok(format!("{:?}", result.rows))
+    }
+
+    fn change<T: Send + 'static>(
+        &self,
+        user: &str,
+        change: impl Fn(&mut Writer<'_>) -> lobster_core::Result<T> + Send + 'static,
+    ) -> Result<T, String> {
+        let access = access(user);
+        let result = self.0.db.change(move |writer| {
+            writer.limit_to(&access)?;
+            change(writer)
+        });
+        result.map_err(|error| error.to_string())
+    }
+
+    fn insert(&self, collection: &'static str, record: Json) -> Result<u64, String> {
+        let record = object(record);
+        self.change("anna", move |writer| writer.insert_json(collection, &record))
+    }
+
+    fn update(&self, id: u64, record: Json) -> Result<(), String> {
+        let record = object(record);
+        self.change("anna", move |writer| writer.update_json("orders", id, &record))
+    }
+}
+
+#[test]
+fn a_query_gives_the_same_as_a_database_with_only_the_visible_records() {
+    let all = shop("roles-all", None);
+    for user in ["anna", "eve"] {
+        let seen = shop(&format!("roles-only-{user}"), Some(user));
+        for query in [
+            "orders | agg count()",
+            "orders | sort -id | take 7 | select id, total, less",
+            "orders | skip 20 | take 5 | select id, owner",
+            "orders | where total * 2 > 100 | select id, total",
+            "orders | where total > 50 and customer.region = \"north\" | agg count(), sum(total)",
+            "orders | sort total | take 9 | select total, id",
+            "orders | where owner != \"anna\" | agg count()",
+            "orders | where id in [1, 2, 3, 4, 5, 6] | select id, customer.name",
+            "orders | where customer.name = \"c7\" or customer.name = \"c8\" | select id",
+            "orders | where customer.owner = \"bob\" | select id, customer.region",
+            "orders | where customer.name = null | agg count()",
+            "orders | where code = \"k1\" or code = \"k3\" | select id",
+            "orders | group owner | agg count()",
+            "orders | group customer.name | agg count(), sum(total) | sort -count, name | take 9",
+            "orders | group customer.region | agg count()",
+            "orders | group product.name | agg max(total)",
+            "orders | group month(at) | agg count()",
+            "customers | agg count()",
+            "customers | where has(orders) | select id, name",
+            "customers | where not has(orders) or name = \"c9\" | agg count()",
+            "customers | where name >= \"c5\" | sort -name | take 3 | select name",
+            "products | where has(orders) | select id",
+            "products | select id, name",
+        ] {
+            let query = query.replace("sort -count, name", "sort -count, customer.name");
+            assert_eq!(all.ask(user, &query), seen.ask(user, &query), "{user}: {query}");
+        }
+    }
+    let nobody = shop("roles-nobody", Some("zoe"));
+    assert_eq!(all.ask("zoe", "orders | agg count()").unwrap(), "[[Int(0)]]");
+    let query = "customers | where has(orders) | agg count()";
+    assert_eq!(all.ask("zoe", query), nobody.ask("zoe", query));
+}
+
+#[test]
+fn a_client_cannot_learn_about_other_records() {
+    let shop = shop("roles-learn", None);
+    let error = |query: &str| shop.ask("anna", query).unwrap_err();
+    assert_eq!(error("secrets"), error("secret5").replace("secret5", "secrets"));
+    assert!(!error("nothing").contains("secret"), "{}", error("nothing"));
+    assert!(error("orders | select secret.name").starts_with("unknown collection"));
+    assert!(error("orders | where owner = me()").contains("only in the rule"));
+
+    let read = |user: &str| shop.0.db.read_as(Some(&access(user))).unwrap();
+    let anna = read("anna");
+    // 1 is of Bob, 4 of Anna.
+    assert!(anna.get("orders", 1).unwrap().is_none() && anna.get("orders", 4).unwrap().is_some());
+    assert!(anna.full_record("orders", 1).unwrap().is_none());
+    assert!(anna.full_record("secrets", 1).is_err());
+    assert!(anna.computed_values("orders", 1).unwrap().is_empty());
+    let missing = |id| anna.file("orders", id, "scan").unwrap_err().to_string();
+    assert_eq!(missing(1), missing(9999).replace("9999", "1"));
+    let orders = anna.catalog().collection("orders").unwrap();
+    assert!(!anna.sees_all(orders) && anna.count(orders).is_err() && anna.can_write());
+    assert_eq!(anna.count(anna.catalog().collection("products").unwrap()).unwrap(), 5);
+    let stats = anna.query("orders | where total = 7", &options()).unwrap().stats;
+    assert!(stats.scanned == 0 && !stats.plan.contains("index"), "{stats:?}");
+
+    // A role that is gone, or that is not there yet, gives nothing.
+    let other = Access { role: "boss".into(), user: "anna".into() };
+    assert!(shop.0.db.read_as(Some(&other)).is_err());
+}
+
+#[test]
+fn the_zone_of_a_query_does_not_change_the_rule() {
+    let shop = shop("roles-zone", None);
+    let mut writer = shop.0.db.write().unwrap();
+    writer.set_roles(vec![role("read orders where date(at) = \"2026-03-02\"")]).unwrap();
+    writer.commit().unwrap();
+    let anna = shop.0.db.read_as(Some(&access("anna"))).unwrap();
+    let ids = |zone: &str| {
+        let options = QueryOptions { zone: Some(Zone::find(zone).unwrap()), ..options() };
+        format!("{:?}", anna.query("orders | select id", &options).unwrap().rows)
+    };
+    assert_eq!(ids("UTC"), ids("Asia/Tokyo"));
+    assert!(ids("UTC").len() > 20);
+    assert!(!anna.can_write());
+}
+
+#[test]
+fn a_client_writes_only_its_records() {
+    let shop = shop("roles-write", None);
+    let hidden = "orders has no record 1";
+    let id = shop.insert("orders", json!({"owner": "anna", "total": 1, "customer": 2})).unwrap();
+    assert_eq!(shop.update(id, json!({"total": 2})), Ok(()));
+    let error = shop.insert("orders", json!({"owner": "bob"})).unwrap_err();
+    assert!(error.contains("cannot write this record"), "{error}");
+    assert!(shop.update(id, json!({"owner": "bob"})).unwrap_err().contains("cannot write"));
+    assert_eq!(shop.update(1, json!({"owner": "anna"})).unwrap_err(), hidden);
+    assert_eq!(shop.update(9999, json!({})).unwrap_err(), hidden.replace('1', "9999"));
+    assert_eq!(shop.change("anna", |w| w.delete("orders", 1)).unwrap_err(), hidden);
+    assert!(shop.insert("products", json!({"name": "x"})).unwrap_err().contains("cannot write"));
+    assert!(shop.insert("secrets", json!({})).unwrap_err().starts_with("unknown collection"));
+
+    // A hidden record and a missing one give the same error, also as the target of a link.
+    // Customer 5 is of another person in the south, and nobody has the number 77.
+    let link = |to: u64| shop.update(id, json!({"customer": to})).unwrap_err();
+    assert_eq!(link(5).replace(" 5", " 77"), link(77));
+    assert!(link(5).contains("does not exist"), "{}", link(5));
+    assert!(shop.update(id, json!({"secret": 1})).unwrap_err().contains("cannot set 'secret'"));
+
+    // The code k1 is in a record of Bob. The error does not say in which one.
+    let error = shop.update(id, json!({"code": "k1"})).unwrap_err();
+    assert_eq!(error, "another record has the same 'code'");
+    assert!(shop.update(id, json!({"code": "k4"})).unwrap_err().contains("orders 4"));
+    assert_eq!(shop.change("anna", move |w| w.delete("orders", id)), Ok(()));
+}
+
+#[test]
+fn a_client_with_a_role_cannot_do_the_work_of_the_owner() {
+    let shop = shop("roles-owner", None);
+    let mut writer = shop.0.db.write().unwrap();
+    writer.set_history(Some(History { days: None })).unwrap();
+    let rule = "every day at 09:00 do delete orders where total = 1";
+    writer.set_schedules(vec![Schedule { name: "s".into(), rule: rule.into() }]).unwrap();
+    writer.commit().unwrap();
+    let denied = |change: fn(&mut Writer<'_>) -> lobster_core::Result<()>| {
+        let error = shop.change("anna", change).unwrap_err();
+        assert!(error.contains("a client with a role cannot"), "{error}");
+    };
+    denied(|w| w.set_roles(Vec::new()));
+    denied(|w| w.set_history(None));
+    denied(|w| w.create_index("orders", "at"));
+    denied(|w| w.create_collection("mine", Vec::new()));
+    denied(|w| w.set_triggers("orders", vec![trigger("on delete do delete secrets where id > 0")]));
+    denied(|w| w.set_schedules(Vec::new()));
+    denied(|w| w.set_zone(Zone::find("Asia/Tokyo").unwrap()));
+    denied(|w| w.try_schedule("s").map(drop));
+    denied(|w| w.undo(1).map(drop));
+    denied(|w| w.purge("orders", 4));
+
+    let anna = shop.0.db.read_as(Some(&access("anna"))).unwrap();
+    assert!(anna.changes(None, 5).is_err() && anna.change(1).is_err());
+    assert!(anna.changed_records(1, 5).is_err() && anna.record_history("orders", 4, 5).is_err());
+    assert!(anna.query("orders as of change 1", &options()).is_err());
+    assert!(anna.schedules(lobster_core::Timestamp::now()).unwrap().is_empty());
+}
+
+fn trigger(rule: &str) -> Trigger {
+    Trigger { name: "t".into(), rule: rule.into() }
+}
+
+#[test]
+fn a_trigger_has_the_rights_of_the_database_but_tells_nothing() {
+    let shop = shop("roles-trigger", None);
+    let set = |rule: &str| {
+        let mut writer = shop.0.db.write().unwrap();
+        writer.set_triggers("orders", vec![trigger(rule)]).unwrap();
+        writer.commit().unwrap();
+    };
+    set("on insert do insert secrets { name: new.code }");
+    shop.insert("orders", json!({"owner": "anna", "code": "new"})).unwrap();
+    assert_eq!(shop.0.rows("secrets | where name = 'new' | agg count()"), "[[1]]");
+    // The next change of another client in the same writer has no limits of an earlier one.
+    set("on insert do update orders where owner = \"bob\" set total = total + 1");
+    let error = shop.insert("orders", json!({"owner": "anna"})).unwrap_err();
+    assert_eq!(error, "the trigger 't' of orders stopped this change");
+    // A trigger takes the new record away, so the client does not see it any more.
+    set("on insert do update orders where id = new.id set owner = \"bob\"");
+    let seen = shop.0.db.dry_run_as(Some(&access("anna")), |before, writer| {
+        let id = writer.insert_json("orders", &object(json!({"owner": "anna"})))?;
+        assert!(before.full_record("orders", 1)?.is_none());
+        writer.full_record("orders", id)
+    });
+    assert!(seen.unwrap().is_none());
+}
+
+#[test]
+fn a_file_belongs_to_its_record() {
+    let shop = shop("roles-file", None);
+    let file = File::new("a.txt", None, *b"for Bob").unwrap();
+    let mut writer = shop.0.db.write().unwrap();
+    let field = writer.catalog().collection("orders").unwrap().field("scan").unwrap();
+    writer.update("orders", 1, &[(field, Value::File(Box::new(file)))]).unwrap();
+    writer.commit().unwrap();
+    let read =
+        |user: &str| shop.0.db.read_as(Some(&access(user))).unwrap().file("orders", 1, "scan");
+    assert!(read("anna").is_err());
+    assert_eq!(read("bob").unwrap().name(), "a.txt");
+}
+
+#[test]
+fn a_wrong_rule_is_refused() {
+    let shop = shop("roles-rule", None);
+    let error = |rule: &str| {
+        let mut writer = shop.0.db.write().unwrap();
+        writer.set_roles(vec![role(rule)]).unwrap_err().to_string()
+    };
+    for (rule, part) in [
+        ("", "'read' or 'write'"),
+        ("read nothing", "unknown collection"),
+        ("read orders where customer.owner = me()", "another record"),
+        ("read orders where total = me()", "the role 'sales'"),
+        ("read orders where total", "not a condition"),
+        ("read orders where total = 1, products", "';' after a condition"),
+        ("read orders; read orders where total = 1", "two times"),
+        ("read orders\nwrite orders", "the text is wrong"),
+        ("read orders where me(1) = \"a\"", "me"),
+    ] {
+        assert!(error(rule).contains(part), "{rule}: {}", error(rule));
+    }
+    let mut writer = shop.0.db.write().unwrap();
+    let admin = Role { name: "admin".into(), rule: "read orders".into() };
+    assert!(writer.set_roles(vec![admin]).is_err());
+    assert!(writer.set_roles(vec![role(SALES), role(SALES)]).is_err());
+    // A role follows the schema: this change would make its rule wrong.
+    let choices = ["anna".to_owned(), "bob".to_owned(), "eve".to_owned()];
+    writer.set_choices("orders", "owner", &choices, &Default::default()).unwrap();
+    assert!(writer.commit().unwrap_err().to_string().contains("the role 'sales'"));
+    shop.0.db.check().unwrap();
+}

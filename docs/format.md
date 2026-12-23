@@ -186,6 +186,10 @@ feature `triggers`. A file with a rule that is not valid does not open.
 more, `last` is the planned time of the last run and `error` tells why it failed. The times are
 microseconds.
 
+`roles` of the schema is a list with a `name` and a `rule`, such as
+`read products; write orders where owner = me()`. It needs the feature `roles`, because an older program
+would show all records. A file with a rule that is not valid does not open.
+
 `zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
 the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so
 another zone does not change the records. A program that does not know the name does not open the file.

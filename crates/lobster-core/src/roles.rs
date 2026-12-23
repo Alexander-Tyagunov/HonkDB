@@ -1,0 +1,324 @@
+//! Roles: which collections and records a client can read and write.
+//!
+//! A role is one line of text in the schema. [`Snapshot`] and [`Writer`] follow it themselves, so a
+//! server cannot forget it. For a client with a role, a collection without a line does not exist,
+//! and neither does a record that the condition refuses.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use lobster_store::Feature;
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::validate_name;
+use crate::error::InputError;
+use crate::query::{Formula, grants};
+use crate::record::Reader;
+use crate::triggers::MAX_RULE;
+use crate::writer::{Writer, missing_link, no_record};
+use crate::{Catalog, Choices, Collection, Result, Snapshot, Type, Value};
+
+/// The most roles of a database.
+const MAX_ROLES: usize = 100;
+/// The roles of a server for a complete database have these names.
+const RESERVED: [&str; 3] = ["read", "write", "admin"];
+
+/// What a group of clients can read and write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Role {
+    /// The name, for example `sales`.
+    pub name: String,
+    /// For example `read customers, orders; write orders where owner = me()`. Who can write a
+    /// record can also read it.
+    pub rule: String,
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "role {}: {}", self.name, self.rule)
+    }
+}
+
+/// A client with a role.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Access {
+    /// The name of the role.
+    pub role: String,
+    /// The name of the person or the program, which is the result of `me()` in the rule.
+    pub user: String,
+}
+
+/// What a client can do, with the types checked.
+#[derive(Debug)]
+pub(crate) struct Limits {
+    role: String,
+    /// The schema that the client can see.
+    pub(crate) catalog: Arc<Catalog>,
+    /// By the name of the collection.
+    grants: BTreeMap<String, Granted>,
+}
+
+#[derive(Debug, Default)]
+struct Granted {
+    /// The records to read, or `None` for all of them.
+    read: Option<Formula>,
+    /// The records to write. The outer `None` is for no record.
+    write: Option<Option<Formula>>,
+}
+
+impl Limits {
+    /// The condition for the records that the client can read.
+    pub(crate) fn condition(&self, collection: &Collection) -> Option<&Formula> {
+        self.grants.get(&collection.name).and_then(|granted| granted.read.as_ref())
+    }
+
+    /// Returns `true` when the client can read this record of a collection.
+    pub(crate) fn shows(&self, of: &Collection, id: u64, bytes: &[u8]) -> Result<bool> {
+        let Some(granted) = self.grants.get(&of.name) else { return Ok(false) };
+        let Some(condition) = &granted.read else { return Ok(true) };
+        let mut reader = Reader::new(bytes, 0);
+        let values = of.fields.iter().map(|field| Choices::decode(reader.value()?, &field.ty));
+        condition.is_true(id, &values.collect::<Result<Vec<_>>>()?)
+    }
+
+    fn can_write(&self, name: &str) -> std::result::Result<(), InputError> {
+        self.catalog.collection(name)?;
+        if self.grants.get(name).is_some_and(|granted| granted.write.is_some()) {
+            return Ok(());
+        }
+        Err(InputError::new(format!("the role '{}' cannot write {name}", self.role)))
+    }
+
+    /// Returns `true` when the client can write a record with these values.
+    fn permits(&self, name: &str, id: u64, values: &[Value<'_>]) -> Result<bool> {
+        match self.grants.get(name).and_then(|granted| granted.write.as_ref()) {
+            None => Ok(false),
+            Some(None) => Ok(true),
+            Some(Some(condition)) => condition.is_true(id, values),
+        }
+    }
+}
+
+impl Catalog {
+    /// Checks the names and the types in the roles.
+    pub(crate) fn check_roles(&self) -> std::result::Result<(), InputError> {
+        if self.roles.len() > MAX_ROLES {
+            return Err(InputError::new(format!("a database can have at most {MAX_ROLES} roles")));
+        }
+        for (i, role) in self.roles.iter().enumerate() {
+            validate_name(&role.name)?;
+            if RESERVED.contains(&role.name.as_str()) {
+                let error = format!("'{}' is a role for the complete database", role.name);
+                return Err(InputError::new(error).hint("use another name"));
+            }
+            if self.roles[..i].iter().any(|other| other.name == role.name) {
+                return Err(role.wrong(InputError::new("another one has the same name")));
+            }
+            if role.rule.len() > MAX_RULE || role.rule.chars().any(char::is_control) {
+                let hint = format!("use one line with at most {MAX_RULE} bytes");
+                return Err(role.wrong(InputError::new("the text is wrong").hint(hint)));
+            }
+            self.limits(&Access { role: role.name.clone(), user: "me".to_owned() })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn limits(&self, access: &Access) -> std::result::Result<Limits, InputError> {
+        let role = self.roles.iter().find(|role| role.name == access.role);
+        let role = role.ok_or_else(|| {
+            // The other names are not for this client.
+            InputError::new(format!("the database has no role '{}'", access.role))
+        })?;
+        let mut found: BTreeMap<String, [Option<Option<Formula>>; 2]> = BTreeMap::new();
+        for grant in grants(&role.rule).map_err(|error| role.wrong(error))? {
+            for name in &grant.names {
+                let collection = self.collection(&name.text).map_err(|error| role.wrong(error))?;
+                let condition = grant.condition.as_ref();
+                let condition = condition
+                    .map(|condition| Formula::of_role(self, collection, condition, &access.user))
+                    .transpose()
+                    .map_err(|error| role.wrong(error))?;
+                let place =
+                    &mut found.entry(name.text.clone()).or_default()[usize::from(grant.can_write)];
+                if place.replace(condition).is_some() {
+                    let word = if grant.can_write { "write" } else { "read" };
+                    let error = format!("it has '{word} {}' two times", name.text);
+                    let hint = "join the conditions with or";
+                    return Err(role.wrong(InputError::new(error).hint(hint)));
+                }
+            }
+        }
+        let grants: BTreeMap<_, _> = found
+            .into_iter()
+            .map(|(name, [read, write])| {
+                let read = match (read, &write) {
+                    (Some(Some(read)), Some(Some(write))) => Some(read.or(write)),
+                    (Some(None), _) | (_, Some(None)) | (None, None) => None,
+                    (Some(read), None) => read,
+                    (None, Some(Some(write))) => Some(write.clone()),
+                };
+                (name, Granted { read, write })
+            })
+            .collect();
+        // Triggers, scheduled actions and roles name other collections and what is in them.
+        let seen = self.collections.iter().filter(|c| grants.contains_key(&c.name));
+        let collections = seen.map(|c| Collection { triggers: Vec::new(), ..c.clone() }).collect();
+        let catalog = Catalog {
+            collections,
+            history: None,
+            schedules: Vec::new(),
+            roles: Vec::new(),
+            ..self.clone()
+        };
+        Ok(Limits { role: role.name.clone(), catalog: Arc::new(catalog), grants })
+    }
+}
+
+impl Role {
+    fn wrong(&self, error: InputError) -> InputError {
+        let message = format!("the role '{}': {}", self.name, error.message);
+        InputError { message, span: None, ..error }
+    }
+}
+
+impl Snapshot {
+    /// Returns `false` when the client can read only some records of a collection. It cannot know
+    /// how many there are.
+    pub fn sees_all(&self, collection: &Collection) -> bool {
+        self.limits.as_ref().is_none_or(|limits| limits.condition(collection).is_none())
+    }
+
+    /// Returns `true` when the client can write to at least one collection.
+    pub fn can_write(&self) -> bool {
+        self.limits
+            .as_ref()
+            .is_none_or(|limits| limits.grants.values().any(|granted| granted.write.is_some()))
+    }
+}
+
+/// A link that a client with a role wrote: the collection, the record, the field and the target.
+pub(crate) type WrittenLink = (usize, u64, usize, u64);
+
+impl Writer<'_> {
+    /// Replaces all roles. A client with a role that is gone can do nothing.
+    pub fn set_roles(&mut self, roles: Vec<Role>) -> Result<()> {
+        let new = Catalog { roles, ..self.catalog.clone() };
+        new.check_roles()?;
+        if new.roles == self.catalog.roles {
+            return Ok(());
+        }
+        if !new.roles.is_empty() {
+            // Older programs would show all records.
+            self.txn.use_feature(Feature::Roles)?;
+        }
+        self.catalog = new;
+        self.change_schema();
+        Ok(())
+    }
+
+    /// Permits only what the role permits, until the end of this change. Triggers have the rights of
+    /// the database.
+    pub fn limit_to(&mut self, access: &Access) -> Result<()> {
+        self.change.limits = Some(Arc::new(self.catalog.limits(access)?));
+        Ok(())
+    }
+
+    /// The limits of the client, or `None` for a write of a trigger.
+    fn limits_now(&self) -> Option<Arc<Limits>> {
+        self.change.limits.clone().filter(|_| !self.change.triggers.is_running())
+    }
+
+    /// Finds a collection that the client can write.
+    pub(crate) fn writable(&self, name: &str) -> Result<usize> {
+        if let Some(limits) = self.limits_now() {
+            limits.can_write(name)?;
+        }
+        Ok(self.catalog.position(name)?)
+    }
+
+    /// Fails when the client cannot change the record with these values.
+    pub(crate) fn check_old(&self, c: usize, id: u64, old: &[Value<'_>]) -> Result<()> {
+        let Some(limits) = self.limits_now() else { return Ok(()) };
+        let collection = &self.catalog.collections[c];
+        if let Some(condition) = limits.condition(collection)
+            && !condition.is_true(id, old)?
+        {
+            return Err(no_record(&collection.name, id).into());
+        }
+        self.check_write(&limits, c, id, old)
+    }
+
+    /// Fails when the client cannot write these values.
+    pub(crate) fn check_new(
+        &mut self,
+        c: usize,
+        id: u64,
+        old: Option<&[Value<'_>]>,
+        new: &[Value<'_>],
+    ) -> Result<()> {
+        let Some(limits) = self.limits_now() else { return Ok(()) };
+        self.check_write(&limits, c, id, new)?;
+        let collection = &self.catalog.collections[c];
+        let defaults = collection.defaults(self.catalog.zone()?)?;
+        for (f, (field, value)) in collection.fields.iter().zip(new).enumerate() {
+            let (Type::Link(target), Value::Int(to)) = (&field.ty, value) else { continue };
+            // A default can link to a record that the client cannot see.
+            if old.unwrap_or(&defaults)[f] == *value {
+                continue;
+            }
+            if limits.catalog.collection(target).is_err() {
+                let error = format!("the role '{}' cannot set '{}'", limits.role, field.name);
+                let hint = format!("it is a link to {target}, which the role cannot read");
+                return Err(InputError::new(error).hint(hint).into());
+            }
+            self.change.links.push((c, id, f, *to as u64));
+        }
+        Ok(())
+    }
+
+    fn check_write(&self, limits: &Limits, c: usize, id: u64, values: &[Value<'_>]) -> Result<()> {
+        let name = &self.catalog.collections[c].name;
+        if limits.permits(name, id, values)? {
+            return Ok(());
+        }
+        let error = format!("the role '{}' cannot write this record of {name}", limits.role);
+        Err(InputError::new(error).hint("lobster describe shows the owner its rule").into())
+    }
+
+    /// Refuses what only a client without a role can do.
+    pub(crate) fn refuse_role(&self, what: &str) -> Result<()> {
+        match self.change.limits {
+            Some(_) => Err(InputError::new(format!("a client with a role cannot {what}")).into()),
+            None => Ok(()),
+        }
+    }
+
+    /// Returns `true` when the client has a role that does not show this record.
+    pub(crate) fn is_hidden(&self, c: usize, id: u64) -> Result<bool> {
+        let Some(limits) = &self.change.limits else { return Ok(false) };
+        let bytes = self.stored(c, id)?;
+        let shows = |bytes| limits.shows(&self.catalog.collections[c], id, bytes);
+        Ok(!bytes.as_deref().map(shows).transpose()?.unwrap_or(false))
+    }
+
+    /// Checks what a client with a role did in this change. A link to a record that it cannot see
+    /// gives the same error as a link to one that does not exist.
+    pub(crate) fn check_limits(&mut self) -> Result<()> {
+        if self.change.limits.is_none() {
+            return Ok(());
+        }
+        if self.change.schema {
+            self.refuse_role("change the schema")?;
+        }
+        for (c, id, f, to) in std::mem::take(&mut self.change.links) {
+            let from = &self.catalog.collections[c];
+            let Type::Link(target) = &from.fields[f].ty else { continue };
+            if self.is_hidden(self.catalog.position(target)?, to)? {
+                return Err(missing_link(&from.name, id, target, to).into());
+            }
+        }
+        Ok(())
+    }
+}

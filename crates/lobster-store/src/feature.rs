@@ -39,10 +39,12 @@ pub enum Feature {
     Triggers,
     /// Writes that a program does at planned times.
     Schedules,
+    /// Clients that see only some records.
+    Roles,
 }
 
 impl Feature {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -57,6 +59,7 @@ impl Feature {
         Self::Appointments,
         Self::Triggers,
         Self::Schedules,
+        Self::Roles,
     ];
 
     /// The name in the file and in errors.
@@ -76,6 +79,7 @@ impl Feature {
             Self::Appointments => "appointments",
             Self::Triggers => "triggers",
             Self::Schedules => "schedules",
+            Self::Roles => "roles",
         }
     }
 }

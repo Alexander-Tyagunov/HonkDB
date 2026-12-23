@@ -13,6 +13,7 @@ use crate::{Catalog, Collection, Result, Snapshot, Timestamp};
 
 impl Snapshot {
     fn log(&self) -> Result<Log> {
+        self.refuse_role()?;
         if self.catalog().history.is_none() {
             return Err(no_history().into());
         }

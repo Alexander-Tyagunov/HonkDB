@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use clap::{Subcommand, ValueEnum};
-use lobster_core::{Date, sync_parent};
+use lobster_core::{Access, Date, sync_parent};
 use serde::{Deserialize, Serialize};
 
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
@@ -40,6 +40,10 @@ pub enum Role {
 pub struct Token {
     pub name: String,
     pub role: Role,
+    /// A role of the database, which permits only some records. Then `role` is `write`, and a
+    /// program that does not know this field refuses the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    only: Option<String>,
     sha256: String,
     /// The last day, in UTC and as days after 1970-01-01.
     last_day: Option<i32>,
@@ -56,10 +60,11 @@ pub enum Command {
     /// Make a token and print it one time
     Add {
         db: PathBuf,
-        /// Who or what uses it, for example "website"
+        /// Who or what uses it, for example "website". It is the result of `me()` in a role
         name: String,
-        #[arg(long, value_enum, default_value = "read")]
-        role: Role,
+        /// read, write or admin for the complete database, or a role from `lobster role`
+        #[arg(long, default_value = "read")]
+        role: String,
         /// It stops after this number of days
         #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u16).range(1..))]
         days: u16,
@@ -78,7 +83,14 @@ pub fn run(command: Command) -> Result<()> {
     match command {
         Command::Add { db, name, role, days, no_end } => {
             let days = (!no_end).then_some(days);
-            let secret = add(&db, &name, role, days)?;
+            let secret = match Role::from_str(&role, false) {
+                Ok(role) => add(&db, &name, role, None, days)?,
+                Err(_) => {
+                    // A server can have the file open, so this command cannot look into it.
+                    eprintln!("The token works only while the database has the role '{role}'.");
+                    add(&db, &name, Role::Write, Some(&role), days)?
+                }
+            };
             eprintln!("This is the only time that you see this token:");
             writeln!(out, "{secret}")?;
         }
@@ -90,6 +102,7 @@ pub fn run(command: Command) -> Result<()> {
                     Some(None) => "not valid".into(),
                 };
                 let role = format!("{:?}", token.role).to_lowercase();
+                let role = token.only.unwrap_or(role);
                 writeln!(out, "{}  {role}  {end}", token.name)?;
             }
         }
@@ -109,11 +122,17 @@ pub fn run(command: Command) -> Result<()> {
 }
 
 /// Returns the token. Only its hash stays in the file.
-pub fn add(db: &Path, name: &str, role: Role, days: Option<u16>) -> Result<String> {
+pub fn add(
+    db: &Path,
+    name: &str,
+    role: Role,
+    only: Option<&str>,
+    days: Option<u16>,
+) -> Result<String> {
     // The name is in the log of the server.
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_.@+".contains(c);
     if name.is_empty() || name.len() > MAX_NAME || !name.chars().all(is_plain) {
-        bail!("a name has 1 to {MAX_NAME} of the characters a-z, A-Z, 0-9, '-', '_' and '.'");
+        bail!("a name has 1 to {MAX_NAME} of the characters a-z, A-Z, 0-9 and -_.@+");
     }
     if !db.try_exists()? {
         bail!("there is no database {}", db.display());
@@ -124,6 +143,7 @@ pub fn add(db: &Path, name: &str, role: Role, days: Option<u16>) -> Result<Strin
     let token = Token {
         name: name.into(),
         role,
+        only: only.map(str::to_owned),
         sha256: hash(&secret),
         last_day: days.map(|days| Date::today().days() + i32::from(days)),
     };
@@ -192,6 +212,14 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+impl Token {
+    /// The role that limits this client to some records.
+    pub fn access(&self) -> Option<Access> {
+        let role = self.only.clone()?;
+        Some(Access { role, user: self.name.clone() })
+    }
+}
+
 /// The tokens of a server that runs. It reads the file again after a change.
 pub struct Tokens {
     path: PathBuf,
@@ -253,10 +281,10 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let db = dir.join("a.lobster");
         fs::write(&db, "").unwrap();
-        let secret = add(&db, "site", Role::Write, Some(1)).unwrap();
-        let old = add(&db, "old", Role::Admin, Some(1)).unwrap();
-        assert!(add(&db, "site", Role::Read, None).is_err());
-        assert!(add(&db, "a\"b", Role::Read, None).is_err());
+        let secret = add(&db, "site", Role::Write, None, Some(1)).unwrap();
+        let old = add(&db, "old", Role::Admin, None, Some(1)).unwrap();
+        assert!(add(&db, "site", Role::Read, None, None).is_err());
+        assert!(add(&db, "a\"b", Role::Read, None, None).is_err());
         assert!(!fs::read_to_string(path(&db)).unwrap().contains(&secret[PREFIX.len()..]));
 
         change(&db, |file| {

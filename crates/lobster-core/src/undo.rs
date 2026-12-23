@@ -97,6 +97,7 @@ impl Writer<'_> {
     ///
     /// It is an error when a later change touched one of the records.
     pub fn undo(&mut self, number: u64) -> Result<Vec<(String, u64)>> {
+        self.refuse_role("take back a change")?;
         if self.catalog.history.is_none() {
             return Err(no_history().into());
         }
@@ -173,6 +174,7 @@ impl Writer<'_> {
 
     /// Deletes a record for ever, with all its states in the history. The log lines stay.
     pub fn purge(&mut self, collection: &str, id: u64) -> Result<()> {
+        self.refuse_role("remove a record for ever")?;
         let c = self.catalog.position(collection)?;
         let exists = self.exists(c, id)?;
         if exists {

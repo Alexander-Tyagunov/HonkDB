@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use lobster_store::{Direction, Feature, Tree};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use crate::database::{SCHEMA_TREE, damaged_schema};
 use crate::dry_run::FullRecord;
 use crate::error::InputError;
 use crate::record::{self, Reader};
+use crate::roles::{Limits, WrittenLink};
 use crate::triggers::Triggers;
 use crate::{Collection, Database, Result, Timestamp, Type, Value, Writer, keys};
 
@@ -120,7 +122,10 @@ pub(crate) struct OpenChange {
     reason: Option<String>,
     pub(crate) undoes: Option<u64>,
     pub(crate) triggers: Triggers,
-    schema: bool,
+    /// The role of the client, and the links that it wrote.
+    pub(crate) limits: Option<Arc<Limits>>,
+    pub(crate) links: Vec<WrittenLink>,
+    pub(crate) schema: bool,
     records: u64,
     pub(crate) log: Option<Log>,
     /// For a collection: the first id and the number of ids of the run that still grows.
