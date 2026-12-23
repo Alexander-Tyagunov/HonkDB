@@ -743,6 +743,8 @@ fn take_screenshots() {
     dark.save_picture("records-dark.png");
     dark.click("Charts");
     dark.save_picture("charts.png");
+    dark.scroll(640.0);
+    dark.save_picture("charts-why.png");
     dark.click("3D");
     for (layout, name) in [
         (Layout::Space, "space"),

@@ -5,7 +5,7 @@ use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, 
 use crate::grid::{self, record_name, with_separators, zone};
 use crate::insights::{self, signed};
 use crate::relief::{self, Table};
-use crate::scale::{exact, month_name, month_of, parse_month, short};
+use crate::scale::{exact, month_name, month_of, month_short, parse_month, short};
 
 /// A category with more values than this does not fit in a chart.
 pub const MAX_GROUPS: usize = 40;
@@ -374,7 +374,7 @@ fn facts(
             facts.push(Fact {
                 name: format!("Typical {field}"),
                 value: short(median(&values)),
-                note: format!("median, average {}", short(average)),
+                note: format!("average {}", short(average)),
             });
         }
     }
@@ -386,17 +386,19 @@ fn facts(
         && let Some((earlier, last)) = time.last_two()
     {
         let (now, before) = (time.values[last], time.values[earlier]);
-        let month = |i: usize| month_name(time.first + i as i64);
+        let month = |i: usize| time.first + i as i64;
+        // Short, because five of these stand in one line.
+        let since = |i| format!("{} since {}", month_short(month(last)), month_name(month(i)));
         if before > 0.0 {
             facts.push(Fact {
-                name: format!("{} against {}", month(last), month(earlier)),
+                name: since(earlier),
                 value: signed(now / before - 1.0),
                 note: format!("{} after {}", short(now), short(before)),
             });
         }
         if let Some((year, change)) = insights::year_before(time) {
             facts.push(Fact {
-                name: format!("{} against {}", month(last), month(year)),
+                name: since(year),
                 value: signed(change),
                 note: format!("{} after {}", short(now), short(time.values[year])),
             });
