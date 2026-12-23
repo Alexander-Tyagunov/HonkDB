@@ -304,6 +304,10 @@ impl RecordPanel {
             let long = field.ty == Type::Json || text.contains('\n');
             let input = if long { TextEdit::multiline(text) } else { TextEdit::singleline(text) };
             let hint = match &field.ty {
+                _ if self.id.is_none() && field.default_expression.is_some() => {
+                    let expression = field.default_expression.as_deref().unwrap_or_default();
+                    format!("Calculated: {expression}")
+                }
                 Type::Date => "2025-01-31".into(),
                 Type::Timestamp => "2025-01-31 10:30".into(),
                 Type::Bool => "true or false".into(),
@@ -384,7 +388,10 @@ fn save(
             writer.update(&schema.name, id, &changes)?;
             id
         }
-        None => writer.insert(&schema.name, None, &values)?,
+        None => {
+            writer.calculate_defaults(&schema.name, &mut values, |f| !draft[f].is_empty())?;
+            writer.insert(&schema.name, None, &values)?
+        }
     };
     writer.commit()?;
     Ok(id)

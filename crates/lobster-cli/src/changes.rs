@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use lobster_core::{
-    Check, Computed, Database, Error, Field, History, InputError, Replace, Result, State, Value,
+    Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Rules, State,
     Writer, Zone,
 };
 use serde::Deserialize;
@@ -59,6 +59,8 @@ enum Change {
         #[serde(default)]
         unique: bool,
         default: Option<Json>,
+        /// Calculates the default, for example `issued + 14`.
+        default_expression: Option<String>,
     },
     /// Replaces all computed fields of the collection.
     SetComputed {
@@ -148,25 +150,15 @@ fn insert(
     record: &Map<String, Json>,
     saved: &mut Saved,
 ) -> Result<()> {
-    let mut defaults = Map::new();
-    let zone = writer.catalog().zone()?;
-    for field in &writer.catalog().collection(collection)?.fields {
-        if let Some(value) = &field.default
-            && !record.contains_key(&field.name)
-        {
-            let value = match field.default_now(zone)? {
-                now @ (Value::Date(_) | Value::Timestamp(_)) => now.to_string().into(),
-                _ => value.clone(),
-            };
-            defaults.insert(field.name.clone(), value);
-        }
-    }
-    let complete = record.clone().into_iter().chain(defaults.clone()).collect();
-    let id = writer.insert_json(collection, &complete)?;
+    let id = writer.insert_json(collection, record)?;
     saved.ids.push(id);
     saved.records.push((collection.to_owned(), id));
-    let numbers = writer.numbers_of(collection, id)?;
-    defaults.extend(numbers.into_iter().map(|(field, number)| (field, number.into())));
+    let mut defaults = Map::new();
+    for (name, value) in writer.defaults_of(collection, id, |name| record.contains_key(name))? {
+        let mut text = String::new();
+        value.write_json(&mut text);
+        defaults.insert(name, serde_json::from_str(&text).unwrap_or_default());
+    }
     if defaults.is_empty() {
         return Ok(());
     }
@@ -258,8 +250,21 @@ impl Changes {
                     writer.set_checks(collection, checks.clone())
                 }
                 Change::CreateIndex { collection, field } => writer.create_index(collection, field),
-                Change::SetRules { collection, field, required, unique, default } => {
-                    writer.set_rules(collection, field, *required, *unique, default.clone())
+                Change::SetRules {
+                    collection,
+                    field,
+                    required,
+                    unique,
+                    default,
+                    default_expression,
+                } => {
+                    let rules = Rules {
+                        required: *required,
+                        unique: *unique,
+                        default: default.clone(),
+                        default_expression: default_expression.clone(),
+                    };
+                    writer.set_rules(collection, field, rules)
                 }
                 Change::SetNumbers { collection, field, auto } => {
                     writer.set_numbers(collection, field, auto.as_deref())

@@ -349,6 +349,39 @@ fn a_time_zone_changes_the_shown_times() {
 }
 
 #[test]
+fn a_new_record_gets_a_calculated_default() {
+    let mut shop = Shop::new("defaults");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        let fields = vec![
+            Field::new("issued", Type::Date).default_value("2026-12-23"),
+            Field::new("due", Type::Date),
+        ];
+        writer.create_collection("bills", fields)
+    })
+    .unwrap();
+    shop.go(Action::Browse { collection: "bills".into(), filter: String::new() });
+    shop.click("Rules");
+    shop.click("Defaults");
+    shop.click("Add a default");
+    for (nth, text) in [(2, "due"), (3, "= issued + 14")] {
+        // Each default has two inputs. The first ones are for the field `issued`.
+        let inputs = shop.ui.get_all_by_role(Role::TextInput).count();
+        let last_rows = inputs - 4;
+        shop.ui.get_all_by_role(Role::TextInput).nth(last_rows + nth).unwrap().focus();
+        shop.settle();
+        shop.ui.get_all_by_role(Role::TextInput).nth(last_rows + nth).unwrap().type_text(text);
+        shop.settle();
+    }
+    shop.click("Save rules");
+    assert!(shop.has("Saved the rules of bills"));
+    shop.click("Add a record");
+    shop.click("Add record");
+    shop.settle();
+    assert_eq!(shop.value("bills | select due"), "2027-01-06");
+}
+
+#[test]
 fn an_existing_field_gets_choices_and_a_currency() {
     let mut shop = Shop::new("retype");
     let db = shop.ui.state_mut().workspace().database().clone();

@@ -7,7 +7,7 @@ mod common;
 use std::thread;
 
 use common::TestDb;
-use lobster_core::{Date, Field, Result, Type, Value, Writer};
+use lobster_core::{Date, Field, Result, Rules, Type, Value, Writer};
 use serde_json::{Value as Json, json};
 
 fn insert(writer: &mut Writer<'_>, record: &Json) -> Result<u64> {
@@ -126,7 +126,15 @@ fn numbers_go_on_after_the_records_of_an_earlier_program() {
 
     // Two records with the same number stop the change.
     test.db.change(|w| w.set_numbers("bills", "number", None)).unwrap();
-    test.db.change(|w| w.set_rules("bills", "number", false, false, None)).unwrap();
+    test.db
+        .change(|w| {
+            w.set_rules(
+                "bills",
+                "number",
+                Rules { required: false, unique: false, default: None, ..Rules::default() },
+            )
+        })
+        .unwrap();
     test.db.change(|w| insert(w, &json!({ "number": "old 3" }))).unwrap();
     let result = test.db.change(|w| w.set_numbers("bills", "number", Some("{0}")));
     assert!(message(result).contains("repeat the 'number'"));

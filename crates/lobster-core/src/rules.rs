@@ -18,7 +18,57 @@ pub(crate) const SHOWN: usize = 10;
 /// One transaction can have this number of values that are temporarily in two records.
 const MAX_DOUBTS: usize = 1 << 16;
 
+/// What a field asks of each record, and the value that it gives to a new one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rules {
+    /// See [`Field::required`].
+    pub required: bool,
+    /// See [`Field::unique`].
+    pub unique: bool,
+    /// See [`Field::default_value`].
+    pub default: Option<Json>,
+    /// See [`Field::default_expression`].
+    pub default_expression: Option<String>,
+}
+
+impl Rules {
+    /// Reads the text that a person writes for a default: a value, or an expression after `=`, as
+    /// in a spreadsheet. An empty text removes the default.
+    pub fn read_default(&mut self, text: &str, ty: &Type) {
+        let text = text.trim();
+        (self.default, self.default_expression) = (None, None);
+        if let Some(expression) = text.strip_prefix('=') {
+            self.default_expression = Some(expression.trim().to_owned());
+        } else if !text.is_empty() {
+            let is_json =
+                matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Json | Type::Link(_));
+            // A text that is not a value of the type gives an error when the rules are saved.
+            let value = serde_json::from_str(text).ok().filter(|_| is_json);
+            self.default = Some(value.unwrap_or_else(|| text.into()));
+        }
+    }
+}
+
 impl Field {
+    /// The text of the default, as [`Rules::read_default`] reads it.
+    pub fn default_text(&self) -> Option<String> {
+        match (&self.default_expression, &self.default) {
+            (Some(expression), _) => Some(format!("= {expression}")),
+            (None, Some(Json::String(text))) => Some(text.clone()),
+            (None, value) => value.as_ref().map(Json::to_string),
+        }
+    }
+
+    /// The rules of this field.
+    pub fn rules(&self) -> Rules {
+        Rules {
+            required: self.required,
+            unique: self.unique,
+            default: self.default.clone(),
+            default_expression: self.default_expression.clone(),
+        }
+    }
+
     /// Refuses records without a value for this field.
     pub fn required(mut self) -> Self {
         self.required = true;
@@ -40,11 +90,21 @@ impl Field {
         self
     }
 
+    /// Calculates the value for new records that do not have this field, for example `issued + 14`.
+    ///
+    /// The expression is LobsterQuery. It uses only stored fields of the same record, and these
+    /// cannot have such a default or automatic numbers themselves.
+    pub fn default_expression(mut self, expression: impl Into<String>) -> Self {
+        self.default_expression = Some(expression.into());
+        self
+    }
+
     pub(crate) fn has_rules(&self) -> bool {
         self.required || self.unique || self.default.is_some() || self.auto.is_some()
     }
 
-    /// The value that a new record gets when it does not have this field.
+    /// The value that a new record gets when it does not have this field. It is null when an
+    /// expression calculates the value, see [`Writer::calculate_defaults`].
     pub fn default_now(&self, zone: Zone) -> std::result::Result<Value<'_>, InputError> {
         match (&self.default, &self.ty) {
             (None, _) => Ok(Value::Null),
@@ -64,6 +124,10 @@ impl Field {
             return Err(InputError::new(format!("the unique field '{name}' has no index")));
         }
         self.check_auto()?;
+        if self.default.is_some() && self.default_expression.is_some() {
+            return Err(InputError::new(format!("'{name}' has two defaults"))
+                .hint("use a value or an expression"));
+        }
         if self.default.is_none() {
             return Ok(());
         }
@@ -106,6 +170,9 @@ impl fmt::Display for Field {
             (Some(value), _) => write!(f, " = {value}")?,
             (None, _) => {}
         }
+        if let Some(expression) = &self.default_expression {
+            write!(f, " = {expression}")?;
+        }
         // A link and a unique field always have an index.
         if self.indexed && !self.unique && !matches!(self.ty, Type::Link(_)) {
             f.write_str(", indexed")?;
@@ -123,26 +190,23 @@ impl fmt::Display for Field {
 impl Writer<'_> {
     /// Replaces the rules of a field. When records break a new rule, the error gives their number
     /// and the first ids, and nothing changes.
-    pub fn set_rules(
-        &mut self,
-        collection: &str,
-        field: &str,
-        required: bool,
-        unique: bool,
-        default: Option<Json>,
-    ) -> Result<()> {
+    pub fn set_rules(&mut self, collection: &str, field: &str, rules: Rules) -> Result<()> {
+        let Rules { required, unique, default, default_expression } = rules;
         let c = self.catalog.position(collection)?;
         let f = self.catalog.collections[c].field(field)?;
         let old = &self.catalog.collections[c].fields[f];
         let indexed = old.indexed || unique;
         // A null in JSON means that there is no default.
         let default = default.filter(|value| !value.is_null());
-        let new = Field { required, unique, default, indexed, ..old.clone() };
+        let new = Field { required, unique, default, default_expression, indexed, ..old.clone() };
         crate::catalog::check_indexable(&new)?;
         new.check_rules()?;
         if new == *old {
             return Ok(());
         }
+        let mut target = self.catalog.collections[c].clone();
+        target.fields[f] = new.clone();
+        self.catalog.default_formulas(&target)?;
         let (adds_required, adds_unique) = (required && !old.required, unique && !old.unique);
         if adds_required {
             self.find_empty(c, f)?;
@@ -168,6 +232,10 @@ impl Writer<'_> {
         }
         if fields.iter().any(Field::has_rules) {
             self.txn.use_feature(Feature::Rules)?;
+        }
+        if fields.iter().any(|field| field.default_expression.is_some()) {
+            // Older programs would leave the fields empty.
+            self.txn.use_feature(Feature::DefaultExpressions)?;
         }
         self.use_checks(c)
     }

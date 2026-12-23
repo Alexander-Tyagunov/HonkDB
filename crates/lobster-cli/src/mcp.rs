@@ -219,6 +219,125 @@ fn history_tool() -> Tool {
     Tool::new("history", description, schema)
 }
 
+/// The fields of one change. Each operation uses some of them.
+fn change_fields() -> Json {
+    serde_json::json!({
+        "op": { "enum": [
+            "insert", "update", "delete", "create_collection", "create_index",
+            "set_rules", "set_choices", "set_numbers",
+            "set_currency", "set_checks", "set_computed",
+            "set_unique_together", "set_time_zone", "undo"
+        ] },
+        "collection": { "type": "string" },
+        "id": { "type": "integer", "description": "For update and delete" },
+        "change": {
+            "type": "integer",
+            "description": "For undo: the number of the change to take back. The history tool shows it"
+        },
+        "default_expression": {
+            "type": "string",
+            "description": "For set_rules: calculates the default from the other fields of a new record, such as issued + 14"
+        },
+        "zone": { "type": "string", "description": "For set_time_zone: a name such as Europe/Berlin" },
+        "record": {
+            "type": "object",
+            "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id."
+        },
+        "field": {
+            "type": "string", "description": "For create_index and all set_ operations"
+        },
+        "required": {
+            "type": "boolean",
+            "description": "For set_rules, which replaces all rules of the field"
+        },
+        "unique": { "type": "boolean", "description": "For set_rules" },
+        "default": {
+            "description": "For set_rules. Without it, the field has no default"
+        },
+        "auto": {
+            "type": "string",
+            "description": "For set_numbers: a template such as INV-{year}-{0000}. Without it, the numbers stop"
+        },
+        "computed": {
+            "type": "array",
+            "description": "For create_collection, and for set_computed, which replaces all computed fields. A query computes them; nobody can write them",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "expression": {
+                        "type": "string",
+                        "description": "Such as status = \"sent\" and due < today(). Only stored fields of the same record"
+                    }
+                },
+                "required": ["name", "expression"]
+            }
+        },
+        "unique_together": {
+            "type": "array",
+            "description": "For create_collection, and for set_unique_together, which replaces all groups. Two records cannot have the same values in all fields of a group, such as [[\"customer\", \"month\"]]",
+            "items": { "type": "array", "items": { "type": "string" } }
+        },
+        "checks": {
+            "type": "array",
+            "description": "For create_collection, and for set_checks, which replaces all checks",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "condition": {
+                        "type": "string",
+                        "description": "Must be true for each record, such as total >= 0. Only fields of the same record; false for null"
+                    },
+                    "message": { "type": "string", "description": "The error for a wrong record" }
+                },
+                "required": ["condition"]
+            }
+        },
+        "currency": {
+            "type": "string",
+            "description": "For set_currency on a decimal field, such as EUR"
+        },
+        "choices": {
+            "type": "array", "items": { "type": "string" },
+            "description": "For set_choices: the complete new list, in the order for sorting. The field is a choice or a string"
+        },
+        "replace": {
+            "type": "object",
+            "description": "For set_choices: {\"old\": \"new\"} renames or merges a choice, {\"old\": null} clears it"
+        },
+        "fields": {
+            "type": "array",
+            "description": "For create_collection",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "type": {
+                        "type": "string",
+                        "description": "string, int, float, decimal, 'money EUR' (exact, with a currency of ISO 4217), bool, date, timestamp, json, 'link <collection>', or 'choice [draft, sent, paid]' for a fixed list of texts"
+                    },
+                    "indexed": { "type": "boolean" },
+                    "required": {
+                        "type": "boolean", "description": "Refuse null"
+                    },
+                    "unique": {
+                        "type": "boolean",
+                        "description": "Refuse a value that another record has"
+                    },
+                    "auto": {
+                        "type": "string",
+                        "description": "Numbers without gaps for a string field, such as INV-{year}-{0000}. Write records without this field; they cannot be deleted"
+                    },
+                    "default": {
+                        "description": "The value of a new record without this field. A date can use \"today()\", a timestamp \"now()\""
+                    }
+                },
+                "required": ["name", "type"]
+            }
+        }
+    })
+}
+
 fn write_tool() -> Tool {
     let schema = object!({
         "type": "object",
@@ -227,117 +346,7 @@ fn write_tool() -> Tool {
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "properties": {
-                        "op": { "enum": [
-                            "insert", "update", "delete", "create_collection", "create_index",
-                            "set_rules", "set_choices", "set_numbers",
-                            "set_currency", "set_checks", "set_computed",
-                            "set_unique_together", "set_time_zone", "undo"
-                        ] },
-                        "collection": { "type": "string" },
-                        "id": { "type": "integer", "description": "For update and delete" },
-                        "change": {
-                            "type": "integer",
-                            "description": "For undo: the number of the change to take back. The history tool shows it"
-                        },
-                        "zone": { "type": "string", "description": "For set_time_zone: a name such as Europe/Berlin" },
-                        "record": {
-                            "type": "object",
-                            "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id."
-                        },
-                        "field": {
-                            "type": "string", "description": "For create_index and all set_ operations"
-                        },
-                        "required": {
-                            "type": "boolean",
-                            "description": "For set_rules, which replaces all rules of the field"
-                        },
-                        "unique": { "type": "boolean", "description": "For set_rules" },
-                        "default": {
-                            "description": "For set_rules. Without it, the field has no default"
-                        },
-                        "auto": {
-                            "type": "string",
-                            "description": "For set_numbers: a template such as INV-{year}-{0000}. Without it, the numbers stop"
-                        },
-                        "computed": {
-                            "type": "array",
-                            "description": "For create_collection, and for set_computed, which replaces all computed fields. A query computes them; nobody can write them",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "name": { "type": "string" },
-                                    "expression": {
-                                        "type": "string",
-                                        "description": "Such as status = \"sent\" and due < today(). Only stored fields of the same record"
-                                    }
-                                },
-                                "required": ["name", "expression"]
-                            }
-                        },
-                        "unique_together": {
-                            "type": "array",
-                            "description": "For create_collection, and for set_unique_together, which replaces all groups. Two records cannot have the same values in all fields of a group, such as [[\"customer\", \"month\"]]",
-                            "items": { "type": "array", "items": { "type": "string" } }
-                        },
-                        "checks": {
-                            "type": "array",
-                            "description": "For create_collection, and for set_checks, which replaces all checks",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "condition": {
-                                        "type": "string",
-                                        "description": "Must be true for each record, such as total >= 0. Only fields of the same record; false for null"
-                                    },
-                                    "message": { "type": "string", "description": "The error for a wrong record" }
-                                },
-                                "required": ["condition"]
-                            }
-                        },
-                        "currency": {
-                            "type": "string",
-                            "description": "For set_currency on a decimal field, such as EUR"
-                        },
-                        "choices": {
-                            "type": "array", "items": { "type": "string" },
-                            "description": "For set_choices: the complete new list, in the order for sorting. The field is a choice or a string"
-                        },
-                        "replace": {
-                            "type": "object",
-                            "description": "For set_choices: {\"old\": \"new\"} renames or merges a choice, {\"old\": null} clears it"
-                        },
-                        "fields": {
-                            "type": "array",
-                            "description": "For create_collection",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "name": { "type": "string" },
-                                    "type": {
-                                        "type": "string",
-                                        "description": "string, int, float, decimal, 'money EUR' (exact, with a currency of ISO 4217), bool, date, timestamp, json, 'link <collection>', or 'choice [draft, sent, paid]' for a fixed list of texts"
-                                    },
-                                    "indexed": { "type": "boolean" },
-                                    "required": {
-                                        "type": "boolean", "description": "Refuse null"
-                                    },
-                                    "unique": {
-                                        "type": "boolean",
-                                        "description": "Refuse a value that another record has"
-                                    },
-                                    "auto": {
-                                        "type": "string",
-                                        "description": "Numbers without gaps for a string field, such as INV-{year}-{0000}. Write records without this field; they cannot be deleted"
-                                    },
-                                    "default": {
-                                        "description": "The value of a new record without this field. A date can use \"today()\", a timestamp \"now()\""
-                                    }
-                                },
-                                "required": ["name", "type"]
-                            }
-                        }
-                    },
+                    "properties": change_fields(),
                     "required": ["op"]
                 }
             },

@@ -156,7 +156,7 @@ impl Field {
             return Err(InputError::new(format!("'{name}' is a {}", self.ty))
                 .hint("only a string field can have automatic numbers"));
         }
-        if !self.unique || self.default.is_some() {
+        if !self.unique || self.default.is_some() || self.default_expression.is_some() {
             return Err(InputError::new(format!(
                 "'{name}' has automatic numbers, so it is unique and has no default"
             )));
@@ -209,19 +209,6 @@ impl Writer<'_> {
         self.catalog.collections[c].fields[f] = new;
         self.change_schema();
         self.use_rules(c)
-    }
-
-    /// The automatic numbers of a record: the names of the fields and the texts.
-    pub fn numbers_of(&self, collection: &str, id: u64) -> Result<Vec<(String, String)>> {
-        let c = self.catalog.position(collection)?;
-        let fields = &self.catalog.collections[c].fields;
-        if fields.iter().all(|field| field.auto.is_none()) {
-            return Ok(Vec::new());
-        }
-        let values = self.load(c, id)?;
-        let numbers =
-            fields.iter().zip(values).filter(|(f, value)| f.auto.is_some() && !value.is_null());
-        Ok(numbers.map(|(field, value)| (field.name.clone(), value.to_string())).collect())
     }
 
     fn forget_numbers(&mut self, c: usize, f: usize) -> Result<()> {

@@ -29,10 +29,12 @@ pub enum Feature {
     History,
     /// A time zone that is not UTC.
     TimeZone,
+    /// Default values that come from an expression.
+    DefaultExpressions,
 }
 
 impl Feature {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -42,6 +44,7 @@ impl Feature {
         Self::UniqueTogether,
         Self::History,
         Self::TimeZone,
+        Self::DefaultExpressions,
     ];
 
     /// The name in the file and in errors.
@@ -56,6 +59,7 @@ impl Feature {
             Self::UniqueTogether => "unique_together",
             Self::History => "history",
             Self::TimeZone => "time_zone",
+            Self::DefaultExpressions => "default_expressions",
         }
     }
 }

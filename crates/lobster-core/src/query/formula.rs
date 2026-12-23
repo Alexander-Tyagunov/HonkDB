@@ -40,6 +40,38 @@ impl Formula {
         Ok((Self(expr, zone), ty))
     }
 
+    /// The default of field `f`. It uses the clock and the fields that a person writes.
+    pub(crate) fn default(
+        catalog: &Catalog,
+        source: &Collection,
+        f: usize,
+        text: &str,
+    ) -> Result<Self> {
+        let zone = catalog.zone()?;
+        let mut binder = Binder::new(catalog, source, zone);
+        binder.is_computed = true;
+        let (expr, ty) = binder.expr(&parser::formula(text)?)?;
+        own_record(&binder)?;
+        let mut wrong = None;
+        expr.columns(&mut |i| {
+            // Column 0 is the id, which a new record does not have yet.
+            let field = i.checked_sub(1).map(|i| &source.fields[i]);
+            if field.is_none_or(|f| f.default_expression.is_some() || f.auto.is_some()) {
+                wrong = Some(field.map_or(crate::ID, |field| field.name.as_str()));
+            }
+        });
+        if let Some(name) = wrong {
+            return Err(InputError::new(format!("it cannot use '{name}'"))
+                .hint("use only fields that are not calculated"));
+        }
+        let to = &source.fields[f].ty;
+        match ty {
+            Some(ty) if can_become(&ty, to) => Ok(Self(expr, zone)),
+            Some(ty) => Err(InputError::new(format!("it is a {ty}, and the field is a {to}"))),
+            None => Err(InputError::new("null is not a default")),
+        }
+    }
+
     pub(crate) fn is_true(&self, id: u64, values: &[Value<'_>]) -> crate::Result<bool> {
         self.0.is_true(&NewRecord { id, values }, &no_links(self.1))
     }
@@ -47,6 +79,18 @@ impl Formula {
     pub(crate) fn value(&self, id: u64, values: &[Value<'_>]) -> crate::Result<Value<'static>> {
         Ok(self.0.eval(&NewRecord { id, values }, &no_links(self.1))?.into_owned())
     }
+}
+
+/// Returns `true` when a field of type `to` can store each value of `from`, or gives an error for
+/// a number that does not fit.
+fn can_become(from: &Type, to: &Type) -> bool {
+    from == to
+        || matches!(
+            (from, to),
+            (Type::Int, Type::Float | Type::Decimal | Type::Money(_))
+                | (Type::Decimal, Type::Float | Type::Money(_))
+                | (Type::Money(_), Type::Decimal)
+        )
 }
 
 fn no_links(zone: Zone) -> Links<'static> {

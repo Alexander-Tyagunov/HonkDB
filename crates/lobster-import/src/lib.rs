@@ -78,6 +78,10 @@ impl Plan {
                 Target::Field(field) => columns.push((i, Some(collection.field(&field.name)?))),
             }
         }
+        let mut has_column = vec![false; collection.fields.len()];
+        for f in columns.iter().filter_map(|(_, field)| *field) {
+            has_column[f] = true;
+        }
         // A field without a column gets its default.
         let zone = writer.catalog().zone()?;
         let mut values = collection.defaults(zone)?;
@@ -100,7 +104,10 @@ impl Plan {
                         }
                     }
                 }
-                writer.insert(&self.into, id, &values)
+                // The next row must not see the calculated values of this one.
+                let mut record = values.clone();
+                writer.calculate_defaults(&self.into, &mut record, |f| has_column[f])?;
+                writer.insert(&self.into, id, &record)
             };
             insert().map_err(|source| Error::Record { number: n + 1, source })?;
         }

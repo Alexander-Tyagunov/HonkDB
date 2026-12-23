@@ -41,6 +41,10 @@ pub struct Field {
     /// The value for new records that do not have this field, see [`Field::default_value`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Json>,
+    /// Calculates the value for new records that do not have this field, see
+    /// [`Field::default_expression`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_expression: Option<String>,
     /// The template of the automatic numbers, see [`Field::auto`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<String>,
@@ -57,6 +61,7 @@ impl Field {
             required: false,
             unique: false,
             default: None,
+            default_expression: None,
             auto: None,
         }
     }
@@ -189,6 +194,7 @@ impl Catalog {
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;
+            self.default_formulas(collection)?;
             self.conditions(collection)?;
             for field in &collection.fields {
                 if let Type::Link(target) = &field.ty
@@ -227,6 +233,7 @@ impl Catalog {
             together: Vec::new(),
         };
         collection.validate()?;
+        self.default_formulas(&collection)?;
         self.collections.push(collection);
         let added = &self.collections[self.collections.len() - 1];
         for field in &added.fields {

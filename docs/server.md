@@ -121,6 +121,10 @@ schema change is checked, but its effect on existing records is not in the list.
   `set_checks` replaces all of them, and `create_collection` also takes `checks`. A check uses only the
   fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null: write
   `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
+- `default_expression` calculates a default from the other fields of a new record:
+  `{"op": "set_rules", "collection": "bills", "field": "due", "default_expression": "issued + 14"}`. It
+  can use `today()`, and stored fields that are not calculated themselves. A later change of `issued`
+  does not change `due`. The answer to the insert has the value.
 - `computed` are fields that a query computes, and nobody can write them:
   `{"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}`.
   `set_computed` replaces all of them, and `create_collection` also takes `computed`. The expression

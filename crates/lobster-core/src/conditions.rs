@@ -49,6 +49,8 @@ impl fmt::Display for Check {
 pub(crate) struct Formulas {
     checks: Vec<Formula>,
     computed: Vec<(Formula, Column)>,
+    /// The defaults that need the other fields of the record.
+    pub(crate) defaults: Vec<(usize, Formula)>,
 }
 
 /// The schema has one line for each check and each computed field, and agents read it.
@@ -128,12 +130,13 @@ impl Writer<'_> {
         self.formulas.clear();
     }
 
-    fn load_formulas(&mut self, c: usize) -> Result<()> {
+    pub(crate) fn load_formulas(&mut self, c: usize) -> Result<()> {
         if !self.formulas.contains_key(&c) {
             let collection = &self.catalog.collections[c];
             let computed = self.catalog.computed(collection)?;
             let checks = self.catalog.conditions(collection)?;
-            self.formulas.insert(c, Formulas { checks, computed });
+            let defaults = self.catalog.default_formulas(collection)?;
+            self.formulas.insert(c, Formulas { checks, computed, defaults });
         }
         Ok(())
     }
@@ -187,6 +190,8 @@ impl Writer<'_> {
             return Ok(());
         }
         for c in 0..self.catalog.collections.len() {
+            // A field can have another type now.
+            self.catalog.default_formulas(&self.catalog.collections[c])?;
             if !self.has_formulas(c) {
                 continue;
             }

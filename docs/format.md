@@ -43,6 +43,7 @@ would lose the last commit.
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
 | `history` | who changed which records, and how they were before |
 | `time_zone` | the time zone of the database, when it is not UTC |
+| `default_expressions` | fields with `default_expression`: a default that comes from the other fields |
 | `money` | fields with amounts of one currency |
 | `rules` | fields that are required or unique, or have a default value or automatic numbers |
 | `unique_together` | groups of fields that are unique together, each with an index |
@@ -170,7 +171,7 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 
 A field in the schema has a name, a type and `indexed`. It can also have `required`, `unique`,
-`default` and `auto`, the template of automatic numbers. The period of a number is `2026`, `2026-12` or
+`default`, `default_expression` (LobsterQuery, in place of `default`) and `auto`, the template of automatic numbers. The period of a number is `2026`, `2026-12` or
 empty, from the parts `{year}` and `{month}` of the template. The text `today()` is the default of a date for the current day, and `now()` the one of a
 timestamp for the current time. A field with an unknown word is not valid.
 

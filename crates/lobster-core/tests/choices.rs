@@ -5,7 +5,7 @@
 mod common;
 
 use common::TestDb;
-use lobster_core::{Field, QueryOptions, Replace, Result, Type, Writer};
+use lobster_core::{Field, QueryOptions, Replace, Result, Rules, Type, Writer};
 use serde_json::{Value as Json, json};
 
 const LIST: &str = "choice [draft, sent, paid, void]";
@@ -159,7 +159,20 @@ fn a_text_field_can_become_a_choice() {
 #[test]
 fn the_rules_also_work_for_a_choice() {
     let test = bills("rules", LIST);
-    test.db.change(|w| w.set_rules("bills", "plain", false, false, Some(json!("draft")))).unwrap();
+    test.db
+        .change(|w| {
+            w.set_rules(
+                "bills",
+                "plain",
+                Rules {
+                    required: false,
+                    unique: false,
+                    default: Some(json!("draft")),
+                    ..Rules::default()
+                },
+            )
+        })
+        .unwrap();
     test.db.change(|w| insert(w, &json!({ "status": "void" }))).unwrap();
     assert_eq!(test.rows("bills | where id = 41 | select plain"), r#"[["draft"]]"#);
     // The default gets the new name too.
@@ -169,6 +182,12 @@ fn the_rules_also_work_for_a_choice() {
         snapshot.catalog().collection("bills").unwrap().fields[1].to_string()
     };
     assert_eq!(text, "plain: choice [open, sent, paid] = open");
-    let wrong = test.db.change(|w| w.set_rules("bills", "status", false, false, Some(json!("x"))));
+    let wrong = test.db.change(|w| {
+        w.set_rules(
+            "bills",
+            "status",
+            Rules { required: false, unique: false, default: Some(json!("x")), ..Rules::default() },
+        )
+    });
     assert!(wrong.unwrap_err().to_string().contains("the default of 'status'"));
 }

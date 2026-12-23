@@ -117,7 +117,7 @@ seed.
 | F1 | The feature list of the file (B4) | done |
 | F2 | Choices | done |
 | F3 | Required, unique and checks | done |
-| F4 | Defaults and computed fields | done, but a default from an expression is open |
+| F4 | Defaults and computed fields | done |
 | F5 | Automatic numbers without gaps | done |
 | F6 | Zone of the database, date functions, `appointment` | done, but `appointment` is open |
 | F7 | Money | one currency for a field done; a currency for each value open |

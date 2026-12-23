@@ -213,9 +213,13 @@ impl<'s> Writer<'s> {
         let target = self.catalog.collection(collection)?.clone();
         let zone = self.catalog.zone()?;
         let mut values = target.defaults(zone)?;
-        for (f, value) in fields_from_json(&target, object, zone)? {
+        let given = fields_from_json(&target, object, zone)?;
+        let mut is_given = vec![false; values.len()];
+        for (f, value) in given {
             values[f] = value;
+            is_given[f] = true;
         }
+        self.calculate_defaults(collection, &mut values, |f| is_given[f])?;
         self.insert(collection, id_from_json(object)?, &values)
     }
 

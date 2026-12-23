@@ -5,7 +5,7 @@
 mod common;
 
 use common::TestDb;
-use lobster_core::{Database, Date, Field, Result, Type, Writer};
+use lobster_core::{Database, Date, Field, Result, Rules, Type, Writer};
 use serde_json::{Value as Json, json};
 
 fn users(name: &str) -> TestDb {
@@ -143,16 +143,37 @@ fn a_new_rule_first_reads_all_records() {
         })
         .unwrap();
     fails(&test, "6 records of users have no 'email': 25, 26, 27, 28, 29, 30", |w| {
-        w.set_rules("users", "email", true, false, None)
+        w.set_rules(
+            "users",
+            "email",
+            Rules { required: true, unique: false, default: None, ..Rules::default() },
+        )
     });
     fails(&test, "12 records of users repeat the 'email' of another one: 13, 23, 24, 14", |w| {
-        w.set_rules("users", "email", false, true, None)
+        w.set_rules(
+            "users",
+            "email",
+            Rules { required: false, unique: true, default: None, ..Rules::default() },
+        )
     });
     test.db
         .change(|w| {
             (13..=24).try_for_each(|id| w.delete("users", id))?;
-            w.set_rules("users", "email", false, true, None)?;
-            w.set_rules("users", "plan", false, false, Some(json!("free")))
+            w.set_rules(
+                "users",
+                "email",
+                Rules { required: false, unique: true, default: None, ..Rules::default() },
+            )?;
+            w.set_rules(
+                "users",
+                "plan",
+                Rules {
+                    required: false,
+                    unique: false,
+                    default: Some(json!("free")),
+                    ..Rules::default()
+                },
+            )
         })
         .unwrap();
     fails(&test, "have the same 'email': 3@x", |w| insert(w, &json!({ "email": "3@x" })));
@@ -165,8 +186,21 @@ fn a_new_rule_first_reads_all_records() {
     // Without the rules, the index stays.
     test.db
         .change(|w| {
-            w.set_rules("users", "email", false, false, None)?;
-            w.set_rules("users", "plan", false, false, Some(Json::Null))
+            w.set_rules(
+                "users",
+                "email",
+                Rules { required: false, unique: false, default: None, ..Rules::default() },
+            )?;
+            w.set_rules(
+                "users",
+                "plan",
+                Rules {
+                    required: false,
+                    unique: false,
+                    default: Some(Json::Null),
+                    ..Rules::default()
+                },
+            )
         })
         .unwrap();
     assert_eq!(text(&test), "email: string, indexed\nplan: string\n");

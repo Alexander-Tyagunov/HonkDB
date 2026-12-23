@@ -1,9 +1,9 @@
 //! The dialog for the rules of an existing collection: types, required and unique fields, checks,
-//! and computed fields.
+//! defaults and computed fields.
 
 use eframe::egui::{Grid, Id, Key, Modal, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Check, Collection, Computed, Database, Type};
+use lobster_core::{Catalog, Check, Collection, Computed, Database, Field, Type};
 
 use crate::app::Action;
 use crate::history::BY;
@@ -17,6 +17,7 @@ use crate::ui::{Look, button, icon_button, tabs};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Fields,
+    Defaults,
     Checks,
     Groups,
     Computed,
@@ -29,6 +30,8 @@ pub struct Rules {
     fields: Vec<(String, bool, bool)>,
     /// The type of each field.
     types: Vec<Retype>,
+    /// The fields with a default, and its text, see [`Field::default_text`].
+    defaults: Vec<(String, String)>,
     /// The condition and the message of each check.
     checks: Vec<(String, String)>,
     /// The fields that are unique together, with commas between them.
@@ -42,7 +45,8 @@ pub struct Rules {
 
 impl Rules {
     pub fn new(schema: &Collection) -> Self {
-        let field = |f: &lobster_core::Field| (f.name.clone(), f.required, f.unique);
+        let field = |f: &Field| (f.name.clone(), f.required, f.unique);
+        let default = |f: &Field| Some((f.name.clone(), f.default_text()?));
         let check = |c: &Check| (c.condition.clone(), c.message.clone().unwrap_or_default());
         let computed = |c: &Computed| (c.name.clone(), c.expression.clone());
         Self {
@@ -50,6 +54,7 @@ impl Rules {
             part: Part::Fields,
             fields: schema.fields.iter().map(field).collect(),
             types: schema.fields.iter().map(Retype::new).collect(),
+            defaults: schema.fields.iter().filter_map(default).collect(),
             checks: schema.checks.iter().map(check).collect(),
             groups: schema.together.iter().map(|g| (g.fields.join(", "), String::new())).collect(),
             computed: schema.computed.iter().map(computed).collect(),
@@ -87,6 +92,7 @@ impl Rules {
             ui.add_enabled_ui(!is_running, |ui| {
                 let parts = [
                     (Part::Fields, icon::TEXTBOX, "Fields"),
+                    (Part::Defaults, icon::PENCIL_LINE, "Defaults"),
                     (Part::Checks, icon::SHIELD_CHECK, "Checks"),
                     (Part::Groups, icon::FINGERPRINT, "Unique together"),
                     (Part::Computed, icon::FUNCTION, "Computed fields"),
@@ -147,6 +153,14 @@ impl Rules {
     fn list(&mut self) -> Option<List<'_>> {
         Some(match self.part {
             Part::Fields => return None,
+            Part::Defaults => List {
+                note: "A new record gets this value when no one gives another one. Start with = \
+                       to calculate it from the other fields.",
+                rows: &mut self.defaults,
+                hints: ["due", "= issued + 14"],
+                add: "Add a default",
+                remove: "Remove this default",
+            },
             Part::Checks => List {
                 note: "Each check must be true for each record. An empty field makes it false.",
                 rows: &mut self.checks,
@@ -174,10 +188,28 @@ impl Rules {
     fn save(&mut self, ui: &Ui, db: &Database, schema: &Collection) {
         let (db, collection) = (db.clone(), self.collection.clone());
         let mut fields = Vec::new();
+        let mut defaults = self.defaults.clone();
+        defaults.retain(|(name, text)| !(name.trim().is_empty() && text.trim().is_empty()));
         for (field, (_, required, unique)) in schema.fields.iter().zip(&self.fields) {
-            if (field.required, field.unique) != (*required, *unique) {
-                fields.push((field.name.clone(), *required, *unique, field.default.clone()));
+            let place = defaults.iter().position(|(name, _)| name.trim() == field.name);
+            let text = place.map(|i| defaults.remove(i).1).unwrap_or_default();
+            let mut rules = field.rules();
+            (rules.required, rules.unique) = (*required, *unique);
+            // The text of a default that no one changed can be another JSON value.
+            if field.default_text().unwrap_or_default() != text {
+                rules.read_default(&text, &field.ty);
             }
+            if rules != field.rules() {
+                fields.push((field.name.clone(), rules));
+            }
+        }
+        if let Some((name, _)) = defaults.first() {
+            let name = name.trim();
+            self.error = Some(match schema.field(name) {
+                Ok(_) => format!("'{name}' has two defaults"),
+                Err(error) => error.to_string(),
+            });
+            return;
         }
         let text = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         let check = |(condition, message): &(String, String)| {
@@ -199,8 +231,8 @@ impl Rules {
         let work = move || {
             let mut writer = db.write()?;
             writer.sign(BY, None);
-            for (field, required, unique, default) in fields {
-                writer.set_rules(&collection, &field, required, unique, default)?;
+            for (field, rules) in fields {
+                writer.set_rules(&collection, &field, rules)?;
             }
             for ty in types {
                 ty.save(&mut writer, &collection)?;
