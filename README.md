@@ -55,6 +55,13 @@ point. `Cmd+K` (`Ctrl+K`) goes to any place.
 `lobster mcp <file>` serves a database over MCP on the standard input and output. It is read-only
 until you add `--allow-writes`.
 
+## Keep your data safe
+
+`lobster backup shop.lobster copy.lobster` copies the database and checks all of the copy.
+`lobster restore copy.lobster shop.lobster --replace` checks the backup first, and keeps the earlier
+database as `shop.lobster.before-restore`. `lobster check shop.lobster` looks for damage. While the
+app has the file open, these commands cannot use it.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) for the protections and their limits.

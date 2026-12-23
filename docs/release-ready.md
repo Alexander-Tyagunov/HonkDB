@@ -50,8 +50,8 @@ one commit with two syncs, which gives most of the speed without this risk.
 
 | # | Gate | Must | Proof | Status |
 |---|---|---|---|---|
-| B1 | T | `lobster backup` copies one complete commit to a local file while clients write, and checks the copy | test with writers | open |
-| B2 | T | A restore never overwrites a database without a flag, and checks the copy first | test | open |
+| B1 | T | `lobster backup` copies one complete commit to a local file while clients write, and checks the copy | test with writers | part: on branch `m2`; clients need the server |
+| B2 | T | A restore never overwrites a database without a flag, and checks the copy first | test | on branch `m2` |
 | B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | measurement | open |
 | B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | part: refuses a newer version, no list |
 | B5 | R | Files of each released version stay in the tests, and each new version opens them | stored files in CI | open |

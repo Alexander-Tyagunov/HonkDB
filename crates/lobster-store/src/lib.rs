@@ -27,6 +27,7 @@
 //! # }
 //! ```
 
+mod backup;
 mod btree;
 mod cache;
 mod check;

@@ -70,6 +70,20 @@ impl Database {
         check::run(&self.store.check()?, &self.read()?)
     }
 
+    /// Copies the last commit to a new file, and checks all of the copy. Writers can work while it
+    /// runs. It is an error if the file exists. A copy with damage is removed.
+    pub fn backup(&self, path: impl AsRef<Path>) -> Result<CheckReport> {
+        let path = path.as_ref();
+        let copy = Self::new(self.store.backup(path)?);
+        let report = copy.check();
+        drop(copy);
+        if report.is_err() {
+            // The error of the check is the one to report.
+            let _ = std::fs::remove_file(path);
+        }
+        report
+    }
+
     fn load_catalog(&self, schema: &Tree<'_>) -> Result<Arc<Catalog>> {
         let Some(version) = schema.get(VERSION_KEY)? else { return Ok(Arc::default()) };
         let version = decode_u64(&version)?;

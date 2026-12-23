@@ -86,6 +86,54 @@ fn check_reports_damage_and_a_lost_meta_page() {
     assert!(!is_good && message.contains("checksum"), "{message}");
 }
 
+/// Runs a command that must fail, and returns its message.
+fn refused(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new(LOBSTER).current_dir(dir).args(args).output().unwrap();
+    assert!(!output.status.success(), "{args:?}");
+    String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn restore_checks_first_and_keeps_the_earlier_database() {
+    let dir = directory("restore");
+    let import = |name: &str| {
+        fs::write(dir.join("people.jsonl"), format!("{{\"name\":\"{name}\"}}\n")).unwrap();
+        lobster(&dir, &["import", "a.lobster", "people.jsonl", "--into", "people"]);
+    };
+    let names = |file: &str| {
+        let result = lobster(&dir, &["query", file, "people | select name | sort name"]);
+        serde_json::from_str::<Value>(&result).unwrap()["rows"].clone()
+    };
+    lobster(&dir, &["new", "a.lobster"]);
+    import("Ann");
+    lobster(&dir, &["backup", "a.lobster", "b.lobster"]);
+    import("Bo");
+    assert!(refused(&dir, &["backup", "a.lobster", "b.lobster"]).contains("exists already"));
+    assert_eq!(names("b.lobster"), json!([["Ann"]]));
+
+    // A new place needs no flag. An existing database does.
+    lobster(&dir, &["restore", "b.lobster", "c.lobster"]);
+    assert_eq!(names("c.lobster"), json!([["Ann"]]));
+    assert!(refused(&dir, &["restore", "b.lobster", "a.lobster"]).contains("--replace"));
+    let replace = ["restore", "b.lobster", "a.lobster", "--replace"];
+
+    // A damaged backup changes nothing.
+    let good = fs::read(dir.join("b.lobster")).unwrap();
+    let mut bad = good.clone();
+    let place = bad.windows(3).rposition(|bytes| bytes == b"Ann").unwrap();
+    bad[place] ^= 1;
+    fs::write(dir.join("b.lobster"), bad).unwrap();
+    assert!(refused(&dir, &replace).contains("checksum"));
+    assert_eq!(names("a.lobster"), json!([["Ann"], ["Bo"]]));
+    assert!(!dir.join("a.lobster.restore").exists());
+
+    fs::write(dir.join("b.lobster"), good).unwrap();
+    lobster(&dir, &replace);
+    assert_eq!(names("a.lobster"), json!([["Ann"]]));
+    assert_eq!(names("a.lobster.before-restore"), json!([["Ann"], ["Bo"]]));
+    assert!(refused(&dir, &replace).contains("before-restore"));
+}
+
 /// Opens an MCP session, calls the tools and returns the results.
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
     let mut server = Command::new(LOBSTER)

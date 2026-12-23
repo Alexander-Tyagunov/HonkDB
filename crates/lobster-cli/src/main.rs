@@ -1,5 +1,6 @@
 //! The `lobster` command: create, import, export and query a database, or serve it to an agent.
 
+mod backup;
 mod describe;
 mod export;
 mod import;
@@ -44,6 +45,16 @@ enum Command {
     Describe { db: PathBuf },
     /// Read the complete file and report damage in pages, records, indexes and links
     Check { db: PathBuf },
+    /// Copy the database to a new file and check the copy
+    Backup { db: PathBuf, to: PathBuf },
+    /// Check a backup and make a database from it
+    Restore {
+        backup: PathBuf,
+        db: PathBuf,
+        /// Replace an existing database. It is kept as DB.before-restore
+        #[arg(long)]
+        replace: bool,
+    },
     /// Run one query and print JSON
     Query {
         db: PathBuf,
@@ -96,6 +107,10 @@ fn run(command: Command) -> Result<ExitCode> {
             write!(io::stdout(), "{}", describe::text(&open(&db)?.read()?)?)?;
         }
         Command::Check { db } => check(&db)?,
+        Command::Backup { db, to } => backup::backup(&open(&db)?, &to)?,
+        Command::Restore { backup, db, replace } => {
+            backup::restore(&open(&backup)?, &db, replace)?;
+        }
         Command::Query { db, query, max_rows } => {
             return print_query(&open(&db)?, &query, max_rows);
         }
