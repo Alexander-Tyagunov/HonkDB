@@ -65,6 +65,13 @@ its next request. These commands work while the server runs, and also when all t
 The tokens are in `shop.lobster.tokens` and not in the database. That file has only the SHA-256 of
 each token. Backups do not have the tokens, so make new ones after a restore on another computer.
 
+## An encrypted database
+
+`lobster serve shop.lobster --key-file lobster.key` opens an [encrypted database](encryption.md). The
+variable `LOBSTER_KEY_FILE` does the same. The key file belongs in the secret store of your cloud, and not
+on the disk of the database: [the install guide](deploy.md#8-encrypt-the-database) shows how. The backups of
+the server are encrypted with the same key. The token file is not encrypted.
+
 ## Requests
 
 | Request | Role | Body | Answer |

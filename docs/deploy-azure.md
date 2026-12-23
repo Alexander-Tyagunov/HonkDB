@@ -175,6 +175,48 @@ az network nsg rule create --resource-group $RG --nsg-name lobster --name certif
 az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes '*' --destination-port-ranges 7600 --protocol Tcp --access Allow
 ```
 
+## Encrypt the database
+
+Only for step 8 of [deploy.md](deploy.md#8-encrypt-the-database). On your computer, make a
+[Key Vault](https://learn.microsoft.com/en-us/cli/azure/keyvault) for this one key. Its name must be free in
+all of Azure. Look at its [price](https://azure.microsoft.com/pricing/details/key-vault/):
+
+```bash
+az keyvault create --name $ACCOUNT-key --resource-group $RG --location $LOCATION --enable-rbac-authorization true
+```
+
+```bash
+VAULT=$(az keyvault show --name $ACCOUNT-key --query id --output tsv)
+```
+
+You need a role for the content yourself, and it can take some minutes until it works
+([roles](https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide)):
+
+```bash
+az role assignment create --role "Key Vault Secrets Officer" --assignee-object-id $(az ad signed-in-user show --query id --output tsv) --assignee-principal-type User --scope $VAULT
+```
+
+```bash
+az keyvault secret set --vault-name $ACCOUNT-key --name lobster-key --file lobster.key --output none
+```
+
+The machine can only read:
+
+```bash
+az role assignment create --role "Key Vault Secrets User" --assignee-object-id $(az vm show --resource-group $RG --name lobster --query identity.principalId --output tsv) --assignee-principal-type ServicePrincipal --scope $VAULT
+```
+
+On the machine, write `/etc/lobster/key.conf` as root, with the name of your vault
+([secret](https://learn.microsoft.com/en-us/cli/azure/keyvault/secret)). The Azure CLI is from step 5:
+
+```sh
+export HOME=/root
+load() {
+    az login --identity --output none &&
+        az keyvault secret show --vault-name mylobster4711-key --name lobster-key --query value --output tsv
+}
+```
+
 ## A larger disk
 
 A disk can grow while the server runs, but it cannot become smaller. The price goes up in steps: 32, 64,
@@ -216,3 +258,6 @@ copy first. All parts of this guide are in one resource group:
 ```bash
 az group delete --name $RG
 ```
+
+A deleted key vault stays for some time, and its name is not free until then
+([soft delete](https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview)).

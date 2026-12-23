@@ -186,6 +186,32 @@ aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 80
 aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr 0.0.0.0/0
 ```
 
+## Encrypt the database
+
+Only for step 8 of [deploy.md](deploy.md#8-encrypt-the-database). On your computer, put the key in
+[Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/create_secret.html). Look at its
+[price](https://aws.amazon.com/secrets-manager/pricing/):
+
+```bash
+KEY=$(aws secretsmanager create-secret --name lobster-key --secret-string file://lobster.key --query ARN --output text)
+```
+
+The role of the machine can read only this secret
+([policies](https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_iam-policies.html)):
+
+```bash
+aws iam put-role-policy --role-name lobster --policy-name key --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"$KEY\"}]}"
+```
+
+On the machine, write `/etc/lobster/key.conf` as root, with your region
+([get the value](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_cli.html)). The
+AWS CLI is from step 6:
+
+```sh
+export HOME=/root
+load() { aws secretsmanager get-secret-value --region us-east-1 --secret-id lobster-key --query SecretString --output text; }
+```
+
 ## A larger disk
 
 A disk can grow while the server runs, but it cannot become smaller
@@ -235,6 +261,13 @@ aws ec2 delete-volume --volume-id vol-...
 
 ```bash
 aws ec2 delete-security-group --group-id $SG && aws ec2 delete-key-pair --key-name lobster
+```
+
+If you encrypted the database, first delete the policy and the secret. AWS keeps the secret for 30 more
+days:
+
+```bash
+aws iam delete-role-policy --role-name lobster --policy-name key && aws secretsmanager delete-secret --secret-id lobster-key
 ```
 
 ```bash

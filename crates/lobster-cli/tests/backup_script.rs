@@ -86,3 +86,29 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     server.wait().unwrap();
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_key_script_keeps_only_a_complete_key() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("key-script");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let run = |load: &str| {
+        fs::write(dir.join("key.conf"), format!("load() {{ {load}; }}\n")).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-key.sh");
+        let mut command = Command::new("sh");
+        command.arg(script).env("LOBSTER_CONF", &dir).env("LOBSTER_RUN", dir.join("run"));
+        command.env("LOBSTER_TRIES", "1").output().unwrap().status.success()
+    };
+    let key = dir.join("run/key");
+    for wrong in ["false", "echo", "echo 1234", "printf 'g%.0s' $(seq 64)"] {
+        assert!(!run(wrong) && !key.exists(), "{wrong}");
+    }
+    let new = dir.join("new.key");
+    lobster(&["key", "new"], &new, &[]);
+    // A cloud gives the text with or without the end of the line.
+    assert!(run(&format!("tr -d '\\n' <'{}'", new.display())));
+    lobster(&["new"], &dir.join("a.lobster"), &["--key-file", key.to_str().unwrap()]);
+    assert!(run(&format!("cat '{}'", new.display())));
+    let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&key).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o400);
+}

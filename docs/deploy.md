@@ -233,3 +233,48 @@ upload: one hour with the timer as it is.
 | The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
 | TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
 | The commands of a cloud, the systemd timer, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
+
+## 8. Encrypt the database
+
+This is not necessary: the guides use an encrypted disk and encrypted storage for the backups. It helps
+when a copy of the disk or a backup goes to the wrong person, because the key is in neither of them. The
+[encryption](encryption.md) is experimental, so keep a backup without it until you trust it.
+
+Make a key on your computer. **Without it, nobody can read the database or its backups again.** Keep a
+copy, for example in your password manager:
+
+```bash
+(umask 077 && openssl rand -hex 32 > lobster.key)
+```
+
+Put it in the secret store of your cloud and write `/etc/lobster/key.conf`, as the guide of your cloud shows:
+[AWS](deploy-aws.md#encrypt-the-database), [Google Cloud](deploy-gcp.md#encrypt-the-database) or
+[Azure](deploy-azure.md#encrypt-the-database). Copy `deploy/` to the machine, as in step 4. Then the machine
+gets the key at each start, before Docker, and keeps it only in memory:
+
+```bash
+sudo install -m 755 deploy/lobster-key.sh /usr/local/bin/lobster-key && sudo install -m 644 deploy/lobster-key.service /etc/systemd/system/
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now lobster-key
+```
+
+Make a backup, stop the server and encrypt the database:
+
+```bash
+sudo lobster-backup && sudo docker rm -f lobster
+```
+
+```bash
+sudo docker run --rm -v /srv/lobster/data:/data --mount type=bind,src=/run/lobster,dst=/key,readonly lobsterdb key set /data/main.lobster --new-key-file /key/key
+```
+
+Start the server again with the command of step 2, and these additions before the name of the image:
+
+- `--mount type=bind,src=/run/lobster,dst=/key,readonly`
+- `-e LOBSTER_KEY_FILE=/key/key`
+
+`restore` in step 5 needs the same two additions. When all is well, delete
+`/srv/lobster/data/main.lobster.before-upgrade`. It is **not** encrypted, and the backups from before are not
+encrypted either.

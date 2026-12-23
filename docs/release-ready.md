@@ -90,7 +90,7 @@ account.
 | X2 | T | A token has 256 random bits. The file has only its SHA-256, and the server finds it by this hash | `token.rs` and `serve/tests.rs` | done |
 | X3 | T | TLS 1.2 and 1.3 with `rustls`, and no other version | the features of `rustls` in `Cargo.toml`, and `serve/tests.rs` | done |
 | X4 | T | An admin who lost the token makes a new one on the machine, while the server is stopped | `token.rs` and `serve/tests.rs` | done |
-| X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | [proposal](encryption.md) | part: approved by the owner, no review, no code |
+| X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | [encryption.md](encryption.md), the vectors of RFC 8452 and RFC 9106, power cuts and changed bytes in `crypt/tests.rs` | part: the code is there and says "experimental". No person who knows cryptography has reviewed it |
 | X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` on each push and each day | part: 4 libraries have no maintainer. Each has an end date in `deny.toml` |
 | X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
 | X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes in CI, and one run until 30 minutes give no new coverage | December 2026, 30 minutes for each target without a finding: 3.2 million files, 18.2 million queries, 1.4 million imports, 9.7 million lists of changes | part: coverage still grew at the end, and CI only builds the targets |
@@ -99,12 +99,9 @@ account.
 
 No database is impossible to break. `SECURITY.md` says what we defend against, and what we do not.
 
-**Until X5 is done**, the guides use the disk encryption of the cloud and an encrypted bucket. The
-design must solve three problems. A page has no free place for a nonce and a tag. A commit that failed
-is tried again with the same number, so a nonce from the page and the commit can occur two times with
-different content. An old page at its own place looks valid, so no scheme without a tag in the parent
-page can find it. AES-GCM-SIV keeps most of its safety when a nonce occurs two times
-([RFC 8452](https://www.rfc-editor.org/rfc/rfc8452)).
+**Until X5 is done**, the guides use the disk encryption of the cloud and an encrypted bucket, and the
+encryption of the file is an extra step. It does not find an old page at its own place: that needs a tag
+of each page in its parent.
 
 ## 5. Data features that change stored types
 

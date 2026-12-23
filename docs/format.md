@@ -41,6 +41,7 @@ would lose the last commit.
 | `checks` | conditions for each record of a collection |
 | `computed` | fields that a query computes from the other fields of the record |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
+| `encryption` | the file is encrypted, see [encrypted files](#encrypted-files) |
 | `files` | fields with files, and the trees with their content |
 | `history` | who changed which records, and how they were before |
 | `time_zone` | the time zone of the database, when it is not UTC |
@@ -59,6 +60,34 @@ would lose the last commit.
 A program that knows version 2 also reads and writes version 1, and a version 1 file stays version 1. A
 feature needs version 2. `lobster upgrade` never changes a file: it writes each key again into a new
 file, checks all of it, and gives the earlier file the name `.before-upgrade`.
+
+## Encrypted files
+
+An encrypted file starts with two copies of the envelope. Page `n` of the engine, thus also its two meta
+pages, is page `n + 2` of the file. [encryption.md](encryption.md) has the reasons.
+
+An envelope is a normal meta page of an empty database with the required feature `encryption`, so each
+program without the secret stops there. Its commit number is the number of the envelope, and envelope `t`
+is page `t % 2`. The higher number is the newer one. At byte 1024 of the body are a length u16 and these
+106 bytes:
+
+| Bytes | Field |
+|---|---|
+| 0 | version, 1 |
+| 1 | 1 for a password, 2 for a key file |
+| 2..14 | memory in KiB, passes and lanes of Argon2id, each u32. 0 for a key file |
+| 14..30 | salt. 0 for a key file |
+| 30..46 | id of the file |
+| 46..58 | nonce |
+| 58..106 | the data key with AES-256-GCM-SIV, then its tag of 16 bytes |
+
+The tag also protects bytes 0..46, after the 16 bytes `LobsterDB key  1`. The key is the content of the
+key file, or the result of Argon2id (version 0x13, 32 bytes) for the password.
+
+The engine keeps the last 28 bytes of each page free: its largest payload is 28 bytes smaller, and byte
+20 of the header of a tree page has this number. Bytes 0..4068 are encrypted with the header, then come
+the tag (16 bytes) and the nonce (12 bytes). The tag also protects `LobsterDB page 1`, the id of the file
+and the page number as u64. A page with only zeros was never written.
 
 ## Commit
 

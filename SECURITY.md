@@ -14,6 +14,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | Input | Threat | Protection |
 | --- | --- | --- |
 | A database file | Crash, endless loop, full memory, changed pages | The engine checks each page before it uses it: the kind, all cell bounds, the key order, the lists of ids, the free pages and the large values. It does not depend on the checksum, because an attacker can compute it. The schema follows the same name rules as a new one. |
+| An encrypted file | Endless work to make the key, a wrong key, changed pages | At most 256 MiB, 16 passes and 16 lanes for the password. A wrong secret and a changed page give an error. The program refuses a secret for a file that is not encrypted, because somebody can have replaced it. |
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the operators (1000), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
@@ -77,13 +78,15 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 
 ## What LobsterDB does not protect
 
-- **The file is not encrypted.** A person who can read the file can read the data. Use the disk
-  encryption of your system.
+- **The file is not encrypted unless you choose it.** Without encryption, a person who can read the file
+  can read the data. The [encryption](docs/encryption.md) is experimental: no person who knows
+  cryptography has reviewed it. It does not find an earlier page or file that somebody put back. Use the
+  disk encryption of your system too.
 - **An old page at its own place is not found.** If a disk loses the write of one page and says
   nothing, the older page there still has a correct checksum. `lobster check` finds this only when
   the older page does not fit the rest of the data.
 - **The file is not signed.** The checksum finds damage and not a careful change. A person who can
-  write the file can change the data.
+  write a file without encryption can change the data.
 - **A program that opens the file can do everything.** Only the server has tokens. The roles are
   for its clients, and not for a person who has the file.
 - **A file from another person can have triggers and scheduled actions.** They can change or delete

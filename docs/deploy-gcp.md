@@ -177,6 +177,36 @@ gcloud compute firewall-rules create lobster-certificate --network=lobster --dir
 gcloud compute firewall-rules create lobster-tls --network=lobster --direction=INGRESS --action=allow --rules=tcp:7600 --source-ranges=0.0.0.0/0
 ```
 
+## Encrypt the database
+
+Only for step 8 of [deploy.md](deploy.md#8-encrypt-the-database). On your computer, put the key in
+[Secret Manager](https://docs.cloud.google.com/secret-manager/docs/create-secret-quickstart). Look at its
+[price](https://cloud.google.com/secret-manager/pricing):
+
+```bash
+gcloud services enable secretmanager.googleapis.com
+```
+
+```bash
+gcloud secrets create lobster-key --replication-policy=automatic --data-file=lobster.key
+```
+
+The machine can read only this secret
+([access](https://docs.cloud.google.com/secret-manager/docs/manage-access-to-secrets)):
+
+```bash
+gcloud secrets add-iam-policy-binding lobster-key --member=serviceAccount:lobster@$PROJECT.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+```
+
+On the machine, write `/etc/lobster/key.conf` as root
+([read a version](https://docs.cloud.google.com/secret-manager/docs/access-secret-version)):
+
+```sh
+export HOME=/root
+PATH=$PATH:/snap/bin
+load() { gcloud secrets versions access latest --secret=lobster-key --quiet; }
+```
+
 ## A larger disk
 
 A disk can grow while the server runs, but it cannot become smaller
@@ -229,6 +259,8 @@ gcloud compute firewall-rules delete lobster-ssh && gcloud compute networks dele
 ```bash
 gcloud iam service-accounts delete lobster@$PROJECT.iam.gserviceaccount.com
 ```
+
+If you encrypted the database, also `gcloud secrets delete lobster-key`.
 
 This deletes all objects and the bucket ([rm](https://docs.cloud.google.com/sdk/gcloud/reference/storage/rm)):
 
