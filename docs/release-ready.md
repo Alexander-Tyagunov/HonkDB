@@ -148,7 +148,7 @@ P5 needs S9.
 
 | # | Gate | Must | Proof | Status |
 |---|---|---|---|---|
-| I1 | T | Container: no root user, small base, read-only root, for x86-64 and ARM | CI builds and starts it. Ran on ARM | part: CI has not run on x86-64 |
+| I1 | T | Container: no root user, small base, read-only root, for x86-64 and ARM | CI builds and starts it. Ran on ARM, and in emulation for x86-64 | part: CI has not run |
 | I2 | T | Guide for AWS, each step with a link to the official page | [guide](deploy-aws.md), and [the common part](deploy.md) | part: no cloud account was used |
 | I3 | T | Guide for Google Cloud, same rules | [guide](deploy-gcp.md), and [the common part](deploy.md) | part: no cloud account was used |
 | I4 | T | Guide for Azure, same rules | [guide](deploy-azure.md), and [the common part](deploy.md) | part: no cloud account was used |
