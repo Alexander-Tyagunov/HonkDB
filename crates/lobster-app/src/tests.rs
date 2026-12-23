@@ -80,6 +80,22 @@ impl Shop {
         self.ui.query_all_by_label_contains(text).next().is_some()
     }
 
+    /// Scrolls the content of the page down.
+    fn scroll(&mut self, points: f32) {
+        self.ui.hover_at(pos2(800.0, 600.0));
+        self.ui.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, -points),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Trackpad,
+            modifiers: Modifiers::NONE,
+        });
+        self.ui.run_steps(60);
+        // Without the pointer, no chart shows its exact numbers.
+        self.ui.hover_at(pos2(800.0, 4.0));
+        self.ui.run_steps(4);
+    }
+
     /// Reads one value from the database.
     fn value(&mut self, query: &str) -> String {
         let db = self.ui.state_mut().workspace().database();
@@ -675,6 +691,21 @@ fn the_history_opens_the_records_of_an_earlier_time() {
     let query = &shop.ui.state_mut().workspace().query;
     assert!(query.is_ready());
     assert_eq!(query.text(), format!("customers as of change {}", last + 1));
+}
+
+#[test]
+fn the_charts_say_what_caused_a_change() {
+    let mut shop = Shop::new("causes");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    assert!(shop.has(" of the rise in ") || shop.has(" of the fall in "), "no cause");
+    assert!(shop.has("The top 20% of customers make "), "no share");
+    if let Some(folder) = std::env::var_os("LOBSTER_PICTURES").map(PathBuf::from) {
+        for i in 0..3 {
+            shop.scroll(640.0);
+            shop.ui.render().unwrap().save(folder.join(format!("charts-{i}.png"))).unwrap();
+        }
+    }
 }
 
 #[test]

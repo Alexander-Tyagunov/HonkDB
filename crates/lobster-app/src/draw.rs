@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use crate::charts::{Chart, Kind, Time, or_empty, percent};
+use crate::insights::{at_part, signed, signed_number};
 use crate::scale::{self, exact, month_name, month_step, short};
 use crate::theme::{Palette, appear, note, palette, strong, title};
 
@@ -23,6 +24,9 @@ pub fn draw(ui: &mut Ui, chart: &Chart, height: f32) {
     match &chart.kind {
         Kind::Bars { bars, total } => draw_bars(ui, area, &response, bars, *total, grow),
         Kind::Time(time) => draw_time(ui, area, &response, time, grow),
+        Kind::Changes { bars, net } => draw_changes(ui, area, &response, bars, *net, grow),
+        Kind::Columns { bars, answer } => draw_columns(ui, area, &response, bars, *answer, grow),
+        Kind::Share { points, of } => draw_share(ui, area, &response, points, of, grow),
         Kind::Histogram { start, step, counts, middle } => {
             draw_histogram(ui, area, &response, (*start, *step), counts, *middle, grow);
         }
@@ -142,14 +146,15 @@ fn draw_time(ui: &Ui, area: Rect, response: &Response, time: &Time, grow: f32) {
     tip(response, &month_name(time.first + i as i64), &exact(time.values[i]), &more);
 }
 
-/// The change from the month before.
+/// The change from the month before, and from the same month one year before.
 fn change(time: &Time, i: usize) -> String {
-    let before = i.checked_sub(1).filter(|b| *b > 0 || !time.partial[0]).map(|b| time.values[b]);
-    before.filter(|b| *b > 0.0).map_or_else(String::new, |before| {
-        let part = time.values[i] / before - 1.0;
-        let sign = if part >= 0.0 { "+" } else { "" };
-        format!("{sign}{} from the month before", percent(part))
-    })
+    let ends = [(1, "the month before"), (12, "one year before")];
+    let lines = ends.into_iter().filter_map(|(back, name)| {
+        let before = i.checked_sub(back).filter(|b| *b > 0 || !time.partial[0])?;
+        let before = Some(time.values[before]).filter(|v| *v > 0.0)?;
+        Some(format!("{} from {name}", signed(time.values[i] / before - 1.0)))
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Bars from left to right, with the name before and the number after each bar.
@@ -197,6 +202,145 @@ fn draw_bars(
         };
         tip(response, or_empty(name), &exact(*value), &more);
     }
+}
+
+/// Bars from a line in the middle: a rise goes to the right, and a fall to the left.
+fn draw_changes(
+    ui: &Ui,
+    area: Rect,
+    response: &Response,
+    bars: &[(String, f64)],
+    net: f64,
+    grow: f32,
+) {
+    let p = palette(ui);
+    let ends = bars.iter().fold((0.0_f64, 0.0_f64), |(a, b), (_, v)| (a.min(*v), b.max(*v)));
+    let size = ends.1 - ends.0;
+    if size <= 0.0 {
+        return;
+    }
+    const NUMBER: f32 = 60.0;
+    let font = FontId::proportional(13.0);
+    let left = area.left() + (area.width() * 0.3).min(160.0);
+    // A number stands after its bar, so each used side needs room for one.
+    let from = left + if ends.0 < 0.0 { NUMBER } else { 0.0 };
+    let to = area.right() - if ends.1 > 0.0 { NUMBER } else { 0.0 };
+    let x = |v: f64| from + ((v - ends.0) / size) as f32 * (to - from);
+    let line = (area.height() / bars.len() as f32).min(34.0);
+    let names = Rect::from_x_y_ranges(area.left()..=left - 12.0, area.y_range());
+    let names = ui.painter().with_clip_rect(names.intersect(ui.clip_rect()));
+    let pointed = response.hover_pos().map(|at| ((at.y - area.top()) / line) as usize);
+    for (i, (name, value)) in bars.iter().enumerate() {
+        let y = area.top() + line * (i as f32 + 0.5);
+        names.text(pos2(area.left(), y), Align2::LEFT_CENTER, or_empty(name), font.clone(), p.ink);
+        let height = (line * 0.36).min(10.0);
+        let end = x(0.0) + (x(*value) - x(0.0)) * grow;
+        let bar = Rect::from_two_pos(pos2(x(0.0), y - height / 2.0), pos2(end, y + height / 2.0));
+        let color = if i == 0 { p.hot } else { p.mark };
+        let is_quiet = pointed.is_some_and(|at| at != i && at < bars.len());
+        let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
+        ui.painter().rect_filled(bar, CornerRadius::same(1), color);
+        let (shift, align) =
+            if *value < 0.0 { (-8.0, Align2::RIGHT_CENTER) } else { (8.0, Align2::LEFT_CENTER) };
+        let at = pos2(end + shift, y);
+        ui.painter().text(at, align, signed_number(*value), font.clone(), p.ink);
+    }
+    let zero = Stroke::new(1.0, p.muted.gamma_multiply(0.6));
+    let bottom = area.top() + line * bars.len() as f32;
+    ui.painter().vline(x(0.0), area.top()..=bottom, zero);
+    if let Some((name, value)) = pointed.and_then(|i| bars.get(i)) {
+        let more = format!("The change of all is {}", signed_number(net));
+        tip(response, or_empty(name), &signed_number(*value), &more);
+    }
+}
+
+/// One column for each day of the week.
+fn draw_columns(
+    ui: &Ui,
+    area: Rect,
+    response: &Response,
+    bars: &[(String, f64)],
+    answer: usize,
+    grow: f32,
+) {
+    let p = palette(ui);
+    let painter = ui.painter();
+    let (plot, y) = levels(painter, area, &mut bars.iter().map(|b| b.1), p);
+    let width = plot.width() / bars.len() as f32;
+    let pointed = response.hover_pos().filter(|at| plot.x_range().contains(at.x));
+    let pointed = pointed.map(|at| ((at.x - plot.left()) / width) as usize);
+    for (i, (name, value)) in bars.iter().enumerate() {
+        let center = plot.left() + width * (i as f32 + 0.5);
+        let half = (width * 0.3).min(16.0);
+        let top = plot.bottom() - (plot.bottom() - y(*value)) * grow;
+        let bar = Rect::from_min_max(pos2(center - half, top), pos2(center + half, plot.bottom()));
+        let color = if i == answer { p.hot } else { p.mark };
+        let is_quiet = pointed.is_some_and(|at| at != i);
+        let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
+        painter.rect_filled(bar, CornerRadius::same(1), color);
+        let short_name: String = name.chars().take(3).collect();
+        let at = pos2(center, plot.bottom() + 8.0);
+        painter.text(at, Align2::CENTER_TOP, short_name, axis_font(), p.muted);
+    }
+    if let Some((name, value)) = pointed.and_then(|i| bars.get(i)) {
+        tip(response, name, &exact(*value), "mean of one day");
+    }
+}
+
+/// A curve that goes up fast when a few make most of the total. The dashed line is an equal share.
+fn draw_share(
+    ui: &Ui,
+    area: Rect,
+    response: &Response,
+    points: &[(f64, f64)],
+    of: &str,
+    grow: f32,
+) {
+    let p = palette(ui);
+    let painter = ui.painter();
+    let plot = Rect::from_min_max(area.min + vec2(LEFT, 8.0), area.max - vec2(16.0, BOTTOM));
+    let place = |(part, share): (f64, f64)| {
+        pos2(plot.left() + part as f32 * plot.width(), plot.bottom() - share as f32 * plot.height())
+    };
+    for part in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let color = if part == 0.0 { p.muted.gamma_multiply(0.6) } else { p.line };
+        let y = place((0.0, part)).y;
+        painter.hline(plot.x_range(), y, Stroke::new(1.0, color));
+        let text = format!("{:.0}%", part * 100.0);
+        let at = pos2(plot.left() - 10.0, y);
+        painter.text(at, Align2::RIGHT_CENTER, &text, axis_font(), p.muted);
+        let at = pos2(place((part, 0.0)).x, plot.bottom() + 8.0);
+        painter.text(at, Align2::CENTER_TOP, &text, axis_font(), p.muted);
+    }
+    let equal = [place((0.0, 0.0)), place((1.0, 1.0))];
+    painter.extend(Shape::dashed_line(&equal, Stroke::new(1.0, p.muted), 4.0, 4.0));
+    let shown = Rect::from_min_max(
+        area.min,
+        pos2(plot.left() + (plot.width() + 8.0) * grow, area.bottom()),
+    );
+    let marks = painter.with_clip_rect(shown.intersect(ui.clip_rect()));
+    let line = points.iter().map(|point| place(*point)).collect();
+    marks.add(Shape::line(line, Stroke::new(1.75, p.ink)));
+    if grow >= 1.0 {
+        let share = at_part(points, 0.2);
+        let at = place((0.2, share));
+        painter.vline(at.x, at.y..=plot.bottom(), Stroke::new(1.0, p.hot.gamma_multiply(0.6)));
+        painter.circle(at, 5.0, p.hot, Stroke::new(2.0, p.base));
+        // Above the curve is the free side. The line of an equal share is below it.
+        let text = at + vec2(-10.0, -6.0);
+        let font = FontId::new(13.0, strong());
+        painter.text(text, Align2::RIGHT_BOTTOM, percent(share), font, p.ink);
+    }
+    let Some(pointer) = response.hover_pos().filter(|at| plot.x_range().contains(at.x)) else {
+        return;
+    };
+    let part = f64::from((pointer.x - plot.left()) / plot.width());
+    let share = at_part(points, part);
+    let at = place((part, share));
+    painter.vline(at.x, plot.y_range(), Stroke::new(1.0, p.muted.gamma_multiply(0.7)));
+    painter.circle(at, 4.0, p.ink, Stroke::new(2.0, p.base));
+    let name = format!("The top {} of {of}", percent(part));
+    tip(response, &name, &percent(share), "of the total");
 }
 
 fn draw_histogram(

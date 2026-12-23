@@ -3,15 +3,16 @@
 use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
 
 use crate::grid::{self, record_name, with_separators, zone};
+use crate::insights::{self, signed};
 use crate::relief::{self, Table};
 use crate::scale::{exact, month_name, month_of, parse_month, short};
 
 /// A category with more values than this does not fit in a chart.
-const MAX_GROUPS: usize = 40;
-const TOP: usize = 8;
+pub const MAX_GROUPS: usize = 40;
+pub const TOP: usize = 8;
 const BINS: usize = 32;
 /// Bars that differ less than this say nothing.
-const LEAST_SPREAD: f64 = 1.2;
+pub const LEAST_SPREAD: f64 = 1.2;
 
 /// One chart, with the query that made it.
 pub struct Chart {
@@ -28,6 +29,12 @@ pub enum Kind {
     Bars { bars: Vec<(String, f64)>, total: f64 },
     /// One value for each month without gaps.
     Time(Time),
+    /// The change of each name, and the change of all together.
+    Changes { bars: Vec<(String, f64)>, net: f64 },
+    /// One value for each day of the week. The title talks about the day `answer`.
+    Columns { bars: Vec<(String, f64)>, answer: usize },
+    /// The part of the total after each part of the records, from the largest.
+    Share { points: Vec<(f64, f64)>, of: String },
     /// The number of records in each step from `start`. Half of the records are in `middle`.
     Histogram { start: f64, step: f64, counts: Vec<u32>, middle: (f64, f64) },
 }
@@ -83,22 +90,28 @@ impl Measure {
 pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Page {
     let (name, agg, what) = (&schema.name, measure.agg(), measure.name());
     let mut charts = Vec::new();
+    let paths = categories(snapshot, schema);
     let is_date = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
     for field in schema.fields.iter().filter(|f| is_date(&f.ty)) {
         let query =
             format!("{name} | where {0} != null | group t = month({0}) | {agg}", field.name);
         let Some(time) = time(snapshot, name, &field.name, &query) else { continue };
+        let causes = insights::causes(snapshot, schema, &field.name, &time, measure, &paths);
+        let weekdays = days(snapshot, name, &field.name)
+            .and_then(|days| insights::weekdays(snapshot, schema, &field.name, days, measure));
         charts.push(Chart {
             title: time.answer(),
             what: format!("{what} by month of {}", field.name),
             query,
             kind: Kind::Time(time),
         });
+        charts.extend(causes);
+        charts.extend(weekdays);
     }
     let total = run(snapshot, &format!("{name} | {agg}"))
         .and_then(|r| r.rows.first()?.first()?.as_f64())
         .unwrap_or_default();
-    for path in categories(snapshot, schema) {
+    for path in paths {
         let query = format!("{name} | group {path} | {agg} | sort -n");
         if let Some(mut bars) = groups(snapshot, &query, None)
             && bars.len() <= MAX_GROUPS
@@ -121,6 +134,11 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             let title = lead(&bars, total);
             let what = format!("{what} by {}, top {TOP}", plain(&field.name));
             charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
+        }
+    }
+    for field in &schema.fields {
+        if let Type::Link(target) = &field.ty {
+            charts.extend(insights::share(snapshot, schema, &field.name, target, measure));
         }
     }
     for field in schema.fields.iter().filter(|f| grid::is_number(&f.ty)) {
@@ -238,15 +256,20 @@ fn time(snapshot: &Snapshot, name: &str, field: &str, query: &str) -> Option<Tim
     Some(Time { first, values, partial })
 }
 
-/// The first and the last month, and whether each has only a part of its days.
-fn ends(snapshot: &Snapshot, name: &str, field: &str) -> Option<(i64, i64, (bool, bool))> {
+/// The first and the last day.
+fn days(snapshot: &Snapshot, name: &str, field: &str) -> Option<(Date, Date)> {
     let ends = run(snapshot, &format!("{name} | agg a = min({field}), b = max({field})"))?;
     let day = |i: usize| match ends.rows.first()?.get(i)? {
         Value::Date(date) => Some(*date),
         Value::Timestamp(time) => Some(zone(snapshot).date(*time)),
         _ => None,
     };
-    let (first, last) = (day(0)?, day(1)?);
+    Some((day(0)?, day(1)?))
+}
+
+/// The first and the last month, and whether each has only a part of its days.
+fn ends(snapshot: &Snapshot, name: &str, field: &str) -> Option<(i64, i64, (bool, bool))> {
+    let (first, last) = days(snapshot, name, field)?;
     let later = Date::from_days(i64::from(last.days()) + 3);
     let ends_early = later.is_some_and(|later| month_of(later) == month_of(last));
     Some((month_of(first), month_of(last), (first.parts().2 > 3, ends_early)))
@@ -260,8 +283,14 @@ pub fn full_months(snapshot: &Snapshot, name: &str, field: &str) -> Option<(i64,
 
 impl Time {
     /// The months with all their days.
-    fn full(&self) -> std::ops::Range<usize> {
+    pub fn full(&self) -> std::ops::Range<usize> {
         usize::from(self.partial[0])..self.values.len() - usize::from(self.partial[1])
+    }
+
+    /// The last two months with all their days.
+    pub fn last_two(&self) -> Option<(usize, usize)> {
+        let full = self.full();
+        (full.len() >= 2).then(|| (full.end - 2, full.end - 1))
     }
 
     /// The full month with the highest value.
@@ -354,18 +383,22 @@ fn facts(
         _ => None,
     });
     if let Some(time) = time
-        && let full = time.full()
-        && full.len() >= 2
+        && let Some((earlier, last)) = time.last_two()
     {
-        let (now, before) = (time.values[full.end - 1], time.values[full.end - 2]);
+        let (now, before) = (time.values[last], time.values[earlier]);
         let month = |i: usize| month_name(time.first + i as i64);
         if before > 0.0 {
-            let change = now / before - 1.0;
-            let sign = if change >= 0.0 { "+" } else { "" };
             facts.push(Fact {
-                name: format!("{} against {}", month(full.end - 1), month(full.end - 2)),
-                value: format!("{sign}{}", percent(change)),
+                name: format!("{} against {}", month(last), month(earlier)),
+                value: signed(now / before - 1.0),
                 note: format!("{} after {}", short(now), short(before)),
+            });
+        }
+        if let Some((year, change)) = insights::year_before(time) {
+            facts.push(Fact {
+                name: format!("{} against {}", month(last), month(year)),
+                value: signed(change),
+                note: format!("{} after {}", short(now), short(time.values[year])),
             });
         }
     }

@@ -104,6 +104,12 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 
 - Each chart answers one question, and its title is the question's answer in words.
 - No chart when there is no answer: bars that differ by less than a fifth, and ids, are not shown.
+- **Why:** the change of the last complete month is split by the category that explains the most: the one
+  with a group that differs the most from an even change of all groups. A group never gets more than
+  100% of a change. It shows where a change happened, and that is not always its reason.
+- **How even:** the share of the total that the largest 20% make, next to the line of an equal share.
+- **Which day:** the mean of each weekday, with quiet days as zero. The title names the day that is the
+  farthest from the mean.
 - One axis. Thin marks. Quiet grid. Exact numbers at the pointer.
 - A month that has only a part of its days is drawn as a dashed line. It looks like a fall, and it
   is not one.

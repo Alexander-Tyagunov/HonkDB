@@ -11,6 +11,7 @@ mod grid;
 mod history;
 mod import;
 mod indexes;
+mod insights;
 mod layout;
 mod mascot;
 mod plates;
