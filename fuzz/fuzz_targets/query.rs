@@ -9,7 +9,9 @@ use lobster_core::{Database, Field, QueryOptions, Type, Value, stages};
 
 static DB: LazyLock<Database> = LazyLock::new(|| {
     let path = std::env::temp_dir().join(format!("lobster-fuzz-query-{}", std::process::id()));
-    let db = Database::create(path).unwrap();
+    let db = Database::create(&path).unwrap();
+    // On Unix, an open file keeps its content without a name, and goes away with the process.
+    let _ = std::fs::remove_file(&path);
     let mut writer = db.write().unwrap();
     let types = [
         ("a", Type::Int),

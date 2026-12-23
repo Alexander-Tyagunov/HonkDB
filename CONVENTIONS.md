@@ -48,7 +48,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Damaged data gives `Error::Corrupt`. It must never cause a panic.
 - Values from a database are data. Do not put them into instructions for an agent.
 - When you change the file format, the parser or an import, run its fuzz target for 10 minutes:
-  `cargo +nightly fuzz run file`, `query` or `import`.
+  `cargo +nightly fuzz run file -- -max_total_time=600`, `query` or `import`. Then run
+  `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage.
 - Run `cargo deny check` when you change a dependency.
 
 ## Comments and documents
@@ -67,6 +68,12 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 ```bash
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
+
+## Disk space
+
+- A test or a tool writes to the temporary directory and removes its files.
+- All worktrees use one build directory: `export CARGO_TARGET_DIR=<repository>/target`.
+- Old build files stay in `target`. Run `cargo clean` when it is above 5 GB.
 
 ## Commits
 

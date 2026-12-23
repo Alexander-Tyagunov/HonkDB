@@ -19,6 +19,7 @@ fuzz_target!(|bytes: &[u8]| {
     std::fs::write(&*PATH, bytes).unwrap();
     use_store();
     use_database();
+    let _ = std::fs::remove_file(&*PATH);
 });
 
 fn use_store() -> Option<()> {
