@@ -1,0 +1,6 @@
+# The build needs only the code.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!crates

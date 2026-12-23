@@ -4,6 +4,9 @@ on:
   push:
     branches: [main, "m[0-9]*"]
   pull_request:
+  schedule:
+    # Each day, because a new advisory can be about a version that did not change.
+    - cron: "17 5 * * *"
 
 permissions:
   contents: read
@@ -14,6 +17,7 @@ env:
 # A tag can move to other code, so each action has the hash of a commit.
 jobs:
   check:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -41,3 +45,29 @@ jobs:
         with:
           persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  container:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: docker build -t lobsterdb .
+      - name: Start it with a read-only root and no rights, and stop it
+        run: |
+          options="--read-only --cap-drop ALL --security-opt no-new-privileges -v lobster:/data"
+          if docker run --rm $options lobsterdb; then
+            echo "it must not start on all addresses without TLS"; exit 1
+          fi
+          docker run --rm $options lobsterdb demo /data/main.lobster
+          docker run -d --name server $options -p 127.0.0.1:7600:7600 lobsterdb \
+            serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
+          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:7600/readyz
+          docker stop --timeout 40 server
+          test "$(docker inspect server --format '{{.State.ExitCode}}')" = 0
+          docker run --rm $options lobsterdb check /data/main.lobster
