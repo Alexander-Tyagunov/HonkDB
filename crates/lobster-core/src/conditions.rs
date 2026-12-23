@@ -122,6 +122,7 @@ impl Writer<'_> {
     /// Makes the commit write the schema.
     pub(crate) fn change_schema(&mut self) {
         self.schema_changed = true;
+        self.must_check_all = true;
         // A condition has the positions of fields and choices.
         self.formulas.clear();
     }
@@ -178,9 +179,12 @@ impl Writer<'_> {
         Err(if has_empty { error.hint(hint) } else { error }.into())
     }
 
-    /// Reads all records of the collections with checks or computed fields, after a change of the schema: a new order
-    /// of choices, for example, can change the result of a check.
+    /// After a change of the schema, reads all records of the collections with checks or computed
+    /// fields. A new order of choices, for example, can change the result of a check.
     pub(crate) fn check_all_conditions(&mut self) -> Result<()> {
+        if !std::mem::take(&mut self.must_check_all) {
+            return Ok(());
+        }
         for c in 0..self.catalog.collections.len() {
             if !self.has_formulas(c) {
                 continue;

@@ -38,6 +38,8 @@ pub struct Writer<'s> {
     pub(crate) txn: WriteTxn<'s>,
     pub(crate) catalog: Catalog,
     pub(crate) schema_changed: bool,
+    /// The schema changed after the last look at all records.
+    pub(crate) must_check_all: bool,
     /// The next free id of each collection that this transaction used.
     next_ids: BTreeMap<usize, u64>,
     /// For a collection and a field, or a group of fields: the keys to add and to remove, in the order of the changes.
@@ -57,6 +59,7 @@ impl<'s> Writer<'s> {
             txn,
             catalog,
             schema_changed: false,
+            must_check_all: false,
             next_ids: BTreeMap::new(),
             index_changes: BTreeMap::new(),
             doubts: BTreeSet::new(),
@@ -222,8 +225,7 @@ impl<'s> Writer<'s> {
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
     pub fn commit(mut self) -> Result<()> {
-        self.check_links()?;
-        self.check_unique()?;
+        self.check_rules()?;
         while let Some((c, f)) = self.index_changes.keys().next().copied() {
             self.write_index(c, f)?;
         }
@@ -233,7 +235,6 @@ impl<'s> Writer<'s> {
         }
         self.save_numbers()?;
         if self.schema_changed {
-            self.check_all_conditions()?;
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;
@@ -241,6 +242,13 @@ impl<'s> Writer<'s> {
             self.txn.put(SCHEMA_TREE, VERSION_KEY, &self.catalog.version.to_le_bytes())?;
         }
         Ok(self.txn.commit()?)
+    }
+
+    /// Checks all rules that wait for the end of a change.
+    pub(crate) fn check_rules(&mut self) -> Result<()> {
+        self.check_links()?;
+        self.check_unique()?;
+        self.check_all_conditions()
     }
 
     /// Checks the links that changed since the last call.

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Instant;
 
 use common::TestDb;
-use lobster_core::{Field, Type, Value};
+use lobster_core::{Check, Field, Type, Value};
 
 fn shop(name: &str) -> TestDb {
     let test = TestDb::new(name);
@@ -84,4 +84,31 @@ fn a_change_that_panics_does_not_stop_later_changes() {
     assert!(result.is_err());
     let id = db.change(|writer| writer.insert("customers", None, &[Value::Str("Bo".into())]));
     assert_eq!(id.unwrap(), 2);
+}
+
+#[test]
+fn a_failed_rule_does_not_harm_the_others() {
+    let test = shop("shared-rules");
+    let db = &test.db;
+    thread::scope(|scope| {
+        for thread in 0..50 {
+            scope.spawn(move || {
+                for i in 0..10 {
+                    let add = db.change(move |writer| {
+                        writer.insert("orders", None, &[Value::Int(1), Value::Int(i)])
+                    });
+                    add.unwrap();
+                    if thread % 5 == 0 {
+                        // The records above break this rule.
+                        let check = Check { condition: "n < 0".into(), message: None };
+                        let set = db
+                            .change(move |writer| writer.set_checks("orders", vec![check.clone()]));
+                        assert!(set.unwrap_err().to_string().contains("break the check"));
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(test.rows("orders | agg count()"), "[[500]]");
+    db.check().unwrap();
 }
