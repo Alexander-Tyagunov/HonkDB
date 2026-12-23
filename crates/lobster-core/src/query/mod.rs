@@ -7,6 +7,7 @@
 mod ast;
 mod bind;
 mod budget;
+mod count;
 mod exec;
 mod expr;
 mod lexer;

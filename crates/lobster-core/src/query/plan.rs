@@ -20,8 +20,6 @@ pub(super) const LOOKUP_COST: u64 = 4;
 const FILTER_FACTOR: u64 = 10;
 /// An index entry costs less than a record.
 const INDEX_ONLY_GAIN: u64 = 2;
-/// The number of entries that one step counts when it counts complete pages.
-const PAGE_COUNT_GAIN: u64 = 64;
 
 /// Keys from `start` to before `end`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +50,7 @@ impl KeyRange {
 }
 
 /// How to read the source collection.
+#[derive(Clone)]
 pub(crate) struct Access {
     /// The indexed column, or 0 for the records themselves in id order.
     pub(crate) column: usize,
@@ -207,8 +206,8 @@ pub(super) fn price(
     let rest = filters.iter().enumerate().filter(|(i, _)| !covers.contains(i)).map(|(_, f)| f);
     match access.count {
         Count::All => {
-            let descents = (access.ranges.len() as u64).saturating_mul(LOOKUP_COST);
-            rows.min(descents.saturating_add(rows / PAGE_COUNT_GAIN))
+            // The tree has the number of keys below each page, so only the ends of a range cost.
+            rows.min((access.ranges.len() as u64).saturating_mul(LOOKUP_COST))
         }
         Count::Groups => rows / INDEX_ONLY_GAIN,
         Count::No if access.column == 0 => rows,

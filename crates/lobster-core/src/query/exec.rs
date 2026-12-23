@@ -9,6 +9,7 @@ use lobster_store::{Bytes, Direction};
 
 use super::bind::{Agg, AggFunc, Bound, Stage};
 use super::budget::{Budget, Work};
+use super::count;
 use super::expr::{Expr, Links, Row, binary, overflow};
 use super::plan::{Access, Count, KeyRange, row_limit, tree_name};
 use crate::database::{Snapshot, damaged_schema};
@@ -16,7 +17,7 @@ use crate::query::ast::BinaryOp;
 use crate::record::Reader;
 use crate::{Collection, Decimal, Result, Value, keys};
 
-type Values = Vec<Value<'static>>;
+pub(super) type Values = Vec<Value<'static>>;
 
 /// The rows of a result.
 pub(crate) struct Output<'w> {
@@ -24,7 +25,7 @@ pub(crate) struct Output<'w> {
     /// `true` when the row limit stopped the query.
     pub(crate) truncated: bool,
     max_rows: usize,
-    budget: &'w mut Budget,
+    pub(super) budget: &'w mut Budget,
 }
 
 fn size(value: &Value<'_>) -> usize {
@@ -40,7 +41,7 @@ fn size_of_row(key: &[u8], row: &[Value<'_>]) -> usize {
 }
 
 /// A stage with its working state.
-enum Operator<'q> {
+pub(super) enum Operator<'q> {
     Filter(&'q Expr),
     Project(&'q [Expr]),
     Take(u64),
@@ -49,7 +50,7 @@ enum Operator<'q> {
     Aggregate { keys: &'q [Expr], aggs: &'q [Agg], groups: HashMap<Vec<u8>, Group> },
 }
 
-struct Group {
+pub(super) struct Group {
     keys: Values,
     states: Vec<AggState>,
 }
@@ -68,11 +69,17 @@ pub(crate) fn execute<'w>(
     if access.count != Count::No {
         // The keys give the rows of the first stage, so the next stages get them directly.
         let rest = operators.get_mut(1..).unwrap_or_default();
-        count(snapshot, bound, access, links, scanned, rest, &mut out)?;
+        count::rows(snapshot, bound, access, links, scanned, rest, &mut out)?;
         finish(rest, links, &mut out)?;
         return Ok(out);
     }
     let needed = needed_columns(bound.source, std::iter::empty(), &bound.stages);
+    // A `skip` directly after the source does not read the rows that it drops.
+    let shorter = match operators.first_mut() {
+        Some(Operator::Skip(left)) => count::skip(snapshot, bound.source, access, left)?,
+        _ => None,
+    };
+    let access = shorter.as_ref().unwrap_or(access);
     scan(snapshot, bound.source, access, &needed, |row| {
         *scanned += 1;
         out.budget.step()?;
@@ -155,72 +162,6 @@ fn scan(
                 return Ok(());
             }
         }
-    }
-    Ok(())
-}
-
-/// Makes the rows of an `agg count()` from the keys of a tree.
-fn count(
-    snapshot: &Snapshot,
-    bound: &Bound<'_>,
-    access: &Access,
-    links: &Links<'_>,
-    scanned: &mut u64,
-    rest: &mut [Operator<'_>],
-    out: &mut Output<'_>,
-) -> Result<()> {
-    let Some(Stage::Aggregate { aggs, .. }) = bound.stages.first() else { return Ok(()) };
-    let mut send = |group: Option<Value<'static>>, n: u64, out: &mut Output<'_>| {
-        let counts = aggs.iter().map(|_| Value::Int(n as i64));
-        push(rest, &group.into_iter().chain(counts).collect::<Values>(), links, out)
-    };
-    let tree = snapshot.tree(&tree_name(bound.source, access.column))?;
-    if access.count == Count::All {
-        let mut total = 0;
-        for range in &access.ranges {
-            if *range == KeyRange::all() {
-                total += tree.len();
-                continue;
-            }
-            let end = range.end.as_deref();
-            let mut entries = tree.range(&range.start, end, Direction::Forward)?;
-            while let Some(n) = entries.skip_page()? {
-                out.budget.step()?;
-                total += n;
-            }
-        }
-        send(None, total, out)?;
-        return Ok(());
-    }
-    let records = snapshot.records(bound.source)?;
-    // The key of the current group without the id, one of its ids, and its number of rows.
-    let mut group: Option<(Vec<u8>, u64, u64)> = None;
-    let value = |id: u64| -> Result<Value<'static>> {
-        let bytes = records.get(&keys::record(id))?.ok_or_else(damaged_schema)?;
-        Ok(Reader::new(&bytes, 0).nth(access.column - 1)?.into_owned())
-    };
-    for range in &access.ranges {
-        let end = range.end.as_deref();
-        let mut entries = tree.range(&range.start, end, Direction::Forward)?;
-        while let Some(entry) = entries.next_entry()? {
-            *scanned += 1;
-            out.budget.step()?;
-            let (key, id) = entry.key().split_last_chunk::<8>().ok_or_else(damaged_schema)?;
-            match &mut group {
-                Some((current, _, n)) if current == key => *n += 1,
-                _ => {
-                    let next = (key.to_vec(), u64::from_be_bytes(*id), 1);
-                    if let Some((_, id, n)) = group.replace(next)
-                        && !send(Some(value(id)?), n, out)?
-                    {
-                        return Ok(());
-                    }
-                }
-            }
-        }
-    }
-    if let Some((_, id, n)) = group {
-        send(Some(value(id)?), n, out)?;
     }
     Ok(())
 }
@@ -322,7 +263,7 @@ fn operator<'q>(stage: &'q Stage, next: &[Stage]) -> Operator<'q> {
 }
 
 /// Sends a row through the operators. Returns `false` when no more rows are necessary.
-fn push(
+pub(super) fn push(
     operators: &mut [Operator<'_>],
     row: &impl Row,
     links: &Links<'_>,
@@ -439,7 +380,7 @@ fn finish(operators: &mut [Operator<'_>], links: &Links<'_>, out: &mut Output<'_
     finish(rest, links, out)
 }
 
-struct AggState {
+pub(super) struct AggState {
     func: AggFunc,
     /// The number of values that are not null.
     count: i64,

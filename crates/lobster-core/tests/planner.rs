@@ -98,11 +98,14 @@ fn an_index_does_not_change_the_result() {
         let filter = conditions.join(" and ");
         let field = rng.pick(&["id", "n", "price", "ratio", "word", "day", "at"]);
         let minus = rng.pick(&["", "-"]);
+        let limit = [5, 100, 1100][rng.below(3) as usize];
+        let skip = rng.below(limit);
         for query in [
             format!("t | where {filter} | sort id"),
             // Equal sort values have no fixed order, so compare only the sort column.
             format!("t | where {filter} | sort {minus}{field} | take 7 | select {field}"),
-            format!("t | sort {minus}{field} | skip 3 | take 5 | select {field}"),
+            format!("t | sort {minus}{field} | skip {skip} | take 5 | select {field}"),
+            format!("t | where {filter} | sort {minus}id | skip {skip} | take 5"),
             format!("t | where {filter} | agg count(), sum(n)"),
         ] {
             let found = indexed.query(&query);
