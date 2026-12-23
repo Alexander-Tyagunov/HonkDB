@@ -253,6 +253,7 @@ impl<'s> Workspace<'s> {
         if !freed.is_empty() {
             pending.push(Batch { txid, pages: freed });
         }
+        self.shrink_file();
         let mut reusable = self.state.free.reusable.clone();
         reusable.append(&mut self.recycled);
 
@@ -269,6 +270,18 @@ impl<'s> Workspace<'s> {
             self.dirty.insert(id, Arc::new(page));
         }
         Freelist { reusable, pending, chain }
+    }
+
+    /// Takes back the new pages at the end of the file that this transaction dropped. No one writes
+    /// them, so a file that counts them is too short, and the next open refuses the commit.
+    fn shrink_file(&mut self) {
+        self.recycled.sort_unstable();
+        while self.page_count > self.state.meta.page_count
+            && self.recycled.last() == Some(&(self.page_count - 1))
+        {
+            self.recycled.pop();
+            self.page_count -= 1;
+        }
     }
 
     /// Writes all private pages. Consecutive pages go to the disk in one write.
