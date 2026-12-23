@@ -90,7 +90,7 @@ account.
 | X2 | T | A token has 256 random bits. The file has only its SHA-256, and the server finds it by this hash | `token.rs` and `serve/tests.rs` | done |
 | X3 | T | TLS 1.2 and 1.3 with `rustls`, and no other version | the features of `rustls` in `Cargo.toml`, and `serve/tests.rs` | done |
 | X4 | T | An admin who lost the token makes a new one on the machine, while the server is stopped | `token.rs` and `serve/tests.rs` | done |
-| X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | `docs/reviews/` | open |
+| X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | [proposal](encryption.md) | part: no approval, no review, no code |
 | X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` on each push and each day | part: 4 libraries have no maintainer. Each has an end date in `deny.toml` |
 | X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
 | X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes in CI, and one run until 30 minutes give no new coverage | logs | part: 10 minutes for three targets, not in CI |
