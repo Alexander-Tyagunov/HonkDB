@@ -120,7 +120,7 @@ impl<'q> Groups<'q> {
     ) -> Result<usize> {
         let stored = self.column.and_then(|column| row.stored(column));
         if let Some(stored) = stored
-            && let Some((_, i)) = self.known.iter().find(|(bytes, _)| bytes == stored)
+            && let Some((_, i)) = self.known.iter().find(|(bytes, _)| is_same(bytes, stored))
         {
             return Ok(*i);
         }
@@ -203,6 +203,11 @@ impl<'q> Groups<'q> {
             Ok((size, row))
         })
     }
+}
+
+/// Compares two short lists of bytes. For a few bytes, this is faster than a call of `memcmp`.
+fn is_same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a == b)
 }
 
 struct AggState {

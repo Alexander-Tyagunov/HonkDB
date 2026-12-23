@@ -148,6 +148,14 @@ impl<'a> Reader<'a> {
                 self.take(8)?;
             }
             INT | DECIMAL | DATE | TIMESTAMP => {
+                // Look at eight bytes together: the last byte of a number has no high bit.
+                if let Some(bytes) = self.bytes.get(self.at..).and_then(<[u8]>::first_chunk) {
+                    let ends = !u64::from_le_bytes(*bytes) & 0x8080_8080_8080_8080;
+                    if ends != 0 {
+                        self.at += ends.trailing_zeros() as usize / 8 + 1;
+                        return Ok(());
+                    }
+                }
                 let limit = self.at + MAX_VARINT;
                 while *self.bytes.get(self.at).ok_or_else(damaged)? >= 0x80 {
                     self.at += 1;
