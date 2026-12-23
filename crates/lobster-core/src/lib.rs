@@ -59,7 +59,7 @@ pub use choice::{Choices, Replace};
 pub use computed::Computed;
 pub use conditions::Check;
 pub use crypt::Secret;
-pub use database::{Database, Record, Snapshot};
+pub use database::{DEFAULT_CACHE, Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use dry_run::FullRecord;
 pub use error::{Error, InputError, Result};

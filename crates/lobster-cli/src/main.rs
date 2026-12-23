@@ -7,6 +7,7 @@ mod export;
 mod files;
 mod history;
 mod import;
+mod key;
 mod log;
 mod mcp;
 mod owner;
@@ -23,12 +24,16 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lobster_core::{Database, Error, InputError, QueryOptions, Snapshot, Zone, write_json_text};
+use lobster_core::{
+    DEFAULT_CACHE, Database, Error, InputError, QueryOptions, Snapshot, Zone, write_json_text,
+};
 
 /// A small, fast database in one file.
 #[derive(Parser)]
 #[command(name = "lobster", version, about)]
 struct Args {
+    #[command(flatten)]
+    key: key::KeyArgs,
     #[command(subcommand)]
     command: Command,
 }
@@ -111,13 +116,21 @@ enum Command {
     },
     /// Serve a database to many clients over HTTP and MCP
     Serve(serve::Args),
+    /// Encrypt a database, and make or change its password or key file
+    #[command(subcommand)]
+    Key(key::Command),
     /// Make, show and remove the tokens for `lobster serve`
     #[command(subcommand)]
     Token(token::Command),
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse().command) {
+    let Args { key, command } = Args::parse();
+    let is_new = matches!(command, Command::New { .. } | Command::Demo { .. });
+    // These need no database, and the variable can name a file that `key new` must write.
+    let needs_key = !matches!(command, Command::Key(key::Command::New { .. }) | Command::Token(_));
+    let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
+    match loaded.and_then(|()| run(command)) {
         Ok(code) => code,
         // The reader closed the pipe, for example `lobster export ... | head`.
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
@@ -185,8 +198,9 @@ fn run(command: Command) -> Result<ExitCode> {
             mcp::run(open(&db)?, db, allow_writes, access.access())?;
         }
         Command::Serve(args) => {
-            serve::run(args, |path, cache| opened(path, Database::open_with_cache(path, cache)))?;
+            serve::run(args, open_with_cache)?;
         }
+        Command::Key(command) => key::run(command)?,
         Command::Token(command) => token::run(command)?,
     }
     Ok(ExitCode::SUCCESS)
@@ -207,15 +221,16 @@ fn create_demo(path: &Path) -> Result<()> {
 }
 
 fn create(path: &Path) -> Result<Database> {
-    Database::create_with_history(path).with_context(|| format!("cannot create {}", path.display()))
+    Database::create_with_history_as(path, key::secret())
+        .with_context(|| format!("cannot create {}", path.display()))
 }
 
 fn open(path: &Path) -> Result<Database> {
-    opened(path, Database::open(path))
+    open_with_cache(path, DEFAULT_CACHE)
 }
 
-fn opened(path: &Path, db: lobster_core::Result<Database>) -> Result<Database> {
-    let db = db.with_context(|| format!("cannot open {}", path.display()))?;
+fn open_with_cache(path: &Path, cache: usize) -> Result<Database> {
+    let db = key::explain(path, Database::open_as(path, key::secret(), cache))?;
     if db.is_recovered() {
         eprintln!(
             "warning: one of the two meta pages of {} is damaged. After a power cut this is normal. \

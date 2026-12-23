@@ -26,6 +26,74 @@ fn lobster(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn an_encrypted_database_opens_only_with_its_secret() {
+    let dir = directory("key");
+    let run = |args: &[&str], variable: &str, input: &str| {
+        let mut child = Command::new(LOBSTER)
+            .current_dir(&dir)
+            .args(args)
+            .env("LOBSTER_KEY_FILE", variable)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        let output = child.wait_with_output().unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(text).unwrap())
+    };
+    let works = |args: &[&str]| {
+        let (is_ok, text) = run(args, "", "");
+        assert!(is_ok, "{args:?}: {text}");
+        text
+    };
+    let fails = |args: &[&str]| {
+        let (is_ok, text) = run(args, "", "");
+        assert!(!is_ok, "{args:?}: {text}");
+        text
+    };
+    fs::write(dir.join("a.csv"), "id,name\n1,Known Text\n").unwrap();
+    // The variable names a file that does not exist yet.
+    assert!(run(&["key", "new", "k1"], "k1", "").0);
+    works(&["new", "a.lobster"]);
+    works(&["import", "a.lobster", "a.csv", "--into", "people"]);
+    let text = works(&["key", "set", "a.lobster", "--new-key-file", "k1"]);
+    assert!(text.contains("experimental") && text.contains("NOT encrypted"), "{text}");
+    fs::remove_file(dir.join("a.lobster.before-upgrade")).unwrap();
+
+    let query = ["query", "a.lobster", "people | select name"];
+    assert!(fails(&query).contains("--key-file"));
+    assert!(works(&[&query[..], &["--key-file", "k1"]].concat()).contains("Known Text"));
+    assert!(run(&query, "k1", "").1.contains("Known Text"));
+    for command in [&["backup", "a.lobster", "b.lobster"][..], &["upgrade", "a.lobster"]] {
+        assert!(run(command, "k1", "").0);
+    }
+    for file in ["a.lobster", "b.lobster", "a.lobster.before-upgrade"] {
+        let bytes = fs::read(dir.join(file)).unwrap();
+        assert!(!bytes.windows(5).any(|text| text == b"Known"), "{file}");
+    }
+    fs::remove_file(dir.join("a.lobster.before-upgrade")).unwrap();
+
+    // A change to a password from the standard input. A short one is refused.
+    let set = ["key", "set", "a.lobster", "--new-password-file", "-"];
+    assert!(run(&set, "k1", "short\n").1.contains("less than 15 characters"));
+    assert!(run(&set, "k1", "correct horse battery\n").0);
+    assert!(!run(&query, "k1", "").0);
+    fs::write(dir.join("p"), "correct horse battery\r\n").unwrap();
+    let with_password = |args: &[&str]| works(&[args, &["--password-file", "p"]].concat());
+    assert!(with_password(&query).contains("Known Text"));
+    // The backup still has the old key, and can replace the database.
+    let restore = ["restore", "b.lobster", "a.lobster", "--replace", "--key-file", "k1"];
+    works(&restore);
+    assert!(run(&query, "k1", "").0);
+    works(&["key", "remove", "a.lobster", "--key-file", "k1"]);
+    assert!(works(&query).contains("Known Text"));
+    // A key for a database without encryption can mean that somebody replaced it.
+    assert!(run(&query, "k1", "").1.contains("is not encrypted"));
+}
+
+#[test]
 fn a_file_goes_in_a_record_and_comes_back() {
     let dir = directory("file");
     {

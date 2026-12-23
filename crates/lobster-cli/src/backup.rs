@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use lobster_core::{Database, StoreError, replace_file};
+use lobster_core::{DEFAULT_CACHE, Database, StoreError, replace_file};
+
+use crate::key;
 
 pub fn backup(db: &Database, to: &Path) -> Result<()> {
     copy(db, to, to)
@@ -43,7 +45,7 @@ pub fn restore(backup: &Database, db: &Path, replace: bool) -> Result<()> {
     }
     // The lock stops other programs until the end. A damaged file has no lock, but it opens for
     // nobody.
-    let _lock = match Database::open(db) {
+    let _lock = match Database::open_as(db, key::secret(), DEFAULT_CACHE) {
         Err(lobster_core::Error::Store(StoreError::Locked)) => {
             bail!("another program uses {}. Stop it first", db.display())
         }
@@ -58,7 +60,8 @@ pub fn restore(backup: &Database, db: &Path, replace: bool) -> Result<()> {
 
 pub fn upgrade(db: &Path) -> Result<()> {
     let start = Instant::now();
-    let done = Database::upgrade(db).with_context(|| format!("cannot upgrade {}", db.display()))?;
+    let done = Database::upgrade_as(db, key::secret())
+        .with_context(|| format!("cannot upgrade {}", db.display()))?;
     let mb = |bytes: u64| bytes as f64 / 1e6;
     writeln!(
         io::stdout(),

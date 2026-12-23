@@ -25,7 +25,7 @@ pub(crate) const CATALOG_KEY: &[u8] = b"catalog";
 pub(crate) const VERSION_KEY: &[u8] = b"version";
 
 /// The page cache of [`Database::open`] in bytes.
-pub(crate) const DEFAULT_CACHE: usize = 1024 * PAGE_SIZE;
+pub const DEFAULT_CACHE: usize = 1024 * PAGE_SIZE;
 
 /// The encryption of a copy.
 #[derive(Clone, Copy)]
