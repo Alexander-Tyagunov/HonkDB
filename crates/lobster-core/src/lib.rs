@@ -18,6 +18,7 @@
 
 mod catalog;
 mod check;
+mod choice;
 mod database;
 mod decimal;
 mod error;
@@ -33,6 +34,7 @@ mod writer;
 
 pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
 pub use check::CheckReport;
+pub use choice::{Choices, Replace};
 pub use database::{Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use error::{Error, InputError, Result};

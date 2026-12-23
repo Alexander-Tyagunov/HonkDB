@@ -5,6 +5,7 @@ use std::fmt;
 use lobster_store::{Direction, Feature};
 use serde_json::Value as Json;
 
+use crate::choice::quoted;
 use crate::database::damaged_schema;
 use crate::error::InputError;
 use crate::record::Reader;
@@ -97,6 +98,7 @@ impl fmt::Display for Field {
             (Some(Json::String(call)), Type::Date | Type::Timestamp) if call.ends_with(')') => {
                 write!(f, " = {call}")?;
             }
+            (Some(Json::String(name)), Type::Choice(_)) => write!(f, " = {}", quoted(name))?,
             (Some(value), _) => write!(f, " = {value}")?,
             (None, _) => {}
         }
@@ -153,7 +155,11 @@ impl Writer<'_> {
 
     /// Makes older programs refuse the file, because they would not follow the rules.
     pub(crate) fn use_rules(&mut self, c: usize) -> Result<()> {
-        if self.catalog.collections[c].fields.iter().any(Field::has_rules) {
+        let fields = &self.catalog.collections[c].fields;
+        if fields.iter().any(|field| matches!(field.ty, Type::Choice(_))) {
+            self.txn.use_feature(Feature::Choices)?;
+        }
+        if fields.iter().any(Field::has_rules) {
             self.txn.use_feature(Feature::Rules)?;
         }
         Ok(())

@@ -2,7 +2,7 @@
 
 use super::ast::{self, BinaryOp, ExprKind, Name, Span};
 use super::expr::{Expr, Func, Hop, call};
-use super::types::{fold, is_number, type_of, unify};
+use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::InputError;
 use crate::{Catalog, Collection, Date, ID, Timestamp, Type, Value};
 
@@ -234,8 +234,7 @@ impl<'c> Binder<'c> {
                         self.arithmetic(*op, left, right, span)
                     }
                     BinaryOp::Contains | BinaryOp::StartsWith => {
-                        let text = |ty: &Option<Type>| *ty == Some(Type::String);
-                        if !text(&left.1) || !text(&right.1) {
+                        if !is_text(left.1.as_ref()) || !is_text(right.1.as_ref()) {
                             let error = InputError::new("contains and starts_with need text");
                             return Err(error.at(span.clone()));
                         }
@@ -419,8 +418,8 @@ impl<'c> Binder<'c> {
         };
         let moment = matches!(ty, Some(Type::Date | Type::Timestamp));
         let (func, result) = match lower.as_str() {
-            "lower" if ty == Some(Type::String) => (Func::Lower, Type::String),
-            "upper" if ty == Some(Type::String) => (Func::Upper, Type::String),
+            "lower" if is_text(ty.as_ref()) => (Func::Lower, Type::String),
+            "upper" if is_text(ty.as_ref()) => (Func::Upper, Type::String),
             "year" if moment => (Func::Year, Type::Int),
             "month" if moment => (Func::Month, Type::String),
             "date" if moment => (Func::Date, Type::Date),

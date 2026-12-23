@@ -19,6 +19,8 @@ const SIMPLE_TYPES: [Type; 8] = [
     Type::Json,
 ];
 
+const CHOICE: &str = "Choice";
+
 /// The name of a type for people.
 pub fn type_name(ty: &Type) -> String {
     match ty {
@@ -31,7 +33,14 @@ pub fn type_name(ty: &Type) -> String {
         Type::Timestamp => "Date and time".into(),
         Type::Json => "JSON".into(),
         Type::Link(target) => format!("Link to {target}"),
+        Type::Choice(_) => CHOICE.into(),
     }
+}
+
+/// The types without a list of choices.
+fn type_options(catalog: &Catalog) -> impl Iterator<Item = Type> {
+    let links = catalog.collections.iter().map(|c| Type::Link(c.name.clone()));
+    SIMPLE_TYPES.into_iter().chain(links)
 }
 
 /// Selects a type. A link can go to each collection in the catalog.
@@ -42,24 +51,62 @@ pub fn type_picker(
     catalog: &Catalog,
 ) {
     ComboBox::from_id_salt(salt).width(170.0).selected_text(type_name(ty)).show_ui(ui, |ui| {
-        let links = catalog.collections.iter().map(|c| Type::Link(c.name.clone()));
-        for option in SIMPLE_TYPES.into_iter().chain(links) {
+        for option in type_options(catalog) {
             let name = type_name(&option);
             ui.selectable_value(ty, option, name);
         }
     });
 }
 
+/// A field in the dialog.
+struct NewField {
+    field: Field,
+    /// The names of the choices while the user writes them, or `None` for another type.
+    choices: Option<String>,
+}
+
+impl NewField {
+    fn new(name: &str) -> Self {
+        Self { field: Field::new(name, Type::String), choices: None }
+    }
+
+    /// Selects the type, which can also be a list of choices.
+    fn show_type(&mut self, ui: &mut Ui, i: usize, catalog: &Catalog) {
+        let ty = &mut self.field.ty;
+        let shown = if self.choices.is_some() { CHOICE.into() } else { type_name(ty) };
+        let picker = ComboBox::from_id_salt(("new field", i)).width(170.0).selected_text(shown);
+        picker.show_ui(ui, |ui| {
+            for option in type_options(catalog) {
+                let is_selected = self.choices.is_none() && *ty == option;
+                if ui.selectable_label(is_selected, type_name(&option)).clicked() {
+                    (*ty, self.choices) = (option, None);
+                }
+            }
+            if ui.selectable_label(self.choices.is_some(), CHOICE).clicked() {
+                self.choices.get_or_insert_default();
+            }
+        });
+    }
+
+    fn finish(&self) -> lobster_core::Result<Field> {
+        let mut field = self.field.clone();
+        if let Some(names) = &self.choices {
+            field.ty = Type::Choice(format!("[{names}]").parse()?);
+        }
+        Ok(field)
+    }
+}
+
 /// The dialog for a new collection.
 pub struct NewCollection {
     name: String,
-    fields: Vec<Field>,
+    fields: Vec<NewField>,
     error: Option<String>,
 }
 
 impl Default for NewCollection {
     fn default() -> Self {
-        let fields = vec![Field::new("name", Type::String)];
+        let fields = vec![NewField::new("name")];
         Self { name: String::new(), fields, error: None }
     }
 }
@@ -85,10 +132,11 @@ impl NewCollection {
             ui.add_space(6.0);
             ui.label("Fields");
             let mut removed = None;
-            for (i, field) in self.fields.iter_mut().enumerate() {
+            for (i, new) in self.fields.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.add(TextEdit::singleline(&mut field.name).desired_width(160.0));
-                    type_picker(ui, ("new field", i), &mut field.ty, catalog);
+                    ui.add(TextEdit::singleline(&mut new.field.name).desired_width(160.0));
+                    new.show_type(ui, i, catalog);
+                    let field = &mut new.field;
                     ui.checkbox(&mut field.indexed, "Index")
                         .on_hover_text("An index makes filters and sorts on this field fast");
                     ui.checkbox(&mut field.required, "Required")
@@ -99,12 +147,20 @@ impl NewCollection {
                         removed = Some(i);
                     }
                 });
+                if let Some(names) = &mut new.choices {
+                    ui.horizontal(|ui| {
+                        ui.add_space(18.0);
+                        let label = ui.label("Choices, in their order");
+                        ui.add(TextEdit::singleline(names).hint_text("draft, sent, paid"))
+                            .labelled_by(label.id);
+                    });
+                }
             }
             if let Some(i) = removed {
                 self.fields.remove(i);
             }
             if button(ui, icon::PLUS, "Add a field", Look::Quiet).clicked() {
-                self.fields.push(Field::new("", Type::String));
+                self.fields.push(NewField::new(""));
             }
             if let Some(error) = &self.error {
                 ui.colored_label(p.cooked, error);
@@ -135,8 +191,9 @@ impl NewCollection {
     }
 
     fn create(&self, db: &Database) -> lobster_core::Result<()> {
+        let fields = self.fields.iter().map(NewField::finish).collect::<Result<_, _>>()?;
         let mut writer = db.write()?;
-        writer.create_collection(&self.name, self.fields.clone())?;
+        writer.create_collection(&self.name, fields)?;
         writer.commit()
     }
 }

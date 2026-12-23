@@ -10,7 +10,7 @@ use lobster_store::{Bytes, Tree};
 use super::ast::BinaryOp;
 use crate::error::InputError;
 use crate::record::Reader;
-use crate::{Decimal, Result, Value, keys};
+use crate::{Choices, Collection, Decimal, Result, Value, keys};
 
 /// Linked records to keep in memory during one query.
 const MAX_LINKS: usize = 1 << 16;
@@ -71,7 +71,7 @@ type LinkCache = HashMap<(usize, i64), Option<Rc<Bytes>>>;
 
 /// Reads linked records by id and keeps the recent ones.
 pub(crate) struct Links<'s> {
-    trees: Vec<Tree<'s>>,
+    trees: Vec<(&'s Collection, Tree<'s>)>,
     /// The indexes of the links that point to the source collection.
     reverse: Vec<Tree<'s>>,
     cache: RefCell<LinkCache>,
@@ -79,7 +79,7 @@ pub(crate) struct Links<'s> {
 }
 
 impl<'s> Links<'s> {
-    pub(crate) fn new(trees: Vec<Tree<'s>>, reverse: Vec<Tree<'s>>) -> Self {
+    pub(crate) fn new(trees: Vec<(&'s Collection, Tree<'s>)>, reverse: Vec<Tree<'s>>) -> Self {
         Self { trees, reverse, cache: RefCell::default(), bytes: Cell::new(0) }
     }
 
@@ -95,7 +95,7 @@ impl<'s> Links<'s> {
         if let Some(found) = self.cache.borrow().get(&(tree, id)) {
             return Ok(found.clone());
         }
-        let found = self.trees[tree].get(&keys::record(id as u64))?.map(Rc::new);
+        let found = self.trees[tree].1.get(&keys::record(id as u64))?.map(Rc::new);
         let mut cache = self.cache.borrow_mut();
         let len = found.as_ref().map_or(0, |bytes| bytes.len());
         if cache.len() >= MAX_LINKS || self.bytes.get().saturating_add(len) > MAX_LINK_BYTES {
@@ -117,7 +117,9 @@ impl Expr {
                 for hop in hops {
                     let Value::Int(id) = value else { return Ok(Value::Null) };
                     let Some(bytes) = links.fetch(hop.tree, id)? else { return Ok(Value::Null) };
-                    value = Reader::new(&bytes, 0).nth(hop.field)?.into_owned();
+                    let ty = &links.trees[hop.tree].0.fields[hop.field].ty;
+                    value =
+                        Choices::decode(Reader::new(&bytes, 0).nth(hop.field)?, ty)?.into_owned();
                 }
                 value
             }
@@ -169,7 +171,9 @@ pub(crate) fn binary(op: BinaryOp, a: &Value<'_>, b: &Value<'_>) -> Result<Value
         Value::Bool(!a.is_null() && !b.is_null() && test(a.compare(b)))
     };
     let text = |test: fn(&str, &str) -> bool| match (a, b) {
-        (Value::Str(a), Value::Str(b)) => Value::Bool(test(a, b)),
+        (Value::Str(a) | Value::Choice(_, a), Value::Str(b) | Value::Choice(_, b)) => {
+            Value::Bool(test(a, b))
+        }
         _ => Value::Bool(false),
     };
     Ok(match op {
@@ -260,8 +264,8 @@ pub(crate) fn call(func: Func, value: Value<'_>) -> Value<'_> {
         _ => None,
     };
     match (func, value) {
-        (Func::Lower, Value::Str(s)) => Value::Str(s.to_lowercase().into()),
-        (Func::Upper, Value::Str(s)) => Value::Str(s.to_uppercase().into()),
+        (Func::Lower, Value::Str(s) | Value::Choice(_, s)) => Value::Str(s.to_lowercase().into()),
+        (Func::Upper, Value::Str(s) | Value::Choice(_, s)) => Value::Str(s.to_uppercase().into()),
         (Func::Year, _) => date.map_or(Value::Null, |d| Value::Int(d.parts().0.into())),
         (Func::Month, _) => {
             let month = |d: crate::Date| d.parts();

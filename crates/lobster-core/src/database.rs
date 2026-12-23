@@ -14,7 +14,7 @@ use crate::query::{self, QueryOptions, QueryResult};
 use crate::record::Reader;
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
-use crate::{Catalog, Collection, Result, Value, keys};
+use crate::{Catalog, Choices, Collection, Result, Value, keys};
 
 /// The tree for the schema and the id counters.
 pub(crate) const SCHEMA_TREE: &str = "schema";
@@ -217,6 +217,6 @@ impl Record<'_> {
     /// Reads one field.
     pub fn value(&self, field: &str) -> Result<Value<'_>> {
         let index = self.collection.field(field)?;
-        Reader::new(&self.bytes, 0).nth(index)
+        Choices::decode(Reader::new(&self.bytes, 0).nth(index)?, &self.collection.fields[index].ty)
     }
 }

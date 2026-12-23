@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use lobster_store::Error as StoreError;
 
-use crate::{Date, Decimal, Result, Timestamp, Value};
+use crate::{Choices, Date, Decimal, Field, Result, Timestamp, Value};
 
 const NULL: u8 = 0;
 const FALSE: u8 = 1;
@@ -23,11 +23,12 @@ const JSON: u8 = 9;
 /// The most bytes of a varint: 128 bits with 7 bits in each byte.
 const MAX_VARINT: usize = 19;
 
-pub(crate) fn encode(values: &[Value<'_>]) -> Vec<u8> {
+/// Writes one value for each field.
+pub(crate) fn encode(fields: &[Field], values: &[Value<'_>]) -> Vec<u8> {
     let mut out = Vec::with_capacity(values.len() * 8);
-    for value in values {
-        match value {
-            Value::Null => out.push(NULL),
+    for (field, value) in fields.iter().zip(values) {
+        match &Choices::encode(value, &field.ty) {
+            Value::Null | Value::Choice(..) => out.push(NULL),
             Value::Bool(v) => out.push(if *v { TRUE } else { FALSE }),
             Value::Int(v) => number(INT, i128::from(*v), &mut out),
             Value::Float(v) => {
@@ -217,7 +218,8 @@ mod tests {
             Value::Str("héllo".into()),
             Value::Json("{\"a\":1}".into()),
         ];
-        let bytes = encode(&values);
+        let field = Field::new("x", crate::Type::Json);
+        let bytes = encode(&vec![field; values.len()], &values);
         for (i, value) in values.iter().enumerate() {
             assert_eq!(&Reader::new(&bytes, 0).nth(i).unwrap(), value);
         }

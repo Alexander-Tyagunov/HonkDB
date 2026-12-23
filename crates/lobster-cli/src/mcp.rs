@@ -153,7 +153,7 @@ fn write_tool() -> Tool {
                     "properties": {
                         "op": { "enum": [
                             "insert", "update", "delete", "create_collection", "create_index",
-                            "set_rules"
+                            "set_rules", "set_choices"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
@@ -162,7 +162,7 @@ fn write_tool() -> Tool {
                             "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id."
                         },
                         "field": {
-                            "type": "string", "description": "For create_index and set_rules"
+                            "type": "string", "description": "For create_index, set_rules and set_choices"
                         },
                         "required": {
                             "type": "boolean",
@@ -171,6 +171,14 @@ fn write_tool() -> Tool {
                         "unique": { "type": "boolean", "description": "For set_rules" },
                         "default": {
                             "description": "For set_rules. Without it, the field has no default"
+                        },
+                        "choices": {
+                            "type": "array", "items": { "type": "string" },
+                            "description": "For set_choices: the complete new list, in the order for sorting. The field is a choice or a string"
+                        },
+                        "replace": {
+                            "type": "object",
+                            "description": "For set_choices: {\"old\": \"new\"} renames or merges a choice, {\"old\": null} clears it"
                         },
                         "fields": {
                             "type": "array",
@@ -181,7 +189,7 @@ fn write_tool() -> Tool {
                                     "name": { "type": "string" },
                                     "type": {
                                         "type": "string",
-                                        "description": "string, int, float, decimal, bool, date, timestamp, json, or 'link <collection>'"
+                                        "description": "string, int, float, decimal, bool, date, timestamp, json, 'link <collection>', or 'choice [draft, sent, paid]' for a fixed list of texts"
                                     },
                                     "indexed": { "type": "boolean" },
                                     "required": {

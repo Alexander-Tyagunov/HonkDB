@@ -18,6 +18,8 @@ pub(crate) fn encode(value: &Value<'_>, out: &mut Vec<u8>) {
     match value {
         Value::Null => {}
         Value::Bool(v) => out.push(u8::from(*v)),
+        // The position in the list, and not the number: the order of the list is the order here.
+        Value::Choice(position, _) => out.extend_from_slice(&position.to_be_bytes()),
         Value::Int(v) => signed(v.to_be_bytes(), out),
         Value::Decimal(v) => signed(v.0.to_be_bytes(), out),
         Value::Date(v) => signed(v.0.to_be_bytes(), out),

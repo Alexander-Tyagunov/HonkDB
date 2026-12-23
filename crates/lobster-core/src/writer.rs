@@ -10,7 +10,7 @@ use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, dec
 use crate::error::InputError;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
-use crate::{Catalog, Collection, Field, ID, Result, Type, Value, keys};
+use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, keys};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
 const MAX_ID: u64 = i64::MAX as u64 - 1;
@@ -87,7 +87,7 @@ impl<'s> Writer<'s> {
         while let Some(entry) = range.next_entry()? {
             let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
             let bytes = entry.value()?;
-            let value = Reader::new(&bytes, 0).nth(f)?;
+            let value = Choices::decode(Reader::new(&bytes, 0).nth(f)?, &target.fields[f].ty)?;
             check_index_text(field, &value)?;
             entries.push((keys::index(&value, id), true));
         }
@@ -123,7 +123,7 @@ impl<'s> Writer<'s> {
                 .hint("use an update to change it")
                 .into());
         }
-        self.txn.put(&tree, &keys::record(id), &record::encode(values))?;
+        self.txn.put(&tree, &keys::record(id), &record::encode(&target.fields, values))?;
         for (f, value) in values.iter().enumerate() {
             self.add_to_index(c, f, value, id)?;
         }
@@ -148,7 +148,11 @@ impl<'s> Writer<'s> {
         }
         let target = &self.catalog.collections[c];
         check_values(target, &new)?;
-        self.txn.put(&target.records_tree(), &keys::record(id), &record::encode(&new))?;
+        self.txn.put(
+            &target.records_tree(),
+            &keys::record(id),
+            &record::encode(&target.fields, &new),
+        )?;
         for (f, (old, new)) in old.iter().zip(&new).enumerate() {
             if old != new {
                 self.remove_from_index(c, f, old, id)?;
@@ -263,7 +267,8 @@ impl<'s> Writer<'s> {
         let bytes = bytes
             .ok_or_else(|| InputError::new(format!("{} has no record {id}", collection.name)))?;
         let mut reader = Reader::new(&bytes, 0);
-        collection.fields.iter().map(|_| reader.value().map(Value::into_owned)).collect()
+        let read = |field: &Field| Ok(Choices::decode(reader.value()?, &field.ty)?.into_owned());
+        collection.fields.iter().map(read).collect()
     }
 
     fn add_to_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
@@ -348,7 +353,7 @@ fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {
 }
 
 fn fields_from_json<'j>(
-    collection: &Collection,
+    collection: &'j Collection,
     object: &'j Map<String, Json>,
 ) -> Result<Vec<(usize, Value<'j>)>> {
     let mut values = Vec::with_capacity(object.len());

@@ -13,7 +13,7 @@ use super::group::Groups;
 use super::plan::{Access, Count, KeyRange, row_limit, tree_name};
 use crate::database::{Snapshot, damaged_schema};
 use crate::record::Reader;
-use crate::{Collection, Result, Value, keys};
+use crate::{Choices, Collection, Field, Result, Value, keys};
 
 pub(super) type Values = Vec<Value<'static>>;
 
@@ -28,7 +28,7 @@ pub(crate) struct Output<'w> {
 
 pub(super) fn size(value: &Value<'_>) -> usize {
     let text = match value {
-        Value::Str(text) | Value::Json(text) => text.len(),
+        Value::Str(text) | Value::Json(text) | Value::Choice(_, text) => text.len(),
         _ => 0,
     };
     size_of::<Value<'_>>() + text
@@ -135,7 +135,14 @@ fn scan(
     // The index has the id, so a query that needs no other field skips the record.
     let read_record = needed.iter().skip(1).any(|n| *n);
     let last = needed.iter().rposition(|n| *n).unwrap_or(0);
-    let mut row = RecordRow { id: 0, bytes: None, needed, last, offsets: Vec::with_capacity(last) };
+    let mut row = RecordRow {
+        fields: &source.fields,
+        id: 0,
+        bytes: None,
+        needed,
+        last,
+        offsets: Vec::with_capacity(last),
+    };
 
     let descending = access.direction == Direction::Reverse;
     let count = access.ranges.len();
@@ -162,6 +169,7 @@ fn scan(
 
 /// A record in its page. It finds the needed fields once and decodes them on demand.
 struct RecordRow<'q> {
+    fields: &'q [Field],
     id: u64,
     bytes: Option<Bytes>,
     /// For each column, whether a stage reads it.
@@ -189,7 +197,9 @@ impl Row for RecordRow<'_> {
     fn column(&self, i: usize) -> Result<Value<'_>> {
         let Some(field) = i.checked_sub(1) else { return Ok(Value::Int(self.id as i64)) };
         match (&self.bytes, self.offsets.get(field)) {
-            (Some(bytes), Some(&at)) => Reader::new(bytes, at).value(),
+            (Some(bytes), Some(&at)) => {
+                Choices::decode(Reader::new(bytes, at).value()?, &self.fields[field].ty)
+            }
             _ => Ok(Value::Null),
         }
     }

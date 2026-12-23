@@ -1,6 +1,6 @@
 //! The list of changes that an agent or a client sends as JSON.
 
-use lobster_core::{Database, Error, Field, Result, Value, Writer};
+use lobster_core::{Database, Error, Field, Replace, Result, Value, Writer};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
@@ -30,6 +30,15 @@ enum Change {
         #[serde(default)]
         unique: bool,
         default: Option<Json>,
+    },
+    /// Changes the list of a choice field, or gives a list to a text field.
+    SetChoices {
+        collection: String,
+        field: String,
+        choices: Vec<String>,
+        /// The new choice, or null, for each value that is not in the list.
+        #[serde(default)]
+        replace: Replace,
     },
     Insert {
         collection: String,
@@ -106,6 +115,9 @@ impl Changes {
                 Change::CreateIndex { collection, field } => writer.create_index(collection, field),
                 Change::SetRules { collection, field, required, unique, default } => {
                     writer.set_rules(collection, field, *required, *unique, default.clone())
+                }
+                Change::SetChoices { collection, field, choices, replace } => {
+                    writer.set_choices(collection, field, choices, replace)
                 }
                 Change::Insert { collection, record } => {
                     insert(writer, collection, record, &mut saved)

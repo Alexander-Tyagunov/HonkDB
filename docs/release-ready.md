@@ -115,7 +115,7 @@ seed.
 | # | Feature | Status |
 |---|---|---|
 | F1 | The feature list of the file (B4) | done |
-| F2 | Choices | open |
+| F2 | Choices | done, but the fuzz run is open |
 | F3 | Required, unique and checks | open |
 | F4 | Defaults and computed fields | open |
 | F5 | Automatic numbers without gaps | open |

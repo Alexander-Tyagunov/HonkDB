@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lobster_core::{Database, QueryOptions};
+use lobster_core::{Database, Field, QueryOptions, Type};
 use lobster_import::demo;
 
 use crate::analyze::Analysis;
@@ -231,6 +231,22 @@ fn an_edit_is_saved_only_after_the_button() {
     shop.click("Save changes");
     assert_eq!(shop.value("customers | where id = 3 | select name"), format!("{old}X"));
     assert!(shop.has("Saved record 3 in customers"));
+}
+
+#[test]
+fn a_collection_with_choices_gets_a_record_from_the_menu() {
+    let mut shop = Shop::new("choices");
+    let db = shop.ui.state_mut().workspace().database();
+    let ty: Type = "choice [draft, sent, paid]".parse().unwrap();
+    db.change(move |w| w.create_collection("bills", vec![Field::new("status", ty.clone())]))
+        .unwrap();
+    shop.go(Action::Browse { collection: "bills".into(), filter: String::new() });
+    shop.click("Add a record");
+    shop.ui.get_by_role(Role::ComboBox).click();
+    shop.settle();
+    shop.click("sent");
+    shop.click("Add record");
+    assert_eq!(shop.value("bills | select status"), "sent");
 }
 
 #[test]

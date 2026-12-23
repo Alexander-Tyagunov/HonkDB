@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::error::InputError;
-use crate::{Date, Decimal, Timestamp};
+use crate::{Choices, Date, Decimal, Timestamp};
 
 /// The type of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +34,8 @@ pub enum Type {
     Json,
     /// The id of a record in the named collection.
     Link(String),
+    /// One of a fixed list of texts.
+    Choice(Choices),
 }
 
 impl fmt::Display for Type {
@@ -48,13 +50,17 @@ impl fmt::Display for Type {
             Self::Timestamp => "timestamp",
             Self::Json => "json",
             Self::Link(target) => return write!(f, "link {target}"),
+            Self::Choice(choices) => return choices.fmt(f),
         })
     }
 }
 
 impl From<Type> for String {
     fn from(ty: Type) -> Self {
-        ty.to_string()
+        match ty {
+            Type::Choice(choices) => choices.stored(),
+            other => other.to_string(),
+        }
     }
 }
 
@@ -70,7 +76,7 @@ impl FromStr for Type {
     type Err = InputError;
 
     fn from_str(text: &str) -> Result<Self, InputError> {
-        const NAMES: [&str; 9] = [
+        const NAMES: [&str; 10] = [
             "string",
             "int",
             "float",
@@ -80,6 +86,7 @@ impl FromStr for Type {
             "timestamp",
             "json",
             "link <collection>",
+            "choice [<name>, <name>]",
         ];
         Ok(match text {
             "string" => Self::String,
@@ -90,6 +97,7 @@ impl FromStr for Type {
             "date" => Self::Date,
             "timestamp" => Self::Timestamp,
             "json" => Self::Json,
+            _ if text.starts_with("choice") => Self::Choice(text["choice".len()..].parse()?),
             _ => match text.strip_prefix("link ") {
                 Some(target) => Self::Link(target.trim().to_owned()),
                 None => return Err(InputError::unknown("type", text, NAMES)),
@@ -119,6 +127,8 @@ pub enum Value<'a> {
     Str(Cow<'a, str>),
     /// JSON text.
     Json(Cow<'a, str>),
+    /// A choice: its position in the list and its name.
+    Choice(u16, Cow<'a, str>),
 }
 
 impl<'a> Value<'a> {
@@ -134,6 +144,7 @@ impl<'a> Value<'a> {
             Self::Timestamp(v) => Value::Timestamp(v),
             Self::Str(v) => Value::Str(Cow::Owned(v.into_owned())),
             Self::Json(v) => Value::Json(Cow::Owned(v.into_owned())),
+            Self::Choice(i, v) => Value::Choice(i, Cow::Owned(v.into_owned())),
         }
     }
 
@@ -142,6 +153,7 @@ impl<'a> Value<'a> {
         match self {
             Self::Str(v) => Value::Str(Cow::Borrowed(v)),
             Self::Json(v) => Value::Json(Cow::Borrowed(v)),
+            Self::Choice(i, v) => Value::Choice(*i, Cow::Borrowed(v)),
             other => other.clone(),
         }
     }
@@ -155,6 +167,7 @@ impl<'a> Value<'a> {
             (Self::Decimal(a), Self::Int(b)) => a.cmp(&Decimal::from(*b)),
             (Self::Str(a), Self::Str(b)) | (Self::Json(a), Self::Json(b)) => a.cmp(b),
             (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
+            (Self::Choice(a, _), Self::Choice(b, _)) => a.cmp(b),
             (Self::Date(a), Self::Date(b)) => a.cmp(b),
             (Self::Timestamp(a), Self::Timestamp(b)) => a.cmp(b),
             (Self::Date(a), Self::Timestamp(b)) => a.midnight().cmp(b),
@@ -184,6 +197,7 @@ impl<'a> Value<'a> {
             | (Type::Json, Self::Json(_)) => true,
             (Type::Link(_), Self::Int(id)) => *id > 0,
             (Type::Float, Self::Float(v)) => v.is_finite(),
+            (Type::Choice(choices), Self::Choice(i, name)) => choices.has(*i, name),
             _ => false,
         }
     }
@@ -199,7 +213,7 @@ impl<'a> Value<'a> {
     }
 
     /// Reads text as a value of type `ty`. Empty text is null, except for strings.
-    pub fn from_text(text: &'a str, ty: &Type) -> Result<Self, InputError> {
+    pub fn from_text(text: &'a str, ty: &'a Type) -> Result<Self, InputError> {
         if text.is_empty() && *ty != Type::String {
             return Ok(Self::Null);
         }
@@ -218,12 +232,13 @@ impl<'a> Value<'a> {
             Type::Json => {
                 serde_json::from_str::<Json>(text).ok().map(|_| Self::Json(Cow::Borrowed(text)))
             }
+            Type::Choice(choices) => return choices.find(text),
         };
         value.ok_or_else(|| mismatch(&format!("'{text}'"), ty))
     }
 
     /// Converts a JSON value to type `ty`.
-    pub fn from_json(json: &'a Json, ty: &Type) -> Result<Self, InputError> {
+    pub fn from_json(json: &'a Json, ty: &'a Type) -> Result<Self, InputError> {
         match (json, ty) {
             (Json::Null, _) => Ok(Self::Null),
             (_, Type::Json) => Ok(Self::Json(Cow::Owned(json.to_string()))),
@@ -254,7 +269,7 @@ impl<'a> Value<'a> {
                 out.push_str(&self.to_string());
                 out.push('"');
             }
-            Self::Str(v) => write_json_text(v, out),
+            Self::Str(v) | Self::Choice(_, v) => write_json_text(v, out),
             // Text that is not JSON can only come from a damaged file. It must stay one value.
             Self::Json(v) if serde_json::from_str::<IgnoredAny>(v).is_err() => {
                 write_json_text(v, out);
@@ -281,7 +296,7 @@ impl fmt::Display for Value<'_> {
             Self::Decimal(v) => v.fmt(f),
             Self::Date(v) => v.fmt(f),
             Self::Timestamp(v) => v.fmt(f),
-            Self::Str(v) | Self::Json(v) => v.fmt(f),
+            Self::Str(v) | Self::Json(v) | Self::Choice(_, v) => v.fmt(f),
         }
     }
 }
@@ -293,6 +308,7 @@ fn mismatch(found: &str, ty: &Type) -> InputError {
         Type::Timestamp => error.hint("write a timestamp as 2025-01-31T10:30:00Z"),
         Type::Decimal => error.hint("a decimal has at most 9 digits after the point"),
         Type::Bool => error.hint("use true or false"),
+        Type::Choice(_) => error.hint("write the name of the choice"),
         Type::Link(target) => error.hint(format!("a link is the id of a record in {target}")),
         _ => error,
     }

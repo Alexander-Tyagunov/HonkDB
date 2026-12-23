@@ -67,7 +67,7 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
-`create_collection`, `create_index` and `set_rules` change the schema:
+`create_collection`, `create_index`, `set_rules` and `set_choices` change the schema:
 
 ```json
 {"changes": [
@@ -86,6 +86,11 @@ A write is one transaction: the server saves all changes in the list, or none.
   write stays null.
 - `set_rules` replaces all rules of the field. If records break the new rule, nothing changes, and the
   error gives their number and the first ids.
+- `"type": "choice [draft, sent, paid]"` accepts only these texts. A sort uses the order of the list.
+- `set_choices` changes the list, or gives a list to a text field. `choices` is the complete new list.
+  `replace` gives a new choice, or null, for each old one that is not in the list:
+  `{"op": "set_choices", "collection": "bills", "field": "status", "choices": ["open", "paid"], "replace": {"draft": "open"}}`.
+  If a record has a value without a place in the list, nothing changes, and the error names the value.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

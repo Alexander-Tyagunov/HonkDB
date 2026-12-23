@@ -59,7 +59,9 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Exp
     let name = |ty: Option<Type>| ty.map_or("null".to_owned(), |ty| ty.to_string());
     let (a, b) = (name(ty(&l)), name(ty(&r)));
     let mut error = InputError::new(format!("cannot compare {a} with {b}"));
-    if a == "string" || b == "string" {
+    if a.starts_with("choice") || b.starts_with("choice") {
+        error = error.hint("lower(x) makes text from a choice, which you can compare with text");
+    } else if a == "string" || b == "string" {
         error = error.hint(match a == b || a.starts_with("link") || b.starts_with("link") {
             true => "a link is an id; compare a field of it: customer.name = \"Ada\"",
             false => "use quotes for text, and no quotes for numbers, true and false",
@@ -81,6 +83,9 @@ fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static
                 },
             }
         }
+        (Value::Str(name), Type::Choice(choices)) => {
+            choices.find(name).map_err(|error| error.at(span.clone()))?.into_owned()
+        }
         (Value::Int(v), Type::Decimal) => Value::Decimal(Decimal::from(*v)),
         (Value::Int(_) | Value::Decimal(_), Type::Float) => {
             value.as_f64().map_or(value, Value::Float)
@@ -93,7 +98,8 @@ fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static
 
 pub(super) fn type_of(value: &Value<'_>) -> Option<Type> {
     Some(match value {
-        Value::Null => return None,
+        // A choice as a constant is from the list of the other side.
+        Value::Null | Value::Choice(..) => return None,
         Value::Bool(_) => Type::Bool,
         Value::Int(_) => Type::Int,
         Value::Float(_) => Type::Float,
@@ -103,6 +109,11 @@ pub(super) fn type_of(value: &Value<'_>) -> Option<Type> {
         Value::Str(_) => Type::String,
         Value::Json(_) => Type::Json,
     })
+}
+
+/// A choice also works as text.
+pub(super) fn is_text(ty: Option<&Type>) -> bool {
+    matches!(ty, Some(Type::String | Type::Choice(_)))
 }
 
 pub(super) fn is_number(ty: &Type) -> bool {

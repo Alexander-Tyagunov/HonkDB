@@ -75,6 +75,8 @@ customers | where email starts_with "ada" or name contains "Ada"
 - A decimal is exact and has nine digits after the point. Division rounds the last digit.
 - A date plus or minus an int moves by days. A date minus a date gives days.
 - Text comparison uses upper and lower case. Use `lower(name)` to ignore them.
+- A choice compares with a text: `status = "paid"`. A name that is not in the list is an error. `<`,
+  `>`, `sort`, `min` and `max` use the order of the list; `lower(status)` gives text.
 - Aggregates ignore null. The sum of no values is 0; the other results are null.
 - `month(d)` gives text such as `"2025-03"`, which sorts correctly.
 - Keywords ignore upper and lower case. Names do not. A comment starts with `#`.

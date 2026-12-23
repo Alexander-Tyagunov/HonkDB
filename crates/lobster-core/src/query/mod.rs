@@ -23,7 +23,7 @@ pub use bind::Column;
 pub use parser::stages;
 
 use crate::database::Snapshot;
-use crate::{Result, Value, write_json_text};
+use crate::{Result, Type, Value, write_json_text};
 
 /// Limits for one query.
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +72,8 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
     let start = Instant::now();
     let query = parser::parse(text)?;
     let mut bound = bind::bind(snapshot.catalog(), &query)?;
-    let trees = bound.linked.iter().map(|c| snapshot.records(c)).collect::<Result<_>>()?;
+    let trees =
+        bound.linked.iter().map(|c| Ok((*c, snapshot.records(c)?))).collect::<Result<_>>()?;
     let reverse = bound.reverse.iter().map(|(c, field)| snapshot.tree(&c.index_tree(*field)));
     let links = expr::Links::new(trees, reverse.collect::<Result<_>>()?);
     let mut work = budget::Work::new(options);
@@ -96,7 +97,11 @@ impl QueryResult {
         let mut out = String::from("{\"columns\":[");
         list(&mut out, &self.columns, |out, column| write_json_text(&column.name, out));
         out.push_str("],\"types\":[");
-        list(&mut out, &self.columns, |out, column| write_json_text(&column.ty.to_string(), out));
+        list(&mut out, &self.columns, |out, column| match &column.ty {
+            // `describe` has the list, which can be long.
+            Type::Choice(_) => out.push_str("\"choice\""),
+            ty => write_json_text(&ty.to_string(), out),
+        });
         out.push_str("],\"rows\":[");
         let rows = self.rows.len();
         for (i, row) in self.rows.into_iter().enumerate() {

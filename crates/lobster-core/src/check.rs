@@ -5,7 +5,7 @@ use lobster_store::{Direction, Error as StoreError, Tree};
 use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
 use crate::record::Reader;
 use crate::writer::check_values;
-use crate::{Collection, Result, Type, Value, keys};
+use crate::{Choices, Collection, Result, Type, Value, keys};
 
 /// What [`crate::Database::check`] read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,7 +66,7 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         let bytes = entry.value()?;
         let mut reader = Reader::new(&bytes, 0);
         let values: Result<Vec<Value<'_>>> =
-            collection.fields.iter().map(|_| reader.value()).collect();
+            collection.fields.iter().map(|f| Choices::decode(reader.value()?, &f.ty)).collect();
         let wrong = |why: String| damaged(format!("{name} {id}: {why}"));
         let values = values.map_err(|error| wrong(error.to_string()))?;
         check_values(collection, &values).map_err(|error| wrong(error.to_string()))?;

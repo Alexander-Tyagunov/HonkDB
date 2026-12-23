@@ -1,8 +1,8 @@
 //! One record in the side panel: read, follow links, change, add and delete.
 
-use eframe::egui::{Align, Layout, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{Align, ComboBox, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, Field, QueryOptions, Snapshot, Type, Value};
+use lobster_core::{Choices, Collection, Database, Field, QueryOptions, Snapshot, Type, Value};
 
 use crate::app::Action;
 use crate::grid::{self, record_name, with_separators};
@@ -250,6 +250,10 @@ impl RecordPanel {
             let label =
                 format!("{}  ({}{needed})", field.name, type_name(&field.ty).to_lowercase());
             let label = ui.label(RichText::new(label).small().color(p.muted));
+            if let Type::Choice(choices) = &field.ty {
+                choice_picker(ui, &field.name, choices, text).labelled_by(label.id);
+                continue;
+            }
             let long = field.ty == Type::Json || text.contains('\n');
             let input = if long { TextEdit::multiline(text) } else { TextEdit::singleline(text) };
             let hint = match &field.ty {
@@ -297,6 +301,19 @@ impl RecordPanel {
             }
         });
     }
+}
+
+/// Selects one of the choices, or no value.
+fn choice_picker(ui: &mut Ui, name: &str, choices: &Choices, text: &mut String) -> Response {
+    let shown = if text.is_empty() { "Empty" } else { text.as_str() }.to_owned();
+    let picker = ComboBox::from_id_salt(("choice", name)).width(ui.available_width());
+    let options = |ui: &mut Ui| {
+        ui.selectable_value(text, String::new(), "Empty");
+        for choice in choices.names() {
+            ui.selectable_value(text, choice.to_owned(), choice);
+        }
+    };
+    picker.selected_text(shown).show_ui(ui, options).response
 }
 
 /// Saves the texts of the form. An empty text is null.

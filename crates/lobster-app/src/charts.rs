@@ -139,7 +139,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
 
 /// The fields with text or a boolean, in the collection and in the records that it links to.
 pub fn categories(snapshot: &Snapshot, schema: &Collection) -> Vec<String> {
-    let is_category = |ty: &Type| matches!(ty, Type::String | Type::Bool);
+    let is_category = |ty: &Type| matches!(ty, Type::String | Type::Bool | Type::Choice(_));
     let own = schema.fields.iter().filter(|f| is_category(&f.ty)).map(|f| f.name.clone());
     let mut paths: Vec<String> = own.collect();
     for field in &schema.fields {

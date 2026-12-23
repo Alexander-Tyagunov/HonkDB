@@ -82,6 +82,7 @@ fn type_icon(ty: &Type) -> &'static str {
         Type::Bool => icon::TOGGLE_LEFT,
         Type::Json => icon::BRACKETS_CURLY,
         Type::Link(_) => icon::LINK_SIMPLE,
+        Type::Choice(_) => icon::LIST_BULLETS,
     }
 }
 

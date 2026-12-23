@@ -197,6 +197,34 @@ async fn a_write_follows_the_rules_and_shows_the_defaults() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_can_change_a_list_of_choices() {
+    let server = Server::start().await;
+    let write = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        server.send(Role::Write, "POST", "/v1/write", &body).await
+    };
+    let (status, body) = write(json!([
+        { "op": "create_collection", "collection": "bills", "fields": [
+            { "name": "status", "type": "choice [draft, paid]", "default": "draft" }
+        ] },
+        { "op": "insert", "collection": "bills", "record": {} },
+        { "op": "set_choices", "collection": "bills", "field": "status",
+          "choices": ["open", "sent", "paid"], "replace": { "draft": "open" } }
+    ]))
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let bad = json!([{ "op": "insert", "collection": "bills", "record": { "status": "payed" } }]);
+    let (status, body) = write(bad).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("did you mean 'paid'?"), "{body}");
+    let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
+    assert!(text.contains("status: choice [open, sent, paid] = open"), "{text}");
+    let (_, body) = server.send(Role::Read, "POST", "/v1/query", r#"{"query": "bills"}"#).await;
+    assert!(body.contains(r#""rows":[[1,"open"]]"#), "{body}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_can_write_query_and_make_a_backup() {
     let server = Server::start().await;
     let (status, body) = server.insert(Role::Write, "lamp").await;

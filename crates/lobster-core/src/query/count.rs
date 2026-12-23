@@ -8,7 +8,7 @@ use super::expr::Links;
 use super::plan::{Access, Count, tree_name};
 use crate::database::{Snapshot, damaged_schema};
 use crate::record::Reader;
-use crate::{Collection, Result, Value, keys};
+use crate::{Choices, Collection, Result, Value, keys};
 
 /// The number of keys to read in a group before the tree gives the number of the others. To ask the
 /// tree costs about as much as to read this many keys.
@@ -51,7 +51,9 @@ pub(super) fn rows(
     let records = snapshot.records(bound.source)?;
     let mut send_group = |group: Group, out: &mut Output<'_>| {
         let bytes = records.get(&keys::record(group.id))?.ok_or_else(damaged_schema)?;
-        let value = Reader::new(&bytes, 0).nth(access.column - 1)?.into_owned();
+        let field = access.column - 1;
+        let value = Reader::new(&bytes, 0).nth(field)?;
+        let value = Choices::decode(value, &bound.source.fields[field].ty)?.into_owned();
         send(Some(value), group.rows, out)
     };
     let mut current: Option<Group> = None;
