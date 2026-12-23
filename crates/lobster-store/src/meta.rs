@@ -144,6 +144,16 @@ pub fn read_envelope(slot: u64, bytes: &[u8; PAGE_SIZE]) -> Option<(u64, Vec<u8>
     Some((meta.txid, body.get(2..2 + len)?.to_vec()))
 }
 
+/// Looks at page `slot` of a file without a complete envelope. It is an error when this is not a good
+/// meta page of a file without encryption.
+pub fn check_plain(slot: u64, bytes: &[u8; PAGE_SIZE]) -> Result<()> {
+    let page = Page::from_disk(*bytes, slot, 0)?;
+    Meta::decode_any(&page, slot).and_then(|meta| {
+        let is_plain = !meta.features.has(Feature::Encryption);
+        if is_plain { Ok(()) } else { Err(Error::Corrupt("the envelope is damaged".into())) }
+    })
+}
+
 fn needs_newer_program(error: &Error) -> bool {
     matches!(error, Error::UnsupportedVersion(_) | Error::UnknownFeature(_) | Error::Encrypted)
 }

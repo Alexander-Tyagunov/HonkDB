@@ -275,6 +275,9 @@ Start the server again with the command of step 2, and these additions before th
 - `--mount type=bind,src=/run/lobster,dst=/key,readonly`
 - `-e LOBSTER_KEY_FILE=/key/key`
 
-`restore` in step 5 needs the same two additions. When all is well, delete
-`/srv/lobster/data/main.lobster.before-upgrade`. It is **not** encrypted, and the backups from before are not
-encrypted either.
+`restore` in step 5 needs the same two additions for a backup from now on. A backup from before is not
+encrypted: restore it **without** them, and then run the command `key set` again. When all is well, delete
+`/srv/lobster/data/main.lobster.before-upgrade`, which is **not** encrypted.
+
+The backups from before stay in the bucket until your rule for old backups deletes them. For secret data,
+delete them now, with all their versions. The machine cannot do that, so use your own account.

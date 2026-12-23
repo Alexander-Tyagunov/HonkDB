@@ -87,7 +87,8 @@ key file, or the result of Argon2id (version 0x13, 32 bytes) for the password.
 The engine keeps the last 28 bytes of each page free: its largest payload is 28 bytes smaller, and byte
 20 of the header of a tree page has this number. Bytes 0..4068 are encrypted with the header, then come
 the tag (16 bytes) and the nonce (12 bytes). The tag also protects `LobsterDB page 1`, the id of the file
-and the page number as u64. A page with only zeros was never written.
+and the page number as u64. A page with only zeros is read as zeros, because
+nobody wrote it. The checksum of the engine refuses such a page when a tree uses it.
 
 ## Commit
 

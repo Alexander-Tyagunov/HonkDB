@@ -11,6 +11,11 @@ use crate::workspace::Workspace;
 
 /// How long a message stays, in seconds.
 const NOTICE_TIME: f64 = 4.0;
+/// The time for a text about possible damage.
+const WARNING_TIME: f64 = 30.0;
+const RECOVERED: &str = "One part of this file is damaged, and the app uses the copy. This is normal \
+                         after a power cut. If there was none, the last change can be missing: check \
+                         your disk.";
 
 pub struct App {
     screen: Screen,
@@ -45,7 +50,11 @@ impl App {
         let mut app = Self { screen: Screen::Start(Start::default()), notice: None };
         if let Some(path) = path {
             app.screen = match Database::open(path) {
-                Ok(db) => Screen::Open(Box::new(Workspace::new(db, path))),
+                Ok(db) => {
+                    // The clock of the window starts at zero.
+                    app.notice = db.is_recovered().then(|| (RECOVERED.into(), WARNING_TIME));
+                    Screen::Open(Box::new(Workspace::new(db, path)))
+                }
                 Err(error) => Screen::Start(Start::with_error(path, &error)),
             };
         }
@@ -56,6 +65,10 @@ impl App {
         match &mut self.screen {
             Screen::Start(start) => {
                 if let Some((db, path)) = start.show(ui) {
+                    if db.is_recovered() {
+                        let until = ui.input(|i| i.time) + WARNING_TIME;
+                        self.notice = Some((RECOVERED.into(), until));
+                    }
                     self.screen = Screen::Open(Box::new(Workspace::new(db, &path)));
                 }
             }

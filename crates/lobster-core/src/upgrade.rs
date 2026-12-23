@@ -76,7 +76,11 @@ impl Database {
             return Err(StoreError::Corrupt(what).into());
         }
         let new_bytes = fs::metadata(&new).map_err(StoreError::from)?.len();
-        replace_file(&new, &path, &old).map_err(StoreError::from)?;
+        let permissions = fs::metadata(&path).map_err(StoreError::from)?.permissions();
+        // Others could read an encrypted file without harm, and must not read the plain one.
+        let is_private = secret.is_some() && matches!(protect, Protect::New(None));
+        let permissions = if is_private { only_owner(&permissions) } else { permissions };
+        replace(&new, &path, &old, permissions).map_err(StoreError::from)?;
         Ok(Upgrade { report, old, old_bytes: db.usage().bytes, new_bytes })
     }
 }
@@ -86,7 +90,11 @@ impl Database {
 /// Where the file system permits it, `path` always is one of the two complete files.
 pub fn replace_file(new: &Path, path: &Path, old: &Path) -> io::Result<()> {
     // The same persons as before can use the database.
-    fs::set_permissions(new, fs::metadata(path)?.permissions())?;
+    replace(new, path, old, fs::metadata(path)?.permissions())
+}
+
+fn replace(new: &Path, path: &Path, old: &Path, permissions: fs::Permissions) -> io::Result<()> {
+    fs::set_permissions(new, permissions)?;
     // Windows cannot replace a file that is open.
     if cfg!(unix) && fs::hard_link(path, old).is_ok() {
         if let Err(error) = fs::rename(new, path) {
@@ -102,6 +110,17 @@ pub fn replace_file(new: &Path, path: &Path, old: &Path) -> io::Result<()> {
         }
     }
     sync_parent(path)
+}
+
+/// Windows has no such numbers. There, a new file has the rights of its folder.
+fn only_owner(permissions: &fs::Permissions) -> fs::Permissions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(permissions.mode() & 0o700)
+    }
+    #[cfg(not(unix))]
+    permissions.clone()
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {

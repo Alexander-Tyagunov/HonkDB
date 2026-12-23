@@ -149,3 +149,57 @@ fn secrets_from_a_person_are_checked() {
     }
     assert_eq!(format!("{:?}", Secret::password("known")), "Secret");
 }
+
+#[test]
+fn damage_does_not_look_like_a_file_without_encryption() {
+    let dir = directory("damage");
+    let path = dir.join("a.lobster");
+    let secret = new_key(&dir, "key");
+    fill(&Database::create_as(&path, Some(&secret)).unwrap());
+    let good = fs::read(&path).unwrap();
+    let open = || match Database::open_as(&path, Some(&secret), CACHE) {
+        Err(Error::Store(error)) => error,
+        other => panic!("{:?}", other.map(|_| ())),
+    };
+    let mut bytes = good.clone();
+    bytes[100] ^= 1;
+    bytes[4096 + 100] ^= 1;
+    fs::write(&path, bytes).unwrap();
+    assert!(matches!(open(), StoreError::Corrupt(_)));
+    fs::write(&path, &good[..1000]).unwrap();
+    assert!(matches!(open(), StoreError::Corrupt(_)));
+}
+
+#[test]
+fn a_file_that_does_not_open_keeps_its_secret() {
+    let dir = directory("keeps");
+    let path = dir.join("a.lobster");
+    let [old, new] = ["old", "new"].map(|name| new_key(&dir, name));
+    fill(&Database::create_as(&path, Some(&old)).unwrap());
+    let mut bytes = fs::read(&path).unwrap();
+    // Both meta pages of the engine come after the two envelopes.
+    for page in [2, 3] {
+        bytes[page * 4096 + 50] ^= 1;
+    }
+    fs::write(&path, &bytes).unwrap();
+    assert!(Database::change_secret(&path, &old, &new).is_err());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_without_encryption_is_only_for_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = directory("rights");
+    let path = dir.join("a.lobster");
+    let secret = new_key(&dir, "key");
+    fill(&Database::create_as(&path, Some(&secret)).unwrap());
+    let mode = || fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    Database::upgrade_as(&path, Some(&secret)).unwrap();
+    assert_eq!(mode(), 0o644);
+    fs::remove_file(dir.join("a.lobster.before-upgrade")).unwrap();
+    Database::protect(&path, Some(&secret), None).unwrap();
+    assert_eq!(mode(), 0o600);
+}

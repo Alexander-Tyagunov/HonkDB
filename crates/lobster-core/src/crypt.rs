@@ -11,10 +11,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::{fmt, fs, io};
 
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use aws_lc_rs::aead::{AES_256_GCM_SIV, Aad, Nonce, RandomizedNonceKey};
 use aws_lc_rs::rand;
-use lobster_store::{Error as StoreError, PAGE_SIZE, Storage, envelope, read_envelope};
+use lobster_store::{
+    Error as StoreError, PAGE_SIZE, Storage, check_plain, envelope, read_envelope,
+};
 use zeroize::Zeroizing;
 
 use crate::{InputError, Result};
@@ -201,8 +203,18 @@ impl Wrapped {
         }
         let Ok(params) = Params::new(memory, passes, lanes, Some(KEY)) else { return Ok(None) };
         let mut key = Zeroizing::new([0; KEY]);
+        // The library does not clear memory that it allocates, and the last blocks give the key.
+        let mut blocks = Zeroizing::new(Vec::new());
+        blocks.try_reserve_exact(params.block_count()).map_err(|_| io::ErrorKind::OutOfMemory)?;
+        blocks.resize(params.block_count(), Block::default());
+        let salt = &self.0[Self::SALT..Self::FILE];
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-            .hash_password_into(password.as_bytes(), &self.0[Self::SALT..Self::FILE], &mut key[..])
+            .hash_password_into_with_memory(
+                password.as_bytes(),
+                salt,
+                &mut key[..],
+                &mut blocks[..],
+            )
             .map_err(|error| io::Error::other(error.to_string()))?;
         Ok(Some(key))
     }
@@ -240,6 +252,23 @@ fn load(file: &dyn Storage) -> io::Result<Option<(u64, Wrapped, bool)>> {
     let same = found.len() == 2 && found[0].1 == found[1].1;
     let newest = found.into_iter().max_by_key(|(number, _)| *number);
     Ok(newest.map(|(number, bytes)| (number, Wrapped(bytes), same)))
+}
+
+/// Says why a file has no envelope. Damage must not look like the work of a person.
+fn no_envelope(file: &dyn Storage) -> StoreError {
+    let mut error = StoreError::Corrupt("the start of the file is damaged".into());
+    for slot in 0..2 {
+        let mut page = [0; PAGE_SIZE];
+        if file.read_at(&mut page, slot * PAGE_SIZE as u64).is_err() {
+            continue;
+        }
+        match check_plain(slot, &page) {
+            Ok(()) => return StoreError::NotEncrypted,
+            Err(StoreError::Corrupt(_)) => {}
+            Err(newer) => error = newer,
+        }
+    }
+    error
 }
 
 fn save(file: &dyn Storage, number: u64, wrapped: &Wrapped) -> io::Result<()> {
@@ -283,7 +312,7 @@ fn unlock(
     secret: &Secret,
 ) -> lobster_store::Result<(u64, Wrapped, Zeroizing<[u8; KEY]>)> {
     let Some((mut number, wrapped, same)) = load(file)? else {
-        return Err(StoreError::NotEncrypted);
+        return Err(no_envelope(file));
     };
     // The numbers are not secret, so a person can write the highest one.
     if number > u64::MAX - 8 {

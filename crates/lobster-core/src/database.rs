@@ -76,7 +76,12 @@ impl Database {
 
     /// Replaces the password or the key file of an encrypted database. The data does not change, so
     /// a copy from before still opens with the old secret.
+    ///
+    /// After an error the file can have the old secret or the new one, so keep both until one opens it.
     pub fn change_secret(path: impl AsRef<Path>, old: &Secret, new: &Secret) -> Result<()> {
+        // A file that does not open must keep its secret.
+        let path = path.as_ref();
+        drop(Store::open_with(path, 16, |file| crypt::open(file, Some(old)))?);
         Store::open_with(path, 16, |file| crypt::change(file, old, new))?;
         Ok(())
     }

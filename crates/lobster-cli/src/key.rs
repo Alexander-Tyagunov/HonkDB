@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use lobster_core::{Database, Secret, StoreError, Upgrade};
+use lobster_core::{Database, Secret, StoreError};
 
 /// The variable that names a key file, for a container.
 const KEY_FILE: &str = "LOBSTER_KEY_FILE";
@@ -72,7 +72,22 @@ pub fn secret() -> Option<&'static Secret> {
     SECRET.get()
 }
 
+/// Warns when other users of the computer can read a secret. Some systems for containers give each
+/// secret such rights, so it is not an error.
+fn warn_of_readers(file: &Path) {
+    #[cfg(unix)]
+    if let Ok(data) = std::fs::metadata(file)
+        && data.is_file()
+        && std::os::unix::fs::PermissionsExt::mode(&data.permissions()) & 0o077 != 0
+    {
+        eprintln!("warning: other users can read {0}. Use: chmod 600 {0}", file.display());
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+}
+
 fn read_key(file: &Path) -> Result<Secret> {
+    warn_of_readers(file);
     Secret::read_key(file).with_context(|| format!("cannot use the key file {}", file.display()))
 }
 
@@ -81,6 +96,7 @@ fn read_password(file: &Path, is_new: bool) -> Result<Secret> {
     let read = if file == Path::new("-") {
         io::stdin().lock().take(4096).read_to_string(&mut text)
     } else {
+        warn_of_readers(file);
         std::fs::File::open(file).and_then(|file| file.take(4096).read_to_string(&mut text))
     };
     read.with_context(|| format!("cannot read the password from {}", file.display()))?;
@@ -114,8 +130,12 @@ pub fn run(command: Command) -> Result<()> {
             let shown = db.display();
             match secret() {
                 Some(old) if !rewrite => {
-                    Database::change_secret(&db, old, &new)
-                        .with_context(|| format!("cannot change {shown}"))?;
+                    Database::change_secret(&db, old, &new).with_context(|| {
+                        format!(
+                            "cannot change {shown}. Keep the old and the new secret until you know \
+                             which one opens it"
+                        )
+                    })?;
                     writeln!(
                         out,
                         "{shown} has the new secret. Copies and backups from before still open \
@@ -131,7 +151,20 @@ pub fn run(command: Command) -> Result<()> {
                          experimental, so keep other backups",
                         done.report.records
                     )?;
-                    warn_of(&mut out, &done, old.is_none())?;
+                    let old = done.old.display();
+                    if secret().is_none() {
+                        writeln!(
+                            out,
+                            "WARNING: {old} is the earlier file and is NOT encrypted. Delete it when \
+                             the new one works, and also your earlier backups"
+                        )?;
+                    } else {
+                        writeln!(
+                            out,
+                            "WARNING: {old} is the earlier file and still opens with the OLD secret. \
+                             Delete it when the new one works, and also your earlier backups"
+                        )?;
+                    }
                 }
             }
         }
@@ -144,22 +177,9 @@ pub fn run(command: Command) -> Result<()> {
                 db.display(),
                 done.report.records
             )?;
-            warn_of(&mut out, &done, false)?;
+            let old = done.old.display();
+            writeln!(out, "{old} is the earlier file. Delete it when you do not need it")?;
         }
-    }
-    Ok(())
-}
-
-fn warn_of(out: &mut impl Write, done: &Upgrade, is_plain: bool) -> Result<()> {
-    let old = done.old.display();
-    if is_plain {
-        writeln!(
-            out,
-            "WARNING: {old} is the earlier file and is NOT encrypted. Delete it when the new one \
-             works, and also your earlier backups"
-        )?;
-    } else {
-        writeln!(out, "{old} is the earlier file. Delete it when you do not need it")?;
     }
     Ok(())
 }

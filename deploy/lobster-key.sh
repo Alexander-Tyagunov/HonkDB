@@ -11,7 +11,11 @@ run=${LOBSTER_RUN:-/run/lobster}
 mkdir -p "$run"
 # The network or the identity of the machine can need some time after a start.
 tries=0
-until load >"$run/key.new" && grep -Eqx '[0-9a-f]{64}' "$run/key.new"; do
+# 64 digits, with or without the end of the line, and nothing after them.
+is_key() {
+    grep -Eqx '[0-9a-f]{64}' "$1" && test "$(wc -c <"$1")" -le 65
+}
+until load >"$run/key.new" && is_key "$run/key.new"; do
     tries=$((tries + 1))
     if test "$tries" -ge "${LOBSTER_TRIES:-60}"; then
         rm -f -- "$run/key.new"

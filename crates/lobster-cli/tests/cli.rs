@@ -74,6 +74,14 @@ fn an_encrypted_database_opens_only_with_its_secret() {
         assert!(!bytes.windows(5).any(|text| text == b"Known"), "{file}");
     }
     fs::remove_file(dir.join("a.lobster.before-upgrade")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(!run(&query, "k1", "").1.contains("chmod"));
+        fs::set_permissions(dir.join("k1"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(run(&query, "k1", "").1.contains("chmod 600 k1"));
+        fs::set_permissions(dir.join("k1"), fs::Permissions::from_mode(0o600)).unwrap();
+    }
 
     // A change to a password from the standard input. A short one is refused.
     let set = ["key", "set", "a.lobster", "--new-password-file", "-"];

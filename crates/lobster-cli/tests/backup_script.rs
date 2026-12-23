@@ -100,7 +100,13 @@ fn the_key_script_keeps_only_a_complete_key() {
         command.env("LOBSTER_TRIES", "1").output().unwrap().status.success()
     };
     let key = dir.join("run/key");
-    for wrong in ["false", "echo", "echo 1234", "printf 'g%.0s' $(seq 64)"] {
+    for wrong in [
+        "false",
+        "echo",
+        "echo 1234",
+        "printf 'g%.0s' $(seq 64)",
+        "printf 'a%.0s' $(seq 64); echo; echo b",
+    ] {
         assert!(!run(wrong) && !key.exists(), "{wrong}");
     }
     let new = dir.join("new.key");

@@ -14,7 +14,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | Input | Threat | Protection |
 | --- | --- | --- |
 | A database file | Crash, endless loop, full memory, changed pages | The engine checks each page before it uses it: the kind, all cell bounds, the key order, the lists of ids, the free pages and the large values. It does not depend on the checksum, because an attacker can compute it. The schema follows the same name rules as a new one. |
-| An encrypted file | Endless work to make the key, a wrong key, changed pages | At most 256 MiB, 16 passes and 16 lanes for the password. A wrong secret and a changed page give an error. The program refuses a secret for a file that is not encrypted, because somebody can have replaced it. |
+| An encrypted file | Endless work to make the key, a wrong key, changed pages | At most 256 MiB, 16 passes and 16 lanes for the password. A wrong secret and a changed page in use give an error. The program refuses a secret for a file that is not encrypted, because somebody can have replaced it. |
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the operators (1000), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
@@ -74,7 +74,8 @@ your network. Let only the addresses in that you need. A client with a token can
 queries and files, for example with a slow upload. Others then get "503" after 10 seconds.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
-[the roles, triggers and scheduled actions](docs/reviews/roles.md). The lists have what they found.
+[the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
+[the encryption](docs/reviews/encryption.md). The lists have what they found.
 
 ## What LobsterDB does not protect
 

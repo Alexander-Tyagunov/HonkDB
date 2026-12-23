@@ -6,10 +6,15 @@ use the encryption of the disk, and do not trust this alone with data that must 
 
 ## Use it
 
-With a password:
+With a password. Write the file in a folder that only you can read, not beside the database, and delete
+it when you do not need it:
 
 ```bash
-lobster new shop.lobster --password-file password.txt
+(umask 077 && nano ~/password.txt)
+```
+
+```bash
+lobster new shop.lobster --password-file ~/password.txt
 ```
 
 With a key file, for a server:
@@ -41,19 +46,28 @@ time, so for secret data make the database with encryption from the start.
 another place than the database and its backups.
 
 A new password has 15 characters or more. A person who has the file can try passwords for as long as
-they want, so use four or more words that do not belong together.
+they want, so use four or more words that do not belong together. Use only letters without accents,
+digits and signs of an English keyboard: programs can write `é` in two ways, and only one of them opens
+the file.
+
+The program warns when other users of the computer can read the password file or the key file. On Windows,
+a new key file has the rights of its folder.
+
+After a power cut in `lobster key remove`, a file with the ending `.upgrade` or `.upgrade.partial` can stay.
+It is not encrypted. Run the command again, or delete it.
 
 ## What it protects
 
 Somebody gets the file: a lost laptop, a copied backup, a disk in a cloud. Without the secret, they
-cannot read the names, the values or the structure. When they change a part of the file, the program
-finds it and gives an error.
+cannot read the names, the values or the structure. When they change a page that is in use, the program
+gives an error when it reads the page. It does not look at free pages, which have no data in use. When the
+newest of the two meta pages is damaged, the program opens the commit before it and warns you.
 
 It does **not** protect against this:
 
 - **A person who controls the computer while the database is open.** The data key and the pages in the
-  cache are in memory. The program clears the keys and passwords that it holds, but not the pages, and
-  the text field of the app can keep a copy of what you typed.
+  cache are in memory. The program clears the keys and passwords that it holds, but not the pages. Copies
+  of a password can stay in the text field of the app and in the buffer of the standard input.
 - **Old data.** A person who can write the file can put an earlier page back at its own place, or the
   complete earlier file. Each is a correct page of this file, so the program cannot see that it is old.
   The other checks of the engine find many mixed files, but not all.
@@ -89,8 +103,10 @@ place without a review.
 
 - The test vectors of RFC 8452 and RFC 9106 give the same result with the libraries.
 - Power cuts, with parts of pages lost, in commits and in a change of the password.
-- A changed byte, a page at another place, a page of another file and a wrong secret give an error and
-  never a crash.
+- A changed byte in a page in use, a page at another place, a page of another file and a wrong secret give
+  an error and never a crash.
+- A fuzz target changed 264,000 encrypted files. Each opened with its correct old data or gave an error.
+- An independent reader looked for mistakes: [the list](reviews/encryption.md).
 - A search for known text in the encrypted file and its backup.
 
 ## What it costs
