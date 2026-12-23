@@ -5,8 +5,9 @@
 mod common;
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::TestDb;
 use lobster_core::{Check, Field, Type, Value};
@@ -111,4 +112,54 @@ fn a_failed_rule_does_not_harm_the_others() {
     });
     assert_eq!(test.rows("orders | agg count()"), "[[500]]");
     db.check().unwrap();
+}
+
+/// Without a limit, each change that fails makes the slow one run again, and all callers wait.
+#[test]
+fn failed_changes_do_not_repeat_a_slow_one() {
+    const FAILED: usize = 30;
+    let test = shop("slow");
+    let db = &test.db;
+    let runs = Arc::new(AtomicU64::new(0));
+    let everyone = Arc::new(Barrier::new(FAILED + 3));
+    let start = Instant::now();
+    thread::scope(|scope| {
+        // It holds the right to commit until all the others are in the queue.
+        let ready = everyone.clone();
+        scope.spawn(move || {
+            let mut is_first = true;
+            db.change(move |_| {
+                if std::mem::take(&mut is_first) {
+                    ready.wait();
+                    thread::sleep(Duration::from_millis(200));
+                }
+                Ok(())
+            })
+        });
+        let (ready, count) = (everyone.clone(), runs.clone());
+        scope.spawn(move || {
+            ready.wait();
+            let slow = db.change(move |writer| {
+                count.fetch_add(1, Ordering::Relaxed);
+                thread::sleep(Duration::from_millis(100));
+                writer.insert("orders", None, &[Value::Int(1), Value::Int(7)])
+            });
+            slow.unwrap();
+        });
+        for _ in 0..FAILED {
+            let ready = everyone.clone();
+            scope.spawn(move || {
+                ready.wait();
+                let wrong = db.change(|writer| {
+                    writer.insert("orders", None, &[Value::Int(99), Value::Int(8)])
+                });
+                assert!(wrong.unwrap_err().to_string().contains("customers 99"));
+            });
+        }
+        everyone.wait();
+    });
+    let runs = runs.load(Ordering::Relaxed);
+    println!("the slow change ran {runs} times, {:?} in all", start.elapsed());
+    assert_eq!(test.rows("orders | select n"), "[[7]]");
+    assert!(runs <= 2, "{runs}");
 }

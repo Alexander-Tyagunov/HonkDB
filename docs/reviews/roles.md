@@ -18,6 +18,6 @@ found these points around that:
 | 8 | `has()` did not look at the time of the query for a client with a role | Fixed |
 | 9 | Ids, automatic numbers and the number of a change tell how much others write | The number of a change is hidden. The others are in [SECURITY.md](../../SECURITY.md#roles) |
 | 10 | The documents said that a rule cannot use the clock | The documents were wrong: it can, and each request calculates it again |
-| 11 | One change that fails makes the others in its group run again | Open: it needs a measurement |
+| 11 | One change that fails makes the others in its group run again | Fixed: a change of 0.1 s ran 29 times with 30 failures next to it, and now at most 2 times |
 
 The tests are in `crates/lobster-core/tests/roles.rs` and `crates/lobster-cli/src/serve/tests.rs`.

@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use lobster_store::Error as StoreError;
 
@@ -14,6 +15,9 @@ use crate::{Database, Error, Result, Writer};
 
 /// A commit with more changes would make the first callers wait too long.
 const MAX_CHANGES: usize = 256;
+/// The time in which changes run again after another one failed. It is about the time of a commit:
+/// before that, to run them again costs less than one more commit.
+const REPEAT_TIME: Duration = Duration::from_millis(10);
 
 #[derive(Default)]
 pub(crate) struct Queue(Mutex<Waiting>);
@@ -132,16 +136,30 @@ impl Database {
 
     fn commit_all(&self, mut changes: Vec<Box<dyn Change>>) {
         // A change that fails halfway leaves its first part in the transaction. The others then
-        // run again in a new one, without it.
-        while !changes.is_empty() {
-            match self.try_all(&mut changes) {
-                Ok(()) => return changes.into_iter().for_each(|change| change.finish(Ok(()))),
-                Err((Some(failed), error)) => changes.remove(failed).finish(Err(error)),
-                Err((None, error)) => {
-                    for change in changes {
-                        change.finish(Err(copy(&error)));
-                    }
+        // run again in a new one, without it. After some time, only those before it do that, and
+        // the rest gets its own commit. So many failures cannot repeat a slow change many times.
+        let mut start = Instant::now();
+        let mut later = Vec::new();
+        loop {
+            if changes.is_empty() {
+                if later.is_empty() {
                     return;
+                }
+                changes = std::mem::take(&mut later);
+                start = Instant::now();
+            }
+            match self.try_all(&mut changes) {
+                Ok(()) => changes.drain(..).for_each(|change| change.finish(Ok(()))),
+                Err((Some(failed), error)) => {
+                    if start.elapsed() > REPEAT_TIME {
+                        let mut rest = changes.split_off(failed + 1);
+                        rest.append(&mut later);
+                        later = rest;
+                    }
+                    changes.remove(failed).finish(Err(error));
+                }
+                Err((None, error)) => {
+                    changes.drain(..).for_each(|change| change.finish(Err(copy(&error))));
                 }
             }
         }
