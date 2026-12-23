@@ -251,7 +251,7 @@ impl Writer<'_> {
                 return Err(InputError::new(format!(
                     "{from} {first} and {from} {second} have the same '{field}': {value}"
                 ))
-                .hint(format!("'{field}' is unique: use another value, or change {from} {first}"))
+                .hint(format!("only one record can have it: change this one or {from} {first}"))
                 .into());
             }
         }

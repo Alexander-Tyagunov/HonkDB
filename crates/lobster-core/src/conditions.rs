@@ -172,9 +172,10 @@ impl Writer<'_> {
             Some(message) => format!("{message} (the check '{}')", check.condition),
             None => format!("the record breaks the check '{}'", check.condition),
         };
-        Err(InputError::new(format!("{}: {message}", collection.name))
-            .hint("a comparison with an empty field is false")
-            .into())
+        let error = InputError::new(format!("{}: {message}", collection.name));
+        let has_empty = values.iter().any(Value::is_null);
+        let hint = "if the field can be empty, the check needs: field = null or ...";
+        Err(if has_empty { error.hint(hint) } else { error }.into())
     }
 
     /// Reads all records of the collections with checks or computed fields, after a change of the schema: a new order
