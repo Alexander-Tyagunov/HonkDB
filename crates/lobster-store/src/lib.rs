@@ -49,5 +49,5 @@ pub use file::Storage;
 pub use page::{MAX_KEY_LEN, PAGE_SIZE};
 pub use pages::Bytes;
 pub use range::{Direction, Entry, Range};
-pub use store::Store;
+pub use store::{Store, Usage};
 pub use txn::{ReadTxn, Tree, WriteTxn};

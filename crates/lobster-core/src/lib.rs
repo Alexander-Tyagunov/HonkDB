@@ -34,7 +34,7 @@ pub use check::CheckReport;
 pub use database::{Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use error::{Error, InputError, Result};
-pub use lobster_store::Error as StoreError;
+pub use lobster_store::{Error as StoreError, Storage, Usage};
 pub use query::{Column, QueryOptions, QueryResult, Stats, stages};
 pub use time::{Date, Timestamp};
 pub use value::{Type, Value, write_json_text};

@@ -1,0 +1,264 @@
+//! Tokens: who can use a server.
+//!
+//! They are in the file `DB.tokens` and not in the database. Thus a backup has no tokens, and a
+//! restore cannot bring back one that was removed. The file has only the SHA-256 of each token. A
+//! token has 256 random bits, so nobody can find it from the hash, and a slow hash adds nothing.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
+
+use anyhow::{Context, Result, anyhow, bail};
+use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use clap::{Subcommand, ValueEnum};
+use lobster_core::Date;
+use serde::{Deserialize, Serialize};
+
+/// It lets a person, and a program that looks for leaked secrets, see what a token is.
+const PREFIX: &str = "lob_";
+const MAX_NAME: usize = 64;
+
+/// Each role can also do what the earlier ones can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Query and describe
+    Read,
+    /// Also change records and add collections
+    Write,
+    /// Also make backups and read the metrics
+    Admin,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Token {
+    pub name: String,
+    pub role: Role,
+    sha256: String,
+    /// The last day, in UTC and as days after 1970-01-01.
+    last_day: Option<i32>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TokenFile {
+    tokens: Vec<Token>,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Make a token and print it one time
+    Add {
+        db: PathBuf,
+        /// Who or what uses it, for example "website"
+        name: String,
+        #[arg(long, value_enum, default_value = "read")]
+        role: Role,
+        /// It stops after this number of days
+        #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u16).range(1..))]
+        days: u16,
+        /// It never stops
+        #[arg(long, conflicts_with = "days")]
+        no_end: bool,
+    },
+    /// Show the names, the roles and the last days
+    List { db: PathBuf },
+    /// Remove a token. A server that runs refuses it from the next request
+    Remove { db: PathBuf, name: String },
+}
+
+pub fn run(command: Command) -> Result<()> {
+    let mut out = io::stdout();
+    match command {
+        Command::Add { db, name, role, days, no_end } => {
+            let days = (!no_end).then_some(days);
+            let secret = add(&db, &name, role, days)?;
+            eprintln!("This is the only time that you see this token:");
+            writeln!(out, "{secret}")?;
+        }
+        Command::List { db } => {
+            for token in read(&path(&db))?.tokens {
+                let end = match token.last_day.map(|day| Date::from_days(day.into())) {
+                    None => "no end".into(),
+                    Some(Some(day)) => format!("until {day}"),
+                    Some(None) => "not valid".into(),
+                };
+                let role = format!("{:?}", token.role).to_lowercase();
+                writeln!(out, "{}  {role}  {end}", token.name)?;
+            }
+        }
+        Command::Remove { db, name } => {
+            change(&db, |file| {
+                let before = file.tokens.len();
+                file.tokens.retain(|token| token.name != name);
+                if file.tokens.len() == before {
+                    bail!("there is no token '{name}'");
+                }
+                Ok(())
+            })?;
+            writeln!(out, "removed {name}")?;
+        }
+    }
+    Ok(())
+}
+
+/// Returns the token. Only its hash stays in the file.
+pub fn add(db: &Path, name: &str, role: Role, days: Option<u16>) -> Result<String> {
+    // The name is in the log of the server.
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    if name.is_empty() || name.len() > MAX_NAME || !name.chars().all(is_plain) {
+        bail!("a name has 1 to {MAX_NAME} of the characters a-z, A-Z, 0-9, '-', '_' and '.'");
+    }
+    if !db.try_exists()? {
+        bail!("there is no database {}", db.display());
+    }
+    let mut bits = [0; 32];
+    SystemRandom::new().fill(&mut bits).map_err(|_| anyhow!("the system has no random numbers"))?;
+    let secret = format!("{PREFIX}{}", hex(&bits));
+    let token = Token {
+        name: name.into(),
+        role,
+        sha256: hash(&secret),
+        last_day: days.map(|days| Date::today().days() + i32::from(days)),
+    };
+    change(db, |file| {
+        if file.tokens.iter().any(|token| token.name == name) {
+            bail!("there is a token '{name}' already. Remove it first");
+        }
+        file.tokens.push(token);
+        Ok(())
+    })?;
+    Ok(secret)
+}
+
+fn path(db: &Path) -> PathBuf {
+    with_suffix(db, ".tokens")
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+    name.push(suffix);
+    name.into()
+}
+
+fn read(path: &Path) -> Result<TokenFile> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("{} is not a token file", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(TokenFile::default()),
+        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+/// Replaces the file in one step, so a server never reads a half of it.
+fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Result<()> {
+    let path = path(db);
+    let new = with_suffix(&path, ".new");
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    // The new file is also the lock: two commands at the same time would lose one change.
+    let mut out = options.open(&new).with_context(|| {
+        format!("cannot make {}. If no other command changes the tokens, delete it", new.display())
+    })?;
+    let result = (|| {
+        let mut file = read(&path)?;
+        change(&mut file)?;
+        out.write_all(&serde_json::to_vec_pretty(&file)?)?;
+        out.sync_all()?;
+        Ok(fs::rename(&new, &path)?)
+    })();
+    if result.is_err() {
+        // This function made the file.
+        let _ = fs::remove_file(&new);
+    }
+    result
+}
+
+fn hash(secret: &str) -> String {
+    hex(digest(&SHA256, secret.as_bytes()).as_ref())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The tokens of a server that runs. It reads the file again after a change.
+pub struct Tokens {
+    path: PathBuf,
+    loaded: Mutex<Loaded>,
+}
+
+#[derive(Default)]
+struct Loaded {
+    stamp: Option<(SystemTime, u64)>,
+    by_hash: HashMap<String, Token>,
+}
+
+impl Tokens {
+    pub fn of(db: &Path) -> Self {
+        Self { path: path(db), loaded: Mutex::default() }
+    }
+
+    /// Finds a valid token. An error in the file refuses all tokens.
+    pub fn find(&self, secret: &str) -> Result<Option<Token>> {
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        let stamp = fs::metadata(&self.path).and_then(|m| Ok((m.modified()?, m.len()))).ok();
+        if stamp.is_none() || stamp != loaded.stamp {
+            *loaded = Loaded::default();
+            let tokens = read(&self.path)?.tokens;
+            let by_hash = tokens.into_iter().map(|token| (token.sha256.clone(), token)).collect();
+            *loaded = Loaded { stamp, by_hash };
+        }
+        let today = Date::today().days();
+        let token = loaded.by_hash.get(&hash(secret));
+        Ok(token.filter(|token| token.last_day.is_none_or(|day| today <= day)).cloned())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        read(&self.path).is_ok_and(|file| file.tokens.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+
+    #[test]
+    fn a_token_works_until_its_last_day_or_until_someone_removes_it() {
+        let dir = std::env::temp_dir().join(format!("lobster-tokens-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("a.lobster");
+        fs::write(&db, "").unwrap();
+        let secret = add(&db, "site", Role::Write, Some(1)).unwrap();
+        let old = add(&db, "old", Role::Admin, Some(1)).unwrap();
+        assert!(add(&db, "site", Role::Read, None).is_err());
+        assert!(add(&db, "a\"b", Role::Read, None).is_err());
+        assert!(!fs::read_to_string(path(&db)).unwrap().contains(&secret[PREFIX.len()..]));
+
+        change(&db, |file| {
+            file.tokens[1].last_day = Some(Date::today().days() - 1);
+            Ok(())
+        })
+        .unwrap();
+        let tokens = Tokens::of(&db);
+        assert_eq!(tokens.find(&secret).unwrap().unwrap().role, Role::Write);
+        assert!(tokens.find(&old).unwrap().is_none());
+        assert!(tokens.find("").unwrap().is_none());
+
+        run(Command::Remove { db: db.clone(), name: "site".into() }).unwrap();
+        assert!(tokens.find(&secret).unwrap().is_none());
+        fs::write(path(&db), "{").unwrap();
+        assert!(tokens.find(&secret).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

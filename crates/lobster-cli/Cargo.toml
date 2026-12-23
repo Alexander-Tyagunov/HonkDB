@@ -17,11 +17,23 @@ lobster-core.workspace = true
 lobster-import.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+aws-lc-rs.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 rmcp.workspace = true
+rustls.workspace = true
 rustyline.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
 
 [lints]
 workspace = true

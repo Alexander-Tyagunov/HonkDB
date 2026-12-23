@@ -1,12 +1,15 @@
 //! The `lobster` command: create, import, export and query a database, or serve it to an agent.
 
 mod backup;
+mod changes;
 mod describe;
 mod export;
 mod import;
 mod mcp;
+mod serve;
 mod shell;
 mod table;
+mod token;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -72,6 +75,11 @@ enum Command {
         #[arg(long)]
         allow_writes: bool,
     },
+    /// Serve a database to many clients over HTTP and MCP
+    Serve(serve::Args),
+    /// Make, show and remove the tokens for `lobster serve`
+    #[command(subcommand)]
+    Token(token::Command),
 }
 
 fn main() -> ExitCode {
@@ -116,6 +124,8 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Shell { db } => shell::run(&open(&db)?)?,
         Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, allow_writes)?,
+        Command::Serve(args) => serve::run(args, open)?,
+        Command::Token(command) => token::run(command)?,
     }
     Ok(ExitCode::SUCCESS)
 }

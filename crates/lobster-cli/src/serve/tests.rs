@@ -1,0 +1,406 @@
+//! A server in this process, with clients that behave well and badly.
+
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+use std::fs::{self, File};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lobster_core::{Database, QueryOptions, Storage};
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, RootCertStore};
+use serde_json::{Value as Json, json};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::{sleep, timeout};
+
+use super::api::App;
+use super::limits::Limits;
+use super::tls::Tls;
+use super::{State, serve};
+use crate::token::{self, Role, Tokens};
+
+struct Server {
+    address: String,
+    dir: PathBuf,
+    db: Database,
+    tokens: [String; 3],
+    stop: Mutex<Option<oneshot::Sender<()>>>,
+    task: JoinHandle<State>,
+}
+
+impl Server {
+    async fn start() -> Self {
+        let dir = new_dir();
+        let db = Database::create(dir.join("shop.lobster")).unwrap();
+        Self::start_with(dir, db, None).await
+    }
+
+    async fn start_with(dir: PathBuf, db: Database, tls: Option<Tls>) -> Self {
+        db.change(|writer| {
+            let fields = json!([{ "name": "name", "type": "string", "required": true }]);
+            writer.create_collection("items", serde_json::from_value(fields).unwrap())
+        })
+        .unwrap();
+        let path = dir.join("shop.lobster");
+        let tokens = [Role::Read, Role::Write, Role::Admin]
+            .map(|role| token::add(&path, &format!("{role:?}"), role, Some(1)).unwrap());
+        let limits = Limits::new(256 << 20);
+        let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            serve(listener, tls, app, async { drop(stopped.await) }).await.unwrap()
+        });
+        Self { address, dir, db, tokens, stop: Mutex::new(Some(stop)), task }
+    }
+
+    async fn connect(&self) -> TcpStream {
+        TcpStream::connect(&self.address).await.unwrap()
+    }
+
+    /// Sends one request with the token of a role.
+    async fn send(&self, role: Role, method: &str, path: &str, body: &str) -> (u16, String) {
+        let head = self.login(role);
+        exchange(self.connect().await, request(method, path, &head, body)).await
+    }
+
+    fn login(&self, role: Role) -> String {
+        format!("Authorization: Bearer {}\r\n", self.tokens[role as usize])
+    }
+
+    async fn insert(&self, role: Role, name: &str) -> (u16, String) {
+        self.send(role, "POST", "/v1/write", &insert(name).to_string()).await
+    }
+
+    fn count(&self) -> String {
+        let result = self.db.query("items | agg n = count()", &QueryOptions::default()).unwrap();
+        result.rows[0][0].to_string()
+    }
+
+    fn signal_stop(&self) {
+        drop(self.stop.lock().unwrap().take());
+    }
+
+    async fn stop(self) {
+        self.signal_stop();
+        assert_eq!(self.task.await.unwrap(), State::Stopping);
+        fs::remove_dir_all(&self.dir).unwrap();
+    }
+}
+
+fn insert(name: &str) -> Json {
+    json!({ "changes": [{ "op": "insert", "collection": "items", "record": { "name": name } }] })
+}
+
+fn rpc(method: &str, params: &Json) -> String {
+    json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
+}
+
+fn new_dir() -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("lobster-serve-{}-{next}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn request(method: &str, path: &str, head: &str, body: &str) -> String {
+    format!(
+        "{method} {path} HTTP/1.1\r\nHost: db\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\n{head}\r\n{body}",
+        body.len()
+    )
+}
+
+/// Returns the status and the body. The status is 0 when the server closes without an answer.
+async fn exchange(stream: impl AsyncRead + AsyncWrite, request: impl AsRef<str>) -> (u16, String) {
+    let (mut read, mut write) = tokio::io::split(stream);
+    let mut bytes = Vec::new();
+    // The server can answer and close before it has the complete request.
+    let _ =
+        tokio::join!(write.write_all(request.as_ref().as_bytes()), read.read_to_end(&mut bytes));
+    let text = String::from_utf8(bytes).unwrap();
+    let status = text.get(9..12).map_or(0, |status| status.parse().unwrap());
+    (status, text.split_once("\r\n\r\n").map_or("", |(_, body)| body).into())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_role_can_do_only_its_part() {
+    let server = Server::start().await;
+    let query = r#"{"query": "items"}"#;
+    let cases = [
+        ("GET", "/metrics", "", Role::Admin),
+        ("GET", "/v1/describe", "", Role::Read),
+        ("POST", "/v1/query", query, Role::Read),
+        ("POST", "/v1/write", r#"{"changes": []}"#, Role::Write),
+        ("POST", "/v1/backup", "", Role::Admin),
+    ];
+    for (method, path, body, needed) in cases {
+        for role in [Role::Read, Role::Write, Role::Admin] {
+            let (status, answer) = server.send(role, method, path, body).await;
+            let expected = if role >= needed { 200 } else { 403 };
+            assert_eq!(status, expected, "{role:?} {path}: {answer}");
+        }
+        for head in ["", "Authorization: Bearer lob_0\r\n", "Authorization: Basic YTpi\r\n"] {
+            let answer = exchange(server.connect().await, request(method, path, head, body));
+            assert_eq!(answer.await.0, 401, "{path} {head}");
+        }
+    }
+    for path in ["/healthz", "/readyz"] {
+        let answer = exchange(server.connect().await, request("GET", path, "", "")).await;
+        assert_eq!(answer, (200, "ok\n".into()));
+    }
+    assert_eq!(server.send(Role::Admin, "GET", "/v1/query", "").await.0, 405);
+    assert_eq!(server.send(Role::Admin, "GET", "/../shop.lobster", "").await.0, 404);
+    let page = format!("Origin: http://a.example\r\n{}", server.login(Role::Admin));
+    let answer = exchange(server.connect().await, request("POST", "/v1/query", &page, query));
+    assert_eq!(answer.await.0, 403);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_can_write_query_and_make_a_backup() {
+    let server = Server::start().await;
+    let (status, body) = server.insert(Role::Write, "lamp").await;
+    assert_eq!((status, body.as_str()), (200, r#"{"committed":true,"inserted_ids":[1]}"#));
+    let (_, body) = server.send(Role::Read, "POST", "/v1/query", r#"{"query": "items"}"#).await;
+    assert!(body.contains("lamp"), "{body}");
+    let wrong = r#"{"query": "items | where nme = 1"}"#;
+    let (status, body) = server.send(Role::Read, "POST", "/v1/query", wrong).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("\"hint\""), "{body}");
+    assert_eq!(server.send(Role::Write, "POST", "/v1/write", "{").await.0, 400);
+
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/backup", "").await;
+    assert_eq!(status, 200, "{body}");
+    let answer: Json = serde_json::from_str(&body).unwrap();
+    let copy = Database::open(server.dir.join(answer["file"].as_str().unwrap())).unwrap();
+    assert_eq!(copy.check().unwrap().records, 1);
+
+    let (_, metrics) = server.send(Role::Admin, "GET", "/metrics", "").await;
+    for line in [
+        "lobster_requests_total{route=\"write\",status=\"200\"} 1",
+        "lobster_request_seconds_count{route=\"query\"} 2",
+        "lobster_last_backup_timestamp_seconds ",
+    ] {
+        assert!(metrics.contains(line), "{line} is not in {metrics}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_the_write_tool_only_with_the_role() {
+    let server = Server::start().await;
+    let list = rpc("tools/list", &json!({}));
+    let write = rpc("tools/call", &json!({ "name": "write", "arguments": insert("x") }));
+    for (role, can_write) in [(Role::Read, false), (Role::Write, true)] {
+        let (status, body) = server.send(role, "POST", "/mcp", &list).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"name\":\"query\""), "{body}");
+        assert_eq!(body.contains("\"name\":\"write\""), can_write, "{body}");
+        let (_, body) = server.send(role, "POST", "/mcp", &write).await;
+        assert_eq!(body.contains("committed"), can_write, "{body}");
+    }
+    assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_token_stops_at_once() {
+    let server = Server::start().await;
+    let db = server.dir.join("shop.lobster");
+    assert_eq!(server.insert(Role::Write, "a").await.0, 200);
+    token::run(token::Command::Remove { db, name: "Write".into() }).unwrap();
+    assert_eq!(server.insert(Role::Write, "b").await.0, 401);
+    assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_and_large_requests_end() {
+    let server = Server::start().await;
+    let start = Instant::now();
+    let half = format!("POST /v1/query HTTP/1.1\r\nHost: a\r\n{}", server.login(Role::Read));
+    // A head that never ends, a body that never comes, and a connection without a request.
+    let (head, body, idle) = tokio::join!(
+        exchange(server.connect().await, &half),
+        exchange(server.connect().await, format!("{half}Content-Length: 9\r\n\r\n")),
+        exchange(server.connect().await, ""),
+    );
+    assert_eq!((head.0, body.0, idle.0), (0, 408, 0));
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    let large = "a".repeat((4 << 20) + 1);
+    let head = format!("{half}Content-Length: {}\r\n\r\n", large.len());
+    assert_eq!(exchange(server.connect().await, &head).await.0, 413);
+    let size = large.len();
+    let chunked = format!("{half}Transfer-Encoding: chunked\r\n\r\n{size:x}\r\n{large}\r\n");
+    assert_eq!(exchange(server.connect().await, &chunked).await.0, 413);
+    let long_head = format!("{half}A: {}", "a".repeat(80 << 10));
+    assert_eq!(exchange(server.connect().await, &long_head).await.0, 431);
+    // Two lengths can hide a second request from a proxy.
+    let twice = format!("{half}Content-Length: 3\r\nContent-Length: 4\r\n\r\nabcd");
+    assert_eq!(exchange(server.connect().await, &twice).await.0, 400);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_does_not_read_loses_its_connection() {
+    let server = Server::start().await;
+    let text = "x".repeat(1 << 20);
+    for _ in 0..12 {
+        assert_eq!(server.insert(Role::Write, &text).await.0, 200);
+    }
+    let mut stream = server.connect().await;
+    let query = request("POST", "/v1/query", &server.login(Role::Read), r#"{"query": "items"}"#);
+    stream.write_all(query.as_bytes()).await.unwrap();
+    sleep(Duration::from_secs(4)).await;
+    let mut bytes = Vec::new();
+    let _ = stream.read_to_end(&mut bytes).await;
+    assert!(bytes.starts_with(b"HTTP/1.1 200"));
+    assert!(bytes.len() < 12 << 20, "the client got all {} bytes", bytes.len());
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_writers_lose_nothing() {
+    let server = Arc::new(Server::start().await);
+    let clients: Vec<_> = (0..100)
+        .map(|client| {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                for i in 0..5 {
+                    let (status, body) = server.insert(Role::Write, &format!("{client}-{i}")).await;
+                    assert_eq!(status, 200, "{body}");
+                }
+            })
+        })
+        .collect();
+    for client in clients {
+        client.await.unwrap();
+    }
+    assert_eq!(server.count(), "500");
+    Arc::into_inner(server).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_finishes_the_running_request_and_takes_no_new_one() {
+    let server = Server::start().await;
+    // While this writer is open, the request must wait.
+    let writer = server.db.write().unwrap();
+    let control = async {
+        sleep(Duration::from_millis(300)).await;
+        server.signal_stop();
+        sleep(Duration::from_millis(300)).await;
+        assert!(TcpStream::connect(&server.address).await.is_err());
+        assert!(!server.task.is_finished());
+        drop(writer);
+    };
+    let ((status, body), ()) = tokio::join!(server.insert(Role::Write, "late"), control);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+/// A file whose sync fails on request.
+struct BadDisk {
+    file: File,
+    is_bad: Arc<AtomicBool>,
+}
+
+impl Storage for BadDisk {
+    fn size(&self) -> io::Result<u64> {
+        self.file.size()
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        Storage::read_at(&self.file, buf, offset)
+    }
+
+    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
+        Storage::write_at(&self.file, buf, offset)
+    }
+
+    fn sync(&self) -> io::Result<()> {
+        if self.is_bad.load(Ordering::SeqCst) { Err(io::Error::other("bad disk")) } else { Ok(()) }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_sync_stops_the_server() {
+    let write = insert("b");
+    let call = rpc("tools/call", &json!({ "name": "write", "arguments": write }));
+    for (path, body) in [("/v1/write", write.to_string()), ("/mcp", call)] {
+        let dir = new_dir();
+        let path_of_db = dir.join("shop.lobster");
+        let file =
+            File::options().read(true).write(true).create_new(true).open(path_of_db).unwrap();
+        let is_bad = Arc::new(AtomicBool::new(false));
+        let disk = BadDisk { file, is_bad: Arc::clone(&is_bad) };
+        let db = Database::create_in(Box::new(disk)).unwrap();
+        let server = Server::start_with(dir, db, None).await;
+        assert_eq!(server.insert(Role::Write, "a").await.0, 200);
+        is_bad.store(true, Ordering::SeqCst);
+        let (_, answer) = server.send(Role::Write, "POST", path, &body).await;
+        assert!(!answer.is_empty() && !answer.contains("committed"), "{answer}");
+        // It stops without a signal.
+        let state = timeout(Duration::from_secs(10), server.task).await;
+        assert_eq!(state.unwrap().unwrap(), State::Failed, "{path}");
+        fs::remove_dir_all(&server.dir).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_works_and_takes_a_new_certificate() {
+    let dir = new_dir();
+    let files = [dir.join("cert.pem"), dir.join("key.pem")];
+    let make = || {
+        let made = rcgen::generate_simple_self_signed(vec!["db.example".into()]).unwrap();
+        fs::write(&files[0], made.cert.pem()).unwrap();
+        fs::write(&files[1], made.signing_key.serialize_pem()).unwrap();
+        made.cert.der().clone()
+    };
+    let first = make();
+    let tls = Tls::load(&files[0], &files[1]).unwrap();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let server = Server::start_with(dir, db, Some(tls)).await;
+    assert_eq!(tls_health(&server, &first).await, Some(200));
+    // Without TLS, there is no answer in HTTP.
+    let mut plain = server.connect().await;
+    plain.write_all(request("GET", "/healthz", "", "").as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    let _ = plain.read_to_end(&mut answer).await;
+    assert!(!answer.starts_with(b"HTTP"));
+
+    let second = make();
+    assert_eq!(tls_health(&server, &second).await, Some(200));
+    assert_eq!(tls_health(&server, &first).await, None);
+    // A broken file must not stop the server.
+    fs::write(&files[0], "").unwrap();
+    assert_eq!(tls_health(&server, &second).await, Some(200));
+    server.stop().await;
+}
+
+/// Trusts only this certificate. Returns the status, or `None` when the handshake fails.
+async fn tls_health(server: &Server, certificate: &CertificateDer<'static>) -> Option<u16> {
+    let mut roots = RootCertStore::empty();
+    roots.add(certificate.clone()).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let name = ServerName::try_from("db.example").unwrap();
+    let stream = connector.connect(name, server.connect().await).await.ok()?;
+    Some(exchange(stream, request("GET", "/healthz", "", "")).await.0)
+}

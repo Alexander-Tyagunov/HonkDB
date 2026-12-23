@@ -16,6 +16,19 @@ use crate::{Error, Result};
 /// 64 MiB of pages.
 const DEFAULT_CACHE_PAGES: usize = 16 * 1024;
 
+/// What [`Store::usage`] tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    /// The size of the file that is in use.
+    pub bytes: u64,
+    /// The part that new data can use, now or when no snapshot needs it.
+    pub free_bytes: u64,
+    /// The number of the last commit.
+    pub commits: u64,
+    /// The commit of the oldest snapshot that a reader holds, or the last commit.
+    pub oldest_snapshot: u64,
+}
+
 /// An open database file. A clone shares the same file, cache and writer.
 #[derive(Clone)]
 pub struct Store(Arc<Shared>);
@@ -125,6 +138,18 @@ impl Store {
     /// case the disk lost a page, and the last commit can be missing.
     pub fn is_recovered(&self) -> bool {
         !self.0.is_complete
+    }
+
+    /// The size and the use of the file. It waits for the current commit.
+    pub fn usage(&self) -> Usage {
+        let state = self.lock_writer();
+        let pending: usize = state.free.pending.iter().map(|batch| batch.pages.len()).sum();
+        Usage {
+            bytes: state.meta.page_count * PAGE_SIZE as u64,
+            free_bytes: (state.free.reusable.len() + pending) as u64 * PAGE_SIZE as u64,
+            commits: state.meta.txid,
+            oldest_snapshot: self.0.snapshots.oldest().min(state.meta.txid),
+        }
     }
 
     /// The size of the file that is in use, in bytes.

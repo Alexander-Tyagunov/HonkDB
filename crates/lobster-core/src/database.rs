@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lobster_store::{Bytes, ReadTxn, Store, Tree};
+use lobster_store::{Bytes, ReadTxn, Storage, Store, Tree, Usage};
 
 use crate::check::{self, CheckReport};
 use crate::query::{self, QueryOptions, QueryResult};
@@ -35,6 +35,11 @@ impl Database {
     /// Opens a database file. One process can open a file at a time.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Ok(Self::new(Store::open(path)?))
+    }
+
+    /// Creates a database in some storage, for example in one that fails for a test.
+    pub fn create_in(storage: Box<dyn Storage>) -> Result<Self> {
+        Ok(Self::new(Store::create_in(storage, 1024)?))
     }
 
     fn new(store: Store) -> Self {
@@ -84,6 +89,11 @@ impl Database {
             let _ = std::fs::remove_file(path);
         }
         report
+    }
+
+    /// The size and the use of the file. It waits for the current commit.
+    pub fn usage(&self) -> Usage {
+        self.store.usage()
     }
 
     fn load_catalog(&self, schema: &Tree<'_>) -> Result<Arc<Catalog>> {

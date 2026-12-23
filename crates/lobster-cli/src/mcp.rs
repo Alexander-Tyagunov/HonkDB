@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use lobster_core::{Database, Error, Field, QueryOptions};
+use lobster_core::{Database, Error, QueryOptions};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode,
     Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
@@ -16,6 +16,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
+use crate::changes::Changes;
+use crate::token::Role;
 use crate::{describe, error_json};
 
 const DEFAULT_ROWS: usize = 100;
@@ -23,7 +25,7 @@ const DEFAULT_ROWS: usize = 100;
 const MAX_ROWS: usize = 1000;
 const MAX_TEXT: usize = 1 << 20;
 const MAX_MEMORY: usize = 256 << 20;
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// The limit for calls that run at the same time. The protocol uses two of these threads.
 const MAX_THREADS: usize = 6;
 
@@ -50,9 +52,11 @@ Examples:
   orders | where placed >= today() - 30 | group customer.country | agg n = count(), sum(total)"#;
 
 #[derive(Clone)]
-struct Server {
-    db: Database,
-    allow_writes: bool,
+pub struct Server {
+    pub db: Database,
+    /// For a client without a token, on the standard input.
+    pub allow_writes: bool,
+    pub max_memory: usize,
 }
 
 #[derive(Deserialize)]
@@ -62,22 +66,6 @@ struct QueryArgs {
     max_rows: Option<usize>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WriteArgs {
-    changes: Vec<Change>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Change {
-    CreateCollection { collection: String, fields: Vec<Field> },
-    CreateIndex { collection: String, field: String },
-    Insert { collection: String, record: JsonObject },
-    Update { collection: String, id: u64, record: JsonObject },
-    Delete { collection: String, id: u64 },
-}
-
 /// Serves the database until the client closes the connection.
 pub fn run(db: Database, allow_writes: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -85,14 +73,22 @@ pub fn run(db: Database, allow_writes: bool) -> Result<()> {
         .max_blocking_threads(MAX_THREADS)
         .build()?;
     runtime.block_on(async {
-        let service = Server { db, allow_writes }.serve(stdio()).await?;
+        let service = Server { db, allow_writes, max_memory: MAX_MEMORY }.serve(stdio()).await?;
         service.waiting().await?;
         Ok(())
     })
 }
 
 impl Server {
-    fn tools(&self) -> Vec<Tool> {
+    /// Over HTTP, the token decides. Its role is in the request.
+    fn can_write(&self, context: &RequestContext<RoleServer>) -> bool {
+        match context.extensions.get::<hyper::http::request::Parts>() {
+            Some(request) => request.extensions.get::<Role>().is_some_and(|r| *r >= Role::Write),
+            None => self.allow_writes,
+        }
+    }
+
+    fn tools(allow_writes: bool) -> Vec<Tool> {
         let read = || ToolAnnotations::new().read_only(true).open_world(false);
         let mut tools = vec![
             Tool::new(
@@ -118,20 +114,20 @@ impl Server {
             )
             .with_annotations(read()),
         ];
-        if self.allow_writes {
+        if allow_writes {
             tools.push(write_tool());
         }
         tools
     }
 
-    fn call(&self, name: &str, args: JsonObject) -> Result<String, Failure> {
+    fn call(&self, name: &str, args: JsonObject, allow_writes: bool) -> Result<String, Failure> {
         match name {
             "describe" => Ok(describe::text(&self.db.read()?)?),
             "query" => {
                 let args: QueryArgs = parse(args)?;
                 let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
                 let options =
-                    QueryOptions { max_rows, max_memory: MAX_MEMORY, timeout: Some(TIMEOUT) };
+                    QueryOptions { max_rows, max_memory: self.max_memory, timeout: Some(TIMEOUT) };
                 let text = self.db.query(&args.query, &options)?.to_json();
                 if text.len() > MAX_TEXT {
                     let message = "the result is larger than 1 MiB: select fewer fields or rows";
@@ -139,42 +135,9 @@ impl Server {
                 }
                 Ok(text)
             }
-            "write" if self.allow_writes => self.write(parse(args)?),
+            "write" if allow_writes => Ok(parse::<Changes>(args)?.save(&self.db)?),
             _ => Err(Failure::UnknownTool),
         }
-    }
-
-    /// Makes all changes in one transaction, or none of them.
-    fn write(&self, args: WriteArgs) -> Result<String, Failure> {
-        let mut writer = self.db.write()?;
-        let mut ids = Vec::new();
-        for (i, change) in args.changes.into_iter().enumerate() {
-            let result = match change {
-                Change::CreateCollection { collection, fields } => {
-                    writer.create_collection(&collection, fields)
-                }
-                Change::CreateIndex { collection, field } => {
-                    writer.create_index(&collection, &field)
-                }
-                Change::Insert { collection, record } => {
-                    writer.insert_json(&collection, &record).map(|id| ids.push(id))
-                }
-                Change::Update { collection, id, record } => {
-                    writer.update_json(&collection, id, &record)
-                }
-                Change::Delete { collection, id } => writer.delete(&collection, id),
-            };
-            result.map_err(|error| match error {
-                Error::Input(mut input) => {
-                    input.message =
-                        format!("change {}: {}; nothing was saved", i + 1, input.message);
-                    Error::Input(input)
-                }
-                other => other,
-            })?;
-        }
-        writer.commit()?;
-        Ok(serde_json::json!({ "committed": true, "inserted_ids": ids }).to_string())
     }
 }
 
@@ -264,20 +227,20 @@ impl ServerHandler for Server {
     async fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.tools()))
+        Ok(ListToolsResult::with_all_items(Self::tools(self.can_write(&context))))
     }
 
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let server = self.clone();
+        let (server, can_write) = (self.clone(), self.can_write(&context));
         let (name, args) = (request.name.clone(), request.arguments.unwrap_or_default());
         // A long query must not stop the protocol loop.
-        let result = tokio::task::spawn_blocking(move || server.call(&name, args)).await;
+        let result = tokio::task::spawn_blocking(move || server.call(&name, args, can_write)).await;
         let result = result.map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         match result {
             Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
