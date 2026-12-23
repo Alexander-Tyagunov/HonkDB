@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use common::Rng;
 use disk::{Disk, Fault, Step, cut, write};
-use lobster_store::{Direction, PAGE_SIZE, Store};
+use lobster_store::{Direction, Feature, PAGE_SIZE, Store};
 
 /// A small cache, so that most reads go to the disk.
 const CACHE: usize = 16;
@@ -43,6 +43,29 @@ fn commit(store: &Store, model: &mut Model, rng: &mut Rng) -> lobster_store::Res
             }
         });
     }
+    // Many ids of a few values, in a tree with lists of ids.
+    let mut ids = Vec::new();
+    for _ in 0..rng.below(3) * rng.below(150) {
+        let value = [b"id a\0", b"id b\0", b"id c\0"][rng.below(3) as usize];
+        let entry = [&value[..], &rng.below(2000).to_be_bytes()].concat();
+        let add = rng.below(3) > 0;
+        if add {
+            next.insert(entry.clone(), Vec::new());
+        } else {
+            next.remove(&entry);
+        }
+        ids.push((entry, add));
+    }
+    result = result.and_then(|()| {
+        txn.use_feature(Feature::CompactIndexes)?;
+        txn.change_ids("ids", &mut ids)?;
+        // Pages at the end of the file that the same commit drops.
+        if rng.below(4) == 0 {
+            txn.put("t", b"key dropped", &vec![1; 1 + rng.below(30_000) as usize])?;
+            txn.delete("t", b"key dropped")?;
+        }
+        Ok(())
+    });
     match result.and_then(|()| txn.commit()) {
         Ok(()) => {
             model.clone_from(&next);
@@ -58,11 +81,12 @@ fn commit(store: &Store, model: &mut Model, rng: &mut Rng) -> lobster_store::Res
 
 fn content(store: &Store) -> lobster_store::Result<Model> {
     let snapshot = store.read()?;
-    let tree = snapshot.tree("t")?;
-    let mut range = tree.range(&[], None, Direction::Forward)?;
     let mut model = Model::new();
-    while let Some(entry) = range.next_entry()? {
-        model.insert(entry.key().to_vec(), entry.value()?.to_vec());
+    for name in ["t", "ids"] {
+        let mut range = snapshot.tree(name)?.range(&[], None, Direction::Forward)?;
+        while let Some(entry) = range.next_entry()? {
+            model.insert(entry.key().to_vec(), entry.value()?.to_vec());
+        }
     }
     Ok(model)
 }

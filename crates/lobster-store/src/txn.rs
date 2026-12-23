@@ -5,11 +5,14 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, MutexGuard};
 
+use crate::block::{self, ID};
+use crate::compact::{self, Block};
 use crate::feature::Features;
+use crate::layout::Layout;
 use crate::meta::{Meta, OLD_VERSION};
 use crate::page::{MAX_KEY_LEN, PageId, read_u64};
 use crate::pages::{Bytes, PageSource, Workspace};
-use crate::range::{Direction, Range};
+use crate::range::{Cells, Direction, Range};
 use crate::snapshot::Lease;
 use crate::store::{Shared, WriterState};
 use crate::{Error, Feature, Result, btree, estimate};
@@ -39,6 +42,12 @@ impl TreeState {
         let entry = btree::get(source, catalog, name.as_bytes())?;
         entry.map_or(Ok(Self::default()), |bytes| Self::decode(&bytes))
     }
+}
+
+/// Only [`WriteTxn::change_ids`] changes such a tree. In a prepared file, a tree with values can have
+/// the layout too.
+fn compact_tree() -> Error {
+    Error::Corrupt("a tree with values has the layout of an index".into())
 }
 
 fn wrong_len() -> Error {
@@ -102,6 +111,10 @@ pub struct Tree<'t> {
 impl<'t> Tree<'t> {
     /// Finds a value.
     pub fn get(&self, key: &[u8]) -> Result<Option<Bytes>> {
+        if self.layout()? == Some(Layout::Compact) {
+            let found = compact::contains(self.source, self.state.root, key)?;
+            return Ok(found.then(Bytes::empty));
+        }
         btree::get(self.source, self.state.root, key)
     }
 
@@ -127,7 +140,19 @@ impl<'t> Tree<'t> {
 
     /// Whether [`Tree::count`] and [`Tree::key_at`] are fast. A tree of format 1 has no counts.
     pub fn has_counts(&self) -> Result<bool> {
-        Ok(btree::rank(self.source, self.state.root, &[])?.is_some())
+        Ok(self.layout()? != Some(Layout::Plain))
+    }
+
+    pub(crate) fn is_compact(&self) -> Result<bool> {
+        Ok(self.layout()? == Some(Layout::Compact))
+    }
+
+    /// The layout of the pages, or `None` for an empty tree.
+    fn layout(&self) -> Result<Option<Layout>> {
+        match self.state.root {
+            0 => Ok(None),
+            root => Ok(Some(self.source.page(root)?.layout())),
+        }
     }
 
     /// The key that has `n` keys before it. It is `None` after the last key.
@@ -136,7 +161,14 @@ impl<'t> Tree<'t> {
             return Ok(None);
         }
         if self.has_counts()? {
-            return btree::select(self.source, self.state.root, n).map(Some);
+            let (page, at, id) = btree::select(self.source, self.state.root, n)?;
+            if page.layout() != Layout::Compact {
+                return Ok(Some(page.key(at).to_vec()));
+            }
+            let block = Block::new(page, at)?;
+            let mut ids = Vec::new();
+            block.decode(&mut ids);
+            return Ok(ids.get(id).map(|id| block::join(block.value(), *id)));
         }
         let mut range = self.range(&[], None, Direction::Forward)?;
         for _ in 0..n {
@@ -152,24 +184,38 @@ impl<'t> Tree<'t> {
         if let Some(keys) = self.counted(start, end)? {
             return Ok(keys);
         }
-        let mut range = self.range(start, end, Direction::Forward)?;
+        let mut cells =
+            Cells::new(self.source, self.state.root, Some(start), end, Direction::Forward)?;
         let mut keys = 0;
-        while let Some(more) = range.skip_page()? {
-            keys += more;
+        while cells.next_cell()?.is_some() {
+            keys += 1 + cells.skip_page();
         }
         Ok(keys)
     }
 
     fn counted(&self, start: &[u8], end: Option<&[u8]>) -> Result<Option<u64>> {
-        let rank = |key: &[u8]| btree::rank(self.source, self.state.root, key);
-        let Some(low) = (if start.is_empty() { Some(0) } else { rank(start)? }) else {
+        let low = if start.is_empty() { Some(0) } else { self.rank(start)? };
+        let Some(low) = low.filter(|_| !matches!(self.layout(), Ok(Some(Layout::Plain)))) else {
             return Ok(None);
         };
         let high = match end {
-            Some(end) => rank(end)?,
+            Some(end) => self.rank(end)?,
             None => Some(self.state.len),
         };
         Ok(high.map(|high| high.saturating_sub(low)))
+    }
+
+    /// The number of keys before `key`, or `None` in a tree without counts.
+    fn rank(&self, key: &[u8]) -> Result<Option<u64>> {
+        btree::rank(self.source, self.state.root, key)
+    }
+
+    /// Whether there is a key with `start <= key < end`.
+    pub fn has_key_in(&self, start: &[u8], end: Option<&[u8]>) -> Result<bool> {
+        if let Some(found) = btree::has_key_in(self.source, self.state.root, start, end)? {
+            return Ok(found);
+        }
+        Ok(self.range(start, end, Direction::Forward)?.next_entry()?.is_some())
     }
 
     /// Estimates the number of keys in a range. The number is exact, except in a tree of format 1.
@@ -234,9 +280,14 @@ impl<'s> WriteTxn<'s> {
             return Err(Error::ValueTooLong(value.len()));
         }
         let mut state = self.tree(tree)?.state;
+        let layout = self.layout_of(state.root, self.pages.layout())?;
+        if layout == Layout::Compact {
+            return Err(compact_tree());
+        }
         self.begin_change()?;
-        let (root, added) = btree::put(&mut self.pages, state.root, key, value)?;
+        let (root, change) = btree::put(&mut self.pages, state.root, layout, key, value)?;
         self.broken = false;
+        let added = change.keys > 0;
         state.root = root;
         state.len = state.len.checked_add(u64::from(added)).ok_or_else(wrong_len)?;
         self.remember(tree, state);
@@ -246,6 +297,9 @@ impl<'s> WriteTxn<'s> {
     /// Removes a key. Returns `false` when it does not exist.
     pub fn delete(&mut self, tree: &str, key: &[u8]) -> Result<bool> {
         let mut state = self.tree(tree)?.state;
+        if self.layout_of(state.root, Layout::Counted)? == Layout::Compact {
+            return Err(compact_tree());
+        }
         self.begin_change()?;
         let root = btree::delete(&mut self.pages, state.root, key)?;
         self.broken = false;
@@ -256,6 +310,63 @@ impl<'s> WriteTxn<'s> {
         state.len = state.len.checked_sub(1).ok_or_else(wrong_len)?;
         self.remember(tree, state);
         Ok(true)
+    }
+
+    /// Adds and removes many keys without a value. Each key ends with an id of 8 bytes, and what is
+    /// before the id must never be the start of another such value. `true` adds the key. When a key is
+    /// there more than one time, its last change counts. The function sorts `changes`.
+    ///
+    /// A new tree gets the compact layout when the file has [`Feature::CompactIndexes`].
+    pub fn change_ids(&mut self, tree: &str, changes: &mut [(Vec<u8>, bool)]) -> Result<()> {
+        let wrong = changes.iter().find(|(key, _)| !(ID..=MAX_KEY_LEN).contains(&key.len()));
+        if let Some((key, _)) = wrong {
+            return Err(Error::KeyTooLong(key.len()));
+        }
+        // The sort keeps the order of equal keys.
+        changes.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut state = self.tree(tree)?.state;
+        let new = match self.pages.layout() {
+            Layout::Counted if self.features.has(Feature::CompactIndexes) => Layout::Compact,
+            other => other,
+        };
+        let same_key = changes.chunk_by(|a, b| a.0 == b.0).filter_map(<[_]>::last);
+        if self.layout_of(state.root, new)? != Layout::Compact {
+            for (key, add) in same_key {
+                if *add {
+                    self.put(tree, key, &[])?;
+                } else {
+                    self.delete(tree, key)?;
+                }
+            }
+            return Ok(());
+        }
+
+        self.begin_change()?;
+        let mut same_key = same_key.filter_map(|(key, add)| Some((block::split(key)?, *add)));
+        let mut next = same_key.next();
+        let mut ids = Vec::new();
+        while let Some(((value, id), add)) = next {
+            ids.clear();
+            ids.push((id, add));
+            loop {
+                next = same_key.next();
+                match next {
+                    Some(((other, id), add)) if other == value => ids.push((id, add)),
+                    _ => break,
+                }
+            }
+            let (root, added) = compact::change(&mut self.pages, state.root, value, &ids)?;
+            state.root = root;
+            state.len = state.len.checked_add_signed(added).ok_or_else(wrong_len)?;
+        }
+        self.broken = false;
+        self.remember(tree, state);
+        Ok(())
+    }
+
+    /// The layout of a tree, or `new` when it is empty.
+    fn layout_of(&self, root: PageId, new: Layout) -> Result<Layout> {
+        if root == 0 { Ok(new) } else { Ok(self.pages.page(root)?.layout()) }
     }
 
     fn begin_change(&mut self) -> Result<()> {
@@ -292,7 +403,9 @@ impl<'s> WriteTxn<'s> {
         }
         let mut root = self.catalog;
         for (name, state) in std::mem::take(&mut self.changed) {
-            (root, _) = btree::put(&mut self.pages, root, name.as_bytes(), &state.encode())?;
+            let layout = self.layout_of(root, self.pages.layout())?;
+            (root, _) =
+                btree::put(&mut self.pages, root, layout, name.as_bytes(), &state.encode())?;
         }
         let txid = self.pages.state.meta.txid + 1;
         let free = self.pages.add_freelist(txid);

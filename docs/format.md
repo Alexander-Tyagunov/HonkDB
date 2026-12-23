@@ -9,7 +9,7 @@ little-endian, except in keys. Page `n` starts at byte `n * 4096`.
 |--------|--------------|--------------------------------------------------------------|
 | 0..4   | checksum     | CRC32C of the page number (8 bytes) and page bytes 4..4096    |
 | 4      | kind         | 1 leaf, 2 branch, 3 overflow, 4 freelist, 5 meta              |
-| 5      | tree layout  | tree page: 0 without counts, 1 with counts. Other pages: 0    |
+| 5      | tree layout  | tree page: 0 without counts, 1 with counts, 2 with lists of ids. Other pages: 0 |
 | 6..8   | count        | cells in a tree page, or payload bytes in a chain page        |
 | 8..16  | commit       | the commit that wrote the page                               |
 | 16..24 | layout       | tree page: `heap_start` u16, `garbage` u16. Chain page: next page u64 |
@@ -38,6 +38,7 @@ would lose the last commit.
 | Required feature | Use |
 |---|---|
 | `choices` | reserved for fields with a fixed list of values |
+| `compact_indexes` | trees with the layout 2, which has lists of ids |
 
 ## Versions
 
@@ -83,7 +84,26 @@ The engine writes each page from the root to a changed leaf again in each commit
 no other pages. With them, it goes down the tree one time to find how many keys are before a key, or to
 find the key at a position. The number of keys in a range is thus exact, and `skip` reads no rows.
 
-A key has a maximum of 1000 bytes. A cell uses a maximum of one quarter of a page;
+### Lists of ids (layout 2)
+
+An index has many keys that start with the same value and end with the id of a record. In layout 2, a
+leaf cell has the value one time, and then a list of ids. No value is the start of another value.
+
+- The first list of a value has the value as its key. Each later list has the value and then an id, 8
+  bytes, big-endian: its ids are not lower than this one, and the ids of the list before it are lower.
+- The list is a mark (1 for the first list of a value, 0 for a later one), the number of ids u16, and the
+  ids as varints: the first id, and then the difference to the id before. A list has at most 500 bytes
+  and never uses overflow pages.
+- A branch cell has one more field after the number of keys: the number of values below the child u48.
+  The number of keys counts each id, and not each list.
+
+A list is short enough to write it again for each change. A leaf with a cell that breaks these rules is
+not valid. An index of version 1, or one that a version 2 file had before this feature, keeps its layout
+until an upgrade.
+
+### Limits
+
+A key has a maximum of 1000 bytes. In layout 2, a cell uses a maximum of 1040 bytes. In the others, a cell uses a maximum of one quarter of a page;
 larger values go to overflow pages.
 
 The catalog tree maps the name of each tree to its root page u64 and key count u64.
@@ -110,6 +130,8 @@ one of these statements is not true:
 
 - A tree page has one or more cells. All cells are in the page and do not share bytes, and the
   keys are in order. The first key of a branch is not a part of this order.
+- Each list of ids has a correct mark and number of ids. The ids increase, they fit in 64 bits and in
+  their list, and each number has its shortest form.
 - On the way to a counted key, each page has as many keys as its parent says.
 - A tree has a maximum of 32 levels, and a scan never goes back to an earlier key.
 - Each page of an overflow chain is full, except the last one.
@@ -129,7 +151,7 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `schema`                   | `version`                    | u64, changes with the schema |
 | `schema`                   | `next_id/<collection>`       | u64, the next free id        |
 | `records/<collection>`     | id, 8 bytes, big-endian      | the record                   |
-| `index/<collection>/<field>` | value key, then the id     | empty                        |
+| `index/<collection>/<field>` | value key, then the id     | empty, as lists of ids       |
 
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 

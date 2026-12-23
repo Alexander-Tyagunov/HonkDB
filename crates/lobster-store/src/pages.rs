@@ -6,8 +6,9 @@ use std::sync::{Arc, MutexGuard};
 use crate::cache::{Cache, IdMap};
 use crate::file::PageFile;
 use crate::freelist::{self, Batch, Freelist};
+use crate::layout::Layout;
 use crate::meta::OLD_VERSION;
-use crate::page::{CAPACITY, Kind, Layout, LeafValue, PAGE_SIZE, Page, PageId};
+use crate::page::{CAPACITY, Kind, LeafValue, PAGE_SIZE, Page, PageId};
 use crate::store::WriterState;
 use crate::{Error, Result};
 
@@ -61,6 +62,12 @@ pub struct Bytes(Repr);
 enum Repr {
     Shared { page: Arc<Page>, start: usize, len: usize },
     Owned(Vec<u8>),
+}
+
+impl Bytes {
+    pub(crate) fn empty() -> Self {
+        Self(Repr::Owned(Vec::new()))
+    }
 }
 
 impl Deref for Bytes {

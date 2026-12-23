@@ -157,7 +157,7 @@ fn a_feature_stays_in_the_file() {
     assert_eq!(store.features(), [Feature::Choices]);
     let (backup, rebuilt) = (TempDb::new("feature-backup"), TempDb::new("feature-rebuilt"));
     assert_eq!(store.backup(backup.path()).unwrap().features(), [Feature::Choices]);
-    assert_eq!(store.rebuild(rebuilt.path()).unwrap().features(), [Feature::Choices]);
+    assert_eq!(store.rebuild(rebuilt.path(), |_| false).unwrap().features(), [Feature::Choices]);
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn format_1_stays_until_a_rebuild() {
 
     let steps = disk.steps();
     let db = TempDb::new("format-1");
-    let new = store.rebuild(db.path()).unwrap();
+    let new = store.rebuild(db.path(), |_| false).unwrap();
     assert_eq!(disk.steps(), steps, "a rebuild must not write to the old file");
     assert!(!new.is_old_format());
     assert_eq!(content(&new, "t"), content(&store, "t"));
@@ -199,7 +199,8 @@ fn a_rebuild_keeps_the_content_and_gives_back_space() {
     for i in 0..40_000u32 {
         let len = if i % 500 == 0 { 20_000 } else { rng.below(1000) };
         let tree = ["a", "b", "index/1/2"][rng.below(3) as usize];
-        txn.put(tree, &rng.next().to_be_bytes(), &vec![i as u8; len as usize]).unwrap();
+        let len = if tree.starts_with("index/") { 0 } else { len as usize };
+        txn.put(tree, &rng.next().to_be_bytes(), &vec![i as u8; len]).unwrap();
     }
     txn.commit().unwrap();
     let mut txn = store.write().unwrap();
@@ -208,8 +209,9 @@ fn a_rebuild_keeps_the_content_and_gives_back_space() {
     }
     txn.commit().unwrap();
 
-    let copy = store.rebuild(new.path()).unwrap();
+    let copy = store.rebuild(new.path(), |name| name.starts_with("index/")).unwrap();
     let report = copy.check().unwrap();
+    assert_eq!(copy.features(), [Feature::CompactIndexes]);
     for tree in ["a", "b", "index/1/2"] {
         assert_eq!(content(&copy, tree), content(&store, tree));
         let len = |store: &Store| store.read().unwrap().tree(tree).unwrap().len();
@@ -221,6 +223,6 @@ fn a_rebuild_keeps_the_content_and_gives_back_space() {
 
     // The file of another person stays as it is.
     let before = std::fs::read(new.path()).unwrap();
-    assert!(store.rebuild(new.path()).is_err());
+    assert!(store.rebuild(new.path(), |_| false).is_err());
     assert!(std::fs::read(new.path()).unwrap() == before);
 }

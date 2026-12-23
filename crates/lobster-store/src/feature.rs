@@ -13,15 +13,18 @@ use crate::{Error, Result};
 pub enum Feature {
     /// A field with a fixed list of values.
     Choices,
+    /// Trees that keep a value one time with a list of its ids.
+    CompactIndexes,
 }
 
 impl Feature {
-    const ALL: [Self; 1] = [Self::Choices];
+    const ALL: [Self; 2] = [Self::Choices, Self::CompactIndexes];
 
     /// The name in the file and in errors.
     pub fn name(self) -> &'static str {
         match self {
             Self::Choices => "choices",
+            Self::CompactIndexes => "compact_indexes",
         }
     }
 }
@@ -41,8 +44,12 @@ impl Features {
         self.0 |= 1 << feature as u32;
     }
 
+    pub(crate) fn has(self, feature: Feature) -> bool {
+        self.0 & (1 << feature as u32) != 0
+    }
+
     pub(crate) fn iter(self) -> impl Iterator<Item = Feature> {
-        Feature::ALL.into_iter().filter(move |feature| self.0 & (1 << *feature as u32) != 0)
+        Feature::ALL.into_iter().filter(move |feature| self.has(*feature))
     }
 
     /// Writes the length and the names with a space between them. Returns the size.

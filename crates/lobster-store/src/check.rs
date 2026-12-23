@@ -1,9 +1,12 @@
 //! A full integrity check.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::btree::{MAX_DEPTH, wrong_count};
+use crate::compact::Block;
 use crate::freelist::Freelist;
+use crate::layout::Layout;
 use crate::meta::FIRST_DATA_PAGE;
 use crate::page::{Kind, LeafValue, PageId};
 use crate::pages::{PageSource, read_overflow, walk_overflow};
@@ -33,17 +36,18 @@ impl Store {
         // Damage on the disk must not hide behind a good page in the cache.
         let file = &self.disk().file;
         let page_count = meta.page_count;
-        let mut checker = Checker { source: file, page_count, seen: HashSet::new(), last: None };
+        let mut checker =
+            Checker { source: file, page_count, seen: HashSet::new(), last: None, last_id: None };
 
         let mut trees = Vec::new();
-        checker.tree(meta.root, &mut |value| {
+        checker.tree(meta.root, &mut |value, _| {
             trees.push(TreeState::decode(value)?);
             Ok(())
         })?;
         for tree in trees {
             let mut len = 0;
-            checker.tree(tree.root, &mut |_| {
-                len += 1;
+            checker.tree(tree.root, &mut |_, keys| {
+                len += keys;
                 Ok(())
             })?;
             if len != tree.len {
@@ -73,9 +77,11 @@ struct Checker<'s> {
     seen: HashSet<PageId>,
     /// The last key of the current tree.
     last: Option<Vec<u8>>,
+    /// The value and the last id of the last block, in a compact tree.
+    last_id: Option<(Vec<u8>, u64)>,
 }
 
-type Visit<'v> = dyn FnMut(&[u8]) -> Result<()> + 'v;
+type Visit<'v> = dyn FnMut(&[u8], u64) -> Result<()> + 'v;
 
 impl Checker<'_> {
     fn mark(&mut self, id: PageId) -> Result<()> {
@@ -96,8 +102,25 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// Checks a block of ids against the one before it.
+    fn block(&mut self, block: &Block, id: PageId) -> Result<()> {
+        let ids = block.ids();
+        let value = block.value();
+        let continues = match (&self.last_id, block.is_first()) {
+            (None, first) => first,
+            (Some((last, _)), true) => !value.starts_with(last),
+            (Some((last, last_id)), false) => value == last && block.limit() > *last_id,
+        };
+        if !continues {
+            return Err(Error::Corrupt(format!("page {id} has a list of ids in the wrong place")));
+        }
+        self.last_id = ids.last().map(|last| (value.to_vec(), *last));
+        Ok(())
+    }
+
     fn tree(&mut self, root: PageId, visit: &mut Visit<'_>) -> Result<()> {
         self.last = None;
+        self.last_id = None;
         if root == 0 { Ok(()) } else { self.node(root, 0, visit) }
     }
 
@@ -111,7 +134,7 @@ impl Checker<'_> {
                 }
                 self.node(page.child(i), depth + 1, visit)?;
                 let child = self.source.page(page.child(i))?;
-                if child.keys() != page.keys_in(i) || child.layout() != page.layout() {
+                if child.sum() != page.sum_of(i) || child.layout() != page.layout() {
                     return Err(wrong_count(id));
                 }
             }
@@ -123,12 +146,17 @@ impl Checker<'_> {
             self.after_last(key, id)?;
             self.last = Some(key.to_vec());
             match page.value(i) {
-                LeafValue::Inline(value) => visit(value)?,
+                LeafValue::Inline(_) if page.layout() == Layout::Compact => {
+                    let block = Block::new(Arc::clone(&page), i)?;
+                    self.block(&block, id)?;
+                    visit(&[], page.sum_of(i).keys as u64)?;
+                }
+                LeafValue::Inline(value) => visit(value, 1)?,
                 LeafValue::Overflow { head, len } => {
                     let mut chain = Vec::new();
                     walk_overflow(self.source, head, len, |id, _| chain.push(id))?;
                     chain.into_iter().try_for_each(|id| self.mark(id))?;
-                    visit(&read_overflow(self.source, head, len)?)?;
+                    visit(&read_overflow(self.source, head, len)?, 1)?;
                 }
             }
         }

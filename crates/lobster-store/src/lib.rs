@@ -28,15 +28,18 @@
 //! ```
 
 mod backup;
+mod block;
 mod btree;
 mod cache;
 mod check;
+mod compact;
 mod crc32c;
 mod error;
 mod estimate;
 mod feature;
 mod file;
 mod freelist;
+mod layout;
 mod meta;
 mod page;
 mod pages;

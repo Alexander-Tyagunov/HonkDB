@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
+use crate::block;
 use crate::btree::{MAX_DEPTH, child};
+use crate::compact::{Block, floor};
+use crate::layout::Layout;
 use crate::page::{Kind, Page, PageId};
 use crate::pages::{Bytes, PageSource, read_value};
 use crate::{Error, Result};
@@ -18,6 +21,26 @@ pub enum Direction {
 
 /// A range scan. Call [`Range::next_entry`] until it returns `None`.
 pub struct Range<'t> {
+    cells: Cells<'t>,
+    /// The state for the compact layout, where one cell has many keys.
+    ids: Option<Box<Ids>>,
+}
+
+/// The keys of one block, and the limits of the scan.
+struct Ids {
+    start: Vec<u8>,
+    end: Option<Vec<u8>>,
+    /// The value, and space for one id.
+    key: Vec<u8>,
+    ids: Vec<u64>,
+    /// The ids that are in the range and still to come.
+    rest: std::ops::Range<usize>,
+    /// The range ends in this block.
+    last: bool,
+}
+
+/// A scan of the cells in the leaves.
+pub(crate) struct Cells<'t> {
     source: &'t dyn PageSource,
     direction: Direction,
     /// The path from the root. The last frame is a leaf.
@@ -37,20 +60,23 @@ struct Frame {
 
 /// One key and its value. It borrows the page, so a scan makes no copies.
 pub struct Entry<'r> {
-    source: &'r dyn PageSource,
-    page: &'r Arc<Page>,
-    at: usize,
+    key: &'r [u8],
+    /// The place of the value. A compact tree has no values.
+    cell: Option<(&'r dyn PageSource, &'r Arc<Page>, usize)>,
 }
 
 impl<'r> Entry<'r> {
     /// The key.
     pub fn key(&self) -> &'r [u8] {
-        self.page.key(self.at)
+        self.key
     }
 
     /// Reads the value. A large value comes from overflow pages.
     pub fn value(&self) -> Result<Bytes> {
-        read_value(self.source, Arc::clone(self.page), self.at)
+        match self.cell {
+            Some((source, page, at)) => read_value(source, Arc::clone(page), at),
+            None => Ok(Bytes::empty()),
+        }
     }
 }
 
@@ -66,12 +92,104 @@ impl<'t> Range<'t> {
             Direction::Forward => (Some(start), end),
             Direction::Reverse => (end, Some(start)),
         };
-        let stop = stop.map(<[u8]>::to_vec);
-        let mut range = Self { source, direction, path: Vec::new(), stop, last: None };
-        if root != 0 {
-            range.descend(root, seek)?;
+        let mut cells = Cells::new(source, root, seek, stop, direction)?;
+        if cells.path.first().is_none_or(|frame| frame.page.layout() != Layout::Compact) {
+            return Ok(Self { cells, ids: None });
         }
-        Ok(range)
+        // The block before `start` can have ids that are after it.
+        match direction {
+            Direction::Forward => cells.include_floor(root, start)?,
+            Direction::Reverse => cells.stop = None,
+        }
+        let ids = Ids {
+            start: start.to_vec(),
+            end: end.map(<[u8]>::to_vec),
+            key: Vec::new(),
+            ids: Vec::new(),
+            rest: 0..0,
+            last: false,
+        };
+        Ok(Self { cells, ids: Some(Box::new(ids)) })
+    }
+
+    /// Returns the next entry, or `None` at the end of the range.
+    pub fn next_entry(&mut self) -> Result<Option<Entry<'_>>> {
+        let source = self.cells.source;
+        let direction = self.cells.direction;
+        let Some(ids) = &mut self.ids else {
+            let cell = self.cells.next_cell()?;
+            return Ok(
+                cell.map(|(page, at)| Entry { key: page.key(at), cell: Some((source, page, at)) })
+            );
+        };
+        loop {
+            let next = match direction {
+                Direction::Forward => ids.rest.next(),
+                Direction::Reverse => ids.rest.next_back(),
+            };
+            if let Some(i) = next {
+                let at = ids.key.len() - block::ID;
+                ids.key[at..].copy_from_slice(&ids.ids[i].to_be_bytes());
+                return Ok(Some(Entry { key: &ids.key, cell: None }));
+            }
+            if ids.last {
+                return Ok(None);
+            }
+            let Some((page, at)) = self.cells.next_cell()? else { return Ok(None) };
+            ids.load(&Block::new(Arc::clone(page), at)?, direction);
+        }
+    }
+}
+
+impl Ids {
+    fn load(&mut self, block: &Block, direction: Direction) {
+        let value = block.value();
+        self.ids.clear();
+        block.decode(&mut self.ids);
+        let len = self.ids.len();
+        let from = block::count_before(value, &self.ids, &self.start);
+        let to = self.end.as_ref().map_or(len, |end| block::count_before(value, &self.ids, end));
+        self.rest = from..to;
+        self.last = match direction {
+            Direction::Forward => to < len,
+            Direction::Reverse => from > 0,
+        };
+        self.key.clear();
+        self.key.extend_from_slice(value);
+        self.key.extend_from_slice(&[0; block::ID]);
+    }
+}
+
+impl<'t> Cells<'t> {
+    /// Forward from `seek` to before `stop`, or in reverse from before `seek` to `stop`.
+    pub(crate) fn new(
+        source: &'t dyn PageSource,
+        root: PageId,
+        seek: Option<&[u8]>,
+        stop: Option<&[u8]>,
+        direction: Direction,
+    ) -> Result<Self> {
+        let stop = stop.map(<[u8]>::to_vec);
+        let mut cells = Self { source, direction, path: Vec::new(), stop, last: None };
+        if root != 0 {
+            cells.descend(root, seek)?;
+        }
+        Ok(cells)
+    }
+
+    /// Moves a new forward scan from `key` to the last cell that is not after it.
+    fn include_floor(&mut self, root: PageId, key: &[u8]) -> Result<()> {
+        let Some(frame) = self.path.last_mut() else { return Ok(()) };
+        if frame.at < frame.page.count() && frame.page.key(frame.at) == key {
+            return Ok(());
+        }
+        if frame.at > 0 {
+            frame.at -= 1;
+        } else if let Some(block) = floor(self.source, root, key)? {
+            self.path.clear();
+            self.descend(root, Some(block.key()))?;
+        }
+        Ok(())
     }
 
     /// Goes down to a leaf. Without a key, it goes to the first edge in scan order.
@@ -123,14 +241,10 @@ impl<'t> Range<'t> {
         if continues { Ok(()) } else { Err(Error::Corrupt("a tree repeats its keys".into())) }
     }
 
-    /// Skips the entries of the range that are left in one page, and returns their number. It
-    /// returns `None` at the end. It works in forward scans, and it reads no keys in a page
-    /// that is completely in the range.
-    pub fn skip_page(&mut self) -> Result<Option<u64>> {
-        if self.next_entry()?.is_none() {
-            return Ok(None);
-        }
-        let Some(frame) = self.path.last_mut() else { return Ok(None) };
+    /// Goes to the end of the current page, or to the end of the range when it is in this page. Returns
+    /// the number of cells that it passes. It is for forward scans, and it compares at most a few keys.
+    pub(crate) fn skip_page(&mut self) -> u64 {
+        let Some(frame) = self.path.last_mut() else { return 0 };
         let count = frame.page.count();
         let end = match self.stop.as_deref() {
             Some(stop) if frame.page.key(count - 1) >= stop => {
@@ -138,14 +252,13 @@ impl<'t> Range<'t> {
             }
             _ => count,
         };
-        // `next_entry` is one cell past the entry that it returned.
-        let skipped = end.saturating_sub(frame.at) as u64 + 1;
+        let skipped = end.saturating_sub(frame.at);
         frame.at = end.max(frame.at);
-        Ok(Some(skipped))
+        skipped as u64
     }
 
-    /// Returns the next entry, or `None` at the end of the range.
-    pub fn next_entry(&mut self) -> Result<Option<Entry<'_>>> {
+    /// Returns the page and the position of the next cell.
+    pub(crate) fn next_cell(&mut self) -> Result<Option<(&Arc<Page>, usize)>> {
         loop {
             let Some(frame) = self.path.last_mut() else { return Ok(None) };
             let cell = match self.direction {
@@ -182,6 +295,6 @@ impl<'t> Range<'t> {
             return Ok(None);
         }
         let frame = self.path.last().expect("the path has a leaf");
-        Ok(Some(Entry { source: self.source, page: &frame.page, at }))
+        Ok(Some((&frame.page, at)))
     }
 }

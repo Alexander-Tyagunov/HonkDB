@@ -48,6 +48,7 @@ fn assert_range(tree: &Tree<'_>, model: &Model, start: &[u8], end: Option<&[u8]>
     let in_range = |k: &[u8]| k >= start && end.is_none_or(|end| k < end);
     let mut expected: Vec<_> = model.iter().filter(|(k, _)| in_range(k)).collect();
     assert_eq!(tree.count(start, end).unwrap(), expected.len() as u64);
+    assert_eq!(tree.has_key_in(start, end).unwrap(), !expected.is_empty());
     for direction in [Direction::Forward, Direction::Reverse] {
         let mut range = tree.range(start, end, direction).unwrap();
         for (key, value) in &expected {

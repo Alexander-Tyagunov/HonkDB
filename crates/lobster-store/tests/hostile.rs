@@ -9,7 +9,7 @@ mod common;
 use std::path::Path;
 
 use common::{Rng, TempDb, seal};
-use lobster_store::{Direction, PAGE_SIZE, Result, Store};
+use lobster_store::{Direction, Feature, PAGE_SIZE, ReadTxn, Result, Store};
 
 const FILES: u64 = if cfg!(debug_assertions) { 3000 } else { 30_000 };
 
@@ -17,11 +17,24 @@ fn key(n: u64) -> Vec<u8> {
     format!("key {n:06} {}", "k".repeat(n as usize % 90)).into_bytes()
 }
 
-/// Makes a file with branches, large values and free pages.
+/// A key of a tree with lists of ids. The values have very different numbers of ids and lengths.
+fn id_key(n: u64) -> Vec<u8> {
+    let value = if n.is_multiple_of(3) { 0 } else { n % 40 };
+    let mut key = vec![b'a' + value as u8; 1 + value as usize * 11];
+    key.push(0);
+    key.extend_from_slice(&(n * n).to_be_bytes());
+    key
+}
+
+/// Makes a file with branches, large values, lists of ids and free pages.
 fn build(path: &Path) -> Vec<u8> {
     let store = Store::create(path).unwrap();
     for round in 0..3 {
         let mut txn = store.write().unwrap();
+        txn.use_feature(Feature::CompactIndexes).unwrap();
+        let mut ids: Vec<_> = (0..1500).map(|n| (id_key(n * 3 + round), true)).collect();
+        ids.extend((0..200).map(|n| (id_key(n * 7 + round), false)));
+        txn.change_ids("c", &mut ids).unwrap();
         for n in (round..900).step_by(3) {
             let len = if n % 100 == 0 { 9000 } else { n as usize % 200 };
             txn.put("a", &key(n), &vec![n as u8; len]).unwrap();
@@ -85,23 +98,38 @@ fn damage(file: &mut [u8], rng: &mut Rng) {
 /// Uses each operation of the store.
 fn use_file(path: &Path, rng: &mut Rng) -> Result<()> {
     let store = Store::open_with_cache(path, 64)?;
-    let _ = store.check();
+    let is_good = store.check().is_ok();
     let read = store.read()?;
-    for name in ["a", "b"] {
+    for name in ["a", "b", "c"] {
         for direction in [Direction::Forward, Direction::Reverse] {
             let _ = scan(&read, name, direction);
+        }
+        if is_good {
+            assert_counts(&read, name, rng);
         }
         if let Ok(tree) = read.tree(name) {
             let _ = tree.get(&key(rng.below(900)));
             let _ = tree.estimate(&key(rng.below(900)), None);
             let _ = tree.count(&key(rng.below(900)), Some(&key(rng.below(900))));
-            let _ = tree.key_at(rng.below(900));
+            let _ = tree.key_at(rng.below(5000));
+            let (start, end) = (id_key(rng.below(4500)), id_key(rng.below(4500)));
+            let _ = tree.get(&start);
+            let _ = tree.count(&start, Some(&end));
+            let _ = tree.has_key_in(&start, Some(&end));
+            for direction in [Direction::Forward, Direction::Reverse] {
+                let _ = tree
+                    .range(&start, Some(&end), direction)
+                    .and_then(|mut r| r.next_entry().map(drop));
+            }
         }
     }
     drop(read);
     for _ in 0..3 {
         let mut txn = store.write()?;
         let mut change = || -> Result<()> {
+            let mut ids: Vec<_> =
+                (0..rng.below(60)).map(|_| (id_key(rng.below(4500)), rng.below(2) > 0)).collect();
+            txn.change_ids("c", &mut ids)?;
             for _ in 0..40 {
                 let n = rng.below(900);
                 match rng.below(3) {
@@ -120,7 +148,26 @@ fn use_file(path: &Path, rng: &mut Rng) -> Result<()> {
     Ok(())
 }
 
-fn scan(read: &lobster_store::ReadTxn, name: &str, direction: Direction) -> Result<()> {
+/// The numbers of a file that passed the check are the same as the ones of a scan.
+fn assert_counts(read: &ReadTxn, name: &str, rng: &mut Rng) {
+    let tree = read.tree(name).unwrap();
+    let mut keys = Vec::new();
+    let mut range = tree.range(&[], None, Direction::Forward).unwrap();
+    while let Some(entry) = range.next_entry().unwrap() {
+        keys.push(entry.key().to_vec());
+    }
+    assert_eq!(tree.len(), keys.len() as u64);
+    for _ in 0..4 {
+        let n = rng.below(keys.len() as u64 + 1) as usize;
+        assert_eq!(tree.key_at(n as u64).unwrap().as_ref(), keys.get(n));
+        if let Some(key) = keys.get(n) {
+            assert_eq!(tree.count(&[], Some(key)).unwrap(), n as u64);
+            assert!(tree.get(key).unwrap().is_some());
+        }
+    }
+}
+
+fn scan(read: &ReadTxn, name: &str, direction: Direction) -> Result<()> {
     let mut range = read.tree(name)?.range(&[], None, direction)?;
     let mut entries = 0;
     while let Some(entry) = range.next_entry()? {
@@ -134,7 +181,7 @@ fn scan(read: &lobster_store::ReadTxn, name: &str, direction: Direction) -> Resu
 fn content(store: &Store) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let read = store.read()?;
     let mut entries = Vec::new();
-    for name in ["a", "b"] {
+    for name in ["a", "b", "c"] {
         let mut range = read.tree(name)?.range(&[], None, Direction::Forward)?;
         while let Some(entry) = range.next_entry()? {
             entries.push((entry.key().to_vec(), entry.value()?.to_vec()));
@@ -201,7 +248,8 @@ fn a_prepared_file_gives_an_error_and_not_a_crash() {
 fn a_check_finds_each_wrong_count() {
     let db = TempDb::new("counts");
     let good = build(&db.path());
-    let mut found = 0;
+    // For each layout.
+    let mut found = [0; 3];
     let is_good = |file: &[u8]| {
         std::fs::write(db.path(), file).unwrap();
         Store::open(db.path()).unwrap().check().is_ok()
@@ -211,19 +259,23 @@ fn a_check_finds_each_wrong_count() {
         let cells = u16::from_le_bytes([good[page + 6], good[page + 7]]);
         for cell in (0..usize::from(cells)).filter(|_| good[page + 4] == 2) {
             let slot = page + 24 + 2 * cell;
-            let at = page + usize::from(u16::from_le_bytes([good[slot], good[slot + 1]])) + 10;
-            let mut file = good.clone();
-            file[at] = file[at].wrapping_add(1);
-            seal(&mut file, id);
-            if is_good(&file) {
-                // Only a free page can have a wrong count, and there nothing else counts either.
-                file[page + 4] = 0;
+            let cell = page + usize::from(u16::from_le_bytes([good[slot], good[slot + 1]]));
+            // The number of keys, and in a compact tree also the number of values.
+            let counts = if good[page + 5] == 2 { &[10, 16][..] } else { &[10] };
+            for at in counts.iter().map(|at| cell + at) {
+                let mut file = good.clone();
+                file[at] = file[at].wrapping_add(1);
                 seal(&mut file, id);
-                assert!(is_good(&file), "the count of cell {cell} in page {id} was not checked");
-            } else {
-                found += 1;
+                if is_good(&file) {
+                    // Only a free page can have a wrong count, and there nothing else counts either.
+                    file[page + 4] = 0;
+                    seal(&mut file, id);
+                    assert!(is_good(&file), "the count at {at} in page {id} was not checked");
+                } else {
+                    found[usize::from(good[page + 5])] += 1;
+                }
             }
         }
     }
-    assert!(found >= 20, "the file has only {found} counts");
+    assert!(found[1] >= 20 && found[2] >= 8, "the file has only {found:?} counts");
 }
