@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use lobster_store::{Bytes, Tree};
+use lobster_store::{Bytes, Direction, Tree};
 
 use super::ast::BinaryOp;
 use crate::error::InputError;
@@ -28,6 +28,8 @@ pub(crate) enum Expr {
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     In(Box<Expr>, Vec<Value<'static>>),
     Call(Func, Box<Expr>),
+    /// Another record links to this one. The number is the position in [`Links::reverse`].
+    Has(usize),
 }
 
 /// One step over a link to a field of the linked record.
@@ -70,13 +72,24 @@ type LinkCache = HashMap<(usize, i64), Option<Rc<Bytes>>>;
 /// Reads linked records by id and keeps the recent ones.
 pub(crate) struct Links<'s> {
     trees: Vec<Tree<'s>>,
+    /// The indexes of the links that point to the source collection.
+    reverse: Vec<Tree<'s>>,
     cache: RefCell<LinkCache>,
     bytes: Cell<usize>,
 }
 
 impl<'s> Links<'s> {
-    pub(crate) fn new(trees: Vec<Tree<'s>>) -> Self {
-        Self { trees, cache: RefCell::default(), bytes: Cell::new(0) }
+    pub(crate) fn new(trees: Vec<Tree<'s>>, reverse: Vec<Tree<'s>>) -> Self {
+        Self { trees, reverse, cache: RefCell::default(), bytes: Cell::new(0) }
+    }
+
+    /// Looks in the index of a link for a record that links to `id`.
+    fn has(&self, reverse: usize, id: &Value<'_>) -> Result<bool> {
+        let mut start = Vec::new();
+        keys::encode(id, &mut start);
+        let end = keys::successor(start.clone());
+        let mut range = self.reverse[reverse].range(&start, end.as_deref(), Direction::Forward)?;
+        Ok(range.next_entry()?.is_some())
     }
 
     fn fetch(&self, tree: usize, id: i64) -> Result<Option<Rc<Bytes>>> {
@@ -123,6 +136,7 @@ impl Expr {
                 Value::Bool(list.iter().any(|item| equal(&value, item)))
             }
             Self::Call(func, inner) => call(*func, inner.eval(row, links)?),
+            Self::Has(reverse) => Value::Bool(links.has(*reverse, &row.column(0)?)?),
         })
     }
 
@@ -136,6 +150,7 @@ impl Expr {
         match self {
             Self::Const(_) => {}
             Self::Column(i, _) => visit(*i),
+            Self::Has(_) => visit(0),
             Self::Not(e) | Self::Negate(e) | Self::In(e, _) | Self::Call(_, e) => e.columns(visit),
             Self::Binary(_, l, r) => {
                 l.columns(visit);

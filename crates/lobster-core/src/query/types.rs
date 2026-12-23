@@ -1,0 +1,110 @@
+//! The types of an expression: which values can be compared, and constants of another type.
+
+use super::ast::{BinaryOp, Span};
+use super::bind::Typed;
+use super::expr::{Expr, binary};
+use crate::error::InputError;
+use crate::{Decimal, Type, Value};
+
+type Result<T> = std::result::Result<T, InputError>;
+
+/// Makes a binary expression, or calculates it now when both sides are constant.
+pub(super) fn fold(op: BinaryOp, l: Expr, r: Expr, ty: Option<Type>, span: &Span) -> Result<Typed> {
+    let expr = match (l, r) {
+        (Expr::Const(l), Expr::Const(r)) => {
+            let value = binary(op, &l, &r).map_err(|error| match error {
+                crate::Error::Input(error) => error.at(span.clone()),
+                other => InputError::new(other.to_string()),
+            })?;
+            Expr::Const(value)
+        }
+        (l, r) => Expr::Binary(op, Box::new(l), Box::new(r)),
+    };
+    Ok((expr, ty))
+}
+
+/// Makes both sides of a comparison comparable. A constant takes the type of the other side.
+pub(super) fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Expr)> {
+    let (l, r) = match (left, right) {
+        ((Expr::Const(value), from), (r, Some(to))) if !matches!(r, Expr::Const(_)) => {
+            ((Expr::Const(coerce(value, &to, span)?), from), (r, Some(to)))
+        }
+        ((l, Some(to)), (Expr::Const(value), from)) => {
+            ((l, Some(to.clone())), (Expr::Const(coerce(value, &to, span)?), from))
+        }
+        sides => sides,
+    };
+    let ty = |side: &Typed| match &side.0 {
+        Expr::Const(value) => type_of(value),
+        _ => side.1.clone(),
+    };
+    let comparable = match (ty(&l), ty(&r)) {
+        (None, _) | (_, None) => true,
+        (Some(Type::Json), _) | (_, Some(Type::Json)) => {
+            return Err(InputError::new("a json field cannot be compared yet")
+                .hint("select it, or compare it with null")
+                .at(span.clone()));
+        }
+        (Some(a), Some(b)) => {
+            let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
+            let id = |ty: &Type| matches!(ty, Type::Link(_));
+            a == b
+                || (is_number(&a) || id(&a)) && (is_number(&b) || id(&b))
+                || moment(&a) && moment(&b)
+        }
+    };
+    if comparable {
+        return Ok((l.0, r.0));
+    }
+    let name = |ty: Option<Type>| ty.map_or("null".to_owned(), |ty| ty.to_string());
+    let (a, b) = (name(ty(&l)), name(ty(&r)));
+    let mut error = InputError::new(format!("cannot compare {a} with {b}"));
+    if a == "string" || b == "string" {
+        error = error.hint(match a == b || a.starts_with("link") || b.starts_with("link") {
+            true => "a link is an id; compare a field of it: customer.name = \"Ada\"",
+            false => "use quotes for text, and no quotes for numbers, true and false",
+        });
+    }
+    Err(error.at(span.clone()))
+}
+
+/// Changes a constant to type `to` when this loses nothing.
+fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static>> {
+    Ok(match (&value, to) {
+        (Value::Str(text), Type::Date | Type::Timestamp) => {
+            // A date field can also be compared with a timestamp text.
+            match Value::from_text(text, to) {
+                Ok(value) => value.into_owned(),
+                Err(error) => match Value::from_text(text, &Type::Timestamp) {
+                    Ok(value) => value.into_owned(),
+                    Err(_) => return Err(error.at(span.clone())),
+                },
+            }
+        }
+        (Value::Int(v), Type::Decimal) => Value::Decimal(Decimal::from(*v)),
+        (Value::Int(_) | Value::Decimal(_), Type::Float) => {
+            value.as_f64().map_or(value, Value::Float)
+        }
+        (Value::Decimal(v), Type::Int | Type::Link(_)) => v.to_int().map_or(value, Value::Int),
+        (Value::Date(v), Type::Timestamp) => Value::Timestamp(v.midnight()),
+        _ => value,
+    })
+}
+
+pub(super) fn type_of(value: &Value<'_>) -> Option<Type> {
+    Some(match value {
+        Value::Null => return None,
+        Value::Bool(_) => Type::Bool,
+        Value::Int(_) => Type::Int,
+        Value::Float(_) => Type::Float,
+        Value::Decimal(_) => Type::Decimal,
+        Value::Date(_) => Type::Date,
+        Value::Timestamp(_) => Type::Timestamp,
+        Value::Str(_) => Type::String,
+        Value::Json(_) => Type::Json,
+    })
+}
+
+pub(super) fn is_number(ty: &Type) -> bool {
+    matches!(ty, Type::Int | Type::Float | Type::Decimal)
+}

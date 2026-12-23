@@ -123,6 +123,27 @@ impl<'t> Range<'t> {
         if continues { Ok(()) } else { Err(Error::Corrupt("a tree repeats its keys".into())) }
     }
 
+    /// Skips the entries of the range that are left in one page, and returns their number. It
+    /// returns `None` at the end. It works in forward scans, and it reads no keys in a page
+    /// that is completely in the range.
+    pub fn skip_page(&mut self) -> Result<Option<u64>> {
+        if self.next_entry()?.is_none() {
+            return Ok(None);
+        }
+        let Some(frame) = self.path.last_mut() else { return Ok(None) };
+        let count = frame.page.count();
+        let end = match self.stop.as_deref() {
+            Some(stop) if frame.page.key(count - 1) >= stop => {
+                frame.page.search(stop).unwrap_or_else(|i| i)
+            }
+            _ => count,
+        };
+        // `next_entry` is one cell past the entry that it returned.
+        let skipped = end.saturating_sub(frame.at) as u64 + 1;
+        frame.at = end.max(frame.at);
+        Ok(Some(skipped))
+    }
+
     /// Returns the next entry, or `None` at the end of the range.
     pub fn next_entry(&mut self) -> Result<Option<Entry<'_>>> {
         loop {

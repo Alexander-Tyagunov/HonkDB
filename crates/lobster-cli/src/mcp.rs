@@ -46,10 +46,12 @@ collection | stage | stage ...
   agg AGG, ...                    one row for all rows
 AGG: count() sum(x) avg(x) min(x) max(x); sum(x) gets the name sum_x; name = sum(x) sets a name
 CONDITION: = != < <= > >=  and or not  in [1, 2]  contains  starts_with  = null
+  has(orders)  not has(orders): whether a record of orders links to this one
 EXPR: + - * /  lower(x) upper(x) year(d) month(d) date(t) round(x, 2) today() now()
 VALUES: "text" 12.5 true false null; dates are text: "2025-01-31"
 Examples:
   orders | where status = "paid" and total > 100 | sort -total | take 10
+  customers | where not has(orders) | select name, email
   orders | where placed >= today() - 30 | group customer.country | agg n = count(), sum(total)"#;
 
 #[derive(Clone)]

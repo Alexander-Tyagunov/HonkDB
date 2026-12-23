@@ -37,6 +37,7 @@ agg AGG, ...                    one row for all rows
 
 AGG         count()  sum(x)  avg(x)  min(x)  max(x)      name = sum(x) gives a name
 CONDITION   = != < <= > >=   and or not   in [1, 2]   contains   starts_with   = null
+            has(orders)   not has(orders)      a record of orders links to this one
 EXPR        + - * /   lower upper year month date round(x, 2) today() now()
 VALUES      "text"  12.5  true  false  null  dates as text: "2025-01-31"
 ```
@@ -51,6 +52,7 @@ orders | group customer.country | agg n = count(), revenue = sum(total) | sort -
 orders | group month = month(placed) | agg sum(total) | where sum_total > 1000
 items  | group product.category | agg sold = sum(quantity) | sort -sold | take 5
 items  | where order.customer.country = "DE" | agg sum(quantity)
+customers | where not has(orders) | select name, email
 customers | where email starts_with "ada" or name contains "Ada"
 ```
 
@@ -77,6 +79,12 @@ customers | where email starts_with "ada" or name contains "Ada"
 - `month(d)` gives text such as `"2025-03"`, which sorts correctly.
 - Keywords ignore upper and lower case. Names do not. A comment starts with `#`.
 
+### Links back
+
+- `has(orders)` is true when one or more orders link to the record. It works before `select` and
+  `agg`. It is also a value: `customers | group buyer = has(orders) | agg count()`.
+- When orders have more than one link to customers, name the link: `has(orders.payer)`.
+
 ### Order
 
 - Null sorts first, or last with `-`.
@@ -87,11 +95,21 @@ customers | where email starts_with "ada" or name contains "Ada"
 ### Speed
 
 The planner looks at the `where` stages at the start of the query. It uses an index, or the
-id, for `=`, `<`, `<=`, `>`, `>=`, `in` and `starts_with` between one field and a value.
+id, for `=`, `!=`, `<`, `<=`, `>`, `>=`, `in` and `starts_with` between one field and a value.
 It reads the B+tree to estimate the number of rows, and scans the collection when that is less
 work. `sort` on one indexed field with `take` reads only the first rows of the index.
 
-A filter over a link (`customer.country = "DE"`) reads the linked record for each row.
+Each link has an index. Three things use it:
+
+- A filter over a link, such as `customer.country = "DE"`. The planner finds the customers first
+  and then their orders, when that is less work. The plan then says
+  `index orders.customer from (index customers.country)`. If not, it reads the customer of each order.
+  A calculation (`customer.age + 1 = 30`) always uses the second way.
+- `has(orders)`, with one search in the index for each record.
+- `group customer | agg count()`.
+
+`agg count()` and `group status | agg count()` count the keys of an index and read no records, when
+one index is sufficient for all filters. The plan then starts with `count`.
 
 ## Result
 
@@ -114,8 +132,8 @@ An error gives the message, a hint and the position:
 ## Not in v0
 
 - Filters inside `json` fields. You can select them and compare them with null.
-- Reverse links, for example the orders of a customer as a column. Start from `orders` and
-  group by `customer`.
+- The orders of a customer as a column, or a condition in `has()`. Start from `orders` and group by
+  `customer`: `orders | where status = "paid" | group customer | agg count()`.
 - Writes. Use `import`, the Rust API, or the `write` tool of the MCP server.
 
 ## Grammar

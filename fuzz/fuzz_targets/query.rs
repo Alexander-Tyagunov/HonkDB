@@ -24,7 +24,12 @@ static DB: LazyLock<Database> = LazyLock::new(|| {
         ("h", Type::Timestamp),
         ("i", Type::Bool),
     ];
-    let fields = types.iter().map(|(name, ty)| Field::new(*name, ty.clone())).collect();
+    let fields = types.iter().map(|(name, ty)| {
+        let field = Field::new(*name, ty.clone());
+        // Half of the fields have an index, so the fuzzer finds the paths with and without one.
+        if matches!(*name, "b" | "c" | "e") { field.indexed() } else { field }
+    });
+    let fields = fields.collect();
     writer.create_collection("t", fields).unwrap();
     let texts = ["9223372036854775807", "x é", "-0.000001", "9999-12-31", "1e308", "[1]", "1"];
     let more = ["2025-01-31T10:30:00Z", "true"];

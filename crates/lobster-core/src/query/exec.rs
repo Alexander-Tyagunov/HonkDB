@@ -4,72 +4,27 @@
 //! filter that rejects a row makes no copy.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
-use lobster_store::Bytes;
+use lobster_store::{Bytes, Direction};
 
-use super::QueryOptions;
 use super::bind::{Agg, AggFunc, Bound, Stage};
+use super::budget::{Budget, Work};
 use super::expr::{Expr, Links, Row, binary, overflow};
-use super::plan::{Access, row_limit, tree_name};
+use super::plan::{Access, Count, KeyRange, row_limit, tree_name};
 use crate::database::{Snapshot, damaged_schema};
-use crate::error::InputError;
 use crate::query::ast::BinaryOp;
 use crate::record::Reader;
-use crate::{Decimal, Result, Value, keys};
+use crate::{Collection, Decimal, Result, Value, keys};
 
 type Values = Vec<Value<'static>>;
 
-/// The rows of a result and the work that they needed.
-pub(crate) struct Output {
+/// The rows of a result.
+pub(crate) struct Output<'w> {
     pub(crate) rows: Vec<Values>,
-    pub(crate) scanned: u64,
     /// `true` when the row limit stopped the query.
     pub(crate) truncated: bool,
     max_rows: usize,
-    budget: Budget,
-}
-
-/// Stops a query that uses too much time or memory.
-struct Budget {
-    /// The bytes that the query can still use.
-    memory: usize,
-    max_memory: usize,
-    deadline: Option<(Instant, Duration)>,
-    steps: u32,
-}
-
-impl Budget {
-    fn new(options: &QueryOptions) -> Self {
-        // A timeout past the end of the clock is no timeout.
-        let deadline = options.timeout.and_then(|t| Some((Instant::now().checked_add(t)?, t)));
-        Self { memory: options.max_memory, max_memory: options.max_memory, deadline, steps: 0 }
-    }
-
-    /// Counts one row. A look at the clock costs more than a row, so most calls skip it.
-    fn step(&mut self) -> Result<()> {
-        self.steps = self.steps.wrapping_add(1);
-        match self.deadline {
-            Some((at, limit)) if self.steps.is_multiple_of(256) && Instant::now() > at => {
-                let error = InputError::new(format!("the query took more than {limit:?}"));
-                Err(error.hint("filter on an indexed field, or read fewer records").into())
-            }
-            _ => Ok(()),
-        }
-    }
-
-    fn take(&mut self, bytes: usize) -> Result<()> {
-        self.memory = self.memory.checked_sub(bytes).ok_or_else(|| {
-            let limit = self.max_memory >> 20;
-            InputError::new(format!("the query needs more than {limit} MiB of memory"))
-                .hint("use where or take, or select fewer fields")
-        })?;
-        Ok(())
-    }
-
-    fn give_back(&mut self, bytes: usize) {
-        self.memory = self.memory.saturating_add(bytes).min(self.max_memory);
-    }
+    budget: &'w mut Budget,
 }
 
 fn size(value: &Value<'_>) -> usize {
@@ -99,34 +54,94 @@ struct Group {
     states: Vec<AggState>,
 }
 
-pub(crate) fn execute(
+pub(crate) fn execute<'w>(
     snapshot: &Snapshot,
     bound: &Bound<'_>,
     access: &Access,
-    options: &QueryOptions,
-) -> Result<Output> {
-    let trees = bound.linked.iter().map(|c| snapshot.records(c)).collect::<Result<_>>()?;
-    let links = Links::new(trees);
+    links: &Links<'_>,
+    work: &'w mut Work,
+    max_rows: usize,
+) -> Result<Output<'w>> {
     let mut operators = operators(&bound.stages);
-    let budget = Budget::new(options);
-    let max_rows = options.max_rows;
-    let mut out = Output { rows: Vec::new(), scanned: 0, truncated: false, max_rows, budget };
+    let Work { scanned, budget } = work;
+    let mut out = Output { rows: Vec::new(), truncated: false, max_rows, budget };
+    if access.count != Count::No {
+        // The keys give the rows of the first stage, so the next stages get them directly.
+        let rest = operators.get_mut(1..).unwrap_or_default();
+        count(snapshot, bound, access, links, scanned, rest, &mut out)?;
+        finish(rest, links, &mut out)?;
+        return Ok(out);
+    }
+    let needed = needed_columns(bound.source, std::iter::empty(), &bound.stages);
+    scan(snapshot, bound.source, access, &needed, |row| {
+        *scanned += 1;
+        out.budget.step()?;
+        push(&mut operators, row, links, &mut out)
+    })?;
+    finish(&mut operators, links, &mut out)?;
+    Ok(out)
+}
 
-    let needed = needed_columns(bound);
-    let records = snapshot.records(bound.source)?;
-    let tree = snapshot.tree(&tree_name(bound.source, access.column))?;
+/// The memory for one id that the planner finds: a key range with its two keys.
+const ID_SIZE: usize = size_of::<KeyRange>() + 64;
+
+/// Collects the ids of the records that match all `filters`, in key order. It returns `None`
+/// when there are more than `limit`, or more than the memory of the query holds.
+pub(crate) fn matching_ids(
+    snapshot: &Snapshot,
+    source: &Collection,
+    access: &Access,
+    filters: &[Expr],
+    links: &Links<'_>,
+    work: &mut Work,
+    limit: usize,
+) -> Result<Option<Vec<u64>>> {
+    let mut ids = Vec::new();
+    let mut complete = true;
+    let id_only = [Stage::Project(Vec::new())];
+    let needed = needed_columns(source, filters.iter(), &id_only);
+    scan(snapshot, source, access, &needed, |row| {
+        work.scanned += 1;
+        work.budget.step()?;
+        for filter in filters {
+            if !filter.is_true(row, links)? {
+                return Ok(true);
+            }
+        }
+        // Without sufficient memory, the planner uses another path.
+        complete = ids.len() < limit && work.budget.take(ID_SIZE).is_ok();
+        if complete {
+            ids.push(row.id);
+        }
+        Ok(complete)
+    })?;
+    if !complete {
+        work.budget.give_back(ids.len() * ID_SIZE);
+    }
+    ids.sort_unstable();
+    Ok(complete.then_some(ids))
+}
+
+/// Reads the rows of an access path until `visit` returns `false`.
+fn scan(
+    snapshot: &Snapshot,
+    source: &Collection,
+    access: &Access,
+    needed: &[bool],
+    mut visit: impl FnMut(&RecordRow<'_>) -> Result<bool>,
+) -> Result<()> {
+    let records = snapshot.records(source)?;
+    let tree = snapshot.tree(&tree_name(source, access.column))?;
     // The index has the id, so a query that needs no other field skips the record.
     let read_record = needed.iter().skip(1).any(|n| *n);
-    let mut row = RecordRow { id: 0, bytes: None, needed: &needed, offsets: Vec::new() };
+    let mut row = RecordRow { id: 0, bytes: None, needed, offsets: Vec::new() };
 
-    let descending = access.direction == lobster_store::Direction::Reverse;
+    let descending = access.direction == Direction::Reverse;
     let count = access.ranges.len();
-    'source: for i in 0..count {
+    for i in 0..count {
         let range = &access.ranges[if descending { count - 1 - i } else { i }];
         let mut entries = tree.range(&range.start, range.end.as_deref(), access.direction)?;
         while let Some(entry) = entries.next_entry()? {
-            out.scanned += 1;
-            out.budget.step()?;
             row.id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
             if read_record {
                 let bytes = if access.column == 0 {
@@ -136,13 +151,78 @@ pub(crate) fn execute(
                 };
                 row.load(bytes)?;
             }
-            if !push(&mut operators, &row, &links, &mut out)? {
-                break 'source;
+            if !visit(&row)? {
+                return Ok(());
             }
         }
     }
-    finish(&mut operators, &links, &mut out)?;
-    Ok(out)
+    Ok(())
+}
+
+/// Makes the rows of an `agg count()` from the keys of a tree.
+fn count(
+    snapshot: &Snapshot,
+    bound: &Bound<'_>,
+    access: &Access,
+    links: &Links<'_>,
+    scanned: &mut u64,
+    rest: &mut [Operator<'_>],
+    out: &mut Output<'_>,
+) -> Result<()> {
+    let Some(Stage::Aggregate { aggs, .. }) = bound.stages.first() else { return Ok(()) };
+    let mut send = |group: Option<Value<'static>>, n: u64, out: &mut Output<'_>| {
+        let counts = aggs.iter().map(|_| Value::Int(n as i64));
+        push(rest, &group.into_iter().chain(counts).collect::<Values>(), links, out)
+    };
+    let tree = snapshot.tree(&tree_name(bound.source, access.column))?;
+    if access.count == Count::All {
+        let mut total = 0;
+        for range in &access.ranges {
+            if *range == KeyRange::all() {
+                total += tree.len();
+                continue;
+            }
+            let end = range.end.as_deref();
+            let mut entries = tree.range(&range.start, end, Direction::Forward)?;
+            while let Some(n) = entries.skip_page()? {
+                out.budget.step()?;
+                total += n;
+            }
+        }
+        send(None, total, out)?;
+        return Ok(());
+    }
+    let records = snapshot.records(bound.source)?;
+    // The key of the current group without the id, one of its ids, and its number of rows.
+    let mut group: Option<(Vec<u8>, u64, u64)> = None;
+    let value = |id: u64| -> Result<Value<'static>> {
+        let bytes = records.get(&keys::record(id))?.ok_or_else(damaged_schema)?;
+        Ok(Reader::new(&bytes, 0).nth(access.column - 1)?.into_owned())
+    };
+    for range in &access.ranges {
+        let end = range.end.as_deref();
+        let mut entries = tree.range(&range.start, end, Direction::Forward)?;
+        while let Some(entry) = entries.next_entry()? {
+            *scanned += 1;
+            out.budget.step()?;
+            let (key, id) = entry.key().split_last_chunk::<8>().ok_or_else(damaged_schema)?;
+            match &mut group {
+                Some((current, _, n)) if current == key => *n += 1,
+                _ => {
+                    let next = (key.to_vec(), u64::from_be_bytes(*id), 1);
+                    if let Some((_, id, n)) = group.replace(next)
+                        && !send(Some(value(id)?), n, out)?
+                    {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    if let Some((_, id, n)) = group {
+        send(Some(value(id)?), n, out)?;
+    }
+    Ok(())
 }
 
 /// A record in its page. It finds the needed fields once and decodes them on demand.
@@ -186,11 +266,16 @@ impl Row for RecordRow<'_> {
     }
 }
 
-/// Finds the source columns that the stages read.
-fn needed_columns(bound: &Bound<'_>) -> Vec<bool> {
-    let mut needed = vec![false; bound.source.fields.len() + 1];
+/// Finds the source columns that the filters and the stages read.
+pub(crate) fn needed_columns<'e>(
+    source: &Collection,
+    filters: impl Iterator<Item = &'e Expr>,
+    stages: &[Stage],
+) -> Vec<bool> {
+    let mut needed = vec![false; source.fields.len() + 1];
     let mut mark = |i: usize| needed[i] = true;
-    for stage in &bound.stages {
+    filters.for_each(|expr| expr.columns(&mut mark));
+    for stage in stages {
         match stage {
             Stage::Filter(expr) => expr.columns(&mut mark),
             Stage::Sort(keys) => keys.iter().for_each(|(expr, _)| expr.columns(&mut mark)),
@@ -241,7 +326,7 @@ fn push(
     operators: &mut [Operator<'_>],
     row: &impl Row,
     links: &Links<'_>,
-    out: &mut Output,
+    out: &mut Output<'_>,
 ) -> Result<bool> {
     let Some((first, rest)) = operators.split_first_mut() else {
         if out.rows.len() >= out.max_rows {
@@ -310,7 +395,7 @@ fn push(
             if let Some(group) = groups.get_mut(&key) {
                 for (agg, state) in aggs.iter().zip(&mut group.states) {
                     match &agg.arg {
-                        Some(expr) => state.add(&expr.eval(row, links)?, &mut out.budget)?,
+                        Some(expr) => state.add(&expr.eval(row, links)?, out.budget)?,
                         None => state.count += 1,
                     }
                 }
@@ -321,7 +406,7 @@ fn push(
 }
 
 /// Sends the rows that a sort or an aggregate kept to the next stages.
-fn finish(operators: &mut [Operator<'_>], links: &Links<'_>, out: &mut Output) -> Result<()> {
+fn finish(operators: &mut [Operator<'_>], links: &Links<'_>, out: &mut Output<'_>) -> Result<()> {
     let Some((first, rest)) = operators.split_first_mut() else { return Ok(()) };
     match first {
         Operator::Sort { rows, .. } => {

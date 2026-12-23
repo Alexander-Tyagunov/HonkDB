@@ -208,5 +208,5 @@ fn a_snapshot_keeps_its_schema_and_records() {
     assert!(before.catalog().collection("notes").is_err());
     let new = shop.query(count);
     assert_eq!(new.rows, [[lobster_core::Value::Int(0)]]);
-    assert!(new.stats.plan.starts_with("index orders.total"), "{}", new.stats.plan);
+    assert!(new.stats.plan.starts_with("count index orders.total"), "{}", new.stats.plan);
 }

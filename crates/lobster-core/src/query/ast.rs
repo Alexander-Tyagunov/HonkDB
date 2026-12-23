@@ -80,6 +80,7 @@ impl BinaryOp {
     pub(crate) fn flipped(self) -> Option<Self> {
         Some(match self {
             Self::Eq => Self::Eq,
+            Self::Ne => Self::Ne,
             Self::Lt => Self::Gt,
             Self::Le => Self::Ge,
             Self::Gt => Self::Lt,

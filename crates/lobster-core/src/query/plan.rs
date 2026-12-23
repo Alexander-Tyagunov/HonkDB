@@ -6,15 +6,22 @@
 use lobster_store::Direction;
 
 use super::ast::BinaryOp;
-use super::bind::{Bound, Stage};
-use super::expr::Expr;
+use super::bind::{AggFunc, Bound, Stage};
+use super::budget::Work;
+use super::exec::needed_columns;
+use super::expr::{Expr, Links};
+use super::linked;
 use crate::database::Snapshot;
 use crate::{Collection, Result, Value, keys};
 
 /// The cost of one lookup by id, relative to one step of a scan.
-const LOOKUP_COST: u64 = 4;
+pub(super) const LOOKUP_COST: u64 = 4;
 /// The number of rows to read for each result row when a filter remains.
 const FILTER_FACTOR: u64 = 10;
+/// An index entry costs less than a record.
+const INDEX_ONLY_GAIN: u64 = 2;
+/// The number of entries that one step counts when it counts complete pages.
+const PAGE_COUNT_GAIN: u64 = 64;
 
 /// Keys from `start` to before `end`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,8 +31,15 @@ pub(crate) struct KeyRange {
 }
 
 impl KeyRange {
-    fn all() -> Self {
+    pub(crate) fn all() -> Self {
         Self { start: Vec::new(), end: None }
+    }
+
+    /// All index keys with this value.
+    pub(super) fn value(value: &Value<'_>) -> Self {
+        let mut start = Vec::new();
+        keys::encode(value, &mut start);
+        Self { end: keys::successor(start.clone()), start }
     }
 
     fn intersect(self, other: Self) -> Self {
@@ -43,45 +57,179 @@ pub(crate) struct Access {
     pub(crate) column: usize,
     pub(crate) ranges: Vec<KeyRange>,
     pub(crate) direction: Direction,
+    pub(crate) count: Count,
+}
+
+/// Whether the keys alone give the result of the first stage, which is then an `agg`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Count {
+    /// The stages need the rows.
+    No,
+    /// One row with the number of keys.
+    All,
+    /// One row for each value of the index, with the number of its keys.
+    Groups,
 }
 
 /// One possible access path, with the filters that it makes unnecessary.
-struct Candidate {
-    access: Access,
-    covers: Vec<usize>,
-    cost: u64,
+pub(super) struct Candidate {
+    pub(super) access: Access,
+    pub(super) covers: Vec<usize>,
+    pub(super) cost: u64,
+    /// How the path found its keys in a linked collection.
+    pub(super) from: Option<String>,
+}
+
+/// What a planner needs. It can read linked records, within the limits of the query.
+pub(crate) struct Planner<'p, 's> {
+    pub(crate) snapshot: &'s Snapshot,
+    pub(crate) linked: &'p [&'p Collection],
+    pub(crate) links: &'p Links<'s>,
+    pub(crate) work: &'p mut Work,
 }
 
 /// Selects the access path. It removes the filters and the sort that the path makes unnecessary.
-pub(crate) fn plan(snapshot: &Snapshot, bound: &mut Bound<'_>) -> Result<(Access, String)> {
+pub(crate) fn plan<'s>(
+    snapshot: &'s Snapshot,
+    bound: &mut Bound<'_>,
+    links: &Links<'s>,
+    work: &mut Work,
+) -> Result<(Access, String)> {
     let source = bound.source;
     let filters = take_filters(&mut bound.stages);
-    let mut best = Candidate {
-        access: Access { column: 0, ranges: vec![KeyRange::all()], direction: Direction::Forward },
-        covers: Vec::new(),
-        cost: snapshot.count(source)?,
-    };
-    for column in 0..=source.fields.len() {
-        if column > 0 && !source.fields[column - 1].indexed {
-            continue;
-        }
-        if let Some(candidate) = candidate(snapshot, source, &filters, column)?
-            && candidate.cost < best.cost.max(1)
-        {
-            best = candidate;
-        }
-    }
+    let mut planner = Planner { snapshot, linked: &bound.linked, links, work };
+    let mut best = planner.choose(source, &filters, &bound.stages, 0)?;
     use_order(snapshot, bound, filters.len(), &mut best)?;
 
-    let mut position = 0;
-    let rest = filters.into_iter().filter(|_| {
-        position += 1;
-        !best.covers.contains(&(position - 1))
-    });
-    let filtered: Vec<Stage> = rest.map(Stage::Filter).collect();
-    let text = describe(source, &best, !filtered.is_empty());
+    let mut text = describe(source, &best, filters.len() > best.covers.len());
+    for (collection, field) in &bound.reverse {
+        let field = &collection.fields[*field].name;
+        text.push_str(&format!(", has() in index {}.{field}", collection.name));
+    }
+    let filtered: Vec<Stage> = not_covered(filters, &best.covers).map(Stage::Filter).collect();
     bound.stages.splice(0..0, filtered);
     Ok((best.access, text))
+}
+
+fn not_covered(filters: Vec<Expr>, covers: &[usize]) -> impl Iterator<Item = Expr> {
+    filters.into_iter().enumerate().filter(|(i, _)| !covers.contains(i)).map(|(_, f)| f)
+}
+
+impl Planner<'_, '_> {
+    /// Finds the path with the lowest cost for `filters` and the `stages` after them.
+    pub(super) fn choose(
+        &mut self,
+        source: &Collection,
+        filters: &[Expr],
+        stages: &[Stage],
+        depth: usize,
+    ) -> Result<Candidate> {
+        let mut access = Access {
+            column: 0,
+            ranges: vec![KeyRange::all()],
+            direction: Direction::Forward,
+            count: Count::No,
+        };
+        let rows = self.snapshot.count(source)?;
+        let cost = price(source, filters, stages, &mut access, &[], rows);
+        let mut best = Candidate { access, covers: Vec::new(), cost, from: None };
+        let indexed = |column: usize| column == 0 || source.fields[column - 1].indexed;
+        for column in (0..=source.fields.len()).filter(|c| indexed(*c)) {
+            if let Some(candidate) = self.candidate(source, filters, stages, column)?
+                && candidate.cost < best.cost.max(1)
+            {
+                best = candidate;
+            }
+        }
+        for column in (1..=source.fields.len()).filter(|c| indexed(*c)) {
+            let found = linked::candidate(self, source, filters, stages, column, &best, depth)?;
+            best = found.unwrap_or(best);
+        }
+        Ok(best)
+    }
+
+    /// Joins all key ranges that the filters give for one column.
+    fn candidate(
+        &self,
+        source: &Collection,
+        filters: &[Expr],
+        stages: &[Stage],
+        column: usize,
+    ) -> Result<Option<Candidate>> {
+        let mut covers = Vec::new();
+        let mut ranges: Option<Vec<KeyRange>> = None;
+        for (i, filter) in filters.iter().enumerate() {
+            let Some(new) = key_ranges(filter, source, column) else { continue };
+            ranges = Some(match (ranges, new) {
+                (None, new) => new,
+                // Two lists do not combine. The second one stays as a filter.
+                (Some(old), new) if old.len() != 1 && new.len() != 1 => {
+                    ranges = Some(old);
+                    continue;
+                }
+                (Some(old), new) => old
+                    .iter()
+                    .flat_map(|a| new.iter().map(|b| a.clone().intersect(b.clone())))
+                    .collect(),
+            });
+            covers.push(i);
+        }
+        let groups = filters.is_empty() && count_mode(stages, column) == Count::Groups;
+        let ranges = match ranges {
+            Some(ranges) => ranges,
+            None if groups => vec![KeyRange::all()],
+            None => return Ok(None),
+        };
+        let tree = self.snapshot.tree(&tree_name(source, column))?;
+        let mut rows = 0u64;
+        for range in &ranges {
+            rows = rows.saturating_add(tree.estimate(&range.start, range.end.as_deref())?);
+        }
+        let mut access = Access { column, ranges, direction: Direction::Forward, count: Count::No };
+        let cost = price(source, filters, stages, &mut access, &covers, rows);
+        Ok(Some(Candidate { access, covers, cost, from: None }))
+    }
+}
+
+/// The cost to read `rows` keys, and their records when a stage needs them. It also selects
+/// whether the keys are sufficient to count.
+pub(super) fn price(
+    source: &Collection,
+    filters: &[Expr],
+    stages: &[Stage],
+    access: &mut Access,
+    covers: &[usize],
+    rows: u64,
+) -> u64 {
+    if covers.len() == filters.len() {
+        access.count = count_mode(stages, access.column);
+    }
+    let rest = filters.iter().enumerate().filter(|(i, _)| !covers.contains(i)).map(|(_, f)| f);
+    match access.count {
+        Count::All => {
+            let descents = (access.ranges.len() as u64).saturating_mul(LOOKUP_COST);
+            rows.min(descents.saturating_add(rows / PAGE_COUNT_GAIN))
+        }
+        Count::Groups => rows / INDEX_ONLY_GAIN,
+        Count::No if access.column == 0 => rows,
+        Count::No if needed_columns(source, rest, stages).iter().skip(1).any(|n| *n) => {
+            rows.saturating_mul(LOOKUP_COST)
+        }
+        Count::No => rows / INDEX_ONLY_GAIN,
+    }
+}
+
+/// Finds an `agg` that needs only the number of keys: `agg count()`, or `group status` before it.
+fn count_mode(stages: &[Stage], column: usize) -> Count {
+    let Some(Stage::Aggregate { keys, aggs }) = stages.first() else { return Count::No };
+    if !aggs.iter().all(|agg| agg.func == AggFunc::Count && agg.arg.is_none()) {
+        return Count::No;
+    }
+    match keys.as_slice() {
+        [] => Count::All,
+        [Expr::Column(c, hops)] if *c == column && column > 0 && hops.is_empty() => Count::Groups,
+        _ => Count::No,
+    }
 }
 
 /// Takes the leading filters and splits them at each `and`.
@@ -105,42 +253,6 @@ fn take_filters(stages: &mut Vec<Stage>) -> Vec<Expr> {
     filters
 }
 
-/// Joins all key ranges that the filters give for one column.
-fn candidate(
-    snapshot: &Snapshot,
-    source: &Collection,
-    filters: &[Expr],
-    column: usize,
-) -> Result<Option<Candidate>> {
-    let mut covers = Vec::new();
-    let mut ranges: Option<Vec<KeyRange>> = None;
-    for (i, filter) in filters.iter().enumerate() {
-        let Some(new) = key_ranges(filter, source, column) else { continue };
-        ranges = Some(match (ranges, new) {
-            (None, new) => new,
-            // Two lists do not combine. The second one stays as a filter.
-            (Some(old), new) if old.len() != 1 && new.len() != 1 => {
-                ranges = Some(old);
-                continue;
-            }
-            (Some(old), new) => old
-                .iter()
-                .flat_map(|a| new.iter().map(|b| a.clone().intersect(b.clone())))
-                .collect(),
-        });
-        covers.push(i);
-    }
-    let Some(ranges) = ranges else { return Ok(None) };
-    let tree = snapshot.tree(&tree_name(source, column))?;
-    let mut rows = 0u64;
-    for range in &ranges {
-        rows = rows.saturating_add(tree.estimate(&range.start, range.end.as_deref())?);
-    }
-    let cost = if column == 0 { rows } else { rows.saturating_mul(LOOKUP_COST) };
-    let access = Access { column, ranges, direction: Direction::Forward };
-    Ok(Some(Candidate { access, covers, cost }))
-}
-
 /// The tree for a column: the records for the id, or an index.
 pub(crate) fn tree_name(source: &Collection, column: usize) -> String {
     match column.checked_sub(1) {
@@ -161,6 +273,9 @@ fn key_ranges(filter: &Expr, source: &Collection, column: usize) -> Option<Vec<K
                 (Expr::Const(value), r) if is_column(r) => (op.flipped()?, value),
                 _ => return None,
             };
+            if op == BinaryOp::Ne {
+                return not_equal(value, source, column);
+            }
             compare_range(op, value, source, column).map(|range| vec![range])
         }
         Expr::In(inner, values) if is_column(inner) => {
@@ -174,6 +289,20 @@ fn key_ranges(filter: &Expr, source: &Collection, column: usize) -> Option<Vec<K
         }
         _ => None,
     }
+}
+
+/// The keys before and after a value. Null is not equal to a value, so its keys are included.
+fn not_equal(value: &Value<'_>, source: &Collection, column: usize) -> Option<Vec<KeyRange>> {
+    let field = &source.fields[column.checked_sub(1)?];
+    if value.is_null() {
+        return Some(vec![KeyRange { start: keys::after_nulls(), end: None }]);
+    }
+    if !value.fits(&field.ty) {
+        return None;
+    }
+    let KeyRange { start, end } = KeyRange::value(value);
+    let before = KeyRange { start: Vec::new(), end: Some(start) };
+    Some(std::iter::once(before).chain(end.map(|s| KeyRange { start: s, end: None })).collect())
 }
 
 fn compare_range(
@@ -248,8 +377,8 @@ fn use_order(
         if !indexed || cost >= best.cost || snapshot.count(bound.source)? <= limit {
             return Ok(());
         }
-        let access = Access { column, ranges: vec![KeyRange::all()], direction };
-        *best = Candidate { access, covers: Vec::new(), cost };
+        let access = Access { column, ranges: vec![KeyRange::all()], direction, count: Count::No };
+        *best = Candidate { access, covers: Vec::new(), cost, from: None };
     }
     best.access.direction = direction;
     bound.stages.remove(0);
@@ -265,7 +394,7 @@ pub(crate) fn row_limit(stages: &[Stage]) -> Option<u64> {
     }
 }
 
-fn describe(source: &Collection, best: &Candidate, filtered: bool) -> String {
+pub(super) fn describe(source: &Collection, best: &Candidate, filtered: bool) -> String {
     let access = &best.access;
     let full = access.ranges == [KeyRange::all()];
     let mut text = match (access.column, full) {
@@ -273,6 +402,12 @@ fn describe(source: &Collection, best: &Candidate, filtered: bool) -> String {
         (0, false) => format!("lookup {}.id", source.name),
         (column, _) => format!("index {}.{}", source.name, source.fields[column - 1].name),
     };
+    if access.count != Count::No {
+        text.insert_str(0, "count ");
+    }
+    if let Some(from) = &best.from {
+        text.push_str(&format!(" from ({from})"));
+    }
     if access.ranges.len() > 1 {
         text.push_str(&format!(" ({} ranges)", access.ranges.len()));
     }

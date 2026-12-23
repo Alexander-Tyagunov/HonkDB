@@ -1,9 +1,10 @@
 //! The type checker. It resolves names, checks types and folds constants.
 
 use super::ast::{self, BinaryOp, ExprKind, Name, Span};
-use super::expr::{Expr, Func, Hop, binary, call};
+use super::expr::{Expr, Func, Hop, call};
+use super::types::{fold, is_number, type_of, unify};
 use crate::error::InputError;
-use crate::{Catalog, Collection, Date, Decimal, ID, Timestamp, Type, Value};
+use crate::{Catalog, Collection, Date, ID, Timestamp, Type, Value};
 
 type Result<T> = std::result::Result<T, InputError>;
 
@@ -21,6 +22,8 @@ pub(crate) struct Bound<'c> {
     pub(crate) source: &'c Collection,
     /// The collections that the query reaches over links.
     pub(crate) linked: Vec<&'c Collection>,
+    /// The links to the source collection that `has()` uses: a collection and its field.
+    pub(crate) reverse: Vec<(&'c Collection, usize)>,
     pub(crate) stages: Vec<Stage>,
     pub(crate) columns: Vec<Column>,
 }
@@ -60,7 +63,8 @@ const AGGREGATES: [(&str, AggFunc); 5] = [
     ("min", AggFunc::Min),
     ("max", AggFunc::Max),
 ];
-const FUNCTIONS: [&str; 8] = ["lower", "upper", "year", "month", "date", "round", "today", "now"];
+const FUNCTIONS: [&str; 9] =
+    ["lower", "upper", "year", "month", "date", "round", "today", "now", "has"];
 
 pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query) -> Result<Bound<'c>> {
     let source =
@@ -68,22 +72,27 @@ pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query) -> Result<Bound
     let id = Column { name: ID.to_owned(), ty: Type::Int };
     let fields = source.fields.iter().map(|f| Column { name: f.name.clone(), ty: f.ty.clone() });
     let scope = std::iter::once(id).chain(fields).collect();
-    let mut binder = Binder { catalog, linked: Vec::new(), scope };
+    let mut binder =
+        Binder { catalog, source: Some(source), linked: Vec::new(), reverse: Vec::new(), scope };
     let stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
-    Ok(Bound { source, linked: binder.linked, stages, columns: binder.scope })
+    let Binder { linked, reverse, scope: columns, .. } = binder;
+    Ok(Bound { source, linked, reverse, stages, columns })
 }
 
 /// An expression and its type. The type of the literal `null` is `None`.
-type Typed = (Expr, Option<Type>);
+pub(super) type Typed = (Expr, Option<Type>);
 
 struct Binder<'c> {
     catalog: &'c Catalog,
+    /// The source collection. After `select` or `agg`, a row is no longer a record.
+    source: Option<&'c Collection>,
     linked: Vec<&'c Collection>,
+    reverse: Vec<(&'c Collection, usize)>,
     /// The columns that the current stage can use.
     scope: Vec<Column>,
 }
 
-impl Binder<'_> {
+impl<'c> Binder<'c> {
     fn stage(&mut self, stage: &ast::Stage) -> Result<Stage> {
         Ok(match stage {
             ast::Stage::Where(expr) => Stage::Filter(self.condition(expr)?),
@@ -101,6 +110,7 @@ impl Binder<'_> {
             ast::Stage::Select(items) => {
                 let (exprs, columns) = self.items(items)?;
                 self.scope = columns;
+                self.source = None;
                 Stage::Project(exprs)
             }
             ast::Stage::Aggregate { keys, items } => {
@@ -115,6 +125,7 @@ impl Binder<'_> {
                     aggs.push(agg);
                 }
                 self.scope = columns;
+                self.source = None;
                 Stage::Aggregate { keys: key_exprs, aggs }
             }
         })
@@ -315,6 +326,66 @@ impl Binder<'_> {
         fold(op, l.0, r.0, ty, span)
     }
 
+    /// `has(orders)` is true when an order links to the record. `has(orders.buyer)` selects one
+    /// link when orders have more than one.
+    fn has(&mut self, args: &[ast::Expr], span: &Span) -> Result<Expr> {
+        let example = "users | where not has(orders) finds the users without orders";
+        let Some(source) = self.source else {
+            return Err(InputError::new("has() works only before select and agg")
+                .hint("put the where stage first")
+                .at(span.clone()));
+        };
+        let [ast::Expr { kind: ExprKind::Path(path), .. }] = args else {
+            return Err(InputError::new("has() needs the name of a collection")
+                .hint(example)
+                .at(span.clone()));
+        };
+        let from = &path[0];
+        let links = |c: &Collection| {
+            let to_source = |f: &crate::Field| f.ty == Type::Link(source.name.clone());
+            (0..c.fields.len()).filter(|i| to_source(&c.fields[*i])).collect::<Vec<_>>()
+        };
+        let Ok(collection) = self.catalog.collection(&from.text) else {
+            if source.field(&from.text).is_ok() {
+                return Err(InputError::new(format!("'{}' is a field", from.text))
+                    .hint(format!("to find records with a value, write {} != null", from.text))
+                    .at(from.span.clone()));
+            }
+            let known = self.catalog.collections.iter().filter(|c| !links(c).is_empty());
+            let error = InputError::unknown("collection", &from.text, known.map(|c| &*c.name));
+            return Err(error.at(from.span.clone()));
+        };
+        let found = links(collection);
+        let field = match (path.as_slice(), found.as_slice()) {
+            ([_], [field]) => *field,
+            ([_, name], _) => {
+                let field = collection.field(&name.text).map_err(|e| e.at(name.span.clone()))?;
+                if !found.contains(&field) {
+                    let text = format!("'{}' is not a link to {}", dotted(path), source.name);
+                    return Err(InputError::new(text).at(span.clone()));
+                }
+                field
+            }
+            (_, []) => {
+                let text = format!("{} have no link to {}", collection.name, source.name);
+                return Err(InputError::new(text).hint(example).at(from.span.clone()));
+            }
+            _ => {
+                let names: Vec<_> = found.iter().map(|f| &*collection.fields[*f].name).collect();
+                let text = format!("{} have more than one link: {}", from.text, names.join(", "));
+                return Err(InputError::new(text)
+                    .hint(format!("select one: has({}.{})", from.text, names[0]))
+                    .at(span.clone()));
+            }
+        };
+        let same = |r: &(&Collection, usize)| r.0.number == collection.number && r.1 == field;
+        let position = self.reverse.iter().position(same).unwrap_or_else(|| {
+            self.reverse.push((collection, field));
+            self.reverse.len() - 1
+        });
+        Ok(Expr::Has(position))
+    }
+
     fn call(&mut self, name: &Name, args: &[ast::Expr], span: &Span) -> Result<Typed> {
         let lower = name.text.to_lowercase();
         match (lower.as_str(), args) {
@@ -325,6 +396,7 @@ impl Binder<'_> {
                 let now = Value::Timestamp(Timestamp::now());
                 return Ok((Expr::Const(now), Some(Type::Timestamp)));
             }
+            ("has", args) => return Ok((self.has(args, span)?, Some(Type::Bool))),
             _ => {}
         }
         if find_aggregate(&lower).is_some() {
@@ -364,107 +436,6 @@ impl Binder<'_> {
         };
         Ok((expr, Some(result)))
     }
-}
-
-/// Makes a binary expression, or calculates it now when both sides are constant.
-fn fold(op: BinaryOp, l: Expr, r: Expr, ty: Option<Type>, span: &Span) -> Result<Typed> {
-    let expr = match (l, r) {
-        (Expr::Const(l), Expr::Const(r)) => {
-            let value = binary(op, &l, &r).map_err(|error| match error {
-                crate::Error::Input(error) => error.at(span.clone()),
-                other => InputError::new(other.to_string()),
-            })?;
-            Expr::Const(value)
-        }
-        (l, r) => Expr::Binary(op, Box::new(l), Box::new(r)),
-    };
-    Ok((expr, ty))
-}
-
-/// Makes both sides of a comparison comparable. A constant takes the type of the other side.
-fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Expr)> {
-    let (l, r) = match (left, right) {
-        ((Expr::Const(value), from), (r, Some(to))) if !matches!(r, Expr::Const(_)) => {
-            ((Expr::Const(coerce(value, &to, span)?), from), (r, Some(to)))
-        }
-        ((l, Some(to)), (Expr::Const(value), from)) => {
-            ((l, Some(to.clone())), (Expr::Const(coerce(value, &to, span)?), from))
-        }
-        sides => sides,
-    };
-    let ty = |side: &Typed| match &side.0 {
-        Expr::Const(value) => type_of(value),
-        _ => side.1.clone(),
-    };
-    let comparable = match (ty(&l), ty(&r)) {
-        (None, _) | (_, None) => true,
-        (Some(Type::Json), _) | (_, Some(Type::Json)) => {
-            return Err(InputError::new("a json field cannot be compared yet")
-                .hint("select it, or compare it with null")
-                .at(span.clone()));
-        }
-        (Some(a), Some(b)) => {
-            let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
-            let id = |ty: &Type| matches!(ty, Type::Link(_));
-            a == b
-                || (is_number(&a) || id(&a)) && (is_number(&b) || id(&b))
-                || moment(&a) && moment(&b)
-        }
-    };
-    if comparable {
-        return Ok((l.0, r.0));
-    }
-    let name = |ty: Option<Type>| ty.map_or("null".to_owned(), |ty| ty.to_string());
-    let (a, b) = (name(ty(&l)), name(ty(&r)));
-    let mut error = InputError::new(format!("cannot compare {a} with {b}"));
-    if a == "string" || b == "string" {
-        error = error.hint(match a == b || a.starts_with("link") || b.starts_with("link") {
-            true => "a link is an id; compare a field of it: customer.name = \"Ada\"",
-            false => "use quotes for text, and no quotes for numbers, true and false",
-        });
-    }
-    Err(error.at(span.clone()))
-}
-
-/// Changes a constant to type `to` when this loses nothing.
-fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static>> {
-    Ok(match (&value, to) {
-        (Value::Str(text), Type::Date | Type::Timestamp) => {
-            // A date field can also be compared with a timestamp text.
-            match Value::from_text(text, to) {
-                Ok(value) => value.into_owned(),
-                Err(error) => match Value::from_text(text, &Type::Timestamp) {
-                    Ok(value) => value.into_owned(),
-                    Err(_) => return Err(error.at(span.clone())),
-                },
-            }
-        }
-        (Value::Int(v), Type::Decimal) => Value::Decimal(Decimal::from(*v)),
-        (Value::Int(_) | Value::Decimal(_), Type::Float) => {
-            value.as_f64().map_or(value, Value::Float)
-        }
-        (Value::Decimal(v), Type::Int | Type::Link(_)) => v.to_int().map_or(value, Value::Int),
-        (Value::Date(v), Type::Timestamp) => Value::Timestamp(v.midnight()),
-        _ => value,
-    })
-}
-
-fn type_of(value: &Value<'_>) -> Option<Type> {
-    Some(match value {
-        Value::Null => return None,
-        Value::Bool(_) => Type::Bool,
-        Value::Int(_) => Type::Int,
-        Value::Float(_) => Type::Float,
-        Value::Decimal(_) => Type::Decimal,
-        Value::Date(_) => Type::Date,
-        Value::Timestamp(_) => Type::Timestamp,
-        Value::Str(_) => Type::String,
-        Value::Json(_) => Type::Json,
-    })
-}
-
-fn is_number(ty: &Type) -> bool {
-    matches!(ty, Type::Int | Type::Float | Type::Decimal)
 }
 
 fn find_aggregate(name: &str) -> Option<(&'static str, AggFunc)> {

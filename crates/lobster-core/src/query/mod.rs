@@ -6,11 +6,14 @@
 
 mod ast;
 mod bind;
+mod budget;
 mod exec;
 mod expr;
 mod lexer;
+mod linked;
 mod parser;
 mod plan;
+mod types;
 
 use std::time::{Duration, Instant};
 
@@ -54,7 +57,8 @@ pub struct QueryResult {
 pub struct Stats {
     /// How the query read the collection, for example `index orders.total`.
     pub plan: String,
-    /// The number of rows that the query read from the collection.
+    /// The number of rows that the query read, also from linked collections. A count that uses
+    /// only the pages of an index reads no rows.
     pub scanned: u64,
     /// `true` when `max_rows` removed rows from the result.
     pub truncated: bool,
@@ -66,15 +70,16 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
     let start = Instant::now();
     let query = parser::parse(text)?;
     let mut bound = bind::bind(snapshot.catalog(), &query)?;
-    let (access, plan) = plan::plan(snapshot, &mut bound)?;
-    let output = exec::execute(snapshot, &bound, &access, options)?;
-    let stats = Stats {
-        plan,
-        scanned: output.scanned,
-        truncated: output.truncated,
-        elapsed: start.elapsed(),
-    };
-    Ok(QueryResult { columns: bound.columns, rows: output.rows, stats })
+    let trees = bound.linked.iter().map(|c| snapshot.records(c)).collect::<Result<_>>()?;
+    let reverse = bound.reverse.iter().map(|(c, field)| snapshot.tree(&c.index_tree(*field)));
+    let links = expr::Links::new(trees, reverse.collect::<Result<_>>()?);
+    let mut work = budget::Work::new(options);
+    let (access, plan) = plan::plan(snapshot, &mut bound, &links, &mut work)?;
+    let max_rows = options.max_rows;
+    let output = exec::execute(snapshot, &bound, &access, &links, &mut work, max_rows)?;
+    let (rows, truncated) = (output.rows, output.truncated);
+    let stats = Stats { plan, scanned: work.scanned, truncated, elapsed: start.elapsed() };
+    Ok(QueryResult { columns: bound.columns, rows, stats })
 }
 
 impl QueryResult {
