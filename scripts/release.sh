@@ -1,0 +1,126 @@
+#!/bin/sh
+# Builds the files of a release on this computer, in target/release-VERSION. It publishes nothing.
+#
+#   scripts/release.sh build              programs, list of parts, build record and SHA256SUMS
+#   scripts/release.sh sign KEY           signs SHA256SUMS with an SSH key
+#   scripts/release.sh verify FOLDER [ALLOWED_SIGNERS]
+#
+# "build" needs macOS on ARM, Docker and a commit without changes. ONLY="macos linux-arm64" builds a
+# part. Two builds of one commit give the same programs for Linux, so other people can compare them.
+set -eu
+start=$PWD
+cd "$(dirname "$0")/.."
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+out=target/release-$version
+# Debian 12 is old enough for the libraries of most Linux systems from 2023 on.
+image=rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
+signer=lobsterdb-release
+
+fail() {
+    echo "error: $1" >&2
+    exit 1
+}
+
+# pack NAME PROGRAM... makes an archive with the programs and the documents.
+pack() {
+    name=lobsterdb-$version-$1
+    shift
+    folder=$out/$name
+    mkdir -p "$folder"
+    cp "$@" LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$folder"
+    (cd "$out" && COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name")
+    rm -r "$folder"
+}
+
+macos() {
+    # Without this, the texts of a panic have the name and the folders of the person who builds.
+    home=$(cd ~ && pwd -P)
+    flags="--remap-path-prefix=$home=/home --remap-path-prefix=$(pwd -P)=/src"
+    CFLAGS="-ffile-prefix-map=$home=/home -ffile-prefix-map=$(pwd -P)=/src" RUSTFLAGS=$flags \
+        cargo build --release --locked -p lobster-cli -p lobster-app --target-dir target/publish
+    if grep -qaF "$home" target/publish/release/lobster target/publish/release/lobster-app; then
+        fail "a program has the path of the home folder"
+    fi
+    pack macos-arm64 target/publish/release/lobster target/publish/release/lobster-app
+}
+
+linux() {
+    mkdir -p "$out/$1"
+    git archive HEAD | docker run --rm -i --platform "linux/$1" -v "$PWD/$out/$1:/out" \
+        -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 "$image" \
+        sh -euc 'mkdir /src && cd /src && tar -x
+            cargo build --release --locked -p lobster-cli && cp target/release/lobster /out/'
+    pack "linux-$1" "$out/$1/lobster"
+    rm -r "${out:?}/$1"
+}
+
+build() {
+    test -z "$(git status --porcelain)" || fail "commit your changes first"
+    rm -rf "$out"
+    mkdir -p "$out"
+    scripts/parts-list.py lobster-cli lobster-app >"$out/lobsterdb-$version-parts.cdx.json"
+    scripts/parts-list.py --licenses lobster-cli lobster-app >"$out/THIRD-PARTY.txt"
+    # All at one time. "wait" with a number gives the error of that build.
+    builds=
+    for part in ${ONLY:-macos linux-arm64 linux-amd64}; do
+        case $part in
+        macos) macos >"$out/$part.log" 2>&1 & ;;
+        *) linux "${part#linux-}" >"$out/$part.log" 2>&1 & ;;
+        esac
+        builds="$builds $!"
+    done
+    for id in $builds; do
+        wait "$id" || {
+            tail -20 "$out"/*.log
+            fail "a build failed"
+        }
+    done
+    rm "$out"/*.log "$out/THIRD-PARTY.txt"
+    {
+        echo "version: $version"
+        echo "commit: $(git rev-parse HEAD)"
+        echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "sha256 of Cargo.lock: $(shasum -a 256 Cargo.lock | cut -d' ' -f1)"
+        echo "command: scripts/release.sh build"
+        echo "image for Linux: $image"
+        echo "compiler for macOS: $(rustc --version), macOS $(sw_vers -productVersion)"
+        echo "sha256 of each program:"
+        for archive in "$out"/*.tar.gz; do
+            for file in $(tar -tzf "$archive" | grep -E '/lobster(-app)?$'); do
+                echo "  $(tar -xzOf "$archive" "$file" | shasum -a 256 | cut -d' ' -f1)  $file"
+            done
+        done
+    } >"$out/BUILD.txt"
+    (cd "$out" && shasum -a 256 -- * >SHA256SUMS)
+    cat "$out/SHA256SUMS"
+}
+
+sign() {
+    ssh-keygen -Y sign -f "$1" -n "$signer" "$out/SHA256SUMS"
+}
+
+verify() {
+    cd "$1"
+    shasum -a 256 -c SHA256SUMS
+    if test -n "${2:-}"; then
+        ssh-keygen -Y verify -f "$2" -I "$signer" -n "$signer" -s SHA256SUMS.sig <SHA256SUMS
+    else
+        echo "the checksums are right, but without the list of signers this does not show who made them"
+    fi
+}
+
+# A path of the caller, also after the "cd" above.
+full() {
+    case $1 in
+    /*) echo "$1" ;;
+    *) echo "$start/$1" ;;
+    esac
+}
+
+case ${1:-} in
+build) build ;;
+sign) sign "$(full "${2:?give the file of the key}")" ;;
+verify) verify "$(full "${2:?give the folder}")" "${3:+$(full "$3")}" ;;
+*) sed -n '2,10s/^# \{0,1\}//p' "$0" && exit 2 ;;
+esac
