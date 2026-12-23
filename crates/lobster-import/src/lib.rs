@@ -79,7 +79,8 @@ impl Plan {
             }
         }
         // A field without a column gets its default.
-        let mut values = collection.defaults()?;
+        let zone = writer.catalog().zone()?;
+        let mut values = collection.defaults(zone)?;
         for (n, row) in source.rows.iter().enumerate() {
             if n % PROGRESS_STEP == 0 && !progress(n) {
                 return Err(Error::Stopped);
@@ -90,7 +91,7 @@ impl Plan {
                     match field {
                         None => id = detect::positive_id(&row[*i]),
                         Some(f) => {
-                            let value = Value::from_json(&row[*i], &collection.fields[*f].ty);
+                            let value = Value::from_json(&row[*i], &collection.fields[*f].ty, zone);
                             values[*f] = value.map_err(|mut error| {
                                 let name = &source.names[*i];
                                 error.message = format!("column '{name}': {}", error.message);

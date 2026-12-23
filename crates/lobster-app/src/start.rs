@@ -140,6 +140,7 @@ fn open(path: &Path, choice: Choice) -> lobster_core::Result<Database> {
         return Database::open(path);
     }
     let db = Database::create_with_history(path)?;
+    db.change(|writer| writer.set_zone(crate::zones::local()))?;
     if matches!(choice, Choice::Demo) {
         demo::fill(&db)?;
     }

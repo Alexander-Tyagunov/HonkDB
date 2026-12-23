@@ -4,9 +4,11 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::Zone;
+
 pub(crate) const MICROS_PER_DAY: i64 = 86_400_000_000;
 /// Days from 0001-01-01 and to 9999-12-31, relative to 1970-01-01.
-const DAY_RANGE: std::ops::RangeInclusive<i64> = -719_162..=2_932_896;
+const DAY_RANGE: std::ops::RangeInclusive<i64> = Date::FIRST.0 as i64..=Date::LAST.0 as i64;
 
 /// A calendar date, stored as days from 1970-01-01.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,6 +19,9 @@ pub struct Date(pub(crate) i32);
 pub struct Timestamp(pub(crate) i64);
 
 impl Date {
+    pub(crate) const FIRST: Self = Self(-719_162);
+    pub(crate) const LAST: Self = Self(2_932_896);
+
     /// Makes a date from days after 1970-01-01. The year must be from 1 to 9999.
     pub fn from_days(days: i64) -> Option<Self> {
         DAY_RANGE.contains(&days).then_some(Self(days as i32))
@@ -108,11 +113,7 @@ impl Date {
         Self::from_days(i64::from(self.0).checked_add(days)?)
     }
 
-    /// The last microsecond of the day in UTC.
-    pub(crate) fn last_moment(self) -> Timestamp {
-        Timestamp((i64::from(self.0) + 1) * MICROS_PER_DAY - 1)
-    }
-
+    /// Midnight in UTC, see [`Zone::midnight`].
     pub(crate) fn midnight(self) -> Timestamp {
         Timestamp(i64::from(self.0) * MICROS_PER_DAY)
     }
@@ -147,8 +148,21 @@ impl Timestamp {
         self.0.rem_euclid(MICROS_PER_DAY)
     }
 
-    pub(crate) fn checked_add_days(self, days: i64) -> Option<Self> {
-        Self::from_micros(self.0.checked_add(days.checked_mul(MICROS_PER_DAY)?)?)
+    /// Reads RFC 3339. The time and the offset are optional: the default is midnight, and a text
+    /// without an offset is a local time of `zone`.
+    pub fn read(mut text: &str, zone: Zone) -> Option<Self> {
+        let date = parse_date(&mut text)?;
+        if text.is_empty() {
+            return Some(zone.midnight(date));
+        }
+        literal(&mut text, &['T', 't', ' '])?;
+        let (micros, offset) = parse_time(&mut text).filter(|_| text.is_empty())?;
+        let local = date.midnight().0 + micros;
+        match offset {
+            // An offset can move the time out of the years 1 to 9999.
+            Some(offset) => Self::from_micros(local - offset),
+            None => zone.moment(Self::from_micros(local)?),
+        }
     }
 }
 
@@ -176,8 +190,9 @@ fn parse_date(text: &mut &str) -> Option<Date> {
     Date::from_parts(year, month, day)
 }
 
-/// Reads `hh:mm[:ss[.ffffff]]` and an optional `Z` or `±hh:mm`. Returns microseconds.
-fn parse_time(text: &mut &str) -> Option<i64> {
+/// Reads `hh:mm[:ss[.ffffff]]` and an optional `Z` or `±hh:mm`. Returns the microseconds and
+/// the offset, also in microseconds.
+fn parse_time(text: &mut &str) -> Option<(i64, Option<i64>)> {
     let hours = digits(text, 2).filter(|h| *h < 24)?;
     literal(text, &[':'])?;
     let minutes = digits(text, 2).filter(|m| *m < 60)?;
@@ -191,15 +206,18 @@ fn parse_time(text: &mut &str) -> Option<i64> {
             micros += format!("{fraction:0<6}")[..6].parse::<i64>().ok().filter(|_| len > 0)?;
         }
     }
-    if literal(text, &['Z', 'z']).is_some() || text.is_empty() {
-        return Some(micros);
+    if text.is_empty() {
+        return Some((micros, None));
     }
-    let sign = if text.starts_with('-') { 1 } else { -1 };
+    if literal(text, &['Z', 'z']).is_some() {
+        return Some((micros, Some(0)));
+    }
+    let sign = if text.starts_with('-') { -1 } else { 1 };
     literal(text, &['+', '-'])?;
     let offset_hours = digits(text, 2).filter(|h| *h < 24)?;
     let _ = literal(text, &[':']);
     let offset_minutes = digits(text, 2).filter(|m| *m < 60)?;
-    Some(micros + sign * (offset_hours * 60 + offset_minutes) * 60_000_000)
+    Some((micros, Some(sign * (offset_hours * 60 + offset_minutes) * 60_000_000)))
 }
 
 impl FromStr for Date {
@@ -213,16 +231,9 @@ impl FromStr for Date {
 impl FromStr for Timestamp {
     type Err = ();
 
-    /// Reads RFC 3339. The time and the offset are optional; the default is midnight UTC.
-    fn from_str(mut text: &str) -> Result<Self, ()> {
-        let midnight = parse_date(&mut text).ok_or(())?.midnight();
-        if text.is_empty() {
-            return Ok(midnight);
-        }
-        literal(&mut text, &['T', 't', ' ']).ok_or(())?;
-        let micros = parse_time(&mut text).filter(|_| text.is_empty()).ok_or(())?;
-        // An offset can move the time out of the years 1 to 9999.
-        Self::from_micros(midnight.0 + micros).ok_or(())
+    /// Reads a text in UTC, see [`Timestamp::read`].
+    fn from_str(text: &str) -> Result<Self, ()> {
+        Self::read(text, Zone::UTC).ok_or(())
     }
 }
 

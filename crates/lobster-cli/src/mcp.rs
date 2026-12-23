@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
-use lobster_core::{Database, Error, QueryOptions};
+use lobster_core::{Database, Error, QueryOptions, Zone};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode,
     Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
@@ -55,6 +55,8 @@ EXPR: + - * /  lower(x) upper(x) round(x, 2) today() now() date(t) year(d)
   quarter(d) "2025-Q1"  month(d) "2025-03"  week(d) "2025-W09"  weekday(d) 1 is Monday
   d + 14 adds days  add_months(d, 1)  workdays(d, 3) adds days from Monday to Friday
 VALUES: "text" 12.5 true false null; dates are text: "2025-01-31"
+Days, months and times without an offset are in the time zone that describe shows. Results have times
+  in UTC; date(t) and month(t) are local.
 Examples:
   orders | where status = "paid" and total > 100 | sort -total | take 10
   customers | where not has(orders) | select name, email
@@ -83,6 +85,7 @@ pub struct Client {
 struct QueryArgs {
     query: String,
     max_rows: Option<usize>,
+    zone: Option<String>,
 }
 
 /// Serves the database until the client closes the connection.
@@ -135,6 +138,10 @@ impl Server {
                         "max_rows": {
                             "type": "integer", "minimum": 1, "maximum": MAX_ROWS,
                             "description": "Limit for the returned rows. The default is 100."
+                        },
+                        "zone": {
+                            "type": "string",
+                            "description": "A time zone such as Europe/Berlin. The default is the zone of the database."
                         }
                     },
                     "required": ["query"]
@@ -165,6 +172,11 @@ impl Server {
                     max_memory: self.max_memory,
                     timeout: Some(self.max_time),
                     can_read_history: author.is_some(),
+                    zone: args
+                        .zone
+                        .map(|name| Zone::find(&name))
+                        .transpose()
+                        .map_err(Error::from)?,
                 };
                 let text = self.db.query(&args.query, &options)?.into_json_within(MAX_TEXT);
                 text.ok_or_else(|| {
@@ -220,7 +232,7 @@ fn write_tool() -> Tool {
                             "insert", "update", "delete", "create_collection", "create_index",
                             "set_rules", "set_choices", "set_numbers",
                             "set_currency", "set_checks", "set_computed",
-                            "set_unique_together", "undo"
+                            "set_unique_together", "set_time_zone", "undo"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
@@ -228,6 +240,7 @@ fn write_tool() -> Tool {
                             "type": "integer",
                             "description": "For undo: the number of the change to take back. The history tool shows it"
                         },
+                        "zone": { "type": "string", "description": "For set_time_zone: a name such as Europe/Berlin" },
                         "record": {
                             "type": "object",
                             "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id."

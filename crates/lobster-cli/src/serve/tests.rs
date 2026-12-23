@@ -244,6 +244,33 @@ async fn a_long_query_stops_and_the_others_continue() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_query_uses_the_time_zone_of_the_database_or_its_own() {
+    let server = Server::start().await;
+    let write = r#"{"changes": [
+        {"op": "set_time_zone", "zone": "Europe/Berlin"},
+        {"op": "create_collection", "collection": "visits",
+         "fields": [{"name": "start", "type": "timestamp"}]},
+        {"op": "insert", "collection": "visits", "record": {"start": "2027-01-01T00:30"}}
+    ]}"#;
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", write).await;
+    assert_eq!(status, 200, "{answer}");
+    let (_, schema) = server.send(Role::Read, "GET", "/v1/describe", "").await;
+    assert!(schema.contains("time zone: Europe/Berlin"), "{schema}");
+    for (zone, status, part) in [
+        ("null", 200, r#"[["2026-12-31T23:30:00Z",2027]]"#),
+        ("\"UTC\"", 200, r#"[["2026-12-31T23:30:00Z",2026]]"#),
+        ("\"Mars/Base\"", 400, "unknown time zone"),
+    ] {
+        let query =
+            format!(r#"{{"query": "visits | select start, y = year(start)", "zone": {zone}}}"#);
+        let (got, answer) = server.send(Role::Read, "POST", "/v1/query", &query).await;
+        assert_eq!(got, status, "{answer}");
+        assert!(answer.contains(part), "{answer}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_write_follows_the_rules_and_shows_the_defaults() {
     let server = Server::start().await;
     let write = async |changes: Json| {

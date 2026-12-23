@@ -486,10 +486,11 @@ fn first_axes(options: &[Axis]) -> Option<[Axis; 3]> {
 }
 
 fn load(db: &Database, query: &str, dates: [bool; 3]) -> Option<Data> {
+    let zone = db.read().ok()?.catalog().zone().ok()?;
     let rows = db.query(query, &QueryOptions::default()).ok()?.rows;
     let number = |i: usize, value: &Value<'_>| match value {
         Value::Date(date) if dates[i] => Some(f64::from(date.days())),
-        Value::Timestamp(time) if dates[i] => Some(f64::from(time.date().days())),
+        Value::Timestamp(time) if dates[i] => Some(f64::from(zone.date(*time).days())),
         value => value.as_f64().filter(|v| v.is_finite()),
     };
     let mut data = Data { step: rows.len().div_ceil(MAX_POINTS).max(1), ..Data::default() };
@@ -504,7 +505,7 @@ fn load(db: &Database, query: &str, dates: [bool; 3]) -> Option<Data> {
         };
         data.ids.push(id as u64);
         data.values.push([x, y, z]);
-        let name = row.get(4).map(grid::text).unwrap_or_default();
+        let name = row.get(4).map(|name| grid::text(name, zone)).unwrap_or_default();
         let at = names.iter().position(|(n, _)| *n == name).unwrap_or_else(|| {
             names.push((name, 0));
             names.len() - 1

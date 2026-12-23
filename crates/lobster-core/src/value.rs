@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::error::InputError;
-use crate::{Choices, Currency, Date, Decimal, Timestamp};
+use crate::{Choices, Currency, Date, Decimal, Timestamp, Zone};
 
 /// The type of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,8 +220,9 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// Reads text as a value of type `ty`. Empty text is null, except for strings.
-    pub fn from_text(text: &'a str, ty: &'a Type) -> Result<Self, InputError> {
+    /// Reads text as a value of type `ty`. Empty text is null, except for strings. A time without
+    /// an offset is a local time of `zone`.
+    pub fn from_text(text: &'a str, ty: &'a Type, zone: Zone) -> Result<Self, InputError> {
         if text.is_empty() && *ty != Type::String {
             return Ok(Self::Null);
         }
@@ -237,7 +238,7 @@ impl<'a> Value<'a> {
                 _ => None,
             },
             Type::Date => text.parse().ok().map(Self::Date),
-            Type::Timestamp => text.parse().ok().map(Self::Timestamp),
+            Type::Timestamp => Timestamp::read(text, zone).map(Self::Timestamp),
             Type::Json => {
                 serde_json::from_str::<Json>(text).ok().map(|_| Self::Json(Cow::Borrowed(text)))
             }
@@ -246,8 +247,8 @@ impl<'a> Value<'a> {
         value.ok_or_else(|| mismatch(&format!("'{text}'"), ty))
     }
 
-    /// Converts a JSON value to type `ty`.
-    pub fn from_json(json: &'a Json, ty: &'a Type) -> Result<Self, InputError> {
+    /// Converts a JSON value to type `ty`, see [`Value::from_text`].
+    pub fn from_json(json: &'a Json, ty: &'a Type, zone: Zone) -> Result<Self, InputError> {
         match (json, ty) {
             (Json::Null, _) => Ok(Self::Null),
             (_, Type::Json) => Ok(Self::Json(Cow::Owned(json.to_string()))),
@@ -265,7 +266,7 @@ impl<'a> Value<'a> {
             (Json::Number(n), Type::Int | Type::Link(_)) => {
                 n.as_i64().map(Self::Int).ok_or_else(|| mismatch(&n.to_string(), ty))
             }
-            (Json::String(s), _) => Self::from_text(s, ty),
+            (Json::String(s), _) => Self::from_text(s, ty, zone),
             _ => Err(mismatch(&json.to_string(), ty)),
         }
     }

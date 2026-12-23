@@ -321,6 +321,34 @@ fn an_existing_field_gets_an_index() {
 }
 
 #[test]
+fn a_time_zone_changes_the_shown_times() {
+    let mut shop = Shop::new("zones");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        writer.create_collection("visits", vec![Field::new("start", Type::Timestamp)])?;
+        let start = "2026-12-31T23:30:00Z".parse().unwrap();
+        writer.insert("visits", None, &[Value::Timestamp(start)]).map(drop)
+    })
+    .unwrap();
+    shop.go(Action::Browse { collection: "visits".into(), filter: String::new() });
+    shop.click("Time zone: UTC");
+    let search = shop.ui.get_by_role_and_label(Role::TextInput, "City or region");
+    search.focus();
+    shop.settle();
+    shop.ui.get_by_role_and_label(Role::TextInput, "City or region").type_text("kathm");
+    shop.settle();
+    shop.click("Asia/Kathmandu");
+    assert!(shop.has("The time zone is Asia/Kathmandu now"));
+    assert!(shop.has("2027-01-01 05:15:00+05:45"));
+
+    // The form reads the text that it shows, and also a local time.
+    shop.show("visits", 1);
+    shop.click("Edit");
+    shop.click("Save changes");
+    assert_eq!(shop.value("visits | select start"), "2026-12-31T23:30:00Z");
+}
+
+#[test]
 fn an_existing_field_gets_choices_and_a_currency() {
     let mut shop = Shop::new("retype");
     let db = shop.ui.state_mut().workspace().database().clone();

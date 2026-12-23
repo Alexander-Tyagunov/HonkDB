@@ -65,6 +65,7 @@ fn use_database() -> Option<()> {
         max_memory: 64 << 20,
         timeout: Some(Duration::from_secs(5)),
         can_read_history: true,
+        zone: None,
     };
     let db = Database::open(&*PATH).ok()?;
     let snapshot = db.read().ok()?;

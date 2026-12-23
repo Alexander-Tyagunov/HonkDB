@@ -17,7 +17,7 @@ use super::parser::AS_OF;
 use crate::database::damaged_schema;
 use crate::history::{State, all_of, parts};
 use crate::{
-    Catalog, Collection, InputError, Result, Snapshot, Timestamp, Type, Value, keys, record,
+    Catalog, Collection, InputError, Result, Snapshot, Timestamp, Type, Value, Zone, keys, record,
 };
 
 /// An earlier state of the database.
@@ -30,13 +30,18 @@ pub(crate) enum Moment {
 }
 
 /// Reads the time of a query.
-pub(super) fn moment(catalog: &Catalog, source: &Collection, as_of: &AsOf) -> bind::Result<Moment> {
+pub(super) fn moment(
+    catalog: &Catalog,
+    source: &Collection,
+    as_of: &AsOf,
+    zone: Zone,
+) -> bind::Result<Moment> {
     let expr = match as_of {
         AsOf::Change(change) => return Ok(Moment::After(*change)),
         AsOf::Time(expr) => expr,
     };
     // The time is the same for all records, so it cannot use a field.
-    let mut binder = Binder::new(catalog, source);
+    let mut binder = Binder::new(catalog, source, zone);
     binder.scope.clear();
     binder.source = None;
     let wrong =
@@ -46,13 +51,13 @@ pub(super) fn moment(catalog: &Catalog, source: &Collection, as_of: &AsOf) -> bi
         _ => return Err(wrong()),
     };
     let value = match &value {
-        Value::Str(text) => Value::from_text(text, &Type::Date)
-            .or_else(|_| Value::from_text(text, &Type::Timestamp))
+        Value::Str(text) => Value::from_text(text, &Type::Date, zone)
+            .or_else(|_| Value::from_text(text, &Type::Timestamp, zone))
             .map_err(|_| wrong())?,
         other => other.borrow(),
     };
     match value {
-        Value::Date(date) => Ok(Moment::At(date.last_moment())),
+        Value::Date(date) => Ok(Moment::At(zone.last_moment(date))),
         Value::Timestamp(at) => Ok(Moment::At(at)),
         _ => Err(wrong()),
     }

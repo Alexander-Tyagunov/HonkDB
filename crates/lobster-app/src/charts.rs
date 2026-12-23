@@ -2,7 +2,7 @@
 
 use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
 
-use crate::grid::{self, record_name, with_separators};
+use crate::grid::{self, record_name, with_separators, zone};
 use crate::relief::{self, Table};
 use crate::scale::{exact, month_name, month_of, parse_month, short};
 
@@ -171,7 +171,7 @@ fn groups(snapshot: &Snapshot, query: &str, link: Option<&str>) -> Option<Vec<(S
                 // Two customers can have the same name.
                 format!("{} ({id})", record_name(snapshot, target, *id))
             }
-            (value, _) => grid::text(value),
+            (value, _) => grid::text(value, zone(snapshot)),
         };
         (name, row[1].as_f64().unwrap_or_default())
     });
@@ -243,7 +243,7 @@ fn ends(snapshot: &Snapshot, name: &str, field: &str) -> Option<(i64, i64, (bool
     let ends = run(snapshot, &format!("{name} | agg a = min({field}), b = max({field})"))?;
     let day = |i: usize| match ends.rows.first()?.get(i)? {
         Value::Date(date) => Some(*date),
-        Value::Timestamp(time) => Some(time.date()),
+        Value::Timestamp(time) => Some(zone(snapshot).date(*time)),
         _ => None,
     };
     let (first, last) = (day(0)?, day(1)?);

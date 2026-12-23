@@ -10,7 +10,7 @@ use crate::database::damaged_schema;
 use crate::error::InputError;
 use crate::record::Reader;
 use crate::writer::Writer;
-use crate::{Collection, Date, Field, Result, Timestamp, Type, Value, keys};
+use crate::{Collection, Field, Result, Timestamp, Type, Value, Zone, keys};
 
 /// The number of ids in an error about records that break a rule.
 pub(crate) const SHOWN: usize = 10;
@@ -45,16 +45,16 @@ impl Field {
     }
 
     /// The value that a new record gets when it does not have this field.
-    pub fn default_now(&self) -> std::result::Result<Value<'_>, InputError> {
+    pub fn default_now(&self, zone: Zone) -> std::result::Result<Value<'_>, InputError> {
         match (&self.default, &self.ty) {
             (None, _) => Ok(Value::Null),
             (Some(Json::String(text)), Type::Date) if text == "today()" => {
-                Ok(Value::Date(Date::today()))
+                Ok(Value::Date(zone.today()))
             }
             (Some(Json::String(text)), Type::Timestamp) if text == "now()" => {
                 Ok(Value::Timestamp(Timestamp::now()))
             }
-            (Some(json), ty) => Value::from_json(json, ty),
+            (Some(json), ty) => Value::from_json(json, ty, zone),
         }
     }
 
@@ -73,7 +73,7 @@ impl Field {
             ))
             .hint("the second record with the default value would always fail"));
         }
-        let value = self.default_now().map_err(|mut error| {
+        let value = self.default_now(Zone::UTC).map_err(|mut error| {
             error.message = format!("the default of '{name}': {}", error.message);
             error
         })?;
@@ -86,8 +86,8 @@ impl Field {
 
 impl Collection {
     /// The values of a new record without any field.
-    pub fn defaults(&self) -> Result<Vec<Value<'_>>> {
-        self.fields.iter().map(|field| Ok(field.default_now()?)).collect()
+    pub fn defaults(&self, zone: Zone) -> Result<Vec<Value<'_>>> {
+        self.fields.iter().map(|field| Ok(field.default_now(zone)?)).collect()
     }
 }
 

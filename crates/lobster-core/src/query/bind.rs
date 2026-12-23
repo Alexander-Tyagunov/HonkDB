@@ -2,11 +2,11 @@
 
 use super::ast::{self, BinaryOp, ExprKind, Name, Span};
 use super::expr::{Expr, Hop};
-use super::functions;
+use super::functions::{self, Step, move_date};
 use super::past::{self, Moment};
 use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::InputError;
-use crate::{Catalog, Collection, Date, Field, ID, Timestamp, Type, Value};
+use crate::{Catalog, Collection, Field, ID, Timestamp, Type, Value, Zone};
 
 pub(super) type Result<T> = std::result::Result<T, InputError>;
 
@@ -68,12 +68,12 @@ const AGGREGATES: [(&str, AggFunc); 5] = [
     ("max", AggFunc::Max),
 ];
 
-pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query) -> Result<Bound<'c>> {
+pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query, zone: Zone) -> Result<Bound<'c>> {
     let source =
         catalog.collection(&query.source.text).map_err(|e| e.at(query.source.span.clone()))?;
     let moment =
-        query.as_of.as_ref().map(|as_of| past::moment(catalog, source, as_of)).transpose()?;
-    let mut binder = Binder::new(catalog, source);
+        query.as_of.as_ref().map(|as_of| past::moment(catalog, source, as_of, zone)).transpose()?;
+    let mut binder = Binder::new(catalog, source, zone);
     let mut stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
     binder.add_computed(&mut stages)?;
     let Binder { linked, reverse, scope: columns, .. } = binder;
@@ -85,6 +85,7 @@ pub(super) type Typed = (Expr, Option<Type>);
 
 pub(super) struct Binder<'c> {
     pub(super) catalog: &'c Catalog,
+    pub(super) zone: Zone,
     /// The source collection. After `select` or `agg`, a row is no longer a record.
     pub(super) source: Option<&'c Collection>,
     pub(super) linked: Vec<&'c Collection>,
@@ -100,12 +101,13 @@ pub(super) struct Binder<'c> {
 }
 
 impl<'c> Binder<'c> {
-    pub(super) fn new(catalog: &'c Catalog, source: &'c Collection) -> Self {
+    pub(super) fn new(catalog: &'c Catalog, source: &'c Collection, zone: Zone) -> Self {
         let id = Column { name: ID.to_owned(), ty: Type::Int };
         let column = |f: &Field| Column { name: f.name.clone(), ty: f.ty.clone() };
         let scope = std::iter::once(id).chain(source.fields.iter().map(column)).collect();
         Self {
             catalog,
+            zone,
             source: Some(source),
             linked: Vec::new(),
             reverse: Vec::new(),
@@ -267,7 +269,7 @@ impl<'c> Binder<'c> {
                         fold(*op, left.0, right.0, Some(Type::Bool), span)
                     }
                     _ => {
-                        let (l, r) = unify(left, right, span)?;
+                        let (l, r) = unify(left, right, span, self.zone)?;
                         fold(*op, l, r, Some(Type::Bool), span)
                     }
                 }
@@ -277,12 +279,21 @@ impl<'c> Binder<'c> {
                 let mut values = Vec::with_capacity(list.len());
                 for item in list {
                     let typed = self.expr(item).map_err(|error| quote_hint(error, item))?;
-                    let (_, value) = unify((inner.clone(), ty.clone()), typed, &item.span)?;
-                    let Expr::Const(value) = value else {
+                    let sides = unify((inner.clone(), ty.clone()), typed, &item.span, self.zone)?;
+                    let Expr::Const(value) = sides.1 else {
                         let error = InputError::new("a list can contain only values");
                         return Err(error.at(item.span.clone()));
                     };
-                    values.push(value);
+                    match value {
+                        // A moment is equal to a day only at its start.
+                        Value::Timestamp(at) if ty == Some(Type::Date) => {
+                            let date = self.zone.date(at);
+                            if self.zone.midnight(date) == at {
+                                values.push(Value::Date(date));
+                            }
+                        }
+                        value => values.push(value),
+                    }
                 }
                 Ok((Expr::In(Box::new(inner), values), Some(Type::Bool)))
             }
@@ -345,6 +356,9 @@ impl<'c> Binder<'c> {
             (Some(a), Some(Type::Int))
                 if moment(a) && matches!(op, BinaryOp::Add | BinaryOp::Sub) =>
             {
+                if *a == Type::Timestamp {
+                    return self.move_days(op, l.0, r.0, span);
+                }
                 Some(a.clone())
             }
             (Some(a), Some(b)) => {
@@ -354,6 +368,24 @@ impl<'c> Binder<'c> {
             }
         };
         fold(op, l.0, r.0, ty, span)
+    }
+
+    /// Moves a timestamp by days of the calendar, so its local time stays the same.
+    fn move_days(&self, op: BinaryOp, at: Expr, days: Expr, span: &Span) -> Result<Typed> {
+        let ty = Some(Type::Timestamp);
+        let zero = Expr::Const(Value::Int(0));
+        let days = match (op, days) {
+            (BinaryOp::Sub, days @ Expr::Const(_)) => fold(op, zero, days, None, span)?.0,
+            (BinaryOp::Sub, days) => Expr::Negate(Box::new(days)),
+            (_, days) => days,
+        };
+        Ok(match (at, days) {
+            (Expr::Const(at), Expr::Const(days)) => {
+                let moved = move_date(Step::Days, &at, &days, self.zone);
+                (Expr::Const(moved.map_err(|error| error.at(span.clone()))?), ty)
+            }
+            (at, days) => (Expr::Move(Step::Days, Box::new(at), Box::new(days)), ty),
+        })
     }
 
     /// `has(orders)` is true when an order links to the record. `has(orders.buyer)` selects one
@@ -421,7 +453,7 @@ impl<'c> Binder<'c> {
         self.uses_clock |= matches!(lower.as_str(), "today" | "now");
         match (lower.as_str(), args) {
             ("today", []) => {
-                return Ok((Expr::Const(Value::Date(Date::today())), Some(Type::Date)));
+                return Ok((Expr::Const(Value::Date(self.zone.today())), Some(Type::Date)));
             }
             ("now", []) => {
                 let now = Value::Timestamp(Timestamp::now());
@@ -436,7 +468,7 @@ impl<'c> Binder<'c> {
                 .at(span.clone()));
         }
         let args = args.iter().map(|arg| self.expr(arg)).collect::<Result<_>>()?;
-        functions::bind(name, args, span)
+        functions::bind(name, args, span, self.zone)
     }
 }
 

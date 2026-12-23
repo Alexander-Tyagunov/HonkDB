@@ -294,7 +294,7 @@ fn show_difference(ui: &mut Ui, snapshot: &Snapshot, record: RecordChange) {
         let ty = schema.and_then(|s| Some(&s.fields[s.field(name).ok()?].ty));
         match (value, ty) {
             (Value::Int(id), Some(Type::Link(target))) => record_name(snapshot, target, *id),
-            _ => grid::text(value),
+            _ => grid::text(value, grid::zone(snapshot)),
         }
     };
     for (name, _) in names {

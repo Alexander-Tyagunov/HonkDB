@@ -15,7 +15,7 @@ use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Method, Request, Response, StatusCode};
-use lobster_core::{Database, Error, QueryOptions, StoreError, Timestamp};
+use lobster_core::{Database, Error, QueryOptions, StoreError, Timestamp, Zone};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
@@ -373,9 +373,12 @@ impl App {
         struct Args {
             query: String,
             max_rows: Option<usize>,
+            zone: Option<String>,
         }
         let args: Args = parse(body)?;
+        let zone = args.zone.map(|name| Zone::find(&name)).transpose();
         let options = QueryOptions {
+            zone: zone.map_err(|error| self.failed(&error.into()))?,
             max_rows: args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),

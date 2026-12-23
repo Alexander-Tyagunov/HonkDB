@@ -37,12 +37,12 @@ collection invoices
 | Feature | Now | Next | Milestone |
 |---|---|---|---|
 | Dates | plus and minus days, `add_months`, `workdays`, `year` `quarter` `month` `week` `weekday` | `workdays` with holidays | F |
-| Timestamps and time zones | UTC only; `today()` is the UTC day | zone of the database, `date(t, zone)`, `appointment` type | F |
+| Timestamps and time zones | a zone for the database, or for one query | `date(t, zone)`, `appointment` type | F |
 | Choices (enums) | `choice [...]` with stable numbers and an order | | F |
 | Money | `money EUR`, exact | `money` with a currency for each value | F |
 | Required, unique, checks | `required`, `unique`, `unique (a, b)`, `check`; links must exist | | F |
 | Defaults and computed fields | `= value`, `= today()`, `= now()`, `:= expression` | `= expression`; an index on a computed field, and its use over a link | F |
-| Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps | the year in the zone of the database, not UTC | F |
+| Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps, the year in the zone of the database | | F |
 | Files | no | `file` type, stored in the database, with a size limit | F |
 | Trash and restore | an undo of the delete, for 90 days | | |
 | History and audit | who, when, why, before and after; undo; `purge`; `as of` | - | M3 |
@@ -288,5 +288,3 @@ opens a version 1 file and changes it only when you use a new feature. Before th
 
 - How Airtable limits the time of one automation, and in which order automations run.
 - Whether the tax law of each EU country permits a gap in invoice numbers.
-- The date libraries and the source of the time zone data. This is a new dependency of `lobster-core`,
-  so it needs the approval of the owner.

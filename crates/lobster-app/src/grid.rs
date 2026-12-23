@@ -3,7 +3,7 @@
 use eframe::egui::{Align, Frame, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
-use lobster_core::{ID, QueryResult, Snapshot, Type, Value};
+use lobster_core::{ID, QueryResult, Snapshot, Type, Value, Zone};
 
 use crate::app::Action;
 use crate::theme::{icons, note, palette};
@@ -16,9 +16,18 @@ pub fn is_number(ty: &Type) -> bool {
     matches!(ty, Type::Int | Type::Float | Type::Decimal | Type::Money(_))
 }
 
-/// The text of a value. Null is empty.
-pub fn text(value: &Value<'_>) -> String {
-    if value.is_null() { String::new() } else { value.to_string() }
+/// The text of a value. Null is empty, and a time is a local time with its offset.
+pub fn text(value: &Value<'_>, zone: Zone) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::Timestamp(at) => zone.show(*at).replacen('T', " ", 1),
+        value => value.to_string(),
+    }
+}
+
+/// The time zone in which the app shows the database.
+pub fn zone(snapshot: &Snapshot) -> Zone {
+    snapshot.catalog().zone().unwrap_or(Zone::UTC)
 }
 
 /// Adds separators to the digits: `31500` becomes `31,500`.
@@ -43,7 +52,7 @@ pub fn record_name(snapshot: &Snapshot, collection: &str, id: i64) -> String {
         let named = schema.fields.iter().find(|f| ["name", "title"].contains(&f.name.as_str()));
         let field = named.or(schema.fields.first()).filter(|f| f.ty == Type::String)?;
         let record = snapshot.get(collection, u64::try_from(id).ok()?).ok()??;
-        let name = text(&record.value(&field.name).ok()?);
+        let name = text(&record.value(&field.name).ok()?, zone(snapshot));
         (!name.is_empty()).then_some(name)
     };
     name().unwrap_or_else(|| format!("{collection} {id}"))
@@ -62,8 +71,8 @@ pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> O
             }
         }
         (Type::Money(_), Value::Decimal(_)) => plain(ui, with_separators(&value.show(ty))),
-        (Type::Int | Type::Decimal, value) => plain(ui, text(value)),
-        (_, value) => plain(ui, text(value).replace('\n', " ")),
+        (Type::Int | Type::Decimal, value) => plain(ui, text(value, zone(snapshot))),
+        (_, value) => plain(ui, text(value, zone(snapshot)).replace('\n', " ")),
     }
     action
 }
@@ -125,7 +134,7 @@ impl Grid<'_> {
         // The smallest width and the best width.
         let limits = |(name, ty): &(&str, &Type)| match ty {
             _ if *name == ID => (48.0, 64.0),
-            Type::Timestamp => (150.0, 170.0),
+            Type::Timestamp => (170.0, 200.0),
             Type::Bool => (60.0, 80.0),
             Type::String | Type::Json | Type::Link(_) => (90.0, 150.0),
             _ => (84.0, 104.0),

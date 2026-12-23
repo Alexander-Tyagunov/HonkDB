@@ -15,6 +15,7 @@ lobster-import.workspace = true
 bytemuck.workspace = true
 eframe.workspace = true
 egui-phosphor.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-bundle-always"] }
 egui_extras.workspace = true
 rfd.workspace = true
 

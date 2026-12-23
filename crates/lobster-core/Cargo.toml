@@ -10,6 +10,8 @@ repository.workspace = true
 
 [dependencies]
 lobster-store.workspace = true
+jiff.workspace = true
+jiff-tzdb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

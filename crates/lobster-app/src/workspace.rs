@@ -23,6 +23,7 @@ use crate::schema::{Answer, NewCollection};
 use crate::space::Space;
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, caption, heading, icon_button, is_narrow, nav, tabs};
+use crate::zones::Zones;
 
 pub struct Workspace {
     db: Database,
@@ -39,6 +40,7 @@ pub struct Workspace {
     new_collection: Option<NewCollection>,
     pub indexes: Option<Indexes>,
     pub rules: Option<Rules>,
+    zones: Option<Zones>,
     menu: CommandMenu,
 }
 
@@ -80,6 +82,7 @@ impl Workspace {
             record: None,
             new_collection: None,
             indexes: None,
+            zones: None,
             rules: None,
         }
     }
@@ -178,6 +181,16 @@ impl Workspace {
                 }
             }
         }
+        if let Some(dialog) = &mut self.zones {
+            match dialog.show(ui, &self.db, snapshot.catalog()) {
+                Answer::Open => {}
+                Answer::Cancelled => self.zones = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    self.zones = None;
+                }
+            }
+        }
         actions
     }
 
@@ -250,7 +263,7 @@ impl Workspace {
                 });
             });
             let is_old = self.db.is_old_format();
-            let height = (ui.available_height() - if is_old { 82.0 } else { 46.0 }).max(60.0);
+            let height = (ui.available_height() - if is_old { 118.0 } else { 82.0 }).max(60.0);
             ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 self.show_collections(ui, snapshot);
             });
@@ -262,6 +275,10 @@ impl Workspace {
                     .clicked()
             {
                 actions.push(Action::Upgrade);
+            }
+            let zone = snapshot.catalog().zone().map_or("", |zone| zone.name());
+            if button(ui, icon::GLOBE, &format!("Time zone: {zone}"), Look::Ghost).clicked() {
+                self.zones = Some(Zones::default());
             }
             if button(ui, icon::SIGN_OUT, "Close database", Look::Ghost).clicked() {
                 actions.push(Action::Close);
@@ -333,7 +350,7 @@ impl Workspace {
                         button(ui, icon::PLUS, "Add a record", Look::Main)
                     };
                     if add.clicked() {
-                        self.record = Some(RecordPanel::add(schema));
+                        self.record = Some(RecordPanel::add(schema, crate::grid::zone(snapshot)));
                     }
                 });
                 if icon_button(ui, icon::LIGHTNING, "Faster searches").clicked() {

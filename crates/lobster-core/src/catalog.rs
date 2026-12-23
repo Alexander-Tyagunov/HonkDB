@@ -8,7 +8,7 @@ use serde_json::Value as Json;
 use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
 use crate::history::History;
-use crate::{Check, Computed, Together, Type};
+use crate::{Check, Computed, Together, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -165,6 +165,9 @@ pub struct Catalog {
     /// How long the database keeps its history, or `None` without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<History>,
+    /// The time zone, or `None` for UTC, see [`Catalog::zone`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<ZoneSetting>,
 }
 
 impl Catalog {
@@ -182,6 +185,7 @@ impl Catalog {
         if names.len() != count || numbers.len() != count || u32::try_from(count).is_err() {
             return Err(InputError::new("two collections are the same"));
         }
+        self.zone()?;
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;

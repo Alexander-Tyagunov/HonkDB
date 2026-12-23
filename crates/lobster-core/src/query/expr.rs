@@ -12,7 +12,7 @@ use super::functions::{Func, Step, call, move_date};
 use super::past::Past;
 use crate::error::InputError;
 use crate::record::{Reader, stored_text_is};
-use crate::{Choices, Collection, Decimal, Result, Value, keys};
+use crate::{Choices, Collection, Decimal, Result, Value, Zone, keys};
 
 /// Linked records to keep in memory during one query.
 const MAX_LINKS: usize = 1 << 16;
@@ -75,13 +75,18 @@ pub(crate) struct Links<'s> {
     reverse: Vec<Tree<'s>>,
     /// The records of an earlier time.
     pub(super) past: Option<Past>,
+    zone: Zone,
     cache: RefCell<LinkCache>,
     bytes: Cell<usize>,
 }
 
 impl<'s> Links<'s> {
-    pub(crate) fn new(trees: Vec<(&'s Collection, Tree<'s>)>, reverse: Vec<Tree<'s>>) -> Self {
-        Self { trees, reverse, past: None, cache: RefCell::default(), bytes: Cell::new(0) }
+    pub(crate) fn new(
+        trees: Vec<(&'s Collection, Tree<'s>)>,
+        reverse: Vec<Tree<'s>>,
+        zone: Zone,
+    ) -> Self {
+        Self { trees, reverse, past: None, zone, cache: RefCell::default(), bytes: Cell::new(0) }
     }
 
     /// Looks in the index of a link for a record that links to `id`.
@@ -146,9 +151,9 @@ impl Expr {
                 let value = inner.eval(row, links)?;
                 Value::Bool(list.iter().any(|item| equal(&value, item)))
             }
-            Self::Call(func, inner) => call(*func, inner.eval(row, links)?),
+            Self::Call(func, inner) => call(*func, inner.eval(row, links)?, links.zone),
             Self::Move(step, date, n) => {
-                move_date(*step, &date.eval(row, links)?, &n.eval(row, links)?)?
+                move_date(*step, &date.eval(row, links)?, &n.eval(row, links)?, links.zone)?
             }
             Self::Has(reverse) => Value::Bool(links.has(*reverse, &row.column(0)?)?),
         })
@@ -237,9 +242,6 @@ fn arithmetic(op: BinaryOp, a: &Value<'_>, b: &Value<'_>) -> Result<Value<'stati
             .and_then(|days| i64::from(a.0).checked_add(days))
             .and_then(crate::Date::from_days)
             .map(Value::Date),
-        (Value::Timestamp(a), Value::Int(days)) => {
-            signed(op, *days).and_then(|days| a.checked_add_days(days)).map(Value::Timestamp)
-        }
         _ => match (as_decimal(a), as_decimal(b)) {
             (Some(_), Some(Decimal(0))) if op == Div => return Ok(Value::Null),
             (Some(a), Some(b)) => match op {

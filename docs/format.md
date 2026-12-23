@@ -42,6 +42,7 @@ would lose the last commit.
 | `computed` | fields that a query computes from the other fields of the record |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
 | `history` | who changed which records, and how they were before |
+| `time_zone` | the time zone of the database, when it is not UTC |
 | `money` | fields with amounts of one currency |
 | `rules` | fields that are required or unique, or have a default value or automatic numbers |
 | `unique_together` | groups of fields that are unique together, each with an index |
@@ -172,6 +173,10 @@ A field in the schema has a name, a type and `indexed`. It can also have `requir
 `default` and `auto`, the template of automatic numbers. The period of a number is `2026`, `2026-12` or
 empty, from the parts `{year}` and `{month}` of the template. The text `today()` is the default of a date for the current day, and `now()` the one of a
 timestamp for the current time. A field with an unknown word is not valid.
+
+`zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
+the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so
+another zone does not change the records. A program that does not know the name does not open the file.
 
 The type of a choice field has its list: `choice [draft, "a, b", paid#7]`. A name with one of `, " [ ] #`
 is a JSON string. The number after `#` is the number of the choice; without it, the number is the

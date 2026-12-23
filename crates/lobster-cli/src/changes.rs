@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use lobster_core::{
     Check, Computed, Database, Error, Field, History, InputError, Replace, Result, State, Value,
-    Writer,
+    Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
@@ -118,6 +118,10 @@ enum Change {
         collection: String,
         id: u64,
     },
+    /// Sets the time zone of the database, for example `Europe/Berlin`.
+    SetTimeZone {
+        zone: String,
+    },
     /// Keeps the history for this many days, or forever without a number.
     KeepHistory {
         days: Option<u32>,
@@ -145,11 +149,12 @@ fn insert(
     saved: &mut Saved,
 ) -> Result<()> {
     let mut defaults = Map::new();
+    let zone = writer.catalog().zone()?;
     for field in &writer.catalog().collection(collection)?.fields {
         if let Some(value) = &field.default
             && !record.contains_key(&field.name)
         {
-            let value = match field.default_now()? {
+            let value = match field.default_now(zone)? {
                 now @ (Value::Date(_) | Value::Timestamp(_)) => now.to_string().into(),
                 _ => value.clone(),
             };
@@ -292,6 +297,9 @@ impl Changes {
                 }
                 Change::KeepHistory { days } => writer.set_history(Some(History { days: *days })),
                 Change::RemoveHistory => writer.set_history(None),
+                Change::SetTimeZone { zone } => {
+                    Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
+                }
             };
             result.map_err(|error| match error {
                 Error::Input(mut input) => {

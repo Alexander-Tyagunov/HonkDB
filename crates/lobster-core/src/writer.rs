@@ -13,7 +13,7 @@ use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
 use crate::record::{self, Reader};
 use crate::rules::check_required;
-use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, keys};
+use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, keys};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
 const MAX_ID: u64 = i64::MAX as u64 - 1;
@@ -211,8 +211,9 @@ impl<'s> Writer<'s> {
     /// Adds a record from a JSON object. Missing fields get their default, or null.
     pub fn insert_json(&mut self, collection: &str, object: &Map<String, Json>) -> Result<u64> {
         let target = self.catalog.collection(collection)?.clone();
-        let mut values = target.defaults()?;
-        for (f, value) in fields_from_json(&target, object)? {
+        let zone = self.catalog.zone()?;
+        let mut values = target.defaults(zone)?;
+        for (f, value) in fields_from_json(&target, object, zone)? {
             values[f] = value;
         }
         self.insert(collection, id_from_json(object)?, &values)
@@ -229,7 +230,8 @@ impl<'s> Writer<'s> {
         if id_from_json(object)?.is_some_and(|new| new != id) {
             return Err(InputError::new("the id of a record cannot change").into());
         }
-        self.update(collection, id, &fields_from_json(&target, object)?)
+        let zone = self.catalog.zone()?;
+        self.update(collection, id, &fields_from_json(&target, object, zone)?)
     }
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
@@ -403,14 +405,16 @@ fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {
 fn fields_from_json<'j>(
     collection: &'j Collection,
     object: &'j Map<String, Json>,
+    zone: Zone,
 ) -> Result<Vec<(usize, Value<'j>)>> {
     let mut values = Vec::with_capacity(object.len());
     for (name, json) in object.iter().filter(|(name, _)| *name != ID) {
         let f = collection.field(name)?;
-        let value = Value::from_json(json, &collection.fields[f].ty).map_err(|mut error| {
-            error.message = format!("field '{name}': {}", error.message);
-            error
-        })?;
+        let value =
+            Value::from_json(json, &collection.fields[f].ty, zone).map_err(|mut error| {
+                error.message = format!("field '{name}': {}", error.message);
+                error
+            })?;
         values.push((f, value));
     }
     Ok(values)

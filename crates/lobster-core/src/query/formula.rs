@@ -5,27 +5,28 @@ use super::bind::{Binder, Column, Result, Stage, Typed};
 use super::expr::{Expr, Links, Row};
 use super::parser;
 use crate::error::InputError;
-use crate::{Catalog, Collection, Computed, Type, Value};
+use crate::{Catalog, Collection, Computed, Type, Value, Zone};
 
 /// The most bytes of computed fields that one query can use. Each use of a name counts.
 const MAX_EXPANDED: usize = 200_000;
 
 /// An expression of the schema with checked types.
 #[derive(Debug)]
-pub(crate) struct Formula(Expr);
+pub(crate) struct Formula(Expr, Zone);
 
 impl Formula {
     /// A condition that gives the same result each day.
     pub(crate) fn condition(catalog: &Catalog, source: &Collection, text: &str) -> Result<Self> {
         let expr = parser::formula(text)?;
-        let mut binder = Binder::new(catalog, source);
+        let zone = catalog.zone()?;
+        let mut binder = Binder::new(catalog, source, zone);
         let bound = binder.condition(&expr)?;
         own_record(&binder)?;
         if binder.uses_clock {
             return Err(InputError::new("a condition cannot use today() or now()")
                 .hint("a correct record would become wrong without a change"));
         }
-        Ok(Self(bound))
+        Ok(Self(bound, zone))
     }
 
     /// The value of a computed field, and its type.
@@ -34,21 +35,22 @@ impl Formula {
         source: &Collection,
         field: &Computed,
     ) -> Result<(Self, Type)> {
-        let (expr, ty, _) = bind_computed(catalog, source, field)?;
-        Ok((Self(expr), ty))
+        let zone = catalog.zone()?;
+        let (expr, ty, _) = bind_computed(catalog, source, field, zone)?;
+        Ok((Self(expr, zone), ty))
     }
 
     pub(crate) fn is_true(&self, id: u64, values: &[Value<'_>]) -> crate::Result<bool> {
-        self.0.is_true(&NewRecord { id, values }, &no_links())
+        self.0.is_true(&NewRecord { id, values }, &no_links(self.1))
     }
 
     pub(crate) fn value(&self, id: u64, values: &[Value<'_>]) -> crate::Result<Value<'static>> {
-        Ok(self.0.eval(&NewRecord { id, values }, &no_links())?.into_owned())
+        Ok(self.0.eval(&NewRecord { id, values }, &no_links(self.1))?.into_owned())
     }
 }
 
-fn no_links() -> Links<'static> {
-    Links::new(Vec::new(), Vec::new())
+fn no_links(zone: Zone) -> Links<'static> {
+    Links::new(Vec::new(), Vec::new(), zone)
 }
 
 fn own_record(binder: &Binder<'_>) -> Result<()> {
@@ -64,10 +66,11 @@ fn bind_computed(
     catalog: &Catalog,
     source: &Collection,
     field: &Computed,
+    zone: Zone,
 ) -> Result<(Expr, Type, bool)> {
     let bind = || {
         let expr = parser::formula(&field.expression)?;
-        let mut binder = Binder::new(catalog, source);
+        let mut binder = Binder::new(catalog, source, zone);
         binder.is_computed = true;
         let (bound, ty) = binder.expr(&expr)?;
         own_record(&binder)?;
@@ -116,7 +119,7 @@ impl<'c> Binder<'c> {
         if self.expanded > MAX_EXPANDED {
             return Err(InputError::new("the query uses computed fields too many times"));
         }
-        let (expr, ty, uses_clock) = bind_computed(self.catalog, source, field)?;
+        let (expr, ty, uses_clock) = bind_computed(self.catalog, source, field, self.zone)?;
         self.uses_clock |= uses_clock;
         Ok((expr, ty))
     }

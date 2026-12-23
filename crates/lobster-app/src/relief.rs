@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicU32;
 use eframe::egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
-use lobster_core::{Collection, Snapshot, Type, Value};
+use lobster_core::{Collection, Snapshot, Type, Value, Zone};
 
 use crate::app::Action;
 use crate::charts::{Measure, categories, full_months, or_empty, plain, run, sentence};
@@ -104,9 +104,9 @@ fn months(
         return None;
     }
     let cells = run(snapshot, &query)?.rows.into_iter().filter_map(|row| {
-        let month = parse_month(&grid::text(&row[0]))?;
+        let month = parse_month(&grid::text(&row[0], Zone::UTC))?;
         let column = usize::try_from(month - first).ok().filter(|_| month <= to)?;
-        Some((column, grid::text(&row[1]), row[2].as_f64()?))
+        Some((column, grid::text(&row[1], Zone::UTC), row[2].as_f64()?))
     });
     let columns = Columns::Months { path: date.to_owned(), first };
     let what =
@@ -146,7 +146,7 @@ fn steps(
     let cells = rows.iter().filter_map(|row| {
         let column = ((number_of(row)? - start) / step) as usize;
         let value = if value.is_empty() { 1.0 } else { row[2].as_f64()? };
-        (column < count).then(|| (column, grid::text(&row[1]), value))
+        (column < count).then(|| (column, grid::text(&row[1], Zone::UTC), value))
     });
     let columns = Columns::Steps { path: number.to_owned(), start, step };
     let measure = if value.is_empty() { Measure::Count.name() } else { measure.name() };

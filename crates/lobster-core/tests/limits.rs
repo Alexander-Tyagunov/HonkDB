@@ -70,7 +70,9 @@ fn json_stays_one_value_on_one_line() {
     let test = TestDb::new("json");
     let mut writer = test.db.write().unwrap();
     writer.create_collection("rows", vec![Field::new("data", Type::Json)]).unwrap();
-    let pretty = Value::from_text("{\n  \"a\": [1,\r\n 2]\n}", &Type::Json).unwrap();
+    let pretty =
+        Value::from_text("{\n  \"a\": [1,\r\n 2]\n}", &Type::Json, lobster_core::Zone::UTC)
+            .unwrap();
     writer.insert("rows", None, &[pretty]).unwrap();
     // Only a damaged file can have this value. It must not add columns or records to the output.
     writer.insert("rows", None, &[Value::Json("1],[2".into())]).unwrap();

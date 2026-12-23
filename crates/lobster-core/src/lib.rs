@@ -40,6 +40,7 @@ mod undo;
 mod upgrade;
 mod value;
 mod writer;
+mod zone;
 
 pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
 pub use check::CheckReport;
@@ -59,3 +60,4 @@ pub use together::Together;
 pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
 pub use writer::Writer;
+pub use zone::{Zone, ZoneSetting};

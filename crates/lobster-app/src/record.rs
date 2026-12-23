@@ -2,7 +2,9 @@
 
 use eframe::egui::{Align, ComboBox, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Choices, Collection, Database, Field, QueryOptions, Snapshot, Type, Value};
+use lobster_core::{
+    Choices, Collection, Database, Field, QueryOptions, Snapshot, Type, Value, Zone,
+};
 
 use crate::app::Action;
 use crate::grid::{self, record_name, with_separators};
@@ -47,12 +49,12 @@ impl RecordPanel {
     }
 
     /// Starts a new record. Its fields have their default values.
-    pub fn add(collection: &Collection) -> Self {
+    pub fn add(collection: &Collection, zone: Zone) -> Self {
         let mut panel = Self::new(collection.name.clone(), 0);
         panel.id = None;
-        let text = |field: &Field| match field.default_now() {
+        let text = |field: &Field| match field.default_now(zone) {
             Ok(Value::Null) | Err(_) => String::new(),
-            Ok(value) => value.to_string(),
+            Ok(value) => grid::text(&value, zone),
         };
         panel.draft = Some(collection.fields.iter().map(text).collect());
         panel
@@ -181,7 +183,7 @@ impl RecordPanel {
                     Type::Money(currency) => {
                         format!("{} {currency}", with_separators(&value.show(ty)))
                     }
-                    _ => grid::text(value),
+                    _ => grid::text(value, grid::zone(snapshot)),
                 };
                 ui.label(RichText::new(text).size(15.0));
             }
@@ -199,7 +201,11 @@ impl RecordPanel {
                 let filter = format!("{} = {id}", field.name);
                 let query = format!("{} | where {filter} | agg n = count()", collection.name);
                 let Ok(result) = snapshot.query(&query, &QueryOptions::default()) else { continue };
-                let count = result.rows.first().map(|row| grid::text(&row[0])).unwrap_or_default();
+                let count = result
+                    .rows
+                    .first()
+                    .map(|row| grid::text(&row[0], Zone::UTC))
+                    .unwrap_or_default();
                 if std::mem::take(&mut is_first) {
                     ui.add_space(14.0);
                     ui.label(title("Linked from", 15.0));
@@ -234,7 +240,12 @@ impl RecordPanel {
                 });
             } else {
                 if button(ui, icon::PENCIL_SIMPLE, "Edit", Look::Quiet).clicked() {
-                    self.draft = Some(values.iter().map(grid::text).collect());
+                    self.draft = Some(
+                        values
+                            .iter()
+                            .map(|value| grid::text(value, grid::zone(snapshot)))
+                            .collect(),
+                    );
                     self.error = None;
                 }
                 self.asks_delete = button(ui, icon::TRASH, "Delete", Look::Ghost).clicked();
@@ -294,7 +305,7 @@ impl RecordPanel {
             let input = if long { TextEdit::multiline(text) } else { TextEdit::singleline(text) };
             let hint = match &field.ty {
                 Type::Date => "2025-01-31".into(),
-                Type::Timestamp => "2025-01-31T10:30:00Z".into(),
+                Type::Timestamp => "2025-01-31 10:30".into(),
                 Type::Bool => "true or false".into(),
                 Type::Link(target) => format!("the id of a record in {target}"),
                 _ => String::new(),
@@ -303,7 +314,7 @@ impl RecordPanel {
             if text.is_empty() {
                 continue;
             }
-            match (Value::from_text(text, &field.ty), &field.ty) {
+            match (Value::from_text(text, &field.ty, grid::zone(snapshot)), &field.ty) {
                 (Ok(Value::Int(id)), Type::Link(target)) => {
                     ui.colored_label(p.muted, record_name(snapshot, target, id));
                 }
@@ -359,9 +370,10 @@ fn save(
     id: Option<u64>,
     draft: &[String],
 ) -> lobster_core::Result<u64> {
+    let zone = db.read()?.catalog().zone()?;
     let mut values = Vec::with_capacity(draft.len());
     for (field, text) in schema.fields.iter().zip(draft) {
-        let value = Value::from_text(text, &field.ty)?;
+        let value = Value::from_text(text, &field.ty, zone)?;
         values.push(if text.is_empty() { Value::Null } else { value });
     }
     let mut writer = db.write()?;

@@ -278,7 +278,7 @@ mod tests {
         let keys = [Expr::Column(0, Vec::new())];
         let arg = Some(Expr::Column(1, Vec::new()));
         let aggs = [Agg { func: AggFunc::Sum, arg }, Agg { func: AggFunc::Count, arg: None }];
-        let links = Links::new(Vec::new(), Vec::new());
+        let links = Links::new(Vec::new(), Vec::new(), crate::Zone::UTC);
         for n in [1, 7, 8, 9, 10, 100] {
             let mut budget = Budget::new(&QueryOptions::default());
             let mut groups = Groups::new(&keys, &aggs);

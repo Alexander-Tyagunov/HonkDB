@@ -22,7 +22,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lobster_core::{Database, Error, InputError, QueryOptions, write_json_text};
+use lobster_core::{Database, Error, InputError, QueryOptions, Zone, write_json_text};
 
 /// A small, fast database in one file.
 #[derive(Parser)]
@@ -74,7 +74,12 @@ enum Command {
         /// Return at most this number of rows
         #[arg(long, default_value_t = usize::MAX, hide_default_value = true)]
         max_rows: usize,
+        /// Use this time zone, and not the one of the database, for example Europe/Berlin
+        #[arg(long)]
+        zone: Option<String>,
     },
+    /// Show the time zone of the database, or set it, for example Europe/Berlin
+    Zone { db: PathBuf, zone: Option<String> },
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -135,9 +140,12 @@ fn run(command: Command) -> Result<ExitCode> {
             backup::restore(&open(&backup)?, &db, replace)?;
         }
         Command::Upgrade { db } => backup::upgrade(&db)?,
-        Command::Query { db, query, max_rows } => {
-            return print_query(&open(&db)?, &query, max_rows);
+        Command::Query { db, query, max_rows, zone } => {
+            let zone = zone.map(|name| Zone::find(&name)).transpose()?;
+            let options = QueryOptions { max_rows, zone, ..QueryOptions::default() };
+            return print_query(&open(&db)?, &query, &options);
         }
+        Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::History(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;
@@ -203,8 +211,8 @@ fn check(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn print_query(db: &Database, query: &str, max_rows: usize) -> Result<ExitCode> {
-    match db.query(query, &QueryOptions { max_rows, ..QueryOptions::default() }) {
+fn print_query(db: &Database, query: &str, options: &QueryOptions) -> Result<ExitCode> {
+    match db.query(query, options) {
         Ok(result) => {
             writeln!(io::stdout(), "{}", result.into_json())?;
             Ok(ExitCode::SUCCESS)

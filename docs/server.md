@@ -45,7 +45,7 @@ each token. Backups do not have the tokens, so make new ones after a restore on 
 | Request | Role | Body | Answer |
 | --- | --- | --- | --- |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
-| `POST /v1/query` | read | `{"query": "...", "max_rows": 100}` | columns, rows and statistics |
+| `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `POST /v1/history` | write | `{}`, or see [the history](#history-and-undo) | who changed what, when and why |
 | `POST /v1/backup` | admin | | the name of the file and its records |
@@ -125,6 +125,9 @@ schema change is checked, but its effect on existing records is not in the list.
   `{"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}`.
   `set_computed` replaces all of them, and `create_collection` also takes `computed`. The expression
   uses only stored fields of its record.
+- `{"op": "set_time_zone", "zone": "Europe/Berlin"}` sets the time zone of the database. It decides when a
+  day starts, for `today()`, for the months of a report and for the year in automatic numbers. Saved
+  times do not change. The rules of all zones are in the program: it never reads those of the computer.
 - `unique_together` are groups of fields. Two records cannot have the same values in all fields of a
   group: `{"op": "set_unique_together", "collection": "budgets", "unique_together": [["customer", "month"]]}`.
   This replaces all groups, and `create_collection` also takes `unique_together`. A record with an

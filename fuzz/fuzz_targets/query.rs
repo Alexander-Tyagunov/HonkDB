@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, Field, History, QueryOptions, Type, Value, stages};
+use lobster_core::{Database, Field, History, QueryOptions, Type, Value, Zone, stages};
 
 static DB: LazyLock<Database> = LazyLock::new(|| {
     let path = std::env::temp_dir().join(format!("lobster-fuzz-query-{}", std::process::id()));
@@ -38,7 +38,7 @@ static DB: LazyLock<Database> = LazyLock::new(|| {
     for limit in 1..=texts.len() + more.len() {
         let values: Vec<Value<'_>> = (types.iter().zip(texts.iter().chain(&more)).enumerate())
             .map(|(i, ((_, ty), text))| match i < limit {
-                true => Value::from_text(text, ty).unwrap(),
+                true => Value::from_text(text, ty, Zone::UTC).unwrap(),
                 false => Value::Null,
             })
             .collect();
@@ -56,11 +56,15 @@ static DB: LazyLock<Database> = LazyLock::new(|| {
 });
 
 fuzz_target!(|text: &str| {
+    // Zones with a clock change, an offset of 45 minutes, and a day that did not exist.
+    let zones = ["UTC", "Europe/Berlin", "Asia/Kathmandu", "Pacific/Apia"];
+    let zone = Zone::find(zones[text.len() % zones.len()]).unwrap();
     let options = QueryOptions {
         max_rows: 1000,
         max_memory: 64 << 20,
         timeout: Some(Duration::from_secs(5)),
         can_read_history: true,
+        zone: Some(zone),
     };
     let _ = stages(text);
     if let Ok(result) = DB.query(text, &options) {

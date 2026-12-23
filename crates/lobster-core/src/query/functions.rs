@@ -4,7 +4,7 @@ use super::ast::{Name, Span};
 use super::expr::{Expr, overflow};
 use super::types::{is_number, is_text};
 use crate::error::InputError;
-use crate::{Date, Timestamp, Type, Value};
+use crate::{Date, Timestamp, Type, Value, Zone};
 
 /// All names, for the hint after a wrong name.
 const FUNCTIONS: [&str; 14] = [
@@ -34,12 +34,16 @@ pub(crate) enum Func {
     Week,
     Weekday,
     Date,
+    /// The first moment of a day.
+    Midnight,
     Round(u32),
 }
 
-/// A move of a date that is not a number of days.
+/// A move of a date or a timestamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
+    /// Days of a timestamp: the local time stays the same, also after a clock change.
+    Days,
     Months,
     /// From Monday to Friday.
     Workdays,
@@ -50,6 +54,7 @@ pub(super) fn bind(
     name: &Name,
     args: Vec<(Expr, Option<Type>)>,
     span: &Span,
+    zone: Zone,
 ) -> Result<(Expr, Option<Type>), InputError> {
     let lower = name.text.to_lowercase();
     if !FUNCTIONS.contains(&lower.as_str()) {
@@ -78,7 +83,7 @@ pub(super) fn bind(
     if let Some((step, hint)) = step {
         let Some((n, Some(Type::Int))) = second.filter(|_| moment) else { return wrong(hint) };
         let expr = match (&arg, &n) {
-            (Expr::Const(date), Expr::Const(n)) => Expr::Const(move_date(step, date, n)?),
+            (Expr::Const(date), Expr::Const(n)) => Expr::Const(move_date(step, date, n, zone)?),
             _ => Expr::Move(step, Box::new(arg), Box::new(n)),
         };
         return Ok((expr, ty));
@@ -103,7 +108,7 @@ pub(super) fn bind(
         _ => return wrong(""),
     };
     let expr = match arg {
-        Expr::Const(value) => Expr::Const(call(func, value).into_owned()),
+        Expr::Const(value) => Expr::Const(call(func, value, zone).into_owned()),
         arg => Expr::Call(func, Box::new(arg)),
     };
     Ok((expr, Some(result)))
@@ -114,26 +119,33 @@ pub(crate) fn move_date(
     step: Step,
     date: &Value<'_>,
     n: &Value<'_>,
+    zone: Zone,
 ) -> Result<Value<'static>, InputError> {
     let Value::Int(n) = *n else { return Ok(Value::Null) };
     let to = |date: Date| match step {
+        Step::Days => i64::from(date.0).checked_add(n).and_then(Date::from_days),
         Step::Months => date.add_months(n),
         Step::Workdays => date.add_workdays(n),
     };
     let moved = match *date {
         Value::Date(date) => to(date).map(Value::Date),
-        Value::Timestamp(at) => to(at.date())
-            .and_then(|date| Timestamp::from_micros(date.midnight().0 + at.micros_of_day()))
-            .map(Value::Timestamp),
+        // Zero steps keep the moment, also when its local time occurs two times.
+        Value::Timestamp(at) if n == 0 => Some(Value::Timestamp(at)),
+        Value::Timestamp(at) => {
+            let local = zone.local(at);
+            to(local.date())
+                .and_then(|date| zone.moment(Timestamp(date.midnight().0 + local.micros_of_day())))
+                .map(Value::Timestamp)
+        }
         _ => return Ok(Value::Null),
     };
     moved.ok_or_else(overflow)
 }
 
-pub(crate) fn call(func: Func, value: Value<'_>) -> Value<'_> {
+pub(crate) fn call(func: Func, value: Value<'_>, zone: Zone) -> Value<'_> {
     let date = match &value {
         Value::Date(date) => Some(*date),
-        Value::Timestamp(at) => Some(at.date()),
+        Value::Timestamp(at) => Some(zone.date(*at)),
         _ => None,
     };
     match (func, value) {
@@ -154,6 +166,7 @@ pub(crate) fn call(func: Func, value: Value<'_>) -> Value<'_> {
             Value::Str(format!("{year:04}-W{week:02}").into())
         }),
         (Func::Weekday, _) => date.map_or(Value::Null, |d| Value::Int(d.weekday())),
+        (Func::Midnight, _) => date.map_or(Value::Null, |d| Value::Timestamp(zone.midnight(d))),
         (Func::Date, _) => date.map_or(Value::Null, Value::Date),
         (Func::Round(digits), Value::Decimal(v)) => Value::Decimal(v.round(digits)),
         (Func::Round(digits), Value::Float(v)) => {

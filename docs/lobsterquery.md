@@ -92,6 +92,20 @@ customers | where email starts_with "ada" or name contains "Ada"
   back in both functions. A timestamp keeps its time.
 - Keywords ignore upper and lower case. Names do not. A comment starts with `#`.
 
+### Time zones
+
+A database has one time zone, which `describe` shows. It is UTC until you set it. A query can use
+another one: `lobster query --zone Asia/Tokyo`, or `zone` in a request.
+
+- The zone decides when a day starts. `today()`, `date(t)`, `year(t)`, `quarter(t)`, `month(t)`,
+  `week(t)` and `weekday(t)` of a timestamp use it.
+- A date compared with a timestamp is the start of that day: `start >= "2026-03-29"`.
+- A time without an offset is a local time: `"2026-03-29T10:30"`. With an offset or `Z`, it is exact.
+- `t + 1` for a timestamp is the same local time on the next day, also when the clocks change between.
+- A local time that occurs two times means the first one. A local time that the clocks skip uses the
+  offset from before the change, so 02:30 becomes 03:30.
+- A result has its timestamps in UTC, with a `Z`. The app shows them as local times with the offset.
+
 ### Links back
 
 - `has(orders)` is true when one or more orders link to the record. It works before `select` and
@@ -100,8 +114,8 @@ customers | where email starts_with "ada" or name contains "Ada"
 
 ### Earlier data
 
-- `orders as of "2025-01-31"` reads the records as they were at the end of that day in UTC. It needs a
-  database that keeps a history, and a time after the start of that history.
+- `orders as of "2025-01-31"` reads the records as they were at the end of that day in the time zone of
+  the database. It needs a database that keeps a history, and a time after the start of that history.
 - The time is a date, a timestamp, or a calculation such as `today() - 7`. It cannot use a field.
   `as of change 12` is the state directly after a change, with the number from `lobster history`.
 - It applies to the complete query, so `customer.name` and `has(orders)` also use that time.

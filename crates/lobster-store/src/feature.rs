@@ -27,10 +27,12 @@ pub enum Feature {
     UniqueTogether,
     /// A log of all changes, with the earlier states of the records.
     History,
+    /// A time zone that is not UTC.
+    TimeZone,
 }
 
 impl Feature {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -39,6 +41,7 @@ impl Feature {
         Self::Computed,
         Self::UniqueTogether,
         Self::History,
+        Self::TimeZone,
     ];
 
     /// The name in the file and in errors.
@@ -52,6 +55,7 @@ impl Feature {
             Self::Computed => "computed",
             Self::UniqueTogether => "unique_together",
             Self::History => "history",
+            Self::TimeZone => "time_zone",
         }
     }
 }

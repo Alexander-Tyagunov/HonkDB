@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lobster_core::Snapshot;
+use lobster_core::{Snapshot, Zone};
 
 use crate::history;
 
@@ -29,6 +29,8 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
     if out.is_empty() {
         out.push_str("the database has no collections\n");
     }
+    let zone = snapshot.catalog().zone()?;
+    let _ = writeln!(out, "time zone: {} (rules {})", zone.name(), Zone::rules_version());
     if let Some(days) = snapshot.catalog().history {
         let _ = writeln!(out, "{}", history::setting(Some(days)));
     }

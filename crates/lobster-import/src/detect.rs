@@ -1,6 +1,6 @@
 //! Type detection for the cells of a column.
 
-use lobster_core::{Type, Value};
+use lobster_core::{Type, Value, Zone};
 use serde_json::Value as Json;
 
 /// Reads a cell as a record id.
@@ -40,11 +40,11 @@ fn holds(cell: &Json, ty: &Type, text_only: bool) -> bool {
         (_, Type::Json) => true,
         // In JSON, "5" is text because the writer chose the quotes.
         (Json::String(text), Type::Bool | Type::Int | Type::Decimal | Type::Float) => {
-            text_only && !has_extra_zero(text) && Value::from_text(text, ty).is_ok()
+            text_only && !has_extra_zero(text) && Value::from_text(text, ty, Zone::UTC).is_ok()
         }
-        (Json::String(text), _) => text.is_empty() || Value::from_text(text, ty).is_ok(),
-        (Json::Number(n), Type::Decimal) => Value::from_text(&n.to_string(), ty).is_ok(),
-        _ => Value::from_json(cell, ty).is_ok(),
+        (Json::String(text), _) => text.is_empty() || Value::from_text(text, ty, Zone::UTC).is_ok(),
+        (Json::Number(n), Type::Decimal) => Value::from_text(&n.to_string(), ty, Zone::UTC).is_ok(),
+        _ => Value::from_json(cell, ty, Zone::UTC).is_ok(),
     }
 }
 

@@ -89,7 +89,7 @@ fn order_days(today: Date) -> Vec<u64> {
 /// The orders end today, so queries with `today()` find some of them.
 pub fn fill(db: &Database) -> Result<u64> {
     let mut rng = Rng(0x10B5_7E12);
-    let today = Date::today();
+    let today = db.read()?.catalog().zone()?.today();
     let day_before = |days: u64| today.minus_days(days as i64).map_or(Value::Null, Value::Date);
 
     let mut w = db.write()?;

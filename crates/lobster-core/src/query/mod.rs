@@ -27,7 +27,7 @@ pub(crate) use formula::Formula;
 pub use parser::stages;
 
 use crate::database::Snapshot;
-use crate::{InputError, Result, Type, Value, write_json_text};
+use crate::{InputError, Result, Type, Value, Zone, write_json_text};
 
 /// Limits for one query.
 #[derive(Clone, Copy, Debug)]
@@ -40,12 +40,21 @@ pub struct QueryOptions {
     pub timeout: Option<Duration>,
     /// Whether `as of` works. It shows values that are not in the database any more.
     pub can_read_history: bool,
+    /// The time zone of this query. Without it, the query uses the zone of the database.
+    pub zone: Option<Zone>,
 }
 
 impl Default for QueryOptions {
-    /// No limit for the rows or the time, 1 GiB of memory, and all of the history.
+    /// No limit for the rows or the time, 1 GiB of memory, all of the history, and the zone of the
+    /// database.
     fn default() -> Self {
-        Self { max_rows: usize::MAX, max_memory: 1 << 30, timeout: None, can_read_history: true }
+        Self {
+            max_rows: usize::MAX,
+            max_memory: 1 << 30,
+            timeout: None,
+            can_read_history: true,
+            zone: None,
+        }
     }
 }
 
@@ -77,11 +86,12 @@ pub struct Stats {
 pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Result<QueryResult> {
     let start = Instant::now();
     let query = parser::parse(text)?;
-    let mut bound = bind::bind(snapshot.catalog(), &query)?;
+    let zone = options.zone.map_or_else(|| snapshot.catalog().zone(), Ok)?;
+    let mut bound = bind::bind(snapshot.catalog(), &query, zone)?;
     let trees =
         bound.linked.iter().map(|c| Ok((*c, snapshot.records(c)?))).collect::<Result<_>>()?;
     let reverse = bound.reverse.iter().map(|(c, field)| snapshot.tree(&c.index_tree(*field)));
-    let mut links = expr::Links::new(trees, reverse.collect::<Result<_>>()?);
+    let mut links = expr::Links::new(trees, reverse.collect::<Result<_>>()?, zone);
     let mut work = budget::Work::new(options);
     if let Some(moment) = &bound.moment {
         if !options.can_read_history {

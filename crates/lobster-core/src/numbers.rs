@@ -281,7 +281,7 @@ impl Writer<'_> {
                 .into());
             }
             let template = Template::new(template)?;
-            let period = template.period(Date::today());
+            let period = template.period(self.catalog.zone()?.today());
             let last = match self.numbers.get(&(c, f, period.clone())) {
                 Some(last) => *last,
                 None => {

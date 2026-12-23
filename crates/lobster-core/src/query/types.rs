@@ -3,8 +3,9 @@
 use super::ast::{BinaryOp, Span};
 use super::bind::Typed;
 use super::expr::{Expr, binary};
+use super::functions::{Func, call};
 use crate::error::InputError;
-use crate::{Decimal, Type, Value};
+use crate::{Decimal, Type, Value, Zone};
 
 type Result<T> = std::result::Result<T, InputError>;
 
@@ -24,13 +25,13 @@ pub(super) fn fold(op: BinaryOp, l: Expr, r: Expr, ty: Option<Type>, span: &Span
 }
 
 /// Makes both sides of a comparison comparable. A constant takes the type of the other side.
-pub(super) fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Expr)> {
+pub(super) fn unify(left: Typed, right: Typed, span: &Span, zone: Zone) -> Result<(Expr, Expr)> {
     let (l, r) = match (left, right) {
         ((Expr::Const(value), from), (r, Some(to))) if !matches!(r, Expr::Const(_)) => {
-            ((Expr::Const(coerce(value, &to, span)?), from), (r, Some(to)))
+            ((Expr::Const(coerce(value, &to, span, zone)?), from), (r, Some(to)))
         }
         ((l, Some(to)), (Expr::Const(value), from)) => {
-            ((l, Some(to.clone())), (Expr::Const(coerce(value, &to, span)?), from))
+            ((l, Some(to.clone())), (Expr::Const(coerce(value, &to, span, zone)?), from))
         }
         sides => sides,
     };
@@ -56,7 +57,12 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Exp
         }
     };
     if comparable {
-        return Ok((l.0, r.0));
+        // A day and a moment compare by the first moment of the day.
+        return Ok(match (ty(&l), ty(&r)) {
+            (Some(Type::Date), Some(Type::Timestamp)) => (start_of_day(l.0, zone), r.0),
+            (Some(Type::Timestamp), Some(Type::Date)) => (l.0, start_of_day(r.0, zone)),
+            _ => (l.0, r.0),
+        });
     }
     let name = |ty: Option<Type>| ty.map_or("null".to_owned(), |ty| ty.to_string());
     let (a, b) = (name(ty(&l)), name(ty(&r)));
@@ -74,14 +80,21 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Exp
     Err(error.at(span.clone()))
 }
 
+fn start_of_day(date: Expr, zone: Zone) -> Expr {
+    match date {
+        Expr::Const(date) => Expr::Const(call(Func::Midnight, date, zone).into_owned()),
+        date => Expr::Call(Func::Midnight, Box::new(date)),
+    }
+}
+
 /// Changes a constant to type `to` when this loses nothing.
-fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static>> {
+fn coerce(value: Value<'static>, to: &Type, span: &Span, zone: Zone) -> Result<Value<'static>> {
     Ok(match (&value, to) {
         (Value::Str(text), Type::Date | Type::Timestamp) => {
             // A date field can also be compared with a timestamp text.
-            match Value::from_text(text, to) {
+            match Value::from_text(text, to, zone) {
                 Ok(value) => value.into_owned(),
-                Err(error) => match Value::from_text(text, &Type::Timestamp) {
+                Err(error) => match Value::from_text(text, &Type::Timestamp, zone) {
                     Ok(value) => value.into_owned(),
                     Err(_) => return Err(error.at(span.clone())),
                 },
@@ -95,7 +108,7 @@ fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static
             value.as_f64().map_or(value, Value::Float)
         }
         (Value::Decimal(v), Type::Int | Type::Link(_)) => v.to_int().map_or(value, Value::Int),
-        (Value::Date(v), Type::Timestamp) => Value::Timestamp(v.midnight()),
+        (Value::Date(v), Type::Timestamp) => Value::Timestamp(zone.midnight(*v)),
         _ => value,
     })
 }

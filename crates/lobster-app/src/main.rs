@@ -33,6 +33,7 @@ mod tests;
 mod theme;
 mod ui;
 mod workspace;
+mod zones;
 
 use std::path::PathBuf;
 

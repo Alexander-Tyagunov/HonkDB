@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Args;
-use lobster_core::{Database, History};
+use lobster_core::{Database, History, Zone};
 
 use crate::history::{DEFAULT_LINES, Request, setting};
 
@@ -60,6 +60,19 @@ impl HistoryArgs {
 
 /// The name of a person at the command line in the history.
 const BY: &str = "command line";
+
+/// Shows the time zone, or sets a new one.
+pub fn zone(db: &Database, name: Option<&str>) -> Result<()> {
+    if let Some(name) = name {
+        let zone = Zone::find(name)?;
+        db.change(move |writer| {
+            writer.sign(BY, None);
+            writer.set_zone(zone)
+        })?;
+    }
+    writeln!(io::stdout(), "{}", db.read()?.catalog().zone()?.name())?;
+    Ok(())
+}
 
 pub fn undo(db: &Database, change: u64) -> Result<()> {
     let records = db.change(move |writer| {
