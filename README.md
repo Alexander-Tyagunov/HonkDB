@@ -2,8 +2,8 @@
 
 <img src="assets/mascot/night-rider.svg" width="180" alt="The LobsterDB lobster, with a hat and a scarf">
 
-A small, fast database for people, small businesses and agents. One file holds your data. There is
-no server to install and nothing to configure.
+A small, fast database for people, small businesses and agents. One file holds your data. You need
+no server and no configuration.
 
 ![The records of a shop](docs/screenshots/records.png)
 
@@ -54,6 +54,11 @@ point. `Cmd+K` (`Ctrl+K`) goes to any place.
 
 `lobster mcp <file>` serves a database over MCP on the standard input and output. It is read-only
 until you add `--allow-writes`.
+
+## Use it from other programs
+
+`lobster serve shop.lobster` gives the database to many programs and agents over HTTP and MCP, with
+tokens, roles and TLS. See [docs/server.md](docs/server.md).
 
 ## Keep your data safe
 

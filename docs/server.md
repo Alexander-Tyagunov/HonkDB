@@ -1,0 +1,175 @@
+# The server
+
+`lobster serve` gives one database to many programs and agents, over HTTP and MCP. To install it in a
+cloud, start with [AWS](deploy-aws.md), [Google Cloud](deploy-gcp.md) or [Azure](deploy-azure.md).
+
+## Start
+
+Make a database and a token, and start the server:
+
+```bash
+lobster demo shop.lobster
+```
+
+```bash
+lobster token add shop.lobster website --role write
+```
+
+```bash
+lobster serve shop.lobster
+```
+
+The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. While it
+runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
+running requests first.
+
+## Tokens
+
+Each client sends a token: `Authorization: Bearer lob_...`
+
+| Role | A client can |
+| --- | --- |
+| `read` | describe the database and query it |
+| `write` | also add, change and delete records, and add collections and indexes |
+| `admin` | also make a backup and read the metrics |
+
+`lobster token add` shows the token one time. It stops after 90 days, or after `--days N`, or never
+with `--no-end`. `lobster token list` shows the names, and `lobster token remove` stops a token at
+its next request. These commands work while the server runs, and also when all tokens are lost.
+
+The tokens are in `shop.lobster.tokens` and not in the database. That file has only the SHA-256 of
+each token. Backups do not have the tokens, so make new ones after a restore on another computer.
+
+## Requests
+
+| Request | Role | Body | Answer |
+| --- | --- | --- | --- |
+| `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
+| `POST /v1/query` | read | `{"query": "...", "max_rows": 100}` | columns, rows and statistics |
+| `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
+| `POST /v1/backup` | admin | | the name of the file and its records |
+| `GET /metrics` | admin | | numbers for Prometheus |
+| `POST /mcp` | read or write | MCP | tools for an agent |
+| `GET /healthz` | | | `ok` while the program runs |
+| `GET /readyz` | | | `ok` when it can answer queries |
+
+```bash
+curl http://127.0.0.1:7600/v1/query -H "Authorization: Bearer $LOBSTER_TOKEN" -d '{"query": "orders | where total > 100 | take 3"}'
+```
+
+A write is one transaction: the server saves all changes in the list, or none.
+
+```json
+{"changes": [
+  {"op": "insert", "collection": "products", "record": {"name": "Lamp", "price": "19.90"}},
+  {"op": "update", "collection": "products", "id": 7, "record": {"price": "24.50"}},
+  {"op": "delete", "collection": "products", "id": 9}
+]}
+```
+
+An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | The query or the changes are not correct. Nothing was saved |
+| 401, 403 | The token is not valid, or its role is not sufficient |
+| 503 | The server is busy. Try again after the time in `Retry-After` |
+| 500 | The server cannot use its file. See the log |
+
+If the connection breaks before the answer, the changes can be saved or not. Look before you send
+them again.
+
+## Connect an agent
+
+Give the agent the address `/mcp` and a token. An agent with a `read` token does not see the tool
+that writes. For Claude Code:
+
+```bash
+claude mcp add --transport http shop http://127.0.0.1:7600/mcp --header "Authorization: Bearer $LOBSTER_TOKEN"
+```
+
+## Open it to other computers
+
+Another address needs TLS, because a token on an open network is not a secret:
+
+```bash
+lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-key privkey.pem
+```
+
+The server accepts TLS 1.2 and 1.3, and looks for a new certificate each minute. If a proxy on the
+same computer or in the same private network adds TLS, use `--without-tls`.
+
+## Backups
+
+Start the server with `--backup-dir DIR`. Each `POST /v1/backup` writes one complete copy there while
+clients continue to write, and checks it. The server chooses the name and does not delete old copies.
+Copy them to another place: a backup on the same disk does not help when the disk is lost.
+
+To restore, stop the server:
+
+```bash
+lobster restore shop-20261223T055451Z.lobster shop.lobster --replace
+```
+
+This checks the backup before it changes anything, and keeps the earlier database as
+`shop.lobster.before-restore`.
+
+## The container
+
+The image has only the program, runs as user 65532 and keeps its data in `/data`:
+
+```bash
+docker build -t lobsterdb .
+```
+
+```bash
+docker run --rm -v lobster:/data lobsterdb demo /data/main.lobster
+```
+
+```bash
+docker run -d --name lobster --read-only --cap-drop ALL --security-opt no-new-privileges --memory 1g --restart unless-stopped --stop-timeout 40 -p 127.0.0.1:7600:7600 -v lobster:/data lobsterdb serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
+```
+
+```bash
+docker exec lobster lobster token add /data/main.lobster website --role write
+```
+
+In a container, `127.0.0.1` is the container itself, so the server listens on all addresses there.
+The part `-p 127.0.0.1:7600:7600` keeps it private to the computer. Do not remove `127.0.0.1` from it
+without TLS.
+
+On Linux, the server refuses NFS, SMB, FUSE and similar disks, because a lock or a sync can fail
+there without an error. Use a local disk or a block volume of the cloud.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Connections | 512 |
+| Time for the head of a request, a TLS handshake, or an idle connection | 15 s |
+| Time for the body of a request | 30 s |
+| Time to send an answer to a slow client | 120 s |
+| Time for a query | 30 s |
+| Size of a request | 4 MiB |
+| Size of an answer | 16 MiB, and 1 MiB for an agent |
+| Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
+| Rows for an agent | 100 without `max_rows`, and at most 1,000 |
+| Queries at the same time | the number of processors, at most 16. Others wait for 10 s |
+
+The server divides the memory of its container, or `--memory` in MiB, or 1 GiB. A half is for the
+rows and groups of queries. A query that needs more gets an error, and the others continue.
+
+## Watch it
+
+The log on the standard error has one line of JSON for each request: the time, the route, the
+status, the milliseconds, the name of the token and the size. It has no token, no query and no value.
+
+These metrics need an alarm:
+
+- `lobster_disk_free_bytes`: a commit fails when the disk is full.
+- `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup.
+- `lobster_requests_total` with a status of 500 or more.
+- `lobster_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.
+
+If a sync of the disk fails, nobody knows what is on the disk. The server then stops with an error, and
+a new start continues from the last complete commit.

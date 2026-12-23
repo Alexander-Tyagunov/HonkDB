@@ -16,12 +16,32 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | A database file | Crash, endless loop, full memory, changed pages | The engine checks each page before it uses it: the kind, all cell bounds, the key order, the free pages and the large values. It does not depend on the checksum, because an attacker can compute it. The schema follows the same name rules as a new one. |
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the operators (1000), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
-| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. The server uses only the standard input and output, and opens no network port. |
+| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
+| A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. The shell removes control characters. |
 
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
 export. The app has no web view, does not use the network and never executes the content of a file.
+
+## The server
+
+`lobster serve` is the only part that uses the network. [docs/server.md](docs/server.md) has all limits.
+
+- It listens on `127.0.0.1`. Another address needs TLS, or a flag that says what is wrong with it.
+- Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
+  bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
+  an answer tells nothing about a token. A removed token stops at its next request.
+- TLS 1.2 and 1.3 come from `rustls` with `aws-lc-rs`. A client that supports it gets a key exchange
+  that a quantum computer cannot break (X25519MLKEM768).
+- HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an
+  `Origin`) get an error, which stops attacks through a browser.
+- Time, size, connections, queries and memory have limits, so one client cannot stop the others.
+- An error does not show file names. The log has no token, query or value.
+- After a failed sync, the server stops, because nobody knows what is on the disk.
+
+It does not limit the number of requests of one client, and it does not stop an attack that fills
+your network. Let only the addresses in that you need.
 
 ## What LobsterDB does not protect
 
@@ -32,9 +52,10 @@ export. The app has no web view, does not use the network and never executes the
   the older page does not fit the rest of the data.
 - **The file is not signed.** The checksum finds damage and not a careful change. A person who can
   write the file can change the data.
-- **There are no users or roles.** A program that opens the file can do everything.
-- **Prompt injection has no complete solution.** An agent can still obey text in a record. Give it
-  `--allow-writes` only for data that you trust.
+- **A program that opens the file can do everything.** Only the server has tokens and roles, and a
+  role is for the complete database and not for one collection.
+- **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
+  write only when you trust the data.
 - **A deleted record can stay in free pages** until the engine writes them again.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.
