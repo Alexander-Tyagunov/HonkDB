@@ -54,7 +54,7 @@ where
         self.value = Some((self.change)(writer)?);
         // A later change in the same commit must not repair or break this one, and an error at the
         // commit would fail all changes.
-        writer.check_rules()
+        writer.end_change()
     }
 
     // The caller waits until it has its result, so the messages below always arrive.

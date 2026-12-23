@@ -7,6 +7,7 @@ use serde_json::Value as Json;
 
 use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
+use crate::history::History;
 use crate::{Check, Computed, Together, Type};
 
 /// The name of the record id. It is not in the field list.
@@ -161,6 +162,9 @@ pub struct Catalog {
     pub(crate) version: u64,
     /// The collections, in the order of their creation.
     pub collections: Vec<Collection>,
+    /// How long the database keeps its history, or `None` without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<History>,
 }
 
 impl Catalog {

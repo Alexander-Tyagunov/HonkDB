@@ -3,15 +3,24 @@
 use std::collections::HashSet;
 
 use lobster_core::{
-    Check, Computed, Database, Error, Field, FullRecord, Replace, Result, Value, Writer,
-    write_json_text,
+    Check, Computed, Database, Error, Field, History, InputError, Replace, Result, State, Value,
+    Writer,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-/// A dry run shows at most this many records and bytes, so a large change gives a short answer.
+use super::history::{Lines, difference};
+
+/// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
-const MAX_SHOWN_BYTES: usize = 256 << 10;
+
+/// Who sends the changes. The history shows the name.
+#[derive(Clone)]
+pub struct Author {
+    pub name: String,
+    /// Can also remove a record for ever, and change how long the history stays.
+    pub is_owner: bool,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +29,8 @@ pub struct Changes {
     /// Checks and shows the changes, but does not save them.
     #[serde(default)]
     dry_run: bool,
+    /// Why, for the history.
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -98,11 +109,30 @@ enum Change {
         collection: String,
         id: u64,
     },
+    /// Takes back an earlier change.
+    Undo {
+        change: u64,
+    },
+    /// Deletes a record and all its states in the history.
+    Purge {
+        collection: String,
+        id: u64,
+    },
+    /// Keeps the history for this many days, or forever without a number.
+    KeepHistory {
+        days: Option<u32>,
+    },
+    /// Stops the history and removes all of it.
+    RemoveHistory,
 }
 
 /// What the writes added.
 #[derive(Default)]
 struct Saved {
+    /// The number of the change in the history.
+    change: Option<u64>,
+    /// The records that the changes name, each one time.
+    records: Vec<(String, u64)>,
     ids: Vec<u64>,
     /// For each new record that got default values or a number: its id and these values.
     defaults: Vec<Json>,
@@ -129,6 +159,7 @@ fn insert(
     let complete = record.clone().into_iter().chain(defaults.clone()).collect();
     let id = writer.insert_json(collection, &complete)?;
     saved.ids.push(id);
+    saved.records.push((collection.to_owned(), id));
     let numbers = writer.numbers_of(collection, id)?;
     defaults.extend(numbers.into_iter().map(|(field, number)| (field, number.into())));
     if defaults.is_empty() {
@@ -141,12 +172,15 @@ fn insert(
 
 impl Changes {
     /// Saves all changes, or none of them. Returns the answer as JSON.
-    pub fn save(self, db: &Database) -> Result<String> {
+    pub fn save(self, db: &Database, author: Author) -> Result<String> {
         if self.dry_run {
-            return self.show(db);
+            return self.show(db, &author);
         }
-        let saved = db.change(move |writer| self.apply(writer))?;
+        let saved = db.change(move |writer| self.apply(writer, &author))?;
         let mut answer = serde_json::json!({ "committed": true, "inserted_ids": saved.ids });
+        if let Some(change) = saved.change {
+            answer["change"] = change.into();
+        }
         // The caller did not write these values, so it must see them.
         if !saved.defaults.is_empty() {
             answer["defaults"] = saved.defaults.into();
@@ -155,49 +189,31 @@ impl Changes {
     }
 
     /// Returns each record before and after the changes, and saves nothing.
-    fn show(&self, db: &Database) -> Result<String> {
+    fn show(&self, db: &Database, author: &Author) -> Result<String> {
         db.dry_run(|before, writer| {
-            let saved = self.apply(writer)?;
-            let (mut shown, mut more) = (Vec::new(), 0);
-            let mut bytes = 0;
-            for (collection, id) in self.records(&saved.ids) {
+            let saved = self.apply(writer, author)?;
+            let state = |record| {
+                if let Some(fields) = record { State::Record(fields) } else { State::Absent }
+            };
+            let mut seen = HashSet::new();
+            let mut lines = Lines::default();
+            for (collection, id) in saved.records.iter().filter(|record| seen.insert(*record)) {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
-                let old = if is_old { before.full_record(collection, id)? } else { None };
-                let Some(text) =
-                    difference(collection, id, old, writer.full_record(collection, id)?)
-                else {
-                    continue;
-                };
-                if shown.len() == MAX_SHOWN || bytes + text.len() > MAX_SHOWN_BYTES {
-                    more += 1;
+                let old = if is_old { before.full_record(collection, *id)? } else { None };
+                let new = writer.full_record(collection, *id)?;
+                if old.is_none() && new.is_none() {
                     continue;
                 }
-                bytes += text.len();
-                shown.push(text);
+                lines.add(difference(collection, *id, state(old), state(new)), MAX_SHOWN);
             }
-            let shown = shown.join(",");
-            Ok(format!(
-                r#"{{"committed":false,"dry_run":true,"records":[{shown}],"more_records":{more}}}"#
-            ))
+            let records = &lines.answer("records")[1..];
+            Ok(format!(r#"{{"committed":false,"dry_run":true,{records}"#))
         })
     }
 
-    /// The records that the changes name, each one time and in the order of the changes.
-    fn records<'c>(&'c self, inserted: &[u64]) -> Vec<(&'c str, u64)> {
-        let mut inserted = inserted.iter().copied();
-        let mut seen = HashSet::new();
-        let name = |change: &'c Change| match change {
-            Change::Insert { collection, .. } => Some((collection.as_str(), inserted.next()?)),
-            Change::Update { collection, id, .. } | Change::Delete { collection, id } => {
-                Some((collection.as_str(), *id))
-            }
-            _ => None,
-        };
-        self.changes.iter().filter_map(name).filter(|record| seen.insert(*record)).collect()
-    }
-
-    fn apply(&self, writer: &mut Writer<'_>) -> Result<Saved> {
+    fn apply(&self, writer: &mut Writer<'_>, author: &Author) -> Result<Saved> {
+        writer.sign(&author.name, self.reason.as_deref());
         let mut saved = Saved::default();
         for (i, change) in self.changes.iter().enumerate() {
             let result = match change {
@@ -238,9 +254,29 @@ impl Changes {
                     insert(writer, collection, record, &mut saved)
                 }
                 Change::Update { collection, id, record } => {
+                    saved.records.push((collection.clone(), *id));
                     writer.update_json(collection, *id, record)
                 }
-                Change::Delete { collection, id } => writer.delete(collection, *id),
+                Change::Delete { collection, id } => {
+                    saved.records.push((collection.clone(), *id));
+                    writer.delete(collection, *id)
+                }
+                Change::Undo { change } => {
+                    writer.undo(*change).map(|records| saved.records.extend(records))
+                }
+                Change::Purge { .. } | Change::KeepHistory { .. } | Change::RemoveHistory
+                    if !author.is_owner =>
+                {
+                    Err(InputError::new("only the owner can remove a part of the history")
+                        .hint("use the lobster command, or a token with the role admin")
+                        .into())
+                }
+                Change::Purge { collection, id } => {
+                    saved.records.push((collection.clone(), *id));
+                    writer.purge(collection, *id)
+                }
+                Change::KeepHistory { days } => writer.set_history(Some(History { days: *days })),
+                Change::RemoveHistory => writer.set_history(None),
             };
             result.map_err(|error| match error {
                 Error::Input(mut input) => {
@@ -251,50 +287,7 @@ impl Changes {
                 other => other,
             })?;
         }
+        saved.change = writer.change_number()?;
         Ok(saved)
     }
-}
-
-/// A record before and after a change, as JSON. A changed record has only the fields that differ.
-/// Returns `None` when the record is in neither state.
-fn difference(
-    collection: &str,
-    id: u64,
-    before: Option<FullRecord>,
-    after: Option<FullRecord>,
-) -> Option<String> {
-    if before.is_none() && after.is_none() {
-        return None;
-    }
-    let (mut before, mut after) = (before.map(as_json), after.map(as_json));
-    if let (Some(before), Some(after)) = (&mut before, &mut after) {
-        let old: HashSet<_> = before.iter().cloned().collect();
-        let new: HashSet<_> = after.iter().cloned().collect();
-        before.retain(|field| !new.contains(field));
-        after.retain(|field| !old.contains(field));
-    }
-    let object = |fields: Option<Vec<(String, String)>>| {
-        let Some(fields) = fields else { return "null".to_owned() };
-        let fields: Vec<_> =
-            fields.iter().map(|(name, value)| format!("{}:{value}", quoted(name))).collect();
-        format!("{{{}}}", fields.join(","))
-    };
-    let (collection, before, after) = (quoted(collection), object(before), object(after));
-    Some(format!(r#"{{"collection":{collection},"id":{id},"before":{before},"after":{after}}}"#))
-}
-
-/// The name and the JSON text of each value. A decimal as a JSON number type could lose digits.
-fn as_json(record: FullRecord) -> Vec<(String, String)> {
-    let text = |value: Value<'_>| {
-        let mut out = String::new();
-        value.write_json(&mut out);
-        out
-    };
-    record.into_iter().map(|(name, value)| (name, text(value))).collect()
-}
-
-fn quoted(text: &str) -> String {
-    let mut out = String::new();
-    write_json_text(text, &mut out);
-    out
 }

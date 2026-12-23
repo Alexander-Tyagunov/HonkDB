@@ -18,7 +18,7 @@ impl Database {
         let mut writer = self.write()?;
         let before = self.read()?;
         let value = run(&before, &mut writer)?;
-        writer.check_rules()?;
+        writer.end_change()?;
         Ok(value)
     }
 }

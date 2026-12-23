@@ -74,10 +74,10 @@ fields that differ, and the computed fields are included:
 ```json
 {"committed": false, "dry_run": true, "records": [
   {"collection": "products", "id": 7, "before": {"price": 19.9}, "after": {"price": 24.5}}
-], "more_records": 0}
+], "more": 0}
 ```
 
-It shows at most 100 records or 256 KiB, and `more_records` counts the others. Ids and automatic
+It shows at most 100 records or 256 KiB, and `more` counts the others. Ids and automatic
 numbers can be different later if another client writes first. Other writes wait during a dry run. A
 schema change is checked, but its effect on existing records is not in the list.
 

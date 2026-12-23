@@ -1,0 +1,85 @@
+//! The commands with which the owner of a database reads and changes its history.
+
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::Args;
+use lobster_core::{Database, History};
+
+use crate::history::{DEFAULT_LINES, Request, setting};
+
+/// The arguments of `lobster history`.
+#[derive(Args)]
+pub struct HistoryArgs {
+    pub db: PathBuf,
+    /// Show the changes of one record of this collection
+    #[arg(requires = "id")]
+    collection: Option<String>,
+    id: Option<u64>,
+    /// Show the records of this change
+    #[arg(long, conflicts_with = "collection")]
+    change: Option<u64>,
+    /// Show at most this many changes or records
+    #[arg(long, default_value_t = DEFAULT_LINES)]
+    limit: usize,
+    /// Keep the history for this many days, or `forever`, or `none` to stop it and remove all of it
+    #[arg(long, value_name = "DAYS", conflicts_with_all = ["collection", "change"])]
+    keep: Option<String>,
+}
+
+impl HistoryArgs {
+    pub fn run(self, db: &Database) -> Result<()> {
+        if let Some(keep) = self.keep {
+            let history = match keep.as_str() {
+                "none" => None,
+                "forever" => Some(History { days: None }),
+                days => {
+                    let days = days.parse().context("give a number of days, forever or none")?;
+                    Some(History { days: Some(days) })
+                }
+            };
+            db.change(move |writer| {
+                writer.sign(BY, None);
+                writer.set_history(history)
+            })?;
+            writeln!(io::stdout(), "{}", setting(history))?;
+            return Ok(());
+        }
+        let request = Request {
+            collection: self.collection,
+            id: self.id,
+            change: self.change,
+            before: None,
+            limit: Some(self.limit),
+        };
+        writeln!(io::stdout(), "{}", request.answer(&db.read()?)?)?;
+        Ok(())
+    }
+}
+
+/// The name of a person at the command line in the history.
+const BY: &str = "command line";
+
+pub fn undo(db: &Database, change: u64) -> Result<()> {
+    let records = db.change(move |writer| {
+        writer.sign(BY, None);
+        writer.undo(change)
+    })?;
+    writeln!(io::stdout(), "took back change {change}: {} records", records.len())?;
+    Ok(())
+}
+
+pub fn purge(db: &Database, collection: String, id: u64) -> Result<()> {
+    let name = collection.clone();
+    db.change(move |writer| {
+        writer.sign(BY, None);
+        writer.purge(&collection, id)
+    })?;
+    writeln!(
+        io::stdout(),
+        "removed {name} {id} and its history. Backups and free space in the file can still have \
+         its data: lobster upgrade writes a file without free space."
+    )?;
+    Ok(())
+}

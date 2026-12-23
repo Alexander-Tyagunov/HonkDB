@@ -4,6 +4,8 @@ use std::fmt::Write;
 
 use lobster_core::Snapshot;
 
+use crate::history;
+
 /// Writes one line for each collection and one line for each field.
 pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
     let mut out = String::new();
@@ -26,6 +28,9 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
     }
     if out.is_empty() {
         out.push_str("the database has no collections\n");
+    }
+    if let Some(days) = snapshot.catalog().history {
+        let _ = writeln!(out, "{}", history::setting(Some(days)));
     }
     Ok(out)
 }

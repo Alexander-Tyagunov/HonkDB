@@ -25,7 +25,10 @@ use tokio::sync::{OwnedSemaphorePermit, watch};
 use super::limits::{self, Limits, MAX_REQUEST, MAX_RESPONSE};
 use super::metrics::Metrics;
 use super::{State, place};
+use crate::changes::Author;
 use crate::changes::Changes;
+use crate::history;
+use crate::mcp::Client;
 use crate::token::{Role, Token, Tokens};
 use crate::{describe, error_json, log, mcp};
 
@@ -57,6 +60,7 @@ enum Route {
     Describe,
     Query,
     Write,
+    History,
     Backup,
     Mcp,
 }
@@ -70,6 +74,7 @@ impl Route {
             "/v1/describe" => Self::Describe,
             "/v1/query" => Self::Query,
             "/v1/write" => Self::Write,
+            "/v1/history" => Self::History,
             "/v1/backup" => Self::Backup,
             "/mcp" => Self::Mcp,
             _ => return None,
@@ -85,6 +90,8 @@ impl Route {
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
+            // It has values that are not in the database any more, so a reader cannot see it.
+            Self::History => ("history", Method::POST, Some(Role::Write)),
             Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
             // The server of the tools looks at the role again before a write.
             Self::Mcp => ("mcp", Method::POST, Some(Role::Read)),
@@ -215,7 +222,8 @@ impl App {
     /// Reads the body, and reserves its place in the memory.
     async fn read_body(&self, route: Route, body: Incoming) -> Step<(Bytes, OwnedSemaphorePermit)> {
         // Without this check, a client without a token could take the memory for all requests.
-        if !matches!(route, Route::Query | Route::Write | Route::Mcp) && !body.is_end_stream() {
+        let has_body = matches!(route, Route::Query | Route::Write | Route::History | Route::Mcp);
+        if !has_body && !body.is_end_stream() {
             let message = "this request has no body";
             return Err(Reply::error(StatusCode::PAYLOAD_TOO_LARGE, message));
         }
@@ -290,9 +298,23 @@ impl App {
             }
             Route::Write => {
                 let place = limits::place(&self.limits.writes).await.ok_or_else(Reply::busy)?;
+                let author = parts.extensions.get::<Client>().map(|client| client.author.clone());
+                let author = author.ok_or_else(Reply::crashed)?;
                 self.blocking((held, place), move |app| {
                     let changes: Changes = parse(&body)?;
-                    changes.save(&app.db).map(Reply::json).map_err(|error| app.failed(&error))
+                    changes
+                        .save(&app.db, author)
+                        .map(Reply::json)
+                        .map_err(|error| app.failed(&error))
+                })
+                .await
+            }
+            Route::History => {
+                let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
+                self.blocking((held, place), move |app| {
+                    let request: history::Request = parse(&body)?;
+                    let answer = app.db.read().and_then(|snapshot| request.answer(&snapshot));
+                    answer.map(Reply::json).map_err(|error| app.failed(&error))
                 })
                 .await
             }
@@ -456,7 +478,8 @@ async fn check_and_run(
     let (mut parts, body) = request.into_parts();
     if let Some(role) = role {
         let token = app.allow(&parts, role)?;
-        parts.extensions.insert(token.role);
+        let author = Author { name: token.name.clone(), is_owner: token.role == Role::Admin };
+        parts.extensions.insert(Client { author, role: token.role });
         *user = Some(token.name);
     }
     let body = app.read_body(route, body).await?;

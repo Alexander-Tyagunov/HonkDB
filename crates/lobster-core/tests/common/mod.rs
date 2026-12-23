@@ -18,6 +18,11 @@ impl TestDb {
         Self { dir, db }
     }
 
+    #[allow(dead_code, reason = "not all test files use it")]
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
     pub fn query(&self, text: &str) -> QueryResult {
         self.db.query(text, &QueryOptions::default()).unwrap_or_else(|e| panic!("{text}: {e}"))
     }

@@ -9,6 +9,7 @@ use crate::catalog::check_indexable;
 use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::InputError;
+use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
 use crate::record::{self, Reader};
 use crate::rules::check_required;
@@ -51,6 +52,7 @@ pub struct Writer<'s> {
     pub(crate) numbers: Numbers,
     /// The checks and the computed fields of the collections that this transaction used.
     pub(crate) formulas: BTreeMap<usize, Formulas>,
+    pub(crate) change: OpenChange,
 }
 
 impl<'s> Writer<'s> {
@@ -66,6 +68,7 @@ impl<'s> Writer<'s> {
             link_targets: HashSet::new(),
             numbers: Numbers::new(),
             formulas: BTreeMap::new(),
+            change: OpenChange::default(),
         }
     }
 
@@ -134,6 +137,8 @@ impl<'s> Writer<'s> {
         }
         check_values(&self.catalog.collections[c], values)?;
         self.check_conditions(c, id, values)?;
+        let is_new = id >= next;
+        self.keep(c, id, None, is_new)?;
         let target = &self.catalog.collections[c];
         let tree = target.records_tree();
         if id < next && self.txn.tree(&tree)?.get(&keys::record(id))?.is_some() {
@@ -170,6 +175,9 @@ impl<'s> Writer<'s> {
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
         self.check_conditions(c, id, &new)?;
+        if old != new {
+            self.keep(c, id, Some(&old), false)?;
+        }
         let target = &self.catalog.collections[c];
         self.txn.put(
             &target.records_tree(),
@@ -190,6 +198,7 @@ impl<'s> Writer<'s> {
         let c = self.catalog.position(collection)?;
         let old = self.load(c, id)?;
         numbers::check_delete(&self.catalog.collections[c], id, &old)?;
+        self.keep(c, id, Some(&old), false)?;
         self.txn.delete(&self.catalog.collections[c].records_tree(), &keys::record(id))?;
         for (f, value) in old.iter().enumerate() {
             self.remove_from_index(c, f, value, id)?;
@@ -225,7 +234,7 @@ impl<'s> Writer<'s> {
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
     pub fn commit(mut self) -> Result<()> {
-        self.check_rules()?;
+        self.end_change()?;
         while let Some((c, f)) = self.index_changes.keys().next().copied() {
             self.write_index(c, f)?;
         }
@@ -244,11 +253,12 @@ impl<'s> Writer<'s> {
         Ok(self.txn.commit()?)
     }
 
-    /// Checks all rules that wait for the end of a change.
-    pub(crate) fn check_rules(&mut self) -> Result<()> {
+    /// Checks all rules that wait for the end of a change, and writes its line in the history.
+    pub(crate) fn end_change(&mut self) -> Result<()> {
         self.check_links()?;
         self.check_unique()?;
-        self.check_all_conditions()
+        self.check_all_conditions()?;
+        self.finish_change()
     }
 
     /// Checks the links that changed since the last call.

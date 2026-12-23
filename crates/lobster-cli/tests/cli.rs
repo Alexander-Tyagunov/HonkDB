@@ -204,3 +204,38 @@ fn an_agent_writes_only_with_permission_and_only_whole_batches() {
     let rows = &serde_json::from_str::<Value>(text).unwrap()["rows"];
     assert_eq!(*rows, json!([[1]]));
 }
+
+#[test]
+fn the_owner_can_read_the_history_and_take_back_what_an_agent_did() {
+    let dir = directory("history");
+    lobster(&dir, &["new", "a.lobster"]);
+    let create = json!({ "op": "create_collection", "collection": "notes",
+        "fields": [{ "name": "text", "type": "string" }] });
+    let insert = json!({ "op": "insert", "collection": "notes", "record": { "text": "hi" } });
+    let delete = json!({ "op": "delete", "collection": "notes", "id": 1 });
+    let hide = json!({ "op": "remove_history" });
+    let results = mcp(
+        &dir,
+        &["--allow-writes"],
+        &[
+            ("write", json!({ "changes": [create, insert] })),
+            ("write", json!({ "changes": [delete], "reason": "not needed" })),
+            ("write", json!({ "changes": [hide] })),
+            ("history", json!({ "limit": 1 })),
+        ],
+    );
+    assert_eq!(results[2]["result"]["isError"], true, "{results:?}");
+    let text = results[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains(r#""change":3,"#) && text.contains("not needed"), "{text}");
+
+    let log = lobster(&dir, &["history", "a.lobster", "--change", "3"]);
+    assert!(log.contains(r#""by":"agent""#), "{log}");
+    assert!(log.contains(r#""before":{"text":"hi"},"after":null"#), "{log}");
+    assert!(lobster(&dir, &["undo", "a.lobster", "3"]).contains("1 records"));
+    assert!(lobster(&dir, &["query", "a.lobster", "notes"]).contains(r#"[[1,"hi"]]"#));
+    lobster(&dir, &["purge", "a.lobster", "notes", "1"]);
+    let log = lobster(&dir, &["history", "a.lobster", "notes", "1"]);
+    assert!(log.contains("purged") && !log.contains("hi\""), "{log}");
+    assert!(lobster(&dir, &["history", "a.lobster", "--keep", "7"]).contains("for 7 days"));
+    lobster(&dir, &["check", "a.lobster"]);
+}

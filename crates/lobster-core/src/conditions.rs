@@ -123,6 +123,7 @@ impl Writer<'_> {
     pub(crate) fn change_schema(&mut self) {
         self.schema_changed = true;
         self.must_check_all = true;
+        self.note_schema();
         // A condition has the positions of fields and choices.
         self.formulas.clear();
     }

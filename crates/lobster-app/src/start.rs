@@ -125,7 +125,7 @@ fn open(path: &Path, choice: Choice) -> lobster_core::Result<Database> {
     if matches!(choice, Choice::Open) {
         return Database::open(path);
     }
-    let db = Database::create(path)?;
+    let db = Database::create_with_history(path)?;
     if matches!(choice, Choice::Demo) {
         demo::fill(&db)?;
     }

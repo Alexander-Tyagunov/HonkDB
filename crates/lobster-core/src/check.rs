@@ -4,6 +4,7 @@ use lobster_store::{Direction, Error as StoreError, Tree};
 
 use crate::conditions::broken_check;
 use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
+use crate::history::check_history;
 use crate::numbers::{Numbers, check_numbers};
 use crate::record::Reader;
 use crate::writer::check_values;
@@ -34,6 +35,7 @@ pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Re
         report.records += records;
         report.index_entries += records * indexes;
     }
+    check_history(snapshot)?;
     Ok(report)
 }
 

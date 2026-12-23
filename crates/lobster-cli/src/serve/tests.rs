@@ -228,19 +228,74 @@ async fn a_dry_run_shows_the_records_and_saves_nothing() {
         r#""after":{"price":24.5,"double":49}},"#,
         r#"{"collection":"goods","id":2,"before":{"name":"Desk","price":80,"double":160},"after":null},"#,
         r#"{"collection":"goods","id":3,"before":null,"after":{"name":"Cup","price":null,"double":null}}"#,
-        r#"],"more_records":0}"#
+        r#"],"more":0}"#
     );
     assert_eq!((status, body.as_str()), (200, wanted));
 
     let many: Vec<_> =
         (0..150).map(|_| json!({ "op": "insert", "collection": "goods", "record": {} })).collect();
     let (_, body) = write(Role::Write, true, many.into()).await;
-    assert!(body.ends_with(r#""more_records":50}"#), "{body}");
+    assert!(body.ends_with(r#""more":50}"#), "{body}");
     let wrong = json!([{ "op": "delete", "collection": "goods", "id": 9 }]);
     assert_eq!(write(Role::Write, true, wrong).await.0, 400);
     let query = r#"{"query": "goods | agg count(), sum(price)"}"#;
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", query).await;
     assert!(body.contains(r#""rows":[[2,99.9]]"#), "{body}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_shows_the_token_and_only_the_owner_can_change_it() {
+    let server = Server::start().await;
+    let write =
+        async |role, body: Json| server.send(role, "POST", "/v1/write", &body.to_string()).await;
+    let one = |change: Json| json!({ "changes": [change] });
+    let keep = one(json!({ "op": "keep_history", "days": 30 }));
+    let remove = one(json!({ "op": "remove_history" }));
+    let purge = one(json!({ "op": "purge", "collection": "items", "id": 1 }));
+    for change in [&keep, &remove, &purge] {
+        let (status, body) = write(Role::Write, change.clone()).await;
+        assert_eq!(status, 400);
+        assert!(body.contains("only the owner"), "{body}");
+    }
+    assert_eq!(write(Role::Admin, keep).await.0, 200);
+    let add = json!({ "reason": "new stock", "changes": [
+        { "op": "insert", "collection": "items", "record": { "name": "lamp" } }
+    ] });
+    let (_, body) = write(Role::Write, add).await;
+    assert_eq!(body, r#"{"committed":true,"inserted_ids":[1],"change":2}"#);
+    let rename =
+        json!({ "op": "update", "collection": "items", "id": 1, "record": { "name": "x" } });
+    write(Role::Write, one(rename)).await;
+
+    let show = async |role, body: &str| server.send(role, "POST", "/v1/history", body).await;
+    assert_eq!(show(Role::Read, "{}").await.0, 403);
+    let (status, body) = show(Role::Write, r#"{"collection": "items", "id": 1}"#).await;
+    assert_eq!(status, 200);
+    let answer: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["changes"][0]["before"], json!({ "name": "lamp" }));
+    assert_eq!(answer["changes"][0]["after"], json!({ "name": "x" }));
+    assert_eq!(answer["changes"][1]["by"], "Write");
+    assert_eq!(answer["changes"][1]["reason"], "new stock");
+    assert_eq!(answer["changes"][1]["before"], Json::Null);
+
+    let undo = one(json!({ "op": "undo", "change": 3 }));
+    let mut dry_run = undo.clone();
+    dry_run["dry_run"] = true.into();
+    let wanted = r#""id":1,"before":{"name":"x"},"after":{"name":"lamp"}"#;
+    assert!(write(Role::Write, dry_run).await.1.contains(wanted));
+    assert_eq!(write(Role::Write, undo).await.0, 200);
+    let (_, body) = show(Role::Write, r#"{"change": 4}"#).await;
+    assert!(body.contains(wanted) && body.contains(r#""undoes":3"#), "{body}");
+    let (_, body) = show(Role::Write, r#"{"limit": 1}"#).await;
+    assert!(body.starts_with(r#"{"changes":[{"change":4,"#), "{body}");
+    assert_eq!(show(Role::Write, r#"{"id": 1}"#).await.0, 400);
+
+    assert_eq!(write(Role::Admin, purge).await.0, 200);
+    let (_, body) = show(Role::Write, r#"{"collection": "items", "id": 1}"#).await;
+    assert!(!body.contains("lamp"), "{body}");
+    let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
+    assert!(text.contains("the database keeps its history for 30 days"), "{text}");
     server.stop().await;
 }
 

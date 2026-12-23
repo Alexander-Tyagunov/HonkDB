@@ -25,10 +25,12 @@ pub enum Feature {
     Computed,
     /// Groups of fields whose values are unique together, each with an index.
     UniqueTogether,
+    /// A log of all changes, with the earlier states of the records.
+    History,
 }
 
 impl Feature {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -36,6 +38,7 @@ impl Feature {
         Self::Checks,
         Self::Computed,
         Self::UniqueTogether,
+        Self::History,
     ];
 
     /// The name in the file and in errors.
@@ -48,6 +51,7 @@ impl Feature {
             Self::Checks => "checks",
             Self::Computed => "computed",
             Self::UniqueTogether => "unique_together",
+            Self::History => "history",
         }
     }
 }

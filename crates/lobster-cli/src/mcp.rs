@@ -16,10 +16,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use crate::changes::Changes;
+use crate::changes::{Author, Changes};
 use crate::pool::Pool;
 use crate::token::Role;
-use crate::{describe, error_json, log};
+use crate::{describe, error_json, history, log};
 
 const DEFAULT_ROWS: usize = 100;
 /// More rows than this fill the context of an agent and help nobody.
@@ -65,6 +65,13 @@ pub struct Server {
     pub pool: Pool,
 }
 
+/// The client of a request over HTTP.
+#[derive(Clone)]
+pub struct Client {
+    pub author: Author,
+    pub role: Role,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct QueryArgs {
@@ -85,11 +92,15 @@ pub fn run(db: Database, allow_writes: bool) -> Result<()> {
 }
 
 impl Server {
-    /// Over HTTP, the token decides. Its role is in the request.
-    fn can_write(&self, context: &RequestContext<RoleServer>) -> bool {
+    /// Who writes, or `None` for a client that can only read. Over HTTP, the token decides.
+    fn author(&self, context: &RequestContext<RoleServer>) -> Option<Author> {
         match context.extensions.get::<hyper::http::request::Parts>() {
-            Some(request) => request.extensions.get::<Role>().is_some_and(|r| *r >= Role::Write),
-            None => self.allow_writes,
+            Some(request) => {
+                let client = request.extensions.get::<Client>()?;
+                (client.role >= Role::Write).then(|| client.author.clone())
+            }
+            // An agent never is the owner, so it cannot hide what it did.
+            None => self.allow_writes.then(|| Author { name: "agent".to_owned(), is_owner: false }),
         }
     }
 
@@ -121,11 +132,17 @@ impl Server {
         ];
         if allow_writes {
             tools.push(write_tool());
+            tools.push(history_tool().with_annotations(read()));
         }
         tools
     }
 
-    fn call(&self, name: &str, args: JsonObject, allow_writes: bool) -> Result<String, Failure> {
+    fn call(
+        &self,
+        name: &str,
+        args: JsonObject,
+        author: Option<Author>,
+    ) -> Result<String, Failure> {
         match name {
             "describe" => Ok(describe::text(&self.db.read()?)?),
             "query" => {
@@ -138,10 +155,32 @@ impl Server {
                     Failure::tool("the result is larger than 1 MiB: select fewer fields or rows")
                 })
             }
-            "write" if allow_writes => Ok(parse::<Changes>(args)?.save(&self.db)?),
+            "write" => match author {
+                Some(author) => Ok(parse::<Changes>(args)?.save(&self.db, author)?),
+                None => Err(Failure::UnknownTool),
+            },
+            "history" if author.is_some() => {
+                Ok(parse::<history::Request>(args)?.answer(&self.db.read()?)?)
+            }
             _ => Err(Failure::UnknownTool),
         }
     }
+}
+
+fn history_tool() -> Tool {
+    let schema = object!({
+        "type": "object",
+        "properties": {
+            "collection": { "type": "string", "description": "With id: the changes of one record" },
+            "id": { "type": "integer" },
+            "change": { "type": "integer", "description": "The records of this change" },
+            "before": { "type": "integer", "description": "Only changes before this number" },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 1000 }
+        }
+    });
+    let description = "Shows who changed what, when and why, the newest first. Without arguments: \
+        the last changes. The write tool takes one back with {\"op\": \"undo\", \"change\": 12}.";
+    Tool::new("history", description, schema)
 }
 
 fn write_tool() -> Tool {
@@ -157,10 +196,14 @@ fn write_tool() -> Tool {
                             "insert", "update", "delete", "create_collection", "create_index",
                             "set_rules", "set_choices", "set_numbers",
                             "set_currency", "set_checks", "set_computed",
-                            "set_unique_together"
+                            "set_unique_together", "undo"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
+                        "change": {
+                            "type": "integer",
+                            "description": "For undo: the number of the change to take back. The history tool shows it"
+                        },
                         "record": {
                             "type": "object",
                             "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id."
@@ -258,8 +301,12 @@ fn write_tool() -> Tool {
                             }
                         }
                     },
-                    "required": ["op", "collection"]
+                    "required": ["op"]
                 }
+            },
+            "reason": {
+                "type": "string",
+                "description": "Why you make the change, for the people who read the history"
             },
             "dry_run": {
                 "type": "boolean",
@@ -319,7 +366,7 @@ impl ServerHandler for Server {
         _: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(Self::tools(self.can_write(&context))))
+        Ok(ListToolsResult::with_all_items(Self::tools(self.author(&context).is_some())))
     }
 
     async fn call_tool(
@@ -327,10 +374,10 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let (server, can_write) = (self.clone(), self.can_write(&context));
+        let (server, author) = (self.clone(), self.author(&context));
         let (name, args) = (request.name.clone(), request.arguments.unwrap_or_default());
         // A long query must not stop the protocol loop.
-        let result = self.pool.run(move || server.call(&name, args, can_write)).await;
+        let result = self.pool.run(move || server.call(&name, args, author)).await;
         let result =
             result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))?;
         match result {

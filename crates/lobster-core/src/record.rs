@@ -27,22 +27,31 @@ const MAX_VARINT: usize = 19;
 pub(crate) fn encode(fields: &[Field], values: &[Value<'_>]) -> Vec<u8> {
     let mut out = Vec::with_capacity(values.len() * 8);
     for (field, value) in fields.iter().zip(values) {
-        match &Choices::encode(value, &field.ty) {
-            Value::Null | Value::Choice(..) => out.push(NULL),
-            Value::Bool(v) => out.push(if *v { TRUE } else { FALSE }),
-            Value::Int(v) => number(INT, i128::from(*v), &mut out),
-            Value::Float(v) => {
-                out.push(FLOAT);
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-            Value::Decimal(v) => number(DECIMAL, v.0, &mut out),
-            Value::Date(v) => number(DATE, i128::from(v.0), &mut out),
-            Value::Timestamp(v) => number(TIMESTAMP, i128::from(v.0), &mut out),
-            Value::Str(v) => text(STRING, v, &mut out),
-            Value::Json(v) => text(JSON, v, &mut out),
-        }
+        put(&Choices::encode(value, &field.ty), &mut out);
     }
     out
+}
+
+/// Writes values that a reader without the fields can understand: a choice is its text.
+pub(crate) fn encode_plain(values: &[Value<'_>], out: &mut Vec<u8>) {
+    values.iter().for_each(|value| put(value, out));
+}
+
+fn put(value: &Value<'_>, out: &mut Vec<u8>) {
+    match value {
+        Value::Null => out.push(NULL),
+        Value::Bool(v) => out.push(if *v { TRUE } else { FALSE }),
+        Value::Int(v) => number(INT, i128::from(*v), out),
+        Value::Float(v) => {
+            out.push(FLOAT);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        Value::Decimal(v) => number(DECIMAL, v.0, out),
+        Value::Date(v) => number(DATE, i128::from(v.0), out),
+        Value::Timestamp(v) => number(TIMESTAMP, i128::from(v.0), out),
+        Value::Str(v) | Value::Choice(_, v) => text(STRING, v, out),
+        Value::Json(v) => text(JSON, v, out),
+    }
 }
 
 fn number(tag: u8, v: i128, out: &mut Vec<u8>) {

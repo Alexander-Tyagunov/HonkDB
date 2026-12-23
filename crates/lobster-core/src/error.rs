@@ -28,11 +28,14 @@ pub struct InputError {
 }
 
 impl InputError {
-    pub(crate) fn new(message: impl Into<String>) -> Self {
+    /// Makes an error with a message.
+    pub fn new(message: impl Into<String>) -> Self {
         Self { message: message.into(), hint: None, span: None }
     }
 
-    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
+    /// Adds what the person or the agent can do.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }

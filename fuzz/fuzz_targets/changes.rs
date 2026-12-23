@@ -7,6 +7,9 @@ use lobster_core::{Check, Computed, Database, Field, QueryOptions, Type};
 #[path = "../../crates/lobster-cli/src/changes.rs"]
 mod changes;
 
+#[path = "../../crates/lobster-cli/src/history.rs"]
+mod history;
+
 #[path = "../memory.rs"]
 mod memory;
 
@@ -50,7 +53,7 @@ fuzz_target!(|bytes: &[u8]| {
     writer.set_computed("u", vec![twice]).unwrap();
     writer.commit().unwrap();
     for request in requests {
-        let _ = request.save(&db);
+        let _ = request.save(&db, changes::Author { name: "fuzz".to_owned(), is_owner: true });
     }
     db.check().unwrap();
     // Each record is readable, also with its computed fields.

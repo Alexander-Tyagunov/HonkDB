@@ -80,11 +80,11 @@ impl Choices {
         self.0.iter().map(|choice| choice.name.as_str())
     }
 
-    fn position(&self, name: &str) -> Option<usize> {
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
         self.0.iter().position(|choice| choice.name == name)
     }
 
-    fn at(&self, position: usize) -> Value<'_> {
+    pub(crate) fn at(&self, position: usize) -> Value<'_> {
         Value::Choice(position as u16, Cow::Borrowed(&self.0[position].name))
     }
 
@@ -281,6 +281,12 @@ impl Writer<'_> {
             self.index_changes.insert((c, f), records.iter().map(|r| key(&r.old_key)).collect());
             self.write_index(c, f)?;
         }
+        if self.catalog.history.is_some() {
+            for record in records.iter().filter(|record| record.has_new_name) {
+                let before = self.load(c, record.id)?;
+                self.keep(c, record.id, Some(&before), false)?;
+            }
+        }
         self.catalog.collections[c].fields[f] = new;
         self.change_schema();
         self.txn.use_feature(Feature::Choices)?;
@@ -320,6 +326,11 @@ impl Writer<'_> {
                 Value::Str(name) | Value::Choice(_, name) => new_name(name),
                 _ => None,
             };
+            let has_new_name = name.as_deref().unwrap_or_default()
+                != match &value {
+                    Value::Str(name) | Value::Choice(_, name) => name,
+                    _ => "",
+                };
             let position = name.as_deref().map(|name| choices.position(name));
             if position == Some(None) {
                 count += 1;
@@ -328,7 +339,7 @@ impl Writer<'_> {
                 }
             }
             let old_key = if field.indexed { keys::index(&value, id) } else { Vec::new() };
-            records.push(Changed { id, old_key, position: position.flatten() });
+            records.push(Changed { id, old_key, position: position.flatten(), has_new_name });
         }
         if count == 0 {
             return Ok(records);
@@ -367,6 +378,7 @@ struct Changed {
     id: u64,
     old_key: Vec<u8>,
     position: Option<usize>,
+    has_new_name: bool,
 }
 
 fn check_replace(choices: &Choices, replace: &Replace) -> Input<()> {

@@ -119,6 +119,12 @@ impl Timestamp {
         DAY_RANGE.contains(&micros.div_euclid(MICROS_PER_DAY)).then_some(Self(micros))
     }
 
+    pub(crate) const EPOCH: Self = Self(0);
+
+    pub(crate) fn micros(self) -> i64 {
+        self.0
+    }
+
     /// The current time.
     pub fn now() -> Self {
         let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();

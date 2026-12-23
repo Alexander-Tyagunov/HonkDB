@@ -4,9 +4,11 @@ mod backup;
 mod changes;
 mod describe;
 mod export;
+mod history;
 mod import;
 mod log;
 mod mcp;
+mod owner;
 mod pool;
 mod serve;
 mod shell;
@@ -73,6 +75,12 @@ enum Command {
         #[arg(long, default_value_t = usize::MAX, hide_default_value = true)]
         max_rows: usize,
     },
+    /// Show who changed what and when, as JSON
+    History(owner::HistoryArgs),
+    /// Take back a change. Its number is in the history
+    Undo { db: PathBuf, change: u64 },
+    /// Delete a record for ever, with all its earlier states in the history
+    Purge { db: PathBuf, collection: String, id: u64 },
     /// Query a database interactively
     Shell { db: PathBuf },
     /// Serve a database to an agent over MCP on the standard input and output
@@ -130,6 +138,12 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Query { db, query, max_rows } => {
             return print_query(&open(&db)?, &query, max_rows);
         }
+        Command::History(command) => {
+            let db = open(&command.db)?;
+            command.run(&db)?;
+        }
+        Command::Undo { db, change } => owner::undo(&open(&db)?, change)?,
+        Command::Purge { db, collection, id } => owner::purge(&open(&db)?, collection, id)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
         Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, allow_writes)?,
         Command::Serve(args) => {
@@ -155,7 +169,7 @@ fn create_demo(path: &Path) -> Result<()> {
 }
 
 fn create(path: &Path) -> Result<Database> {
-    Database::create(path).with_context(|| format!("cannot create {}", path.display()))
+    Database::create_with_history(path).with_context(|| format!("cannot create {}", path.display()))
 }
 
 fn open(path: &Path) -> Result<Database> {
