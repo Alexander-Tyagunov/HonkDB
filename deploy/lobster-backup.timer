@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up LobsterDB each hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+# Run after the start when the computer was off at the time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
