@@ -99,6 +99,8 @@ another one: `lobster query --zone Asia/Tokyo`, or `zone` in a request.
 
 - The zone decides when a day starts. `today()`, `date(t)`, `year(t)`, `quarter(t)`, `month(t)`,
   `week(t)` and `weekday(t)` of a timestamp use it.
+- `date(t, "Asia/Tokyo")` is the day of a timestamp in that zone. Today in Tokyo is
+  `date(now(), "Asia/Tokyo")`.
 - A date compared with a timestamp is the start of that day: `start >= "2026-03-29"`.
 - A time without an offset is a local time: `"2026-03-29T10:30"`. With an offset or `Z`, it is exact.
 - `t + 1` for a timestamp is the same local time on the next day, also when the clocks change between.

@@ -37,7 +37,7 @@ collection invoices
 | Feature | Now | Next | Milestone |
 |---|---|---|---|
 | Dates | plus and minus days, `add_months`, `workdays`, `year` `quarter` `month` `week` `weekday` | `workdays` with holidays | F |
-| Timestamps and time zones | a zone for the database, or for one query | `date(t, zone)`, `appointment` type | F |
+| Timestamps and time zones | a zone for the database, or for one query; `date(t, zone)` | `appointment` type | F |
 | Choices (enums) | `choice [...]` with stable numbers and an order | | F |
 | Money | `money EUR`, exact | `money` with a currency for each value | F |
 | Required, unique, checks | `required`, `unique`, `unique (a, b)`, `check`; links must exist | | F |

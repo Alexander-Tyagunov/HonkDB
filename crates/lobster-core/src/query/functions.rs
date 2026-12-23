@@ -34,6 +34,8 @@ pub(crate) enum Func {
     Week,
     Weekday,
     Date,
+    /// The day of a timestamp in another zone than the one of the query.
+    DateIn(Zone),
     /// The first moment of a day.
     Midnight,
     Round(u32),
@@ -87,6 +89,20 @@ pub(super) fn bind(
             _ => Expr::Move(step, Box::new(arg), Box::new(n)),
         };
         return Ok((expr, ty));
+    }
+
+    if lower == "date"
+        && let Some((name, _)) = &second
+    {
+        let (Expr::Const(Value::Str(name)), Some(Type::Timestamp)) = (name, &ty) else {
+            return wrong("date(paid, \"Europe/Berlin\") is the day of a timestamp in that zone");
+        };
+        let func = Func::DateIn(Zone::find(name).map_err(|error| error.at(span.clone()))?);
+        let expr = match arg {
+            Expr::Const(value) => Expr::Const(call(func, value, zone)),
+            arg => Expr::Call(func, Box::new(arg)),
+        };
+        return Ok((expr, Some(Type::Date)));
     }
 
     let digits = match second {
@@ -168,6 +184,7 @@ pub(crate) fn call(func: Func, value: Value<'_>, zone: Zone) -> Value<'_> {
         (Func::Weekday, _) => date.map_or(Value::Null, |d| Value::Int(d.weekday())),
         (Func::Midnight, _) => date.map_or(Value::Null, |d| Value::Timestamp(zone.midnight(d))),
         (Func::Date, _) => date.map_or(Value::Null, Value::Date),
+        (Func::DateIn(other), Value::Timestamp(at)) => Value::Date(other.date(at)),
         (Func::Round(digits), Value::Decimal(v)) => Value::Decimal(v.round(digits)),
         (Func::Round(digits), Value::Float(v)) => {
             let scale = 10f64.powi(digits as i32);

@@ -159,3 +159,34 @@ fn a_new_zone_checks_the_records_again() {
     let setting = Database::open(&copy).unwrap().read().unwrap().catalog().zone.clone().unwrap();
     assert_eq!((&*setting.name, &*setting.rules), ("America/New_York", Zone::rules_version()));
 }
+
+#[test]
+fn a_query_finds_the_day_in_any_zone() {
+    let test = TestDb::new("zone-any");
+    payments(&test, "Europe/Berlin");
+    let db = &test.db;
+    let days = "payments | select a = date(paid), b = date(paid, \"UTC\"), \
+                c = date(paid, \"asia/tokyo\")";
+    assert_eq!(
+        rows(db, days),
+        "2026-12-31 2026-12-31 2027-01-01; 2027-01-01 2026-12-31 2027-01-01; \
+         2027-01-01 2027-01-01 2027-01-01"
+    );
+    let group = "payments | group day = date(paid, \"America/New_York\") | agg n = count()";
+    assert_eq!(rows(db, group), "2026-12-31 2; 2027-01-01 1");
+    let now = "payments | take 1 | select n = date(now(), \"UTC\") = date(now(), \"UTC\")";
+    assert_eq!(rows(db, now), "true");
+    db.change(|w| w.insert("payments", None, &[Value::Null, Value::Null])).unwrap();
+    assert_eq!(rows(db, "payments | where id = 4 | select n = date(paid, \"UTC\")"), "null");
+    for (wrong, text) in [
+        ("date(paid, \"Berlin\")", "time zone"),
+        ("date(due, \"Europe/Berlin\")", "wrong arguments"),
+        ("date(paid, 1)", "wrong arguments"),
+        ("date(paid, \"UTC\", 1)", "wrong arguments"),
+        ("year(paid, \"UTC\")", "wrong arguments"),
+    ] {
+        let query = format!("payments | select n = {wrong}");
+        let error = db.query(&query, &QueryOptions::default()).unwrap_err().to_string();
+        assert!(error.contains(text), "{wrong}: {error}");
+    }
+}

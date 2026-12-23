@@ -168,6 +168,8 @@ fn civil(local: Timestamp) -> Option<DateTime> {
     .ok()
 }
 
+impl Eq for Zone {}
+
 impl PartialEq for Zone {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
