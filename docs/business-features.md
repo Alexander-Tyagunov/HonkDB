@@ -43,7 +43,7 @@ collection invoices
 | Required, unique, checks | `required`, `unique`, `unique (a, b)`, `check`; links must exist | | F |
 | Defaults and computed fields | `= value`, `= today()`, `= now()`, `= expression`, `:= expression` | an index on a computed field, and its use over a link | F |
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps, the year in the zone of the database | | F |
-| Files | no | `file` type, stored in the database, with a size limit | F |
+| Files | `file`, stored in the database, at most 25 MB each | search in the content; a preview in the app | F |
 | Trash and restore | an undo of the delete, for 90 days | | |
 | History and audit | who, when, why, before and after; undo; `purge`; `as of` | - | M3 |
 | Triggers | no | `on insert`, `on update`, `on delete` in the same transaction | S |
@@ -163,9 +163,16 @@ A record with an automatic number cannot be deleted. It stays with the status `v
 ## Files (F)
 
 `photo: file` stores the bytes, the name, the media type and the SHA-256. One file has a maximum of
-25 MB by default (**our choice**). The content is in the database file, so a backup has everything. A
-query returns the name and the size and never the bytes. The server sends a file as a download and never
-shows it as a page, so an HTML file cannot run in the browser.
+25 MB (**our choice**). The content is in the database file, so a backup has everything.
+
+- A record has only the name, the type, the size and the SHA-256. The content is in a separate tree, so
+  a query, a sort and a change of another field never read it.
+- The same content in two records takes its space one time. The history keeps an earlier file, so an
+  undo gives it back. The content goes away with the last record and the last state that use it.
+- A query returns the name, the type and the size and never the bytes. An export too: only a backup has
+  the content.
+- The database does not look in a file. The server sends it as a download and never shows it as a page,
+  so an HTML file cannot run in the browser. The app saves a copy and never opens it.
 
 ## Trash, history and audit (M3)
 

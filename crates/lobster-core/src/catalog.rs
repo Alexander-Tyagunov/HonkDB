@@ -154,8 +154,9 @@ impl Collection {
 }
 
 pub(crate) fn check_indexable(field: &Field) -> Result<(), InputError> {
-    if field.indexed && field.ty == Type::Json {
-        return Err(InputError::new(format!("json field '{}' cannot have an index", field.name)));
+    if field.indexed && !field.ty.has_order() {
+        let (ty, name) = (&field.ty, &field.name);
+        return Err(InputError::new(format!("{ty} field '{name}' cannot have an index")));
     }
     Ok(())
 }

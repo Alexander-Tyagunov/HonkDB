@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::available_parallelism;
 use std::time::Duration;
 
+use lobster_core::MAX_FILE;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::mcp;
@@ -34,6 +35,8 @@ pub struct Limits {
     pub pool: Pool,
     pub writes: Arc<Semaphore>,
     pub backups: Arc<Semaphore>,
+    /// Each one has the memory for a file of the maximum size.
+    pub files: Arc<Semaphore>,
     /// In KiB.
     requests: Arc<Semaphore>,
     /// In KiB.
@@ -50,7 +53,7 @@ pub struct Limits {
 impl Limits {
     /// Divides `memory`: a half for queries, a quarter for requests, an eighth for responses and a
     /// sixteenth for the page cache. JSON can need 16 times its size when it is open, so the
-    /// requests can have a sixteenth of their quarter.
+    /// requests can have a sixteenth of their quarter. Files get the last sixteenth.
     pub fn new(memory: u64) -> Self {
         let processors = available_parallelism().map_or(2, usize::from).clamp(2, 16);
         let for_queries = memory / 2;
@@ -67,6 +70,7 @@ impl Limits {
             queries: count(query_places),
             writes: count(MAX_WRITES),
             backups: count(1),
+            files: count((memory / 16 / MAX_FILE as u64).clamp(1, 8) as usize),
             requests: kib(memory / 64, MAX_REQUEST),
             responses: kib(memory / 8, MAX_RESPONSE),
             query_memory,

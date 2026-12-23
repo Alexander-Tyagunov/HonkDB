@@ -9,6 +9,7 @@ use crate::catalog::check_indexable;
 use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::InputError;
+use crate::file::FileUses;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
 use crate::record::{self, Reader};
@@ -50,6 +51,8 @@ pub struct Writer<'s> {
     /// Records that got a new link or were deleted. The commit checks them.
     link_targets: HashSet<RecordRef>,
     pub(crate) numbers: Numbers,
+    /// The files that records and the history begin or stop to use.
+    pub(crate) file_uses: FileUses,
     /// The checks and the computed fields of the collections that this transaction used.
     pub(crate) formulas: BTreeMap<usize, Formulas>,
     pub(crate) change: OpenChange,
@@ -67,6 +70,7 @@ impl<'s> Writer<'s> {
             doubts: BTreeSet::new(),
             link_targets: HashSet::new(),
             numbers: Numbers::new(),
+            file_uses: FileUses::new(),
             formulas: BTreeMap::new(),
             change: OpenChange::default(),
         }
@@ -150,6 +154,7 @@ impl<'s> Writer<'s> {
         for (f, value) in values.iter().enumerate() {
             self.add_to_index(c, f, value, id)?;
         }
+        self.add_files(values)?;
         self.change_groups(c, id, None, Some(values))?;
         if id >= next {
             self.next_ids.insert(c, id + 1);
@@ -190,6 +195,8 @@ impl<'s> Writer<'s> {
                 self.add_to_index(c, f, new, id)?;
             }
         }
+        self.add_files(&new)?;
+        self.remove_files(&old);
         self.change_groups(c, id, Some(&old), Some(&new))
     }
 
@@ -203,6 +210,7 @@ impl<'s> Writer<'s> {
         for (f, value) in old.iter().enumerate() {
             self.remove_from_index(c, f, value, id)?;
         }
+        self.remove_files(&old);
         self.change_groups(c, id, Some(&old), None)?;
         self.link_targets.insert((c, id));
         Ok(())
@@ -241,6 +249,7 @@ impl<'s> Writer<'s> {
     /// Checks all links, unique values and changed rules, and makes the changes durable.
     pub fn commit(mut self) -> Result<()> {
         self.end_change()?;
+        self.save_file_uses()?;
         while let Some((c, f)) = self.index_changes.keys().next().copied() {
             self.write_index(c, f)?;
         }

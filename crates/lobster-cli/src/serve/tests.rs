@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lobster_core::{Database, QueryOptions, Storage, Value};
+use lobster_core::{Database, MAX_FILE, QueryOptions, Storage, Value};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value as Json, json};
@@ -102,6 +102,17 @@ fn insert(name: &str) -> Json {
     json!({ "changes": [{ "op": "insert", "collection": "items", "record": { "name": name } }] })
 }
 
+/// Adds a collection with one file.
+fn add_paper(db: &Database) {
+    db.change(|writer| {
+        let fields = json!([{ "name": "scan", "type": "file" }]);
+        writer.create_collection("papers", serde_json::from_value(fields).unwrap())?;
+        let page = json!({ "scan": { "name": "März.html", "text": "<script>1</script>" } });
+        writer.insert_json("papers", page.as_object().unwrap())
+    })
+    .unwrap();
+}
+
 fn rpc(method: &str, params: &Json) -> String {
     json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
 }
@@ -138,6 +149,7 @@ async fn exchange(stream: impl AsyncRead + AsyncWrite, request: impl AsRef<str>)
 #[tokio::test(flavor = "multi_thread")]
 async fn each_role_can_do_only_its_part() {
     let server = Server::start().await;
+    add_paper(&server.db);
     let query = r#"{"query": "items"}"#;
     let cases = [
         ("GET", "/metrics", "", Role::Admin),
@@ -145,6 +157,8 @@ async fn each_role_can_do_only_its_part() {
         ("POST", "/v1/query", query, Role::Read),
         ("POST", "/v1/write", r#"{"changes": []}"#, Role::Write),
         ("POST", "/v1/backup", "", Role::Admin),
+        ("GET", "/v1/file?collection=papers&id=1&field=scan", "", Role::Read),
+        ("PUT", "/v1/file?collection=papers&id=1&field=scan&name=b.pdf", "two", Role::Write),
     ];
     for (method, path, body, needed) in cases {
         for role in [Role::Read, Role::Write, Role::Admin] {
@@ -175,6 +189,58 @@ async fn each_role_can_do_only_its_part() {
     let page = format!("Origin: http://a.example\r\n{}", server.login(Role::Admin));
     let answer = exchange(server.connect().await, request("POST", "/v1/query", &page, query));
     assert_eq!(answer.await.0, 403);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_only_a_download() {
+    let server = Server::start().await;
+    add_paper(&server.db);
+    let path = "/v1/file?collection=papers&id=1&field=scan";
+    let get = request("GET", path, &server.login(Role::Read), "");
+    let mut stream = server.connect().await;
+    stream.write_all(get.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    let head = answer.split("\r\n\r\n").next().unwrap().to_lowercase();
+    for line in [
+        "http/1.1 200 ok",
+        "content-type: application/octet-stream",
+        "content-disposition: attachment; filename*=utf-8''m%c3%a4rz.html",
+        "content-security-policy: default-src 'none'; sandbox",
+        "x-content-type-options: nosniff",
+    ] {
+        assert!(head.lines().any(|l| l == line), "{line}: {head}");
+    }
+    assert!(answer.ends_with("\r\n\r\n<script>1</script>"));
+
+    // Larger than another request, and one byte more than a file can have.
+    let put = async |path: &str, size: usize| {
+        server.send(Role::Write, "PUT", path, &"x".repeat(size)).await
+    };
+    let new = format!("{path}&name=big.txt");
+    assert_eq!(put(&new, 5 << 20).await.0, 200);
+    assert_eq!(server.send(Role::Read, "GET", path, "").await.1.len(), 5 << 20);
+    assert_eq!(put(&new, MAX_FILE + 1).await.0, 413);
+    for wrong in [path.to_owned(), format!("{path}&name=..%2Fa"), format!("{path}9&name=a")] {
+        let (status, answer) = put(&wrong, 3).await;
+        assert_eq!(status, 400, "{wrong}: {answer}");
+    }
+    assert_eq!(server.send(Role::Read, "GET", "/v1/file?id=1", "").await.0, 400);
+    // There is one place for files, and it comes back after each request.
+    for _ in 0..10 {
+        assert_eq!(server.send(Role::Read, "GET", path, "").await.0, 200);
+    }
+
+    // An agent gets a small file as text, and a hint for a large one.
+    let place = json!({ "collection": "papers", "id": 1, "field": "scan" });
+    let read = rpc("tools/call", &json!({ "name": "read_file", "arguments": place }));
+    let answer = server.send(Role::Read, "POST", "/mcp", &read).await.1;
+    assert!(answer.contains("is larger than"), "{answer}");
+    assert_eq!(put(&format!("{path}&name=a.txt"), 3).await.0, 200);
+    let answer = server.send(Role::Read, "POST", "/mcp", &read).await.1;
+    assert!(answer.contains(r#"\"text\":\"xxx\""#), "{answer}");
+    server.db.check().unwrap();
     server.stop().await;
 }
 

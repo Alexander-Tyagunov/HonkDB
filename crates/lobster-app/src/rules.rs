@@ -3,7 +3,7 @@
 
 use eframe::egui::{Grid, Id, Key, Modal, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Check, Collection, Computed, Database, Field, Type};
+use lobster_core::{Catalog, Check, Collection, Computed, Database, Field};
 
 use crate::app::Action;
 use crate::history::BY;
@@ -136,7 +136,7 @@ impl Rules {
                 ty.show_type(ui);
                 ui.checkbox(required, "Required").on_hover_text("Each record must have a value");
                 // An automatic number is always unique.
-                let can_be_unique = field.auto.is_none() && field.ty != Type::Json;
+                let can_be_unique = field.auto.is_none() && field.ty.has_order();
                 ui.add_enabled_ui(can_be_unique, |ui| {
                     ui.checkbox(unique, "Unique")
                         .on_hover_text("Two records cannot have the same value");

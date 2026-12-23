@@ -54,9 +54,14 @@ impl Writer<'_> {
         while found.len() < room
             && let Some(entry) = range.next_entry()?
         {
-            found.push((parts(entry.key())?, is_run(&entry.value()?)));
+            let state = entry.value()?;
+            let files = collection.has_files().then(|| state.to_vec());
+            found.push((parts(entry.key())?, is_run(&state), files));
         }
-        for ((number, id), is_run) in &found {
+        for ((number, id), is_run, files) in &found {
+            if let Some(state) = files {
+                self.remove_files_of_state(c, state)?;
+            }
             self.txn.delete(&tree, &two(*number, *id))?;
             if *is_run {
                 self.txn.delete(&created, &keys::record(*id))?;
@@ -185,7 +190,11 @@ impl Writer<'_> {
             return Err(InputError::new(format!("{collection} has no record {id}")).into());
         }
         for number in numbers {
-            self.txn.put(&tree, &two(number, id), &[PURGED])?;
+            let key = two(number, id);
+            if let Some(state) = self.txn.tree(&tree)?.get(&key)? {
+                self.remove_files_of_state(c, &state)?;
+            }
+            self.txn.put(&tree, &key, &[PURGED])?;
         }
         Ok(())
     }

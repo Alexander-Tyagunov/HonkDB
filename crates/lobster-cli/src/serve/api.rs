@@ -14,8 +14,8 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
-use hyper::{Method, Request, Response, StatusCode};
-use lobster_core::{Database, Error, QueryOptions, StoreError, Timestamp, Zone};
+use hyper::{Request, Response, StatusCode};
+use lobster_core::{Database, Error, MAX_FILE, QueryOptions, StoreError, Timestamp, Zone};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
@@ -26,8 +26,10 @@ use super::State;
 use super::limits::{self, Limits, MAX_REQUEST, MAX_RESPONSE};
 use super::metrics::Metrics;
 use super::place::{self, Disk};
+use super::route::{Reply, Route, Step};
 use crate::changes::Author;
 use crate::changes::Changes;
+use crate::files::{Address, disposition};
 use crate::history;
 use crate::mcp::Client;
 use crate::token::{Role, Token, Tokens};
@@ -37,6 +39,8 @@ const DEFAULT_ROWS: usize = 1000;
 const MAX_ROWS: usize = 100_000;
 /// The time for the body of a request.
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+/// The time for the body of a request with a file.
+const FILE_TIME: Duration = Duration::from_secs(120);
 const TOOL_ERROR: &[u8] = b"\"isError\":true";
 
 pub struct App {
@@ -53,91 +57,6 @@ pub struct App {
     /// other memory does not matter.
     pub is_ready: AtomicBool,
 }
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Route {
-    Health,
-    Ready,
-    Metrics,
-    Describe,
-    Query,
-    Write,
-    History,
-    Backup,
-    Mcp,
-}
-
-impl Route {
-    fn find(path: &str) -> Option<Self> {
-        Some(match path {
-            "/healthz" => Self::Health,
-            "/readyz" => Self::Ready,
-            "/metrics" => Self::Metrics,
-            "/v1/describe" => Self::Describe,
-            "/v1/query" => Self::Query,
-            "/v1/write" => Self::Write,
-            "/v1/history" => Self::History,
-            "/v1/backup" => Self::Backup,
-            "/mcp" => Self::Mcp,
-            _ => return None,
-        })
-    }
-
-    /// The name in the log and in the metrics, the method, and the role that a client needs.
-    fn rules(self) -> (&'static str, Method, Option<Role>) {
-        match self {
-            Self::Health => ("healthz", Method::GET, None),
-            Self::Ready => ("readyz", Method::GET, None),
-            Self::Metrics => ("metrics", Method::GET, Some(Role::Admin)),
-            Self::Describe => ("describe", Method::GET, Some(Role::Read)),
-            Self::Query => ("query", Method::POST, Some(Role::Read)),
-            Self::Write => ("write", Method::POST, Some(Role::Write)),
-            // It has values that are not in the database any more, so a reader cannot see it.
-            Self::History => ("history", Method::POST, Some(Role::Write)),
-            Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
-            // The server of the tools looks at the role again before a write.
-            Self::Mcp => ("mcp", Method::POST, Some(Role::Read)),
-        }
-    }
-}
-
-/// An answer before it has its place in the memory for responses.
-struct Reply {
-    status: StatusCode,
-    kind: HeaderValue,
-    body: Bytes,
-}
-
-impl Reply {
-    fn new(status: StatusCode, kind: &'static str, body: impl Into<Bytes>) -> Self {
-        Self { status, kind: HeaderValue::from_static(kind), body: body.into() }
-    }
-
-    fn json(body: String) -> Self {
-        Self::new(StatusCode::OK, "application/json", body)
-    }
-
-    fn text(body: impl Into<Bytes>) -> Self {
-        Self::new(StatusCode::OK, "text/plain; charset=utf-8", body)
-    }
-
-    fn error(status: StatusCode, message: &str) -> Self {
-        let body = serde_json::json!({ "error": { "message": message } }).to_string();
-        Self::new(status, "application/json", body)
-    }
-
-    fn busy() -> Self {
-        Self::error(StatusCode::SERVICE_UNAVAILABLE, "the server is busy, try again")
-    }
-
-    fn crashed() -> Self {
-        let message = "the server has a defect, see its log";
-        Self::error(StatusCode::INTERNAL_SERVER_ERROR, message)
-    }
-}
-
-/// The result of a step: a value, or the answer that ends the request.
-type Step<T> = Result<T, Reply>;
 
 impl App {
     pub fn new(
@@ -233,23 +152,33 @@ impl App {
     /// Reads the body, and reserves its place in the memory.
     async fn read_body(&self, route: Route, body: Incoming) -> Step<(Bytes, OwnedSemaphorePermit)> {
         // Without this check, a client without a token could take the memory for all requests.
-        let has_body = matches!(route, Route::Query | Route::Write | Route::History | Route::Mcp);
+        let has_body = matches!(
+            route,
+            Route::Query | Route::Write | Route::History | Route::PutFile | Route::Mcp
+        );
         if !has_body && !body.is_end_stream() {
             let message = "this request has no body";
             return Err(Reply::error(StatusCode::PAYLOAD_TOO_LARGE, message));
         }
+        let is_file = route == Route::PutFile;
+        let max = if is_file { MAX_FILE } else { MAX_REQUEST };
         let too_large = || {
-            let message = format!("a request can have {} MiB", MAX_REQUEST >> 20);
+            let message = format!("a request can have {} MiB", max >> 20);
             Reply::error(StatusCode::PAYLOAD_TOO_LARGE, &message)
         };
         let size = body.size_hint();
-        if size.lower() > MAX_REQUEST as u64 {
+        if size.lower() > max as u64 {
             return Err(too_large());
         }
         // Without a length in the head, reserve the maximum.
-        let most = size.upper().map_or(MAX_REQUEST, |n| n.min(MAX_REQUEST as u64) as usize);
-        let held = self.limits.request(most).await.ok_or_else(Reply::busy)?;
-        let read = tokio::time::timeout(BODY_TIME, Limited::new(body, most).collect()).await;
+        let most = size.upper().map_or(max, |n| n.min(max as u64) as usize);
+        let (held, time) = if is_file {
+            (limits::place(&self.limits.files).await, FILE_TIME)
+        } else {
+            (self.limits.request(most).await, BODY_TIME)
+        };
+        let held = held.ok_or_else(Reply::busy)?;
+        let read = tokio::time::timeout(time, Limited::new(body, most).collect()).await;
         let read = read.map_err(|_| {
             Reply::error(StatusCode::REQUEST_TIMEOUT, "the request did not arrive in time")
         })?;
@@ -341,6 +270,43 @@ impl App {
                 };
                 self.blocking((held, place), Self::backup).await
             }
+            Route::GetFile => {
+                let file_place = limits::place(&self.limits.files).await;
+                let file_place = file_place.ok_or_else(Reply::busy)?;
+                let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
+                self.blocking((held, place), move |app| {
+                    let address = Address::parse(parts.uri.query().unwrap_or_default());
+                    let file = address.and_then(|address| address.place.read(&app.db));
+                    let (file, content) = file.map_err(|error| app.failed(&error))?;
+                    let name = HeaderValue::try_from(disposition(file.name()));
+                    let name = name.map_err(|_| Reply::crashed())?;
+                    // The type comes from the person who wrote the file, so a browser does not get it.
+                    let mut reply = Reply::new(StatusCode::OK, "application/octet-stream", content);
+                    reply.file = Some(Box::new((name, file_place)));
+                    Ok(reply)
+                })
+                .await
+            }
+            Route::PutFile => {
+                let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
+                let author = parts.extensions.get::<Client>().map(|client| client.author.clone());
+                let author = author.ok_or_else(Reply::crashed)?;
+                self.blocking((held, place), move |app| {
+                    if let Some(reason) = app.disk.refusal(&app.db) {
+                        return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, reason));
+                    }
+                    let address = Address::parse(parts.uri.query().unwrap_or_default());
+                    let change = address.and_then(|address| {
+                        let file = address.file(&body)?;
+                        drop(body);
+                        address.place.save(&app.db, file, author)
+                    });
+                    let change = change.map_err(|error| app.failed(&error))?;
+                    let answer = serde_json::json!({ "committed": true, "change": change });
+                    Ok(Reply::json(answer.to_string()))
+                })
+                .await
+            }
             Route::Mcp => {
                 let _place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
                 let reply = self.mcp(Request::from_parts(parts, Full::new(body))).await;
@@ -364,6 +330,7 @@ impl App {
             status: parts.status,
             kind: kind.unwrap_or(HeaderValue::from_static("text/plain")),
             body: answer.to_bytes(),
+            file: None,
         }
     }
 
@@ -442,14 +409,18 @@ pub async fn answer(
     request: Request<Incoming>,
 ) -> Response<BoxBody<Bytes, Infallible>> {
     let start = Instant::now();
-    let route = Route::find(request.uri().path());
+    let route = Route::find(request.method(), request.uri().path());
     let mut user = None;
     let reply = match route {
         Some(route) => check_and_run(&app, route, request, &mut user).await,
         None => Err(Reply::error(StatusCode::NOT_FOUND, "there is nothing at this address")),
     };
     let mut reply = reply.unwrap_or_else(|reply| reply);
-    let mut held = app.limits.response(reply.body.len()).await;
+    let bytes = reply.body.len();
+    let (name_of_file, mut held) = match reply.file.take().map(|file| *file) {
+        Some((name, place)) => (Some(name), Some(place)),
+        None => (None, app.limits.response(bytes).await),
+    };
     if held.is_none() {
         reply = Reply::busy();
         held = app.limits.response(reply.body.len()).await;
@@ -473,6 +444,11 @@ pub async fn answer(
     headers.insert(header::CONTENT_TYPE, reply.kind);
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if let Some(name) = name_of_file {
+        headers.insert(header::CONTENT_DISPOSITION, name);
+        let policy = HeaderValue::from_static("default-src 'none'; sandbox");
+        headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
     if reply.status == StatusCode::UNAUTHORIZED {
         headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     }

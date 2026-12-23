@@ -2,7 +2,7 @@
 
 use eframe::egui::{Grid, Id, Modal, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Database, Type};
+use lobster_core::{Catalog, Database};
 
 use crate::app::Action;
 use crate::history::BY;
@@ -53,8 +53,9 @@ impl Indexes {
                         let running = self.running.as_ref().is_some_and(|r| r.0 == field.name);
                         if field.indexed {
                             ui.label(note("Has an index", p));
-                        } else if field.ty == Type::Json {
-                            ui.label(note("Not possible for JSON", p));
+                        } else if !field.ty.has_order() {
+                            let ty = type_name(&field.ty);
+                            ui.label(note(format!("Not possible for {ty}"), p));
                         } else if running {
                             ui.horizontal(|ui| {
                                 ui.spinner();

@@ -1,9 +1,12 @@
 //! One record in the side panel: read, follow links, change, add and delete.
 
+use std::collections::HashMap;
+use std::fs;
+
 use eframe::egui::{Align, ComboBox, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
-    Choices, Collection, Database, Field, QueryOptions, Snapshot, Type, Value, Zone,
+    Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type, Value, Zone,
 };
 
 use crate::app::Action;
@@ -22,6 +25,10 @@ pub struct RecordPanel {
     trail: Vec<(String, u64)>,
     /// One text for each field while the user edits.
     draft: Option<Vec<String>>,
+    /// The new files of the draft by the position of the field. `None` removes the file.
+    files: HashMap<usize, Option<File>>,
+    /// The file that the user wants to save on the disk.
+    wanted: Option<File>,
     asks_delete: bool,
     error: Option<String>,
     /// The change that could not be taken back, and why.
@@ -42,6 +49,8 @@ impl RecordPanel {
             id: Some(id),
             trail: Vec::new(),
             draft: None,
+            files: HashMap::new(),
+            wanted: None,
             asks_delete: false,
             error: None,
             undo_error: None,
@@ -104,6 +113,7 @@ impl RecordPanel {
                             .map(|f| record.value(&f.name).unwrap_or(Value::Null))
                             .collect();
                         self.show_fields(ui, snapshot, schema, &values, &mut answer);
+                        self.save_file(snapshot, &mut answer);
                         self.show_inbound(ui, snapshot, id, &mut answer);
                         self.show_buttons(ui, db, snapshot, &values, id, &mut answer);
                     }
@@ -157,7 +167,7 @@ impl RecordPanel {
     }
 
     fn show_fields(
-        &self,
+        &mut self,
         ui: &mut Ui,
         snapshot: &Snapshot,
         schema: &Collection,
@@ -176,6 +186,14 @@ impl RecordPanel {
             ui.label(RichText::new(name).small().color(p.muted));
             if value.is_null() {
                 ui.colored_label(p.muted, "Empty");
+            } else if let Value::File(file) = value {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(file.to_string()).size(15.0));
+                    let text = format!("Save a copy of {name}");
+                    if icon_button(ui, icon::DOWNLOAD_SIMPLE, &text).clicked() {
+                        self.wanted = Some((**file).clone());
+                    }
+                });
             } else if matches!(ty, Type::Link(_)) {
                 answer.actions.extend(grid::cell(ui, snapshot, value, ty));
             } else {
@@ -187,6 +205,23 @@ impl RecordPanel {
                 };
                 ui.label(RichText::new(text).size(15.0));
             }
+        }
+    }
+
+    /// Asks for a place on the disk and writes the wanted file. The app never opens a file, because
+    /// it can come from anyone.
+    fn save_file(&mut self, snapshot: &Snapshot, answer: &mut PanelAnswer) {
+        let Some(file) = self.wanted.take() else { return };
+        let Some(path) = rfd::FileDialog::new().set_file_name(file.name()).save_file() else {
+            return;
+        };
+        let result = snapshot.content(&file).map_err(|error| error.to_string());
+        match result.and_then(|bytes| fs::write(&path, bytes).map_err(|e| e.to_string())) {
+            Ok(()) => {
+                self.error = None;
+                answer.actions.push(Action::Changed(format!("Saved {file} on the disk")));
+            }
+            Err(error) => self.error = Some(format!("Cannot save {}: {error}", file.name())),
         }
     }
 
@@ -246,6 +281,7 @@ impl RecordPanel {
                             .map(|value| grid::text(value, grid::zone(snapshot)))
                             .collect(),
                     );
+                    self.files.clear();
                     self.error = None;
                 }
                 self.asks_delete = button(ui, icon::TRASH, "Delete", Look::Ghost).clicked();
@@ -286,7 +322,7 @@ impl RecordPanel {
     ) {
         let p = palette(ui);
         let Some(draft) = &mut self.draft else { return };
-        for (field, text) in schema.fields.iter().zip(draft.iter_mut()) {
+        for (f, (field, text)) in schema.fields.iter().zip(draft.iter_mut()).enumerate() {
             ui.add_space(5.0);
             let needed = if field.required { ", required" } else { "" };
             let label =
@@ -295,6 +331,13 @@ impl RecordPanel {
             if field.auto.is_some() {
                 let number = if text.is_empty() { "Gets the next number" } else { text.as_str() };
                 ui.label(number).labelled_by(label.id);
+                continue;
+            }
+            if field.ty == Type::File {
+                let error = file_picker(ui, &field.name, f, text, &mut self.files);
+                if let Some(error) = error {
+                    self.error = Some(error);
+                }
                 continue;
             }
             if let Type::Choice(choices) = &field.ty {
@@ -334,12 +377,13 @@ impl RecordPanel {
             // Red: these changes are not saved yet.
             let text = if self.id.is_some() { "Save changes" } else { "Add record" };
             if button(ui, icon::CHECK, text, Look::Danger).clicked() {
-                match save(db, schema, self.id, &draft) {
+                match save(db, schema, self.id, &draft, &self.files) {
                     Ok(id) => {
                         let message = format!("Saved record {id} in {}", schema.name);
                         answer.actions.push(Action::Changed(message));
                         self.id = Some(id);
                         self.draft = None;
+                        self.files.clear();
                         self.error = None;
                     }
                     Err(error) => self.error = Some(error.to_string()),
@@ -347,11 +391,42 @@ impl RecordPanel {
             }
             if button(ui, "", "Discard", Look::Quiet).clicked() {
                 self.draft = None;
+                self.files.clear();
                 self.error = None;
                 answer.close = self.id.is_none();
             }
         });
     }
+}
+
+/// Shows the file of a field, and buttons for another one or none. `text` is its name and size.
+fn file_picker(
+    ui: &mut Ui,
+    name: &str,
+    f: usize,
+    text: &mut String,
+    files: &mut HashMap<usize, Option<File>>,
+) -> Option<String> {
+    let mut error = None;
+    ui.horizontal(|ui| {
+        ui.label(if text.is_empty() { "No file" } else { text.as_str() });
+        if button(ui, icon::PAPERCLIP, &format!("Choose {name}"), Look::Quiet).clicked()
+            && let Some(path) = rfd::FileDialog::new().pick_file()
+        {
+            match File::from_disk(&path, None, None) {
+                Ok(file) => {
+                    *text = file.to_string();
+                    files.insert(f, Some(file));
+                }
+                Err(why) => error = Some(format!("Cannot use this file: {why}")),
+            }
+        }
+        if !text.is_empty() && icon_button(ui, icon::X, &format!("Remove {name}")).clicked() {
+            text.clear();
+            files.insert(f, None);
+        }
+    });
+    error
 }
 
 /// Selects one of the choices, or no value.
@@ -367,16 +442,22 @@ fn choice_picker(ui: &mut Ui, name: &str, choices: &Choices, text: &mut String) 
     picker.selected_text(shown).show_ui(ui, options).response
 }
 
-/// Saves the texts of the form. An empty text is null.
+/// Saves the texts of the form. An empty text is null. A file that is not in `files` stays.
 fn save(
     db: &Database,
     schema: &Collection,
     id: Option<u64>,
     draft: &[String],
+    files: &HashMap<usize, Option<File>>,
 ) -> lobster_core::Result<u64> {
     let zone = db.read()?.catalog().zone()?;
     let mut values = Vec::with_capacity(draft.len());
-    for (field, text) in schema.fields.iter().zip(draft) {
+    for (f, (field, text)) in schema.fields.iter().zip(draft).enumerate() {
+        if field.ty == Type::File {
+            let file = files.get(&f).cloned().flatten();
+            values.push(file.map_or(Value::Null, |file| Value::File(Box::new(file))));
+            continue;
+        }
         let value = Value::from_text(text, &field.ty, zone)?;
         values.push(if text.is_empty() { Value::Null } else { value });
     }
@@ -384,7 +465,9 @@ fn save(
     writer.sign(history::BY, None);
     let id = match id {
         Some(id) => {
-            let changes: Vec<_> = values.into_iter().enumerate().collect();
+            let is_change = |f: &usize| schema.fields[*f].ty != Type::File || files.contains_key(f);
+            let changes: Vec<_> =
+                values.into_iter().enumerate().filter(|(f, _)| is_change(f)).collect();
             writer.update(&schema.name, id, &changes)?;
             id
         }
@@ -406,4 +489,38 @@ fn delete(db: &Database, collection: &str, id: u64, is_purge: bool) -> lobster_c
         writer.delete(collection, id)?;
     }
     writer.commit()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+
+    #[test]
+    fn a_file_stays_until_the_user_changes_it() {
+        let dir = std::env::temp_dir().join(format!("lobster-app-file-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.pdf"), "one").unwrap();
+        let db = Database::create(dir.join("a.lobster")).unwrap();
+        let fields = vec![Field::new("name", Type::String), Field::new("scan", Type::File)];
+        db.change(move |writer| writer.create_collection("bills", fields.clone())).unwrap();
+        let schema = db.read().unwrap().catalog().collection("bills").unwrap().clone();
+        let scan = |id| {
+            let snapshot = db.read().unwrap();
+            let file = snapshot.file("bills", id, "scan").ok()?;
+            Some((file.to_string(), snapshot.content(&file).unwrap()))
+        };
+        let one = File::from_disk(&dir.join("a.pdf"), None, None).unwrap();
+        let shown = one.to_string();
+        let draft = |name: &str| [name.to_owned(), shown.clone()];
+        let new = HashMap::from([(1, Some(one.clone()))]);
+        let id = save(&db, &schema, None, &draft("a"), &new).unwrap();
+        save(&db, &schema, Some(id), &draft("b"), &HashMap::new()).unwrap();
+        assert_eq!(scan(id), Some(("a.pdf (3 bytes)".into(), b"one".to_vec())));
+        save(&db, &schema, Some(id), &draft("b"), &HashMap::from([(1, None)])).unwrap();
+        assert_eq!(scan(id), None);
+        db.check().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

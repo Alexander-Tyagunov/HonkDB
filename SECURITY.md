@@ -19,6 +19,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
+| A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, and no marks that hide its real ending. |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. The shell removes control characters. |
 
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
@@ -60,10 +61,12 @@ queries.
   write the file can change the data.
 - **A program that opens the file can do everything.** Only the server has tokens and roles, and a
   role is for the complete database and not for one collection.
+- **Nobody looks for viruses in a file.** The name and the media type are only what the writer said.
+  Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
   write only when you trust the data.
-- **A deleted record stays in the history** until its days are over. `lobster purge` removes it and its
-  earlier values. It cannot change your backups. Only a client that can write reads the history, also
+- **A deleted record stays in the history** until its days are over. `lobster purge` removes it with its
+  earlier values and files. It cannot change your backups. Only a client that can write reads the history, also
   with `as of` in a query.
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.

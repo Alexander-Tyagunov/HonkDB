@@ -121,7 +121,7 @@ seed.
 | F5 | Automatic numbers without gaps | done |
 | F6 | Zone of the database, date functions, `appointment` | done, but `appointment` is open |
 | F7 | Money | one currency for a field done; a currency for each value open |
-| F8 | Files | open |
+| F8 | Files | done |
 | F9 | Trash, history, undo and dry run | done |
 | F10 | Triggers, schedules, webhooks, roles and row rules | open |
 

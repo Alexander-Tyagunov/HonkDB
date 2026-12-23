@@ -41,6 +41,7 @@ would lose the last commit.
 | `checks` | conditions for each record of a collection |
 | `computed` | fields that a query computes from the other fields of the record |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
+| `files` | fields with files, and the trees with their content |
 | `history` | who changed which records, and how they were before |
 | `time_zone` | the time zone of the database, when it is not UTC |
 | `default_expressions` | fields with `default_expression`: a default that comes from the other fields |
@@ -164,6 +165,8 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `index/<collection>/<1000 + group>` | value keys of a unique group, then the id | empty, as lists of ids |
 | `schema`                   | `history`                    | the first and the last change and its time, as JSON |
 | `changes`                  | number of the change, u64    | the log line, as JSON        |
+| `files`                    | SHA-256 of the content       | the content of a file        |
+| `file_uses`                | SHA-256 of the content       | u64, the number of records and states in the history that use it, and u64, its size |
 | `history/<collection>`     | number of the change, id     | the record before the change |
 | `created/<collection>`     | first id of a run            | number of the change, number of ids |
 | `index/<collection>/2000`  | id, number of the change     | empty, as lists of ids       |
@@ -186,13 +189,16 @@ position in the list, from 1. A choice keeps its number when its name or its pos
 ### Records
 
 A record is one tagged value for each field, in schema order. Tags: 0 null, 1 false, 2 true,
-3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json. Int, decimal, date and timestamp are
+3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json, 12 file. Int, decimal, date and timestamp are
 zigzag varints. A float has 8 bytes. Text has a varint length and UTF-8 bytes. A record that
 ends early has null in the remaining fields.
 
 - decimal: a count of 10^-9 units. date: days from 1970-01-01.
 - timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.
 - money: a decimal, with at most the digits of its currency. The type in the schema is `money EUR`.
+- file: the SHA-256 of the content (32 bytes), the size as a varint, the name and the media type as
+  texts. The size is at most 25 MiB. The name has at most 255 bytes, and no `/`, `\`, `:`, control
+  character or mark that changes the direction of the text.
 - choice: its number, as an int. A number that is not in the list is damage.
 
 ### History

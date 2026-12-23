@@ -34,6 +34,8 @@ pub(crate) fn encode(value: &Value<'_>, out: &mut Vec<u8>) {
             escape(v, out);
             out.extend_from_slice(&[0, 0]);
         }
+        // A file field cannot have an index.
+        Value::File(file) => out.extend_from_slice(&file.sha256()),
     }
 }
 

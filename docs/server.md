@@ -47,6 +47,8 @@ each token. Backups do not have the tokens, so make new ones after a restore on 
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
+| `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
+| `PUT /v1/file?collection=bills&id=7&field=scan&name=a.pdf` | write | the bytes of the file, at most 25 MiB | the number of the change |
 | `POST /v1/history` | write | `{}`, or see [the history](#history-and-undo) | who changed what, when and why |
 | `POST /v1/backup` | admin | | the name of the file and its records |
 | `GET /metrics` | admin | | numbers for Prometheus |
@@ -116,6 +118,9 @@ schema change is checked, but its effect on existing records is not in the list.
 - `"type": "money EUR"` is an exact amount. An amount with more digits than the currency has is an error.
   `{"op": "set_currency", "collection": "bills", "field": "total", "currency": "EUR"}` changes a decimal
   field to this type.
+- `"type": "file"` stores a file such as a PDF or a photo. A small one can be in the record:
+  `{"name": "a.pdf", "content": "<base64>"}` or `{"name": "a.txt", "text": "..."}`. For a large one, see
+  [files](#files). An update without the field keeps its file, and null removes it.
 - `checks` are conditions for each record, written as after `where`:
   `{"op": "set_checks", "collection": "bills", "checks": [{"condition": "total >= 0", "message": "the total cannot be negative"}]}`.
   `set_checks` replaces all of them, and `create_collection` also takes `checks`. A check uses only the
@@ -149,6 +154,26 @@ An error has a message, and often a hint: `{"error": {"message": "...", "hint": 
 
 If the connection breaks before the answer, the changes can be saved or not. Look before you send
 them again.
+
+## Files
+
+A record with a field of the type `file` must exist first. Then send the bytes, and get them back:
+
+```bash
+curl -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan&name=invoice.pdf" -H "Authorization: Bearer $LOBSTER_TOKEN"
+```
+
+```bash
+curl -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H "Authorization: Bearer $LOBSTER_TOKEN"
+```
+
+A part of the address with a space or `&` needs its `%` code. The ending of the name gives the media type,
+or add `&type=application/pdf`. A name cannot have a path. Nobody checks that the content agrees with the
+name, so treat a file as you treat one from an e-mail. The answer always is a download of the type
+`application/octet-stream`, also for HTML and SVG.
+
+An agent has the tool `read_file` for files up to 256 KiB. Without a server, use
+`lobster file put DB bills 7 scan invoice.pdf` and `lobster file get DB bills 7 scan copy.pdf`.
 
 ## History and undo
 
@@ -261,17 +286,18 @@ there without an error. Use a local disk or a block volume of the cloud.
 | --- | --- |
 | Connections | 512, and 256 from one address. For IPv6, a /64 network is one address |
 | Time for the head of a request, a TLS handshake, or an idle connection | 10 s |
-| Time for the body of a request | 30 s |
+| Time for the body of a request | 30 s, and 120 s for a file |
 | Time to send an answer to a slow client | 120 s |
 | Time for a query | 30 s |
-| Size of a request | 4 MiB |
-| Size of an answer | 16 MiB, and 1 MiB for an agent |
+| Size of a request | 4 MiB, and 25 MiB for a file |
+| Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
+| Files at the same time | one for each 400 MiB of memory, at most 8. Others wait for 10 s |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | Rows for an agent | 100 without `max_rows`, and at most 1,000 |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries. A query that needs more gets an error, and the others continue.
+for the rows and groups of queries, and one sixteenth for files. A query that needs more gets an error, and the others continue.
 
 ## Watch it
 

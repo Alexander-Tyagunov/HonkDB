@@ -127,7 +127,7 @@ impl<'c> Binder<'c> {
                 keys.iter()
                     .map(|key| {
                         let (expr, ty) = self.expr(&key.expr)?;
-                        no_json(ty.as_ref(), "sort by", &key.expr.span)?;
+                        has_order(ty.as_ref(), "sort by", &key.expr.span)?;
                         Ok((expr, key.descending))
                     })
                     .collect::<Result<_>>()?,
@@ -141,7 +141,7 @@ impl<'c> Binder<'c> {
             ast::Stage::Aggregate { keys, items } => {
                 let (key_exprs, mut columns) = self.items(keys)?;
                 for (key, column) in keys.iter().zip(&columns) {
-                    no_json(Some(&column.ty), "group by", &key.expr.span)?;
+                    has_order(Some(&column.ty), "group by", &key.expr.span)?;
                 }
                 let mut aggs = Vec::with_capacity(items.len());
                 for item in items {
@@ -204,7 +204,7 @@ impl<'c> Binder<'c> {
             ) => ty,
             (AggFunc::Avg, Some(Type::Float)) => Type::Float,
             (AggFunc::Avg, Some(Type::Int | Type::Decimal | Type::Money(_))) => Type::Decimal,
-            (AggFunc::Min | AggFunc::Max, Some(ty)) if ty != Type::Json => ty,
+            (AggFunc::Min | AggFunc::Max, Some(ty)) if ty.has_order() => ty,
             (_, ty) => {
                 let ty = ty.map_or("null".to_owned(), |ty| ty.to_string());
                 return Err(InputError::new(format!("{label} cannot use a {ty}")).at(span.clone()));
@@ -505,9 +505,9 @@ fn needs_name(span: &Span) -> InputError {
         .at(span.clone())
 }
 
-fn no_json(ty: Option<&Type>, action: &str, span: &Span) -> Result<()> {
-    if ty == Some(&Type::Json) {
-        return Err(InputError::new(format!("cannot {action} a json field")).at(span.clone()));
+fn has_order(ty: Option<&Type>, action: &str, span: &Span) -> Result<()> {
+    if let Some(ty) = ty.filter(|ty| !ty.has_order()) {
+        return Err(InputError::new(format!("cannot {action} a {ty} field")).at(span.clone()));
     }
     Ok(())
 }

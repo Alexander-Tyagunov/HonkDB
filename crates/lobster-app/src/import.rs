@@ -301,7 +301,7 @@ fn show_field(
     ui.horizontal(|ui| {
         type_picker(ui, ("type", column), &mut field.ty, choice, catalog);
         // A link has an index, and JSON cannot have one.
-        if !matches!(field.ty, Type::Link(_) | Type::Json) {
+        if field.ty.has_order() && !matches!(field.ty, Type::Link(_)) {
             ui.checkbox(&mut field.indexed, "Index")
                 .on_hover_text("An index makes filters and sorts on this field fast");
         }

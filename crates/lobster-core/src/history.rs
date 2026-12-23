@@ -359,6 +359,7 @@ impl Writer<'_> {
         if let Some(values) = before {
             state[0] = RECORD;
             record::encode_plain(values, &mut state);
+            self.add_files(values)?;
         }
         self.txn.put(&tree, &key, &state)?;
         self.change.records += 1;

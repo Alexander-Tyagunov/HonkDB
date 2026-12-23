@@ -31,10 +31,12 @@ pub enum Feature {
     TimeZone,
     /// Default values that come from an expression.
     DefaultExpressions,
+    /// Fields with files, and the trees with their content.
+    Files,
 }
 
 impl Feature {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -45,6 +47,7 @@ impl Feature {
         Self::History,
         Self::TimeZone,
         Self::DefaultExpressions,
+        Self::Files,
     ];
 
     /// The name in the file and in errors.
@@ -60,6 +63,7 @@ impl Feature {
             Self::History => "history",
             Self::TimeZone => "time_zone",
             Self::DefaultExpressions => "default_expressions",
+            Self::Files => "files",
         }
     }
 }

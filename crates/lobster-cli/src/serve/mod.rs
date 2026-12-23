@@ -7,6 +7,7 @@ mod io;
 mod limits;
 mod metrics;
 pub mod place;
+mod route;
 #[cfg(test)]
 mod tests;
 mod tls;

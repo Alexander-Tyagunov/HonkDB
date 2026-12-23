@@ -91,6 +91,7 @@ fn type_icon(ty: &Type) -> &'static str {
         Type::Timestamp => icon::CLOCK,
         Type::Bool => icon::TOGGLE_LEFT,
         Type::Json => icon::BRACKETS_CURLY,
+        Type::File => icon::PAPERCLIP,
         Type::Link(_) => icon::LINK_SIMPLE,
         Type::Choice(_) => icon::LIST_BULLETS,
         Type::Money(_) => icon::MONEY,
@@ -136,7 +137,7 @@ impl Grid<'_> {
             _ if *name == ID => (48.0, 64.0),
             Type::Timestamp => (170.0, 200.0),
             Type::Bool => (60.0, 80.0),
-            Type::String | Type::Json | Type::Link(_) => (90.0, 150.0),
+            Type::String | Type::Json | Type::File | Type::Link(_) => (90.0, 150.0),
             _ => (84.0, 104.0),
         };
         let limits: Vec<(f32, f32)> = self.columns.iter().map(limits).collect();

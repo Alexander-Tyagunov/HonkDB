@@ -68,6 +68,7 @@ restore copy.lobster shop.lobster --replace` checks the backup first, and keeps 
 and as small as possible, and keeps the earlier one as `shop.lobster.before-upgrade`. `lobster check
 shop.lobster` looks for damage. `lobster zone shop.lobster Europe/Berlin` sets the time zone. `lobster
 history shop.lobster` shows who changed what, and `lobster undo shop.lobster 12` takes a change back.
+`lobster file put` and `lobster file get` move a PDF or a photo in and out of a record.
 While the app has the file open, these commands cannot use it.
 
 ## Security

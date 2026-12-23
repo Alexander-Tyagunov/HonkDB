@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::error::InputError;
-use crate::{Choices, Currency, Date, Decimal, Timestamp, Zone};
+use crate::{Choices, Currency, Date, Decimal, File, Timestamp, Zone};
 
 /// The type of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +38,15 @@ pub enum Type {
     Choice(Choices),
     /// An exact amount of a currency.
     Money(Currency),
+    /// A file, such as a photo or a PDF.
+    File,
+}
+
+impl Type {
+    /// Returns `false` for a type whose values cannot be compared, sorted or in an index.
+    pub fn has_order(&self) -> bool {
+        !matches!(self, Self::Json | Self::File)
+    }
 }
 
 impl fmt::Display for Type {
@@ -51,6 +60,7 @@ impl fmt::Display for Type {
             Self::Date => "date",
             Self::Timestamp => "timestamp",
             Self::Json => "json",
+            Self::File => "file",
             Self::Link(target) => return write!(f, "link {target}"),
             Self::Choice(choices) => return choices.fmt(f),
             Self::Money(currency) => return write!(f, "money {currency}"),
@@ -101,6 +111,7 @@ impl FromStr for Type {
             "date" => Self::Date,
             "timestamp" => Self::Timestamp,
             "json" => Self::Json,
+            "file" => Self::File,
             _ if text.starts_with("choice") => Self::Choice(text["choice".len()..].parse()?),
             _ if text.starts_with("money ") => Self::Money(text["money ".len()..].trim().parse()?),
             _ => match text.strip_prefix("link ") {
@@ -134,6 +145,8 @@ pub enum Value<'a> {
     Json(Cow<'a, str>),
     /// A choice: its position in the list and its name.
     Choice(u16, Cow<'a, str>),
+    /// A file. The content is not in the record.
+    File(Box<File>),
 }
 
 impl<'a> Value<'a> {
@@ -150,6 +163,7 @@ impl<'a> Value<'a> {
             Self::Str(v) => Value::Str(Cow::Owned(v.into_owned())),
             Self::Json(v) => Value::Json(Cow::Owned(v.into_owned())),
             Self::Choice(i, v) => Value::Choice(i, Cow::Owned(v.into_owned())),
+            Self::File(file) => Value::File(file),
         }
     }
 
@@ -201,7 +215,8 @@ impl<'a> Value<'a> {
             | (Type::Bool, Self::Bool(_))
             | (Type::Date, Self::Date(_))
             | (Type::Timestamp, Self::Timestamp(_))
-            | (Type::Json, Self::Json(_)) => true,
+            | (Type::Json, Self::Json(_))
+            | (Type::File, Self::File(_)) => true,
             (Type::Link(_), Self::Int(id)) => *id > 0,
             (Type::Float, Self::Float(v)) => v.is_finite(),
             (Type::Money(currency), Self::Decimal(amount)) => currency.fits(*amount),
@@ -243,6 +258,7 @@ impl<'a> Value<'a> {
                 serde_json::from_str::<Json>(text).ok().map(|_| Self::Json(Cow::Borrowed(text)))
             }
             Type::Choice(choices) => return choices.find(text),
+            Type::File => return File::from_json(&Json::from(text)).map(Box::new).map(Self::File),
         };
         value.ok_or_else(|| mismatch(&format!("'{text}'"), ty))
     }
@@ -251,6 +267,7 @@ impl<'a> Value<'a> {
     pub fn from_json(json: &'a Json, ty: &'a Type, zone: Zone) -> Result<Self, InputError> {
         match (json, ty) {
             (Json::Null, _) => Ok(Self::Null),
+            (_, Type::File) => File::from_json(json).map(Box::new).map(Self::File),
             (_, Type::Json) => Ok(Self::Json(Cow::Owned(json.to_string()))),
             (Json::Bool(v), Type::Bool) => Ok(Self::Bool(*v)),
             (Json::Number(n), Type::Float) => {
@@ -287,6 +304,13 @@ impl<'a> Value<'a> {
             }
             // JSON has line breaks only between its parts. JSON lines need one line.
             Self::Json(v) => out.extend(v.chars().map(|c| if c.is_control() { ' ' } else { c })),
+            Self::File(file) => {
+                out.push_str("{\"name\":");
+                write_json_text(file.name(), out);
+                out.push_str(",\"type\":");
+                write_json_text(file.media_type(), out);
+                out.push_str(&format!(",\"size\":{}}}", file.size()));
+            }
             other => out.push_str(&other.to_string()),
         }
     }
@@ -308,6 +332,7 @@ impl fmt::Display for Value<'_> {
             Self::Date(v) => v.fmt(f),
             Self::Timestamp(v) => v.fmt(f),
             Self::Str(v) | Self::Json(v) | Self::Choice(_, v) => v.fmt(f),
+            Self::File(file) => file.fmt(f),
         }
     }
 }

@@ -41,8 +41,8 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span, zone: Zone) -> Resul
     };
     let comparable = match (ty(&l), ty(&r)) {
         (None, _) | (_, None) => true,
-        (Some(Type::Json), _) | (_, Some(Type::Json)) => {
-            return Err(InputError::new("a json field cannot be compared yet")
+        (Some(ty), _) | (_, Some(ty)) if !ty.has_order() => {
+            return Err(InputError::new(format!("a {ty} field cannot be compared"))
                 .hint("select it, or compare it with null")
                 .at(span.clone()));
         }
@@ -125,6 +125,7 @@ pub(super) fn type_of(value: &Value<'_>) -> Option<Type> {
         Value::Timestamp(_) => Type::Timestamp,
         Value::Str(_) => Type::String,
         Value::Json(_) => Type::Json,
+        Value::File(_) => Type::File,
     })
 }
 

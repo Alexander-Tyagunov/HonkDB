@@ -179,7 +179,7 @@ impl Records {
         });
         if let Some(column) = clicks.header {
             let (name, ty) = columns[column];
-            if *ty != Type::Json {
+            if ty.has_order() {
                 self.sort = match self.sort.take() {
                     Some((field, false)) if field == name => Some((field, true)),
                     Some((field, true)) if field == name => None,

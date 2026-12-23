@@ -10,7 +10,7 @@ use crate::database::damaged_schema;
 use crate::error::InputError;
 use crate::record::Reader;
 use crate::writer::Writer;
-use crate::{Choices, Collection, Result, Type, Value, keys};
+use crate::{Choices, Collection, Result, Value, keys};
 
 /// The most groups of a collection. Each one has an index.
 const MAX_GROUPS: usize = 20;
@@ -80,8 +80,9 @@ impl Collection {
                 return Err(InputError::new(error).hint("one field alone can be unique itself"));
             }
             for (n, name) in group.fields.iter().enumerate() {
-                if self.fields[self.field(name)?].ty == Type::Json {
-                    return Err(InputError::new(format!("json field '{name}' cannot be unique")));
+                let ty = &self.fields[self.field(name)?].ty;
+                if !ty.has_order() {
+                    return Err(InputError::new(format!("{ty} field '{name}' cannot be unique")));
                 }
                 if group.fields[..n].contains(name) {
                     return Err(InputError::new(format!("'{name}' is there twice in {group}")));

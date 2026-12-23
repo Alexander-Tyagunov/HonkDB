@@ -13,7 +13,7 @@ use super::group::Groups;
 use super::plan::{Access, Count, KeyRange, row_limit, tree_name};
 use crate::database::{Snapshot, damaged_schema};
 use crate::record::Reader;
-use crate::{Choices, Collection, Field, Result, Value, keys};
+use crate::{Choices, Collection, Field, File, Result, Value, keys};
 
 pub(super) type Values = Vec<Value<'static>>;
 
@@ -29,6 +29,7 @@ pub(crate) struct Output<'w> {
 pub(super) fn size(value: &Value<'_>) -> usize {
     let text = match value {
         Value::Str(text) | Value::Json(text) | Value::Choice(_, text) => text.len(),
+        Value::File(file) => size_of::<File>() + file.name().len() + file.media_type().len(),
         _ => 0,
     };
     size_of::<Value<'_>>() + text

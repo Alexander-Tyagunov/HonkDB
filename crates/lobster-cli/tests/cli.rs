@@ -26,6 +26,33 @@ fn lobster(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn a_file_goes_in_a_record_and_comes_back() {
+    let dir = directory("file");
+    {
+        let db = lobster_core::Database::create(dir.join("a.lobster")).unwrap();
+        db.change(|writer| {
+            let fields = json!([{ "name": "scan", "type": "file" }]);
+            writer.create_collection("bills", serde_json::from_value(fields).unwrap())?;
+            writer.insert("bills", None, &[lobster_core::Value::Null])
+        })
+        .unwrap();
+    }
+    fs::write(dir.join("März.pdf"), [0, 1, 255]).unwrap();
+    let field = ["a.lobster", "bills", "1", "scan"];
+    let put = |rest: &[&str]| lobster(&dir, &[&["file", "put"], &field[..], rest].concat());
+    assert_eq!(put(&["März.pdf"]), "saved März.pdf (3 bytes)\n");
+    let get = [&["file", "get"], &field[..], &["b.pdf"]].concat();
+    lobster(&dir, &get);
+    assert_eq!(fs::read(dir.join("b.pdf")).unwrap(), [0, 1, 255]);
+    // It never replaces a file.
+    let output = Command::new(LOBSTER).current_dir(&dir).args(&get).output().unwrap();
+    assert!(!output.status.success());
+    put(&["März.pdf", "--name", "other", "--type", "text/html"]);
+    let shown = lobster(&dir, &["query", "a.lobster", "bills | select scan"]);
+    assert!(shown.contains(r#"{"name":"other","type":"text/html","size":3}"#), "{shown}");
+}
+
+#[test]
 fn import_keeps_the_data_and_export_gives_it_back() {
     let dir = directory("import");
     fs::write(dir.join("people.csv"), "Id,Full Name,ZIP,Due\n7,Ann,02134,10.50\n9,Bo,10001,\n")

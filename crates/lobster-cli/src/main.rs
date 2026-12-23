@@ -4,6 +4,7 @@ mod backup;
 mod changes;
 mod describe;
 mod export;
+mod files;
 mod history;
 mod import;
 mod log;
@@ -86,6 +87,9 @@ enum Command {
     Undo { db: PathBuf, change: u64 },
     /// Delete a record for ever, with all its earlier states in the history
     Purge { db: PathBuf, collection: String, id: u64 },
+    /// Put a file in a record, or save the one of a record
+    #[command(subcommand)]
+    File(files::Command),
     /// Query a database interactively
     Shell { db: PathBuf },
     /// Serve a database to an agent over MCP on the standard input and output
@@ -152,6 +156,7 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Undo { db, change } => owner::undo(&open(&db)?, change)?,
         Command::Purge { db, collection, id } => owner::purge(&open(&db)?, collection, id)?,
+        Command::File(command) => command.run(open)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
         Command::Mcp { db, allow_writes } => mcp::run(open(&db)?, db, allow_writes)?,
         Command::Serve(args) => {

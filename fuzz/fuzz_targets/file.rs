@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, QueryOptions, Value};
+use lobster_core::{Database, QueryOptions, Type, Value};
 use lobster_store::{Direction, ReadTxn, Store};
 
 static PATH: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -90,6 +90,13 @@ fn use_database() -> Option<()> {
                 format!("{name} | sort -{field} | take 5"),
             ] {
                 let _ = db.query(&query, &options);
+            }
+        }
+        for field in collection.fields.iter().filter(|field| field.ty == Type::File).take(2) {
+            for id in 1..4 {
+                if let Ok(file) = snapshot.file(name, id, &field.name) {
+                    let _ = snapshot.content(&file);
+                }
             }
         }
         if let Ok(mut writer) = db.write() {

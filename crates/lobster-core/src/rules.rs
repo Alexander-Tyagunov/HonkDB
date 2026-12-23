@@ -124,6 +124,9 @@ impl Field {
             return Err(InputError::new(format!("the unique field '{name}' has no index")));
         }
         self.check_auto()?;
+        if self.ty == Type::File && (self.default.is_some() || self.default_expression.is_some()) {
+            return Err(InputError::new(format!("the file field '{name}' cannot have a default")));
+        }
         if self.default.is_some() && self.default_expression.is_some() {
             return Err(InputError::new(format!("'{name}' has two defaults"))
                 .hint("use a value or an expression"));
@@ -236,6 +239,9 @@ impl Writer<'_> {
         if fields.iter().any(|field| field.default_expression.is_some()) {
             // Older programs would leave the fields empty.
             self.txn.use_feature(Feature::DefaultExpressions)?;
+        }
+        if self.catalog.collections[c].has_files() {
+            self.txn.use_feature(Feature::Files)?;
         }
         self.use_checks(c)
     }

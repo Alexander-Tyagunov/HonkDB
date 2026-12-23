@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use lobster_store::Error as StoreError;
 
-use crate::{Choices, Date, Decimal, Field, Result, Timestamp, Value};
+use crate::{Choices, Date, Decimal, Field, File, Result, Timestamp, Value};
 
 const NULL: u8 = 0;
 const FALSE: u8 = 1;
@@ -19,6 +19,7 @@ const DATE: u8 = 6;
 const TIMESTAMP: u8 = 7;
 const STRING: u8 = 8;
 const JSON: u8 = 9;
+const FILE: u8 = 12;
 
 /// The most bytes of a varint: 128 bits with 7 bits in each byte.
 const MAX_VARINT: usize = 19;
@@ -51,6 +52,15 @@ fn put(value: &Value<'_>, out: &mut Vec<u8>) {
         Value::Timestamp(v) => number(TIMESTAMP, i128::from(v.0), out),
         Value::Str(v) | Value::Choice(_, v) => text(STRING, v, out),
         Value::Json(v) => text(JSON, v, out),
+        Value::File(file) => {
+            out.push(FILE);
+            out.extend_from_slice(&file.hash);
+            varint(file.size.into(), out);
+            for text in [&file.name, &file.media_type] {
+                varint(text.len() as u128, out);
+                out.extend_from_slice(text.as_bytes());
+            }
+        }
     }
 }
 
@@ -134,6 +144,14 @@ impl<'a> Reader<'a> {
             }
             STRING => Value::Str(self.text()?),
             JSON => Value::Json(self.text()?),
+            FILE => {
+                let hash = self.take(32)?;
+                let size = self.len()? as u64;
+                let (name, media_type) = (self.text()?, self.text()?);
+                let hash = std::array::from_fn(|i| hash[i]);
+                let file = File::stored(&name, &media_type, size, hash);
+                Value::File(Box::new(file.ok_or_else(damaged)?))
+            }
             _ => return Err(damaged()),
         })
     }
@@ -168,6 +186,14 @@ impl<'a> Reader<'a> {
             STRING | JSON => {
                 let len = self.len()?;
                 self.take(len)?;
+            }
+            FILE => {
+                self.take(32)?;
+                self.len()?;
+                for _ in 0..2 {
+                    let len = self.len()?;
+                    self.take(len)?;
+                }
             }
             _ => return Err(damaged()),
         }
@@ -264,6 +290,7 @@ mod tests {
             Value::Timestamp(Timestamp(1 << 50)),
             Value::Str("héllo".into()),
             Value::Json("{\"a\":1}".into()),
+            Value::File(Box::new(File::new("a.pdf", None, vec![7; 300]).unwrap())),
         ];
         let field = Field::new("x", crate::Type::Json);
         let bytes = encode(&vec![field; values.len()], &values);
