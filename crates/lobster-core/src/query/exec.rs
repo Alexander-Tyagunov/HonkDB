@@ -3,19 +3,17 @@
 //! The source row stays in the cached page until a stage must keep it. Thus a
 //! filter that rejects a row makes no copy.
 
-use std::collections::HashMap;
-
 use lobster_store::{Bytes, Direction};
 
-use super::bind::{Agg, AggFunc, Bound, Stage};
+use super::bind::{Bound, Stage};
 use super::budget::{Budget, Work};
 use super::count;
-use super::expr::{Expr, Links, Row, binary, overflow};
+use super::expr::{Expr, Links, Row};
+use super::group::Groups;
 use super::plan::{Access, Count, KeyRange, row_limit, tree_name};
 use crate::database::{Snapshot, damaged_schema};
-use crate::query::ast::BinaryOp;
 use crate::record::Reader;
-use crate::{Collection, Decimal, Result, Value, keys};
+use crate::{Collection, Result, Value, keys};
 
 pub(super) type Values = Vec<Value<'static>>;
 
@@ -28,7 +26,7 @@ pub(crate) struct Output<'w> {
     pub(super) budget: &'w mut Budget,
 }
 
-fn size(value: &Value<'_>) -> usize {
+pub(super) fn size(value: &Value<'_>) -> usize {
     let text = match value {
         Value::Str(text) | Value::Json(text) => text.len(),
         _ => 0,
@@ -36,7 +34,7 @@ fn size(value: &Value<'_>) -> usize {
     size_of::<Value<'_>>() + text
 }
 
-fn size_of_row(key: &[u8], row: &[Value<'_>]) -> usize {
+pub(super) fn size_of_row(key: &[u8], row: &[Value<'_>]) -> usize {
     size_of::<Values>() + key.len() + row.iter().map(size).sum::<usize>()
 }
 
@@ -47,12 +45,7 @@ pub(super) enum Operator<'q> {
     Take(u64),
     Skip(u64),
     Sort { keys: &'q [(Expr, bool)], limit: Option<usize>, rows: Vec<(Vec<u8>, Values)>, seen: u64 },
-    Aggregate { keys: &'q [Expr], aggs: &'q [Agg], groups: HashMap<Vec<u8>, Group> },
-}
-
-pub(super) struct Group {
-    keys: Values,
-    states: Vec<AggState>,
+    Aggregate(Groups<'q>),
 }
 
 pub(crate) fn execute<'w>(
@@ -141,7 +134,8 @@ fn scan(
     let tree = snapshot.tree(&tree_name(source, access.column))?;
     // The index has the id, so a query that needs no other field skips the record.
     let read_record = needed.iter().skip(1).any(|n| *n);
-    let mut row = RecordRow { id: 0, bytes: None, needed, offsets: Vec::new() };
+    let last = needed.iter().rposition(|n| *n).unwrap_or(0);
+    let mut row = RecordRow { id: 0, bytes: None, needed, last, offsets: Vec::with_capacity(last) };
 
     let descending = access.direction == Direction::Reverse;
     let count = access.ranges.len();
@@ -172,6 +166,8 @@ struct RecordRow<'q> {
     bytes: Option<Bytes>,
     /// For each column, whether a stage reads it.
     needed: &'q [bool],
+    /// The last column that a stage reads.
+    last: usize,
     /// The position of each field in `bytes`.
     offsets: Vec<usize>,
 }
@@ -179,9 +175,8 @@ struct RecordRow<'q> {
 impl RecordRow<'_> {
     fn load(&mut self, bytes: Bytes) -> Result<()> {
         self.offsets.clear();
-        let last = self.needed.iter().rposition(|n| *n).unwrap_or(0);
         let mut reader = Reader::new(&bytes, 0);
-        for _ in 0..last {
+        for _ in 0..self.last {
             self.offsets.push(reader.position());
             reader.skip()?;
         }
@@ -251,14 +246,7 @@ fn operator<'q>(stage: &'q Stage, next: &[Stage]) -> Operator<'q> {
             let limit = row_limit(next).and_then(|n| usize::try_from(n).ok());
             Operator::Sort { keys, limit, rows: Vec::new(), seen: 0 }
         }
-        Stage::Aggregate { keys, aggs } => {
-            let mut groups = HashMap::new();
-            if keys.is_empty() {
-                // Without keys there is always one result row.
-                groups.insert(Vec::new(), Group::new(Vec::new(), aggs));
-            }
-            Operator::Aggregate { keys, aggs, groups }
-        }
+        Stage::Aggregate { keys, aggs } => Operator::Aggregate(Groups::new(keys, aggs)),
     }
 }
 
@@ -321,27 +309,7 @@ pub(super) fn push(
                 out.budget.give_back(dropped.sum());
             }
         }
-        Operator::Aggregate { keys, aggs, groups } => {
-            let mut key = Vec::new();
-            for expr in *keys {
-                keys::encode(&expr.eval(row, links)?, &mut key);
-            }
-            if !groups.contains_key(&key) {
-                let values = keys.iter().map(|e| e.eval(row, links).map(Value::into_owned));
-                let group = Group::new(values.collect::<Result<_>>()?, aggs);
-                let states = aggs.len() * size_of::<AggState>();
-                out.budget.take(size_of_row(&key, &group.keys) + states)?;
-                groups.insert(key.clone(), group);
-            }
-            if let Some(group) = groups.get_mut(&key) {
-                for (agg, state) in aggs.iter().zip(&mut group.states) {
-                    match &agg.arg {
-                        Some(expr) => state.add(&expr.eval(row, links)?, out.budget)?,
-                        None => state.count += 1,
-                    }
-                }
-            }
-        }
+        Operator::Aggregate(groups) => groups.add(row, links, out.budget)?,
     }
     Ok(true)
 }
@@ -360,16 +328,11 @@ fn finish(operators: &mut [Operator<'_>], links: &Links<'_>, out: &mut Output<'_
                 }
             }
         }
-        Operator::Aggregate { groups, .. } => {
-            let mut sorted: Vec<_> = groups.drain().collect();
-            sorted.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            for (key, group) in sorted {
+        Operator::Aggregate(groups) => {
+            for row in groups.finish() {
+                let (size, row) = row?;
                 out.budget.step()?;
-                out.budget.give_back(size_of_row(&key, &group.keys));
-                let mut row = group.keys;
-                for state in group.states {
-                    row.push(state.finish()?);
-                }
+                out.budget.give_back(size);
                 if !push(rest, &row, links, out)? {
                     break;
                 }
@@ -378,59 +341,4 @@ fn finish(operators: &mut [Operator<'_>], links: &Links<'_>, out: &mut Output<'_
         _ => {}
     }
     finish(rest, links, out)
-}
-
-pub(super) struct AggState {
-    func: AggFunc,
-    /// The number of values that are not null.
-    count: i64,
-    /// The sum, the lowest value or the highest value.
-    value: Value<'static>,
-}
-
-impl Group {
-    fn new(keys: Values, aggs: &[Agg]) -> Self {
-        let state = |agg: &Agg| AggState { func: agg.func, count: 0, value: Value::Null };
-        Self { keys, states: aggs.iter().map(state).collect() }
-    }
-}
-
-impl AggState {
-    fn add(&mut self, value: &Value<'_>, budget: &mut Budget) -> Result<()> {
-        if value.is_null() {
-            return Ok(());
-        }
-        self.count += 1;
-        let replace = match self.func {
-            AggFunc::Count => return Ok(()),
-            AggFunc::Sum | AggFunc::Avg => {
-                if !self.value.is_null() {
-                    self.value = binary(BinaryOp::Add, &self.value, value)?;
-                    return Ok(());
-                }
-                true
-            }
-            AggFunc::Min => self.value.is_null() || value.compare(&self.value).is_lt(),
-            AggFunc::Max => self.value.is_null() || value.compare(&self.value).is_gt(),
-        };
-        if replace {
-            budget.give_back(size(&self.value));
-            budget.take(size(value))?;
-            self.value = value.clone().into_owned();
-        }
-        Ok(())
-    }
-
-    fn finish(self) -> Result<Value<'static>> {
-        match (self.func, self.value) {
-            (AggFunc::Count, _) => Ok(Value::Int(self.count)),
-            (AggFunc::Sum, Value::Null) => Ok(Value::Int(0)),
-            (AggFunc::Avg, Value::Decimal(sum)) => {
-                let avg = sum.checked_div(Decimal::from(self.count));
-                avg.map(Value::Decimal).ok_or_else(overflow)
-            }
-            (AggFunc::Avg, sum) => binary(BinaryOp::Div, &sum, &Value::Int(self.count)),
-            (_, value) => Ok(value),
-        }
-    }
 }

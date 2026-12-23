@@ -20,6 +20,9 @@ const TIMESTAMP: u8 = 7;
 const STRING: u8 = 8;
 const JSON: u8 = 9;
 
+/// The most bytes of a varint: 128 bits with 7 bits in each byte.
+const MAX_VARINT: usize = 19;
+
 pub(crate) fn encode(values: &[Value<'_>]) -> Vec<u8> {
     let mut out = Vec::with_capacity(values.len() * 8);
     for value in values {
@@ -113,6 +116,7 @@ impl<'a> Reader<'a> {
         })
     }
 
+    #[inline]
     pub(crate) fn skip(&mut self) -> Result<()> {
         let Some(&tag) = self.bytes.get(self.at) else { return Ok(()) };
         self.at += 1;
@@ -122,7 +126,14 @@ impl<'a> Reader<'a> {
                 self.take(8)?;
             }
             INT | DECIMAL | DATE | TIMESTAMP => {
-                self.varint()?;
+                let limit = self.at + MAX_VARINT;
+                while *self.bytes.get(self.at).ok_or_else(damaged)? >= 0x80 {
+                    self.at += 1;
+                    if self.at == limit {
+                        return Err(damaged());
+                    }
+                }
+                self.at += 1;
             }
             STRING | JSON => {
                 let len = self.len()?;
@@ -147,6 +158,11 @@ impl<'a> Reader<'a> {
     }
 
     fn len(&mut self) -> Result<usize> {
+        // Most texts have less than 128 bytes.
+        if let Some(&len) = self.bytes.get(self.at).filter(|b| **b < 0x80) {
+            self.at += 1;
+            return Ok(len.into());
+        }
         usize::try_from(self.varint()?).map_err(|_| damaged())
     }
 
@@ -156,7 +172,17 @@ impl<'a> Reader<'a> {
     }
 
     fn varint(&mut self) -> Result<u128> {
-        let (mut v, mut shift) = (0u128, 0);
+        // Most numbers have less than 64 bits, and steps with 64 bits are faster.
+        let (mut small, mut shift) = (0u64, 0);
+        while let Some(&b) = self.bytes.get(self.at).filter(|_| shift < 63) {
+            self.at += 1;
+            small |= u64::from(b & 0x7F) << shift;
+            if b < 0x80 {
+                return Ok(small.into());
+            }
+            shift += 7;
+        }
+        let mut v = u128::from(small);
         while let Some(&b) = self.bytes.get(self.at).filter(|_| shift < 128) {
             self.at += 1;
             v |= u128::from(b & 0x7F) << shift;
@@ -201,6 +227,14 @@ mod tests {
             let mut bytes = Vec::new();
             number(tag, i128::MAX, &mut bytes);
             assert!(Reader::new(&bytes, 0).value().is_err());
+        }
+        // To read and to skip a number must accept the same bytes.
+        for len in 1..25 {
+            let bytes = [&[DECIMAL][..], &vec![0x80; len - 1], &[1]].concat();
+            let (mut read, mut skipped) = (Reader::new(&bytes, 0), Reader::new(&bytes, 0));
+            assert_eq!(read.value().is_ok(), len <= MAX_VARINT);
+            assert_eq!(skipped.skip().is_ok(), len <= MAX_VARINT);
+            assert!(len > MAX_VARINT || read.position() == skipped.position());
         }
         assert!(Reader::new(&bytes[..bytes.len() - 1], 0).nth(values.len() - 1).is_err());
     }

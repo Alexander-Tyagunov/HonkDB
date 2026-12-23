@@ -43,6 +43,10 @@ fn signed<const N: usize>(mut bytes: [u8; N], out: &mut Vec<u8>) {
 
 /// A zero byte becomes `00 FF`, so the end marker `00 00` stays unique.
 fn escape(text: &str, out: &mut Vec<u8>) {
+    if !text.as_bytes().contains(&0) {
+        out.extend_from_slice(text.as_bytes());
+        return;
+    }
     for &b in text.as_bytes() {
         out.push(b);
         if b == 0 {

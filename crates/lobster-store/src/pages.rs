@@ -88,10 +88,10 @@ impl std::fmt::Debug for Bytes {
 }
 
 pub(crate) fn read_value(source: &dyn PageSource, page: Arc<Page>, i: usize) -> Result<Bytes> {
-    if let LeafValue::Overflow { head, len } = page.value(i) {
+    let (start, len, overflow) = page.value_span(i);
+    if overflow && let LeafValue::Overflow { head, len } = page.value(i) {
         return Ok(Bytes(Repr::Owned(read_overflow(source, head, len)?)));
     }
-    let (start, len, _) = page.value_span(i);
     Ok(Bytes(Repr::Shared { page, start, len }))
 }
 
