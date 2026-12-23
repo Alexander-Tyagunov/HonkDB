@@ -36,8 +36,8 @@ fn deep_json_gives_an_error() {
 #[test]
 fn a_large_file_or_a_device_is_refused() {
     let large = path("large.csv");
-    // A sparse file needs no space on the disk.
-    File::create(&large).unwrap().set_len(1 << 40).unwrap();
+    // Windows reserves the space, so the file is only a little larger than the limit.
+    File::create(&large).unwrap().set_len(257 << 20).unwrap();
     let error = Source::read(&large).unwrap_err().to_string();
     fs::remove_file(&large).unwrap();
     assert!(error.contains("larger than"), "{error}");
