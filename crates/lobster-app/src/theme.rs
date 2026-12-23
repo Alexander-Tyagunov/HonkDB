@@ -62,13 +62,13 @@ static LIGHT: Palette = Palette {
     mark: rgb(0xB9BDC2),
     series: [
         rgb(0x2F6BEB),
-        rgb(0xE0523A),
-        rgb(0x0E8F6C),
         rgb(0xB07A10),
+        rgb(0x0E8F6C),
+        rgb(0xE0523A),
         rgb(0x8A55E0),
         rgb(0xC9417F),
     ],
-    scale: [rgb(0xF1F1F0), rgb(0x8E9399)],
+    scale: [rgb(0xD0D3D8), rgb(0x747B87)],
 };
 
 static DARK: Palette = Palette {
@@ -87,13 +87,13 @@ static DARK: Palette = Palette {
     mark: rgb(0x5C6066),
     series: [
         rgb(0x4F86F7),
-        rgb(0xE8684F),
-        rgb(0x1BA37E),
         rgb(0xB9821A),
+        rgb(0x1BA37E),
+        rgb(0xE8684F),
         rgb(0xA070F0),
         rgb(0xD65A9A),
     ],
-    scale: [rgb(0x3A3D42), rgb(0xE4E6E8)],
+    scale: [rgb(0x353A44), rgb(0xC3CAD6)],
 };
 
 /// The colors for the current theme.

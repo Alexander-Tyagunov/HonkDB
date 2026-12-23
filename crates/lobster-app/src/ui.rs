@@ -163,6 +163,23 @@ pub fn floating<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> InnerResp
     shown
 }
 
+/// Hides the hard edge where a scrolled page goes under the controls above it.
+pub fn fade_top(ui: &Ui, area: Rect, offset: f32) {
+    let color = palette(ui).base;
+    let strength = (offset / 24.0).clamp(0.0, 1.0);
+    let mut mesh = Mesh::default();
+    for (x, y, alpha) in [(0, 0, 1.0), (1, 0, 1.0), (0, 1, 0.0), (1, 1, 0.0)] {
+        let at = pos2(
+            if x == 0 { area.left() } else { area.right() },
+            area.top() + if y == 0 { 0.0 } else { 28.0 },
+        );
+        mesh.colored_vertex(at, color.gamma_multiply(alpha * strength));
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 2, 3);
+    ui.painter().add(Shape::mesh(mesh));
+}
+
 /// Less room than this for a page makes its controls smaller.
 pub fn is_narrow(ui: &Ui) -> bool {
     ui.max_rect().width() < 620.0
@@ -259,8 +276,8 @@ pub fn chip(ui: &mut Ui, color: Color32, name: &str, on: bool) -> Response {
     response
 }
 
-/// One line of the sidebar. `share` draws the size of a collection as a line under its name.
-pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, share: f32, selected: bool) -> bool {
+/// One line of the sidebar.
+pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) -> bool {
     let p = palette(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
@@ -283,14 +300,7 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, share: f32, select
     let at = pos2(rect.left() + 38.0, y);
     let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 62.0, rect.bottom()));
     let font = FontId::new(13.5, medium());
-    let place = painter.with_clip_rect(clip).text(at, Align2::LEFT_CENTER, name, font, ink);
-    if share > 0.0 {
-        let full = rect.right() - 12.0 - (rect.left() + 38.0);
-        let y = rect.bottom() - 4.0;
-        let from = pos2(place.left(), y);
-        let line = Stroke::new(1.5, p.live.gamma_multiply(0.25 + 0.35 * on));
-        painter.line_segment([from, from + vec2((full * share).max(2.0), 0.0)], line);
-    }
+    painter.with_clip_rect(clip).text(at, Align2::LEFT_CENTER, name, font, ink);
     let at = pos2(rect.right() - 12.0, y);
     painter.text(at, Align2::RIGHT_CENTER, number, FontId::proportional(11.5), p.muted);
     if response.has_focus() {

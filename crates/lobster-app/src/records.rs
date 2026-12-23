@@ -201,9 +201,9 @@ fn read_ids(db: &Database, query: &str) -> Ids {
 /// A condition that works for this collection.
 fn example_filter(fields: &[lobster_core::Field]) -> String {
     let example = fields.iter().find_map(|f| match f.ty {
-        Type::Decimal | Type::Int | Type::Float => Some(format!("{} > 100", f.name)),
-        Type::Date => Some(format!("{} >= today() - 30", f.name)),
+        Type::Decimal | Type::Int | Type::Float => Some(format!("Try {} > 100", f.name)),
+        Type::Date => Some(format!("Try {} >= today() - 30", f.name)),
         _ => None,
     });
-    example.unwrap_or_else(|| "id > 100".into())
+    example.unwrap_or_else(|| "Try id > 100".into())
 }

@@ -189,13 +189,13 @@ impl Workspace {
             });
             ui.add_space(12.0);
             let key = if cfg!(target_os = "macos") { "Cmd K" } else { "Ctrl K" };
-            if nav(ui, icon::MAGNIFYING_GLASS, "Go to", key, 0.0, false) {
+            if nav(ui, icon::MAGNIFYING_GLASS, "Go to", key, false) {
                 self.menu.open();
             }
-            if nav(ui, icon::TERMINAL_WINDOW, "Ask a query", "", 0.0, self.view == View::Query) {
+            if nav(ui, icon::TERMINAL_WINDOW, "Ask a query", "", self.view == View::Query) {
                 self.view = View::Query;
             }
-            if nav(ui, icon::DOWNLOAD_SIMPLE, "Import a file", "", 0.0, self.view == View::Import) {
+            if nav(ui, icon::DOWNLOAD_SIMPLE, "Import a file", "", self.view == View::Import) {
                 self.view = View::Import;
             }
             ui.add_space(18.0);
@@ -221,14 +221,12 @@ impl Workspace {
     fn show_collections(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
         let collections = &snapshot.catalog().collections;
         let count = |c| snapshot.count(c).unwrap_or_default();
-        let largest = collections.iter().map(count).max().unwrap_or_default().max(1);
         for collection in collections {
             let count = count(collection);
             let shown = self.records.as_ref().map(|r| r.collection.as_str());
             let selected = shown == Some(collection.name.as_str()) && self.view.is_collection();
             let number = with_separators(&count.to_string());
-            let share = count as f32 / largest as f32;
-            if nav(ui, icon::STACK, &collection.name, &number, share, selected) {
+            if nav(ui, icon::STACK, &collection.name, &number, selected) {
                 self.select(collection.name.clone());
                 if !self.view.is_collection() {
                     self.view = View::Records;

@@ -17,7 +17,7 @@ const CELLS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// The numbers of `Stage` in the shader.
 const UNIFORMS: usize = 12 * 4;
 /// More frames than this do not change the picture.
-pub const FRAMES: u32 = 90;
+pub const FRAMES: u32 = 240;
 /// A larger picture than this is drawn smaller, so that each computer can follow.
 const MAX_PIXELS: f32 = 2_400_000.0;
 
@@ -32,6 +32,8 @@ pub struct Scene {
     pub cells: Vec<[f32; 4]>,
     pub camera: Camera,
     pub pointed: Option<usize>,
+    /// The distance between the lines of the scale, as a part of the highest block.
+    pub scale: f32,
     pub is_dark: bool,
     /// A low, a high and a glowing block.
     pub colors: [Color32; 3],
@@ -62,7 +64,7 @@ impl Scene {
             [self.columns as f32, self.rows as f32, self.half[0], self.half[2]],
             [FILL, self.half[1], cell * 0.07, 3.6],
             [frame as f32, rays, if self.is_dark { 1.0 } else { 0.0 }, pointed],
-            [0.0; 4],
+            [self.scale, 0.0, 0.0, 0.0],
             color(self.colors[0]),
             color(self.colors[1]),
             color(self.colors[2]),

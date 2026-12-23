@@ -14,7 +14,7 @@ use crate::mascot;
 use crate::relief::Look;
 use crate::task::{Task, finished};
 use crate::theme::{display, note, palette, title};
-use crate::ui::icon_button;
+use crate::ui::{fade_top, icon_button};
 
 /// The sum of a field with such a name says nothing.
 const NOT_ADDITIVE: [&str; 9] =
@@ -68,7 +68,7 @@ impl Analysis {
         let scroll = ScrollArea::vertical().auto_shrink([false, false]).content_margin(margin);
         let mut page = ui.new_child(UiBuilder::new().max_rect(area));
         let ui_height = area.height();
-        scroll.show(&mut page, |ui| {
+        let shown = scroll.show(&mut page, |ui| {
             ui.add_space(2.0);
             show_facts(ui, &self.page.facts);
             if let Some(table) = &self.page.table {
@@ -96,7 +96,9 @@ impl Analysis {
             let others: Vec<&Chart> = charts.iter().filter(|c| !is_wide(c)).collect();
             let columns = if ui.available_width() > 720.0 { 2 } else { 1 };
             for pair in others.chunks(columns) {
-                let width = (ui.available_width() - GAP * (columns - 1) as f32) / columns as f32;
+                // A chart without a neighbor gets the full width.
+                let count = pair.len() as f32;
+                let width = (ui.available_width() - GAP * (count - 1.0)) / count;
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     for chart in pair {
@@ -108,6 +110,8 @@ impl Analysis {
                 ui.add_space(GAP);
             }
         });
+        let edge = area.expand2(vec2(24.0, 0.0));
+        fade_top(&page, edge, shown.state.clamped_offset().y);
         action
     }
 
@@ -152,7 +156,7 @@ fn show_facts(ui: &mut Ui, facts: &[Fact]) {
         return;
     }
     let p = palette(ui);
-    let width = ui.available_width() / facts.len() as f32;
+    let width = (ui.available_width() / facts.len() as f32).min(250.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for fact in facts {

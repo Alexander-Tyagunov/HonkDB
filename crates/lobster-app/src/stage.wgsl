@@ -18,8 +18,9 @@ struct Stage {
     block: vec4<f32>,
     // The number of the frame, the rays for each pixel, 1 on the dark theme, the pointed cell or -1.
     state: vec4<f32>,
-    // The colors of the page, of a low, a high and a glowing block.
-    base: vec4<f32>,
+    // The distance between the lines of the scale, as a part of the highest block. 0 has no lines.
+    scale: vec4<f32>,
+    // The colors of a low, a high and a glowing block.
     low: vec4<f32>,
     high: vec4<f32>,
     hot: vec4<f32>,
@@ -144,7 +145,7 @@ const LAMP_SIZE: f32 = 1.5;
 fn sky(dir: vec3<f32>, is_mirror: bool) -> vec3<f32> {
     let is_dark = stage.state.z > 0.5;
     let up = clamp(dir.y, 0.0, 1.0);
-    var light = select(vec3(0.62, 0.66, 0.72) + 0.38 * up, vec3(0.012, 0.014, 0.018) + 0.05 * up * up, is_dark);
+    var light = select(vec3(0.62, 0.66, 0.72) + 0.38 * up, (vec3(0.012, 0.014, 0.018) + 0.06 * up * up) * vec3(0.72, 0.88, 1.25), is_dark);
     if is_mirror {
         // The lamp, and a long light at the back that draws the edges.
         let lamp = smoothstep(0.93, 0.97, dot(dir, normalize(LAMP)));
@@ -162,6 +163,19 @@ fn scatter(normal: vec3<f32>) -> vec3<f32> {
     return normalize(normal + vec3(r * cos(angle), r * sin(angle), z) * 0.999);
 }
 
+/// The lines of the scale are on a wall behind the blocks, so that the blocks hide them.
+fn is_on_scale(origin: vec3<f32>, dir: vec3<f32>, far: f32) -> bool {
+    if stage.scale.x <= 0.0 || dir.z >= 0.0 { return false; }
+    let away = (-stage.grid.w - 0.12 - origin.z) / dir.z;
+    if away <= 0.0 || away >= far { return false; }
+    let place = origin + dir * away;
+    let step = stage.scale.x * stage.block.y;
+    let line = round(place.y / step);
+    let pixel = 2.0 * stage.up.w * stage.back.w / stage.size.y;
+    return abs(place.x) < stage.grid.z && line >= 1.0 && line * step <= stage.block.y * 1.001
+        && abs(place.y - line * step) < pixel;
+}
+
 /// The light along one ray, and in `w` how much of it is not the page.
 fn follow(origin_in: vec3<f32>, dir_in: vec3<f32>) -> vec4<f32> {
     let is_dark = stage.state.z > 0.5;
@@ -173,6 +187,9 @@ fn follow(origin_in: vec3<f32>, dir_in: vec3<f32>) -> vec4<f32> {
     var cover = 1.0;
     for (var bounce = 0; bounce < BOUNCES; bounce++) {
         let found = hit(origin, dir, FAR);
+        if bounce == 0 && is_on_scale(origin, dir, found.far) && random() < 0.5 {
+            return vec4(select(vec3(0.42), vec3(0.16), is_dark), 1.0);
+        }
         if found.far >= FAR {
             if bounce == 0 { return vec4(0.0); }
             light += part * sky(dir, is_mirror);
@@ -190,9 +207,9 @@ fn follow(origin_in: vec3<f32>, dir_in: vec3<f32>) -> vec4<f32> {
                 cover = fade;
                 if fade <= 0.0 { return vec4(0.0); }
             }
-            color = select(vec3(0.86), vec3(0.030, 0.031, 0.034), is_dark);
-            rough = 0.10;
-            shine = select(0.02, 0.055, is_dark);
+            color = select(vec3(0.80, 0.785, 0.76), vec3(0.026, 0.027, 0.030), is_dark);
+            rough = 0.045;
+            shine = select(0.03, 0.11, is_dark);
         } else {
             let cell = cell_at(found.cell);
             let index = found.cell.y * i32(stage.grid.x) + found.cell.x;
@@ -225,7 +242,8 @@ fn follow(origin_in: vec3<f32>, dir_in: vec3<f32>) -> vec4<f32> {
         let reach = dot(found.normal, sun);
         if reach > 0.0 && hit(origin, sun, distance).far >= distance {
             let power = select(17.0, 26.0, is_dark);
-            light += part * power * reach * sun.y / (distance * distance);
+            // The lamp is warm and the sky is cool, so that the sides of a block differ.
+            light += part * vec3(1.06, 0.97, 0.86) * power * reach * sun.y / (distance * distance);
         }
         dir = scatter(found.normal);
         is_mirror = false;

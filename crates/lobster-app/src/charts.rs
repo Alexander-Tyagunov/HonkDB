@@ -107,7 +107,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         {
             bars.truncate(TOP);
             let title = lead(&bars, total);
-            let what = format!("{what} by {path}");
+            let what = format!("{what} by {}", plain(&path));
             charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
         }
     }
@@ -119,7 +119,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             && has_signal(&bars)
         {
             let title = lead(&bars, total);
-            let what = format!("{what} by {}, top {TOP}", field.name);
+            let what = format!("{what} by {}, top {TOP}", plain(&field.name));
             charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
         }
     }
@@ -191,9 +191,24 @@ fn lead(bars: &[(String, f64)], total: f64) -> String {
     let name = or_empty(name);
     // A share has no meaning when some values are negative.
     if total > 0.0 && *value > 0.0 && bars.iter().all(|(_, v)| *v >= 0.0) {
-        return format!("{name} is first, with {} of the total", percent(value / total));
+        return format!(
+            "{} is first, with {} of the total",
+            sentence(name),
+            percent(value / total)
+        );
     }
-    format!("{name} is first, with {}", short(*value))
+    format!("{} is first, with {}", sentence(name), short(*value))
+}
+
+/// Starts with a capital letter, also when it starts with a value.
+pub fn sentence(text: &str) -> String {
+    let mut rest = text.chars();
+    rest.next().map(|first| first.to_uppercase().chain(rest).collect()).unwrap_or_default()
+}
+
+/// The path of a linked field in words: `order placed`.
+pub fn plain(path: &str) -> String {
+    path.replace(['.', '_'], " ")
 }
 
 /// A share as text. A small share does not become 0%.
@@ -384,7 +399,7 @@ mod tests {
     #[test]
     fn a_share_needs_positive_values() {
         let bars = |b: f64| vec![("paid".to_owned(), 30.0), ("open".to_owned(), b)];
-        assert_eq!(lead(&bars(10.0), 40.0), "paid is first, with 75% of the total");
-        assert_eq!(lead(&bars(-10.0), 20.0), "paid is first, with 30");
+        assert_eq!(lead(&bars(10.0), 40.0), "Paid is first, with 75% of the total");
+        assert_eq!(lead(&bars(-10.0), 20.0), "Paid is first, with 30");
     }
 }

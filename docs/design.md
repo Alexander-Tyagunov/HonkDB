@@ -9,19 +9,21 @@ and the one mark that it talks about is hot. All other color belongs to the data
 The first thing on the Charts page is a table of two things that split the records, for example
 months and categories, as solid blocks on a floor. `stage.wgsl` follows the light through the scene
 for each pixel: soft shadows, reflections, and the light of the hot block on its neighbors. Each
-frame adds to the mean of the frames before, so the picture gets clean in about a second and a half,
+frame adds to the mean of the frames before, so the picture gets clean in a second or two (240 frames),
 and then the drawing stops.
 
 - The height of a block is its value, from zero. The tone repeats the height.
 - The highest block is hot, and its number stands over it.
 - The largest row is at the back, so that low rows do not hide behind high ones.
 - A drag turns the stage. The pointer shows the exact value, and a click opens these records.
+- Lines on a wall behind the blocks show round values. The blocks hide them, as in a room.
+- A computer that draws slowly gets fewer pixels, not fewer frames.
 - The lens is long, so that upright edges stay upright and heights can be compared.
 
 ## The lobster
 
-`assets/mascot` has the drawings. The lobster is on the start screen and on empty pages, where there
-is no data to look at. It is never next to data.
+`assets/mascot` has the drawings. The lobster is on the start screen and on empty pages. It is never
+on a page with data of the user.
 
 ## Type
 
@@ -51,7 +53,7 @@ picture. Digits have one width (`tnum`), so numbers in a column line up.
 | `mark` | `#5C6066` | `#B9BDC2` | all other marks |
 | `cooked` | `#FF6470` | `#C2182B` | not saved, delete, errors |
 
-- **Groups** use six colors in a fixed order: blue, coral, green, amber, violet, pink. A script
+- **Groups** use six colors in a fixed order: blue, amber, green, coral, violet, pink. A script
   checked the order for color blindness on both themes.
 - **Points in 3D** cross each other, so each pair of colors must differ. Only the first three do.
   The 3D view gives them to the three largest groups, and gray to the others. A click on a name
@@ -81,7 +83,7 @@ again with `cargo test --release -p lobster-app measure_frames -- --ignored --no
 | View | Layout | Frame, with a copy to memory |
 |---|---|---|
 | Records | 0.41 ms | 8.9 ms |
-| Charts | 0.12 ms | 5.9 ms |
+| Charts, light still moving | 0.10 ms | 13.0 ms |
 | 3D | 0.06 ms | 6.6 ms |
 
 A window does not need the copy, so these times are an upper limit. 60 frames for each second leave
@@ -94,5 +96,6 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - One axis. Thin marks. Quiet grid. Exact numbers at the pointer.
 - A month that has only a part of its days is drawn as a dashed line. It looks like a fall, and it
   is not one.
+- More than 5,000 records open as stacks, because a cloud of them hides its inside.
 - 3D is a view of records and not a decoration of a number: each point is one record. The stacks
   are a count that you can count.

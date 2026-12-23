@@ -19,6 +19,7 @@ use crate::layout::Layout;
 use crate::records::Records;
 use crate::scene;
 use crate::space::Space;
+use crate::stage;
 use crate::start::EXAMPLE;
 use crate::theme;
 use crate::workspace::View;
@@ -94,8 +95,18 @@ impl Shop {
 
     fn save_picture(&mut self, name: &str) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots").join(name);
-        self.ui.render().unwrap().save(path).unwrap();
+        let on_stage = matches!(self.ui.state_mut().workspace().view, View::Charts);
+        picture(&mut self.ui, on_stage, &path);
     }
+}
+
+/// The light of the stage gets clean with the number of drawn frames.
+fn picture(ui: &mut Harness<'static, App>, on_stage: bool, path: &Path) {
+    for _ in 0..if on_stage { stage::FRAMES } else { 0 } {
+        ui.render().unwrap();
+        ui.step();
+    }
+    ui.render().unwrap().save(path).unwrap();
 }
 
 impl Drop for Shop {
@@ -304,11 +315,11 @@ fn measure_frames() {
 #[test]
 #[ignore = "it changes docs/screenshots"]
 fn take_screenshots() {
-    let mut start = harness(App::new(None), Theme::Light);
+    let mut start = harness(App::new(None), Theme::Dark);
     start.run_steps(90);
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
     std::fs::create_dir_all(&folder).unwrap();
-    start.render().unwrap().save(folder.join("start.png")).unwrap();
+    picture(&mut start, true, &folder.join("start.png"));
 
     let mut shop = Shop::new("pictures");
     shop.go(Action::Query(
@@ -337,11 +348,14 @@ fn take_screenshots() {
     dark.click("Charts");
     dark.save_picture("charts.png");
     dark.click("3D");
-    dark.save_picture("space.png");
-    for (layout, name) in
-        [(Layout::Stacks, "stacks"), (Layout::Flat, "flat"), (Layout::Ring, "year")]
-    {
+    for (layout, name) in [
+        (Layout::Space, "space"),
+        (Layout::Stacks, "stacks"),
+        (Layout::Flat, "flat"),
+        (Layout::Ring, "year"),
+    ] {
         dark.click(match layout {
+            Layout::Space => "Space",
             Layout::Stacks => "Stacks",
             Layout::Flat => "Flat",
             _ => "Year",

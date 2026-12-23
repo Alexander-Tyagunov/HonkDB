@@ -225,8 +225,8 @@ fn draw_histogram(
         );
         let is_quiet = pointed.is_some_and(|at| at != i);
         let center = start + step * (i as f64 + 0.5);
-        // The steps with half of the records are the answer.
-        let color = if center >= low && center <= high { p.hot } else { p.mark };
+        // The steps with half of the records are lighter. Hot is only for one highest thing.
+        let color = if center >= low && center <= high { p.ink } else { p.mark };
         let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
         painter.rect_filled(bar, CornerRadius::same(1), color);
     }
