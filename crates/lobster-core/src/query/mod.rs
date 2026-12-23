@@ -7,6 +7,7 @@
 mod ast;
 mod bind;
 mod budget;
+mod condition;
 mod count;
 mod exec;
 mod expr;
@@ -21,6 +22,7 @@ mod types;
 use std::time::{Duration, Instant};
 
 pub use bind::Column;
+pub(crate) use condition::Condition;
 pub use parser::stages;
 
 use crate::database::Snapshot;

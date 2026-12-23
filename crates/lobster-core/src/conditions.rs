@@ -1,0 +1,189 @@
+//! Conditions that each record of a collection must follow, such as `total >= 0`.
+
+use std::fmt;
+
+use lobster_store::{Direction, Feature};
+use serde::{Deserialize, Serialize};
+
+use crate::database::damaged_schema;
+use crate::error::InputError;
+use crate::query::Condition;
+use crate::record::Reader;
+use crate::rules::{SHOWN, broken};
+use crate::writer::Writer;
+use crate::{Catalog, Choices, Collection, Result, Value, keys, write_json_text};
+
+/// The most checks of a collection. Each write computes all of them.
+const MAX_CHECKS: usize = 100;
+/// The most bytes of a condition, and of a message.
+const MAX_TEXT: usize = 1000;
+
+/// A condition for each record of a collection.
+///
+/// It is LobsterQuery, as after `where`, and uses only fields of the same record. It must be true:
+/// a comparison with null is false, so `total >= 0` also refuses a record without a total.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    /// The condition, for example `total >= 0`.
+    pub condition: String,
+    /// The error for a person who writes a wrong record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// The text of a check in the schema: `check total >= 0 "the total cannot be negative"`.
+impl fmt::Display for Check {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "check {}", self.condition)?;
+        if let Some(message) = &self.message {
+            let mut text = String::new();
+            write_json_text(message, &mut text);
+            write!(f, " {text}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Catalog {
+    /// Checks the types in the conditions of a collection.
+    pub(crate) fn conditions(
+        &self,
+        collection: &Collection,
+    ) -> std::result::Result<Vec<Condition>, InputError> {
+        let name = &collection.name;
+        if collection.checks.len() > MAX_CHECKS {
+            let error = format!("{name} can have at most {MAX_CHECKS} checks");
+            return Err(InputError::new(error));
+        }
+        let one = |check: &Check| {
+            let message = check.message.as_deref().unwrap_or_default();
+            for text in [check.condition.as_str(), message] {
+                // The schema has one line for each check, and agents read it.
+                if text.len() > MAX_TEXT || text.chars().any(char::is_control) {
+                    return Err(InputError::new(format!("the text of a check of {name} is wrong"))
+                        .hint(format!("use one line with at most {MAX_TEXT} bytes")));
+                }
+            }
+            Condition::new(self, collection, &check.condition).map_err(|error| InputError {
+                message: format!("the check '{}' of {name}: {}", check.condition, error.message),
+                // The place is in the condition and not in a query.
+                span: None,
+                ..error
+            })
+        };
+        collection.checks.iter().map(one).collect()
+    }
+}
+
+/// Finds the first check that a record breaks.
+pub(crate) fn broken_check<'c>(
+    collection: &'c Collection,
+    conditions: &[Condition],
+    id: u64,
+    values: &[Value<'_>],
+) -> Result<Option<&'c Check>> {
+    for (check, condition) in collection.checks.iter().zip(conditions) {
+        if !condition.is_true(id, values)? {
+            return Ok(Some(check));
+        }
+    }
+    Ok(None)
+}
+
+impl Writer<'_> {
+    /// Replaces the checks of a collection. The commit fails when a record breaks one of them.
+    pub fn set_checks(&mut self, collection: &str, checks: Vec<Check>) -> Result<()> {
+        let c = self.catalog.position(collection)?;
+        let new = Collection { checks, ..self.catalog.collections[c].clone() };
+        self.catalog.conditions(&new)?;
+        if new == self.catalog.collections[c] {
+            return Ok(());
+        }
+        self.catalog.collections[c] = new;
+        self.change_schema();
+        self.use_rules(c)
+    }
+
+    /// Makes the commit write the schema.
+    pub(crate) fn change_schema(&mut self) {
+        self.schema_changed = true;
+        // A condition has the positions of fields and choices.
+        self.conditions.clear();
+    }
+
+    fn load_conditions(&mut self, c: usize) -> Result<()> {
+        if !self.conditions.contains_key(&c) {
+            let conditions = self.catalog.conditions(&self.catalog.collections[c])?;
+            self.conditions.insert(c, conditions);
+        }
+        Ok(())
+    }
+
+    /// Makes sure that a new or changed record follows the checks.
+    pub(crate) fn check_conditions(
+        &mut self,
+        c: usize,
+        id: u64,
+        values: &[Value<'_>],
+    ) -> Result<()> {
+        if self.catalog.collections[c].checks.is_empty() {
+            return Ok(());
+        }
+        self.load_conditions(c)?;
+        let collection = &self.catalog.collections[c];
+        let Some(check) = broken_check(collection, &self.conditions[&c], id, values)? else {
+            return Ok(());
+        };
+        let message = match &check.message {
+            Some(message) => format!("{message} (the check '{}')", check.condition),
+            None => format!("the record breaks the check '{}'", check.condition),
+        };
+        Err(InputError::new(format!("{}: {message}", collection.name))
+            .hint("a comparison with an empty field is false")
+            .into())
+    }
+
+    /// Reads all records of the collections with checks, after a change of the schema: a new order
+    /// of choices, for example, can change the result of a check.
+    pub(crate) fn check_all_conditions(&mut self) -> Result<()> {
+        for c in 0..self.catalog.collections.len() {
+            if self.catalog.collections[c].checks.is_empty() {
+                continue;
+            }
+            self.load_conditions(c)?;
+            let collection = &self.catalog.collections[c];
+            let records = self.txn.tree(&collection.records_tree())?;
+            let mut range = records.range(&[], None, Direction::Forward)?;
+            let (mut count, mut ids, mut first) = (0, Vec::new(), None);
+            while let Some(entry) = range.next_entry()? {
+                let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
+                let bytes = entry.value()?;
+                let mut reader = Reader::new(&bytes, 0);
+                let fields = collection.fields.iter();
+                let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
+                let values = values.collect::<Result<Vec<_>>>()?;
+                if let Some(check) = broken_check(collection, &self.conditions[&c], id, &values)? {
+                    count += 1;
+                    first = first.or(Some(check));
+                    if ids.len() < SHOWN {
+                        ids.push(id);
+                    }
+                }
+            }
+            if let Some(check) = first {
+                let what = format!("of {} break the check '{}'", collection.name, check.condition);
+                broken(count, &ids, &what)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes older programs refuse the file, because they would not follow the checks.
+    pub(crate) fn use_checks(&mut self, c: usize) -> Result<()> {
+        if !self.catalog.collections[c].checks.is_empty() {
+            self.txn.use_feature(Feature::Checks)?;
+        }
+        Ok(())
+    }
+}

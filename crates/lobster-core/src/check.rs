@@ -2,6 +2,7 @@
 
 use lobster_store::{Direction, Error as StoreError, Tree};
 
+use crate::conditions::broken_check;
 use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
 use crate::numbers::{Numbers, check_numbers};
 use crate::record::Reader;
@@ -57,6 +58,7 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         indexes.push((f, tree, target));
     }
 
+    let conditions = snapshot.catalog().conditions(collection)?;
     let mut numbers = Numbers::new();
     let mut range = records.range(&[], None, Direction::Forward)?;
     while let Some(entry) = range.next_entry()? {
@@ -74,6 +76,9 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         check_values(collection, &values).map_err(|error| wrong(error.to_string()))?;
         if !check_numbers(snapshot, collection, &values, &mut numbers)? {
             return Err(wrong("its number is above the last one".into()));
+        }
+        if let Some(check) = broken_check(collection, &conditions, id, &values)? {
+            return Err(wrong(format!("it breaks the check '{}'", check.condition)));
         }
         if reader.position() != bytes.len() {
             return Err(wrong("it has more values than fields".into()));

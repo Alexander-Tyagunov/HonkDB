@@ -9,6 +9,7 @@ use crate::catalog::check_indexable;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::InputError;
 use crate::numbers::{self, Numbers};
+use crate::query::Condition;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
 use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, keys};
@@ -46,6 +47,8 @@ pub struct Writer<'s> {
     /// Records that got a new link or were deleted. The commit checks them.
     link_targets: HashSet<RecordRef>,
     pub(crate) numbers: Numbers,
+    /// The checks of each collection that this transaction used, ready to compute.
+    pub(crate) conditions: BTreeMap<usize, Vec<Condition>>,
 }
 
 impl<'s> Writer<'s> {
@@ -59,6 +62,7 @@ impl<'s> Writer<'s> {
             doubts: BTreeSet::new(),
             link_targets: HashSet::new(),
             numbers: Numbers::new(),
+            conditions: BTreeMap::new(),
         }
     }
 
@@ -70,7 +74,7 @@ impl<'s> Writer<'s> {
     /// Adds a collection.
     pub fn create_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
         self.catalog.add(name, fields)?;
-        self.schema_changed = true;
+        self.change_schema();
         self.use_rules(self.catalog.collections.len() - 1)
     }
 
@@ -97,7 +101,7 @@ impl<'s> Writer<'s> {
         self.index_changes.insert((c, f), entries);
         self.write_index(c, f)?;
         self.catalog.collections[c].fields[f].indexed = true;
-        self.schema_changed = true;
+        self.change_schema();
         Ok(())
     }
 
@@ -125,8 +129,9 @@ impl<'s> Writer<'s> {
             used = self.next_numbers(c, &mut with_numbers)?;
             values = &with_numbers;
         }
+        check_values(&self.catalog.collections[c], values)?;
+        self.check_conditions(c, id, values)?;
         let target = &self.catalog.collections[c];
-        check_values(target, values)?;
         let tree = target.records_tree();
         if id < next && self.txn.tree(&tree)?.get(&keys::record(id))?.is_some() {
             return Err(InputError::new(format!("{collection} has a record {id} already"))
@@ -160,6 +165,8 @@ impl<'s> Writer<'s> {
         let target = &self.catalog.collections[c];
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
+        self.check_conditions(c, id, &new)?;
+        let target = &self.catalog.collections[c];
         self.txn.put(
             &target.records_tree(),
             &keys::record(id),
@@ -211,7 +218,7 @@ impl<'s> Writer<'s> {
         self.update(collection, id, &fields_from_json(&target, object)?)
     }
 
-    /// Checks all links and unique values, and makes the changes durable.
+    /// Checks all links, unique values and changed rules, and makes the changes durable.
     pub fn commit(mut self) -> Result<()> {
         self.check_links()?;
         self.check_unique()?;
@@ -224,6 +231,7 @@ impl<'s> Writer<'s> {
         }
         self.save_numbers()?;
         if self.schema_changed {
+            self.check_all_conditions()?;
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;

@@ -153,7 +153,7 @@ impl Writer<'_> {
             self.find_repeated(c, f)?;
         }
         self.catalog.collections[c].fields[f] = new;
-        self.schema_changed = true;
+        self.change_schema();
         self.use_rules(c)
     }
 
@@ -169,7 +169,7 @@ impl Writer<'_> {
         if fields.iter().any(Field::has_rules) {
             self.txn.use_feature(Feature::Rules)?;
         }
-        Ok(())
+        self.use_checks(c)
     }
 
     /// Fails when a record has no value for the field.

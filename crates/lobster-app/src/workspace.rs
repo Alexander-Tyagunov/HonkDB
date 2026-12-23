@@ -17,6 +17,7 @@ use crate::indexes::Indexes;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
 use crate::records::Records;
+use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
 use crate::space::Space;
 use crate::theme::{palette, title};
@@ -34,6 +35,7 @@ pub struct Workspace {
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
     pub indexes: Option<Indexes>,
+    pub rules: Option<Rules>,
     menu: CommandMenu,
 }
 
@@ -72,6 +74,7 @@ impl Workspace {
             record: None,
             new_collection: None,
             indexes: None,
+            rules: None,
         }
     }
 
@@ -151,6 +154,16 @@ impl Workspace {
                 Answer::Created(created) => {
                     actions.extend(created);
                     self.indexes = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.rules {
+            match dialog.show(ui, &self.db, snapshot.catalog()) {
+                Answer::Open => {}
+                Answer::Cancelled => self.rules = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    self.rules = None;
                 }
             }
         }
@@ -300,6 +313,9 @@ impl Workspace {
                 });
                 if icon_button(ui, icon::LIGHTNING, "Faster searches").clicked() {
                     self.indexes = Some(Indexes::new(records.collection.clone()));
+                }
+                if icon_button(ui, icon::SHIELD_CHECK, "Rules").clicked() {
+                    self.rules = Some(Rules::new(schema));
                 }
             });
         });

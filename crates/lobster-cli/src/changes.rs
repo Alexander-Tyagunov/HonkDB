@@ -1,6 +1,6 @@
 //! The list of changes that an agent or a client sends as JSON.
 
-use lobster_core::{Database, Error, Field, Replace, Result, Value, Writer};
+use lobster_core::{Check, Database, Error, Field, Replace, Result, Value, Writer};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
@@ -16,6 +16,8 @@ enum Change {
     CreateCollection {
         collection: String,
         fields: Vec<Field>,
+        #[serde(default)]
+        checks: Vec<Check>,
     },
     CreateIndex {
         collection: String,
@@ -30,6 +32,11 @@ enum Change {
         #[serde(default)]
         unique: bool,
         default: Option<Json>,
+    },
+    /// Replaces all checks of the collection.
+    SetChecks {
+        collection: String,
+        checks: Vec<Check>,
     },
     /// Gives new records automatic numbers. Without `auto`, it stops them.
     SetNumbers {
@@ -122,8 +129,11 @@ impl Changes {
         let mut saved = Saved::default();
         for (i, change) in self.changes.iter().enumerate() {
             let result = match change {
-                Change::CreateCollection { collection, fields } => {
-                    writer.create_collection(collection, fields.clone())
+                Change::CreateCollection { collection, fields, checks } => writer
+                    .create_collection(collection, fields.clone())
+                    .and_then(|()| writer.set_checks(collection, checks.clone())),
+                Change::SetChecks { collection, checks } => {
+                    writer.set_checks(collection, checks.clone())
                 }
                 Change::CreateIndex { collection, field } => writer.create_index(collection, field),
                 Change::SetRules { collection, field, required, unique, default } => {

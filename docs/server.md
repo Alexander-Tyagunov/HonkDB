@@ -101,6 +101,11 @@ A write is one transaction: the server saves all changes in the list, or none.
 - `"type": "money EUR"` is an exact amount. An amount with more digits than the currency has is an error.
   `{"op": "set_currency", "collection": "bills", "field": "total", "currency": "EUR"}` changes a decimal
   field to this type.
+- `checks` are conditions for each record, written as after `where`:
+  `{"op": "set_checks", "collection": "bills", "checks": [{"condition": "total >= 0", "message": "the total cannot be negative"}]}`.
+  `set_checks` replaces all of them, and `create_collection` also takes `checks`. A check uses only the
+  fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null: write
+  `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

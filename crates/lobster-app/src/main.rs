@@ -17,6 +17,7 @@ mod query;
 mod record;
 mod records;
 mod relief;
+mod rules;
 mod scale;
 mod scene;
 mod schema;

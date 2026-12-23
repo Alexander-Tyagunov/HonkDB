@@ -18,6 +18,7 @@ use crate::app::{Action, App};
 use crate::indexes::Indexes;
 use crate::layout::Layout;
 use crate::records::Records;
+use crate::rules::Rules;
 use crate::scene;
 use crate::space::Space;
 use crate::stage;
@@ -52,7 +53,8 @@ impl Shop {
         loop {
             self.ui.run_steps(2);
             let workspace = self.ui.state_mut().workspace();
-            let dialog = workspace.indexes.as_ref().is_none_or(Indexes::is_ready);
+            let dialog = workspace.indexes.as_ref().is_none_or(Indexes::is_ready)
+                && workspace.rules.as_ref().is_none_or(Rules::is_ready);
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
@@ -284,6 +286,30 @@ fn an_existing_field_gets_an_index() {
 }
 
 #[test]
+fn an_existing_collection_gets_a_check() {
+    let mut shop = Shop::new("rules");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Rules");
+    shop.click("Add a check");
+    let write = |shop: &mut Shop, text: &str| {
+        shop.ui.get_all_by_role(Role::TextInput).nth_back(1).unwrap().focus();
+        shop.settle();
+        shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        shop.ui.get_all_by_role(Role::TextInput).nth_back(1).unwrap().type_text(text);
+        shop.settle();
+        shop.click("Save rules");
+    };
+    // Some orders break the first check, and the error gives their ids.
+    write(&mut shop, "total > 100");
+    assert!(shop.has("records of orders break the check 'total > 100'"));
+    write(&mut shop, "total >= 0");
+    assert!(shop.has("Saved the rules of orders"));
+    let db = shop.ui.state_mut().workspace().database();
+    let catalog = db.read().unwrap().catalog().clone();
+    assert_eq!(catalog.collection("orders").unwrap().checks[0].condition, "total >= 0");
+}
+
+#[test]
 fn a_wrong_name_in_a_query_has_a_correction() {
     let mut shop = Shop::new("query");
     shop.click("Ask a query");
@@ -412,4 +438,8 @@ fn take_screenshots() {
     shop.click("Records");
     shop.click("Faster searches");
     shop.save_picture("index.png");
+    shop.click("Done");
+    shop.click("Rules");
+    shop.click("Add a check");
+    shop.save_picture("rules.png");
 }

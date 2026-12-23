@@ -19,10 +19,13 @@ pub enum Feature {
     Rules,
     /// Fields with amounts of one currency.
     Money,
+    /// Conditions that each record of a collection must follow.
+    Checks,
 }
 
 impl Feature {
-    const ALL: [Self; 4] = [Self::Choices, Self::CompactIndexes, Self::Rules, Self::Money];
+    const ALL: [Self; 5] =
+        [Self::Choices, Self::CompactIndexes, Self::Rules, Self::Money, Self::Checks];
 
     /// The name in the file and in errors.
     pub fn name(self) -> &'static str {
@@ -31,6 +34,7 @@ impl Feature {
             Self::CompactIndexes => "compact_indexes",
             Self::Rules => "rules",
             Self::Money => "money",
+            Self::Checks => "checks",
         }
     }
 }

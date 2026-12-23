@@ -210,7 +210,9 @@ async fn a_client_can_use_choices_and_automatic_numbers() {
         ] },
         { "op": "insert", "collection": "bills", "record": {} },
         { "op": "set_choices", "collection": "bills", "field": "status",
-          "choices": ["open", "sent", "paid"], "replace": { "draft": "open" } }
+          "choices": ["open", "sent", "paid"], "replace": { "draft": "open" } },
+        { "op": "set_checks", "collection": "bills",
+          "checks": [{ "condition": "status != null", "message": "a bill needs a status" }] }
     ]))
     .await;
     assert_eq!(status, 200, "{body}");
@@ -220,7 +222,10 @@ async fn a_client_can_use_choices_and_automatic_numbers() {
     let (status, body) = write(bad).await;
     assert_eq!(status, 400);
     assert!(body.contains("did you mean 'paid'?"), "{body}");
+    let bad = json!([{ "op": "insert", "collection": "bills", "record": { "status": null } }]);
+    assert!(write(bad).await.1.contains("a bill needs a status"));
     let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
+    assert!(text.contains(r#"check status != null "a bill needs a status""#), "{text}");
     assert!(text.contains("status: choice [open, sent, paid] = open"), "{text}");
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", r#"{"query": "bills"}"#).await;
     assert!(body.contains(r#""rows":[[1,"open","B001"]]"#), "{body}");

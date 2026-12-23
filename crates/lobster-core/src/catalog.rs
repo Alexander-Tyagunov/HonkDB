@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::Type;
 use crate::error::InputError;
+use crate::{Check, Type};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -77,6 +77,9 @@ pub struct Collection {
     pub name: String,
     /// The fields, in storage order.
     pub fields: Vec<Field>,
+    /// The conditions for each record, see [`crate::Writer::set_checks`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Check>,
 }
 
 impl Collection {
@@ -151,6 +154,7 @@ impl Catalog {
         }
         for collection in &self.collections {
             collection.validate()?;
+            self.conditions(collection)?;
             for field in &collection.fields {
                 if let Type::Link(target) = &field.ty
                     && !(field.indexed && names.contains(target.as_str()))
@@ -179,7 +183,7 @@ impl Catalog {
             field.unique |= field.auto.is_some();
             field.indexed |= field.unique || matches!(field.ty, Type::Link(_));
         }
-        let collection = Collection { number, name: name.to_owned(), fields };
+        let collection = Collection { number, name: name.to_owned(), fields, checks: Vec::new() };
         collection.validate()?;
         self.collections.push(collection);
         let added = &self.collections[self.collections.len() - 1];

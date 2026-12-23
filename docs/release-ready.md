@@ -116,7 +116,7 @@ seed.
 |---|---|---|
 | F1 | The feature list of the file (B4) | done |
 | F2 | Choices | done, but the fuzz run is open |
-| F3 | Required, unique and checks | open |
+| F3 | Required, unique and checks | done, but `unique` over more fields and the fuzz run are open |
 | F4 | Defaults and computed fields | open |
 | F5 | Automatic numbers without gaps | done, but the fuzz run is open |
 | F6 | Zone of the database, date functions, `appointment` | open |

@@ -2,7 +2,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, Field, Type};
+use lobster_core::{Check, Database, Field, Type};
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
 mod changes;
@@ -42,6 +42,9 @@ fuzz_target!(|bytes: &[u8]| {
     writer.set_numbers("t", "k", Some("{year}/{00}")).unwrap();
     let fields = vec![Field::new("a", Type::Int).unique(), Field::new("b", Type::Date).required()];
     writer.create_collection("u", fields).unwrap();
+    let checks = ["a = null or a < 100", "b >= \"2000-01-01\""];
+    let check = |text: &str| Check { condition: text.to_owned(), message: None };
+    writer.set_checks("u", checks.map(check).to_vec()).unwrap();
     writer.commit().unwrap();
     for request in requests {
         let _ = request.save(&db);

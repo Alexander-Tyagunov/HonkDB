@@ -156,7 +156,7 @@ fn write_tool() -> Tool {
                         "op": { "enum": [
                             "insert", "update", "delete", "create_collection", "create_index",
                             "set_rules", "set_choices", "set_numbers",
-                            "set_currency"
+                            "set_currency", "set_checks"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
@@ -178,6 +178,21 @@ fn write_tool() -> Tool {
                         "auto": {
                             "type": "string",
                             "description": "For set_numbers: a template such as INV-{year}-{0000}. Without it, the numbers stop"
+                        },
+                        "checks": {
+                            "type": "array",
+                            "description": "For create_collection, and for set_checks, which replaces all checks",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "condition": {
+                                        "type": "string",
+                                        "description": "Must be true for each record, such as total >= 0. Only fields of the same record; false for null"
+                                    },
+                                    "message": { "type": "string", "description": "The error for a wrong record" }
+                                },
+                                "required": ["condition"]
+                            }
                         },
                         "currency": {
                             "type": "string",

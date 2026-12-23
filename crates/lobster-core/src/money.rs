@@ -135,7 +135,7 @@ impl Writer<'_> {
         )?;
         // The records and the index have decimals already.
         self.catalog.collections[c].fields[f] = new;
-        self.schema_changed = true;
+        self.change_schema();
         Ok(self.txn.use_feature(Feature::Money)?)
     }
 }

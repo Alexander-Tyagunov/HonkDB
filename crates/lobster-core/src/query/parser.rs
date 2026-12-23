@@ -15,15 +15,24 @@ const MAX_OPERATORS: usize = 1000;
 const MAX_LEN: usize = 64 * 1024;
 
 pub(crate) fn parse(text: &str) -> Result<Query> {
+    whole(text, Parser::query, "'|' and the next stage")
+}
+
+/// Reads only a condition, as after `where`.
+pub(crate) fn condition(text: &str) -> Result<Expr> {
+    whole(text, Parser::expr, "the end of the condition")
+}
+
+fn whole<T>(text: &str, read: fn(&mut Parser) -> Result<T>, next: &str) -> Result<T> {
     if text.len() > MAX_LEN {
         return Err(InputError::new(format!("the query is longer than {MAX_LEN} bytes")));
     }
     let mut parser = Parser { tokens: tokenize(text)?, at: 0, depth: 0, operators: 0 };
-    let query = parser.query()?;
+    let whole = read(&mut parser)?;
     parser.eat(";");
     match parser.peek() {
-        Token::End => Ok(query),
-        _ => Err(parser.unexpected("'|' and the next stage")),
+        Token::End => Ok(whole),
+        _ => Err(parser.unexpected(next)),
     }
 }
 

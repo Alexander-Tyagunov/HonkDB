@@ -207,7 +207,7 @@ impl Writer<'_> {
             }
         }
         self.catalog.collections[c].fields[f] = new;
-        self.schema_changed = true;
+        self.change_schema();
         self.use_rules(c)
     }
 

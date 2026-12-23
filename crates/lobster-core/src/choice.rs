@@ -282,7 +282,7 @@ impl Writer<'_> {
             self.write_index(c, f)?;
         }
         self.catalog.collections[c].fields[f] = new;
-        self.schema_changed = true;
+        self.change_schema();
         self.txn.use_feature(Feature::Choices)?;
         let mut keys = Vec::new();
         for record in &records {
