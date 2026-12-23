@@ -79,27 +79,42 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
 
 impl QueryResult {
     /// Writes compact JSON. The column names occur once, so an agent reads fewer tokens.
-    pub fn to_json(&self) -> String {
+    pub fn into_json(self) -> String {
+        self.into_json_within(usize::MAX).unwrap_or_default()
+    }
+
+    /// Writes the same JSON, or returns `None` when it is longer than about `max` bytes. The
+    /// memory of each row is free after the row is in the text.
+    pub fn into_json_within(self, max: usize) -> Option<String> {
         let mut out = String::from("{\"columns\":[");
         list(&mut out, &self.columns, |out, column| write_json_text(&column.name, out));
         out.push_str("],\"types\":[");
         list(&mut out, &self.columns, |out, column| write_json_text(&column.ty.to_string(), out));
         out.push_str("],\"rows\":[");
-        list(&mut out, &self.rows, |out, row| {
-            out.push('[');
-            list(out, row, |out, value| value.write_json(out));
+        let rows = self.rows.len();
+        for (i, row) in self.rows.into_iter().enumerate() {
+            out.push_str(if i > 0 { ",[" } else { "[" });
+            for (i, value) in row.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                value.write_json(&mut out);
+                if out.len() > max {
+                    return None;
+                }
+            }
             out.push(']');
-        });
+        }
         out.push_str("],\"stats\":{\"plan\":");
         write_json_text(&self.stats.plan, &mut out);
         out.push_str(&format!(
             ",\"rows\":{},\"scanned\":{},\"truncated\":{},\"elapsed_us\":{}}}}}",
-            self.rows.len(),
+            rows,
             self.stats.scanned,
             self.stats.truncated,
             self.stats.elapsed.as_micros()
         ));
-        out
+        Some(out)
     }
 }
 

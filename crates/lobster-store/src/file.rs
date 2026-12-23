@@ -88,14 +88,14 @@ fn offset(id: PageId) -> Result<u64> {
 
 /// Makes the directory entry of a new file durable.
 #[cfg(unix)]
-pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
+pub fn sync_parent(path: &Path) -> io::Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     File::open(parent.unwrap_or(Path::new(".")))?.sync_all()
 }
 
 /// Windows has no directory sync. NTFS logs the directory entry.
 #[cfg(not(unix))]
-pub(crate) fn sync_parent(_: &Path) -> io::Result<()> {
+pub fn sync_parent(_: &Path) -> io::Result<()> {
     Ok(())
 }
 

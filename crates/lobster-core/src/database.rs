@@ -2,8 +2,11 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::{fs, io};
 
-use lobster_store::{Bytes, ReadTxn, Storage, Store, Tree, Usage};
+use lobster_store::{
+    Bytes, Error as StoreError, PAGE_SIZE, ReadTxn, Storage, Store, Tree, Usage, sync_parent,
+};
 
 use crate::check::{self, CheckReport};
 use crate::query::{self, QueryOptions, QueryResult};
@@ -35,6 +38,11 @@ impl Database {
     /// Opens a database file. One process can open a file at a time.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Ok(Self::new(Store::open(path)?))
+    }
+
+    /// Opens an existing database with a page cache of `bytes`.
+    pub fn open_with_cache(path: impl AsRef<Path>, bytes: usize) -> Result<Self> {
+        Ok(Self::new(Store::open_with_cache(path, bytes / PAGE_SIZE)?))
     }
 
     /// Creates a database in some storage, for example in one that fails for a test.
@@ -78,15 +86,29 @@ impl Database {
     }
 
     /// Copies the last commit to a new file, and checks all of the copy. Writers can work while it
-    /// runs. It is an error if the file exists. A copy with damage is removed.
+    /// runs. It is an error if the file exists.
+    ///
+    /// The copy has the name `path` with `.partial` until the check is complete. Thus a file with
+    /// the name `path` is always a good backup.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<CheckReport> {
         let path = path.as_ref();
-        let copy = Self::new(self.store.backup(path)?);
+        if path.try_exists().map_err(StoreError::from)? {
+            return Err(StoreError::from(io::Error::from(io::ErrorKind::AlreadyExists)).into());
+        }
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(".partial");
+        let copy = Self::new(self.store.backup(&partial)?);
         let report = copy.check();
         drop(copy);
+        let report = report.and_then(|report| {
+            fs::rename(&partial, path)
+                .and_then(|()| sync_parent(path))
+                .map_err(StoreError::from)?;
+            Ok(report)
+        });
         if report.is_err() {
-            // The error of the check is the one to report.
-            let _ = std::fs::remove_file(path);
+            // The first error is the one to report.
+            let _ = fs::remove_file(&partial);
         }
         report
     }

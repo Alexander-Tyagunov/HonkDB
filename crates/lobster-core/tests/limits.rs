@@ -75,7 +75,7 @@ fn json_stays_one_value_on_one_line() {
     // Only a damaged file can have this value. It must not add columns or records to the output.
     writer.insert("rows", None, &[Value::Json("1],[2".into())]).unwrap();
     writer.commit().unwrap();
-    let json = test.query("rows | select data").to_json();
+    let json = test.query("rows | select data").into_json();
     assert!(!json.contains(['\n', '\r']));
     let result: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(result["rows"], serde_json::json!([[{ "a": [1, 2] }], ["1],[2"]]));

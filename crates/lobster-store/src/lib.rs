@@ -45,7 +45,7 @@ mod txn;
 
 pub use check::CheckReport;
 pub use error::{Error, Result};
-pub use file::Storage;
+pub use file::{Storage, sync_parent};
 pub use page::{MAX_KEY_LEN, PAGE_SIZE};
 pub use pages::Bytes;
 pub use range::{Direction, Entry, Range};

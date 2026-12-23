@@ -25,7 +25,7 @@ impl TestDb {
     /// Returns only the rows, as JSON.
     #[allow(dead_code, reason = "not all test files use it")]
     pub fn rows(&self, text: &str) -> String {
-        let json = self.query(text).to_json();
+        let json = self.query(text).into_json();
         let start = json.find("\"rows\":").unwrap() + 7;
         json[start..json.rfind(",\"stats\"").unwrap()].to_owned()
     }

@@ -11,7 +11,7 @@
 //! writer.commit()?;
 //!
 //! let result = db.query("customers | where name = 'Ada'", &QueryOptions::default())?;
-//! println!("{}", result.to_json());
+//! println!("{}", result.into_json());
 //! # Ok(())
 //! # }
 //! ```
@@ -34,7 +34,7 @@ pub use check::CheckReport;
 pub use database::{Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use error::{Error, InputError, Result};
-pub use lobster_store::{Error as StoreError, Storage, Usage};
+pub use lobster_store::{Error as StoreError, Storage, Usage, sync_parent};
 pub use query::{Column, QueryOptions, QueryResult, Stats, stages};
 pub use time::{Date, Timestamp};
 pub use value::{Type, Value, write_json_text};
