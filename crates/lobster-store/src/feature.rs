@@ -23,16 +23,19 @@ pub enum Feature {
     Checks,
     /// Fields that a query computes from the other fields of the record.
     Computed,
+    /// Groups of fields whose values are unique together, each with an index.
+    UniqueTogether,
 }
 
 impl Feature {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
         Self::Money,
         Self::Checks,
         Self::Computed,
+        Self::UniqueTogether,
     ];
 
     /// The name in the file and in errors.
@@ -44,6 +47,7 @@ impl Feature {
             Self::Money => "money",
             Self::Checks => "checks",
             Self::Computed => "computed",
+            Self::UniqueTogether => "unique_together",
         }
     }
 }

@@ -32,6 +32,7 @@ mod record;
 mod rules;
 mod shared;
 mod time;
+mod together;
 mod upgrade;
 mod value;
 mod writer;
@@ -48,6 +49,7 @@ pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_paren
 pub use money::Currency;
 pub use query::{Column, QueryOptions, QueryResult, Stats, stages};
 pub use time::{Date, Timestamp};
+pub use together::Together;
 pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
 pub use writer::Writer;

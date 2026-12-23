@@ -20,6 +20,8 @@ enum Change {
         checks: Vec<Check>,
         #[serde(default)]
         computed: Vec<Computed>,
+        #[serde(default)]
+        unique_together: Vec<Vec<String>>,
     },
     CreateIndex {
         collection: String,
@@ -39,6 +41,11 @@ enum Change {
     SetComputed {
         collection: String,
         computed: Vec<Computed>,
+    },
+    /// Replaces all groups of fields that are unique together.
+    SetUniqueTogether {
+        collection: String,
+        unique_together: Vec<Vec<String>>,
     },
     /// Replaces all checks of the collection.
     SetChecks {
@@ -136,10 +143,20 @@ impl Changes {
         let mut saved = Saved::default();
         for (i, change) in self.changes.iter().enumerate() {
             let result = match change {
-                Change::CreateCollection { collection, fields, checks, computed } => writer
+                Change::CreateCollection {
+                    collection,
+                    fields,
+                    checks,
+                    computed,
+                    unique_together,
+                } => writer
                     .create_collection(collection, fields.clone())
                     .and_then(|()| writer.set_computed(collection, computed.clone()))
-                    .and_then(|()| writer.set_checks(collection, checks.clone())),
+                    .and_then(|()| writer.set_checks(collection, checks.clone()))
+                    .and_then(|()| writer.set_unique_together(collection, unique_together.clone())),
+                Change::SetUniqueTogether { collection, unique_together } => {
+                    writer.set_unique_together(collection, unique_together.clone())
+                }
                 Change::SetComputed { collection, computed } => {
                     writer.set_computed(collection, computed.clone())
                 }

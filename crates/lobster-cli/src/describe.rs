@@ -17,6 +17,9 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
         for (field, column) in collection.computed.iter().zip(computed) {
             let _ = writeln!(out, "  {}: {} := {}", field.name, column.ty, field.expression);
         }
+        for group in &collection.together {
+            let _ = writeln!(out, "  {group}");
+        }
         for check in &collection.checks {
             let _ = writeln!(out, "  {check}");
         }

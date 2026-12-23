@@ -296,7 +296,7 @@ impl Writer<'_> {
             self.index_changes.insert((c, f), keys);
             self.write_index(c, f)?;
         }
-        Ok(())
+        self.build_groups_with(c, f)
     }
 
     /// Finds the new value of the field in each record.

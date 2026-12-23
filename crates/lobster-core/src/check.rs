@@ -28,6 +28,9 @@ pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Re
     for collection in &snapshot.catalog().collections {
         let records = check_collection(snapshot, collection)?;
         let indexes = collection.fields.iter().filter(|field| field.indexed).count() as u64;
+        for group in &collection.together {
+            report.index_entries += snapshot.tree(&collection.index_tree(group.slot()))?.len();
+        }
         report.records += records;
         report.index_entries += records * indexes;
     }
@@ -58,6 +61,14 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         indexes.push((f, tree, target));
     }
 
+    // For each unique group: its index, and the number of records that must be in it.
+    let mut groups = Vec::new();
+    for group in &collection.together {
+        let tree = snapshot.tree(&collection.index_tree(group.slot()))?;
+        check_unique(&tree, name, &group.fields.join("', '"))?;
+        groups.push((group, tree, 0));
+    }
+
     let conditions = snapshot.catalog().conditions(collection)?;
     let mut numbers = Numbers::new();
     let mut range = records.range(&[], None, Direction::Forward)?;
@@ -83,6 +94,13 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         if reader.position() != bytes.len() {
             return Err(wrong("it has more values than fields".into()));
         }
+        for (group, index, count) in &mut groups {
+            let Some(key) = group.key(collection, &values, id)? else { continue };
+            if index.get(&key)?.is_none() {
+                return Err(wrong(format!("the index of {group} does not have it")));
+            }
+            *count += 1;
+        }
         for (f, index, target) in &indexes {
             let field = &collection.fields[*f].name;
             if index.get(&keys::index(&values[*f], id))?.is_none() {
@@ -93,6 +111,11 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
             {
                 return Err(wrong(format!("'{field}' links to {to}, which does not exist")));
             }
+        }
+    }
+    for (group, index, count) in &groups {
+        if index.len() != *count {
+            return Err(damaged(format!("the index of {group} of {name} has a wrong size")));
         }
     }
     Ok(records.len())

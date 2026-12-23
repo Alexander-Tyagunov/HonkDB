@@ -156,7 +156,8 @@ fn write_tool() -> Tool {
                         "op": { "enum": [
                             "insert", "update", "delete", "create_collection", "create_index",
                             "set_rules", "set_choices", "set_numbers",
-                            "set_currency", "set_checks", "set_computed"
+                            "set_currency", "set_checks", "set_computed",
+                            "set_unique_together"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
@@ -193,6 +194,11 @@ fn write_tool() -> Tool {
                                 },
                                 "required": ["name", "expression"]
                             }
+                        },
+                        "unique_together": {
+                            "type": "array",
+                            "description": "For create_collection, and for set_unique_together, which replaces all groups. Two records cannot have the same values in all fields of a group, such as [[\"customer\", \"month\"]]",
+                            "items": { "type": "array", "items": { "type": "string" } }
                         },
                         "checks": {
                             "type": "array",

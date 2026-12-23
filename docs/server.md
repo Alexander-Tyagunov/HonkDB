@@ -110,6 +110,10 @@ A write is one transaction: the server saves all changes in the list, or none.
   `{"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}`.
   `set_computed` replaces all of them, and `create_collection` also takes `computed`. The expression
   uses only stored fields of its record.
+- `unique_together` are groups of fields. Two records cannot have the same values in all fields of a
+  group: `{"op": "set_unique_together", "collection": "budgets", "unique_together": [["customer", "month"]]}`.
+  This replaces all groups, and `create_collection` also takes `unique_together`. A record with an
+  empty field in the group does not conflict.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

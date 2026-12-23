@@ -207,7 +207,7 @@ impl Writer<'_> {
             last.clear();
             last.extend_from_slice(value);
         }
-        let name = &collection.fields[f].name;
+        let name = collection.names_in(f);
         broken(count, &ids, &format!("of {} repeat the '{name}' of another one", collection.name))
     }
 
@@ -235,19 +235,19 @@ impl Writer<'_> {
     pub(crate) fn check_unique(&mut self) -> Result<()> {
         let waiting: Vec<_> = self.index_changes.keys().copied().collect();
         for (c, f) in waiting {
-            if self.catalog.collections[c].fields[f].unique {
+            if self.catalog.collections[c].is_unique(f) {
                 self.write_index(c, f)?;
             }
         }
         for (c, f, value) in std::mem::take(&mut self.doubts) {
             let collection = &self.catalog.collections[c];
             // A later change can remove the rule.
-            if !collection.fields[f].unique {
+            if !collection.is_unique(f) {
                 continue;
             }
             if let Some((first, second)) = self.two_with(c, f, &value)? {
-                let (from, field) = (&collection.name, &collection.fields[f].name);
-                let value = &self.load(c, first)?[f];
+                let (from, field) = (&collection.name, collection.names_in(f));
+                let value = collection.values_in(f, &self.load(c, first)?)?;
                 return Err(InputError::new(format!(
                     "{from} {first} and {from} {second} have the same '{field}': {value}"
                 ))

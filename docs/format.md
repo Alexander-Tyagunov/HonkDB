@@ -43,6 +43,7 @@ would lose the last commit.
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
 | `money` | fields with amounts of one currency |
 | `rules` | fields that are required or unique, or have a default value or automatic numbers |
+| `unique_together` | groups of fields that are unique together, each with an index |
 
 ## Versions
 
@@ -157,6 +158,7 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `schema`                   | `number/<collection>/<field>/<period>` | u64, the last automatic number |
 | `records/<collection>`     | id, 8 bytes, big-endian      | the record                   |
 | `index/<collection>/<field>` | value key, then the id     | empty, as lists of ids       |
+| `index/<collection>/<1000 + group>` | value keys of a unique group, then the id | empty, as lists of ids |
 
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 

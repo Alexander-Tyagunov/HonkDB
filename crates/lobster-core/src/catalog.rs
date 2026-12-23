@@ -7,7 +7,7 @@ use serde_json::Value as Json;
 
 use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
-use crate::{Check, Computed, Type};
+use crate::{Check, Computed, Together, Type};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -84,6 +84,9 @@ pub struct Collection {
     /// The fields that a query computes, see [`crate::Writer::set_computed`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub computed: Vec<Computed>,
+    /// The unique groups of fields, see [`crate::Writer::set_unique_together`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub together: Vec<Together>,
 }
 
 impl Collection {
@@ -127,6 +130,7 @@ impl Collection {
             check_indexable(field)?;
             field.check_rules()?;
         }
+        self.validate_together()?;
         if self.computed.len() > MAX_COMPUTED {
             let error = format!("a collection can have at most {MAX_COMPUTED} computed fields");
             return Err(InputError::new(error));
@@ -206,8 +210,14 @@ impl Catalog {
             field.unique |= field.auto.is_some();
             field.indexed |= field.unique || matches!(field.ty, Type::Link(_));
         }
-        let (name, checks, computed) = (name.to_owned(), Vec::new(), Vec::new());
-        let collection = Collection { number, name, fields, checks, computed };
+        let collection = Collection {
+            number,
+            name: name.to_owned(),
+            fields,
+            checks: Vec::new(),
+            computed: Vec::new(),
+            together: Vec::new(),
+        };
         collection.validate()?;
         self.collections.push(collection);
         let added = &self.collections[self.collections.len() - 1];

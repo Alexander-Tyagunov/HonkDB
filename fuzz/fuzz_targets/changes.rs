@@ -45,6 +45,7 @@ fuzz_target!(|bytes: &[u8]| {
     let checks = ["a = null or a < 100", "b >= \"2000-01-01\""];
     let check = |text: &str| Check { condition: text.to_owned(), message: None };
     writer.set_checks("u", checks.map(check).to_vec()).unwrap();
+    writer.set_unique_together("t", vec![vec!["d".into(), "j".into()]]).unwrap();
     let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
     writer.set_computed("u", vec![twice]).unwrap();
     writer.commit().unwrap();

@@ -40,7 +40,7 @@ pub struct Writer<'s> {
     pub(crate) schema_changed: bool,
     /// The next free id of each collection that this transaction used.
     next_ids: BTreeMap<usize, u64>,
-    /// For a collection and a field: the keys to add and to remove, in the order of the changes.
+    /// For a collection and a field, or a group of fields: the keys to add and to remove, in the order of the changes.
     pub(crate) index_changes: BTreeMap<(usize, usize), KeyChanges>,
     /// Values of unique fields that were in two records. The commit checks them again.
     pub(crate) doubts: BTreeSet<(usize, usize, Vec<u8>)>,
@@ -142,6 +142,7 @@ impl<'s> Writer<'s> {
         for (f, value) in values.iter().enumerate() {
             self.add_to_index(c, f, value, id)?;
         }
+        self.change_groups(c, id, None, Some(values))?;
         if id >= next {
             self.next_ids.insert(c, id + 1);
         }
@@ -178,7 +179,7 @@ impl<'s> Writer<'s> {
                 self.add_to_index(c, f, new, id)?;
             }
         }
-        Ok(())
+        self.change_groups(c, id, Some(&old), Some(&new))
     }
 
     /// Removes a record. The commit fails if another record still links to it.
@@ -190,6 +191,7 @@ impl<'s> Writer<'s> {
         for (f, value) in old.iter().enumerate() {
             self.remove_from_index(c, f, value, id)?;
         }
+        self.change_groups(c, id, Some(&old), None)?;
         self.link_targets.insert((c, id));
         Ok(())
     }
@@ -312,7 +314,13 @@ impl<'s> Writer<'s> {
         Ok(())
     }
 
-    fn change_index(&mut self, c: usize, f: usize, key: Vec<u8>, add: bool) -> Result<()> {
+    pub(crate) fn change_index(
+        &mut self,
+        c: usize,
+        f: usize,
+        key: Vec<u8>,
+        add: bool,
+    ) -> Result<()> {
         let changes = self.index_changes.entry((c, f)).or_default();
         changes.push((key, add));
         if changes.len() < MAX_INDEX_CHANGES { Ok(()) } else { self.write_index(c, f) }
@@ -330,7 +338,7 @@ impl<'s> Writer<'s> {
         }
         let tree = self.catalog.collections[c].index_tree(f);
         self.txn.change_ids(&tree, &mut changes)?;
-        let unique = self.catalog.collections[c].fields[f].unique;
+        let unique = self.catalog.collections[c].is_unique(f);
         if unique { self.note_repeated(c, f, &changes) } else { Ok(()) }
     }
 }
