@@ -50,7 +50,7 @@ fn an_upgrade_keeps_the_old_file_and_all_content() {
         let db = Database::open(path).unwrap();
         assert!(db.check().is_ok());
         ["customers", "orders", "orders | where customer.city = \"Zagreb\" | select id"]
-            .map(|query| db.query(query, &QueryOptions::default()).unwrap().into_json())
+            .map(|query| db.query(query, &QueryOptions::default()).unwrap().rows)
     };
     let before = content(&path);
 

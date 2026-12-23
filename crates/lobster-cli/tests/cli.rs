@@ -134,6 +134,18 @@ fn restore_checks_first_and_keeps_the_earlier_database() {
     assert!(refused(&dir, &replace).contains("before-restore"));
 }
 
+#[test]
+fn upgrade_keeps_the_earlier_database() {
+    let dir = directory("upgrade");
+    lobster(&dir, &["demo", "a.lobster"]);
+    let before = lobster(&dir, &["describe", "a.lobster"]);
+    let message = lobster(&dir, &["upgrade", "a.lobster"]);
+    assert!(message.contains("a.lobster.before-upgrade"), "{message}");
+    assert_eq!(lobster(&dir, &["describe", "a.lobster"]), before);
+    assert_eq!(lobster(&dir, &["describe", "a.lobster.before-upgrade"]), before);
+    assert!(refused(&dir, &["compact", "a.lobster"]).contains("Move it away first"));
+}
+
 /// Opens an MCP session, calls the tools and returns the results.
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
     let mut server = Command::new(LOBSTER)

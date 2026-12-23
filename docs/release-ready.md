@@ -24,7 +24,7 @@ with it. The guides must say this.
 | D6 | T | A damaged page gives an error and never a wrong answer | flipped bits in each of the five page kinds | done |
 | D7 | T | `lobster check` reads the complete file: pages, trees, freelist, records, indexes and links. Writers continue | test with damage in each part | done |
 | D8 | T | Open reports when one meta page is damaged and it uses the older commit | test | done |
-| D9 | R | The file can become smaller: `lobster compact` writes a compact copy | test | open |
+| D9 | R | The file can become smaller: `lobster compact` writes a compact copy | test | done |
 
 **Why D3.** Linux file systems can mark pages as clean after a failed `fsync`, so a second `fsync` can
 succeed without the data. The authors tested ext4, XFS and Btrfs, and PostgreSQL, LMDB, LevelDB,
@@ -53,9 +53,9 @@ one commit with two syncs, which gives most of the speed without this risk.
 | B1 | T | `lobster backup` copies one complete commit to a local file while clients write, and checks the copy | tests with writers, also through the server | done |
 | B2 | T | A restore never overwrites a database without a flag, and checks the copy first | test | done |
 | B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | [deploy.md](deploy.md): 0.9 GB, backup 8 s, restore 5 s on a Mac | part: not measured on a cloud disk |
-| B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | part: refuses a newer version, no list |
+| B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | done: `lobster-store/tests/format.rs` |
 | B5 | R | Files of each released version stay in the tests, and each new version opens them | `tests/old_files.rs` with a file of format 1 | part: one file, no released version yet |
-| B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | open |
+| B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | done: `lobster-core/tests/old_files.rs`. The app has no button for it |
 
 The upload to object storage uses the tool of the cloud, with the identity of the machine. LobsterDB
 holds no cloud keys. The metric "age of the last backup" is the time of the newest checked copy.
@@ -114,7 +114,7 @@ seed.
 
 | # | Feature | Status |
 |---|---|---|
-| F1 | The feature list of the file (B4) | open, needs approval of the format change |
+| F1 | The feature list of the file (B4) | done |
 | F2 | Choices | open |
 | F3 | Required, unique and checks | open |
 | F4 | Defaults and computed fields | open |
