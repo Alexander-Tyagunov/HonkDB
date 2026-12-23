@@ -15,6 +15,7 @@ use lobster_import::demo;
 
 use crate::analyze::Analysis;
 use crate::app::{Action, App};
+use crate::indexes::Indexes;
 use crate::layout::Layout;
 use crate::records::Records;
 use crate::scene;
@@ -51,14 +52,15 @@ impl Shop {
         loop {
             self.ui.run_steps(2);
             let workspace = self.ui.state_mut().workspace();
-            let ready = match workspace.view {
+            let dialog = workspace.indexes.as_ref().is_none_or(Indexes::is_ready);
+            let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
                 View::Space => workspace.space.as_ref().is_some_and(Space::is_ready),
                 View::Query => workspace.query.is_ready(),
                 View::Import => workspace.import.is_ready(),
             };
-            if ready {
+            if dialog && view {
                 break;
             }
             assert!(Instant::now() < end, "the work on another thread does not end");
@@ -245,6 +247,22 @@ fn a_delete_asks_first_and_never_breaks_a_link() {
 }
 
 #[test]
+fn an_existing_field_gets_an_index() {
+    let mut shop = Shop::new("index");
+    let query = "orders | where note = \"gift wrap\" | agg count()";
+    let count = shop.value(query);
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Faster searches");
+    assert!(shop.has("Has an index"));
+    shop.click("Index note");
+    assert!(shop.has("orders.note has an index now"));
+    let db = shop.ui.state_mut().workspace().database();
+    let result = db.query(query, &QueryOptions::default()).unwrap();
+    assert_eq!(result.stats.plan, "count index orders.note");
+    assert_eq!(result.rows[0][0].to_string(), count);
+}
+
+#[test]
 fn a_wrong_name_in_a_query_has_a_correction() {
     let mut shop = Shop::new("query");
     shop.click("Ask a query");
@@ -370,4 +388,7 @@ fn take_screenshots() {
     shop.save_picture("charts-light.png");
     shop.click("3D");
     shop.save_picture("space-light.png");
+    shop.click("Records");
+    shop.click("Faster searches");
+    shop.save_picture("index.png");
 }

@@ -13,6 +13,7 @@ use crate::app::Action;
 use crate::command::{Command, CommandMenu};
 use crate::grid::with_separators;
 use crate::import::Import;
+use crate::indexes::Indexes;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
 use crate::records::Records;
@@ -32,6 +33,7 @@ pub struct Workspace {
     pub import: Import,
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
+    pub indexes: Option<Indexes>,
     menu: CommandMenu,
 }
 
@@ -69,6 +71,7 @@ impl Workspace {
             import: Import::default(),
             record: None,
             new_collection: None,
+            indexes: None,
         }
     }
 
@@ -138,6 +141,16 @@ impl Workspace {
                 Answer::Created(created) => {
                     actions.extend(created);
                     self.new_collection = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.indexes {
+            match dialog.show(ui, &self.db, snapshot.catalog()) {
+                Answer::Open => {}
+                Answer::Cancelled => self.indexes = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    self.indexes = None;
                 }
             }
         }
@@ -285,6 +298,9 @@ impl Workspace {
                         self.record = Some(RecordPanel::add(schema));
                     }
                 });
+                if icon_button(ui, icon::LIGHTNING, "Faster searches").clicked() {
+                    self.indexes = Some(Indexes::new(records.collection.clone()));
+                }
             });
         });
         ui.add_space(10.0);

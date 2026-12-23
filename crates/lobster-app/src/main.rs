@@ -9,6 +9,7 @@ mod command;
 mod draw;
 mod grid;
 mod import;
+mod indexes;
 mod layout;
 mod mascot;
 mod plates;
