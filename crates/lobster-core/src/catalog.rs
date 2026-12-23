@@ -44,6 +44,9 @@ impl Field {
     }
 }
 
+/// The names of all index trees start with this.
+pub(crate) const INDEX_PREFIX: &str = "index/";
+
 /// A set of records with the same fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Collection {
@@ -68,7 +71,7 @@ impl Collection {
     }
 
     pub(crate) fn index_tree(&self, field: usize) -> String {
-        format!("index/{}/{field}", self.number)
+        format!("{INDEX_PREFIX}{}/{field}", self.number)
     }
 
     pub(crate) fn next_id_key(&self) -> String {

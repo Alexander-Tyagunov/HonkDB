@@ -45,7 +45,7 @@ fn damage_in_records_indexes_and_links_is_reported() {
             t.put("records/1", &key(7), &[3, 16, 3, 20]).unwrap();
         }),
         ("the index of customers.name has a wrong size", |t| {
-            t.put("index/0/0", b"other", b"").unwrap();
+            t.change_ids("index/0/0", &mut [(b"other key".to_vec(), true)]).unwrap();
         }),
         ("above the next free id", |t| {
             t.put("schema", b"next_id/1", &400u64.to_le_bytes()).unwrap();
@@ -53,7 +53,8 @@ fn damage_in_records_indexes_and_links_is_reported() {
         ("links to 9, which does not exist", |t| {
             t.delete("records/0", &key(9)).unwrap();
             let entry = [&[1][..], b"customer 9", &[0, 0], &key(9)].concat();
-            assert!(t.delete("index/0/0", &entry).unwrap());
+            assert!(t.tree("index/0/0").unwrap().get(&entry).unwrap().is_some());
+            t.change_ids("index/0/0", &mut [(entry, false)]).unwrap();
         }),
     ];
     for (n, (message, damage)) in cases.into_iter().enumerate() {

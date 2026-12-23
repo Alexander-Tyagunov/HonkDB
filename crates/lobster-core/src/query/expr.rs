@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use lobster_store::{Bytes, Direction, Tree};
+use lobster_store::{Bytes, Tree};
 
 use super::ast::BinaryOp;
 use crate::error::InputError;
@@ -88,8 +88,7 @@ impl<'s> Links<'s> {
         let mut start = Vec::new();
         keys::encode(id, &mut start);
         let end = keys::successor(start.clone());
-        let mut range = self.reverse[reverse].range(&start, end.as_deref(), Direction::Forward)?;
-        Ok(range.next_entry()?.is_some())
+        Ok(self.reverse[reverse].has_key_in(&start, end.as_deref())?)
     }
 
     fn fetch(&self, tree: usize, id: i64) -> Result<Option<Rc<Bytes>>> {

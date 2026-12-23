@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use lobster_store::{Direction, WriteTxn};
+use lobster_store::{Direction, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
 
 use crate::catalog::check_indexable;
@@ -13,6 +13,16 @@ use crate::{Catalog, Collection, Field, ID, Result, Type, Value, keys};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
 const MAX_ID: u64 = i64::MAX as u64 - 1;
+
+/// New indexes keep a value one time with a list of its ids.
+pub(crate) const COMPACT_INDEXES: bool = true;
+
+/// The changes of one index that wait for the next write to its tree. More of them need more memory,
+/// and fewer are slower: one write can change many ids of a value.
+const MAX_INDEX_CHANGES: usize = 1 << 16;
+
+/// Keys of an index, with `true` to add the key and `false` to remove it.
+type KeyChanges = Vec<(Vec<u8>, bool)>;
 
 /// A record position: the collection position and the id.
 type RecordRef = (usize, u64);
@@ -27,6 +37,8 @@ pub struct Writer<'s> {
     schema_changed: bool,
     /// The next free id of each collection that this transaction used.
     next_ids: BTreeMap<usize, u64>,
+    /// For a collection and a field: the keys to add and to remove, in the order of the changes.
+    index_changes: BTreeMap<(usize, usize), KeyChanges>,
     /// Records that got a new link or were deleted. The commit checks them.
     link_targets: HashSet<RecordRef>,
 }
@@ -38,6 +50,7 @@ impl<'s> Writer<'s> {
             catalog,
             schema_changed: false,
             next_ids: BTreeMap::new(),
+            index_changes: BTreeMap::new(),
             link_targets: HashSet::new(),
         }
     }
@@ -72,14 +85,10 @@ impl<'s> Writer<'s> {
             let bytes = entry.value()?;
             let value = Reader::new(&bytes, 0).nth(f)?;
             check_index_text(field, &value)?;
-            entries.push(keys::index(&value, id));
+            entries.push((keys::index(&value, id), true));
         }
-        // Sorted input fills the pages of the index completely.
-        entries.sort_unstable();
-        let tree = target.index_tree(f);
-        for key in entries {
-            self.txn.put(&tree, &key, &[])?;
-        }
+        self.index_changes.insert((c, f), entries);
+        self.write_index(c, f)?;
         self.catalog.collections[c].fields[f].indexed = true;
         self.schema_changed = true;
         Ok(())
@@ -184,6 +193,9 @@ impl<'s> Writer<'s> {
     /// Checks all links and makes the changes durable.
     pub fn commit(mut self) -> Result<()> {
         self.check_links()?;
+        while let Some((c, f)) = self.index_changes.keys().next().copied() {
+            self.write_index(c, f)?;
+        }
         for (c, next) in std::mem::take(&mut self.next_ids) {
             let key = self.catalog.collections[c].next_id_key();
             self.txn.put(SCHEMA_TREE, key.as_bytes(), &next.to_le_bytes())?;
@@ -205,9 +217,11 @@ impl<'s> Writer<'s> {
             if self.txn.tree(&target.records_tree())?.get(&keys::record(id))?.is_some() {
                 continue;
             }
-            for (c, f) in self.catalog.links_to(&target.name) {
+            let name = target.name.clone();
+            for (c, f) in self.catalog.links_to(&name) {
+                self.write_index(c, f)?;
                 if let Some(from_id) = self.find_link(c, f, id)? {
-                    let (from, to) = (&self.catalog.collections[c].name, &target.name);
+                    let (from, to) = (&self.catalog.collections[c].name, &name);
                     return Err(InputError::new(format!(
                         "{from} {from_id} links to {to} {id}, which does not exist"
                     ))
@@ -253,19 +267,37 @@ impl<'s> Writer<'s> {
         if !field.indexed {
             return Ok(());
         }
-        self.txn.put(&collection.index_tree(f), &keys::index(value, id), &[])?;
         if let (Type::Link(target), Value::Int(to)) = (&field.ty, value) {
             self.link_targets.insert((self.catalog.position(target)?, *to as u64));
+        }
+        self.change_index(c, f, keys::index(value, id), true)
+    }
+
+    fn remove_from_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
+        if self.catalog.collections[c].fields[f].indexed {
+            self.change_index(c, f, keys::index(value, id), false)?;
         }
         Ok(())
     }
 
-    fn remove_from_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
-        let collection = &self.catalog.collections[c];
-        if collection.fields[f].indexed {
-            self.txn.delete(&collection.index_tree(f), &keys::index(value, id))?;
+    fn change_index(&mut self, c: usize, f: usize, key: Vec<u8>, add: bool) -> Result<()> {
+        let changes = self.index_changes.entry((c, f)).or_default();
+        changes.push((key, add));
+        if changes.len() < MAX_INDEX_CHANGES { Ok(()) } else { self.write_index(c, f) }
+    }
+
+    /// Writes the waiting changes of an index into its tree.
+    fn write_index(&mut self, c: usize, f: usize) -> Result<()> {
+        let Some(mut changes) = self.index_changes.remove(&(c, f)) else { return Ok(()) };
+        if COMPACT_INDEXES {
+            match self.txn.use_feature(Feature::CompactIndexes) {
+                // An old file keeps its format until an upgrade.
+                Ok(()) | Err(StoreError::OldFormat(_)) => {}
+                Err(error) => return Err(error.into()),
+            }
         }
-        Ok(())
+        let tree = self.catalog.collections[c].index_tree(f);
+        Ok(self.txn.change_ids(&tree, &mut changes)?)
     }
 }
 

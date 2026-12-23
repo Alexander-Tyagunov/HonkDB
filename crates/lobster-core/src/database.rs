@@ -8,11 +8,12 @@ use lobster_store::{
     Bytes, Error as StoreError, PAGE_SIZE, ReadTxn, Storage, Store, Tree, Usage, sync_parent,
 };
 
+use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::query::{self, QueryOptions, QueryResult};
 use crate::record::Reader;
 use crate::shared::Queue;
-use crate::writer::Writer;
+use crate::writer::{COMPACT_INDEXES, Writer};
 use crate::{Catalog, Collection, Result, Value, keys};
 
 /// The tree for the schema and the id counters.
@@ -97,7 +98,9 @@ impl Database {
     /// Writes the last commit to a new file as [`Self::backup`] does, but in the newest format and
     /// without free pages.
     pub(crate) fn rebuild(&self, path: &Path) -> Result<CheckReport> {
-        self.copy_to(path, |to| self.store.rebuild(to))
+        self.copy_to(path, |to| {
+            self.store.rebuild(to, |tree| COMPACT_INDEXES && tree.starts_with(INDEX_PREFIX))
+        })
     }
 
     fn copy_to(
