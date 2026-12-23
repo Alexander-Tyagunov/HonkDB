@@ -19,7 +19,7 @@ use serde_json::Value as Json;
 
 use crate::changes::{Author, Changes};
 use crate::pool::Pool;
-use crate::serve::place::Disk;
+use crate::serve::place::{Disk, full_disk};
 use crate::token::Role;
 use crate::{describe, error_json, history, log};
 
@@ -366,7 +366,9 @@ impl From<Error> for Failure {
             // The text can name files, which are for the owner and not for the client.
             other => {
                 log::error(&other.to_string());
-                Self::tool("the database cannot use its file, see the log")
+                Self::tool(
+                    full_disk(&other).unwrap_or("the database cannot use its file, see the log"),
+                )
             }
         }
     }

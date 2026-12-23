@@ -1,9 +1,10 @@
 //! What the computer or the container gives: memory, and the kind and the free space of the disk.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use lobster_core::Database;
+use lobster_core::{Database, Error, StoreError};
 
 const DEFAULT_MEMORY: u64 = 1 << 30;
 
@@ -35,6 +36,18 @@ pub fn memory() -> u64 {
 /// Below this number of free bytes, a server accepts only changes that remove data. Those need new
 /// pages too, so a disk that is completely full would stop them.
 const RESERVE: u64 = 128 << 20;
+
+/// Returns the text for a client when the disk had no place for its changes.
+pub fn full_disk(error: &Error) -> Option<&'static str> {
+    match error {
+        Error::Store(StoreError::Io(error))
+            if matches!(error.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) =>
+        {
+            Some("the disk is full, so nothing was saved. Send fewer changes in one request")
+        }
+        _ => None,
+    }
+}
 
 /// The disk of the database.
 #[derive(Clone)]

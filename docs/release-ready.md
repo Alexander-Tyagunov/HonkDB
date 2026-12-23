@@ -80,7 +80,7 @@ account.
 | S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | ran by hand in a container: a FUSE disk was refused | part: no test in CI |
 | S11 | T | A failed sync ends the server with an error code | `serve/tests.rs` | done |
 | S12 | T | The memory limits come from the memory of the container. 20 heavy queries at the same time do not stop the process | `tests/load.rs` in a container with 1 GiB: 20 clients sort 63,000 rows each | done |
-| S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | `serve/tests.rs`: a server that needs more free space than the disk has. The limit is 128 MiB | done |
+| S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | `serve/tests.rs`, and by hand on a disk of 32 MB. The limit is 128 MiB, or 5% of a small disk | done |
 
 ## 4. Security
 

@@ -190,6 +190,9 @@ impl App {
             error => {
                 log::error(&error.to_string());
                 self.stop_after_failed_sync();
+                if let Some(message) = place::full_disk(error) {
+                    return Reply::error(StatusCode::INSUFFICIENT_STORAGE, message);
+                }
                 Reply::error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "the server cannot use its file, see its log",
