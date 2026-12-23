@@ -49,6 +49,6 @@ fuzz_target!(|text: &str| {
     };
     let _ = stages(text);
     if let Ok(result) = DB.query(text, &options) {
-        result.to_json();
+        result.into_json();
     }
 });

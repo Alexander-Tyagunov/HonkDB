@@ -53,7 +53,7 @@ fn use_database() -> Option<()> {
             format!("{name} | sort -id | take 5"),
             format!("{name} | agg n = count()"),
         ] {
-            let _ = db.query(&query, &options).map(|result| result.to_json());
+            let _ = db.query(&query, &options).map(|result| result.into_json());
         }
         if let Ok(mut writer) = db.write() {
             let empty = vec![Value::Null; collection.fields.len()];
