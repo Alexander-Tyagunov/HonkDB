@@ -9,7 +9,7 @@ little-endian, except in keys. Page `n` starts at byte `n * 4096`.
 |--------|--------------|--------------------------------------------------------------|
 | 0..4   | checksum     | CRC32C of the page number (8 bytes) and page bytes 4..4096    |
 | 4      | kind         | 1 leaf, 2 branch, 3 overflow, 4 freelist, 5 meta              |
-| 5      | reserved     | 0, for a later number of the tree layout                     |
+| 5      | tree layout  | tree page: 0 without counts, 1 with counts. Other pages: 0    |
 | 6..8   | count        | cells in a tree page, or payload bytes in a chain page        |
 | 8..16  | commit       | the commit that wrote the page                               |
 | 16..24 | layout       | tree page: `heap_start` u16, `garbage` u16. Chain page: next page u64 |
@@ -44,7 +44,7 @@ would lose the last commit.
 | Version | Difference |
 |---|---|
 | 1 | no lists of features: the bytes after the page count are 0 |
-| 2 | the lists of features |
+| 2 | the lists of features, and trees with counts |
 
 A program that knows version 2 also reads and writes version 1, and a version 1 file stays version 1. A
 feature needs version 2. `lobster upgrade` never changes a file: it writes each key again into a new
@@ -73,8 +73,15 @@ Each slot gives the position of a cell. Cells grow from the end of the page.
 
 - Leaf cell: key length u16, value length u32, key, value. When the top bit of the
   value length is set, the value is a u64 page number of an overflow chain.
-- Branch cell: key length u16, child page u64, key. The key is the lower limit of the
-  child. The first key of a branch is not used.
+- Branch cell: key length u16, child page u64, number of keys below the child u48, key. The key
+  is the lower limit of the child. The first key of a branch is not used.
+
+All pages of one tree have the same layout. In layout 0, which version 1 uses, a branch cell does not
+have the number of keys.
+
+The engine writes each page from the root to a changed leaf again in each commit, so the counts need
+no other pages. With them, it goes down the tree one time to find how many keys are before a key, or to
+find the key at a position. The number of keys in a range is thus exact, and `skip` reads no rows.
 
 A key has a maximum of 1000 bytes. A cell uses a maximum of one quarter of a page;
 larger values go to overflow pages.
@@ -103,10 +110,14 @@ one of these statements is not true:
 
 - A tree page has one or more cells. All cells are in the page and do not share bytes, and the
   keys are in order. The first key of a branch is not a part of this order.
+- On the way to a counted key, each page has as many keys as its parent says.
 - A tree has a maximum of 32 levels, and a scan never goes back to an earlier key.
 - Each page of an overflow chain is full, except the last one.
 - Each page number in the freelist is in the file, is not a meta page and occurs one time.
 - The schema has valid names, and each link goes to a collection that exists.
+
+The number of keys in the other parts of a tree is not compared when a page is read. A prepared file can
+thus give a wrong number in a query, but no wrong memory access. `lobster check` compares all counts.
 
 ## Database layer
 

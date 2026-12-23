@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::btree::MAX_DEPTH;
+use crate::btree::{MAX_DEPTH, wrong_count};
 use crate::freelist::Freelist;
 use crate::meta::FIRST_DATA_PAGE;
 use crate::page::{Kind, LeafValue, PageId};
@@ -110,6 +110,10 @@ impl Checker<'_> {
                     self.after_last(page.key(i), id)?;
                 }
                 self.node(page.child(i), depth + 1, visit)?;
+                let child = self.source.page(page.child(i))?;
+                if child.keys() != page.keys_in(i) || child.layout() != page.layout() {
+                    return Err(wrong_count(id));
+                }
             }
             return Ok(());
         }

@@ -125,11 +125,57 @@ impl<'t> Tree<'t> {
         Range::new(self.source, self.state.root, start, end, direction)
     }
 
-    /// Estimates the number of keys in a range. It reads the two paths to the limits and
-    /// a few pages between them.
+    /// Whether [`Tree::count`] and [`Tree::key_at`] are fast. A tree of format 1 has no counts.
+    pub fn has_counts(&self) -> Result<bool> {
+        Ok(btree::rank(self.source, self.state.root, &[])?.is_some())
+    }
+
+    /// The key that has `n` keys before it. It is `None` after the last key.
+    pub fn key_at(&self, n: u64) -> Result<Option<Vec<u8>>> {
+        if n >= self.state.len {
+            return Ok(None);
+        }
+        if self.has_counts()? {
+            return btree::select(self.source, self.state.root, n).map(Some);
+        }
+        let mut range = self.range(&[], None, Direction::Forward)?;
+        for _ in 0..n {
+            range.next_entry()?;
+        }
+        Ok(range.next_entry()?.map(|entry| entry.key().to_vec()))
+    }
+
+    /// The number of keys with `start <= key < end`. It reads the paths to the two limits.
+    ///
+    /// A tree of format 1 has no counts, so there it reads all pages of the range.
+    pub fn count(&self, start: &[u8], end: Option<&[u8]>) -> Result<u64> {
+        if let Some(keys) = self.counted(start, end)? {
+            return Ok(keys);
+        }
+        let mut range = self.range(start, end, Direction::Forward)?;
+        let mut keys = 0;
+        while let Some(more) = range.skip_page()? {
+            keys += more;
+        }
+        Ok(keys)
+    }
+
+    fn counted(&self, start: &[u8], end: Option<&[u8]>) -> Result<Option<u64>> {
+        let rank = |key: &[u8]| btree::rank(self.source, self.state.root, key);
+        let Some(low) = (if start.is_empty() { Some(0) } else { rank(start)? }) else {
+            return Ok(None);
+        };
+        let high = match end {
+            Some(end) => rank(end)?,
+            None => Some(self.state.len),
+        };
+        Ok(high.map(|high| high.saturating_sub(low)))
+    }
+
+    /// Estimates the number of keys in a range. The number is exact, except in a tree of format 1.
     pub fn estimate(&self, start: &[u8], end: Option<&[u8]>) -> Result<u64> {
-        if self.state.root == 0 {
-            return Ok(0);
+        if let Some(keys) = self.counted(start, end)? {
+            return Ok(keys);
         }
         let keys = estimate::keys(self.source, self.state.root, start, end)?;
         // The number of keys in the tree is a limit, also when the sample is not typical.

@@ -6,7 +6,8 @@ use std::sync::{Arc, MutexGuard};
 use crate::cache::{Cache, IdMap};
 use crate::file::PageFile;
 use crate::freelist::{self, Batch, Freelist};
-use crate::page::{CAPACITY, Kind, LeafValue, PAGE_SIZE, Page, PageId};
+use crate::meta::OLD_VERSION;
+use crate::page::{CAPACITY, Kind, Layout, LeafValue, PAGE_SIZE, Page, PageId};
 use crate::store::WriterState;
 use crate::{Error, Result};
 
@@ -162,6 +163,11 @@ impl<'s> Workspace<'s> {
             freed: Vec::new(),
             recycled: Vec::new(),
         }
+    }
+
+    /// The layout for a new tree. A file of format 1 must stay readable for old programs.
+    pub(crate) fn layout(&self) -> Layout {
+        if self.state.meta.version == OLD_VERSION { Layout::Plain } else { Layout::Counted }
     }
 
     pub(crate) fn is_clean(&self) -> bool {

@@ -43,7 +43,7 @@ fn damage(file: &mut [u8], rng: &mut Rng) {
     for _ in 0..=rng.below(3) {
         let id = rng.below(pages) as usize;
         let page = id * PAGE_SIZE;
-        match rng.below(6) {
+        match rng.below(7) {
             // The header: kind, count, transaction id, next page, heap start and garbage.
             0 => file[page + 4 + rng.below(20) as usize] = rng.next() as u8,
             // A slot, or a field of a meta page.
@@ -61,6 +61,16 @@ fn damage(file: &mut [u8], rng: &mut Rng) {
                 if (24..PAGE_SIZE - 10).contains(&cell) {
                     let at = page + cell + 2;
                     file[at..at + 8].copy_from_slice(&rng.below(pages).to_le_bytes());
+                }
+            }
+            // The count of a child.
+            5 => {
+                let slot = page + 24 + 2 * rng.below(8) as usize;
+                let cell = usize::from(u16::from_le_bytes([file[slot], file[slot + 1]]));
+                if (24..PAGE_SIZE - 16).contains(&cell) {
+                    let count = [rng.below(300), 0, u64::MAX][rng.below(3) as usize];
+                    let at = page + cell + 10;
+                    file[at..at + 6].copy_from_slice(&count.to_le_bytes()[..6]);
                 }
             }
             _ => {
@@ -84,6 +94,8 @@ fn use_file(path: &Path, rng: &mut Rng) -> Result<()> {
         if let Ok(tree) = read.tree(name) {
             let _ = tree.get(&key(rng.below(900)));
             let _ = tree.estimate(&key(rng.below(900)), None);
+            let _ = tree.count(&key(rng.below(900)), Some(&key(rng.below(900))));
+            let _ = tree.key_at(rng.below(900));
         }
     }
     drop(read);
@@ -182,4 +194,36 @@ fn a_prepared_file_gives_an_error_and_not_a_crash() {
         opened += u64::from(use_file(&db.path(), &mut rng).is_ok());
     }
     assert!(opened > FILES / 10, "the damage must reach the code behind the open checks");
+}
+
+/// A wrong count gives wrong numbers in queries, so the check of a file must find each one.
+#[test]
+fn a_check_finds_each_wrong_count() {
+    let db = TempDb::new("counts");
+    let good = build(&db.path());
+    let mut found = 0;
+    let is_good = |file: &[u8]| {
+        std::fs::write(db.path(), file).unwrap();
+        Store::open(db.path()).unwrap().check().is_ok()
+    };
+    for id in 0..good.len() / PAGE_SIZE {
+        let page = id * PAGE_SIZE;
+        let cells = u16::from_le_bytes([good[page + 6], good[page + 7]]);
+        for cell in (0..usize::from(cells)).filter(|_| good[page + 4] == 2) {
+            let slot = page + 24 + 2 * cell;
+            let at = page + usize::from(u16::from_le_bytes([good[slot], good[slot + 1]])) + 10;
+            let mut file = good.clone();
+            file[at] = file[at].wrapping_add(1);
+            seal(&mut file, id);
+            if is_good(&file) {
+                // Only a free page can have a wrong count, and there nothing else counts either.
+                file[page + 4] = 0;
+                seal(&mut file, id);
+                assert!(is_good(&file), "the count of cell {cell} in page {id} was not checked");
+            } else {
+                found += 1;
+            }
+        }
+    }
+    assert!(found >= 20, "the file has only {found} counts");
 }

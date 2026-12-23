@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::page::{
-    CAPACITY, Kind, LeafValue, MAX_CELL, Page, PageId, branch_cell, leaf_cell, needs_overflow,
+    CAPACITY, Kind, Layout, LeafValue, MAX_CELL, Page, PageId, branch_cell, leaf_cell,
+    needs_overflow,
 };
 use crate::pages::{Bytes, PageSource, Workspace, read_value};
 use crate::{Error, Result};
@@ -63,14 +64,16 @@ pub(crate) fn put(
 ) -> Result<(PageId, bool)> {
     let overflow = needs_overflow(key, value).then(|| ws.write_overflow(value)).transpose()?;
     let cell = leaf_cell(key, value, overflow);
-    let root = if root == 0 { ws.add(Page::new(Kind::Leaf))? } else { root };
+    let root = if root == 0 { ws.add(Page::node(Kind::Leaf, ws.layout()))? } else { root };
     let (left, split, added) = put_at(ws, root, key, &cell, 0)?;
     let root = match split {
         None => left,
         Some(split) => {
-            let mut page = Page::new(Kind::Branch);
-            page.insert_cell(0, &branch_cell(&[], left));
-            page.insert_cell(1, &branch_cell(&split.key, split.right));
+            let (left_page, right_page) = (ws.page(left)?, ws.page(split.right)?);
+            let layout = left_page.layout();
+            let mut page = Page::node(Kind::Branch, layout);
+            page.insert_cell(0, &branch_cell(layout, &[], left, left_page.keys()));
+            page.insert_cell(1, &branch_cell(layout, &split.key, split.right, right_page.keys()));
             ws.add(page)?
         }
     };
@@ -105,12 +108,27 @@ fn put_at(
     drop(page);
     let id = ws.cow(id)?;
     let (new_child, split, added) = put_at(ws, old_child, key, cell, depth + 1)?;
-    branch_mut(ws, id, i)?.set_child(i, new_child);
+    let right_keys = split.as_ref().map_or(Ok(0), |s| Ok::<_, Error>(ws.page(s.right)?.keys()))?;
+    let page = branch_mut(ws, id, i)?;
+    let layout = page.layout();
+    let keys = match layout {
+        Layout::Plain => 0,
+        Layout::Counted => (page.keys_in(i) + u64::from(added))
+            .checked_sub(right_keys)
+            .ok_or_else(|| wrong_count(id))?,
+    };
+    page.set_child(i, new_child, keys);
     let split = match split {
-        Some(s) => insert_or_split(ws, id, i + 1, &branch_cell(&s.key, s.right))?,
+        Some(s) => {
+            insert_or_split(ws, id, i + 1, &branch_cell(layout, &s.key, s.right, right_keys))?
+        }
         None => None,
     };
     Ok((id, split, added))
+}
+
+pub(crate) fn wrong_count(id: PageId) -> Error {
+    Error::Corrupt(format!("page {id} has a wrong number of keys"))
 }
 
 /// Gives access to child `i` of a private branch. In a damaged file, the page of a parent can
@@ -146,7 +164,9 @@ fn insert_or_split(
 
     // An append fills the left page completely. This keeps sequential loads compact.
     let middle = if i == old.count() { i } else { balanced_split(&cells) };
-    let (left, right) = (fill(kind, &cells[..middle]), fill(kind, &cells[middle..]));
+    let layout = old.layout();
+    let (left, right) =
+        (fill(kind, layout, &cells[..middle]), fill(kind, layout, &cells[middle..]));
     let first = right.key(0);
     let key = match kind {
         Kind::Leaf => {
@@ -172,8 +192,8 @@ fn balanced_split(cells: &[&[u8]]) -> usize {
     fits.count().clamp(1, cells.len() - 1)
 }
 
-fn fill(kind: Kind, cells: &[&[u8]]) -> Page {
-    let mut page = Page::new(kind);
+fn fill(kind: Kind, layout: Layout, cells: &[&[u8]]) -> Page {
+    let mut page = Page::node(kind, layout);
     for (i, cell) in cells.iter().enumerate() {
         debug_assert!(cell.len() + 2 <= MAX_CELL);
         assert!(page.insert_cell(i, cell), "each half of a split fits in a page");
@@ -221,7 +241,12 @@ fn delete_at(ws: &mut Workspace<'_>, id: PageId, key: &[u8], depth: usize) -> Re
     page.expect(Kind::Branch, id)?;
     let i = page.child_index(key);
     let new_child = delete_at(ws, child(&page, i, id)?, key, depth + 1)?;
-    branch_mut(ws, id, i)?.set_child(i, new_child);
+    let page = branch_mut(ws, id, i)?;
+    let keys = match page.layout() {
+        Layout::Plain => 0,
+        Layout::Counted => page.keys_in(i).checked_sub(1).ok_or_else(|| wrong_count(id))?,
+    };
+    page.set_child(i, new_child, keys);
     rebalance(ws, id, i)?;
     Ok(id)
 }
@@ -244,13 +269,15 @@ fn rebalance(ws: &mut Workspace<'_>, parent: PageId, i: usize) -> Result<()> {
     let kind = if small.is(Kind::Leaf) { Kind::Leaf } else { Kind::Branch };
     left.expect(kind, left_id)?;
     right.expect(kind, right_id)?;
-    if left_id == right_id {
+    if left_id == right_id || left.layout() != right.layout() {
         return Err(Error::Corrupt(format!("page {left_id} has two owners")));
     }
 
     // The first key of a branch is not used as a limit, so take the real limit from the parent.
     let limit = page.key(left_at + 1);
-    let first = right.is(Kind::Branch).then(|| branch_cell(limit, right.child(0)));
+    let first = right
+        .is(Kind::Branch)
+        .then(|| branch_cell(right.layout(), limit, right.child(0), right.keys_in(0)));
     let grown = first.as_ref().map_or(0, |c| c.len().saturating_sub(right.cell(0).len()));
     if left.used() + right.used() + grown > CAPACITY {
         return Ok(());
@@ -264,7 +291,56 @@ fn rebalance(ws: &mut Workspace<'_>, parent: PageId, i: usize) -> Result<()> {
     }
     ws.release(right_id);
     let parent = branch_mut(ws, parent, left_at + 1)?;
-    parent.set_child(left_at, left_id);
+    let keys = parent.keys_in(left_at) + parent.keys_in(left_at + 1);
+    parent.set_child(left_at, left_id, keys);
     parent.remove_cell(left_at + 1);
     Ok(())
+}
+
+/// The number of keys before `key`, from one path. It is `None` in a tree without counts.
+///
+/// Each page on the path must have the number of keys that its parent says. A complete check of the
+/// file compares all pages.
+pub(crate) fn rank(source: &dyn PageSource, root: PageId, key: &[u8]) -> Result<Option<u64>> {
+    let (mut id, mut before, mut expected) = (root, 0, None);
+    for _ in 0..if root == 0 { 0 } else { MAX_DEPTH } {
+        let page = source.page(id)?;
+        if page.layout() == Layout::Plain {
+            return Ok(None);
+        }
+        if expected.is_some_and(|keys| keys != page.keys()) {
+            return Err(wrong_count(id));
+        }
+        if page.is(Kind::Leaf) {
+            return Ok(Some(before + page.search(key).unwrap_or_else(|i| i) as u64));
+        }
+        page.expect(Kind::Branch, id)?;
+        let i = page.child_index(key);
+        before += page.keys_before(i);
+        expected = Some(page.keys_in(i));
+        id = child(&page, i, id)?;
+    }
+    if root == 0 { Ok(Some(0)) } else { Err(too_deep()) }
+}
+
+/// The key with `n` keys before it. The tree must have counts and more than `n` keys.
+pub(crate) fn select(source: &dyn PageSource, root: PageId, mut n: u64) -> Result<Vec<u8>> {
+    let mut id = root;
+    for _ in 0..MAX_DEPTH {
+        let page = source.page(id)?;
+        let i = (0..page.count()).find(|i| match n.checked_sub(page.keys_in(*i)) {
+            Some(rest) => {
+                n = rest;
+                false
+            }
+            None => true,
+        });
+        let i = i.ok_or_else(|| wrong_count(id))?;
+        if page.is(Kind::Leaf) {
+            return Ok(page.key(i).to_vec());
+        }
+        page.expect(Kind::Branch, id)?;
+        id = child(&page, i, id)?;
+    }
+    Err(too_deep())
 }

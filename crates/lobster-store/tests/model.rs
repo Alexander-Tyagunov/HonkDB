@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::{Rng, TempDb};
+use common::{Rng, TempDb, make_version_1};
 use lobster_store::{Direction, MAX_KEY_LEN, Store, Tree};
 
 type Model = BTreeMap<Vec<u8>, Vec<u8>>;
@@ -33,6 +33,9 @@ fn random_value(rng: &mut Rng) -> Vec<u8> {
 fn assert_same(tree: &Tree<'_>, model: &Model, rng: &mut Rng) {
     assert_eq!(tree.len(), model.len() as u64);
     assert_range(tree, model, &[], None);
+    for n in [0, rng.below(3000), tree.len().saturating_sub(1), tree.len()] {
+        assert_eq!(tree.key_at(n).unwrap().as_ref(), model.keys().nth(n as usize));
+    }
     for _ in 0..10 {
         let (a, b) = (random_key(rng), random_key(rng));
         assert_range(tree, model, &a.clone().min(b.clone()), Some(&a.max(b)));
@@ -44,6 +47,7 @@ fn assert_same(tree: &Tree<'_>, model: &Model, rng: &mut Rng) {
 fn assert_range(tree: &Tree<'_>, model: &Model, start: &[u8], end: Option<&[u8]>) {
     let in_range = |k: &[u8]| k >= start && end.is_none_or(|end| k < end);
     let mut expected: Vec<_> = model.iter().filter(|(k, _)| in_range(k)).collect();
+    assert_eq!(tree.count(start, end).unwrap(), expected.len() as u64);
     for direction in [Direction::Forward, Direction::Reverse] {
         let mut range = tree.range(start, end, direction).unwrap();
         for (key, value) in &expected {
@@ -56,11 +60,14 @@ fn assert_range(tree: &Tree<'_>, model: &Model, start: &[u8], end: Option<&[u8]>
     }
 }
 
-fn run(seed: u64) {
-    let db = TempDb::new(&format!("model-{seed}"));
+fn run(seed: u64, version: u32) {
+    let db = TempDb::new(&format!("model-{seed}-{version}"));
     let mut rng = Rng(seed);
     let mut models = [Model::new(), Model::new()];
     drop(Store::create(db.path()).unwrap());
+    if version == 1 {
+        make_version_1(&db.path());
+    }
 
     for round in 0..12 {
         // A small cache makes the test read pages back from the file.
@@ -90,6 +97,7 @@ fn run(seed: u64) {
             }
         }
         store.check().unwrap();
+        assert_eq!(store.is_old_format(), version == 1);
         let snapshot = store.read().unwrap();
         for (name, model) in ["a", "b"].iter().zip(&models) {
             assert_same(&snapshot.tree(name).unwrap(), model, &mut rng);
@@ -99,21 +107,27 @@ fn run(seed: u64) {
 
 #[test]
 fn matches_a_btree_map_seed_1() {
-    run(0x1057_E12D);
+    run(0x1057_E12D, 2);
 }
 
 #[test]
 fn matches_a_btree_map_seed_2() {
-    run(0xC1A7_5EED);
+    run(0xC1A7_5EED, 2);
 }
 
 #[test]
 fn matches_a_btree_map_seed_3() {
-    run(0x5EA_F00D);
+    run(0x5EA_F00D, 2);
+}
+
+/// A file of format 1 has no counts, and its new pages must stay readable for old programs.
+#[test]
+fn matches_a_btree_map_in_a_version_1_file() {
+    run(0x01D_F11E, 1);
 }
 
 #[test]
-fn estimate_is_close_for_a_large_tree() {
+fn estimate_is_exact_with_counts() {
     let db = TempDb::new("estimate");
     let store = Store::create(db.path()).unwrap();
     let mut txn = store.write().unwrap();
@@ -122,7 +136,7 @@ fn estimate_is_close_for_a_large_tree() {
     }
     let tree = txn.tree("t").unwrap();
     let estimate = tree.estimate(&10_000u32.to_be_bytes(), Some(&20_000u32.to_be_bytes()));
-    assert!((8_000..12_000).contains(&estimate.unwrap()));
+    assert_eq!(estimate.unwrap(), 10_000);
 }
 
 /// The largest error for ranges of an index with values of different frequency. Keys come in the
@@ -130,7 +144,10 @@ fn estimate_is_close_for_a_large_tree() {
 #[test]
 fn estimate_is_close_when_pages_are_not_equally_full() {
     let db = TempDb::new("estimate-uneven");
-    let store = Store::create(db.path()).unwrap();
+    drop(Store::create(db.path()).unwrap());
+    // With counts, an estimate is exact. A tree of format 1 has only its pages to look at.
+    make_version_1(&db.path());
+    let store = Store::open(db.path()).unwrap();
     let mut rng = Rng(3);
     let mut counts = [0u64; 24];
     // Some values stop early or start late: their pages stay full, or half full.

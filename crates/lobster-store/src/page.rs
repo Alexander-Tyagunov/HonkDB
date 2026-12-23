@@ -14,12 +14,13 @@ pub(crate) const CAPACITY: usize = PAGE_SIZE - HEADER;
 pub(crate) const MAX_CELL: usize = CAPACITY / 4;
 const SLOT: usize = 2;
 const LEAF_CELL_HEADER: usize = 6;
-const BRANCH_CELL_HEADER: usize = 10;
+/// A branch cell has at most a key length, a child and one or two counts.
+const MAX_BRANCH_HEADER: usize = Layout::Counted.branch_header();
 /// The longest key, in bytes.
 pub const MAX_KEY_LEN: usize = 1000;
 const OVERFLOW_BIT: u32 = 1 << 31;
 
-const _: () = assert!(MAX_KEY_LEN + BRANCH_CELL_HEADER + SLOT <= MAX_CELL);
+const _: () = assert!(MAX_KEY_LEN + MAX_BRANCH_HEADER + SLOT <= MAX_CELL);
 const _: () = assert!(MAX_KEY_LEN + LEAF_CELL_HEADER + 8 + SLOT <= MAX_CELL);
 
 pub(crate) type PageId = u64;
@@ -32,6 +33,25 @@ pub(crate) enum Kind {
     Overflow = 3,
     Freelist = 4,
     Meta = 5,
+}
+
+/// What the cells of a tree page have. All pages of a tree have the same layout.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub(crate) enum Layout {
+    /// Format 1: a branch has only its children.
+    Plain = 0,
+    /// A branch also has the number of keys below each child.
+    Counted = 1,
+}
+
+impl Layout {
+    const fn branch_header(self) -> usize {
+        match self {
+            Self::Plain => 10,
+            Self::Counted => 16,
+        }
+    }
 }
 
 /// The value part of a leaf cell.
@@ -49,6 +69,17 @@ impl Page {
         page.0[4] = kind as u8;
         page.set_u16(16, PAGE_SIZE as u16);
         page
+    }
+
+    /// Makes an empty tree page.
+    pub(crate) fn node(kind: Kind, layout: Layout) -> Self {
+        let mut page = Self::new(kind);
+        page.0[5] = layout as u8;
+        page
+    }
+
+    pub(crate) fn layout(&self) -> Layout {
+        if self.0[5] == 0 { Layout::Plain } else { Layout::Counted }
     }
 
     /// Makes a page of a linked chain (overflow or freelist).
@@ -70,8 +101,9 @@ impl Page {
         if !cfg!(fuzzing) && page.u32(0) != page.checksum(id) {
             return Err(Error::Corrupt(format!("page {id} has a bad checksum")));
         }
+        let known_layout = page.0[5] <= Layout::Counted as u8;
         let valid = match page.0[4] {
-            1 | 2 => page.cells_in_bounds() && page.keys_in_order(),
+            1 | 2 => known_layout && page.cells_in_bounds() && page.keys_in_order(),
             3 | 4 => page.count() <= CAPACITY,
             5 => true,
             _ => false,
@@ -151,8 +183,39 @@ impl Page {
         self.u64(self.slot(i) + 2)
     }
 
-    pub(crate) fn set_child(&mut self, i: usize, child: PageId) {
-        self.set_u64(self.slot(i) + 2, child);
+    pub(crate) fn set_child(&mut self, i: usize, child: PageId, keys: u64) {
+        let at = self.slot(i) + 2;
+        self.set_u64(at, child);
+        if self.layout() == Layout::Counted {
+            self.0[at + 8..at + 14].copy_from_slice(&u48(keys));
+        }
+    }
+
+    /// The number of keys in or below cell `i`. It is 0 in the plain layout, which has no counts.
+    pub(crate) fn keys_in(&self, i: usize) -> u64 {
+        match (self.layout(), self.is(Kind::Leaf)) {
+            (Layout::Plain, _) => 0,
+            (Layout::Counted, true) => 1,
+            (Layout::Counted, false) => {
+                let at = self.slot(i) + 10;
+                u64::from(self.u32(at)) | u64::from(self.u16(at + 4)) << 32
+            }
+        }
+    }
+
+    /// The number of keys in or below the first `n` cells.
+    pub(crate) fn keys_before(&self, n: usize) -> u64 {
+        match (self.layout(), self.is(Kind::Leaf)) {
+            (Layout::Plain, _) => 0,
+            (Layout::Counted, true) => n as u64,
+            // 340 numbers of 48 bits fit in 64 bits.
+            (Layout::Counted, false) => (0..n).map(|i| self.keys_in(i)).sum(),
+        }
+    }
+
+    /// The number of keys in or below this page.
+    pub(crate) fn keys(&self) -> u64 {
+        self.keys_before(self.count())
     }
 
     pub(crate) fn value(&self, i: usize) -> LeafValue<'_> {
@@ -237,13 +300,13 @@ impl Page {
     }
 
     fn cell_header(&self) -> usize {
-        if self.is(Kind::Leaf) { LEAF_CELL_HEADER } else { BRANCH_CELL_HEADER }
+        if self.is(Kind::Leaf) { LEAF_CELL_HEADER } else { self.layout().branch_header() }
     }
 
     fn cell_len(&self, at: usize) -> usize {
         let key = usize::from(self.u16(at));
         if self.is(Kind::Branch) {
-            return BRANCH_CELL_HEADER + key;
+            return self.layout().branch_header() + key;
         }
         let raw = self.u32(at + 2);
         let value = if raw & OVERFLOW_BIT != 0 { 8 } else { raw as usize };
@@ -322,10 +385,20 @@ pub(crate) fn read_u64(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(std::array::from_fn(|i| bytes[at + i]))
 }
 
-pub(crate) fn branch_cell(key: &[u8], child: PageId) -> Vec<u8> {
-    let mut cell = Vec::with_capacity(BRANCH_CELL_HEADER + key.len());
+/// No file has so many keys that a count needs more than 6 bytes.
+fn u48(n: u64) -> [u8; 6] {
+    let bytes = n.to_le_bytes();
+    std::array::from_fn(|i| bytes[i])
+}
+
+/// Makes a branch cell. `keys` is the number of keys below the child.
+pub(crate) fn branch_cell(layout: Layout, key: &[u8], child: PageId, keys: u64) -> Vec<u8> {
+    let mut cell = Vec::with_capacity(layout.branch_header() + key.len());
     cell.extend_from_slice(&(key.len() as u16).to_le_bytes());
     cell.extend_from_slice(&child.to_le_bytes());
+    if layout == Layout::Counted {
+        cell.extend_from_slice(&u48(keys));
+    }
     cell.extend_from_slice(key);
     cell
 }

@@ -59,3 +59,14 @@ pub fn seal(file: &mut [u8], id: usize) {
     let crc = crc32c((id as u64).to_le_bytes().into_iter().chain(page[4..].iter().copied()));
     page[..4].copy_from_slice(&crc.to_le_bytes());
 }
+
+/// Makes a file of format 1 from an empty file of format 2. Only the version is different.
+#[allow(dead_code, reason = "not all test files use an old file")]
+pub fn make_version_1(path: &std::path::Path) {
+    let mut file = std::fs::read(path).unwrap();
+    for slot in 0..2 {
+        file[slot * lobster_store::PAGE_SIZE + 32..][..4].copy_from_slice(&1u32.to_le_bytes());
+        seal(&mut file, slot);
+    }
+    std::fs::write(path, file).unwrap();
+}
