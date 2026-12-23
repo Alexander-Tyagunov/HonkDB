@@ -156,7 +156,7 @@ fn write_tool() -> Tool {
                         "op": { "enum": [
                             "insert", "update", "delete", "create_collection", "create_index",
                             "set_rules", "set_choices", "set_numbers",
-                            "set_currency", "set_checks"
+                            "set_currency", "set_checks", "set_computed"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
@@ -178,6 +178,21 @@ fn write_tool() -> Tool {
                         "auto": {
                             "type": "string",
                             "description": "For set_numbers: a template such as INV-{year}-{0000}. Without it, the numbers stop"
+                        },
+                        "computed": {
+                            "type": "array",
+                            "description": "For create_collection, and for set_computed, which replaces all computed fields. A query computes them; nobody can write them",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": { "type": "string" },
+                                    "expression": {
+                                        "type": "string",
+                                        "description": "Such as status = \"sent\" and due < today(). Only stored fields of the same record"
+                                    }
+                                },
+                                "required": ["name", "expression"]
+                            }
                         },
                         "checks": {
                             "type": "array",

@@ -41,7 +41,7 @@ collection invoices
 | Choices (enums) | `choice [...]` with stable numbers and an order | make a list from a file at import | F |
 | Money | `money EUR`, exact | `money` with a currency for each value | F |
 | Required, unique, checks | `required`, `unique`, `check`; links must exist | `unique` over more fields | F |
-| Defaults and computed fields | `= value`, `= today()`, `= now()` | `= expression` and `:= expression` | F |
+| Defaults and computed fields | `= value`, `= today()`, `= now()`, `:= expression` | `= expression`; an index on a computed field, and its use over a link | F |
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps | the year in the zone of the database, not UTC | F |
 | Files | no | `file` type, stored in the database, with a size limit | F |
 | Trash and restore | no | delete moves to the trash for 30 days | M3 |

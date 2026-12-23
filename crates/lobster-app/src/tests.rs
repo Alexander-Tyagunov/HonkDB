@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lobster_core::{Database, Field, QueryOptions, Type};
+use lobster_core::{Computed, Database, Field, QueryOptions, Type};
 use lobster_import::demo;
 
 use crate::analyze::Analysis;
@@ -307,6 +307,20 @@ fn an_existing_collection_gets_a_check() {
     let db = shop.ui.state_mut().workspace().database();
     let catalog = db.read().unwrap().catalog().clone();
     assert_eq!(catalog.collection("orders").unwrap().checks[0].condition, "total >= 0");
+}
+
+#[test]
+fn a_computed_field_is_in_the_table_and_in_the_record() {
+    let mut shop = Shop::new("computed");
+    let db = shop.ui.state_mut().workspace().database();
+    let field = Computed { name: "with_tax".into(), expression: "total * 1.2".into() };
+    db.change(move |w| w.set_computed("orders", vec![field.clone()])).unwrap();
+    let value = shop.value("orders | where id = 7 | select with_tax");
+    shop.go(Action::Browse { collection: "orders".into(), filter: "id = 7".into() });
+    assert!(shop.has("with_tax"));
+    assert!(shop.has(&value));
+    shop.show("orders", 7);
+    assert!(shop.ui.query_all_by_label_contains("with_tax").count() > 1);
 }
 
 #[test]

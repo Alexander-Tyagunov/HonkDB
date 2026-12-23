@@ -7,15 +7,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::database::damaged_schema;
 use crate::error::InputError;
-use crate::query::Condition;
+use crate::query::Formula;
 use crate::record::Reader;
 use crate::rules::{SHOWN, broken};
 use crate::writer::Writer;
-use crate::{Catalog, Choices, Collection, Result, Value, keys, write_json_text};
+use crate::{Catalog, Choices, Collection, Column, Result, Value, keys, write_json_text};
 
 /// The most checks of a collection. Each write computes all of them.
 const MAX_CHECKS: usize = 100;
-/// The most bytes of a condition, and of a message.
+/// The most bytes of an expression, and of a message.
 const MAX_TEXT: usize = 1000;
 
 /// A condition for each record of a collection.
@@ -45,12 +45,30 @@ impl fmt::Display for Check {
     }
 }
 
+/// The expressions of a collection, ready to compute.
+pub(crate) struct Formulas {
+    checks: Vec<Formula>,
+    computed: Vec<(Formula, Column)>,
+}
+
+/// The schema has one line for each check and each computed field, and agents read it.
+pub(crate) fn check_text(
+    text: &str,
+    what: impl Fn() -> String,
+) -> std::result::Result<(), InputError> {
+    if text.len() <= MAX_TEXT && !text.chars().any(char::is_control) {
+        return Ok(());
+    }
+    Err(InputError::new(format!("the text of {} is wrong", what()))
+        .hint(format!("use one line with at most {MAX_TEXT} bytes")))
+}
+
 impl Catalog {
     /// Checks the types in the conditions of a collection.
     pub(crate) fn conditions(
         &self,
         collection: &Collection,
-    ) -> std::result::Result<Vec<Condition>, InputError> {
+    ) -> std::result::Result<Vec<Formula>, InputError> {
         let name = &collection.name;
         if collection.checks.len() > MAX_CHECKS {
             let error = format!("{name} can have at most {MAX_CHECKS} checks");
@@ -59,13 +77,9 @@ impl Catalog {
         let one = |check: &Check| {
             let message = check.message.as_deref().unwrap_or_default();
             for text in [check.condition.as_str(), message] {
-                // The schema has one line for each check, and agents read it.
-                if text.len() > MAX_TEXT || text.chars().any(char::is_control) {
-                    return Err(InputError::new(format!("the text of a check of {name} is wrong"))
-                        .hint(format!("use one line with at most {MAX_TEXT} bytes")));
-                }
+                check_text(text, || format!("a check of {name}"))?;
             }
-            Condition::new(self, collection, &check.condition).map_err(|error| InputError {
+            Formula::condition(self, collection, &check.condition).map_err(|error| InputError {
                 message: format!("the check '{}' of {name}: {}", check.condition, error.message),
                 // The place is in the condition and not in a query.
                 span: None,
@@ -79,7 +93,7 @@ impl Catalog {
 /// Finds the first check that a record breaks.
 pub(crate) fn broken_check<'c>(
     collection: &'c Collection,
-    conditions: &[Condition],
+    conditions: &[Formula],
     id: u64,
     values: &[Value<'_>],
 ) -> Result<Option<&'c Check>> {
@@ -109,15 +123,33 @@ impl Writer<'_> {
     pub(crate) fn change_schema(&mut self) {
         self.schema_changed = true;
         // A condition has the positions of fields and choices.
-        self.conditions.clear();
+        self.formulas.clear();
     }
 
-    fn load_conditions(&mut self, c: usize) -> Result<()> {
-        if !self.conditions.contains_key(&c) {
-            let conditions = self.catalog.conditions(&self.catalog.collections[c])?;
-            self.conditions.insert(c, conditions);
+    fn load_formulas(&mut self, c: usize) -> Result<()> {
+        if !self.formulas.contains_key(&c) {
+            let collection = &self.catalog.collections[c];
+            let computed = self.catalog.computed(collection)?;
+            let checks = self.catalog.conditions(collection)?;
+            self.formulas.insert(c, Formulas { checks, computed });
         }
         Ok(())
+    }
+
+    /// Makes sure that each query can compute the fields of the record.
+    fn compute(&self, c: usize, id: u64, values: &[Value<'_>]) -> Result<()> {
+        for (formula, column) in &self.formulas[&c].computed {
+            formula.value(id, values).map_err(|error| {
+                let (from, name) = (&self.catalog.collections[c].name, &column.name);
+                InputError::new(format!("{from} {id}, the computed field '{name}': {error}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn has_formulas(&self, c: usize) -> bool {
+        let collection = &self.catalog.collections[c];
+        !(collection.checks.is_empty() && collection.computed.is_empty())
     }
 
     /// Makes sure that a new or changed record follows the checks.
@@ -127,12 +159,13 @@ impl Writer<'_> {
         id: u64,
         values: &[Value<'_>],
     ) -> Result<()> {
-        if self.catalog.collections[c].checks.is_empty() {
+        if !self.has_formulas(c) {
             return Ok(());
         }
-        self.load_conditions(c)?;
+        self.load_formulas(c)?;
+        self.compute(c, id, values)?;
         let collection = &self.catalog.collections[c];
-        let Some(check) = broken_check(collection, &self.conditions[&c], id, values)? else {
+        let Some(check) = broken_check(collection, &self.formulas[&c].checks, id, values)? else {
             return Ok(());
         };
         let message = match &check.message {
@@ -144,14 +177,15 @@ impl Writer<'_> {
             .into())
     }
 
-    /// Reads all records of the collections with checks, after a change of the schema: a new order
+    /// Reads all records of the collections with checks or computed fields, after a change of the schema: a new order
     /// of choices, for example, can change the result of a check.
     pub(crate) fn check_all_conditions(&mut self) -> Result<()> {
         for c in 0..self.catalog.collections.len() {
-            if self.catalog.collections[c].checks.is_empty() {
+            if !self.has_formulas(c) {
                 continue;
             }
-            self.load_conditions(c)?;
+            self.load_formulas(c)?;
+            let conditions = &self.formulas[&c].checks;
             let collection = &self.catalog.collections[c];
             let records = self.txn.tree(&collection.records_tree())?;
             let mut range = records.range(&[], None, Direction::Forward)?;
@@ -163,7 +197,8 @@ impl Writer<'_> {
                 let fields = collection.fields.iter();
                 let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
                 let values = values.collect::<Result<Vec<_>>>()?;
-                if let Some(check) = broken_check(collection, &self.conditions[&c], id, &values)? {
+                self.compute(c, id, &values)?;
+                if let Some(check) = broken_check(collection, conditions, id, &values)? {
                     count += 1;
                     first = first.or(Some(check));
                     if ids.len() < SHOWN {

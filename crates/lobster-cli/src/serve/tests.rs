@@ -211,6 +211,8 @@ async fn a_client_can_use_choices_and_automatic_numbers() {
         { "op": "insert", "collection": "bills", "record": {} },
         { "op": "set_choices", "collection": "bills", "field": "status",
           "choices": ["open", "sent", "paid"], "replace": { "draft": "open" } },
+        { "op": "set_computed", "collection": "bills",
+          "computed": [{ "name": "is_open", "expression": "status != \"paid\"" }] },
         { "op": "set_checks", "collection": "bills",
           "checks": [{ "condition": "status != null", "message": "a bill needs a status" }] }
     ]))
@@ -228,7 +230,8 @@ async fn a_client_can_use_choices_and_automatic_numbers() {
     assert!(text.contains(r#"check status != null "a bill needs a status""#), "{text}");
     assert!(text.contains("status: choice [open, sent, paid] = open"), "{text}");
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", r#"{"query": "bills"}"#).await;
-    assert!(body.contains(r#""rows":[[1,"open","B001"]]"#), "{body}");
+    assert!(body.contains(r#""rows":[[1,"open","B001",true]]"#), "{body}");
+    assert!(text.contains(r#"is_open: bool := status != "paid""#), "{text}");
     server.stop().await;
 }
 

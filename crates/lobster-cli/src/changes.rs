@@ -1,6 +1,6 @@
 //! The list of changes that an agent or a client sends as JSON.
 
-use lobster_core::{Check, Database, Error, Field, Replace, Result, Value, Writer};
+use lobster_core::{Check, Computed, Database, Error, Field, Replace, Result, Value, Writer};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
@@ -18,6 +18,8 @@ enum Change {
         fields: Vec<Field>,
         #[serde(default)]
         checks: Vec<Check>,
+        #[serde(default)]
+        computed: Vec<Computed>,
     },
     CreateIndex {
         collection: String,
@@ -32,6 +34,11 @@ enum Change {
         #[serde(default)]
         unique: bool,
         default: Option<Json>,
+    },
+    /// Replaces all computed fields of the collection.
+    SetComputed {
+        collection: String,
+        computed: Vec<Computed>,
     },
     /// Replaces all checks of the collection.
     SetChecks {
@@ -129,9 +136,13 @@ impl Changes {
         let mut saved = Saved::default();
         for (i, change) in self.changes.iter().enumerate() {
             let result = match change {
-                Change::CreateCollection { collection, fields, checks } => writer
+                Change::CreateCollection { collection, fields, checks, computed } => writer
                     .create_collection(collection, fields.clone())
+                    .and_then(|()| writer.set_computed(collection, computed.clone()))
                     .and_then(|()| writer.set_checks(collection, checks.clone())),
+                Change::SetComputed { collection, computed } => {
+                    writer.set_computed(collection, computed.clone())
+                }
                 Change::SetChecks { collection, checks } => {
                     writer.set_checks(collection, checks.clone())
                 }

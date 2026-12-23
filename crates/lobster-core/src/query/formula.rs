@@ -1,0 +1,159 @@
+//! Expressions in the schema: checks and computed fields. They use only one record.
+
+use super::ast::Name;
+use super::bind::{Binder, Column, Result, Stage, Typed};
+use super::expr::{Expr, Links, Row};
+use super::parser;
+use crate::error::InputError;
+use crate::{Catalog, Collection, Computed, Type, Value};
+
+/// The most bytes of computed fields that one query can use. Each use of a name counts.
+const MAX_EXPANDED: usize = 200_000;
+
+/// An expression of the schema with checked types.
+#[derive(Debug)]
+pub(crate) struct Formula(Expr);
+
+impl Formula {
+    /// A condition that gives the same result each day.
+    pub(crate) fn condition(catalog: &Catalog, source: &Collection, text: &str) -> Result<Self> {
+        let expr = parser::formula(text)?;
+        let mut binder = Binder::new(catalog, source);
+        let bound = binder.condition(&expr)?;
+        own_record(&binder)?;
+        if binder.uses_clock {
+            return Err(InputError::new("a condition cannot use today() or now()")
+                .hint("a correct record would become wrong without a change"));
+        }
+        Ok(Self(bound))
+    }
+
+    /// The value of a computed field, and its type.
+    pub(crate) fn computed(
+        catalog: &Catalog,
+        source: &Collection,
+        field: &Computed,
+    ) -> Result<(Self, Type)> {
+        let (expr, ty, _) = bind_computed(catalog, source, field)?;
+        Ok((Self(expr), ty))
+    }
+
+    pub(crate) fn is_true(&self, id: u64, values: &[Value<'_>]) -> crate::Result<bool> {
+        self.0.is_true(&NewRecord { id, values }, &no_links())
+    }
+
+    pub(crate) fn value(&self, id: u64, values: &[Value<'_>]) -> crate::Result<Value<'static>> {
+        Ok(self.0.eval(&NewRecord { id, values }, &no_links())?.into_owned())
+    }
+}
+
+fn no_links() -> Links<'static> {
+    Links::new(Vec::new(), Vec::new())
+}
+
+fn own_record(binder: &Binder<'_>) -> Result<()> {
+    if binder.linked.is_empty() && binder.reverse.is_empty() {
+        return Ok(());
+    }
+    Err(InputError::new("this text cannot use another record")
+        .hint("use only the fields of the record itself"))
+}
+
+/// Gives the expression, its type, and `true` when it uses the clock.
+fn bind_computed(
+    catalog: &Catalog,
+    source: &Collection,
+    field: &Computed,
+) -> Result<(Expr, Type, bool)> {
+    let bind = || {
+        let expr = parser::formula(&field.expression)?;
+        let mut binder = Binder::new(catalog, source);
+        binder.is_computed = true;
+        let (bound, ty) = binder.expr(&expr)?;
+        own_record(&binder)?;
+        match ty {
+            None => Err(InputError::new("null has no type")),
+            Some(Type::Link(_)) => Err(InputError::new("a computed field cannot be a link")),
+            Some(ty) => Ok((bound, ty, binder.uses_clock)),
+        }
+    };
+    bind().map_err(|error| InputError {
+        message: format!("the computed field '{}': {}", field.name, error.message),
+        // The place is in the text of the field and not in a query.
+        span: None,
+        ..error
+    })
+}
+
+impl<'c> Binder<'c> {
+    /// Resolves a name that is not a column: a computed field stands for its expression. Thus the
+    /// planner can use the indexes of the fields in it.
+    pub(super) fn computed(&mut self, path: &[Name]) -> Result<Typed> {
+        let name = &path[0];
+        // After `select` or `agg`, a row is no longer a record.
+        let fields = self.source.map_or(&[][..], |source| source.computed.as_slice());
+        let Some(field) = fields.iter().find(|field| field.name == name.text) else {
+            let known = self.scope.iter().map(|c| c.name.as_str());
+            let known = known.chain(fields.iter().map(|field| field.name.as_str()));
+            return Err(InputError::unknown("field", &name.text, known).at(name.span.clone()));
+        };
+        if self.is_computed {
+            return Err(InputError::new(format!("'{}' is a computed field too", field.name))
+                .hint("use its expression in place of its name"));
+        }
+        let (expr, ty) = self.expand(field).map_err(|error| error.at(name.span.clone()))?;
+        if let Some(next) = path.get(1) {
+            return Err(InputError::new(format!("'{}' is a {ty}, not a link", field.name))
+                .hint("only a link can have a dot after it")
+                .at(next.span.clone()));
+        }
+        Ok((expr, Some(ty)))
+    }
+
+    fn expand(&mut self, field: &Computed) -> Result<(Expr, Type)> {
+        let source = self.source.ok_or_else(|| InputError::new("there is no record here"))?;
+        self.expanded = self.expanded.saturating_add(field.expression.len());
+        if self.expanded > MAX_EXPANDED {
+            return Err(InputError::new("the query uses computed fields too many times"));
+        }
+        let (expr, ty, uses_clock) = bind_computed(self.catalog, source, field)?;
+        self.uses_clock |= uses_clock;
+        Ok((expr, ty))
+    }
+
+    /// Adds the computed fields to a result of complete records.
+    pub(super) fn add_computed(&mut self, stages: &mut Vec<Stage>) -> Result<()> {
+        let fields = self.source.map_or(&[][..], |source| source.computed.as_slice());
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let mut all: Vec<Expr> =
+            (0..self.scope.len()).map(|i| Expr::Column(i, Vec::new())).collect();
+        for field in fields {
+            let (expr, ty) = self.expand(field)?;
+            all.push(expr);
+            self.scope.push(Column { name: field.name.clone(), ty });
+        }
+        stages.push(Stage::Project(all));
+        Ok(())
+    }
+}
+
+/// A record that is not in the file yet.
+struct NewRecord<'r> {
+    id: u64,
+    values: &'r [Value<'r>],
+}
+
+impl Row for NewRecord<'_> {
+    fn column(&self, i: usize) -> crate::Result<Value<'_>> {
+        Ok(match i.checked_sub(1) {
+            None => Value::Int(self.id as i64),
+            Some(field) => self.values[field].borrow(),
+        })
+    }
+
+    fn to_values(&self) -> crate::Result<Vec<Value<'static>>> {
+        (0..=self.values.len()).map(|i| Ok(self.column(i)?.into_owned())).collect()
+    }
+}

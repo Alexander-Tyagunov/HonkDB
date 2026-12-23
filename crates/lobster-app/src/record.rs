@@ -154,18 +154,23 @@ impl RecordPanel {
         answer: &mut PanelAnswer,
     ) {
         let p = palette(ui);
-        for (field, value) in schema.fields.iter().zip(values) {
+        let stored = schema.fields.iter().map(|field| (field.name.as_str(), &field.ty));
+        let computed = snapshot.catalog().computed_columns(schema).unwrap_or_default();
+        let id = self.id.unwrap_or_default();
+        let more = snapshot.computed_values(&self.collection, id).unwrap_or_default();
+        let columns = stored.chain(computed.iter().map(|c| (c.name.as_str(), &c.ty)));
+        for ((name, ty), value) in columns.zip(values.iter().chain(&more)) {
             ui.add_space(7.0);
             ui.spacing_mut().item_spacing.y = 3.0;
-            ui.label(RichText::new(&field.name).small().color(p.muted));
+            ui.label(RichText::new(name).small().color(p.muted));
             if value.is_null() {
                 ui.colored_label(p.muted, "Empty");
-            } else if matches!(field.ty, Type::Link(_)) {
-                answer.actions.extend(grid::cell(ui, snapshot, value, &field.ty));
+            } else if matches!(ty, Type::Link(_)) {
+                answer.actions.extend(grid::cell(ui, snapshot, value, ty));
             } else {
-                let text = match &field.ty {
+                let text = match ty {
                     Type::Money(currency) => {
-                        format!("{} {currency}", with_separators(&value.show(&field.ty)))
+                        format!("{} {currency}", with_separators(&value.show(ty)))
                     }
                     _ => grid::text(value),
                 };

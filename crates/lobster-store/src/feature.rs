@@ -21,11 +21,19 @@ pub enum Feature {
     Money,
     /// Conditions that each record of a collection must follow.
     Checks,
+    /// Fields that a query computes from the other fields of the record.
+    Computed,
 }
 
 impl Feature {
-    const ALL: [Self; 5] =
-        [Self::Choices, Self::CompactIndexes, Self::Rules, Self::Money, Self::Checks];
+    const ALL: [Self; 6] = [
+        Self::Choices,
+        Self::CompactIndexes,
+        Self::Rules,
+        Self::Money,
+        Self::Checks,
+        Self::Computed,
+    ];
 
     /// The name in the file and in errors.
     pub fn name(self) -> &'static str {
@@ -35,6 +43,7 @@ impl Feature {
             Self::Rules => "rules",
             Self::Money => "money",
             Self::Checks => "checks",
+            Self::Computed => "computed",
         }
     }
 }

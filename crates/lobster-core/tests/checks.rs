@@ -79,7 +79,7 @@ fn a_check_uses_only_its_record() {
         ("total", "not a condition"),
         ("totl > 1", "did you mean 'total'?"),
         ("status = \"payed\"", "did you mean 'paid'?"),
-        ("total > 1 | take 1", "the end of the condition"),
+        ("total > 1 | take 1", "the end of the text"),
         ("total > \n1", "one line"),
         ("", "expected"),
     ] {

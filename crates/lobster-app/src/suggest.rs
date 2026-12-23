@@ -52,7 +52,10 @@ pub fn suggest(text: &str, catalog: &Catalog) -> Vec<String> {
         let (path, _) = word.rsplit_once('.').unwrap_or_default();
         let Some(collection) = follow(catalog, source, path) else { return Vec::new() };
         let prefix = if path.is_empty() { String::new() } else { format!("{path}.") };
-        let fields = collection.fields.iter().map(|f| f.name.as_str()).chain([ID]);
+        let fields = collection.fields.iter().map(|f| f.name.as_str());
+        let is_own = path.is_empty();
+        let computed = collection.computed.iter().filter(|_| is_own).map(|f| f.name.as_str());
+        let fields = fields.chain(computed).chain([ID]);
         let mut all: Vec<String> = fields.map(|field| format!("{prefix}{field}")).collect();
         if path.is_empty() && !word.is_empty() {
             all.extend(WORDS.map(String::from));

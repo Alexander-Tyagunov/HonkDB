@@ -2,7 +2,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Check, Database, Field, Type};
+use lobster_core::{Check, Computed, Database, Field, QueryOptions, Type};
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
 mod changes;
@@ -45,9 +45,16 @@ fuzz_target!(|bytes: &[u8]| {
     let checks = ["a = null or a < 100", "b >= \"2000-01-01\""];
     let check = |text: &str| Check { condition: text.to_owned(), message: None };
     writer.set_checks("u", checks.map(check).to_vec()).unwrap();
+    let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
+    writer.set_computed("u", vec![twice]).unwrap();
     writer.commit().unwrap();
     for request in requests {
         let _ = request.save(&db);
     }
     db.check().unwrap();
+    // Each record is readable, also with its computed fields.
+    let snapshot = db.read().unwrap();
+    for collection in &snapshot.catalog().collections {
+        snapshot.query(&collection.name, &QueryOptions::default()).unwrap();
+    }
 });

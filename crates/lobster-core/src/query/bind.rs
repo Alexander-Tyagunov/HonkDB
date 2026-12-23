@@ -7,7 +7,7 @@ use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::InputError;
 use crate::{Catalog, Collection, Date, Field, ID, Timestamp, Type, Value};
 
-type Result<T> = std::result::Result<T, InputError>;
+pub(super) type Result<T> = std::result::Result<T, InputError>;
 
 /// A column of a result, with its type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,48 +69,46 @@ pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query) -> Result<Bound
     let source =
         catalog.collection(&query.source.text).map_err(|e| e.at(query.source.span.clone()))?;
     let mut binder = Binder::new(catalog, source);
-    let stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
+    let mut stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
+    binder.add_computed(&mut stages)?;
     let Binder { linked, reverse, scope: columns, .. } = binder;
     Ok(Bound { source, linked, reverse, stages, columns })
-}
-
-/// Checks the types of a condition that uses only one record and gives the same result each day.
-pub(super) fn condition(catalog: &Catalog, source: &Collection, expr: &ast::Expr) -> Result<Expr> {
-    let mut binder = Binder::new(catalog, source);
-    let bound = binder.condition(expr)?;
-    if !binder.linked.is_empty() || !binder.reverse.is_empty() {
-        return Err(InputError::new("a condition cannot use another record")
-            .hint("use only the fields of the record itself"));
-    }
-    if binder.uses_clock {
-        return Err(InputError::new("a condition cannot use today() or now()")
-            .hint("a correct record would become wrong without a change"));
-    }
-    Ok(bound)
 }
 
 /// An expression and its type. The type of the literal `null` is `None`.
 pub(super) type Typed = (Expr, Option<Type>);
 
-struct Binder<'c> {
-    catalog: &'c Catalog,
+pub(super) struct Binder<'c> {
+    pub(super) catalog: &'c Catalog,
     /// The source collection. After `select` or `agg`, a row is no longer a record.
-    source: Option<&'c Collection>,
-    linked: Vec<&'c Collection>,
-    reverse: Vec<(&'c Collection, usize)>,
+    pub(super) source: Option<&'c Collection>,
+    pub(super) linked: Vec<&'c Collection>,
+    pub(super) reverse: Vec<(&'c Collection, usize)>,
     /// The columns that the current stage can use.
-    scope: Vec<Column>,
+    pub(super) scope: Vec<Column>,
     /// The query uses `today()` or `now()`.
-    uses_clock: bool,
+    pub(super) uses_clock: bool,
+    /// The expression is a computed field, which cannot use another one.
+    pub(super) is_computed: bool,
+    /// The bytes of the computed fields that the query used until now.
+    pub(super) expanded: usize,
 }
 
 impl<'c> Binder<'c> {
-    fn new(catalog: &'c Catalog, source: &'c Collection) -> Self {
+    pub(super) fn new(catalog: &'c Catalog, source: &'c Collection) -> Self {
         let id = Column { name: ID.to_owned(), ty: Type::Int };
         let column = |f: &Field| Column { name: f.name.clone(), ty: f.ty.clone() };
         let scope = std::iter::once(id).chain(source.fields.iter().map(column)).collect();
-        let (linked, reverse) = (Vec::new(), Vec::new());
-        Self { catalog, source: Some(source), linked, reverse, scope, uses_clock: false }
+        Self {
+            catalog,
+            source: Some(source),
+            linked: Vec::new(),
+            reverse: Vec::new(),
+            scope,
+            uses_clock: false,
+            is_computed: false,
+            expanded: 0,
+        }
     }
 
     fn stage(&mut self, stage: &ast::Stage) -> Result<Stage> {
@@ -216,7 +214,7 @@ impl<'c> Binder<'c> {
         Ok((Agg { func, arg: expr }, Column { name, ty }))
     }
 
-    fn condition(&mut self, expr: &ast::Expr) -> Result<Expr> {
+    pub(super) fn condition(&mut self, expr: &ast::Expr) -> Result<Expr> {
         let (bound, ty) = self.expr(expr)?;
         if ty.as_ref().is_none_or(|ty| *ty == Type::Bool) {
             return Ok(bound);
@@ -226,7 +224,7 @@ impl<'c> Binder<'c> {
             .at(expr.span.clone()))
     }
 
-    fn expr(&mut self, expr: &ast::Expr) -> Result<Typed> {
+    pub(super) fn expr(&mut self, expr: &ast::Expr) -> Result<Typed> {
         let span = &expr.span;
         match &expr.kind {
             ExprKind::Literal(value) => Ok((Expr::Const(value.clone()), type_of(value))),
@@ -294,8 +292,7 @@ impl<'c> Binder<'c> {
             self.scope.iter().position(|c| c.name == name).map(|i| (i, n))
         });
         let Some((column, used)) = found else {
-            let known = self.scope.iter().map(|c| c.name.as_str());
-            return Err(InputError::unknown("field", &path[0].text, known).at(path[0].span.clone()));
+            return self.computed(path);
         };
         let mut ty = self.scope[column].ty.clone();
         let mut hops = Vec::new();

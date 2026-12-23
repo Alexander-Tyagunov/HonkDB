@@ -5,8 +5,9 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
-use crate::{Check, Type};
+use crate::{Check, Computed, Type};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -80,12 +81,21 @@ pub struct Collection {
     /// The conditions for each record, see [`crate::Writer::set_checks`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<Check>,
+    /// The fields that a query computes, see [`crate::Writer::set_computed`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub computed: Vec<Computed>,
 }
 
 impl Collection {
     /// Finds a field position by name.
     pub fn field(&self, name: &str) -> Result<usize, InputError> {
         self.fields.iter().position(|f| f.name == name).ok_or_else(|| {
+            if self.computed.iter().any(|field| field.name == name) {
+                let error = format!("'{name}' is a computed field of {}", self.name);
+                return InputError::new(error).hint(
+                    "only a query of its own collection can use it, and nobody can write it",
+                );
+            }
             let known = self.fields.iter().map(|f| f.name.as_str());
             InputError::unknown(&format!("field in {}", self.name), name, known)
         })
@@ -103,7 +113,7 @@ impl Collection {
         format!("next_id/{}", self.number)
     }
 
-    fn validate(&self) -> Result<(), InputError> {
+    pub(crate) fn validate(&self) -> Result<(), InputError> {
         validate_name(&self.name)?;
         if self.fields.len() > MAX_FIELDS {
             let error = format!("a collection can have at most {MAX_FIELDS} fields");
@@ -116,6 +126,18 @@ impl Collection {
             }
             check_indexable(field)?;
             field.check_rules()?;
+        }
+        if self.computed.len() > MAX_COMPUTED {
+            let error = format!("a collection can have at most {MAX_COMPUTED} computed fields");
+            return Err(InputError::new(error));
+        }
+        for (i, field) in self.computed.iter().enumerate() {
+            validate_name(&field.name)?;
+            let is_same = |name: &String| *name == field.name;
+            let earlier = self.computed[..i].iter().map(|f| &f.name);
+            if self.fields.iter().map(|f| &f.name).chain(earlier).any(is_same) {
+                return Err(InputError::new(format!("field '{}' is there twice", field.name)));
+            }
         }
         Ok(())
     }
@@ -154,6 +176,7 @@ impl Catalog {
         }
         for collection in &self.collections {
             collection.validate()?;
+            self.computed(collection)?;
             self.conditions(collection)?;
             for field in &collection.fields {
                 if let Type::Link(target) = &field.ty
@@ -183,7 +206,8 @@ impl Catalog {
             field.unique |= field.auto.is_some();
             field.indexed |= field.unique || matches!(field.ty, Type::Link(_));
         }
-        let collection = Collection { number, name: name.to_owned(), fields, checks: Vec::new() };
+        let (name, checks, computed) = (name.to_owned(), Vec::new(), Vec::new());
+        let collection = Collection { number, name, fields, checks, computed };
         collection.validate()?;
         self.collections.push(collection);
         let added = &self.collections[self.collections.len() - 1];

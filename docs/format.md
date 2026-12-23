@@ -39,6 +39,7 @@ would lose the last commit.
 |---|---|
 | `choices` | fields with a fixed list of values |
 | `checks` | conditions for each record of a collection |
+| `computed` | fields that a query computes from the other fields of the record |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
 | `money` | fields with amounts of one currency |
 | `rules` | fields that are required or unique, or have a default value or automatic numbers |

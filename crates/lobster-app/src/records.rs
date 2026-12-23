@@ -144,6 +144,8 @@ impl Records {
 
         let id_type = Type::Int;
         let fields = schema.fields.iter().map(|f| (f.name.as_str(), &f.ty));
+        let computed = snapshot.catalog().computed_columns(schema).unwrap_or_default();
+        let fields = fields.chain(computed.iter().map(|c| (c.name.as_str(), &c.ty)));
         let columns: Vec<_> = std::iter::once((ID, &id_type)).chain(fields).collect();
         let grid = Grid {
             name: self.collection.clone(),
@@ -160,6 +162,13 @@ impl Records {
                 return;
             }
             // A record can be gone when the ids are older than the snapshot.
+            if let Some(i) = column.checked_sub(schema.fields.len() + 1) {
+                let values = snapshot.computed_values(&self.collection, id).unwrap_or_default();
+                if let Some(value) = values.get(i) {
+                    grid::cell(ui, snapshot, value, ty);
+                }
+                return;
+            }
             let Ok(Some(record)) = snapshot.get(&self.collection, id) else { return };
             match record.value(name) {
                 Ok(value) => actions.extend(grid::cell(ui, snapshot, &value, ty)),

@@ -18,9 +18,9 @@ pub(crate) fn parse(text: &str) -> Result<Query> {
     whole(text, Parser::query, "'|' and the next stage")
 }
 
-/// Reads only a condition, as after `where`.
-pub(crate) fn condition(text: &str) -> Result<Expr> {
-    whole(text, Parser::expr, "the end of the condition")
+/// Reads only an expression, as after `where`.
+pub(crate) fn formula(text: &str) -> Result<Expr> {
+    whole(text, Parser::expr, "the end of the text")
 }
 
 fn whole<T>(text: &str, read: fn(&mut Parser) -> Result<T>, next: &str) -> Result<T> {

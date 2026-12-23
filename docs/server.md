@@ -106,6 +106,10 @@ A write is one transaction: the server saves all changes in the list, or none.
   `set_checks` replaces all of them, and `create_collection` also takes `checks`. A check uses only the
   fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null: write
   `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
+- `computed` are fields that a query computes, and nobody can write them:
+  `{"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}`.
+  `set_computed` replaces all of them, and `create_collection` also takes `computed`. The expression
+  uses only stored fields of its record.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

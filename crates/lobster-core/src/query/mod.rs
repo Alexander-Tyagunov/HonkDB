@@ -7,10 +7,10 @@
 mod ast;
 mod bind;
 mod budget;
-mod condition;
 mod count;
 mod exec;
 mod expr;
+mod formula;
 mod functions;
 mod group;
 mod lexer;
@@ -22,7 +22,7 @@ mod types;
 use std::time::{Duration, Instant};
 
 pub use bind::Column;
-pub(crate) use condition::Condition;
+pub(crate) use formula::Formula;
 pub use parser::stages;
 
 use crate::database::Snapshot;

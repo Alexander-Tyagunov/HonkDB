@@ -13,6 +13,10 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
         for field in &collection.fields {
             let _ = writeln!(out, "  {field}");
         }
+        let computed = snapshot.catalog().computed_columns(collection)?;
+        for (field, column) in collection.computed.iter().zip(computed) {
+            let _ = writeln!(out, "  {}: {} := {}", field.name, column.ty, field.expression);
+        }
         for check in &collection.checks {
             let _ = writeln!(out, "  {check}");
         }

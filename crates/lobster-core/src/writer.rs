@@ -6,10 +6,10 @@ use lobster_store::{Direction, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
 
 use crate::catalog::check_indexable;
+use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::InputError;
 use crate::numbers::{self, Numbers};
-use crate::query::Condition;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
 use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, keys};
@@ -47,8 +47,8 @@ pub struct Writer<'s> {
     /// Records that got a new link or were deleted. The commit checks them.
     link_targets: HashSet<RecordRef>,
     pub(crate) numbers: Numbers,
-    /// The checks of each collection that this transaction used, ready to compute.
-    pub(crate) conditions: BTreeMap<usize, Vec<Condition>>,
+    /// The checks and the computed fields of the collections that this transaction used.
+    pub(crate) formulas: BTreeMap<usize, Formulas>,
 }
 
 impl<'s> Writer<'s> {
@@ -62,7 +62,7 @@ impl<'s> Writer<'s> {
             doubts: BTreeSet::new(),
             link_targets: HashSet::new(),
             numbers: Numbers::new(),
-            conditions: BTreeMap::new(),
+            formulas: BTreeMap::new(),
         }
     }
 

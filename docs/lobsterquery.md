@@ -140,6 +140,13 @@ An error gives the message, a hint and the position:
 {"error":{"message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
 ```
 
+## Computed fields
+
+A collection can have fields such as `overdue: bool := status = "sent" and due < today()`. In a query,
+the name means the expression, so `bills | where overdue` uses an index of `status`. A result of
+complete records has these fields after the stored ones. They work only in queries of their own
+collection: `customer.overdue` is an error.
+
 ## Not in v0
 
 - Filters inside `json` fields. You can select them and compare them with null.
