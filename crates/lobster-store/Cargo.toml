@@ -1,0 +1,11 @@
+[package]
+name = "lobster-store"
+description = "Copy-on-write B+tree storage engine for LobsterDB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+repository = "https://github.com/Alexander-Tyagunov/LobsterDB"
+
+[workspace.dependencies]
+lobster-store = { path = "crates/lobster-store" }
+lobster-core = { path = "crates/lobster-core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+rmcp = { version = "3", features = ["transport-io"] }
+rustyline = "19"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+doc_markdown = "warn"
+needless_pass_by_value = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# The storage tests do much work. Debug assertions stay on.
+[profile.dev.package.lobster-store]
+opt-level = 2
