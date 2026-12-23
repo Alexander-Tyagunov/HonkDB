@@ -53,7 +53,8 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(e) => Some(e),
+            // The text of `e` is in `Display`, so a chain of causes continues after it.
+            Self::Io(e) => e.source(),
             _ => None,
         }
     }
