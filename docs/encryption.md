@@ -93,6 +93,21 @@ place without a review.
   never a crash.
 - A search for known text in the encrypted file and its backup.
 
+## What it costs
+
+Measured on an Apple silicon Mac with 100,000 records, 1,000 commits for each file in turns, while other
+work ran on the computer. Run it again with
+`cargo run --release -p lobster-core --example commits -- <an empty folder>`.
+
+| Work | Plain, median | Encrypted, median |
+|---|---|---|
+| Commit of 1 record | 12.03 ms | 12.08 ms |
+| Commit of 100 records | 11.02 ms | 11.02 ms |
+| Scan of all records, in the cache | 6.42 ms | 6.34 ms |
+
+The disk decides the time of a commit. The cache holds pages that are not encrypted, so only a read
+from the disk has a cost.
+
 ## Other ways, and why not
 
 - **AES-GCM**: a repeated nonce breaks it, and a copy of a virtual machine can repeat random numbers.
