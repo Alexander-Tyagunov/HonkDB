@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use eframe::egui::{Button, ComboBox, Context, Grid, ProgressBar, ScrollArea, TextEdit, Ui};
+use eframe::egui::{ComboBox, Context, Grid, ProgressBar, ScrollArea, TextEdit, Ui};
+use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Collection, Database, Field, ID, Snapshot, Type, clean_name};
 use lobster_import::{Plan, Source, Target, suggest_link};
 
@@ -13,7 +14,8 @@ use crate::app::Action;
 use crate::grid::with_separators;
 use crate::schema::{type_name, type_picker};
 use crate::task::{Task, finished};
-use crate::theme::{palette, title};
+use crate::theme::{note, palette};
+use crate::ui::{Look, button, card, heading};
 
 const SAMPLES: usize = 3;
 const SAMPLE_LEN: usize = 44;
@@ -60,7 +62,7 @@ impl Import {
     }
 
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Vec<Action> {
-        ui.label(title("Import a file", 26.0));
+        heading(ui, "Import a file");
         ui.add_space(4.0);
         // Another file during an import would hide the result of the import.
         let is_running = self.file.as_ref().is_some_and(|f| f.run.is_some());
@@ -98,9 +100,10 @@ impl Import {
 
     fn show_file(&mut self, ui: &mut Ui) {
         let p = palette(ui);
+        // With a file, the main action is the import.
+        let look = if self.file.is_some() { Look::Quiet } else { Look::Main };
         ui.horizontal(|ui| {
-            let choose = title("Choose a file", 14.5).color(p.on_color);
-            if ui.add(Button::new(choose).fill(p.live)).clicked() {
+            if button(ui, icon::FOLDER_OPEN, "Choose a file", look).clicked() {
                 let kinds = ["csv", "json", "jsonl", "ndjson"];
                 let dialog = rfd::FileDialog::new().add_filter("CSV or JSON", &kinds);
                 if let Some(path) = dialog.pick_file() {
@@ -148,8 +151,8 @@ impl Loaded {
                 }
             });
             let exists = catalog.collection(&into).is_ok();
-            let note = if exists { "Adds to this collection" } else { "Creates this collection" };
-            ui.colored_label(p.muted, note);
+            let what = if exists { "Adds to this collection" } else { "Creates this collection" };
+            ui.label(note(what, p));
         });
         if into != self.into || self.plan.is_none() {
             self.plan = Some(first_plan(&self.source, &into, catalog));
@@ -157,14 +160,16 @@ impl Loaded {
         }
         let plan = self.plan.as_mut()?;
         ui.add_space(8.0);
-        let height = (ui.available_height() - 70.0).max(120.0);
-        ScrollArea::both().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
-            show_columns(ui, &self.source, plan, catalog);
+        let height = (ui.available_height() - 110.0).max(120.0);
+        card(ui, |ui| {
+            ScrollArea::both().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                show_columns(ui, &self.source, plan, catalog);
+            });
         });
         ui.add_space(10.0);
         let rows = with_separators(&self.source.rows.len().to_string());
-        let text = title(format!("Import {rows} records"), 14.5).color(p.on_color);
-        if ui.add(Button::new(text).fill(p.live)).clicked() {
+        let text = format!("Import {rows} records");
+        if button(ui, icon::DOWNLOAD_SIMPLE, &text, Look::Main).clicked() {
             self.run = Some(start(ui.ctx(), db, &self.source, plan));
         }
         None
@@ -189,7 +194,7 @@ fn first_plan(source: &Source, into: &str, catalog: &Catalog) -> Plan {
 fn show_columns(ui: &mut Ui, source: &Source, plan: &mut Plan, catalog: &Catalog) {
     let muted = palette(ui).muted;
     let existing = catalog.collection(&plan.into).ok();
-    Grid::new("columns").num_columns(5).striped(true).spacing([18.0, 8.0]).show(ui, |ui| {
+    Grid::new("columns").num_columns(5).spacing([22.0, 10.0]).show(ui, |ui| {
         for name in ["Column", "First values", "Use as", "Field", "Type"] {
             ui.colored_label(muted, name);
         }
@@ -294,9 +299,9 @@ fn show_progress(ui: &mut Ui, run: &Run, total: usize) {
     let done = run.done.load(Ordering::Relaxed);
     let [count, all] = [done, total].map(|n| with_separators(&n.to_string()));
     let part = done as f32 / total.max(1) as f32;
-    let bar = ProgressBar::new(part).fill(palette(ui).live);
+    let bar = ProgressBar::new(part).fill(palette(ui).press);
     ui.add(bar.text(format!("{count} of {all} records")));
-    if ui.button("Stop").on_hover_text("Nothing is saved").clicked() {
+    if button(ui, icon::X, "Stop", Look::Quiet).on_hover_text("Nothing is saved").clicked() {
         run.stop.store(true, Ordering::Relaxed);
     }
     ui.ctx().request_repaint_after(Duration::from_millis(60));

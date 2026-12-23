@@ -1,12 +1,14 @@
 //! The records of one collection in a table, with a filter and a sort.
 
 use eframe::egui::{Key, TextEdit, Ui};
+use egui_phosphor::regular as icon;
 use lobster_core::{Database, ID, QueryOptions, Snapshot, Type, Value};
 
 use crate::app::Action;
 use crate::grid::{self, Grid, with_separators};
 use crate::task::{Task, finished};
-use crate::theme::palette;
+use crate::theme::{note, palette};
+use crate::ui::{Look, button};
 
 type Ids = Result<Vec<u64>, String>;
 
@@ -92,26 +94,27 @@ impl Records {
         let p = palette(ui);
         let Ok(schema) = snapshot.catalog().collection(&self.collection) else { return actions };
         ui.horizontal(|ui| {
-            ui.label("Show where");
+            ui.label(note("Show where", p));
             let hint = example_filter(&schema.fields);
             let input = TextEdit::singleline(&mut self.filter)
                 .font(eframe::egui::TextStyle::Monospace)
                 .hint_text(hint)
-                .desired_width((ui.available_width() - 410.0).max(160.0));
+                .margin(eframe::egui::Margin::symmetric(12, 8))
+                .desired_width((ui.available_width() - 400.0).max(160.0));
             let response = ui.add(input);
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if enter || ui.button("Filter").clicked() {
+            if enter || button(ui, icon::FUNNEL, "Filter", Look::Quiet).clicked() {
                 self.stale = true;
             }
-            if !self.filter.is_empty() && ui.button("Show all").clicked() {
+            if !self.filter.is_empty() && button(ui, "", "Show all", Look::Ghost).clicked() {
                 self.filter.clear();
                 self.stale = true;
             }
-            if ui.button("Edit as query").clicked() {
+            if button(ui, icon::TERMINAL_WINDOW, "Edit as query", Look::Ghost).clicked() {
                 actions.push(Action::Query(self.query()));
             }
             let count = with_separators(&self.ids.len().to_string());
-            ui.colored_label(p.muted, format!("{count} records"));
+            ui.label(note(format!("{count} records"), p));
         });
         if let Some(error) = &self.error {
             ui.colored_label(p.cooked, error);

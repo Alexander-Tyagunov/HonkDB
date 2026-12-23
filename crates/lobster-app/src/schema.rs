@@ -1,10 +1,12 @@
 //! Fields: the editor for one field, and the dialog for a new collection.
 
-use eframe::egui::{Button, ComboBox, Id, Modal, TextEdit, Ui};
+use eframe::egui::{ComboBox, Id, Modal, TextEdit, Ui};
+use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database, Field, Type};
 
 use crate::app::Action;
 use crate::theme::{palette, title};
+use crate::ui::{Look, button, icon_button};
 
 const SIMPLE_TYPES: [Type; 8] = [
     Type::String,
@@ -74,7 +76,7 @@ impl NewCollection {
         let mut answer = Answer::Open;
         let p = palette(ui);
         let modal = Modal::new(Id::unique("new collection")).show(ui.ctx(), |ui| {
-            ui.set_width(520.0);
+            ui.set_width(560.0);
             ui.label(title("New collection", 20.0));
             ui.horizontal(|ui| {
                 ui.label("Name");
@@ -89,7 +91,7 @@ impl NewCollection {
                     type_picker(ui, ("new field", i), &mut field.ty, catalog);
                     ui.checkbox(&mut field.indexed, "Index")
                         .on_hover_text("An index makes filters and sorts on this field fast");
-                    if ui.button("Remove").clicked() {
+                    if icon_button(ui, icon::TRASH, "Remove").clicked() {
                         removed = Some(i);
                     }
                 });
@@ -97,7 +99,7 @@ impl NewCollection {
             if let Some(i) = removed {
                 self.fields.remove(i);
             }
-            if ui.button("Add a field").clicked() {
+            if button(ui, icon::PLUS, "Add a field", Look::Quiet).clicked() {
                 self.fields.push(Field::new("", Type::String));
             }
             if let Some(error) = &self.error {
@@ -105,8 +107,7 @@ impl NewCollection {
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                let create = title("Create collection", 14.5).color(p.on_color);
-                if ui.add(Button::new(create).fill(p.live)).clicked() {
+                if button(ui, icon::CHECK, "Create collection", Look::Main).clicked() {
                     match self.create(db) {
                         Ok(()) => {
                             let collection = self.name.clone();
@@ -118,7 +119,7 @@ impl NewCollection {
                         Err(error) => self.error = Some(error.to_string()),
                     }
                 }
-                if ui.button("Cancel").clicked() {
+                if button(ui, "", "Cancel", Look::Ghost).clicked() {
                     answer = Answer::Cancelled;
                 }
             });

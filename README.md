@@ -41,9 +41,12 @@ The full language is in [docs/lobsterquery.md](docs/lobsterquery.md).
 ## Import and analyze
 
 Drop a CSV, JSON or JSON lines file on the window. LobsterDB finds the types and suggests links.
-**Analyze** draws charts of a collection without any setup.
+**Charts** draws the charts of a collection without any setup, and **3D** shows each record as a
+point. `Cmd+K` (`Ctrl+K`) goes to any place.
 
-![Charts of the orders](docs/screenshots/analyze.png)
+![Charts of the orders](docs/screenshots/charts.png)
+
+![Each order as a point in 3D](docs/screenshots/stacks.png)
 
 ## Connect an agent
 

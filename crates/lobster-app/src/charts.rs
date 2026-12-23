@@ -1,32 +1,58 @@
-//! The queries and the drawings of the charts.
+//! The queries of the charts, and the answer that each chart gives in words.
 
-use eframe::egui::{Align2, FontId, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
-use egui_plot::{Bar, BarChart, HoverPosition, Line, Plot, PlotPoints};
-use lobster_core::{Collection, QueryOptions, QueryResult, Snapshot, Type, Value};
+use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
 
 use crate::grid::{self, record_name, with_separators};
-use crate::theme::palette;
+use crate::scale::{month_name, month_of, parse_month, short};
 
 /// A category with more values than this does not fit in a chart.
 const MAX_GROUPS: usize = 40;
 const TOP: usize = 8;
-const BINS: usize = 28;
-const HEIGHT: f32 = 230.0;
+const BINS: usize = 32;
+/// The months in a table of months and categories.
+const HEAT_MONTHS: usize = 18;
 
 /// One chart, with the query that made it.
 pub struct Chart {
+    /// What the chart says.
     pub title: String,
+    /// What the chart shows.
+    pub what: String,
     pub query: String,
-    kind: Kind,
+    pub kind: Kind,
 }
 
-enum Kind {
+pub enum Kind {
     /// One bar for each name, from high to low.
-    Bars(Vec<(String, f64)>),
-    /// One value for each month.
-    Time(Vec<(String, f64)>),
+    Bars { bars: Vec<(String, f64)>, total: f64 },
+    /// One value for each month without gaps.
+    Time(Time),
     /// The number of records in each step from `start`.
-    Histogram { start: f64, step: f64, counts: Vec<u32> },
+    Histogram { start: f64, step: f64, counts: Vec<u32>, median: f64 },
+    /// A value for each name (row) and month (column).
+    Heat { names: Vec<String>, first: i64, rows: Vec<Vec<f64>> },
+}
+
+pub struct Time {
+    /// The first month, as a number of months.
+    pub first: i64,
+    pub values: Vec<f64>,
+    /// The first or the last month has only a part of its days.
+    pub partial: [bool; 2],
+}
+
+/// A number at the top of the page.
+pub struct Fact {
+    pub name: String,
+    pub value: String,
+    pub note: String,
+}
+
+/// Everything on the page of a collection.
+#[derive(Default)]
+pub struct Page {
+    pub facts: Vec<Fact>,
+    pub charts: Vec<Chart>,
 }
 
 /// What a chart measures.
@@ -53,19 +79,25 @@ impl Measure {
 }
 
 /// Selects the charts that say something about a collection, and runs their queries.
-pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Vec<Chart> {
+pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Page {
     let (name, agg, what) = (&schema.name, measure.agg(), measure.name());
     let mut charts = Vec::new();
-    for field in schema.fields.iter().filter(|f| matches!(f.ty, Type::Date | Type::Timestamp)) {
+    let is_date = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
+    for field in schema.fields.iter().filter(|f| is_date(&f.ty)) {
         let query =
             format!("{name} | where {0} != null | group t = month({0}) | {agg}", field.name);
-        if let Some(points) = groups(snapshot, &query, None)
-            && points.len() > 2
-        {
-            let title = format!("{what} by month of {}", field.name);
-            charts.push(Chart { title, query, kind: Kind::Time(points) });
-        }
+        let Some(time) = time(snapshot, name, &field.name, &query) else { continue };
+        charts.push(Chart {
+            title: time.answer(),
+            what: format!("{what} by month of {}", field.name),
+            query,
+            kind: Kind::Time(time),
+        });
     }
+    let total = run(snapshot, &format!("{name} | {agg}"))
+        .and_then(|r| r.rows.first()?.first()?.as_f64())
+        .unwrap_or_default();
+    let mut first_category = None;
     for path in categories(snapshot, schema) {
         let query = format!("{name} | group {path} | {agg} | sort -n");
         if let Some(mut bars) = groups(snapshot, &query, None)
@@ -73,11 +105,10 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Ve
             && bars.iter().filter(|(label, _)| !label.is_empty()).count() > 1
         {
             bars.truncate(TOP);
-            charts.push(Chart {
-                title: format!("{what} by {path}"),
-                query,
-                kind: Kind::Bars(bars),
-            });
+            first_category.get_or_insert_with(|| path.clone());
+            let title = lead(&bars, total);
+            let what = format!("{what} by {path}");
+            charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
         }
     }
     for field in &schema.fields {
@@ -86,17 +117,26 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Ve
         if let Some(bars) = groups(snapshot, &query, Some(target))
             && bars.len() > 1
         {
-            let title = format!("{what} by {}, top {TOP}", field.name);
-            charts.push(Chart { title, query, kind: Kind::Bars(bars) });
+            let title = lead(&bars, total);
+            let what = format!("{what} by {}, top {TOP}", field.name);
+            charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
         }
+    }
+    let date = schema.fields.iter().find(|f| is_date(&f.ty));
+    if let (Some(date), Some(category)) = (date, first_category) {
+        charts.extend(heat(snapshot, name, &date.name, &category, measure));
     }
     for field in schema.fields.iter().filter(|f| grid::is_number(&f.ty)) {
         let query = format!("{name} | select {}", field.name);
-        if let Some(kind) = run(snapshot, &query).and_then(|result| histogram(&result)) {
-            charts.push(Chart { title: format!("Distribution of {}", field.name), query, kind });
+        if let Some(kind) = run(snapshot, &query).and_then(|result| histogram(&result))
+            && let Kind::Histogram { median, .. } = kind
+        {
+            let title = format!("Half of the records are below {}", short(median));
+            let what = format!("Records by {}", field.name);
+            charts.push(Chart { title, what, query, kind });
         }
     }
-    charts
+    Page { facts: facts(snapshot, schema, measure, &charts), charts }
 }
 
 /// The fields with text or a boolean, in the collection and in the records that it links to.
@@ -113,6 +153,11 @@ pub fn categories(snapshot: &Snapshot, schema: &Collection) -> Vec<String> {
         }
     }
     paths
+}
+
+/// The name of a group. A null has no text.
+pub fn or_empty(name: &str) -> &str {
+    if name.is_empty() { "Empty" } else { name }
 }
 
 fn run(snapshot: &Snapshot, query: &str) -> Option<QueryResult> {
@@ -135,10 +180,117 @@ fn groups(snapshot: &Snapshot, query: &str, link: Option<&str>) -> Option<Vec<(S
     Some(named.collect())
 }
 
+/// The share of the first bar in words.
+fn lead(bars: &[(String, f64)], total: f64) -> String {
+    let Some((name, value)) = bars.first() else { return String::new() };
+    let name = or_empty(name);
+    // A share has no meaning when some values are negative.
+    if total > 0.0 && *value > 0.0 && bars.iter().all(|(_, v)| *v >= 0.0) {
+        return format!("{name} is first, with {} of the total", percent(value / total));
+    }
+    format!("{name} is first, with {}", short(*value))
+}
+
+/// A share as text. A small share does not become 0%.
+pub fn percent(part: f64) -> String {
+    let value = part * 100.0;
+    if value.abs() < 10.0 { format!("{value:.1}%") } else { format!("{value:.0}%") }
+}
+
+fn time(snapshot: &Snapshot, name: &str, field: &str, query: &str) -> Option<Time> {
+    let points: Vec<(i64, f64)> = groups(snapshot, query, None)?
+        .iter()
+        .filter_map(|(month, value)| Some((parse_month(month)?, *value)))
+        .collect();
+    let first = points.iter().map(|p| p.0).min()?;
+    let last = points.iter().map(|p| p.0).max()?;
+    // More months than this do not fit on a screen, for example with one wrong year.
+    if !(2..1200).contains(&(last - first)) {
+        return None;
+    }
+    // A month without records has the value 0, and not no value.
+    let mut values = vec![0.0; (last - first + 1) as usize];
+    for (month, value) in points {
+        values[(month - first) as usize] = value;
+    }
+    let ends = run(snapshot, &format!("{name} | agg a = min({field}), b = max({field})"))?;
+    let day = |i: usize| match ends.rows.first()?.get(i)? {
+        Value::Date(date) => Some(*date),
+        Value::Timestamp(time) => Some(time.date()),
+        _ => None,
+    };
+    let starts_late = day(0).is_some_and(|d| d.parts().2 > 3);
+    let ends_early = day(1).is_some_and(|d| {
+        let later = Date::from_days(i64::from(d.days()) + 3);
+        later.is_some_and(|later| month_of(later) == month_of(d))
+    });
+    Some(Time { first, values, partial: [starts_late, ends_early] })
+}
+
+impl Time {
+    /// The months with all their days.
+    fn full(&self) -> std::ops::Range<usize> {
+        usize::from(self.partial[0])..self.values.len() - usize::from(self.partial[1])
+    }
+
+    fn answer(&self) -> String {
+        let full = self.full();
+        let best = full.max_by(|a, b| self.values[*a].total_cmp(&self.values[*b]));
+        let best = best.unwrap_or_default();
+        let month = month_name(self.first + best as i64);
+        format!("{month} was the highest, with {}", short(self.values[best]))
+    }
+}
+
+fn heat(
+    snapshot: &Snapshot,
+    name: &str,
+    date: &str,
+    category: &str,
+    measure: &Measure,
+) -> Option<Chart> {
+    let query = format!(
+        "{name} | where {date} != null | group t = month({date}), c = {category} | {}",
+        measure.agg()
+    );
+    let result = run(snapshot, &query)?;
+    let cell = |row: &Vec<Value<'static>>| {
+        Some((parse_month(&grid::text(&row[0]))?, grid::text(&row[1]), row[2].as_f64()?))
+    };
+    let cells: Vec<_> = result.rows.iter().filter_map(cell).collect();
+    let last = cells.iter().map(|c| c.0).max()?;
+    let first = cells.iter().map(|c| c.0).min()?.max(last - HEAT_MONTHS as i64 + 1);
+    let mut names: Vec<(String, f64)> = Vec::new();
+    for (_, name, value) in cells.iter().filter(|c| c.0 >= first) {
+        match names.iter_mut().find(|(n, _)| n == name) {
+            Some((_, sum)) => *sum += value,
+            None => names.push((name.clone(), *value)),
+        }
+    }
+    names.sort_by(|a, b| b.1.total_cmp(&a.1));
+    names.truncate(TOP);
+    if names.len() < 2 || last - first < 2 {
+        return None;
+    }
+    let mut rows = vec![vec![0.0; (last - first + 1) as usize]; names.len()];
+    for (month, name, value) in cells.iter().filter(|c| c.0 >= first) {
+        if let Some(row) = names.iter().position(|(n, _)| n == name) {
+            rows[row][(month - first) as usize] = *value;
+        }
+    }
+    Some(Chart {
+        title: format!("{category} month by month"),
+        what: format!("{} by month of {date} and {category}", measure.name()),
+        query,
+        kind: Kind::Heat { names: names.into_iter().map(|(n, _)| n).collect(), first, rows },
+    })
+}
+
 fn histogram(result: &QueryResult) -> Option<Kind> {
-    let values: Vec<f64> = result.rows.iter().filter_map(|row| row[0].as_f64()).collect();
-    let start = values.iter().copied().reduce(f64::min)?;
-    let end = values.iter().copied().reduce(f64::max)?;
+    let mut values: Vec<f64> = result.rows.iter().filter_map(|row| row[0].as_f64()).collect();
+    values.retain(|v| v.is_finite());
+    values.sort_by(f64::total_cmp);
+    let (start, end) = (*values.first()?, *values.last()?);
     if start >= end {
         return None;
     }
@@ -147,125 +299,103 @@ fn histogram(result: &QueryResult) -> Option<Kind> {
         // A step with a part of a whole number would leave gaps between the bars.
         step = ((end - start + 1.0) / BINS as f64).ceil();
     }
+    let median = median(&values);
     let mut counts = vec![0; BINS];
     for value in values {
         counts[(((value - start) / step) as usize).min(BINS - 1)] += 1;
     }
     let used = counts.iter().rposition(|count| *count > 0)? + 1;
     counts.truncate(used);
-    Some(Kind::Histogram { start, step, counts })
+    Some(Kind::Histogram { start, step, counts, median })
 }
 
-/// Draws a chart.
-pub fn draw(ui: &mut Ui, chart: &Chart) {
-    match &chart.kind {
-        Kind::Bars(bars) => draw_bars(ui, &chart.title, bars),
-        Kind::Time(points) => draw_time(ui, &chart.title, points),
-        Kind::Histogram { start, step, counts } => {
-            draw_histogram(ui, &chart.title, *start, *step, counts);
+/// The middle of sorted values.
+fn median(sorted: &[f64]) -> f64 {
+    let middle = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        sorted[middle]
+    } else {
+        f64::midpoint(sorted[middle - 1], sorted[middle])
+    }
+}
+
+fn facts(
+    snapshot: &Snapshot,
+    schema: &Collection,
+    measure: &Measure,
+    charts: &[Chart],
+) -> Vec<Fact> {
+    let count = snapshot.count(schema).unwrap_or_default();
+    let mut facts = vec![Fact {
+        name: "Records".into(),
+        value: with_separators(&count.to_string()),
+        note: format!("in {}", schema.name),
+    }];
+    if let Measure::Sum(field) = measure
+        && let Some(result) = run(
+            snapshot,
+            &format!("{} | where {field} != null | select {field} | sort {field}", schema.name),
+        )
+    {
+        let values: Vec<f64> = result.rows.iter().filter_map(|r| r[0].as_f64()).collect();
+        if !values.is_empty() {
+            let sum: f64 = values.iter().sum();
+            let average = sum / values.len() as f64;
+            facts.push(Fact {
+                name: format!("Sum of {field}"),
+                value: short(sum),
+                note: with_separators(&format!("{sum:.2}")),
+            });
+            facts.push(Fact {
+                name: format!("Typical {field}"),
+                value: short(median(&values)),
+                note: format!("median, average {}", short(average)),
+            });
         }
     }
-}
-
-/// Bars from left to right, with the name before and the number after each bar.
-fn draw_bars(ui: &mut Ui, title: &str, bars: &[(String, f64)]) {
-    let p = palette(ui);
-    let size = vec2(ui.available_width(), HEIGHT);
-    let (area, response) = ui.allocate_exact_size(size, Sense::hover());
-    let max = bars.iter().map(|(_, value)| *value).fold(0.0, f64::max);
-    if max <= 0.0 {
-        return;
+    let time = charts.iter().find_map(|c| match &c.kind {
+        Kind::Time(time) => Some(time),
+        _ => None,
+    });
+    if let Some(time) = time
+        && let full = time.full()
+        && full.len() >= 2
+    {
+        let (now, before) = (time.values[full.end - 1], time.values[full.end - 2]);
+        let month = |i: usize| month_name(time.first + i as i64);
+        if before > 0.0 {
+            let change = now / before - 1.0;
+            let sign = if change >= 0.0 { "+" } else { "" };
+            facts.push(Fact {
+                name: format!("{} against {}", month(full.end - 1), month(full.end - 2)),
+                value: format!("{sign}{}", percent(change)),
+                note: format!("{} after {}", short(now), short(before)),
+            });
+        }
     }
-    let grow = ui.ctx().animate_bool_with_time(Id::unique(("grow", title)), true, 0.5);
-    let font = FontId::proportional(13.0);
-    let left = area.left() + (area.width() * 0.32).min(170.0);
-    let full = area.right() - left - 72.0;
-    let line = (area.height() / bars.len() as f32).min(32.0);
-    let names = Rect::from_x_y_ranges(area.left()..=left - 8.0, area.y_range());
-    let names = ui.painter().with_clip_rect(names);
-    for (i, (name, value)) in bars.iter().enumerate() {
-        let y = area.top() + line * (i as f32 + 0.5);
-        let at = pos2(area.left(), y);
-        names.text(at, Align2::LEFT_CENTER, or_empty(name), font.clone(), p.ink);
-        let width = full * (value / max).max(0.0) as f32 * grow;
-        let bar = Rect::from_min_size(pos2(left, y - line * 0.32), Vec2::new(width, line * 0.64));
-        ui.painter().rect_filled(bar, 3.0, p.live);
-        let at = pos2(left + width + 7.0, y);
-        ui.painter().text(at, Align2::LEFT_CENTER, short(*value), font.clone(), p.muted);
+    facts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_month_with_a_part_of_its_days_is_not_the_answer() {
+        let time = Time { first: 24_300, values: vec![9.0, 2.0, 5.0, 8.0], partial: [true, true] };
+        assert_eq!(time.answer(), "Mar 2025 was the highest, with 5");
     }
-    let pointed = response.hover_pos().map(|at| ((at.y - area.top()) / line) as usize);
-    if let Some((name, value)) = pointed.and_then(|i| bars.get(i)) {
-        response.on_hover_text_at_pointer(format!("{}: {}", or_empty(name), exact(*value)));
+
+    #[test]
+    fn the_median_is_the_middle() {
+        assert_eq!(median(&[1.0, 2.0, 9.0]), 2.0);
+        assert_eq!(median(&[1.0, 2.0, 4.0, 9.0]), 3.0);
     }
-}
 
-/// The name of a group. A null has no text.
-pub fn or_empty(name: &str) -> &str {
-    if name.is_empty() { "Empty" } else { name }
-}
-
-fn draw_time(ui: &mut Ui, title: &str, points: &[(String, f64)]) {
-    let p = palette(ui);
-    let values: Vec<[f64; 2]> =
-        points.iter().enumerate().map(|(i, (_, value))| [i as f64, *value]).collect();
-    let line = Line::new(title, PlotPoints::from(values)).color(p.live).width(2.5).fill(0.0);
-    // The names go out of this function with the plot, so it needs its own copy.
-    let names: Vec<String> = points.iter().map(|(name, _)| name.clone()).collect();
-    let hover = points.to_vec();
-    plot(title)
-        .x_axis_formatter(move |mark, _| {
-            let is_month = mark.value >= 0.0 && mark.value.fract() == 0.0;
-            names.get(mark.value as usize).filter(|_| is_month).cloned().unwrap_or_default()
-        })
-        .label_formatter(move |at| match at {
-            HoverPosition::NearDataPoint { index, .. } => {
-                hover.get(*index).map(|(name, value)| format!("{name}: {}", exact(*value)))
-            }
-            HoverPosition::Elsewhere { .. } => None,
-        })
-        .show(ui, |plot| plot.line(line));
-}
-
-fn draw_histogram(ui: &mut Ui, title: &str, start: f64, step: f64, counts: &[u32]) {
-    let bar = |(i, count): (usize, &u32)| {
-        let from = start + i as f64 * step;
-        let name = format!("{} to {}", exact(from), exact(from + step));
-        Bar::new(from + step / 2.0, f64::from(*count)).width(step * 0.92).name(name)
-    };
-    let bars = counts.iter().enumerate().map(bar).collect();
-    let text = |bar: &Bar, _: &BarChart| format!("{}: {} records", bar.name, exact(bar.value));
-    let color = palette(ui).live;
-    let chart = BarChart::new(title, bars).color(color).element_formatter(Box::new(text));
-    plot(title).label_formatter(|_| None).show(ui, |plot| plot.bar_chart(chart));
-}
-
-/// A plot that does not take the scroll wheel from the page.
-fn plot<'a>(title: &str) -> Plot<'a> {
-    Plot::new(title)
-        .height(HEIGHT)
-        .allow_scroll(false)
-        .allow_zoom(false)
-        .allow_drag(false)
-        .allow_boxed_zoom(false)
-        .allow_axis_zoom_drag(false)
-        .show_grid([false, true])
-        .show_crosshair(false)
-        .include_y(0.0)
-        .y_axis_formatter(|mark, _| short(mark.value))
-}
-
-/// A number with all its digits, up to two after the point.
-fn exact(value: f64) -> String {
-    let text = if value.fract() == 0.0 { format!("{value:.0}") } else { format!("{value:.2}") };
-    with_separators(&text)
-}
-
-/// A number for an axis: `1.8M`.
-pub fn short(value: f64) -> String {
-    let size = value.abs();
-    let units = [(1e9, 1e9, "B"), (1e6, 1e6, "M"), (1e4, 1e3, "k")];
-    match units.into_iter().find(|(from, ..)| size >= *from) {
-        Some((_, unit, name)) => format!("{:.1}{name}", value / unit).replace(".0", ""),
-        None => exact(value),
+    #[test]
+    fn a_share_needs_positive_values() {
+        let bars = |b: f64| vec![("paid".to_owned(), 30.0), ("open".to_owned(), b)];
+        assert_eq!(lead(&bars(10.0), 40.0), "paid is first, with 75% of the total");
+        assert_eq!(lead(&bars(-10.0), 20.0), "paid is first, with 30");
     }
 }

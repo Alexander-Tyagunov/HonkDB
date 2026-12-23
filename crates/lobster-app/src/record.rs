@@ -1,12 +1,14 @@
 //! One record in the side panel: read, follow links, change, add and delete.
 
-use eframe::egui::{Button, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{Align, Layout, RichText, ScrollArea, TextEdit, Ui};
+use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, QueryOptions, Snapshot, Type, Value};
 
 use crate::app::Action;
 use crate::grid::{self, record_name, with_separators};
 use crate::schema::type_name;
-use crate::theme::{Palette, palette, title};
+use crate::theme::{palette, title};
+use crate::ui::{Look, button, icon_button};
 
 /// The record in the panel, and the changes that are not saved.
 pub struct RecordPanel {
@@ -116,16 +118,16 @@ impl RecordPanel {
         ui.horizontal(|ui| {
             if let Some((collection, id)) = self.trail.last().cloned() {
                 let name = record_name(snapshot, &collection, id as i64);
-                if ui.button(format!("Back to {name}")).clicked() {
+                if button(ui, icon::ARROW_LEFT, &format!("Back to {name}"), Look::Quiet).clicked() {
                     self.trail.pop();
                     let mut back = Self::new(collection, id);
                     back.trail = std::mem::take(&mut self.trail);
                     *self = back;
                 }
             }
-            if ui.button("Close").clicked() {
-                answer.close = true;
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                answer.close = icon_button(ui, icon::X, "Close").clicked();
+            });
         });
         ui.add_space(6.0);
         match self.id {
@@ -149,14 +151,15 @@ impl RecordPanel {
     ) {
         let p = palette(ui);
         for (field, value) in schema.fields.iter().zip(values) {
-            ui.add_space(5.0);
+            ui.add_space(7.0);
+            ui.spacing_mut().item_spacing.y = 3.0;
             ui.label(RichText::new(&field.name).small().color(p.muted));
             if value.is_null() {
                 ui.colored_label(p.muted, "Empty");
             } else if matches!(field.ty, Type::Link(_)) {
                 answer.actions.extend(grid::cell(ui, snapshot, value, &field.ty));
             } else {
-                ui.label(RichText::new(grid::text(value)).size(16.0));
+                ui.label(RichText::new(grid::text(value)).size(15.0));
             }
         }
     }
@@ -195,22 +198,21 @@ impl RecordPanel {
         id: u64,
         answer: &mut PanelAnswer,
     ) {
-        let p = palette(ui);
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             if self.asks_delete {
                 ui.label("Delete this record for good?");
             } else {
-                if ui.button("Edit").clicked() {
+                if button(ui, icon::PENCIL_SIMPLE, "Edit", Look::Quiet).clicked() {
                     self.draft = Some(values.iter().map(grid::text).collect());
                     self.error = None;
                 }
-                self.asks_delete = ui.button("Delete").clicked();
+                self.asks_delete = button(ui, icon::TRASH, "Delete", Look::Ghost).clicked();
             }
         });
         if self.asks_delete {
             ui.horizontal(|ui| {
-                if ui.add(red_button("Delete record", p)).clicked() {
+                if button(ui, icon::TRASH, "Delete record", Look::Danger).clicked() {
                     self.asks_delete = false;
                     match delete(db, &self.collection, id) {
                         Ok(()) => {
@@ -221,7 +223,7 @@ impl RecordPanel {
                         Err(error) => self.error = Some(error.to_string()),
                     }
                 }
-                if ui.button("Keep it").clicked() {
+                if button(ui, "", "Keep it", Look::Quiet).clicked() {
                     self.asks_delete = false;
                 }
             });
@@ -270,7 +272,7 @@ impl RecordPanel {
         ui.horizontal(|ui| {
             // Red: these changes are not saved yet.
             let text = if self.id.is_some() { "Save changes" } else { "Add record" };
-            if ui.add(red_button(text, p)).clicked() {
+            if button(ui, icon::CHECK, text, Look::Danger).clicked() {
                 match save(db, schema, self.id, &draft) {
                     Ok(id) => {
                         let message = format!("Saved record {id} in {}", schema.name);
@@ -282,17 +284,13 @@ impl RecordPanel {
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }
-            if ui.button("Discard").clicked() {
+            if button(ui, "", "Discard", Look::Quiet).clicked() {
                 self.draft = None;
                 self.error = None;
                 answer.close = self.id.is_none();
             }
         });
     }
-}
-
-fn red_button(text: &str, p: &Palette) -> Button<'static> {
-    Button::new(title(text, 14.5).color(p.on_color)).fill(p.cooked)
 }
 
 /// Saves the texts of the form. An empty text is null.

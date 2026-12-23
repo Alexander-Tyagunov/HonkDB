@@ -1,14 +1,16 @@
 //! Tables and cells that the views share.
 
-use eframe::egui::{Align, Label, Layout, RichText, ScrollArea, Sense, Ui};
+use eframe::egui::{Align, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use egui_extras::{Column, TableBuilder};
+use egui_phosphor::regular as icon;
 use lobster_core::{QueryResult, Snapshot, Type, Value};
 
 use crate::app::Action;
-use crate::theme::palette;
+use crate::theme::{icons, note, palette};
+use crate::ui::card_frame;
 
-pub const ROW_HEIGHT: f32 = 28.0;
-const HEADER_HEIGHT: f32 = 34.0;
+pub const ROW_HEIGHT: f32 = 34.0;
+const HEADER_HEIGHT: f32 = 38.0;
 
 /// Returns `true` for types that align to the right.
 pub fn is_number(ty: &Type) -> bool {
@@ -71,6 +73,19 @@ fn plain(ui: &mut Ui, text: impl Into<RichText>) {
     ui.add(Label::new(text.into()).truncate().selectable(false).sense(Sense::empty()));
 }
 
+/// A picture for a type.
+fn type_icon(ty: &Type) -> &'static str {
+    match ty {
+        Type::Int | Type::Float | Type::Decimal => icon::HASH,
+        Type::String => icon::TEXT_AA,
+        Type::Date => icon::CALENDAR_BLANK,
+        Type::Timestamp => icon::CLOCK,
+        Type::Bool => icon::TOGGLE_LEFT,
+        Type::Json => icon::BRACKETS_CURLY,
+        Type::Link(_) => icon::LINK_SIMPLE,
+    }
+}
+
 /// The layout of a column.
 pub fn cell_layout(ty: &Type) -> Layout {
     if is_number(ty) {
@@ -100,22 +115,54 @@ pub struct GridClicks {
 }
 
 impl Grid<'_> {
-    /// Shows the table. `add_cell` gets the row and the column.
-    pub fn show(self, ui: &mut Ui, mut add_cell: impl FnMut(&mut Ui, usize, usize)) -> GridClicks {
+    /// The widths of the columns. They fill the panel. When it is narrow, only text gets less room.
+    fn widths(&self, available: f32) -> Vec<f32> {
+        /// The space between two columns.
+        const GAP: f32 = 24.0;
+        let is_text = |ty: &Type| matches!(ty, Type::String | Type::Json | Type::Link(_));
+        let wish = |(name, ty): &(&str, &Type)| match ty {
+            _ if *name == "id" => 64.0,
+            Type::Timestamp => 170.0,
+            Type::Bool => 80.0,
+            ty if is_text(ty) => 150.0,
+            _ => 104.0,
+        };
+        let wishes: Vec<f32> = self.columns.iter().map(wish).collect();
+        let room = available - self.columns.len() as f32 * GAP - 8.0;
+        let all: f32 = wishes.iter().sum();
+        if room >= all {
+            return wishes.into_iter().map(|width| width * room / all).collect();
+        }
+        let columns = self.columns.iter().zip(&wishes);
+        let text: f32 = columns.clone().filter(|(c, _)| is_text(c.1)).map(|(_, w)| w).sum();
+        let less = ((text - (all - room)) / text.max(1.0)).max(0.6);
+        columns.map(|(c, w)| if is_text(c.1) { w * less } else { *w }).collect()
+    }
+
+    pub fn show(self, ui: &mut Ui, add_cell: impl FnMut(&mut Ui, usize, usize)) -> GridClicks {
+        let frame = card_frame(palette(ui)).inner_margin(6);
+        frame.show(ui, |ui| self.show_table(ui, add_cell)).inner
+    }
+
+    fn show_table(
+        self,
+        ui: &mut Ui,
+        mut add_cell: impl FnMut(&mut Ui, usize, usize),
+    ) -> GridClicks {
         let mut clicks = GridClicks::default();
-        let muted = palette(ui).muted;
+        let p = palette(ui);
+        let widths = self.widths(ui.available_width());
+        // The widths fit the panel. A new width of the panel makes them again.
+        let salt = (&self.name, (ui.available_width() / 24.0) as i32);
         ScrollArea::horizontal().id_salt((&self.name, "sideways")).show(ui, |ui| {
+            // Quiet lines: a column shows its edge only when the pointer can move it.
+            ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::NONE;
             let mut table = TableBuilder::new(ui)
-                .id_salt(&self.name)
-                .striped(true)
+                .id_salt(salt)
+                .striped(false)
                 .sense(Sense::click())
                 .auto_shrink([false, false]);
-            for (name, ty) in &self.columns {
-                let width = match ty {
-                    _ if *name == "id" => 80.0,
-                    Type::String | Type::Json | Type::Link(_) => 160.0,
-                    _ => 110.0,
-                };
+            for width in widths {
                 table =
                     table.column(Column::initial(width).at_least(60.0).clip(true).resizable(true));
             }
@@ -124,12 +171,20 @@ impl Grid<'_> {
                     for (i, (name, ty)) in self.columns.iter().enumerate() {
                         let (_, response) = header.col(|ui| {
                             ui.with_layout(cell_layout(ty), |ui| {
-                                let arrow = match self.sorted {
-                                    Some((sorted, true)) if sorted == *name => " ⏷",
-                                    Some((sorted, false)) if sorted == *name => " ⏶",
-                                    _ => "",
+                                let (arrow, ink) = match self.sorted {
+                                    Some((sorted, true)) if sorted == *name => {
+                                        (icon::ARROW_DOWN, p.live)
+                                    }
+                                    Some((sorted, false)) if sorted == *name => {
+                                        (icon::ARROW_UP, p.live)
+                                    }
+                                    _ => (type_icon(ty), p.muted),
                                 };
-                                plain(ui, RichText::new(format!("{name}{arrow}")).color(muted));
+                                plain(
+                                    ui,
+                                    RichText::new(arrow).family(icons()).size(14.0).color(ink),
+                                );
+                                plain(ui, note(*name, p));
                             });
                         });
                         if response.on_hover_text(ty.to_string()).clicked() {
@@ -143,6 +198,10 @@ impl Grid<'_> {
                         row.set_selected(self.selected == Some(index));
                         for (i, (_, ty)) in self.columns.iter().enumerate() {
                             row.col(|ui| {
+                                let line = Stroke::new(1.0, p.line.gamma_multiply(0.5));
+                                let area = ui.max_rect().expand2(vec2(12.0, 0.0));
+                                let painter = ui.painter().with_clip_rect(area);
+                                painter.hline(area.x_range(), area.bottom() - 0.5, line);
                                 ui.with_layout(cell_layout(ty), |ui| add_cell(ui, index, i));
                             });
                         }

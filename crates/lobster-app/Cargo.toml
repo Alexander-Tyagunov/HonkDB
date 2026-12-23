@@ -12,9 +12,10 @@ repository.workspace = true
 [dependencies]
 lobster-core.workspace = true
 lobster-import.workspace = true
+bytemuck.workspace = true
 eframe.workspace = true
+egui-phosphor.workspace = true
 egui_extras.workspace = true
-egui_plot.workspace = true
 rfd.workspace = true
 
 [dev-dependencies]

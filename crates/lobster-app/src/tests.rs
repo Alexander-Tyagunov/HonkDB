@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Key, Modifiers, Theme, Vec2, accesskit::Role};
+use eframe::egui::{Event, Key, Modifiers, Theme, Vec2, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lobster_core::{Database, QueryOptions};
@@ -12,7 +12,11 @@ use lobster_import::demo;
 
 use crate::analyze::Analysis;
 use crate::app::{Action, App};
+use crate::layout::Layout;
 use crate::records::Records;
+use crate::scene;
+use crate::space::Space;
+use crate::start::EXAMPLE;
 use crate::theme;
 use crate::workspace::View;
 
@@ -45,7 +49,8 @@ impl Shop {
             let workspace = self.ui.state_mut().workspace();
             let ready = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
-                View::Analyze => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
+                View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
+                View::Space => workspace.space.as_ref().is_some_and(Space::is_ready),
                 View::Query => workspace.query.is_ready(),
                 View::Import => workspace.import.is_ready(),
             };
@@ -104,8 +109,33 @@ fn harness(app: App, look: Theme) -> Harness<'static, App> {
         .with_theme(look)
         .build_eframe(|cc| {
             theme::install(&cc.egui_ctx);
+            scene::install(&cc.egui_ctx, cc.wgpu_render_state.as_ref());
             app
         })
+}
+
+#[test]
+fn the_example_on_the_start_page_is_true() {
+    let mut shop = Shop::new("example");
+    let mut query = String::new();
+    for (stage, rows) in EXAMPLE {
+        query = if query.is_empty() { stage.into() } else { format!("{query} | {stage}") };
+        assert_eq!(shop.value(&format!("{query} | agg n = count()")), rows.to_string(), "{query}");
+    }
+}
+
+#[test]
+fn the_command_menu_opens_a_view_with_the_keyboard() {
+    let mut shop = Shop::new("command");
+    shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    shop.settle();
+    shop.ui.event(Event::Text("ord 3d".into()));
+    shop.settle();
+    shop.ui.key_press(Key::Enter);
+    shop.settle();
+    let workspace = shop.ui.state_mut().workspace();
+    assert_eq!(workspace.view, View::Space);
+    assert_eq!(workspace.records.as_ref().unwrap().collection, "orders");
 }
 
 #[test]
@@ -201,6 +231,30 @@ fn a_damaged_file_gives_a_message() {
 
 /// Writes the pictures of the documentation. It needs a graphics card.
 #[test]
+#[ignore = "it measures, and it needs --release"]
+fn measure_frames() {
+    let mut shop = Shop::with_theme("speed", Theme::Dark);
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    for view in ["Records", "Charts", "3D"] {
+        shop.click(view);
+        let start = Instant::now();
+        for _ in 0..200 {
+            shop.ui.step();
+        }
+        let layout = start.elapsed() / 200;
+        shop.ui.render().unwrap();
+        let start = Instant::now();
+        for _ in 0..20 {
+            // Without a step, the harness returns the last picture again.
+            shop.ui.step();
+            shop.ui.render().unwrap();
+        }
+        // This includes the copy of 4 million pixels to memory, which a window does not need.
+        println!("{view}: layout {layout:?}, picture with copy {:?}", start.elapsed() / 20);
+    }
+}
+
+#[test]
 #[ignore = "it changes docs/screenshots"]
 fn take_screenshots() {
     let mut start = harness(App::new(None), Theme::Light);
@@ -232,18 +286,27 @@ fn take_screenshots() {
 
     let mut dark = Shop::with_theme("dark", Theme::Dark);
     dark.go(Action::Browse { collection: "orders".into(), filter: String::new() });
-    dark.click("Analyze");
-    dark.save_picture("analyze.png");
-    dark.ui.get_by_label("Color").scroll_to_me();
+    dark.save_picture("records-dark.png");
+    dark.click("Charts");
+    dark.save_picture("charts.png");
+    dark.click("3D");
+    dark.save_picture("space.png");
+    for (layout, name) in
+        [(Layout::Stacks, "stacks"), (Layout::Flat, "flat"), (Layout::Ring, "year")]
+    {
+        dark.click(match layout {
+            Layout::Stacks => "Stacks",
+            Layout::Flat => "Flat",
+            _ => "Year",
+        });
+        dark.save_picture(&format!("{name}.png"));
+    }
+    dark.ui.key_press_modifiers(Modifiers::COMMAND, Key::K);
     dark.settle();
-    dark.ui.hover_at(egui::pos2(800.0, 500.0));
-    dark.ui.event(egui::Event::MouseWheel {
-        source: egui::MouseWheelSource::Wheel,
-        unit: egui::MouseWheelUnit::Point,
-        delta: Vec2::new(0.0, -2000.0),
-        phase: egui::TouchPhase::Move,
-        modifiers: Modifiers::NONE,
-    });
-    dark.settle();
-    dark.save_picture("scatter.png");
+    dark.save_picture("command.png");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    shop.save_picture("charts-light.png");
+    shop.click("3D");
+    shop.save_picture("space-light.png");
 }

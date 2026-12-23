@@ -989,6 +989,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui-phosphor"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "966e90c503befb165ac15d297a7b1ae6efdd57af6bed43aae1063d00eb15dd2c"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "egui-wgpu"
 version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1076,18 +1085,6 @@ dependencies = [
  "serde",
  "toml",
  "wgpu",
-]
-
-[[package]]
-name = "egui_plot"
-version = "0.39.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfd476159949f36461b3dd761c0c290413f9b13027c2f342e133eb6c64016c8f"
-dependencies = [
- "ahash",
- "egui",
- "emath",
- "nohash-hasher",
 ]
 
 [[package]]
@@ -1959,10 +1956,11 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 name = "lobster-app"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "eframe",
+ "egui-phosphor",
  "egui_extras",
  "egui_kittest",
- "egui_plot",
  "lobster-core",
  "lobster-import",
  "rfd",

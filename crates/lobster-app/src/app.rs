@@ -6,7 +6,7 @@ use eframe::egui::{Align2, Area, Frame, Id, Order, Ui, Vec2};
 use lobster_core::Database;
 
 use crate::start::Start;
-use crate::theme::palette;
+use crate::theme::{palette, shadow};
 use crate::workspace::Workspace;
 
 /// How long a message stays, in seconds.
@@ -88,11 +88,16 @@ impl App {
         let p = palette(ui);
         Area::new(Id::unique("notice"))
             .order(Order::Foreground)
-            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -20.0))
+            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -28.0))
             .show(ui.ctx(), |ui| {
-                Frame::new().fill(p.ink).corner_radius(8).inner_margin(12).show(ui, |ui| {
-                    ui.colored_label(p.surface, message);
-                });
+                Frame::new()
+                    .fill(p.ink)
+                    .corner_radius(12)
+                    .shadow(shadow(p, 32))
+                    .inner_margin(14)
+                    .show(ui, |ui| {
+                        ui.colored_label(p.base, message);
+                    });
             });
     }
 

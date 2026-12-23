@@ -4,8 +4,9 @@ use std::ops::Range;
 
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{
-    Button, Context, FontId, Key, Modifiers, RichText, Stroke, TextBuffer, TextEdit, Ui,
+    Context, FontId, Frame, Key, Modifiers, RichText, Stroke, TextBuffer, TextEdit, Ui,
 };
+use egui_phosphor::regular as icon;
 use lobster_core::{Database, Error, InputError, QueryOptions, QueryResult, Snapshot, stages};
 
 use crate::app::Action;
@@ -13,7 +14,8 @@ use crate::grid::{self, with_separators};
 use crate::plates::{self, Plate};
 use crate::suggest::{suggest, word_start};
 use crate::task::{Task, finished};
-use crate::theme::{Palette, palette, title};
+use crate::theme::{Palette, note, palette};
+use crate::ui::{Look, button, card, heading};
 
 /// More rows than this do not help a person, and they use much memory.
 const MAX_ROWS: usize = 100_000;
@@ -93,15 +95,16 @@ impl QueryView {
             self.counts = counts;
         }
         let p = palette(ui);
-        ui.label(title("Ask a query", 26.0));
+        heading(ui, "Ask a query");
         ui.add_space(4.0);
         // The editor must not get this key, because it would add a line.
         let run_key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
-        self.show_editor(ui, snapshot);
+        card(ui, |ui| self.show_editor(ui, snapshot));
         ui.horizontal(|ui| {
-            let run = Button::new(title("Run query", 14.5).color(p.on_color)).fill(p.live);
             let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
-            if ui.add(run).on_hover_text(shortcut).clicked() || run_key {
+            if button(ui, icon::PLAY, "Run query", Look::Main).on_hover_text(shortcut).clicked()
+                || run_key
+            {
                 self.start(ui.ctx(), db);
             }
             if self.running.is_some() {
@@ -160,8 +163,9 @@ impl QueryView {
             .id_salt("query")
             .hint_text("orders | where total > 100 | sort -total | take 10")
             .desired_width(f32::INFINITY)
-            .desired_rows(4)
-            .margin(12)
+            .desired_rows(2)
+            .margin(2)
+            .frame(Frame::NONE)
             .layouter(&mut layouter)
             .show(ui);
         let words = output.cursor_range.map(|cursor| {
@@ -201,7 +205,7 @@ impl QueryView {
         let scanned = with_separators(&stats.scanned.to_string());
         let plan = &stats.plan;
         let text = format!("{rows} rows{more} in {ms:.2} ms. Read {scanned} records: {plan}.");
-        ui.colored_label(p.muted, text);
+        ui.label(note(text, p));
     }
 
     /// Shows an error. Returns `true` when the user accepts the correction.
@@ -214,7 +218,7 @@ impl QueryView {
                 && let Some(span) = &input.span
                 && let Some(word) = correction(input)
                 && self.text == self.ran
-                && ui.button(format!("Use {word}")).clicked()
+                && button(ui, icon::CHECK, &format!("Use {word}"), Look::Quiet).clicked()
             {
                 fix = Some((span.clone(), word.to_owned()));
             }
@@ -263,6 +267,10 @@ fn highlight(text: &str, mark: Option<&Range<usize>>, p: &Palette) -> LayoutJob 
         let part = &text[stage.clone()];
         let len = part.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(part.len());
         names.push(stage.start..stage.start + len);
+        // `group` and `agg` are one stage with two names.
+        if let Some(at) = part.find("| agg ") {
+            names.push(stage.start + at + 2..stage.start + at + 5);
+        }
     }
     let mut cuts: Vec<usize> = names.iter().chain(mark).flat_map(|r| [r.start, r.end]).collect();
     cuts.extend([0, text.len()]);

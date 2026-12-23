@@ -58,9 +58,9 @@ pub fn show(ui: &mut Ui, plates: &[Plate], selected: Option<usize>) -> Option<us
         }
         let is_selected = selected == Some(i);
         let tint = 0.12 + 0.05 * (i % 2) as f32 + if response.hovered() { 0.08 } else { 0.0 };
-        let fill = if is_selected { p.live } else { mix(p.surface, p.live, tint) };
+        let fill = if is_selected { p.press } else { mix(p.raised, p.live, tint) };
         let ink = if is_selected { p.on_color } else { p.ink };
-        let border = Stroke::new(1.5, p.surface);
+        let border = Stroke::new(1.5, p.base);
         ui.painter().add(Shape::convex_polygon(outline(rect), fill, border));
         if response.has_focus() {
             let radius = CornerRadius::same(4);

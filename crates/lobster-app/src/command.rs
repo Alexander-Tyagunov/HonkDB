@@ -1,0 +1,218 @@
+//! The command menu: all places and actions behind one key.
+
+use eframe::egui::{
+    Align2, Area, Color32, Context, FontId, Frame, Id, Key, Margin, Modifiers, Order, Role,
+    ScrollArea, Sense, Stroke, TextEdit, ThemePreference, Ui, WidgetInfo, pos2, vec2,
+};
+use egui_phosphor::regular as icon;
+use lobster_core::Catalog;
+
+use crate::theme::{appear, icons, is_motion_reduced, medium, palette, reduce_motion, shadow};
+use crate::workspace::View;
+
+/// What a person can select in the menu.
+#[derive(Clone)]
+pub enum Command {
+    /// Shows a collection as a table, charts or a 3D view.
+    Open(String, View),
+    Go(View),
+    Query(String),
+    NewCollection,
+    Close,
+}
+
+#[derive(Default)]
+pub struct CommandMenu {
+    /// `None` when the menu is closed.
+    text: Option<String>,
+    selected: usize,
+    /// Each opening gets its own movement.
+    opened: u64,
+}
+
+struct Entry {
+    icon: &'static str,
+    name: String,
+    /// `None` changes the look, which the menu does itself.
+    command: Option<Command>,
+}
+
+const THEME: &str = "Change between dark and light";
+const MOTION: &str = "Reduce motion";
+const MOTION_ON: &str = "Allow motion";
+
+impl CommandMenu {
+    pub fn open(&mut self) {
+        self.text = Some(String::new());
+        self.selected = 0;
+        self.opened += 1;
+    }
+
+    /// Opens the menu with its key and shows it. Returns the selected command.
+    pub fn show(&mut self, ctx: &Context, catalog: &Catalog) -> Option<Command> {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
+            if self.text.is_some() { self.text = None } else { self.open() }
+        }
+        let text = self.text.clone()?;
+        let entries = find(catalog, &text, is_motion_reduced(ctx));
+        self.selected = self.selected.min(entries.len().saturating_sub(1));
+        let mut chosen = None;
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) && self.selected + 1 < entries.len() {
+                self.selected += 1;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                self.selected = self.selected.saturating_sub(1);
+            }
+            if i.consume_key(Modifiers::NONE, Key::Enter) && !entries.is_empty() {
+                chosen = Some(self.selected);
+            }
+        });
+        let on = appear(ctx, Id::unique(("command menu", self.opened)), 0.16);
+        let screen = ctx.content_rect();
+        let shade = Area::new(Id::unique("command shade")).order(Order::Foreground);
+        let outside = shade.fixed_pos(screen.min).show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let color = Color32::from_rgba_unmultiplied(3, 6, 16, 150).gamma_multiply(on);
+            ui.painter().rect_filled(rect, 0.0, color);
+            response
+        });
+        let menu = Area::new(Id::unique("command menu"))
+            .order(Order::Tooltip)
+            .fixed_pos(pos2(screen.center().x - 300.0, screen.top() + 108.0 + 10.0 * (1.0 - on)));
+        menu.show(ctx, |ui| {
+            ui.set_opacity(on);
+            let p = palette(ui);
+            let frame = Frame::new()
+                .fill(p.overlay)
+                .stroke(Stroke::new(1.0, p.line.lerp_to_gamma(p.live, 0.3)))
+                .corner_radius(18)
+                .shadow(shadow(p, 64))
+                .inner_margin(Margin::same(10));
+            frame.show(ui, |ui| {
+                ui.set_width(580.0);
+                chosen = self.show_input(ui, &entries).or(chosen);
+            });
+        });
+        if outside.inner.clicked() || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.text = None;
+            return None;
+        }
+        let entry = entries.into_iter().nth(chosen?)?;
+        self.text = None;
+        if entry.command.is_none() {
+            change_look(ctx, &entry.name);
+        }
+        entry.command
+    }
+
+    fn show_input(&mut self, ui: &mut Ui, entries: &[Entry]) -> Option<usize> {
+        let p = palette(ui);
+        let text = self.text.as_mut()?;
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(
+                eframe::egui::RichText::new(icon::MAGNIFYING_GLASS)
+                    .family(icons())
+                    .size(18.0)
+                    .color(p.muted),
+            );
+            let input = TextEdit::singleline(text)
+                .id_salt("command")
+                .frame(Frame::NONE)
+                .font(FontId::proportional(17.0))
+                .hint_text("Go to a collection, or type a query with |")
+                .desired_width(f32::INFINITY)
+                .margin(Margin::symmetric(4, 8))
+                .align(Align2::LEFT_CENTER);
+            let input = ui.add(input);
+            if input.changed() {
+                self.selected = 0;
+            }
+            input.request_focus();
+        });
+        ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0, p.line));
+        ui.add_space(8.0);
+        let mut chosen = None;
+        ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (i, entry) in entries.iter().enumerate() {
+                let size = vec2(ui.available_width(), 38.0);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &entry.name));
+                // The keys keep the selection while the pointer does not move.
+                if response.hovered() && ui.input(|i| i.pointer.is_moving()) {
+                    self.selected = i;
+                }
+                let is_selected = self.selected == i;
+                if is_selected {
+                    ui.painter().rect_filled(rect, 10.0, p.live.gamma_multiply(0.18));
+                    response.scroll_to_me(None);
+                }
+                let y = rect.center().y;
+                let ink = if is_selected { p.live } else { p.muted };
+                let font = FontId::new(17.0, icons());
+                let at = pos2(rect.left() + 21.0, y);
+                ui.painter().text(at, Align2::CENTER_CENTER, entry.icon, font, ink);
+                let at = pos2(rect.left() + 42.0, y);
+                let font = FontId::new(14.0, medium());
+                ui.painter().text(at, Align2::LEFT_CENTER, &entry.name, font, p.ink);
+                if response.clicked() {
+                    chosen = Some(i);
+                }
+            }
+            if entries.is_empty() {
+                ui.label("Nothing has this name.");
+            }
+        });
+        chosen
+    }
+}
+
+fn change_look(ctx: &Context, name: &str) {
+    if name == THEME {
+        let is_dark = ctx.global_style().visuals.dark_mode;
+        ctx.set_theme(if is_dark { ThemePreference::Light } else { ThemePreference::Dark });
+    } else {
+        reduce_motion(ctx, name == MOTION);
+    }
+}
+
+/// The entries that have all the words of the text.
+fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
+    let entry = |icon, name: String, command| Entry { icon, name, command };
+    if text.contains('|') {
+        let query = text.trim().to_owned();
+        let name = format!("Run {query}");
+        return vec![entry(icon::PLAY, name, Some(Command::Query(query)))];
+    }
+    let mut all = Vec::new();
+    for collection in &catalog.collections {
+        let name = &collection.name;
+        for (icon, what, view) in [
+            (icon::TABLE, "", View::Records),
+            (icon::CHART_LINE_UP, " as charts", View::Charts),
+            (icon::CUBE, " in 3D", View::Space),
+        ] {
+            let command = Command::Open(name.clone(), view);
+            all.push(entry(icon, format!("{name}{what}"), Some(command)));
+        }
+    }
+    let motion = if is_reduced { MOTION_ON } else { MOTION };
+    all.extend([
+        entry(icon::TERMINAL_WINDOW, "Write a query".into(), Some(Command::Go(View::Query))),
+        entry(icon::DOWNLOAD_SIMPLE, "Import a file".into(), Some(Command::Go(View::Import))),
+        entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
+        entry(icon::MOON, THEME.into(), None),
+        entry(icon::WIND, motion.into(), None),
+        entry(icon::SIGN_OUT, "Close database".into(), Some(Command::Close)),
+    ]);
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    let fits = |e: &Entry| words.iter().all(|word| e.name.to_lowercase().contains(word));
+    let mut found: Vec<Entry> = all.into_iter().filter(fits).collect();
+    // A name that starts with the text comes first.
+    let start = words.first().cloned().unwrap_or_default();
+    found.sort_by_key(|e| !e.name.to_lowercase().starts_with(&start));
+    found
+}
