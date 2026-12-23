@@ -46,8 +46,12 @@ This also closes a gap of today: "an old page at its own place is not found" in
 - 16 bytes for each child in a branch page. With short keys, a branch then has about half as many
   children. A large file can need one more level.
 - Time for each page that is read from or written to the disk. Pages in the cache are not encrypted, so
-  a read from the cache costs nothing more. **Not measured yet**: measure this first, and stop when a
-  commit gets more than 10% slower.
+  a read from the cache costs nothing more. Stop when a commit gets more than 10% slower.
+- Measured on an Apple M1 Pro with `aws-lc-rs` 1.20.0, for the encryption alone, without a prototype of
+  the engine: 6.1 µs to write a page and 3.8 µs to read one. A commit of one record takes 7.7 ms there,
+  so 20 pages would add about 1.6%. To read all 1,321 pages of the demo from the disk takes 5 ms more.
+  AES-256-GCM needs 2.9 µs and 0.6 µs.
+- The key from a password: 106 ms with 64 MiB and 3 passes, one time for each open.
 - One new library for Argon2id in `lobster-core`. `lobster-store` keeps using only `std`: it gets the
   encryption as a trait, as it gets the storage today.
 
@@ -57,9 +61,15 @@ This also closes a gap of today: "an old page at its own place is not found" in
 - **An old copy of the complete file.** All its tags fit each other. Only a number outside the file can
   show this. `lobster check` can print the commit number, and a person can compare it.
 - Exports, and the text that an agent or the app shows.
-- A lost password. Nobody can open the file then, also not us. The program must say this clearly before
+- **A lost password or key file.** Nobody can open the file then, also not us. The program must say this clearly before
   it makes the file.
 - A backup has the same data key as its source. A new password does not lock an old backup.
+
+## A new password or key
+
+- A new password writes only the encrypted data key again. It takes one commit.
+- When somebody knows the data key, a new password does not help. `lobster compact` with a new data key
+  writes a new file with all pages. The old file and its backups stay readable with the old key.
 
 ## Other ways, and why not
 
