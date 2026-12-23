@@ -163,7 +163,13 @@ impl RecordPanel {
             } else if matches!(field.ty, Type::Link(_)) {
                 answer.actions.extend(grid::cell(ui, snapshot, value, &field.ty));
             } else {
-                ui.label(RichText::new(grid::text(value)).size(15.0));
+                let text = match &field.ty {
+                    Type::Money(currency) => {
+                        format!("{} {currency}", with_separators(&value.show(&field.ty)))
+                    }
+                    _ => grid::text(value),
+                };
+                ui.label(RichText::new(text).size(15.0));
             }
         }
     }

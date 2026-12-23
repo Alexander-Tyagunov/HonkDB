@@ -39,6 +39,7 @@ would lose the last commit.
 |---|---|
 | `choices` | fields with a fixed list of values |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
+| `money` | fields with amounts of one currency |
 | `rules` | fields that are required or unique, or have a default value or automatic numbers |
 
 ## Versions
@@ -175,6 +176,7 @@ ends early has null in the remaining fields.
 
 - decimal: a count of 10^-9 units. date: days from 1970-01-01.
 - timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.
+- money: a decimal, with at most the digits of its currency. The type in the schema is `money EUR`.
 - choice: its number, as an int. A number that is not in the list is damage.
 
 ### Index keys
@@ -182,7 +184,7 @@ ends early has null in the remaining fields.
 The byte order of a key is the order of the values. A key starts with 0 for null, or with 1
 and then the value:
 
-- int, decimal, date, timestamp: big-endian with the sign bit inverted (8, 16, 4, 8 bytes).
+- int, decimal, money, date, timestamp: big-endian with the sign bit inverted (8, 16, 16, 4, 8 bytes).
 - float: big-endian bits; a negative number has all bits inverted, others only the sign bit.
 - choice: its position in the list from 0, as 2 bytes. A list with a new order builds the index again.
 - bool: one byte. string: the bytes, with `00` written as `00 FF`, and `00 00` at the end.

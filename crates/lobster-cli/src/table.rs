@@ -2,13 +2,17 @@
 
 use std::io::{self, Write};
 
-use lobster_core::{QueryResult, Type};
+use lobster_core::{QueryResult, Type, Value};
 
 const MAX_WIDTH: usize = 40;
 
 pub fn print(result: &QueryResult, out: &mut impl Write) -> io::Result<()> {
     let header = result.columns.iter().map(|c| c.name.clone()).collect();
-    let rows = result.rows.iter().map(|row| row.iter().map(|v| shorten(&v.to_string())).collect());
+    let cells = |row: &Vec<Value<'static>>| {
+        let cells = row.iter().zip(&result.columns);
+        cells.map(|(value, column)| shorten(&value.show(&column.ty))).collect()
+    };
+    let rows = result.rows.iter().map(cells);
     let lines: Vec<Vec<String>> = std::iter::once(header).chain(rows).collect();
     let widths: Vec<usize> = (0..result.columns.len())
         .map(|i| lines.iter().map(|line| line[i].chars().count()).max().unwrap_or(0))
@@ -16,8 +20,10 @@ pub fn print(result: &QueryResult, out: &mut impl Write) -> io::Result<()> {
     for (n, line) in lines.iter().enumerate() {
         let mut text = String::new();
         for ((cell, &width), column) in line.iter().zip(&widths).zip(&result.columns) {
-            let number =
-                matches!(column.ty, Type::Int | Type::Float | Type::Decimal | Type::Link(_));
+            let number = matches!(
+                column.ty,
+                Type::Int | Type::Float | Type::Decimal | Type::Money(_) | Type::Link(_)
+            );
             let cell =
                 if number { format!("{cell:>width$}  ") } else { format!("{cell:<width$}  ") };
             text.push_str(&cell);

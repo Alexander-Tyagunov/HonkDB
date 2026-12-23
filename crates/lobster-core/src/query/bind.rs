@@ -173,9 +173,12 @@ impl<'c> Binder<'c> {
         let (expr, ty) = typed.map_or((None, None), |(expr, ty)| (Some(expr), ty));
         let ty = match (func, ty) {
             (AggFunc::Count, _) => Type::Int,
-            (AggFunc::Sum, Some(ty @ (Type::Int | Type::Decimal | Type::Float))) => ty,
+            (
+                AggFunc::Sum,
+                Some(ty @ (Type::Int | Type::Decimal | Type::Float | Type::Money(_))),
+            ) => ty,
             (AggFunc::Avg, Some(Type::Float)) => Type::Float,
-            (AggFunc::Avg, Some(Type::Int | Type::Decimal)) => Type::Decimal,
+            (AggFunc::Avg, Some(Type::Int | Type::Decimal | Type::Money(_))) => Type::Decimal,
             (AggFunc::Min | AggFunc::Max, Some(ty)) if ty != Type::Json => ty,
             (_, ty) => {
                 let ty = ty.map_or("null".to_owned(), |ty| ty.to_string());
@@ -304,12 +307,18 @@ impl<'c> Binder<'c> {
         let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
         let ty = match (&l.1, &r.1) {
             (None, other) | (other, None) => other.clone(),
-            (Some(a), Some(b)) if is_number(a) && is_number(b) => Some(match (a, b) {
-                (Type::Float, _) | (_, Type::Float) => Type::Float,
-                (Type::Decimal, _) | (_, Type::Decimal) => Type::Decimal,
-                _ if op == BinaryOp::Div => Type::Decimal,
-                _ => Type::Int,
-            }),
+            (Some(a), Some(b)) if is_number(a) && is_number(b) && can_calculate(op, a, b) => {
+                Some(match (a, b) {
+                    (Type::Money(_), Type::Money(_)) if op != BinaryOp::Div => a.clone(),
+                    (Type::Money(_), Type::Money(_)) => Type::Decimal,
+                    (Type::Float, _) | (_, Type::Float) => Type::Float,
+                    (Type::Decimal | Type::Money(_), _) | (_, Type::Decimal | Type::Money(_)) => {
+                        Type::Decimal
+                    }
+                    _ if op == BinaryOp::Div => Type::Decimal,
+                    _ => Type::Int,
+                })
+            }
             (Some(Type::Date), Some(Type::Date)) if op == BinaryOp::Sub => Some(Type::Int),
             (Some(a), Some(Type::Int))
                 if moment(a) && matches!(op, BinaryOp::Add | BinaryOp::Sub) =>
@@ -434,6 +443,14 @@ impl<'c> Binder<'c> {
             arg => Expr::Call(func, Box::new(arg)),
         };
         Ok((expr, Some(result)))
+    }
+}
+
+/// Amounts of one currency have a sum, a difference and a ratio, but no product.
+fn can_calculate(op: BinaryOp, a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Money(a), Type::Money(b)) => a == b && op != BinaryOp::Mul,
+        _ => true,
     }
 }
 

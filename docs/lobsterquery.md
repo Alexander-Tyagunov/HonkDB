@@ -75,6 +75,9 @@ customers | where email starts_with "ada" or name contains "Ada"
 - A decimal is exact and has nine digits after the point. Division rounds the last digit.
 - A date plus or minus an int moves by days. A date minus a date gives days.
 - Text comparison uses upper and lower case. Use `lower(name)` to ignore them.
+- `money EUR` is an exact amount. Amounts of one currency have a sum, a difference and a ratio. Two
+  currencies together are an error. A calculation with another number, such as `total * 1.19`, gives a
+  decimal: use `round(total * 1.19, 2)`.
 - A choice compares with a text: `status = "paid"`. A name that is not in the list is an error. `<`,
   `>`, `sort`, `min` and `max` use the order of the list; `lower(status)` gives text.
 - Aggregates ignore null. The sum of no values is 0; the other results are null.

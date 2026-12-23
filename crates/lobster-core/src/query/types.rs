@@ -48,8 +48,10 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Exp
         (Some(a), Some(b)) => {
             let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
             let id = |ty: &Type| matches!(ty, Type::Link(_));
+            let currencies =
+                |a: &Type, b: &Type| matches!((a, b), (Type::Money(_), Type::Money(_)));
             a == b
-                || (is_number(&a) || id(&a)) && (is_number(&b) || id(&b))
+                || !currencies(&a, &b) && (is_number(&a) || id(&a)) && (is_number(&b) || id(&b))
                 || moment(&a) && moment(&b)
         }
     };
@@ -61,6 +63,8 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span) -> Result<(Expr, Exp
     let mut error = InputError::new(format!("cannot compare {a} with {b}"));
     if a.starts_with("choice") || b.starts_with("choice") {
         error = error.hint("lower(x) makes text from a choice, which you can compare with text");
+    } else if a.starts_with("money") && b.starts_with("money") {
+        error = error.hint("amounts of two currencies need an exchange rate");
     } else if a == "string" || b == "string" {
         error = error.hint(match a == b || a.starts_with("link") || b.starts_with("link") {
             true => "a link is an id; compare a field of it: customer.name = \"Ada\"",
@@ -86,7 +90,7 @@ fn coerce(value: Value<'static>, to: &Type, span: &Span) -> Result<Value<'static
         (Value::Str(name), Type::Choice(choices)) => {
             choices.find(name).map_err(|error| error.at(span.clone()))?.into_owned()
         }
-        (Value::Int(v), Type::Decimal) => Value::Decimal(Decimal::from(*v)),
+        (Value::Int(v), Type::Decimal | Type::Money(_)) => Value::Decimal(Decimal::from(*v)),
         (Value::Int(_) | Value::Decimal(_), Type::Float) => {
             value.as_f64().map_or(value, Value::Float)
         }
@@ -117,5 +121,5 @@ pub(super) fn is_text(ty: Option<&Type>) -> bool {
 }
 
 pub(super) fn is_number(ty: &Type) -> bool {
-    matches!(ty, Type::Int | Type::Float | Type::Decimal)
+    matches!(ty, Type::Int | Type::Float | Type::Decimal | Type::Money(_))
 }

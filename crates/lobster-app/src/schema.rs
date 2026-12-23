@@ -21,6 +21,7 @@ const SIMPLE_TYPES: [Type; 8] = [
 
 const CHOICE: &str = "Choice";
 const NUMBER: &str = "Automatic number";
+const MONEY: &str = "Money";
 
 /// The name of a type for people.
 pub fn type_name(ty: &Type) -> String {
@@ -35,6 +36,7 @@ pub fn type_name(ty: &Type) -> String {
         Type::Json => "JSON".into(),
         Type::Link(target) => format!("Link to {target}"),
         Type::Choice(_) => CHOICE.into(),
+        Type::Money(currency) => format!("{MONEY} in {currency}"),
     }
 }
 
@@ -71,6 +73,8 @@ enum Details {
     Choices(String),
     /// The template of the automatic numbers.
     Numbers(String),
+    /// The code of the currency.
+    Money(String),
 }
 
 impl NewField {
@@ -85,6 +89,7 @@ impl NewField {
             Details::None => type_name(ty),
             Details::Choices(_) => CHOICE.into(),
             Details::Numbers(_) => NUMBER.into(),
+            Details::Money(_) => MONEY.into(),
         };
         let picker = ComboBox::from_id_salt(("new field", i)).width(170.0).selected_text(shown);
         picker.show_ui(ui, |ui| {
@@ -98,6 +103,10 @@ impl NewField {
             if ui.selectable_label(is_choice, CHOICE).clicked() && !is_choice {
                 self.details = Details::Choices(String::new());
             }
+            let is_money = matches!(self.details, Details::Money(_));
+            if ui.selectable_label(is_money, MONEY).clicked() && !is_money {
+                self.details = Details::Money("EUR".into());
+            }
             let is_number = matches!(self.details, Details::Numbers(_));
             if ui.selectable_label(is_number, NUMBER).clicked() && !is_number {
                 self.details = Details::Numbers("INV-{year}-{0000}".into());
@@ -110,6 +119,7 @@ impl NewField {
         match &self.details {
             Details::None => {}
             Details::Choices(names) => field.ty = Type::Choice(format!("[{names}]").parse()?),
+            Details::Money(code) => field.ty = Type::Money(code.trim().parse()?),
             Details::Numbers(template) => {
                 field.ty = Type::String;
                 field = field.auto(template);
@@ -174,6 +184,7 @@ impl NewCollection {
                     Details::Choices(names) => {
                         ("Choices, in their order", names, "draft, sent, paid")
                     }
+                    Details::Money(code) => ("Currency", code, "EUR"),
                     Details::Numbers(text) => ("Numbers look like", text, "INV-{year}-{0000}"),
                 };
                 ui.horizontal(|ui| {

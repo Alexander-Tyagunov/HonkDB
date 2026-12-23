@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::error::InputError;
-use crate::{Choices, Date, Decimal, Timestamp};
+use crate::{Choices, Currency, Date, Decimal, Timestamp};
 
 /// The type of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ pub enum Type {
     Int,
     /// A 64-bit float.
     Float,
-    /// An exact number with nine digits after the point. Use it for money.
+    /// An exact number with nine digits after the point.
     Decimal,
     /// `true` or `false`.
     Bool,
@@ -36,6 +36,8 @@ pub enum Type {
     Link(String),
     /// One of a fixed list of texts.
     Choice(Choices),
+    /// An exact amount of a currency.
+    Money(Currency),
 }
 
 impl fmt::Display for Type {
@@ -51,6 +53,7 @@ impl fmt::Display for Type {
             Self::Json => "json",
             Self::Link(target) => return write!(f, "link {target}"),
             Self::Choice(choices) => return choices.fmt(f),
+            Self::Money(currency) => return write!(f, "money {currency}"),
         })
     }
 }
@@ -76,7 +79,7 @@ impl FromStr for Type {
     type Err = InputError;
 
     fn from_str(text: &str) -> Result<Self, InputError> {
-        const NAMES: [&str; 10] = [
+        const NAMES: [&str; 11] = [
             "string",
             "int",
             "float",
@@ -87,6 +90,7 @@ impl FromStr for Type {
             "json",
             "link <collection>",
             "choice [<name>, <name>]",
+            "money <currency>",
         ];
         Ok(match text {
             "string" => Self::String,
@@ -98,6 +102,7 @@ impl FromStr for Type {
             "timestamp" => Self::Timestamp,
             "json" => Self::Json,
             _ if text.starts_with("choice") => Self::Choice(text["choice".len()..].parse()?),
+            _ if text.starts_with("money ") => Self::Money(text["money ".len()..].trim().parse()?),
             _ => match text.strip_prefix("link ") {
                 Some(target) => Self::Link(target.trim().to_owned()),
                 None => return Err(InputError::unknown("type", text, NAMES)),
@@ -197,6 +202,7 @@ impl<'a> Value<'a> {
             | (Type::Json, Self::Json(_)) => true,
             (Type::Link(_), Self::Int(id)) => *id > 0,
             (Type::Float, Self::Float(v)) => v.is_finite(),
+            (Type::Money(currency), Self::Decimal(amount)) => currency.fits(*amount),
             (Type::Choice(choices), Self::Choice(i, name)) => choices.has(*i, name),
             _ => false,
         }
@@ -222,6 +228,7 @@ impl<'a> Value<'a> {
             Type::Int | Type::Link(_) => text.parse().ok().map(Self::Int),
             Type::Float => text.parse().ok().filter(|v: &f64| v.is_finite()).map(Self::Float),
             Type::Decimal => text.parse().ok().map(Self::Decimal),
+            Type::Money(_) => text.parse().ok().map(Self::Decimal).filter(|v| v.fits(ty)),
             Type::Bool => match text {
                 "true" => Some(Self::Bool(true)),
                 "false" => Some(Self::Bool(false)),
@@ -246,11 +253,12 @@ impl<'a> Value<'a> {
             (Json::Number(n), Type::Float) => {
                 n.as_f64().map(Self::Float).ok_or_else(|| mismatch(&n.to_string(), ty))
             }
-            (Json::Number(n), Type::Decimal) => n
+            (Json::Number(n), Type::Decimal | Type::Money(_)) => n
                 .as_i64()
                 .map(Decimal::from)
                 .or_else(|| n.as_f64().and_then(Decimal::from_f64))
                 .map(Self::Decimal)
+                .filter(|v| v.fits(ty))
                 .ok_or_else(|| mismatch(&n.to_string(), ty)),
             (Json::Number(n), Type::Int | Type::Link(_)) => {
                 n.as_i64().map(Self::Int).ok_or_else(|| mismatch(&n.to_string(), ty))
@@ -307,6 +315,10 @@ fn mismatch(found: &str, ty: &Type) -> InputError {
         Type::Date => error.hint("write a date as 2025-01-31"),
         Type::Timestamp => error.hint("write a timestamp as 2025-01-31T10:30:00Z"),
         Type::Decimal => error.hint("a decimal has at most 9 digits after the point"),
+        Type::Money(currency) => error.hint(format!(
+            "write only the number, with at most {} digits after the point",
+            currency.digits()
+        )),
         Type::Bool => error.hint("use true or false"),
         Type::Choice(_) => error.hint("write the name of the choice"),
         Type::Link(target) => error.hint(format!("a link is the id of a record in {target}")),

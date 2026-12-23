@@ -120,7 +120,7 @@ seed.
 | F4 | Defaults and computed fields | open |
 | F5 | Automatic numbers without gaps | done, but the fuzz run is open |
 | F6 | Zone of the database, date functions, `appointment` | open |
-| F7 | Money | open |
+| F7 | Money | one currency for a field done; a currency for each value open |
 | F8 | Files | open |
 | F9 | Trash, history, undo and dry run | open |
 | F10 | Triggers, schedules, webhooks, roles and row rules | open |

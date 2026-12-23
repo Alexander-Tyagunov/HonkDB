@@ -13,7 +13,7 @@ const HEADER_HEIGHT: f32 = 38.0;
 
 /// Returns `true` for types that align to the right.
 pub fn is_number(ty: &Type) -> bool {
-    matches!(ty, Type::Int | Type::Float | Type::Decimal)
+    matches!(ty, Type::Int | Type::Float | Type::Decimal | Type::Money(_))
 }
 
 /// The text of a value. Null is empty.
@@ -61,6 +61,7 @@ pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> O
                 action = Some(Action::ShowRecord { collection: target.clone(), id });
             }
         }
+        (Type::Money(_), Value::Decimal(_)) => plain(ui, with_separators(&value.show(ty))),
         (Type::Int | Type::Decimal, value) => plain(ui, text(value)),
         (_, value) => plain(ui, text(value).replace('\n', " ")),
     }
@@ -83,6 +84,7 @@ fn type_icon(ty: &Type) -> &'static str {
         Type::Json => icon::BRACKETS_CURLY,
         Type::Link(_) => icon::LINK_SIMPLE,
         Type::Choice(_) => icon::LIST_BULLETS,
+        Type::Money(_) => icon::MONEY,
     }
 }
 

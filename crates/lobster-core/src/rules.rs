@@ -13,7 +13,7 @@ use crate::writer::Writer;
 use crate::{Collection, Date, Field, Result, Timestamp, Type, Value, keys};
 
 /// The number of ids in an error about records that break a rule.
-const SHOWN: usize = 10;
+pub(crate) const SHOWN: usize = 10;
 
 /// One transaction can have this number of values that are temporarily in two records.
 const MAX_DOUBTS: usize = 1 << 16;
@@ -163,6 +163,9 @@ impl Writer<'_> {
         if fields.iter().any(|field| matches!(field.ty, Type::Choice(_))) {
             self.txn.use_feature(Feature::Choices)?;
         }
+        if fields.iter().any(|field| matches!(field.ty, Type::Money(_))) {
+            self.txn.use_feature(Feature::Money)?;
+        }
         if fields.iter().any(Field::has_rules) {
             self.txn.use_feature(Feature::Rules)?;
         }
@@ -283,7 +286,7 @@ pub(crate) fn check_required(collection: &Collection, values: &[Value<'_>]) -> R
     }
 }
 
-fn broken(count: u64, ids: &[u64], what: &str) -> Result<()> {
+pub(crate) fn broken(count: u64, ids: &[u64], what: &str) -> Result<()> {
     if count == 0 {
         return Ok(());
     }

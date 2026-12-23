@@ -67,7 +67,8 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
-`create_collection`, `create_index`, `set_rules`, `set_choices` and `set_numbers` change the schema:
+`create_collection`, `create_index`, `set_rules`, `set_choices`, `set_numbers` and
+`set_currency` change the schema:
 
 ```json
 {"changes": [
@@ -97,6 +98,9 @@ A write is one transaction: the server saves all changes in the list, or none.
 - `set_numbers` starts this for an existing field, after the highest number in its records:
   `{"op": "set_numbers", "collection": "bills", "field": "number", "auto": "INV-{year}-{0000}"}`. Without
   `auto`, it stops the numbers. Then a client with a `write` token can change and delete the records.
+- `"type": "money EUR"` is an exact amount. An amount with more digits than the currency has is an error.
+  `{"op": "set_currency", "collection": "bills", "field": "total", "currency": "EUR"}` changes a decimal
+  field to this type.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

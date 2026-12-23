@@ -250,7 +250,8 @@ fn examples(collection: &Collection) -> Vec<String> {
     let mut queries = vec![format!("{name} | sort -id | take 20")];
     let is_date = |f: &&Field| matches!(f.ty, Type::Date | Type::Timestamp);
     if let Some(date) = collection.fields.iter().find(is_date) {
-        let amount = collection.fields.iter().find(|f| matches!(f.ty, Type::Decimal | Type::Float));
+        let is_amount = |ty: &Type| matches!(ty, Type::Decimal | Type::Money(_) | Type::Float);
+        let amount = collection.fields.iter().find(|f| is_amount(&f.ty));
         let total = amount.map_or("n = count()".into(), |f| format!("total = sum({})", f.name));
         queries.push(format!("{name} | group month = month({}) | agg {total}", date.name));
     } else if let Some(link) = collection.fields.iter().find(|f| matches!(f.ty, Type::Link(_))) {

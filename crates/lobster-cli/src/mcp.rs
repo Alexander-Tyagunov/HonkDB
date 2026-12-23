@@ -153,7 +153,8 @@ fn write_tool() -> Tool {
                     "properties": {
                         "op": { "enum": [
                             "insert", "update", "delete", "create_collection", "create_index",
-                            "set_rules", "set_choices", "set_numbers"
+                            "set_rules", "set_choices", "set_numbers",
+                            "set_currency"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
@@ -176,6 +177,10 @@ fn write_tool() -> Tool {
                             "type": "string",
                             "description": "For set_numbers: a template such as INV-{year}-{0000}. Without it, the numbers stop"
                         },
+                        "currency": {
+                            "type": "string",
+                            "description": "For set_currency on a decimal field, such as EUR"
+                        },
                         "choices": {
                             "type": "array", "items": { "type": "string" },
                             "description": "For set_choices: the complete new list, in the order for sorting. The field is a choice or a string"
@@ -193,7 +198,7 @@ fn write_tool() -> Tool {
                                     "name": { "type": "string" },
                                     "type": {
                                         "type": "string",
-                                        "description": "string, int, float, decimal, bool, date, timestamp, json, 'link <collection>', or 'choice [draft, sent, paid]' for a fixed list of texts"
+                                        "description": "string, int, float, decimal, 'money EUR' (exact, with a currency of ISO 4217), bool, date, timestamp, json, 'link <collection>', or 'choice [draft, sent, paid]' for a fixed list of texts"
                                     },
                                     "indexed": { "type": "boolean" },
                                     "required": {

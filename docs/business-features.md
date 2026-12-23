@@ -39,7 +39,7 @@ collection invoices
 | Dates | type, `year` `month` `round`, plus and minus days | month steps, weeks, quarters, workdays | F |
 | Timestamps and time zones | UTC only; `today()` is the UTC day | zone of the database, `date(t, zone)`, `appointment` type | F |
 | Choices (enums) | `choice [...]` with stable numbers and an order | make a list from a file at import | F |
-| Money | exact decimal, 9 digits | `money EUR`, and `money` with a currency for each value | F |
+| Money | `money EUR`, exact | `money` with a currency for each value | F |
 | Required, unique, checks | `required`, `unique`; links must exist | `unique` over more fields, `check` | F |
 | Defaults and computed fields | `= value`, `= today()`, `= now()` | `= expression` and `:= expression` | F |
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps | the year in the zone of the database, not UTC | F |

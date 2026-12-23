@@ -204,8 +204,14 @@ fn show_chart(ui: &mut Ui, chart: &Chart) -> Option<Action> {
 /// The sum of the first amount, or the number of records.
 fn first_measure(schema: &Collection) -> Measure {
     let is_additive = |name: &str| !NOT_ADDITIVE.iter().any(|word| name.contains(word));
-    let number = [Type::Decimal, Type::Float, Type::Int]
+    let kinds: [fn(&Type) -> bool; 4] = [
+        |ty| matches!(ty, Type::Money(_)),
+        |ty| *ty == Type::Decimal,
+        |ty| *ty == Type::Float,
+        |ty| *ty == Type::Int,
+    ];
+    let number = kinds
         .into_iter()
-        .find_map(|ty| schema.fields.iter().find(|f| f.ty == ty && is_additive(&f.name)));
+        .find_map(|is_kind| schema.fields.iter().find(|f| is_kind(&f.ty) && is_additive(&f.name)));
     number.map_or(Measure::Count, |field| Measure::Sum(field.name.clone()))
 }

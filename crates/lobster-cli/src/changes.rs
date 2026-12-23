@@ -37,6 +37,12 @@ enum Change {
         field: String,
         auto: Option<String>,
     },
+    /// Changes a decimal field to amounts of a currency.
+    SetCurrency {
+        collection: String,
+        field: String,
+        currency: String,
+    },
     /// Changes the list of a choice field, or gives a list to a text field.
     SetChoices {
         collection: String,
@@ -125,6 +131,9 @@ impl Changes {
                 }
                 Change::SetNumbers { collection, field, auto } => {
                     writer.set_numbers(collection, field, auto.as_deref())
+                }
+                Change::SetCurrency { collection, field, currency } => {
+                    writer.set_currency(collection, field, currency)
                 }
                 Change::SetChoices { collection, field, choices, replace } => {
                     writer.set_choices(collection, field, choices, replace)

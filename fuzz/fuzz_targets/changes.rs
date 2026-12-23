@@ -30,6 +30,7 @@ fuzz_target!(|bytes: &[u8]| {
         ("i", Type::Bool),
         ("j", "choice [x, y, z]".parse().unwrap()),
         ("k", Type::String),
+        ("l", "money EUR".parse().unwrap()),
     ];
     let mut writer = db.write().unwrap();
     let fields = types.iter().map(|(name, ty)| Field::new(*name, ty.clone())).collect();
