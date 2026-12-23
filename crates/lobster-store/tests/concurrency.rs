@@ -74,7 +74,24 @@ fn snapshots_stay_consistent_while_pages_are_reused() {
         }
         done.store(true, Ordering::Relaxed);
     });
-    let report = store.check().unwrap();
-    // Without reuse, 200 commits would leave thousands of free pages.
-    assert!(report.free < 2000, "{report:?}");
+    // How many pages are free now depends on how long the readers held their snapshots.
+    // Without readers, commits must reuse these pages, so that the file stops growing.
+    let count = |store: &Store| {
+        let report = store.check().unwrap();
+        report.live + report.free
+    };
+    let before = count(&store);
+    for i in 0..200u64 {
+        let mut txn = store.write().unwrap();
+        for id in 0..ACCOUNTS / 10 {
+            let key = (id * 10).to_be_bytes();
+            let value = txn.tree("accounts").unwrap().get(&key).unwrap().unwrap().to_vec();
+            txn.put("accounts", &key, &value).unwrap();
+        }
+        txn.put("rounds", b"last", &i.to_le_bytes()).unwrap();
+        txn.commit().unwrap();
+    }
+    let after = count(&store);
+    // 200 commits write thousands of pages.
+    assert!(after < before + 200, "from {before} to {after} pages");
 }
