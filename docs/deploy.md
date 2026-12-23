@@ -231,8 +231,10 @@ upload: one hour with the timer as it is.
 | --- | --- |
 | Steps 2, 3 and 5: the image, its start with these options, tokens, stop, restore | Ran in Docker on an ARM computer. The image for x86-64 was built there too, and started and stopped in emulation |
 | The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
+| Step 8 | Ran in Docker on an ARM computer: the script for the key, `key set`, the server after a stop by force, an encrypted backup, and a restore of a backup from before |
+| The systemd units | `systemd-analyze verify` found nothing. They did not start on a real machine |
 | TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
-| The commands of a cloud, the systemd timer, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
+| The commands of a cloud, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
 
 ## 8. Encrypt the database
 
