@@ -1,0 +1,77 @@
+//! The features that a file uses. A program that does not know one must not open the file.
+
+use std::fmt;
+
+use crate::{Error, Result};
+
+/// A capability that changes the content of a file. The file has a list of the ones that it needs.
+///
+/// The names of all layers are here, so two features never have the same name. A name is part of
+/// the file format: do not change one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Feature {
+    /// A field with a fixed list of values.
+    Choices,
+}
+
+impl Feature {
+    const ALL: [Self; 1] = [Self::Choices];
+
+    /// The name in the file and in errors.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Choices => "choices",
+        }
+    }
+}
+
+impl fmt::Display for Feature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A set of features.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Features(u32);
+
+impl Features {
+    pub(crate) fn add(&mut self, feature: Feature) {
+        self.0 |= 1 << feature as u32;
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = Feature> {
+        Feature::ALL.into_iter().filter(move |feature| self.0 & (1 << *feature as u32) != 0)
+    }
+
+    /// Writes the length and the names with a space between them. Returns the size.
+    pub(crate) fn encode(self, out: &mut [u8]) -> usize {
+        let names: Vec<_> = self.iter().map(Feature::name).collect();
+        let text = names.join(" ");
+        out[..2].copy_from_slice(&(text.len() as u16).to_le_bytes());
+        out[2..2 + text.len()].copy_from_slice(text.as_bytes());
+        2 + text.len()
+    }
+
+    /// Reads the list of the features that a program must know.
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
+        let damaged = || Error::Corrupt("the list of features is not valid".into());
+        let len = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        let text = bytes.get(2..2 + len).ok_or_else(damaged)?;
+        let mut features = Self::default();
+        for name in text.split(|byte| *byte == b' ').filter(|name| !name.is_empty()) {
+            // The name goes into an error, and a person can make a file with any bytes.
+            if name.len() > 40 || !name.iter().all(|c| c.is_ascii_lowercase() || *c == b'_') {
+                return Err(damaged());
+            }
+            match Feature::ALL.into_iter().find(|known| known.name().as_bytes() == name) {
+                Some(known) => features.add(known),
+                None => {
+                    return Err(Error::UnknownFeature(String::from_utf8_lossy(name).into_owned()));
+                }
+            }
+        }
+        Ok(features)
+    }
+}

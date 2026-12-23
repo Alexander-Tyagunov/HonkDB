@@ -1,4 +1,4 @@
-# File format, version 1
+# File format, version 2
 
 A database is one file. The file is a sequence of 4096-byte pages. All numbers are
 little-endian, except in keys. Page `n` starts at byte `n * 4096`.
@@ -9,7 +9,7 @@ little-endian, except in keys. Page `n` starts at byte `n * 4096`.
 |--------|--------------|--------------------------------------------------------------|
 | 0..4   | checksum     | CRC32C of the page number (8 bytes) and page bytes 4..4096    |
 | 4      | kind         | 1 leaf, 2 branch, 3 overflow, 4 freelist, 5 meta              |
-| 5      | reserved     | 0                                                            |
+| 5      | reserved     | 0, for a later number of the tree layout                     |
 | 6..8   | count        | cells in a tree page, or payload bytes in a chain page        |
 | 8..16  | commit       | the commit that wrote the page                               |
 | 16..24 | layout       | tree page: `heap_start` u16, `garbage` u16. Chain page: next page u64 |
@@ -20,8 +20,35 @@ wrote to the wrong place. The engine checks each page when it reads it from the 
 ## Meta pages (pages 0 and 1)
 
 After the header: magic `LOBSTER\0`, version u32, catalog root u64, freelist head u64,
-page count u64. Commit `t` writes meta page `t % 2`. On open, the valid meta page with
-the higher commit number is the current one.
+page count u64, and the two lists of features. Commit `t` writes meta page `t % 2`. On open, the valid
+meta page with the higher commit number is the current one.
+
+A list of features is a length u16 and names with a space between them. A name has a maximum of 40
+bytes: `a` to `z` and `_`.
+
+- **Required.** A program that does not know one of these names must not open the file. The error gives
+  the name.
+- **Optional.** A program that does not know a name can use the file. Its first commit removes the name,
+  because it does not keep the data of that feature up to date. A newer program then builds the data
+  again.
+
+When one of the two meta pages needs a newer program, the file does not open. To use the other page
+would lose the last commit.
+
+| Required feature | Use |
+|---|---|
+| `choices` | reserved for fields with a fixed list of values |
+
+## Versions
+
+| Version | Difference |
+|---|---|
+| 1 | no lists of features: the bytes after the page count are 0 |
+| 2 | the lists of features |
+
+A program that knows version 2 also reads and writes version 1, and a version 1 file stays version 1. A
+feature needs version 2. `lobster upgrade` never changes a file: it writes each key again into a new
+file, checks all of it, and gives the earlier file the name `.before-upgrade`.
 
 ## Commit
 

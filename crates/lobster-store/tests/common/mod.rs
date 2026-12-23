@@ -42,3 +42,20 @@ impl Rng {
         (self.next() >> 16) % limit
     }
 }
+
+#[allow(dead_code, reason = "not all test files change a page")]
+fn crc32c(data: impl Iterator<Item = u8>) -> u32 {
+    !data.fold(!0u32, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82F6_3B78 & (crc & 1).wrapping_neg())
+        })
+    })
+}
+
+/// Writes the correct checksum of page `id`.
+#[allow(dead_code, reason = "not all test files change a page")]
+pub fn seal(file: &mut [u8], id: usize) {
+    let page = &mut file[id * lobster_store::PAGE_SIZE..][..lobster_store::PAGE_SIZE];
+    let crc = crc32c((id as u64).to_le_bytes().into_iter().chain(page[4..].iter().copied()));
+    page[..4].copy_from_slice(&crc.to_le_bytes());
+}

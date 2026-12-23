@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::cache::Cache;
 use crate::file::{self, PageFile, Storage, sync_parent};
 use crate::freelist::Freelist;
-use crate::meta::Meta;
+use crate::meta::{Meta, OLD_VERSION};
 use crate::page::PAGE_SIZE;
 use crate::pages::Disk;
 use crate::snapshot::Snapshots;
 use crate::txn::{ReadTxn, WriteTxn};
-use crate::{Error, Result};
+use crate::{Error, Feature, Result};
 
 /// 64 MiB of pages.
 const DEFAULT_CACHE_PAGES: usize = 16 * 1024;
@@ -118,10 +118,12 @@ impl Store {
     /// The last process can stop between the write and the sync of the meta page. The system then
     /// shows a commit that is not on the disk. A sync is not sufficient, because after a failed
     /// sync the system can think that the page is on the disk. The same bytes go to the same
-    /// place, so this cannot damage the page.
+    /// place, so this cannot damage the page. They come from the file, because a newer program can
+    /// put more into a meta page than this one knows.
     fn keep_opened_commit(&self, state: &mut WriterState) -> Result<()> {
         state.commit_unknown = true;
-        self.0.disk.file.write(state.meta.slot(), state.meta.encode().bytes())?;
+        let page = self.0.disk.file.read(state.meta.slot())?;
+        self.0.disk.file.write(state.meta.slot(), page.bytes())?;
         self.0.disk.file.sync()?;
         state.commit_unknown = false;
         state.is_durable = true;
@@ -138,6 +140,16 @@ impl Store {
     /// case the disk lost a page, and the last commit can be missing.
     pub fn is_recovered(&self) -> bool {
         !self.0.is_complete
+    }
+
+    /// Returns `true` when the file has format 1, which cannot have any [`Feature`].
+    pub fn is_old_format(&self) -> bool {
+        self.lock_writer().meta.version == OLD_VERSION
+    }
+
+    /// The features that the file uses.
+    pub fn features(&self) -> Vec<Feature> {
+        self.lock_writer().meta.features.iter().collect()
     }
 
     /// The size and the use of the file. It waits for the current commit.

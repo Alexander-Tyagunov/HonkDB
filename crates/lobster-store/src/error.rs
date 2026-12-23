@@ -1,5 +1,7 @@
 use std::{fmt, io};
 
+use crate::Feature;
+
 /// The result type of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -15,6 +17,10 @@ pub enum Error {
     Corrupt(String),
     /// The file uses a format version that this build cannot read.
     UnsupportedVersion(u32),
+    /// The file uses a feature that this build does not know.
+    UnknownFeature(String),
+    /// The file has format 1, which cannot have this feature.
+    OldFormat(Feature),
     /// The key is longer than [`crate::MAX_KEY_LEN`].
     KeyTooLong(usize),
     /// The value is too long to store.
@@ -38,6 +44,8 @@ impl Error {
             Self::Locked => Self::Locked,
             Self::Corrupt(what) => Self::Corrupt(what.clone()),
             Self::UnsupportedVersion(v) => Self::UnsupportedVersion(*v),
+            Self::UnknownFeature(name) => Self::UnknownFeature(name.clone()),
+            Self::OldFormat(feature) => Self::OldFormat(*feature),
             Self::KeyTooLong(n) => Self::KeyTooLong(*n),
             Self::ValueTooLong(n) => Self::ValueTooLong(*n),
             Self::TooManyReaders => Self::TooManyReaders,
@@ -54,6 +62,12 @@ impl fmt::Display for Error {
             Self::Locked => f.write_str("the database is open in another process"),
             Self::Corrupt(what) => write!(f, "the file is damaged or is not a database: {what}"),
             Self::UnsupportedVersion(v) => write!(f, "file format version {v} is not supported"),
+            Self::UnknownFeature(name) => {
+                write!(f, "the file uses '{name}'. Open it with a newer version of LobsterDB")
+            }
+            Self::OldFormat(feature) => {
+                write!(f, "the file has an old format without '{feature}'. Upgrade the file first")
+            }
             Self::KeyTooLong(n) => {
                 write!(f, "key has {n} bytes, the maximum is {}", crate::MAX_KEY_LEN)
             }

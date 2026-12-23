@@ -8,25 +8,10 @@ mod common;
 
 use std::path::Path;
 
-use common::{Rng, TempDb};
+use common::{Rng, TempDb, seal};
 use lobster_store::{Direction, PAGE_SIZE, Result, Store};
 
 const FILES: u64 = if cfg!(debug_assertions) { 3000 } else { 30_000 };
-
-fn crc32c(data: impl Iterator<Item = u8>) -> u32 {
-    !data.fold(!0u32, |crc, byte| {
-        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
-            (crc >> 1) ^ (0x82F6_3B78 & (crc & 1).wrapping_neg())
-        })
-    })
-}
-
-/// Writes the correct checksum of page `id`.
-fn seal(file: &mut [u8], id: usize) {
-    let page = &mut file[id * PAGE_SIZE..][..PAGE_SIZE];
-    let crc = crc32c((id as u64).to_le_bytes().into_iter().chain(page[4..].iter().copied()));
-    page[..4].copy_from_slice(&crc.to_le_bytes());
-}
 
 fn key(n: u64) -> Vec<u8> {
     format!("key {n:06} {}", "k".repeat(n as usize % 90)).into_bytes()

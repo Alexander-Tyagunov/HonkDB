@@ -5,13 +5,14 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, MutexGuard};
 
-use crate::meta::Meta;
+use crate::feature::Features;
+use crate::meta::{Meta, OLD_VERSION};
 use crate::page::{MAX_KEY_LEN, PageId, read_u64};
 use crate::pages::{Bytes, PageSource, Workspace};
 use crate::range::{Direction, Range};
 use crate::snapshot::Lease;
 use crate::store::{Shared, WriterState};
-use crate::{Error, Result, btree, estimate};
+use crate::{Error, Feature, Result, btree, estimate};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TreeState {
@@ -65,6 +66,23 @@ impl ReadTxn {
     pub fn tree(&self, name: &str) -> Result<Tree<'_>> {
         let state = TreeState::load(&self.shared.disk, self.lease.root, name)?;
         Ok(Tree { source: &self.shared.disk, state })
+    }
+
+    /// The names of all trees.
+    pub(crate) fn names(&self) -> Result<Vec<String>> {
+        // The number of trees is not in the file, and a scan does not need it.
+        let catalog = TreeState { root: self.lease.root, len: 0 };
+        let mut range = Tree { source: &self.shared.disk, state: catalog }.range(
+            &[],
+            None,
+            Direction::Forward,
+        )?;
+        let mut names = Vec::new();
+        while let Some(entry) = range.next_entry()? {
+            let name = String::from_utf8(entry.key().to_vec());
+            names.push(name.map_err(|_| Error::Corrupt("the name of a tree is not text".into()))?);
+        }
+        Ok(names)
     }
 }
 
@@ -126,6 +144,7 @@ pub struct WriteTxn<'s> {
     /// The catalog root of the last commit.
     catalog: PageId,
     changed: BTreeMap<String, TreeState>,
+    features: Features,
     /// Set during each change. It stays set when the change stops halfway.
     broken: bool,
 }
@@ -133,8 +152,9 @@ pub struct WriteTxn<'s> {
 impl<'s> WriteTxn<'s> {
     pub(crate) fn start(shared: &'s Shared, state: MutexGuard<'s, WriterState>) -> Self {
         let catalog = state.meta.root;
+        let features = state.meta.features;
         let pages = Workspace::new(&shared.disk, state);
-        Self { shared, pages, catalog, changed: BTreeMap::new(), broken: false }
+        Self { shared, pages, catalog, changed: BTreeMap::new(), features, broken: false }
     }
 
     /// Opens a named tree for reading. It includes the changes of this transaction.
@@ -144,6 +164,19 @@ impl<'s> WriteTxn<'s> {
             None => TreeState::load(&self.pages, self.catalog, name)?,
         };
         Ok(Tree { source: &self.pages, state })
+    }
+
+    /// Adds a feature to the list of the file. Call this before the first change that uses it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OldFormat`] when the file has format 1. [`crate::Store::rebuild`] makes a new one.
+    pub fn use_feature(&mut self, feature: Feature) -> Result<()> {
+        if self.pages.state.meta.version == OLD_VERSION {
+            return Err(Error::OldFormat(feature));
+        }
+        self.features.add(feature);
+        Ok(())
     }
 
     /// Stores a value. Returns `true` when the key was new.
@@ -218,7 +251,14 @@ impl<'s> WriteTxn<'s> {
         let txid = self.pages.state.meta.txid + 1;
         let free = self.pages.add_freelist(txid);
         let freelist = free.chain.first().copied().unwrap_or(0);
-        let meta = Meta { txid, root, freelist, page_count: self.pages.page_count };
+        let meta = Meta {
+            txid,
+            root,
+            freelist,
+            page_count: self.pages.page_count,
+            features: self.features,
+            ..self.pages.state.meta
+        };
 
         let file = &self.shared.disk.file;
         self.pages.flush(txid)?;
