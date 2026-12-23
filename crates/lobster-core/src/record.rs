@@ -64,6 +64,18 @@ fn varint(mut v: u128, out: &mut Vec<u8>) {
     out.push(v as u8);
 }
 
+/// Compares a stored value with a text and does not decode it. `None` means that this is not
+/// possible, for example for a long text.
+pub(crate) fn stored_text_is(stored: &[u8], text: &str) -> Option<bool> {
+    let len = u8::try_from(text.len()).ok().filter(|len| *len < 0x80)?;
+    match stored {
+        [] | [NULL] => Some(false),
+        // A length from 128 has more than one byte, so it is not equal to `len`.
+        [STRING, stored_len, stored @ ..] => Some(*stored_len == len && stored == text.as_bytes()),
+        _ => None,
+    }
+}
+
 /// Reads values from the bytes of a record.
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {
@@ -203,6 +215,24 @@ fn damaged() -> crate::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_text_compares_like_its_value() {
+        let field = Field::new("x", crate::Type::String);
+        let long = "a".repeat(200);
+        let texts = ["", "a", "ab", "é", &long[..127], &long[..128], &long];
+        for stored in texts {
+            let bytes = encode(std::slice::from_ref(&field), &[Value::Str(stored.into())]);
+            for text in texts {
+                if let Some(is_equal) = stored_text_is(&bytes, text) {
+                    assert_eq!(is_equal, stored == text, "{stored} {text}");
+                }
+            }
+        }
+        assert_eq!(stored_text_is(&[], ""), Some(false));
+        assert_eq!(stored_text_is(&[NULL], ""), Some(false));
+        assert_eq!(stored_text_is(&[INT, 2], "a"), None);
+    }
 
     #[test]
     fn all_types_survive_a_round_trip() {

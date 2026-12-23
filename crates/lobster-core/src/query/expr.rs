@@ -9,7 +9,7 @@ use lobster_store::{Bytes, Tree};
 
 use super::ast::BinaryOp;
 use crate::error::InputError;
-use crate::record::Reader;
+use crate::record::{Reader, stored_text_is};
 use crate::{Choices, Collection, Decimal, Result, Value, keys};
 
 /// Linked records to keep in memory during one query.
@@ -54,6 +54,11 @@ pub(crate) enum Func {
 pub(crate) trait Row {
     fn column(&self, i: usize) -> Result<Value<'_>>;
     fn to_values(&self) -> Result<Vec<Value<'static>>>;
+
+    /// The stored bytes of a column. The same bytes always mean the same value.
+    fn stored(&self, _column: usize) -> Option<&[u8]> {
+        None
+    }
 }
 
 impl Row for Vec<Value<'static>> {
@@ -143,7 +148,24 @@ impl Expr {
 
     /// Evaluates a condition. Null counts as false.
     pub(crate) fn is_true(&self, row: &impl Row, links: &Links<'_>) -> Result<bool> {
-        Ok(self.eval(row, links)? == Value::Bool(true))
+        // The most usual filter, `status = "paid"`, needs no copy and no check of the text.
+        if let Self::Binary(op @ (BinaryOp::Eq | BinaryOp::Ne), l, r) = self
+            && let (Self::Column(column, hops), Self::Const(Value::Str(text))) = (&**l, &**r)
+            && hops.is_empty()
+            && let Some(is_equal) =
+                row.stored(*column).and_then(|bytes| stored_text_is(bytes, text))
+        {
+            return Ok(is_equal == (*op == BinaryOp::Eq));
+        }
+        match self {
+            Self::Binary(BinaryOp::And, l, r) => {
+                Ok(l.is_true(row, links)? && r.is_true(row, links)?)
+            }
+            Self::Binary(BinaryOp::Or, l, r) => {
+                Ok(l.is_true(row, links)? || r.is_true(row, links)?)
+            }
+            _ => Ok(self.eval(row, links)? == Value::Bool(true)),
+        }
     }
 
     /// Calls `visit` for each column that the expression reads.

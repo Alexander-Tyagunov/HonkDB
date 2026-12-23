@@ -3,7 +3,7 @@
 //! The source row stays in the cached page until a stage must keep it. Thus a
 //! filter that rejects a row makes no copy.
 
-use lobster_store::{Bytes, Direction};
+use lobster_store::Direction;
 
 use super::bind::{Bound, Stage};
 use super::budget::{Budget, Work};
@@ -135,14 +135,7 @@ fn scan(
     // The index has the id, so a query that needs no other field skips the record.
     let read_record = needed.iter().skip(1).any(|n| *n);
     let last = needed.iter().rposition(|n| *n).unwrap_or(0);
-    let mut row = RecordRow {
-        fields: &source.fields,
-        id: 0,
-        bytes: None,
-        needed,
-        last,
-        offsets: Vec::with_capacity(last),
-    };
+    let mut offsets = Vec::with_capacity(last + 1);
 
     let descending = access.direction == Direction::Reverse;
     let count = access.ranges.len();
@@ -150,15 +143,23 @@ fn scan(
         let range = &access.ranges[if descending { count - 1 - i } else { i }];
         let mut entries = tree.range(&range.start, range.end.as_deref(), access.direction)?;
         while let Some(entry) = entries.next_entry()? {
-            row.id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
-            if read_record {
-                let bytes = if access.column == 0 {
-                    entry.value()?
-                } else {
-                    records.get(&keys::record(row.id))?.ok_or_else(damaged_schema)?
+            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
+            let long;
+            let bytes = if !read_record {
+                &[]
+            } else if access.column == 0
+                && let Some(bytes) = entry.short_value()
+            {
+                bytes
+            } else {
+                long = match access.column {
+                    0 => entry.value()?,
+                    _ => records.get(&keys::record(id))?.ok_or_else(damaged_schema)?,
                 };
-                row.load(bytes)?;
-            }
+                &long[..]
+            };
+            find_fields(bytes, last, &mut offsets)?;
+            let row = RecordRow { fields: &source.fields, id, bytes, needed, offsets: &offsets };
             if !visit(&row)? {
                 return Ok(());
             }
@@ -171,37 +172,35 @@ fn scan(
 struct RecordRow<'q> {
     fields: &'q [Field],
     id: u64,
-    bytes: Option<Bytes>,
+    bytes: &'q [u8],
     /// For each column, whether a stage reads it.
     needed: &'q [bool],
-    /// The last column that a stage reads.
-    last: usize,
-    /// The position of each field in `bytes`.
-    offsets: Vec<usize>,
+    /// The position of each field in `bytes`, up to the end of the last one that a stage reads.
+    offsets: &'q [usize],
 }
 
-impl RecordRow<'_> {
-    fn load(&mut self, bytes: Bytes) -> Result<()> {
-        self.offsets.clear();
-        let mut reader = Reader::new(&bytes, 0);
-        for _ in 0..self.last {
-            self.offsets.push(reader.position());
-            reader.skip()?;
-        }
-        self.bytes = Some(bytes);
-        Ok(())
+/// Finds the positions of the first `count` fields.
+fn find_fields(bytes: &[u8], count: usize, offsets: &mut Vec<usize>) -> Result<()> {
+    offsets.clear();
+    let mut reader = Reader::new(bytes, 0);
+    for _ in 0..count {
+        offsets.push(reader.position());
+        reader.skip()?;
     }
+    offsets.push(reader.position());
+    Ok(())
 }
 
 impl Row for RecordRow<'_> {
     fn column(&self, i: usize) -> Result<Value<'_>> {
         let Some(field) = i.checked_sub(1) else { return Ok(Value::Int(self.id as i64)) };
-        match (&self.bytes, self.offsets.get(field)) {
-            (Some(bytes), Some(&at)) => {
-                Choices::decode(Reader::new(bytes, at).value()?, &self.fields[field].ty)
-            }
-            _ => Ok(Value::Null),
-        }
+        let Some(&at) = self.offsets.get(field) else { return Ok(Value::Null) };
+        Choices::decode(Reader::new(self.bytes, at).value()?, &self.fields[field].ty)
+    }
+
+    fn stored(&self, i: usize) -> Option<&[u8]> {
+        let field = i.checked_sub(1)?;
+        self.bytes.get(*self.offsets.get(field)?..*self.offsets.get(field + 1)?)
     }
 
     fn to_values(&self) -> Result<Values> {

@@ -71,6 +71,13 @@ impl<'r> Entry<'r> {
         self.key
     }
 
+    /// Borrows the value from its page. A large value is not in the page and gives `None`.
+    pub fn short_value(&self) -> Option<&'r [u8]> {
+        let (_, page, at) = self.cell?;
+        let (start, len, overflow) = page.value_span(at);
+        if overflow { None } else { page.bytes().get(start..start + len) }
+    }
+
     /// Reads the value. A large value comes from overflow pages.
     pub fn value(&self) -> Result<Bytes> {
         match self.cell {

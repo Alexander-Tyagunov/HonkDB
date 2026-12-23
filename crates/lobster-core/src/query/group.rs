@@ -12,6 +12,9 @@ use crate::{Decimal, Result, Value, keys};
 /// With no more groups than this, a look at each one costs less than a hash.
 const SEARCH_ALL: usize = 8;
 
+/// The most stored bytes to remember for a group.
+const MAX_KNOWN: usize = 64;
+
 /// The groups of an aggregate, in the order of their first rows.
 pub(super) struct Groups<'q> {
     keys: &'q [Expr],
@@ -21,6 +24,10 @@ pub(super) struct Groups<'q> {
     positions: HashMap<Vec<u8>, usize>,
     /// The key of the current row. It stays here, so that a row needs no new memory.
     key: Vec<u8>,
+    /// The column, when the only key is a column of the record.
+    column: Option<usize>,
+    /// For stored bytes of this column: their group. It makes the first groups fast to find.
+    known: Vec<(Vec<u8>, usize)>,
 }
 
 struct Group {
@@ -31,8 +38,19 @@ struct Group {
 
 impl<'q> Groups<'q> {
     pub(super) fn new(keys: &'q [Expr], aggs: &'q [Agg]) -> Self {
-        let mut groups =
-            Self { keys, aggs, list: Vec::new(), positions: HashMap::new(), key: Vec::new() };
+        let column = match keys {
+            [Expr::Column(column, hops)] if hops.is_empty() => Some(*column),
+            _ => None,
+        };
+        let mut groups = Self {
+            keys,
+            aggs,
+            list: Vec::new(),
+            positions: HashMap::new(),
+            key: Vec::new(),
+            column,
+            known: Vec::new(),
+        };
         if keys.is_empty() {
             // Without keys there is always one result row.
             groups.insert(Vec::new());
@@ -62,13 +80,14 @@ impl<'q> Groups<'q> {
         self.list.iter().position(|group| group.key == self.key)
     }
 
-    /// Adds a row to its group.
-    pub(super) fn add(
-        &mut self,
-        row: &impl Row,
-        links: &Links<'_>,
-        budget: &mut Budget,
-    ) -> Result<()> {
+    /// Finds the group of a row, or adds it.
+    fn find(&mut self, row: &impl Row, links: &Links<'_>, budget: &mut Budget) -> Result<usize> {
+        let stored = self.column.and_then(|column| row.stored(column));
+        if let Some(stored) = stored
+            && let Some((_, i)) = self.known.iter().find(|(bytes, _)| bytes == stored)
+        {
+            return Ok(*i);
+        }
         self.key.clear();
         for expr in self.keys {
             keys::encode(&expr.eval(row, links)?, &mut self.key);
@@ -86,6 +105,26 @@ impl<'q> Groups<'q> {
                 self.list.len() - 1
             }
         };
+        // With many groups, a look at the stored bytes would only cost time.
+        if self.list.len() > SEARCH_ALL {
+            self.column = None;
+            self.known = Vec::new();
+        } else if let Some(stored) = stored.filter(|bytes| bytes.len() <= MAX_KNOWN)
+            && self.known.len() < SEARCH_ALL
+        {
+            self.known.push((stored.to_vec(), i));
+        }
+        Ok(i)
+    }
+
+    /// Adds a row to its group.
+    pub(super) fn add(
+        &mut self,
+        row: &impl Row,
+        links: &Links<'_>,
+        budget: &mut Budget,
+    ) -> Result<()> {
+        let i = self.find(row, links, budget)?;
         for (agg, state) in self.aggs.iter().zip(&mut self.list[i].states) {
             match &agg.arg {
                 Some(expr) => state.add(&expr.eval(row, links)?, budget)?,
