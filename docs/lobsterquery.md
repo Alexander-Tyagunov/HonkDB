@@ -38,7 +38,8 @@ agg AGG, ...                    one row for all rows
 AGG         count()  sum(x)  avg(x)  min(x)  max(x)      name = sum(x) gives a name
 CONDITION   = != < <= > >=   and or not   in [1, 2]   contains   starts_with   = null
             has(orders)   not has(orders)      a record of orders links to this one
-EXPR        + - * /   lower upper year month date round(x, 2) today() now()
+EXPR        + - * /   lower upper round(x, 2)   today() now()   d + 14
+            date year quarter month week weekday   add_months(d, 1)   workdays(d, 3)
 VALUES      "text"  12.5  true  false  null  dates as text: "2025-01-31"
 ```
 
@@ -81,7 +82,12 @@ customers | where email starts_with "ada" or name contains "Ada"
 - A choice compares with a text: `status = "paid"`. A name that is not in the list is an error. `<`,
   `>`, `sort`, `min` and `max` use the order of the list; `lower(status)` gives text.
 - Aggregates ignore null. The sum of no values is 0; the other results are null.
-- `month(d)` gives text such as `"2025-03"`, which sorts correctly.
+- `month(d)`, `quarter(d)` and `week(d)` give text such as `"2025-03"`, `"2025-Q1"` and `"2025-W09"`,
+  which sorts correctly. A week starts on Monday, and its number is that of ISO 8601. `weekday(d)` is
+  1 for Monday and 7 for Sunday.
+- `add_months(d, n)` uses the last day of a short month: 31 January plus one month is 28 February.
+- `workdays(d, n)` moves by days from Monday to Friday. It does not know holidays. A negative `n` moves
+  back in both functions. A timestamp keeps its time.
 - Keywords ignore upper and lower case. Names do not. A comment starts with `#`.
 
 ### Links back

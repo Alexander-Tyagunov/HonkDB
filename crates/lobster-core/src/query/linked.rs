@@ -133,7 +133,11 @@ fn on_target(filter: &Expr, column: usize, target: &mut Option<usize>) -> Option
             Expr::Binary(op, l, r) if !is_calculation(*op) => {
                 Expr::Binary(*op, inner(l)?, inner(r)?)
             }
-            Expr::Column(..) | Expr::Negate(_) | Expr::Binary(..) | Expr::Has(_) => return None,
+            Expr::Column(..)
+            | Expr::Negate(_)
+            | Expr::Binary(..)
+            | Expr::Move(..)
+            | Expr::Has(_) => return None,
         })
     }
     let mut found = None;

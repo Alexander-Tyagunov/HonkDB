@@ -8,6 +8,7 @@ use std::rc::Rc;
 use lobster_store::{Bytes, Tree};
 
 use super::ast::BinaryOp;
+use super::functions::{Func, Step, call, move_date};
 use crate::error::InputError;
 use crate::record::{Reader, stored_text_is};
 use crate::{Choices, Collection, Decimal, Result, Value, keys};
@@ -28,6 +29,8 @@ pub(crate) enum Expr {
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     In(Box<Expr>, Vec<Value<'static>>),
     Call(Func, Box<Expr>),
+    /// A date, and the number of steps to move it.
+    Move(Step, Box<Expr>, Box<Expr>),
     /// Another record links to this one. The number is the position in [`Links::reverse`].
     Has(usize),
 }
@@ -38,16 +41,6 @@ pub(crate) struct Hop {
     /// The position in [`Links::trees`].
     pub(crate) tree: usize,
     pub(crate) field: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Func {
-    Lower,
-    Upper,
-    Year,
-    Month,
-    Date,
-    Round(u32),
 }
 
 /// A row of a pipeline stage.
@@ -142,6 +135,9 @@ impl Expr {
                 Value::Bool(list.iter().any(|item| equal(&value, item)))
             }
             Self::Call(func, inner) => call(*func, inner.eval(row, links)?),
+            Self::Move(step, date, n) => {
+                move_date(*step, &date.eval(row, links)?, &n.eval(row, links)?)?
+            }
             Self::Has(reverse) => Value::Bool(links.has(*reverse, &row.column(0)?)?),
         })
     }
@@ -175,7 +171,7 @@ impl Expr {
             Self::Column(i, _) => visit(*i),
             Self::Has(_) => visit(0),
             Self::Not(e) | Self::Negate(e) | Self::In(e, _) | Self::Call(_, e) => e.columns(visit),
-            Self::Binary(_, l, r) => {
+            Self::Binary(_, l, r) | Self::Move(_, l, r) => {
                 l.columns(visit);
                 r.columns(visit);
             }
@@ -253,7 +249,7 @@ fn arithmetic(op: BinaryOp, a: &Value<'_>, b: &Value<'_>) -> Result<Value<'stati
             }
         },
     };
-    result.ok_or_else(overflow)
+    Ok(result.ok_or_else(overflow)?)
 }
 
 fn signed(op: BinaryOp, days: i64) -> Option<i64> {
@@ -275,33 +271,6 @@ fn as_decimal(value: &Value<'_>) -> Option<Decimal> {
     }
 }
 
-pub(crate) fn overflow() -> crate::Error {
-    InputError::new("the result of a calculation is too large").into()
-}
-
-pub(crate) fn call(func: Func, value: Value<'_>) -> Value<'_> {
-    let date = match &value {
-        Value::Date(date) => Some(*date),
-        Value::Timestamp(at) => Some(at.date()),
-        _ => None,
-    };
-    match (func, value) {
-        (Func::Lower, Value::Str(s) | Value::Choice(_, s)) => Value::Str(s.to_lowercase().into()),
-        (Func::Upper, Value::Str(s) | Value::Choice(_, s)) => Value::Str(s.to_uppercase().into()),
-        (Func::Year, _) => date.map_or(Value::Null, |d| Value::Int(d.parts().0.into())),
-        (Func::Month, _) => {
-            let month = |d: crate::Date| d.parts();
-            date.map(month)
-                .map_or(Value::Null, |(y, m, _)| Value::Str(format!("{y:04}-{m:02}").into()))
-        }
-        (Func::Date, _) => date.map_or(Value::Null, Value::Date),
-        (Func::Round(digits), Value::Decimal(v)) => Value::Decimal(v.round(digits)),
-        (Func::Round(digits), Value::Float(v)) => {
-            let scale = 10f64.powi(digits as i32);
-            let rounded = (v * scale).round() / scale;
-            Value::Float(if rounded.is_finite() { rounded } else { v })
-        }
-        (Func::Round(_), value @ Value::Int(_)) => value,
-        _ => Value::Null,
-    }
+pub(crate) fn overflow() -> InputError {
+    InputError::new("the result of a calculation is too large")
 }

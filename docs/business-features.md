@@ -36,7 +36,7 @@ collection invoices
 
 | Feature | Now | Next | Milestone |
 |---|---|---|---|
-| Dates | type, `year` `month` `round`, plus and minus days | month steps, weeks, quarters, workdays | F |
+| Dates | plus and minus days, `add_months`, `workdays`, `year` `quarter` `month` `week` `weekday` | `workdays` with holidays | F |
 | Timestamps and time zones | UTC only; `today()` is the UTC day | zone of the database, `date(t, zone)`, `appointment` type | F |
 | Choices (enums) | `choice [...]` with stable numbers and an order | make a list from a file at import | F |
 | Money | `money EUR`, exact | `money` with a currency for each value | F |

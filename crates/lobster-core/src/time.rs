@@ -64,6 +64,50 @@ impl Date {
         (date.parts() == (year as i32, month as u32, day as u32)).then_some(date)
     }
 
+    /// The day of the week, from 1 for Monday to 7 for Sunday.
+    pub fn weekday(self) -> i64 {
+        (i64::from(self.0) + 3).rem_euclid(7) + 1
+    }
+
+    /// The week of ISO 8601 with its year: the week with the first Thursday of a year is week 1.
+    pub fn week(self) -> (i32, i32) {
+        let thursday = Self(self.0 + 4 - self.weekday() as i32);
+        let (year, month, day) = thursday.parts();
+        let before = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][month as usize - 1];
+        let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let day_of_year = before + day as i32 + i32::from(is_leap && month > 2);
+        (year, (day_of_year + 6) / 7)
+    }
+
+    /// Moves by months. The last day of a short month replaces a day that it does not have.
+    pub fn add_months(self, months: i64) -> Option<Self> {
+        let (year, month, day) = self.parts();
+        let total = (i64::from(year) * 12 + i64::from(month) - 1).checked_add(months)?;
+        let (year, month) = (total.div_euclid(12), total.rem_euclid(12) + 1);
+        if !(1..=9999).contains(&year) {
+            return None;
+        }
+        (28..=i64::from(day))
+            .rev()
+            .chain([i64::from(day)])
+            .find_map(|d| Self::from_parts(year, month, d))
+    }
+
+    /// Moves by working days, from Monday to Friday. Zero steps give the same day.
+    pub fn add_workdays(self, n: i64) -> Option<Self> {
+        // The days after Monday. A weekend counts as the last working day before the move.
+        let weekday = self.weekday() - 1;
+        let from = match weekday {
+            _ if n == 0 => return Some(self),
+            5.. if n > 0 => 4,
+            5.. => 7,
+            _ => weekday,
+        };
+        let steps = if from == 7 { n.checked_add(5)? } else { n.checked_add(from)? };
+        let days = steps.div_euclid(5).checked_mul(7)? + steps.rem_euclid(5) - weekday;
+        Self::from_days(i64::from(self.0).checked_add(days)?)
+    }
+
     pub(crate) fn midnight(self) -> Timestamp {
         Timestamp(i64::from(self.0) * MICROS_PER_DAY)
     }
@@ -84,6 +128,11 @@ impl Timestamp {
     /// The date in UTC.
     pub fn date(self) -> Date {
         Date(self.0.div_euclid(MICROS_PER_DAY) as i32)
+    }
+
+    /// The microseconds after midnight.
+    pub(crate) fn micros_of_day(self) -> i64 {
+        self.0.rem_euclid(MICROS_PER_DAY)
     }
 
     pub(crate) fn checked_add_days(self, days: i64) -> Option<Self> {
@@ -199,6 +248,59 @@ mod tests {
         assert_eq!("2024-02-29".parse(), Ok(Date(19_782)));
         for bad in ["2023-02-29", "2024-13-01", "2024-1-01", "2024-01-01x", ""] {
             assert!(bad.parse::<Date>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn weeks_agree_with_iso_8601() {
+        for (date, weekday, year, week) in [
+            ("2021-01-03", 7, 2020, 53),
+            ("2021-01-04", 1, 2021, 1),
+            ("2024-12-30", 1, 2025, 1),
+            ("2026-12-23", 3, 2026, 52),
+            ("2027-01-01", 5, 2026, 53),
+            ("0001-01-01", 1, 1, 1),
+            ("9999-12-31", 5, 9999, 52),
+        ] {
+            let day: Date = date.parse().unwrap();
+            assert_eq!((day.weekday(), day.week()), (weekday, (year, week)), "{date}");
+        }
+        // Each week has seven days, and the next week starts on a Monday.
+        for days in -200_000..200_000 {
+            let (day, next) = (Date(days), Date(days + 1));
+            assert_eq!(day.week() == next.week(), next.weekday() != 1, "{day}");
+        }
+    }
+
+    #[test]
+    fn months_and_workdays_move_a_date() {
+        let day = |text: &str| text.parse::<Date>().unwrap();
+        for (from, months, to) in [
+            ("2025-01-31", 1, "2025-02-28"),
+            ("2024-01-31", 1, "2024-02-29"),
+            ("2025-03-31", -1, "2025-02-28"),
+            ("2025-11-15", 14, "2027-01-15"),
+            ("2025-05-31", 0, "2025-05-31"),
+        ] {
+            assert_eq!(day(from).add_months(months), Some(day(to)), "{from} {months}");
+        }
+        for far in [i64::MAX, i64::MIN, 12 * 9999, -12 * 9999] {
+            assert_eq!(day("2025-01-31").add_months(far), None);
+        }
+        // Compare with one step after another.
+        for days in 20_000..20_014 {
+            for n in -30..=30_i64 {
+                let mut date = Date(days);
+                let mut left = n.abs();
+                while left > 0 {
+                    date = Date(date.0 + n.signum() as i32);
+                    left -= i64::from(date.weekday() <= 5);
+                }
+                assert_eq!(Date(days).add_workdays(n), Some(date), "{} {n}", Date(days));
+            }
+        }
+        for far in [i64::MAX, i64::MIN] {
+            assert_eq!(day("2025-01-31").add_workdays(far), None);
         }
     }
 

@@ -1,7 +1,8 @@
 //! The type checker. It resolves names, checks types and folds constants.
 
 use super::ast::{self, BinaryOp, ExprKind, Name, Span};
-use super::expr::{Expr, Func, Hop, call};
+use super::expr::{Expr, Hop};
+use super::functions;
 use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::InputError;
 use crate::{Catalog, Collection, Date, ID, Timestamp, Type, Value};
@@ -63,8 +64,6 @@ const AGGREGATES: [(&str, AggFunc); 5] = [
     ("min", AggFunc::Min),
     ("max", AggFunc::Max),
 ];
-const FUNCTIONS: [&str; 9] =
-    ["lower", "upper", "year", "month", "date", "round", "today", "now", "has"];
 
 pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query) -> Result<Bound<'c>> {
     let source =
@@ -412,37 +411,8 @@ impl<'c> Binder<'c> {
                 .hint(format!("for example: orders | agg {lower}(total)"))
                 .at(span.clone()));
         }
-        if !FUNCTIONS.contains(&lower.as_str()) {
-            return Err(
-                InputError::unknown("function", &name.text, FUNCTIONS).at(name.span.clone())
-            );
-        }
-        let wrong = || InputError::new(format!("wrong arguments for {lower}")).at(span.clone());
-        let Some(first) = args.first() else { return Err(wrong()) };
-        let (arg, ty) = self.expr(first)?;
-        let digits = match args.get(1).map(|a| &a.kind) {
-            None => 0,
-            Some(ExprKind::Literal(Value::Int(n @ 0..=9))) if lower == "round" => *n as u32,
-            Some(_) => return Err(wrong().hint("round(x, 2) rounds to 2 digits")),
-        };
-        let moment = matches!(ty, Some(Type::Date | Type::Timestamp));
-        let (func, result) = match lower.as_str() {
-            "lower" if is_text(ty.as_ref()) => (Func::Lower, Type::String),
-            "upper" if is_text(ty.as_ref()) => (Func::Upper, Type::String),
-            "year" if moment => (Func::Year, Type::Int),
-            "month" if moment => (Func::Month, Type::String),
-            "date" if moment => (Func::Date, Type::Date),
-            "round" => match ty {
-                Some(ty) if is_number(&ty) && args.len() <= 2 => (Func::Round(digits), ty),
-                _ => return Err(wrong()),
-            },
-            _ => return Err(wrong()),
-        };
-        let expr = match arg {
-            Expr::Const(value) => Expr::Const(call(func, value).into_owned()),
-            arg => Expr::Call(func, Box::new(arg)),
-        };
-        Ok((expr, Some(result)))
+        let args = args.iter().map(|arg| self.expr(arg)).collect::<Result<_>>()?;
+        functions::bind(name, args, span)
     }
 }
 

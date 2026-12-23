@@ -3,7 +3,7 @@
 use lobster_core::{Catalog, Collection, ID, Type};
 
 const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
-const WORDS: [&str; 18] = [
+const WORDS: [&str; 22] = [
     "and",
     "or",
     "not",
@@ -19,7 +19,11 @@ const WORDS: [&str; 18] = [
     "min(",
     "max(",
     "month(",
+    "week(",
+    "quarter(",
     "year(",
+    "add_months(",
+    "workdays(",
     "lower(",
     "round(",
 ];

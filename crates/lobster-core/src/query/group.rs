@@ -199,7 +199,7 @@ impl AggState {
             (AggFunc::Sum, Value::Null) => Ok(Value::Int(0)),
             (AggFunc::Avg, Value::Decimal(sum)) => {
                 let avg = sum.checked_div(Decimal::from(self.count));
-                avg.map(Value::Decimal).ok_or_else(overflow)
+                Ok(avg.map(Value::Decimal).ok_or_else(overflow)?)
             }
             (AggFunc::Avg, sum) => binary(BinaryOp::Div, &sum, &Value::Int(self.count)),
             (_, value) => Ok(value),

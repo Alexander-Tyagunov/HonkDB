@@ -47,7 +47,9 @@ collection | stage | stage ...
 AGG: count() sum(x) avg(x) min(x) max(x); sum(x) gets the name sum_x; name = sum(x) sets a name
 CONDITION: = != < <= > >=  and or not  in [1, 2]  contains  starts_with  = null
   has(orders)  not has(orders): whether a record of orders links to this one
-EXPR: + - * /  lower(x) upper(x) year(d) month(d) date(t) round(x, 2) today() now()
+EXPR: + - * /  lower(x) upper(x) round(x, 2) today() now() date(t) year(d)
+  quarter(d) "2025-Q1"  month(d) "2025-03"  week(d) "2025-W09"  weekday(d) 1 is Monday
+  d + 14 adds days  add_months(d, 1)  workdays(d, 3) adds days from Monday to Friday
 VALUES: "text" 12.5 true false null; dates are text: "2025-01-31"
 Examples:
   orders | where status = "paid" and total > 100 | sort -total | take 10

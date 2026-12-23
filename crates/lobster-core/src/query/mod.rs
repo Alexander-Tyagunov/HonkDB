@@ -10,6 +10,7 @@ mod budget;
 mod count;
 mod exec;
 mod expr;
+mod functions;
 mod group;
 mod lexer;
 mod linked;
