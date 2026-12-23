@@ -58,6 +58,21 @@ fn import_keeps_the_data_and_export_gives_it_back() {
 }
 
 #[test]
+fn a_column_becomes_a_choice() {
+    let dir = directory("choice");
+    fs::write(dir.join("bills.csv"), "state,total\nsent,1\n,2\ndraft,3\nsent,4\n").unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    let import = ["import", "a.lobster", "bills.csv", "--into", "bills", "--choice", "State"];
+    lobster(&dir, &import);
+    let schema = lobster(&dir, &["describe", "a.lobster"]);
+    assert!(schema.contains("choice [sent, draft]"), "{schema}");
+    // The order of the list is the order of a sort.
+    let query = "bills | where state != null | sort state | select total";
+    let rows: Value = serde_json::from_str(&lobster(&dir, &["query", "a.lobster", query])).unwrap();
+    assert_eq!(rows["rows"].as_array().unwrap().last().unwrap(), &json!([3]));
+}
+
+#[test]
 fn check_reports_damage_and_a_lost_meta_page() {
     let dir = directory("check");
     let rows: String = (1..=500).map(|i| format!("{i},Name {i}\n")).collect();

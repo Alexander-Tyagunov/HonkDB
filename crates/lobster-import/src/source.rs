@@ -1,11 +1,11 @@
 //! The content of a file as columns and rows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-use lobster_core::{ID, MAX_FIELDS, Type, clean_name};
+use lobster_core::{Choices, ID, MAX_FIELDS, Type, clean_name};
 use serde_json::{Map, Value as Json};
 
 use crate::detect::{self, positive_id};
@@ -107,6 +107,24 @@ impl Source {
     /// Finds the most exact type that can hold all cells of a column without a loss.
     pub fn detect_type(&self, column: usize) -> Type {
         detect::detect_type(self.rows.iter().map(|row| &row[column]), self.text_only)
+    }
+
+    /// Makes a list of choices from the texts of a column, in the order of the file.
+    ///
+    /// Returns `None` when the column has no text, a value that is not a text, more than `most`
+    /// different texts, or a text that cannot be a choice.
+    pub fn choices(&self, column: usize, most: usize) -> Option<Choices> {
+        let (mut seen, mut names) = (HashSet::new(), Vec::new());
+        for cell in self.rows.iter().map(|row| &row[column]).filter(|cell| !cell.is_null()) {
+            let name = cell.as_str()?;
+            if seen.insert(name) {
+                names.push(name);
+                if names.len() > most {
+                    return None;
+                }
+            }
+        }
+        Choices::new(names).ok()
     }
 
     /// Returns `true` when each cell of a column is empty or can be a record id.

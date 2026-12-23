@@ -20,11 +20,16 @@ use crate::ui::{Look, button, card, heading};
 
 const SAMPLES: usize = 3;
 const SAMPLE_LEN: usize = 44;
+/// A column with more different texts is probably not a choice.
+const MAX_CHOICES: usize = 50;
+
+/// For each column of a file: the choice type with its texts, if it has text and can be one.
+type ChoiceTypes = Vec<Option<Type>>;
 
 #[derive(Default)]
 pub struct Import {
     file_name: String,
-    reading: Option<Task<Result<Source, String>>>,
+    reading: Option<Task<Result<(Source, ChoiceTypes), String>>>,
     file: Option<Loaded>,
     error: Option<String>,
 }
@@ -32,6 +37,7 @@ pub struct Import {
 /// A file that was read, and what to do with it.
 struct Loaded {
     source: Arc<Source>,
+    choices: ChoiceTypes,
     /// `None` until the first frame, which makes the plan from the catalog.
     plan: Option<Plan>,
     into: String,
@@ -53,8 +59,16 @@ impl Import {
         self.file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.file = None;
         self.error = None;
-        self.reading =
-            Some(Task::start(ctx, move || Source::read(&path).map_err(|e| e.to_string())));
+        self.reading = Some(Task::start(ctx, move || {
+            let source = Source::read(&path).map_err(|e| e.to_string())?;
+            let choice = |column| {
+                let is_text = source.detect_type(column) == Type::String;
+                let choices = is_text.then(|| source.choices(column, MAX_CHOICES))?;
+                choices.map(Type::Choice)
+            };
+            let choices = (0..source.names.len()).map(choice).collect();
+            Ok((source, choices))
+        }));
     }
 
     #[cfg(test)]
@@ -69,10 +83,11 @@ impl Import {
         let is_running = self.file.as_ref().is_some_and(|f| f.run.is_some());
         ui.add_enabled_ui(!is_running, |ui| self.show_file(ui));
         match finished(&mut self.reading) {
-            Some(Ok(source)) => {
+            Some(Ok((source, choices))) => {
                 let stem = Path::new(&self.file_name).file_stem().unwrap_or_default();
                 let into = clean_name(&stem.to_string_lossy());
-                self.file = Some(Loaded { source: Arc::new(source), plan: None, into, run: None });
+                let source = Arc::new(source);
+                self.file = Some(Loaded { source, choices, plan: None, into, run: None });
             }
             Some(Err(error)) => self.error = Some(error),
             None => {}
@@ -170,7 +185,7 @@ impl Loaded {
         let height = (ui.available_height() - 110.0).max(120.0);
         card(ui, |ui| {
             ScrollArea::both().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
-                show_columns(ui, &self.source, plan, catalog);
+                show_columns(ui, &self.source, &self.choices, plan, catalog);
             });
         });
         ui.add_space(10.0);
@@ -198,7 +213,13 @@ fn first_plan(source: &Source, into: &str, catalog: &Catalog) -> Plan {
     plan
 }
 
-fn show_columns(ui: &mut Ui, source: &Source, plan: &mut Plan, catalog: &Catalog) {
+fn show_columns(
+    ui: &mut Ui,
+    source: &Source,
+    choices: &[Option<Type>],
+    plan: &mut Plan,
+    catalog: &Catalog,
+) {
     let muted = palette(ui).muted;
     let existing = catalog.collection(&plan.into).ok();
     Grid::new("columns").num_columns(5).spacing([22.0, 10.0]).show(ui, |ui| {
@@ -211,7 +232,7 @@ fn show_columns(ui: &mut Ui, source: &Source, plan: &mut Plan, catalog: &Catalog
             ui.colored_label(muted, sample(source, column));
             show_use(ui, source, column, target, existing);
             if let Target::Field(field) = target {
-                show_field(ui, column, field, catalog, existing);
+                show_field(ui, column, field, choices[column].as_ref(), catalog, existing);
             }
             ui.end_row();
         }
@@ -261,6 +282,7 @@ fn show_field(
     ui: &mut Ui,
     column: usize,
     field: &mut Field,
+    choice: Option<&Type>,
     catalog: &Catalog,
     existing: Option<&Collection>,
 ) {
@@ -277,7 +299,7 @@ fn show_field(
     // The table gives an input only the width of its header.
     ui.add_sized([150.0, 28.0], TextEdit::singleline(&mut field.name));
     ui.horizontal(|ui| {
-        type_picker(ui, ("type", column), &mut field.ty, catalog);
+        type_picker(ui, ("type", column), &mut field.ty, choice, catalog);
         // A link has an index, and JSON cannot have one.
         if !matches!(field.ty, Type::Link(_) | Type::Json) {
             ui.checkbox(&mut field.indexed, "Index")

@@ -462,6 +462,29 @@ fn a_file_becomes_a_collection_with_links() {
 }
 
 #[test]
+fn a_column_of_a_file_becomes_a_choice() {
+    let mut shop = Shop::new("import-choice");
+    let file = shop.dir.join("bills.csv");
+    std::fs::write(&file, "state,total\nsent,1\ndraft,2\nsent,3\n").unwrap();
+    let ctx = shop.ui.ctx.clone();
+    let workspace = shop.ui.state_mut().workspace();
+    workspace.view = View::Import;
+    workspace.import.open(&ctx, file);
+    shop.settle();
+    let types: Vec<_> = shop.ui.get_all_by_role(Role::ComboBox).map(|n| n.value()).collect();
+    let text = types.iter().position(|value| value.as_deref() == Some("Text"));
+    shop.ui.get_all_by_role(Role::ComboBox).nth(text.unwrap()).unwrap().click();
+    shop.settle();
+    shop.click("Choice");
+    shop.click("Import 3 records");
+    assert!(shop.has("Imported 3 records"));
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let catalog = db.read().unwrap().catalog().clone();
+    let bills = catalog.collection("bills").unwrap();
+    assert_eq!(bills.fields[0].ty.to_string(), "choice [sent, draft]");
+}
+
+#[test]
 fn a_damaged_file_gives_a_message() {
     let dir = std::env::temp_dir().join(format!("lobster-app-bad-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

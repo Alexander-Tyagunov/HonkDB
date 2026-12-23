@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Catalog, Database};
-use lobster_import::{Plan, Source};
+use lobster_core::{Catalog, Database, Type};
+use lobster_import::{Plan, Source, Target};
 use lobster_store::Store;
 
 static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -27,7 +27,17 @@ fn import(bytes: &[u8]) {
     let database = DIR.join("db.lobster");
     let _ = std::fs::remove_file(&database);
     let db = Database::create(&database).unwrap();
-    let plan = Plan::new(&source, "rows", &Catalog::default());
+    let mut plan = Plan::new(&source, "rows", &Catalog::default());
+    // The unused bits of the first byte select whether columns with few texts become choices.
+    if format & 0x80 != 0 {
+        for (column, target) in plan.targets.iter_mut().enumerate() {
+            if let Target::Field(field) = target
+                && let Some(choices) = source.choices(column, 1000)
+            {
+                field.ty = Type::Choice(choices);
+            }
+        }
+    }
     if plan.run(&db, &source, |_| true).is_ok() {
         drop(db);
         Store::open(&database).unwrap().check().unwrap();

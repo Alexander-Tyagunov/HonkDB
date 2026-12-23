@@ -6,6 +6,9 @@ use anyhow::{Context, Result, bail};
 use lobster_core::Type;
 use lobster_import::{Plan, Source, Target, column_name, suggest_link};
 
+/// The most names in a list of choices.
+const MAX_CHOICES: usize = 1000;
+
 #[derive(clap::Args)]
 pub struct Args {
     db: PathBuf,
@@ -17,6 +20,9 @@ pub struct Args {
     /// Make a column a link to another collection
     #[arg(long, value_name = "COLUMN=COLLECTION", value_parser = parse_link)]
     link: Vec<(String, String)>,
+    /// Make a column a choice. The texts in the file become its list
+    #[arg(long, value_name = "COLUMN")]
+    choice: Vec<String>,
     /// Add an index to a column
     #[arg(long, value_name = "COLUMN")]
     index: Vec<String>,
@@ -34,13 +40,25 @@ pub fn run(args: &Args) -> Result<()> {
     let before = db.read()?;
     let catalog = before.catalog();
     let is_new = catalog.collection(&args.into).is_err();
-    if !is_new && !args.link.is_empty() {
-        bail!("--link works only for a new collection, and '{}' exists", args.into);
+    if !is_new && !(args.link.is_empty() && args.choice.is_empty()) {
+        bail!("--link and --choice work only for a new collection, and '{}' exists", args.into);
     }
 
     let mut plan = Plan::new(&source, &args.into, catalog);
     for (column, target) in &args.link {
         field(&mut plan, column)?.ty = Type::Link(target.clone());
+    }
+    for column in &args.choice {
+        let column = column_name(column);
+        let field = field(&mut plan, &column)?;
+        let i = source.names.iter().position(|name| *name == column);
+        let choices = i.and_then(|i| source.choices(i, MAX_CHOICES));
+        field.ty = Type::Choice(choices.with_context(|| {
+            format!(
+                "'{column}' cannot be a choice: it needs 1 to {MAX_CHOICES} different texts, each \
+                 with at most 100 bytes"
+            )
+        })?);
     }
     for column in &args.index {
         field(&mut plan, &column_name(column))?.indexed = true;

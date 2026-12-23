@@ -38,7 +38,7 @@ collection invoices
 |---|---|---|---|
 | Dates | plus and minus days, `add_months`, `workdays`, `year` `quarter` `month` `week` `weekday` | `workdays` with holidays | F |
 | Timestamps and time zones | UTC only; `today()` is the UTC day | zone of the database, `date(t, zone)`, `appointment` type | F |
-| Choices (enums) | `choice [...]` with stable numbers and an order | make a list from a file at import | F |
+| Choices (enums) | `choice [...]` with stable numbers and an order | | F |
 | Money | `money EUR`, exact | `money` with a currency for each value | F |
 | Required, unique, checks | `required`, `unique`, `unique (a, b)`, `check`; links must exist | | F |
 | Defaults and computed fields | `= value`, `= today()`, `= now()`, `:= expression` | `= expression`; an index on a computed field, and its use over a link | F |
@@ -108,6 +108,8 @@ orders | group status | agg count()      # in the order of the list
   and creates the choice only with an extra flag
   ([documentation](https://airtable.com/developers/web/api/field-model)). An agent that writes `payed`
   must not make a new choice.
+- At an import, `--choice status` or the type "Choice" in the app makes the list from the texts in the
+  file. The program never does this alone, because later records could not have a new text.
 - To remove a choice that records use, you name its replacement. Baserow makes these cells empty
   ([documentation](https://baserow.io/user-docs/single-select-field)), which loses data without a word.
 

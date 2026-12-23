@@ -47,15 +47,17 @@ fn type_options(catalog: &Catalog) -> impl Iterator<Item = Type> {
     SIMPLE_TYPES.into_iter().chain(links)
 }
 
-/// Selects a type. A link can go to each collection in the catalog.
+/// Selects a type. A link can go to each collection in the catalog. `choice` is one
+/// more type, and it comes first because the list can be long.
 pub fn type_picker(
     ui: &mut Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
     ty: &mut Type,
+    choice: Option<&Type>,
     catalog: &Catalog,
 ) {
     ComboBox::from_id_salt(salt).width(170.0).selected_text(type_name(ty)).show_ui(ui, |ui| {
-        for option in type_options(catalog) {
+        for option in choice.cloned().into_iter().chain(type_options(catalog)) {
             let name = type_name(&option);
             ui.selectable_value(ty, option, name);
         }
