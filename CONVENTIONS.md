@@ -1,0 +1,59 @@
+# LobsterDB conventions
+
+These rules apply to people and to agents. The base is
+[rust-skills](https://github.com/leonardomso/rust-skills). When two rules conflict,
+use its priority order: ownership, errors, memory and unsafe code come first.
+
+## Product
+
+- Keep the database small, simple and fast. Reject a feature that makes simple use harder.
+- One file holds one database. There is no server to install and nothing to configure.
+- An agent is a user. Errors tell the reader how to correct the input.
+
+## Code
+
+- Write the simplest code that is correct. Add an abstraction only when two real callers need it.
+- Do not repeat logic. Move shared logic to one function.
+- One file has one responsibility. Split a file before it goes above approximately 500 lines.
+- Use `Result` for all failures that input, disk or another process can cause.
+  Use `expect` only for a broken internal invariant, and name the invariant.
+- Borrow before you clone. Accept `&str`, `&[u8]` and `&Path` in functions.
+- Use checked arithmetic on data that comes from a user or from disk.
+- `unsafe` is forbidden in the workspace.
+- `lobster-store` uses only `std`. Get approval before you add a dependency to another crate.
+
+## Concurrency
+
+- There is one writer. A mutex holds the writer state, so two writers cannot overlap.
+- Readers do not wait for the writer. A reader works on one committed snapshot.
+- A page that a reader can reach is immutable. The writer copies a page before it changes it.
+- For each atomic, write a comment that gives the order it needs and why.
+- Do not hold a lock during disk I/O if a reader can wait for that lock.
+- When you change shared state, write down the possible interleavings and add a test that runs them.
+
+## Durability
+
+- Write data pages, sync, write the meta page, sync. Do not change this order.
+- Do not reuse a page that an active reader or the previous commit can reach.
+- If the result of a meta write is unknown, stop all writes until the file is opened again.
+
+## Comments and documents
+
+- Write rustdoc for each main file and each public item. Keep the first sentence short.
+- A comment gives the reason, not a description of the code.
+- Use ASD-STE100 style where it helps: short sentences, active voice, one word for one meaning.
+- Update `docs/format.md` and `docs/lobsterquery.md` in the commit that changes the behavior.
+
+## Tests
+
+- A test must protect a behavior that can break. Do not write a test to increase a number.
+- Prefer one model test or one crash test to many small tests of internal functions.
+- Before each commit, run:
+
+```bash
+cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+
+## Commits
+
+- One commit has one purpose. Write the subject in the imperative, with a maximum of 72 characters.
