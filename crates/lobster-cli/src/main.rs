@@ -3,6 +3,8 @@
 mod backup;
 mod changes;
 mod describe;
+#[cfg(test)]
+mod documents;
 mod export;
 mod files;
 mod history;
