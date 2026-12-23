@@ -75,7 +75,8 @@ cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && carg
 ## Disk space
 
 - A test or a tool writes to the temporary directory and removes its files.
-- All worktrees use one build directory: `export CARGO_TARGET_DIR=<repository>/target`.
+- Each worktree has its own build directory. In a shared one, Cargo takes the crates of another
+  worktree for its own, and tests run against the wrong code.
 - Old build files stay in `target`. Run `cargo clean` when it is above 5 GB.
 
 ## Commits
