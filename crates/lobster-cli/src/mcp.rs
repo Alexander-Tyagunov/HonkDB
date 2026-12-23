@@ -152,15 +152,26 @@ fn write_tool() -> Tool {
                     "type": "object",
                     "properties": {
                         "op": { "enum": [
-                            "insert", "update", "delete", "create_collection", "create_index"
+                            "insert", "update", "delete", "create_collection", "create_index",
+                            "set_rules"
                         ] },
                         "collection": { "type": "string" },
                         "id": { "type": "integer", "description": "For update and delete" },
                         "record": {
                             "type": "object",
-                            "description": "For insert: all fields. For update: the changed fields. A link is an id."
+                            "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id."
                         },
-                        "field": { "type": "string", "description": "For create_index" },
+                        "field": {
+                            "type": "string", "description": "For create_index and set_rules"
+                        },
+                        "required": {
+                            "type": "boolean",
+                            "description": "For set_rules, which replaces all rules of the field"
+                        },
+                        "unique": { "type": "boolean", "description": "For set_rules" },
+                        "default": {
+                            "description": "For set_rules. Without it, the field has no default"
+                        },
                         "fields": {
                             "type": "array",
                             "description": "For create_collection",
@@ -172,7 +183,17 @@ fn write_tool() -> Tool {
                                         "type": "string",
                                         "description": "string, int, float, decimal, bool, date, timestamp, json, or 'link <collection>'"
                                     },
-                                    "indexed": { "type": "boolean" }
+                                    "indexed": { "type": "boolean" },
+                                    "required": {
+                                        "type": "boolean", "description": "Refuse null"
+                                    },
+                                    "unique": {
+                                        "type": "boolean",
+                                        "description": "Refuse a value that another record has"
+                                    },
+                                    "default": {
+                                        "description": "The value of a new record without this field. A date can use \"today()\", a timestamp \"now()\""
+                                    }
                                 },
                                 "required": ["name", "type"]
                             }

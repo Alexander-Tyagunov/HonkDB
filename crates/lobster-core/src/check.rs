@@ -1,6 +1,6 @@
 //! Checks the records, the indexes and the links of one snapshot.
 
-use lobster_store::{Direction, Error as StoreError};
+use lobster_store::{Direction, Error as StoreError, Tree};
 
 use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
 use crate::record::Reader;
@@ -50,6 +50,9 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
             Type::Link(target) => Some(snapshot.records(snapshot.catalog().collection(target)?)?),
             _ => None,
         };
+        if field.unique {
+            check_unique(&tree, name, &field.name)?;
+        }
         indexes.push((f, tree, target));
     }
 
@@ -83,6 +86,21 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         }
     }
     Ok(records.len())
+}
+
+/// The entries of an index are in order, so two equal values are neighbours.
+fn check_unique(index: &Tree<'_>, collection: &str, field: &str) -> Result<()> {
+    let mut last = Vec::new();
+    let mut range = index.range(&keys::after_nulls(), None, Direction::Forward)?;
+    while let Some(entry) = range.next_entry()? {
+        let value = entry.key().split_last_chunk::<8>().map(|(value, _)| value);
+        if value == Some(&last[..]) {
+            return Err(damaged(format!("two records of {collection} have the same '{field}'")));
+        }
+        last.clear();
+        last.extend_from_slice(value.unwrap_or_default());
+    }
+    Ok(())
 }
 
 fn damaged(what: String) -> crate::Error {

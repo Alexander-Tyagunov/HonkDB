@@ -24,6 +24,7 @@ mod error;
 mod keys;
 mod query;
 mod record;
+mod rules;
 mod shared;
 mod time;
 mod upgrade;

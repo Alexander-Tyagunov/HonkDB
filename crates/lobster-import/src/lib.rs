@@ -77,7 +77,8 @@ impl Plan {
                 Target::Field(field) => columns.push((i, Some(collection.field(&field.name)?))),
             }
         }
-        let mut values = vec![Value::Null; collection.fields.len()];
+        // A field without a column gets its default.
+        let mut values = collection.defaults()?;
         for (n, row) in source.rows.iter().enumerate() {
             if n % PROGRESS_STEP == 0 && !progress(n) {
                 return Err(Error::Stopped);

@@ -15,16 +15,19 @@ pub enum Feature {
     Choices,
     /// Trees that keep a value one time with a list of its ids.
     CompactIndexes,
+    /// Fields that are required or unique, or have a default value.
+    Rules,
 }
 
 impl Feature {
-    const ALL: [Self; 2] = [Self::Choices, Self::CompactIndexes];
+    const ALL: [Self; 3] = [Self::Choices, Self::CompactIndexes, Self::Rules];
 
     /// The name in the file and in errors.
     pub fn name(self) -> &'static str {
         match self {
             Self::Choices => "choices",
             Self::CompactIndexes => "compact_indexes",
+            Self::Rules => "rules",
         }
     }
 }

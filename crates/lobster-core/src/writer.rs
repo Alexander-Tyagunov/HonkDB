@@ -1,6 +1,6 @@
 //! The write transaction: records, indexes, links and schema changes.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use lobster_store::{Direction, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
@@ -9,6 +9,7 @@ use crate::catalog::check_indexable;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::InputError;
 use crate::record::{self, Reader};
+use crate::rules::check_required;
 use crate::{Catalog, Collection, Field, ID, Result, Type, Value, keys};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
@@ -29,16 +30,18 @@ type RecordRef = (usize, u64);
 
 /// The write transaction. Drop it without [`Writer::commit`] to discard all changes.
 ///
-/// Links are checked at commit. Thus records can link to each other in any
-/// order inside one transaction.
+/// Links and unique values are checked at commit. Thus records can link to each other in any
+/// order inside one transaction, and two records can exchange a unique value.
 pub struct Writer<'s> {
-    txn: WriteTxn<'s>,
-    catalog: Catalog,
-    schema_changed: bool,
+    pub(crate) txn: WriteTxn<'s>,
+    pub(crate) catalog: Catalog,
+    pub(crate) schema_changed: bool,
     /// The next free id of each collection that this transaction used.
     next_ids: BTreeMap<usize, u64>,
     /// For a collection and a field: the keys to add and to remove, in the order of the changes.
-    index_changes: BTreeMap<(usize, usize), KeyChanges>,
+    pub(crate) index_changes: BTreeMap<(usize, usize), KeyChanges>,
+    /// Values of unique fields that were in two records. The commit checks them again.
+    pub(crate) doubts: BTreeSet<(usize, usize, Vec<u8>)>,
     /// Records that got a new link or were deleted. The commit checks them.
     link_targets: HashSet<RecordRef>,
 }
@@ -51,6 +54,7 @@ impl<'s> Writer<'s> {
             schema_changed: false,
             next_ids: BTreeMap::new(),
             index_changes: BTreeMap::new(),
+            doubts: BTreeSet::new(),
             link_targets: HashSet::new(),
         }
     }
@@ -64,7 +68,7 @@ impl<'s> Writer<'s> {
     pub fn create_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
         self.catalog.add(name, fields)?;
         self.schema_changed = true;
-        Ok(())
+        self.use_rules(self.catalog.collections.len() - 1)
     }
 
     /// Adds an index to a field and fills it from the records.
@@ -166,10 +170,10 @@ impl<'s> Writer<'s> {
         Ok(())
     }
 
-    /// Adds a record from a JSON object. Missing fields become null.
+    /// Adds a record from a JSON object. Missing fields get their default, or null.
     pub fn insert_json(&mut self, collection: &str, object: &Map<String, Json>) -> Result<u64> {
         let target = self.catalog.collection(collection)?.clone();
-        let mut values = vec![Value::Null; target.fields.len()];
+        let mut values = target.defaults()?;
         for (f, value) in fields_from_json(&target, object)? {
             values[f] = value;
         }
@@ -190,9 +194,10 @@ impl<'s> Writer<'s> {
         self.update(collection, id, &fields_from_json(&target, object)?)
     }
 
-    /// Checks all links and makes the changes durable.
+    /// Checks all links and unique values, and makes the changes durable.
     pub fn commit(mut self) -> Result<()> {
         self.check_links()?;
+        self.check_unique()?;
         while let Some((c, f)) = self.index_changes.keys().next().copied() {
             self.write_index(c, f)?;
         }
@@ -252,7 +257,7 @@ impl<'s> Writer<'s> {
         stored.map_or(Ok(1), |bytes| decode_u64(&bytes))
     }
 
-    fn load(&self, c: usize, id: u64) -> Result<Vec<Value<'static>>> {
+    pub(crate) fn load(&self, c: usize, id: u64) -> Result<Vec<Value<'static>>> {
         let collection = &self.catalog.collections[c];
         let bytes = self.txn.tree(&collection.records_tree())?.get(&keys::record(id))?;
         let bytes = bytes
@@ -287,7 +292,7 @@ impl<'s> Writer<'s> {
     }
 
     /// Writes the waiting changes of an index into its tree.
-    fn write_index(&mut self, c: usize, f: usize) -> Result<()> {
+    pub(crate) fn write_index(&mut self, c: usize, f: usize) -> Result<()> {
         let Some(mut changes) = self.index_changes.remove(&(c, f)) else { return Ok(()) };
         if COMPACT_INDEXES {
             match self.txn.use_feature(Feature::CompactIndexes) {
@@ -297,7 +302,9 @@ impl<'s> Writer<'s> {
             }
         }
         let tree = self.catalog.collections[c].index_tree(f);
-        Ok(self.txn.change_ids(&tree, &mut changes)?)
+        self.txn.change_ids(&tree, &mut changes)?;
+        let unique = self.catalog.collections[c].fields[f].unique;
+        if unique { self.note_repeated(c, f, &changes) } else { Ok(()) }
     }
 }
 
@@ -328,7 +335,7 @@ pub(crate) fn check_values(collection: &Collection, values: &[Value<'_>]) -> Res
             check_index_text(&field.name, value)?;
         }
     }
-    Ok(())
+    check_required(collection, values)
 }
 
 fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {

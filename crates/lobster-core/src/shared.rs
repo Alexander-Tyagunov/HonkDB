@@ -52,8 +52,10 @@ where
 {
     fn run(&mut self, writer: &mut Writer<'_>) -> Result<()> {
         self.value = Some((self.change)(writer)?);
-        // A later change in the same commit must not repair or break the links of this one.
-        writer.check_links()
+        // A later change in the same commit must not repair or break the links or the unique
+        // values of this one.
+        writer.check_links()?;
+        writer.check_unique()
     }
 
     // The caller waits until it has its result, so the messages below always arrive.

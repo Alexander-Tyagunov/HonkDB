@@ -2,7 +2,7 @@
 
 use eframe::egui::{Align, Layout, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, QueryOptions, Snapshot, Type, Value};
+use lobster_core::{Collection, Database, Field, QueryOptions, Snapshot, Type, Value};
 
 use crate::app::Action;
 use crate::grid::{self, record_name, with_separators};
@@ -42,11 +42,15 @@ impl RecordPanel {
         }
     }
 
-    /// Starts a new record with empty fields.
+    /// Starts a new record. Its fields have their default values.
     pub fn add(collection: &Collection) -> Self {
         let mut panel = Self::new(collection.name.clone(), 0);
         panel.id = None;
-        panel.draft = Some(vec![String::new(); collection.fields.len()]);
+        let text = |field: &Field| match field.default_now() {
+            Ok(Value::Null) | Err(_) => String::new(),
+            Ok(value) => value.to_string(),
+        };
+        panel.draft = Some(collection.fields.iter().map(text).collect());
         panel
     }
 
@@ -242,7 +246,9 @@ impl RecordPanel {
         let Some(draft) = &mut self.draft else { return };
         for (field, text) in schema.fields.iter().zip(draft.iter_mut()) {
             ui.add_space(5.0);
-            let label = format!("{}  ({})", field.name, type_name(&field.ty).to_lowercase());
+            let needed = if field.required { ", required" } else { "" };
+            let label =
+                format!("{}  ({}{needed})", field.name, type_name(&field.ty).to_lowercase());
             let label = ui.label(RichText::new(label).small().color(p.muted));
             let long = field.ty == Type::Json || text.contains('\n');
             let input = if long { TextEdit::multiline(text) } else { TextEdit::singleline(text) };

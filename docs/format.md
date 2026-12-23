@@ -39,6 +39,7 @@ would lose the last commit.
 |---|---|
 | `choices` | reserved for fields with a fixed list of values |
 | `compact_indexes` | trees with the layout 2, which has lists of ids |
+| `rules` | fields that are required or unique, or have a default value |
 
 ## Versions
 
@@ -154,6 +155,10 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `index/<collection>/<field>` | value key, then the id     | empty, as lists of ids       |
 
 `<collection>` and `<field>` are positions in the schema, starting at 0.
+
+A field in the schema has a name, a type and `indexed`. It can also have `required`, `unique` and
+`default`. The text `today()` is the default of a date for the current day, and `now()` the one of a
+timestamp for the current time. A field with an unknown word is not valid.
 
 ### Records
 

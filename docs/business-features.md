@@ -40,8 +40,8 @@ collection invoices
 | Timestamps and time zones | UTC only; `today()` is the UTC day | zone of the database, `date(t, zone)`, `appointment` type | F |
 | Choices (enums) | text | `choice [...]` with stable numbers and an order | F |
 | Money | exact decimal, 9 digits | `money EUR`, and `money` with a currency for each value | F |
-| Required, unique, checks | links must exist | `required`, `unique`, `check` | F |
-| Defaults and computed fields | no | `= value` and `:= expression` | F |
+| Required, unique, checks | `required`, `unique`; links must exist | `unique` over more fields, `check` | F |
+| Defaults and computed fields | `= value`, `= today()`, `= now()` | `= expression` and `:= expression` | F |
 | Automatic numbers | the `id` | `auto "INV-{year}-{0000}"`, no gaps | F |
 | Files | no | `file` type, stored in the database, with a size limit | F |
 | Trash and restore | no | delete moves to the trash for 30 days | M3 |

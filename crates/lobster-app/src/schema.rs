@@ -76,7 +76,7 @@ impl NewCollection {
         let mut answer = Answer::Open;
         let p = palette(ui);
         let modal = Modal::new(Id::unique("new collection")).show(ui.ctx(), |ui| {
-            ui.set_width(560.0);
+            ui.set_width(700.0);
             ui.label(title("New collection", 20.0));
             ui.horizontal(|ui| {
                 ui.label("Name");
@@ -91,6 +91,10 @@ impl NewCollection {
                     type_picker(ui, ("new field", i), &mut field.ty, catalog);
                     ui.checkbox(&mut field.indexed, "Index")
                         .on_hover_text("An index makes filters and sorts on this field fast");
+                    ui.checkbox(&mut field.required, "Required")
+                        .on_hover_text("Each record must have a value");
+                    ui.checkbox(&mut field.unique, "Unique")
+                        .on_hover_text("Two records cannot have the same value");
                     if icon_button(ui, icon::TRASH, "Remove").clicked() {
                         removed = Some(i);
                     }

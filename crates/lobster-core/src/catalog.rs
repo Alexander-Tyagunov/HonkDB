@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
 
 use crate::Type;
 use crate::error::InputError;
@@ -19,6 +20,7 @@ const RESERVED: [&str; 11] =
 
 /// A field of a collection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Field {
     /// The name in queries.
     pub name: String,
@@ -28,13 +30,22 @@ pub struct Field {
     /// An index makes filters and sorts on this field fast. A link always has one.
     #[serde(default)]
     pub indexed: bool,
+    /// Each record must have a value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    /// Two records cannot have the same value. Such a field always has an index.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unique: bool,
+    /// The value for new records that do not have this field, see [`Field::default_value`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Json>,
 }
 
 impl Field {
     /// Makes a field. A link gets an index.
     pub fn new(name: impl Into<String>, ty: Type) -> Self {
         let indexed = matches!(ty, Type::Link(_));
-        Self { name: name.into(), ty, indexed }
+        Self { name: name.into(), ty, indexed, required: false, unique: false, default: None }
     }
 
     /// Adds an index.
@@ -90,6 +101,7 @@ impl Collection {
                 return Err(InputError::new(format!("field '{}' is there twice", field.name)));
             }
             check_indexable(field)?;
+            field.check_rules()?;
         }
         Ok(())
     }
@@ -153,7 +165,7 @@ impl Catalog {
         let number = self.collections.len() as u32;
         let mut fields = fields;
         for field in &mut fields {
-            field.indexed |= matches!(field.ty, Type::Link(_));
+            field.indexed |= field.unique || matches!(field.ty, Type::Link(_));
         }
         let collection = Collection { number, name: name.to_owned(), fields };
         collection.validate()?;

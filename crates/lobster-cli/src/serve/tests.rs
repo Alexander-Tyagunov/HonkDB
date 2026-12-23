@@ -167,6 +167,36 @@ async fn each_role_can_do_only_its_part() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_write_follows_the_rules_and_shows_the_defaults() {
+    let server = Server::start().await;
+    let write = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        server.send(Role::Write, "POST", "/v1/write", &body).await
+    };
+    let (status, body) = write(json!([
+        { "op": "create_collection", "collection": "users", "fields": [
+            { "name": "email", "type": "string", "unique": true },
+            { "name": "plan", "type": "string", "default": "free" }
+        ] },
+        { "op": "insert", "collection": "users", "record": { "email": "a@x" } },
+        { "op": "insert", "collection": "users", "record": { "email": "b@x", "plan": "pro" } }
+    ]))
+    .await;
+    let wanted = r#"{"committed":true,"inserted_ids":[1,2],"defaults":[{"id":1,"plan":"free"}]}"#;
+    assert_eq!((status, body.as_str()), (200, wanted));
+    let (status, body) = write(json!([
+        { "op": "set_rules", "collection": "users", "field": "plan", "required": true },
+        { "op": "insert", "collection": "users", "record": { "email": "a@x", "plan": "pro" } }
+    ]))
+    .await;
+    assert_eq!(status, 400);
+    assert!(body.contains("users 1 and users 3 have the same 'email'"), "{body}");
+    let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
+    assert!(text.contains("email: string, unique\n  plan: string = \"free\"\n"), "{text}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_can_write_query_and_make_a_backup() {
     let server = Server::start().await;
     let (status, body) = server.insert(Role::Write, "lamp").await;

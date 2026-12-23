@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lobster_core::{Snapshot, Type};
+use lobster_core::Snapshot;
 
 /// Writes one line for each collection and one line for each field.
 pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
@@ -11,10 +11,7 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
         let count = snapshot.count(collection)?;
         let _ = writeln!(out, "{} ({count} records)\n  id: int", collection.name);
         for field in &collection.fields {
-            // A link always has an index, so only the other indexes are news.
-            let indexed = field.indexed && !matches!(field.ty, Type::Link(_));
-            let index = if indexed { ", indexed" } else { "" };
-            let _ = writeln!(out, "  {}: {}{index}", field.name, field.ty);
+            let _ = writeln!(out, "  {field}");
         }
     }
     if out.is_empty() {

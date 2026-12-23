@@ -67,6 +67,27 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
+`create_collection`, `create_index` and `set_rules` change the schema:
+
+```json
+{"changes": [
+  {"op": "create_collection", "collection": "users", "fields": [
+    {"name": "email", "type": "string", "required": true, "unique": true},
+    {"name": "plan", "type": "string", "default": "free"},
+    {"name": "joined", "type": "date", "default": "today()"}
+  ]},
+  {"op": "set_rules", "collection": "products", "field": "name", "required": true}
+]}
+```
+
+- `required` refuses null. `unique` refuses a value that another record has, and it makes an index.
+  Records without a value do not conflict.
+- A new record without a field gets its `default`, and the answer shows these values. A null that you
+  write stays null.
+- `set_rules` replaces all rules of the field. If records break the new rule, nothing changes, and the
+  error gives their number and the first ids.
+- The server checks `unique` after the last change in the list, so two records can exchange a value.
+
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.
 
 | Status | Meaning |
