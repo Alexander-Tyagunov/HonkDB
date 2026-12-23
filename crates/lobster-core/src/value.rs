@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::error::InputError;
-use crate::{Choices, Currency, Date, Decimal, File, Timestamp, Zone};
+use crate::{Appointment, Choices, Currency, Date, Decimal, File, Timestamp, Zone};
 
 /// The type of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,12 +40,25 @@ pub enum Type {
     Money(Currency),
     /// A file, such as a photo or a PDF.
     File,
+    /// A local time with its time zone.
+    Appointment,
 }
 
 impl Type {
     /// Returns `false` for a type whose values cannot be compared, sorted or in an index.
     pub fn has_order(&self) -> bool {
         !matches!(self, Self::Json | Self::File)
+    }
+
+    /// Returns `false` for a type that cannot have an index. The order of appointments depends on
+    /// the time zone rules of the program, and an index must not change with them.
+    pub fn can_have_index(&self) -> bool {
+        self.has_order() && *self != Self::Appointment
+    }
+
+    /// Returns `true` for a day or a time.
+    pub fn is_time(&self) -> bool {
+        matches!(self, Self::Date | Self::Timestamp | Self::Appointment)
     }
 }
 
@@ -61,6 +74,7 @@ impl fmt::Display for Type {
             Self::Timestamp => "timestamp",
             Self::Json => "json",
             Self::File => "file",
+            Self::Appointment => "appointment",
             Self::Link(target) => return write!(f, "link {target}"),
             Self::Choice(choices) => return choices.fmt(f),
             Self::Money(currency) => return write!(f, "money {currency}"),
@@ -89,7 +103,7 @@ impl FromStr for Type {
     type Err = InputError;
 
     fn from_str(text: &str) -> Result<Self, InputError> {
-        const NAMES: [&str; 11] = [
+        const NAMES: [&str; 13] = [
             "string",
             "int",
             "float",
@@ -98,6 +112,8 @@ impl FromStr for Type {
             "date",
             "timestamp",
             "json",
+            "file",
+            "appointment",
             "link <collection>",
             "choice [<name>, <name>]",
             "money <currency>",
@@ -112,6 +128,7 @@ impl FromStr for Type {
             "timestamp" => Self::Timestamp,
             "json" => Self::Json,
             "file" => Self::File,
+            "appointment" => Self::Appointment,
             _ if text.starts_with("choice") => Self::Choice(text["choice".len()..].parse()?),
             _ if text.starts_with("money ") => Self::Money(text["money ".len()..].trim().parse()?),
             _ => match text.strip_prefix("link ") {
@@ -147,6 +164,8 @@ pub enum Value<'a> {
     Choice(u16, Cow<'a, str>),
     /// A file. The content is not in the record.
     File(Box<File>),
+    /// A local time with its time zone.
+    Appointment(Box<Appointment>),
 }
 
 impl<'a> Value<'a> {
@@ -164,6 +183,7 @@ impl<'a> Value<'a> {
             Self::Json(v) => Value::Json(Cow::Owned(v.into_owned())),
             Self::Choice(i, v) => Value::Choice(i, Cow::Owned(v.into_owned())),
             Self::File(file) => Value::File(file),
+            Self::Appointment(v) => Value::Appointment(v),
         }
     }
 
@@ -193,6 +213,9 @@ impl<'a> Value<'a> {
             (Self::Timestamp(a), Self::Timestamp(b)) => a.cmp(b),
             (Self::Date(a), Self::Timestamp(b)) => a.midnight().cmp(b),
             (Self::Timestamp(a), Self::Date(b)) => a.cmp(&b.midnight()),
+            (Self::Appointment(a), Self::Appointment(b)) => a.compare(b),
+            (Self::Appointment(a), Self::Timestamp(b)) => a.moment().cmp(b),
+            (Self::Timestamp(a), Self::Appointment(b)) => a.cmp(&b.moment()),
             _ => match (self.as_f64(), other.as_f64()) {
                 (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
                 _ => other.is_null().cmp(&self.is_null()),
@@ -216,7 +239,8 @@ impl<'a> Value<'a> {
             | (Type::Date, Self::Date(_))
             | (Type::Timestamp, Self::Timestamp(_))
             | (Type::Json, Self::Json(_))
-            | (Type::File, Self::File(_)) => true,
+            | (Type::File, Self::File(_))
+            | (Type::Appointment, Self::Appointment(_)) => true,
             (Type::Link(_), Self::Int(id)) => *id > 0,
             (Type::Float, Self::Float(v)) => v.is_finite(),
             (Type::Money(currency), Self::Decimal(amount)) => currency.fits(*amount),
@@ -258,6 +282,9 @@ impl<'a> Value<'a> {
                 serde_json::from_str::<Json>(text).ok().map(|_| Self::Json(Cow::Borrowed(text)))
             }
             Type::Choice(choices) => return choices.find(text),
+            Type::Appointment => {
+                return Appointment::read(text, zone).map(Box::new).map(Self::Appointment);
+            }
             Type::File => return File::from_json(&Json::from(text)).map(Box::new).map(Self::File),
         };
         value.ok_or_else(|| mismatch(&format!("'{text}'"), ty))
@@ -292,7 +319,7 @@ impl<'a> Value<'a> {
     pub fn write_json(&self, out: &mut String) {
         match self {
             Self::Float(v) if !v.is_finite() => out.push_str("null"),
-            Self::Date(_) | Self::Timestamp(_) => {
+            Self::Date(_) | Self::Timestamp(_) | Self::Appointment(_) => {
                 out.push('"');
                 out.push_str(&self.to_string());
                 out.push('"');
@@ -333,6 +360,7 @@ impl fmt::Display for Value<'_> {
             Self::Timestamp(v) => v.fmt(f),
             Self::Str(v) | Self::Json(v) | Self::Choice(_, v) => v.fmt(f),
             Self::File(file) => file.fmt(f),
+            Self::Appointment(v) => v.fmt(f),
         }
     }
 }
@@ -341,6 +369,7 @@ fn mismatch(found: &str, ty: &Type) -> InputError {
     let error = InputError::new(format!("{found} is not a valid {ty}"));
     match ty {
         Type::Date => error.hint("write a date as 2025-01-31"),
+        Type::Appointment => error.hint("write it as 2027-05-03T09:00[Europe/Paris]"),
         Type::Timestamp => error.hint("write a timestamp as 2025-01-31T10:30:00Z"),
         Type::Decimal => error.hint("a decimal has at most 9 digits after the point"),
         Type::Money(currency) => error.hint(format!(

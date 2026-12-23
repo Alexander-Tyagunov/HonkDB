@@ -47,20 +47,23 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span, zone: Zone) -> Resul
                 .at(span.clone()));
         }
         (Some(a), Some(b)) => {
-            let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
             let id = |ty: &Type| matches!(ty, Type::Link(_));
             let currencies =
                 |a: &Type, b: &Type| matches!((a, b), (Type::Money(_), Type::Money(_)));
             a == b
                 || !currencies(&a, &b) && (is_number(&a) || id(&a)) && (is_number(&b) || id(&b))
-                || moment(&a) && moment(&b)
+                || a.is_time() && b.is_time()
         }
     };
     if comparable {
         // A day and a moment compare by the first moment of the day.
         return Ok(match (ty(&l), ty(&r)) {
-            (Some(Type::Date), Some(Type::Timestamp)) => (start_of_day(l.0, zone), r.0),
-            (Some(Type::Timestamp), Some(Type::Date)) => (l.0, start_of_day(r.0, zone)),
+            (Some(Type::Date), Some(Type::Timestamp | Type::Appointment)) => {
+                (start_of_day(l.0, zone), r.0)
+            }
+            (Some(Type::Timestamp | Type::Appointment), Some(Type::Date)) => {
+                (l.0, start_of_day(r.0, zone))
+            }
             _ => (l.0, r.0),
         });
     }
@@ -100,6 +103,17 @@ fn coerce(value: Value<'static>, to: &Type, span: &Span, zone: Zone) -> Result<V
                 },
             }
         }
+        (Value::Str(text), Type::Appointment) => {
+            // A text without a zone is a time in the zone of the query, and it can be a day.
+            match Value::from_text(text, &Type::Timestamp, zone) {
+                Ok(value) => value.into_owned(),
+                Err(_) => Value::from_text(text, to, zone)
+                    .map_err(|error| error.at(span.clone()))?
+                    .into_owned(),
+            }
+        }
+        // An index has moments, and only the moment counts in a comparison.
+        (Value::Appointment(v), Type::Timestamp) => Value::Timestamp(v.moment()),
         (Value::Str(name), Type::Choice(choices)) => {
             choices.find(name).map_err(|error| error.at(span.clone()))?.into_owned()
         }
@@ -126,6 +140,7 @@ pub(super) fn type_of(value: &Value<'_>) -> Option<Type> {
         Value::Str(_) => Type::String,
         Value::Json(_) => Type::Json,
         Value::File(_) => Type::File,
+        Value::Appointment(_) => Type::Appointment,
     })
 }
 

@@ -4,7 +4,7 @@ use super::ast::{Name, Span};
 use super::expr::{Expr, overflow};
 use super::types::{is_number, is_text};
 use crate::error::InputError;
-use crate::{Date, Timestamp, Type, Value, Zone};
+use crate::{Appointment, Date, Timestamp, Type, Value, Zone};
 
 /// All names, for the hint after a wrong name.
 const FUNCTIONS: [&str; 14] = [
@@ -75,7 +75,7 @@ pub(super) fn bind(
     {
         (arg, ty) = (Expr::Const(Value::Date(date)), Some(Type::Date));
     }
-    let moment = matches!(ty, Some(Type::Date | Type::Timestamp));
+    let moment = ty.as_ref().is_some_and(Type::is_time);
 
     let step = match lower.as_str() {
         "add_months" => Some((Step::Months, "add_months(started, 1) is one month later")),
@@ -94,7 +94,9 @@ pub(super) fn bind(
     if lower == "date"
         && let Some((name, _)) = &second
     {
-        let (Expr::Const(Value::Str(name)), Some(Type::Timestamp)) = (name, &ty) else {
+        let (Expr::Const(Value::Str(name)), Some(Type::Timestamp | Type::Appointment)) =
+            (name, &ty)
+        else {
             return wrong("date(paid, \"Europe/Berlin\") is the day of a timestamp in that zone");
         };
         let func = Func::DateIn(Zone::find(name).map_err(|error| error.at(span.clone()))?);
@@ -146,6 +148,11 @@ pub(crate) fn move_date(
     let moved = match *date {
         Value::Date(date) => to(date).map(Value::Date),
         // Zero steps keep the moment, also when its local time occurs two times.
+        // The day of the place moves, and the clock on its wall shows the same time.
+        Value::Appointment(ref at) => to(at.date()).map(|date| {
+            let local = Timestamp(date.midnight().0 + at.local().micros_of_day());
+            Value::Appointment(Box::new(Appointment::new(local, at.zone())))
+        }),
         Value::Timestamp(at) if n == 0 => Some(Value::Timestamp(at)),
         Value::Timestamp(at) => {
             let local = zone.local(at);
@@ -162,6 +169,7 @@ pub(crate) fn call(func: Func, value: Value<'_>, zone: Zone) -> Value<'_> {
     let date = match &value {
         Value::Date(date) => Some(*date),
         Value::Timestamp(at) => Some(zone.date(*at)),
+        Value::Appointment(at) => Some(at.date()),
         _ => None,
     };
     match (func, value) {
@@ -184,6 +192,7 @@ pub(crate) fn call(func: Func, value: Value<'_>, zone: Zone) -> Value<'_> {
         (Func::Weekday, _) => date.map_or(Value::Null, |d| Value::Int(d.weekday())),
         (Func::Midnight, _) => date.map_or(Value::Null, |d| Value::Timestamp(zone.midnight(d))),
         (Func::Date, _) => date.map_or(Value::Null, Value::Date),
+        (Func::DateIn(other), Value::Appointment(at)) => Value::Date(other.date(at.moment())),
         (Func::DateIn(other), Value::Timestamp(at)) => Value::Date(other.date(at)),
         (Func::Round(digits), Value::Decimal(v)) => Value::Decimal(v.round(digits)),
         (Func::Round(digits), Value::Float(v)) => {

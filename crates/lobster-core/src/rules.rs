@@ -243,6 +243,9 @@ impl Writer<'_> {
         if self.catalog.collections[c].has_files() {
             self.txn.use_feature(Feature::Files)?;
         }
+        if fields.iter().any(|field| field.ty == Type::Appointment) {
+            self.txn.use_feature(Feature::Appointments)?;
+        }
         self.use_checks(c)
     }
 

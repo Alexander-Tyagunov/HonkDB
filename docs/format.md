@@ -189,12 +189,15 @@ position in the list, from 1. A choice keeps its number when its name or its pos
 ### Records
 
 A record is one tagged value for each field, in schema order. Tags: 0 null, 1 false, 2 true,
-3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json, 12 file. Int, decimal, date and timestamp are
+3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json, 11 appointment, 12 file. Int, decimal, date and timestamp are
 zigzag varints. A float has 8 bytes. Text has a varint length and UTF-8 bytes. A record that
 ends early has null in the remaining fields.
 
 - decimal: a count of 10^-9 units. date: days from 1970-01-01.
 - timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.
+- appointment: the local time as microseconds from 1970-01-01, a zigzag varint, and the IANA name of
+  the time zone as a text. The moment is not stored, so it cannot have an index. It needs the feature
+  `appointments`. A name that the program does not know is damage for this record.
 - money: a decimal, with at most the digits of its currency. The type in the schema is `money EUR`.
 - file: the SHA-256 of the content (32 bytes), the size as a varint, the name and the media type as
   texts. The size is at most 25 MiB. The name has at most 255 bytes, and no `/`, `\`, `:`, control

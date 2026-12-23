@@ -136,7 +136,7 @@ impl Rules {
                 ty.show_type(ui);
                 ui.checkbox(required, "Required").on_hover_text("Each record must have a value");
                 // An automatic number is always unique.
-                let can_be_unique = field.auto.is_none() && field.ty.has_order();
+                let can_be_unique = field.auto.is_none() && field.ty.can_have_index();
                 ui.add_enabled_ui(can_be_unique, |ui| {
                     ui.checkbox(unique, "Unique")
                         .on_hover_text("Two records cannot have the same value");

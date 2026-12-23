@@ -355,6 +355,7 @@ impl RecordPanel {
                 }
                 Type::Date => "2025-01-31".into(),
                 Type::Timestamp => "2025-01-31 10:30".into(),
+                Type::Appointment => "2027-05-03 09:00 Europe/Paris".into(),
                 Type::Bool => "true or false".into(),
                 Type::Link(target) => format!("the id of a record in {target}"),
                 _ => String::new(),

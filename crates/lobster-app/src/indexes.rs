@@ -53,7 +53,7 @@ impl Indexes {
                         let running = self.running.as_ref().is_some_and(|r| r.0 == field.name);
                         if field.indexed {
                             ui.label(note("Has an index", p));
-                        } else if !field.ty.has_order() {
+                        } else if !field.ty.can_have_index() {
                             let ty = type_name(&field.ty);
                             ui.label(note(format!("Not possible for {ty}"), p));
                         } else if running {

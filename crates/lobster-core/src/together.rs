@@ -81,7 +81,7 @@ impl Collection {
             }
             for (n, name) in group.fields.iter().enumerate() {
                 let ty = &self.fields[self.field(name)?].ty;
-                if !ty.has_order() {
+                if !ty.can_have_index() {
                     return Err(InputError::new(format!("{ty} field '{name}' cannot be unique")));
                 }
                 if group.fields[..n].contains(name) {

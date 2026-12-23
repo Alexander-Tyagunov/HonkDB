@@ -9,7 +9,7 @@ use crate::history::BY;
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, icon_button};
 
-const SIMPLE_TYPES: [Type; 9] = [
+const SIMPLE_TYPES: [Type; 10] = [
     Type::String,
     Type::Int,
     Type::Decimal,
@@ -17,6 +17,7 @@ const SIMPLE_TYPES: [Type; 9] = [
     Type::Bool,
     Type::Date,
     Type::Timestamp,
+    Type::Appointment,
     Type::File,
     Type::Json,
 ];
@@ -35,6 +36,7 @@ pub fn type_name(ty: &Type) -> String {
         Type::Bool => "Yes or no".into(),
         Type::Date => "Date".into(),
         Type::Timestamp => "Date and time".into(),
+        Type::Appointment => "Appointment".into(),
         Type::Json => "JSON".into(),
         Type::File => "File".into(),
         Type::Link(target) => format!("Link to {target}"),

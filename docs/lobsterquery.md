@@ -103,7 +103,11 @@ another one: `lobster query --zone Asia/Tokyo`, or `zone` in a request.
   `date(now(), "Asia/Tokyo")`.
 - A date compared with a timestamp is the start of that day: `start >= "2026-03-29"`.
 - A time without an offset is a local time: `"2026-03-29T10:30"`. With an offset or `Z`, it is exact.
-- `t + 1` for a timestamp is the same local time on the next day, also when the clocks change between.
+- An `appointment` is a local time with its own zone: `"2027-05-03T09:00[Europe/Paris]"`. Without a
+  zone, it gets the zone of the database. `date(start)` is its day in that place, and `date(start, "UTC")`
+  the day in another one. It compares by its moment, also with a timestamp: `start > now()`. It cannot have
+  an index, because the moment changes when a government changes its clocks.
+- `t + 1` for a timestamp or an appointment is the same local time on the next day, also when the clocks change between.
 - A local time that occurs two times means the first one. A local time that the clocks skip uses the
   offset from before the change, so 02:30 becomes 03:30.
 - A result has its timestamps in UTC, with a `Z`. The app shows them as local times with the offset.

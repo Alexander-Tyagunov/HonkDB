@@ -333,7 +333,7 @@ fn change_fields() -> Json {
                     "name": { "type": "string" },
                     "type": {
                         "type": "string",
-                        "description": "string, int, float, decimal, 'money EUR' (exact, with a currency of ISO 4217), bool, date, timestamp, json, file, 'link <collection>', or 'choice [draft, sent, paid]' for a fixed list of texts"
+                        "description": "string, int, float, decimal, 'money EUR' (exact, with a currency of ISO 4217), bool, date, timestamp, appointment (a local time with its zone: 2027-05-03T09:00[Europe/Paris]), json, file, 'link <collection>', or 'choice [draft, sent, paid]' for a fixed list of texts"
                     },
                     "indexed": { "type": "boolean" },
                     "required": {

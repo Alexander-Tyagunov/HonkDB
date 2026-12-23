@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use lobster_store::Error as StoreError;
 
-use crate::{Choices, Date, Decimal, Field, File, Result, Timestamp, Value};
+use crate::{Appointment, Choices, Date, Decimal, Field, File, Result, Timestamp, Value, Zone};
 
 const NULL: u8 = 0;
 const FALSE: u8 = 1;
@@ -19,6 +19,7 @@ const DATE: u8 = 6;
 const TIMESTAMP: u8 = 7;
 const STRING: u8 = 8;
 const JSON: u8 = 9;
+const APPOINTMENT: u8 = 11;
 const FILE: u8 = 12;
 
 /// The most bytes of a varint: 128 bits with 7 bits in each byte.
@@ -52,6 +53,12 @@ fn put(value: &Value<'_>, out: &mut Vec<u8>) {
         Value::Timestamp(v) => number(TIMESTAMP, i128::from(v.0), out),
         Value::Str(v) | Value::Choice(_, v) => text(STRING, v, out),
         Value::Json(v) => text(JSON, v, out),
+        Value::Appointment(v) => {
+            number(APPOINTMENT, i128::from(v.local().0), out);
+            let zone = v.zone().name();
+            varint(zone.len() as u128, out);
+            out.extend_from_slice(zone.as_bytes());
+        }
         Value::File(file) => {
             out.push(FILE);
             out.extend_from_slice(&file.hash);
@@ -144,6 +151,14 @@ impl<'a> Reader<'a> {
             }
             STRING => Value::Str(self.text()?),
             JSON => Value::Json(self.text()?),
+            APPOINTMENT => {
+                let local = i64::try_from(self.number()?).ok().and_then(Timestamp::from_micros);
+                let local = local.ok_or_else(damaged)?;
+                let zone = Zone::find(&self.text()?).map_err(|_| {
+                    StoreError::Corrupt("this program does not know a time zone in a record".into())
+                })?;
+                Value::Appointment(Box::new(Appointment::new(local, zone)))
+            }
             FILE => {
                 let hash = self.take(32)?;
                 let size = self.len()? as u64;
@@ -184,6 +199,11 @@ impl<'a> Reader<'a> {
                 self.at += 1;
             }
             STRING | JSON => {
+                let len = self.len()?;
+                self.take(len)?;
+            }
+            APPOINTMENT => {
+                self.varint()?;
                 let len = self.len()?;
                 self.take(len)?;
             }
@@ -288,6 +308,10 @@ mod tests {
             Value::Decimal(Decimal(i128::MAX)),
             Value::Date(Date(-5)),
             Value::Timestamp(Timestamp(1 << 50)),
+            Value::Appointment(Box::new(Appointment::new(
+                Timestamp(1 << 50),
+                Zone::find("Europe/Paris").unwrap(),
+            ))),
             Value::Str("héllo".into()),
             Value::Json("{\"a\":1}".into()),
             Value::File(Box::new(File::new("a.pdf", None, vec![7; 300]).unwrap())),

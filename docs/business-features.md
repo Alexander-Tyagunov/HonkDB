@@ -37,7 +37,7 @@ collection invoices
 | Feature | Now | Next | Milestone |
 |---|---|---|---|
 | Dates | plus and minus days, `add_months`, `workdays`, `year` `quarter` `month` `week` `weekday` | `workdays` with holidays | F |
-| Timestamps and time zones | a zone for the database, or for one query; `date(t, zone)` | `appointment` type | F |
+| Timestamps and time zones | a zone for the database, or for one query; `date(t, zone)`; `appointment` | | F |
 | Choices (enums) | `choice [...]` with stable numbers and an order | | F |
 | Money | `money EUR`, exact | `money` with a currency for each value | F |
 | Required, unique, checks | `required`, `unique`, `unique (a, b)`, `check`; links must exist | | F |
@@ -89,8 +89,8 @@ subscriptions | select id, next = add_months(started, 1)
 - **Time zone data changes** a few times each year, sometimes with little notice
   ([IANA](https://data.iana.org/time-zones/tz-link.html)). The program contains the data, and shows its
   version in `describe` and in the metrics. An `appointment` stores the local time and the zone, and
-  its instant is computed on read. Thus new rules correct it without a change to the file. An index on
-  such a field uses the local time (**our choice**).
+  its instant is computed on read. Thus new rules correct it without a change to the file. Such a field
+  has no index, because the order of its values can change with the rules (**our choice**).
 
 ## Choices (F)
 

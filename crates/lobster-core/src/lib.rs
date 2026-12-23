@@ -16,6 +16,7 @@
 //! # }
 //! ```
 
+mod appointment;
 mod base64;
 mod catalog;
 mod check;
@@ -46,6 +47,7 @@ mod value;
 mod writer;
 mod zone;
 
+pub use appointment::Appointment;
 pub use base64::encode_base64;
 pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
 pub use check::CheckReport;

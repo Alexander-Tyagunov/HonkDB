@@ -154,7 +154,7 @@ impl Collection {
 }
 
 pub(crate) fn check_indexable(field: &Field) -> Result<(), InputError> {
-    if field.indexed && !field.ty.has_order() {
+    if field.indexed && !field.ty.can_have_index() {
         let (ty, name) = (&field.ty, &field.name);
         return Err(InputError::new(format!("{ty} field '{name}' cannot have an index")));
     }

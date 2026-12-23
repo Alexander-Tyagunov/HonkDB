@@ -33,10 +33,12 @@ pub enum Feature {
     DefaultExpressions,
     /// Fields with files, and the trees with their content.
     Files,
+    /// Fields with a local time and its time zone.
+    Appointments,
 }
 
 impl Feature {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -48,6 +50,7 @@ impl Feature {
         Self::TimeZone,
         Self::DefaultExpressions,
         Self::Files,
+        Self::Appointments,
     ];
 
     /// The name in the file and in errors.
@@ -64,6 +67,7 @@ impl Feature {
             Self::TimeZone => "time_zone",
             Self::DefaultExpressions => "default_expressions",
             Self::Files => "files",
+            Self::Appointments => "appointments",
         }
     }
 }

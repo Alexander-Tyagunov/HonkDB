@@ -337,7 +337,6 @@ impl<'c> Binder<'c> {
     }
 
     fn arithmetic(&self, op: BinaryOp, l: Typed, r: Typed, span: &Span) -> Result<Typed> {
-        let moment = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
         let ty = match (&l.1, &r.1) {
             (None, other) | (other, None) => other.clone(),
             (Some(a), Some(b)) if is_number(a) && is_number(b) && can_calculate(op, a, b) => {
@@ -354,10 +353,10 @@ impl<'c> Binder<'c> {
             }
             (Some(Type::Date), Some(Type::Date)) if op == BinaryOp::Sub => Some(Type::Int),
             (Some(a), Some(Type::Int))
-                if moment(a) && matches!(op, BinaryOp::Add | BinaryOp::Sub) =>
+                if a.is_time() && matches!(op, BinaryOp::Add | BinaryOp::Sub) =>
             {
-                if *a == Type::Timestamp {
-                    return self.move_days(op, l.0, r.0, span);
+                if *a != Type::Date {
+                    return self.move_days(op, (l.0, a.clone()), r.0, span);
                 }
                 Some(a.clone())
             }
@@ -370,9 +369,15 @@ impl<'c> Binder<'c> {
         fold(op, l.0, r.0, ty, span)
     }
 
-    /// Moves a timestamp by days of the calendar, so its local time stays the same.
-    fn move_days(&self, op: BinaryOp, at: Expr, days: Expr, span: &Span) -> Result<Typed> {
-        let ty = Some(Type::Timestamp);
+    /// Moves a time by days of the calendar, so its local time stays the same.
+    fn move_days(
+        &self,
+        op: BinaryOp,
+        (at, ty): (Expr, Type),
+        days: Expr,
+        span: &Span,
+    ) -> Result<Typed> {
+        let ty = Some(ty);
         let zero = Expr::Const(Value::Int(0));
         let days = match (op, days) {
             (BinaryOp::Sub, days @ Expr::Const(_)) => fold(op, zero, days, None, span)?.0,

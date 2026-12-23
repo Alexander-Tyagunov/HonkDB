@@ -148,6 +148,18 @@ impl Timestamp {
         self.0.rem_euclid(MICROS_PER_DAY)
     }
 
+    /// Returns `true` when a valid text of a time ends with an offset or `Z`.
+    pub(crate) fn has_offset(text: &str) -> bool {
+        Self::without_offset(text).len() < text.len()
+    }
+
+    /// Removes the offset from a valid text of a time.
+    pub(crate) fn without_offset(text: &str) -> &str {
+        // The date has `-` too, and is always 10 characters long.
+        let end = text.char_indices().skip(10).find(|(_, c)| matches!(c, 'Z' | 'z' | '+' | '-'));
+        end.map_or(text, |(at, _)| &text[..at])
+    }
+
     /// Reads RFC 3339. The time and the offset are optional: the default is midnight, and a text
     /// without an offset is a local time of `zone`.
     pub fn read(mut text: &str, zone: Zone) -> Option<Self> {

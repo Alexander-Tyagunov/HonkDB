@@ -34,6 +34,13 @@ pub(crate) fn encode(value: &Value<'_>, out: &mut Vec<u8>) {
             escape(v, out);
             out.extend_from_slice(&[0, 0]);
         }
+        // Only for groups: an appointment cannot have an index, because its moment can change.
+        Value::Appointment(v) => {
+            signed(v.moment().0.to_be_bytes(), out);
+            signed(v.local().0.to_be_bytes(), out);
+            escape(v.zone().name(), out);
+            out.extend_from_slice(&[0, 0]);
+        }
         // A file field cannot have an index.
         Value::File(file) => out.extend_from_slice(&file.sha256()),
     }

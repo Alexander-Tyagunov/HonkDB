@@ -25,6 +25,7 @@ static DB: LazyLock<Database> = LazyLock::new(|| {
         ("i", Type::Bool),
         ("j", "choice [x, y, z]".parse().unwrap()),
         ("k", "money EUR".parse().unwrap()),
+        ("l", Type::Appointment),
     ];
     let fields = types.iter().map(|(name, ty)| {
         let field = Field::new(*name, ty.clone());
@@ -34,7 +35,7 @@ static DB: LazyLock<Database> = LazyLock::new(|| {
     let fields = fields.collect();
     writer.create_collection("t", fields).unwrap();
     let texts = ["9223372036854775807", "x é", "-0.000001", "9999-12-31", "1e308", "[1]", "1"];
-    let more = ["2025-01-31T10:30:00Z", "true", "y", "12.5"];
+    let more = ["2025-01-31T10:30:00Z", "true", "y", "12.5", "2027-05-03T09:00[Europe/Paris]"];
     for limit in 1..=texts.len() + more.len() {
         let values: Vec<Value<'_>> = (types.iter().zip(texts.iter().chain(&more)).enumerate())
             .map(|(i, ((_, ty), text))| match i < limit {

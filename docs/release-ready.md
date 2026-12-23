@@ -119,7 +119,7 @@ seed.
 | F3 | Required, unique and checks | done |
 | F4 | Defaults and computed fields | done |
 | F5 | Automatic numbers without gaps | done |
-| F6 | Zone of the database, date functions, `appointment` | done, but `appointment` is open |
+| F6 | Zone of the database, date functions, `appointment` | done |
 | F7 | Money | one currency for a field done; a currency for each value open |
 | F8 | Files | done |
 | F9 | Trash, history, undo and dry run | done |

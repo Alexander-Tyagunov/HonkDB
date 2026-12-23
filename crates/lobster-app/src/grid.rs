@@ -21,6 +21,9 @@ pub fn text(value: &Value<'_>, zone: Zone) -> String {
     match value {
         Value::Null => String::new(),
         Value::Timestamp(at) => zone.show(*at).replacen('T', " ", 1),
+        Value::Appointment(at) => {
+            at.to_string().replacen('T', " ", 1).replace('[', " ").replace(']', "")
+        }
         value => value.to_string(),
     }
 }
@@ -89,6 +92,7 @@ fn type_icon(ty: &Type) -> &'static str {
         Type::String => icon::TEXT_AA,
         Type::Date => icon::CALENDAR_BLANK,
         Type::Timestamp => icon::CLOCK,
+        Type::Appointment => icon::CALENDAR_CHECK,
         Type::Bool => icon::TOGGLE_LEFT,
         Type::Json => icon::BRACKETS_CURLY,
         Type::File => icon::PAPERCLIP,
@@ -136,6 +140,7 @@ impl Grid<'_> {
         let limits = |(name, ty): &(&str, &Type)| match ty {
             _ if *name == ID => (48.0, 64.0),
             Type::Timestamp => (170.0, 200.0),
+            Type::Appointment => (210.0, 250.0),
             Type::Bool => (60.0, 80.0),
             Type::String | Type::Json | Type::File | Type::Link(_) => (90.0, 150.0),
             _ => (84.0, 104.0),
