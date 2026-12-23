@@ -9,7 +9,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Sleep, sleep};
 
 /// For one complete response. A client that reads one byte at a time gets no more time.
-const WRITE_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 120 });
+pub const WRITE_TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 120 });
 
 pub struct Timed<S> {
     stream: S,

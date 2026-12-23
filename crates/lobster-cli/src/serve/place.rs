@@ -63,13 +63,13 @@ impl Disk {
         Self { path, reserve }
     }
 
-    /// Returns the reason why there is no place for new data.
-    pub fn refusal(&self, db: &Database) -> Option<&'static str> {
+    /// Returns the reason why there is no place for `new` bytes.
+    pub fn refusal(&self, db: &Database, new: usize) -> Option<&'static str> {
         let free = free_space(&self.path)?;
+        let needed = self.reserve.saturating_add(new as u64);
         // The size of the database is only known between two commits, so do not wait for it when
         // the disk has room.
-        let is_full =
-            free < self.reserve && free.saturating_add(db.usage().free_bytes) < self.reserve;
+        let is_full = free < needed && free.saturating_add(db.usage().free_bytes) < needed;
         is_full.then_some("the disk is almost full, so the database only accepts deletes")
     }
 }

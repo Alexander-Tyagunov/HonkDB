@@ -190,7 +190,7 @@ impl Server {
                 Some(author) => {
                     let changes = parse::<Changes>(args)?;
                     if !changes.only_remove()
-                        && let Some(reason) = self.disk.refusal(&self.db)
+                        && let Some(reason) = self.disk.refusal(&self.db, 0)
                     {
                         return Err(Failure::tool(reason));
                     }

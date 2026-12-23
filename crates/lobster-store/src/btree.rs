@@ -57,6 +57,21 @@ pub(crate) fn get(source: &dyn PageSource, root: PageId, key: &[u8]) -> Result<O
     }
 }
 
+pub(crate) fn length_of(
+    source: &dyn PageSource,
+    root: PageId,
+    key: &[u8],
+) -> Result<Option<usize>> {
+    if root == 0 {
+        return Ok(None);
+    }
+    let leaf = find_leaf(source, root, key)?;
+    Ok(leaf.search(key).ok().map(|i| match leaf.value(i) {
+        LeafValue::Inline(value) => value.len(),
+        LeafValue::Overflow { len, .. } => len,
+    }))
+}
+
 /// Stores a value. Returns the new root and the change of the counts. A new tree gets `layout`.
 pub(crate) fn put(
     ws: &mut Workspace<'_>,

@@ -240,6 +240,11 @@ async fn a_file_is_only_a_download() {
     assert_eq!(put(&format!("{path}&name=a.txt"), 3).await.0, 200);
     let answer = server.send(Role::Read, "POST", "/mcp", &read).await.1;
     assert!(answer.contains(r#"\"text\":\"xxx\""#), "{answer}");
+    // As text, each of these bytes would need six in JSON.
+    let answer = server.send(Role::Write, "PUT", &format!("{path}&name=a.txt"), "\u{1}").await;
+    assert_eq!(answer.0, 200);
+    let answer = server.send(Role::Read, "POST", "/mcp", &read).await.1;
+    assert!(answer.contains(r#"\"content\":\"AQ==\""#), "{answer}");
     server.db.check().unwrap();
     server.stop().await;
 }
@@ -652,6 +657,27 @@ async fn a_client_that_does_not_read_loses_its_connection() {
     let _ = stream.read_to_end(&mut bytes).await;
     assert!(bytes.starts_with(b"HTTP/1.1 200"));
     assert!(bytes.len() < 12 << 20, "the client got all {} bytes", bytes.len());
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_keeps_its_place_until_the_client_has_it() {
+    let server = Server::start().await;
+    add_paper(&server.db);
+    let path = "/v1/file?collection=papers&id=1&field=scan";
+    let large = "x".repeat(MAX_FILE);
+    let put = server.send(Role::Write, "PUT", &format!("{path}&name=a"), &large).await;
+    assert_eq!(put.0, 200);
+    // There is one place. This client does not read, so the next one must wait until it is gone.
+    let mut slow = server.connect().await;
+    let get = request("GET", path, &server.login(Role::Read), "");
+    slow.write_all(get.as_bytes()).await.unwrap();
+    sleep(Duration::from_millis(300)).await;
+    let start = Instant::now();
+    let (status, answer) = server.send(Role::Read, "GET", path, "").await;
+    assert_eq!((status, answer.len()), (200, MAX_FILE));
+    assert!(start.elapsed() > Duration::from_secs(1), "the place was free too early");
+    drop(slow);
     server.stop().await;
 }
 

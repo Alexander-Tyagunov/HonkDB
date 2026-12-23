@@ -287,17 +287,18 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Connections | 512, and 256 from one address. For IPv6, a /64 network is one address |
 | Time for the head of a request, a TLS handshake, or an idle connection | 10 s |
 | Time for the body of a request | 30 s, and 120 s for a file |
-| Time to send an answer to a slow client | 120 s |
+| Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
-| Files at the same time | one for each 400 MiB of memory, at most 8. Others wait for 10 s |
+| Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | Rows for an agent | 100 without `max_rows`, and at most 1,000 |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries, and one sixteenth for files. A query that needs more gets an error, and the others continue.
+for the rows and groups of queries, and one sixteenth for files. One file
+needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
 
 ## Watch it
 

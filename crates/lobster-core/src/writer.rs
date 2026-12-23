@@ -53,6 +53,8 @@ pub struct Writer<'s> {
     pub(crate) numbers: Numbers,
     /// The files that records and the history begin or stop to use.
     pub(crate) file_uses: FileUses,
+    /// The same, only for the open change.
+    pub(crate) change_files: FileUses,
     /// The checks and the computed fields of the collections that this transaction used.
     pub(crate) formulas: BTreeMap<usize, Formulas>,
     pub(crate) change: OpenChange,
@@ -71,6 +73,7 @@ impl<'s> Writer<'s> {
             link_targets: HashSet::new(),
             numbers: Numbers::new(),
             file_uses: FileUses::new(),
+            change_files: FileUses::new(),
             formulas: BTreeMap::new(),
             change: OpenChange::default(),
         }
@@ -273,7 +276,8 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
-        self.finish_change()
+        self.finish_change()?;
+        self.check_file_uses()
     }
 
     /// Checks the links that changed since the last call.

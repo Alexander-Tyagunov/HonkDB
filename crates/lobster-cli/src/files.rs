@@ -1,12 +1,11 @@
 //! Files in records: the commands, the tool for agents, and the addresses of the server.
 
-use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use lobster_core::{Database, Error, File, InputError, Value, encode_base64};
+use lobster_core::{Database, Error, File, InputError, Value, encode_base64, write_copy};
 use serde::Deserialize;
 
 use crate::changes::Author;
@@ -63,25 +62,13 @@ impl Command {
             }
             Self::Get { db, collection, id, field, to } => {
                 let (file, content) = Place { collection, id, field }.read(&open(&db)?)?;
-                write_new(&to, &content)?;
+                write_copy(&to, &content)
+                    .with_context(|| format!("cannot write {}", to.display()))?;
                 writeln!(io::stdout(), "wrote {file} to {}", to.display())?;
             }
         }
         Ok(())
     }
-}
-
-fn write_new(path: &Path, content: &[u8]) -> Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    // Other users of the computer must not read the data, and nobody can run it as a program.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let result = options.open(path).and_then(|mut file| {
-        file.write_all(content)?;
-        file.sync_all()
-    });
-    result.with_context(|| format!("cannot write {}", path.display()))
 }
 
 impl Place {
@@ -122,9 +109,12 @@ impl Place {
         let mut answer = serde_json::json!({
             "name": file.name(), "type": file.media_type(), "size": file.size(), "sha256": sha256,
         });
-        match String::from_utf8(content) {
-            Ok(text) => answer["text"] = text.into(),
-            Err(error) => answer["content"] = encode_base64(error.as_bytes()).into(),
+        // JSON needs six bytes for a control character, so such a text would be larger than an answer.
+        let is_text =
+            |text: &&str| !text.contains(|c: char| c.is_control() && !"\n\r\t".contains(c));
+        match str::from_utf8(&content).ok().filter(is_text) {
+            Some(text) => answer["text"] = text.into(),
+            None => answer["content"] = encode_base64(&content).into(),
         }
         Ok(answer.to_string())
     }

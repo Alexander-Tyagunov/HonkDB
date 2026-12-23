@@ -6,14 +6,16 @@
 //! earlier states with this content. When it becomes 0, the content goes away.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::fmt::Write as _;
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::{fmt, fs};
 
-use lobster_store::{Direction, Error as StoreError};
+use lobster_store::{Bytes, Direction, Error as StoreError};
 use serde_json::{Map, Value as Json};
 
+use crate::base64::decode_base64;
 use crate::error::InputError;
 use crate::history::{State, is_run};
 use crate::record::Reader;
@@ -25,6 +27,8 @@ pub const MAX_FILE: usize = 25 << 20;
 /// The most bytes of the name. The usual file systems have the same limit.
 const MAX_NAME: usize = 255;
 const MAX_MEDIA_TYPE: usize = 100;
+/// The most characters of a name in a text for a person.
+const MAX_SHOWN: usize = 40;
 
 const FILES_TREE: &str = "files";
 const USES_TREE: &str = "file_uses";
@@ -60,10 +64,19 @@ impl fmt::Debug for File {
     }
 }
 
-/// The name and the size: `photo.jpg (1.2 MB)`.
+/// The name, with its middle left out when it is long, and the size: `photo.jpg (1.2 MB)`.
 impl fmt::Display for File {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ", self.name)?;
+        // The ending must stay visible: a long name can hide that a file is a program.
+        let count = self.name.chars().count();
+        if count > MAX_SHOWN {
+            let start = self.name.chars().take(MAX_SHOWN / 2);
+            let end = self.name.chars().skip(count - MAX_SHOWN / 2 + 1);
+            start.chain(['…']).chain(end).try_for_each(|c| f.write_char(c))?;
+        } else {
+            f.write_str(&self.name)?;
+        }
+        f.write_str(" ")?;
         match self.size {
             0..1000 => write!(f, "({} bytes)", self.size),
             1000..1_000_000 => write!(f, "({:.1} kB)", self.size as f64 / 1e3),
@@ -182,8 +195,11 @@ impl File {
 fn check_name(name: &str) -> std::result::Result<(), InputError> {
     let is_wrong = |c: char| {
         c.is_control()
-            || matches!(c, '/' | '\\' | ':' | '\u{200E}' | '\u{200F}')
+            || matches!(c, '/' | '\\' | ':')
+            // Nobody sees these. The joiners U+200C and U+200D are a part of some languages.
+            || matches!(c, '\u{AD}' | '\u{200B}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
             // These change the direction of the text: `photo<U+202E>gpj.exe` looks like a photo.
+            || matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}')
             || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}'..='\u{2029}')
     };
     let is_valid = !name.trim_matches([' ', '.']).is_empty()
@@ -229,55 +245,6 @@ fn media_type_of(name: &str) -> &'static str {
     }
 }
 
-/// Reads base64 with the usual alphabet (RFC 4648, 4). The `=` at the end can be missing.
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    let text = text.as_bytes();
-    let text = match text {
-        [rest @ .., b'=', b'='] | [rest @ .., b'='] if text.len().is_multiple_of(4) => rest,
-        _ => text,
-    };
-    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
-    for part in text.chunks(4) {
-        let mut bits = 0u32;
-        for byte in part {
-            let value = match byte {
-                b'A'..=b'Z' => byte - b'A',
-                b'a'..=b'z' => byte - b'a' + 26,
-                b'0'..=b'9' => byte - b'0' + 52,
-                b'+' => 62,
-                b'/' => 63,
-                _ => return None,
-            };
-            bits = bits << 6 | u32::from(value);
-        }
-        let count = match part.len() {
-            4 => 3,
-            // The bits after the last byte must be 0, so a content has only one text.
-            3 if bits.trailing_zeros() >= 2 => 2,
-            2 if bits.trailing_zeros() >= 4 => 1,
-            _ => return None,
-        };
-        let bytes = (bits << (32 - 6 * part.len())).to_be_bytes();
-        out.extend_from_slice(&bytes[..count]);
-    }
-    Some(out)
-}
-
-/// Writes base64 with the usual alphabet (RFC 4648, 4).
-pub fn encode_base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for part in bytes.chunks(3) {
-        let bits = part.iter().fold(0, |bits, byte| bits << 8 | u32::from(*byte));
-        let bits = bits << (8 * (3 - part.len()));
-        for i in 0..4 {
-            let letter = ALPHABET[(bits >> (18 - 6 * i)) as usize & 63];
-            out.push(if i <= part.len() { letter.into() } else { '=' });
-        }
-    }
-    out
-}
-
 /// For each content: how much the number of its uses changes in the transaction.
 pub(crate) type FileUses = BTreeMap<Hash, i64>;
 
@@ -304,13 +271,19 @@ impl Collection {
         self.fields.iter().any(|field| field.ty == Type::File)
     }
 
-    /// The files in a state of the history.
-    fn files_in(&self, state: &[u8]) -> Result<Vec<Value<'static>>> {
+    /// Only the files in a state of the history. The other values can need much memory.
+    pub(crate) fn files_in(&self, state: &[u8]) -> Result<Vec<Value<'static>>> {
         if is_run(state) {
             return Ok(Vec::new());
         }
+        if !self.has_files() {
+            return Ok(Vec::new());
+        }
         Ok(match self.state(state)? {
-            State::Record(fields) => fields.into_iter().map(|(_, value)| value).collect(),
+            State::Record(fields) => {
+                let values = fields.into_iter().map(|(_, value)| value);
+                values.filter(|value| matches!(value, Value::File(_))).collect()
+            }
             State::Absent | State::Purged => Vec::new(),
         })
     }
@@ -334,23 +307,25 @@ impl Writer<'_> {
                     return Err(InputError::new(error).into());
                 }
             }
-            *self.file_uses.entry(file.hash).or_default() += 1;
+            *self.change_files.entry(file.hash).or_default() += 1;
         }
         Ok(())
     }
 
     pub(crate) fn remove_files(&mut self, values: &[Value<'_>]) {
         for file in files(values) {
-            *self.file_uses.entry(file.hash).or_default() -= 1;
+            *self.change_files.entry(file.hash).or_default() -= 1;
         }
     }
 
-    /// Notes that a state of the history goes away.
-    pub(crate) fn remove_files_of_state(&mut self, c: usize, state: &[u8]) -> Result<()> {
-        let collection = &self.catalog.collections[c];
-        if collection.has_files() {
-            let values = collection.files_in(state)?;
-            self.remove_files(&values);
+    /// Checks the uses at the end of one change. In a damaged file a number can be wrong, and an
+    /// error at the commit would fail the changes of other callers.
+    pub(crate) fn check_file_uses(&mut self) -> Result<()> {
+        for (hash, change) in std::mem::take(&mut self.change_files) {
+            let all = self.file_uses.entry(hash).or_default();
+            *all += change;
+            let stored = self.txn.tree(USES_TREE)?.get(&hash)?.ok_or_else(wrong_uses)?;
+            read_uses(&stored)?.0.checked_add_signed(*all).ok_or_else(wrong_uses)?;
         }
         Ok(())
     }
@@ -358,10 +333,9 @@ impl Writer<'_> {
     /// Writes the number of uses, and removes the content that nothing uses.
     pub(crate) fn save_file_uses(&mut self) -> Result<()> {
         for (hash, change) in std::mem::take(&mut self.file_uses) {
-            let wrong = || damaged("the number of uses of a file is wrong");
-            let stored = self.txn.tree(USES_TREE)?.get(&hash)?.ok_or_else(wrong)?;
+            let stored = self.txn.tree(USES_TREE)?.get(&hash)?.ok_or_else(wrong_uses)?;
             let (old, size) = read_uses(&stored)?;
-            match old.checked_add_signed(change).ok_or_else(wrong)? {
+            match old.checked_add_signed(change).ok_or_else(wrong_uses)? {
                 0 => {
                     self.txn.delete(USES_TREE, &hash)?;
                     self.txn.delete(FILES_TREE, &hash)?;
@@ -383,9 +357,8 @@ impl Snapshot {
         if let Some(content) = &file.content {
             return Ok(content.to_vec());
         }
-        match self.tree(FILES_TREE)?.get(&file.hash)? {
-            Some(content) if content.len() as u64 == file.size => Ok(content.to_vec()),
-            Some(_) => Err(damaged("a file has a wrong size")),
+        match read_content(self, &file.hash, file.size)? {
+            Some(content) => Ok(content.to_vec()),
             None => {
                 let error = format!("the database does not have the content of '{}'", file.name);
                 Err(InputError::new(error).into())
@@ -449,14 +422,41 @@ pub(crate) fn check_files(snapshot: &Snapshot) -> Result<()> {
     for (hash, wanted) in found {
         let stored = uses.get(&hash)?.ok_or_else(|| damaged("the use of a file is missing"))?;
         if read_uses(&stored)? != wanted {
-            return Err(damaged("the number of uses of a file is wrong"));
+            return Err(wrong_uses());
         }
-        let content = contents.get(&hash)?.ok_or_else(|| damaged("a file is missing"))?;
-        if content.len() as u64 != wanted.1 || sha256(&content) != hash {
+        let content = read_content(snapshot, &hash, wanted.1)?;
+        let content = content.ok_or_else(|| damaged("a file is missing"))?;
+        if sha256(&content) != hash {
             return Err(damaged("the content of a file is wrong"));
         }
     }
     Ok(())
+}
+
+/// Compares the size first, because a prepared database can have a value of 2 GiB here.
+fn read_content(snapshot: &Snapshot, hash: &Hash, size: u64) -> Result<Option<Bytes>> {
+    let contents = snapshot.tree(FILES_TREE)?;
+    match contents.value_len(hash)? {
+        Some(len) if len as u64 != size => Err(damaged("a file has a wrong size")),
+        Some(_) => Ok(contents.get(hash)?),
+        None => Ok(None),
+    }
+}
+
+/// Writes the content of a file to a new file on the disk. Only the user can read it, and nobody
+/// can run it as a program.
+pub fn write_copy(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    file.write_all(content)?;
+    file.sync_all()
+}
+
+fn wrong_uses() -> crate::Error {
+    damaged("the number of uses of a file is wrong")
 }
 
 fn damaged(what: &str) -> crate::Error {
@@ -468,29 +468,6 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
     use super::*;
-
-    #[test]
-    fn base64_has_one_text_for_each_content() {
-        // The examples of RFC 4648, 10.
-        for (text, content) in [
-            ("", ""),
-            ("Zg==", "f"),
-            ("Zm8=", "fo"),
-            ("Zm9v", "foo"),
-            ("Zm9vYg==", "foob"),
-            ("Zm9vYmE=", "fooba"),
-            ("Zm9vYmFy", "foobar"),
-            ("Zg", "f"),
-        ] {
-            assert_eq!(decode_base64(text).unwrap(), content.as_bytes(), "{text}");
-            assert!(encode_base64(content.as_bytes()).starts_with(text));
-        }
-        assert_eq!(decode_base64("+/+/").unwrap(), [0xFB, 0xFF, 0xBF]);
-        assert_eq!(encode_base64(&[0xFB, 0xFF]), "+/8=");
-        for wrong in ["Z", "Zh==", "Zm9=", "Zg=", "Z===", "====", "Zm 9v", "Zm9v\n", "-_-_", "é"] {
-            assert_eq!(decode_base64(wrong), None, "{wrong}");
-        }
-    }
 
     #[test]
     fn a_name_is_not_a_path_and_shows_its_ending() {
@@ -510,10 +487,17 @@ mod tests {
             "a\0",
             "a\nb",
             "photo\u{202E}gpj.exe",
+            "a\u{61C}.pdf",
+            "a\u{200B}.pdf",
+            "\u{FEFF}a.pdf",
             &"a".repeat(256),
         ] {
             assert!(new(name).is_err(), "{name}");
         }
+        let hidden = format!("invoice.pdf{}.exe", " ".repeat(200));
+        let shown = new(&hidden).unwrap().to_string();
+        assert!(shown.starts_with("invoice.pdf ") && shown.ends_with(".exe (1 bytes)"), "{shown}");
+        assert_eq!(shown.chars().count(), MAX_SHOWN + " (1 bytes)".len());
         assert_eq!(new("A.PDF").unwrap().media_type(), "application/pdf");
         for wrong in ["", "pdf", "a/", "a/b\r\nSet-Cookie: x", "text/html; charset=x"] {
             assert!(File::new("a", Some(wrong), &b""[..]).is_err(), "{wrong}");

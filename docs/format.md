@@ -198,7 +198,7 @@ ends early has null in the remaining fields.
 - money: a decimal, with at most the digits of its currency. The type in the schema is `money EUR`.
 - file: the SHA-256 of the content (32 bytes), the size as a varint, the name and the media type as
   texts. The size is at most 25 MiB. The name has at most 255 bytes, and no `/`, `\`, `:`, control
-  character or mark that changes the direction of the text.
+  character, invisible character or mark that changes the direction of the text.
 - choice: its number, as an int. A number that is not in the list is damage.
 
 ### History

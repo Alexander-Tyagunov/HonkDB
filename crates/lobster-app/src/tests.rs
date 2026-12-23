@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lobster_core::{Computed, Database, Field, QueryOptions, Type, Value};
+use lobster_core::{Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
 
 use crate::analyze::Analysis;
@@ -254,6 +254,27 @@ fn a_collection_with_choices_gets_a_record_from_the_menu() {
     shop.click("Add record");
     assert_eq!(shop.value("bills | select status"), "sent");
     assert_eq!(shop.value("bills | select number"), "B001");
+}
+
+#[test]
+fn a_record_shows_its_file_and_can_lose_it() {
+    let mut shop = Shop::new("file");
+    let db = shop.ui.state_mut().workspace().database();
+    db.change(|w| {
+        w.create_collection("papers", vec![Field::new("scan", Type::File)])?;
+        let file = File::new("invoice.pdf", None, vec![7; 48_200])?;
+        w.insert("papers", None, &[Value::File(Box::new(file))])
+    })
+    .unwrap();
+    shop.go(Action::Browse { collection: "papers".into(), filter: String::new() });
+    shop.show("papers", 1);
+    assert!(shop.has("Save a copy of scan"));
+    shop.click("Edit");
+    assert!(shop.has("Choose scan"));
+    shop.click("Remove scan");
+    assert!(shop.has("No file"));
+    shop.click("Save changes");
+    assert_eq!(shop.value("papers | select scan"), "null");
 }
 
 #[test]

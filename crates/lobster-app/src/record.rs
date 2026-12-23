@@ -1,12 +1,14 @@
 //! One record in the side panel: read, follow links, change, add and delete.
 
 use std::collections::HashMap;
-use std::fs;
+use std::path::Path;
+use std::{fs, io};
 
-use eframe::egui::{Align, ComboBox, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{Align, ComboBox, Label, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
     Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type, Value, Zone,
+    write_copy,
 };
 
 use crate::app::Action;
@@ -188,11 +190,11 @@ impl RecordPanel {
                 ui.colored_label(p.muted, "Empty");
             } else if let Value::File(file) = value {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(file.to_string()).size(15.0));
                     let text = format!("Save a copy of {name}");
                     if icon_button(ui, icon::DOWNLOAD_SIMPLE, &text).clicked() {
                         self.wanted = Some((**file).clone());
                     }
+                    ui.add(Label::new(RichText::new(file.to_string()).size(15.0)).truncate());
                 });
             } else if matches!(ty, Type::Link(_)) {
                 answer.actions.extend(grid::cell(ui, snapshot, value, ty));
@@ -216,7 +218,7 @@ impl RecordPanel {
             return;
         };
         let result = snapshot.content(&file).map_err(|error| error.to_string());
-        match result.and_then(|bytes| fs::write(&path, bytes).map_err(|e| e.to_string())) {
+        match result.and_then(|bytes| replace_with(&path, &bytes).map_err(|e| e.to_string())) {
             Ok(()) => {
                 self.error = None;
                 answer.actions.push(Action::Changed(format!("Saved {file} on the disk")));
@@ -408,8 +410,8 @@ fn file_picker(
     files: &mut HashMap<usize, Option<File>>,
 ) -> Option<String> {
     let mut error = None;
+    ui.add(Label::new(if text.is_empty() { "No file" } else { text.as_str() }).truncate());
     ui.horizontal(|ui| {
-        ui.label(if text.is_empty() { "No file" } else { text.as_str() });
         if button(ui, icon::PAPERCLIP, &format!("Choose {name}"), Look::Quiet).clicked()
             && let Some(path) = rfd::FileDialog::new().pick_file()
         {
@@ -491,6 +493,20 @@ fn delete(db: &Database, collection: &str, id: u64, is_purge: bool) -> lobster_c
     writer.commit()
 }
 
+/// The dialog asked before it gave the name of a file that exists. That file stays until all of the
+/// new one is on the disk.
+fn replace_with(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".part");
+    let part = path.with_file_name(name);
+    let result = write_copy(&part, content).and_then(|()| fs::rename(&part, path));
+    // A file of this name that was there before is not ours.
+    if result.as_ref().is_err_and(|error| error.kind() != io::ErrorKind::AlreadyExists) {
+        let _ = fs::remove_file(&part);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
@@ -499,7 +515,8 @@ mod tests {
 
     #[test]
     fn a_file_stays_until_the_user_changes_it() {
-        let dir = std::env::temp_dir().join(format!("lobster-app-file-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lobster-app-save-file-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a.pdf"), "one").unwrap();
         let db = Database::create(dir.join("a.lobster")).unwrap();
@@ -521,6 +538,17 @@ mod tests {
         save(&db, &schema, Some(id), &draft("b"), &HashMap::from([(1, None)])).unwrap();
         assert_eq!(scan(id), None);
         db.check().unwrap();
+
+        // A copy on the disk is only for this user, also in place of an earlier file.
+        let copy = dir.join("a.pdf");
+        replace_with(&copy, b"two").unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"two");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert!(!dir.join("a.pdf.part").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

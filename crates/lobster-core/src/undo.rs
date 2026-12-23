@@ -55,13 +55,11 @@ impl Writer<'_> {
             && let Some(entry) = range.next_entry()?
         {
             let state = entry.value()?;
-            let files = collection.has_files().then(|| state.to_vec());
+            let files = collection.files_in(&state)?;
             found.push((parts(entry.key())?, is_run(&state), files));
         }
         for ((number, id), is_run, files) in &found {
-            if let Some(state) = files {
-                self.remove_files_of_state(c, state)?;
-            }
+            self.remove_files(files);
             self.txn.delete(&tree, &two(*number, *id))?;
             if *is_run {
                 self.txn.delete(&created, &keys::record(*id))?;
@@ -192,7 +190,8 @@ impl Writer<'_> {
         for number in numbers {
             let key = two(number, id);
             if let Some(state) = self.txn.tree(&tree)?.get(&key)? {
-                self.remove_files_of_state(c, &state)?;
+                let files = self.catalog.collections[c].files_in(&state)?;
+                self.remove_files(&files);
             }
             self.txn.put(&tree, &key, &[PURGED])?;
         }

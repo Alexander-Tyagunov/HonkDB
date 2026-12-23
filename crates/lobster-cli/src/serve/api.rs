@@ -1,17 +1,13 @@
 //! The requests: who can make them, what they do, and what the client gets.
 
-use std::convert::Infallible;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
-use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
@@ -23,6 +19,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use super::State;
+use super::held::Held;
 use super::limits::{self, Limits, MAX_REQUEST, MAX_RESPONSE};
 use super::metrics::Metrics;
 use super::place::{self, Disk};
@@ -244,7 +241,7 @@ impl App {
                 self.blocking((held, place), move |app| {
                     let changes: Changes = parse(&body)?;
                     if !changes.only_remove()
-                        && let Some(reason) = app.disk.refusal(&app.db)
+                        && let Some(reason) = app.disk.refusal(&app.db, body.len())
                     {
                         return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, reason));
                     }
@@ -292,7 +289,7 @@ impl App {
                 let author = parts.extensions.get::<Client>().map(|client| client.author.clone());
                 let author = author.ok_or_else(Reply::crashed)?;
                 self.blocking((held, place), move |app| {
-                    if let Some(reason) = app.disk.refusal(&app.db) {
+                    if let Some(reason) = app.disk.refusal(&app.db, app.limits.new_file_bytes()) {
                         return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, reason));
                     }
                     let address = Address::parse(parts.uri.query().unwrap_or_default());
@@ -403,11 +400,7 @@ fn newest_backup(dir: &Path, db: &Path) -> Option<SystemTime> {
 }
 
 /// Checks and runs one request, and writes one line to the log.
-pub async fn answer(
-    app: Arc<App>,
-    from: IpAddr,
-    request: Request<Incoming>,
-) -> Response<BoxBody<Bytes, Infallible>> {
+pub async fn answer(app: Arc<App>, from: IpAddr, request: Request<Incoming>) -> Response<Held> {
     let start = Instant::now();
     let route = Route::find(request.method(), request.uri().path());
     let mut user = None;
@@ -438,7 +431,7 @@ pub async fn answer(
         "token": user,
         "bytes": reply.body.len(),
     }));
-    let mut response = Response::new(Held { body: Full::new(reply.body), _held: held }.boxed());
+    let mut response = Response::new(Held::new(reply.body, held));
     *response.status_mut() = reply.status;
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, reply.kind);
@@ -483,30 +476,4 @@ async fn check_and_run(
     // A client that goes away must not stop a request halfway: its place would be free too early.
     let task = tokio::spawn(Arc::clone(app).run(route, parts, body));
     task.await.unwrap_or_else(|_| Err(Reply::crashed()))
-}
-
-/// A body that keeps its part of the memory until the client has it.
-struct Held {
-    body: Full<Bytes>,
-    _held: Option<OwnedSemaphorePermit>,
-}
-
-impl Body for Held {
-    type Data = Bytes;
-    type Error = Infallible;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        Pin::new(&mut self.body).poll_frame(context)
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
-    }
 }

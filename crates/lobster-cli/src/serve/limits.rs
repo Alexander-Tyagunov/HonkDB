@@ -24,6 +24,8 @@ pub const THREADS: usize = MAX_WRITES + 8;
 const WAIT: Duration = Duration::from_secs(10);
 pub const MAX_REQUEST: usize = 4 << 20;
 pub const MAX_RESPONSE: usize = 16 << 20;
+/// The request, the content for the hash and the pages of the commit are in the memory at one time.
+const FILE_MEMORY: u64 = 3 * MAX_FILE as u64;
 /// Answers up to this size need no reservation. With all connections, they are 8 MiB.
 const SMALL_RESPONSE: usize = 16 << 10;
 
@@ -35,8 +37,9 @@ pub struct Limits {
     pub pool: Pool,
     pub writes: Arc<Semaphore>,
     pub backups: Arc<Semaphore>,
-    /// Each one has the memory for a file of the maximum size.
+    /// Each one has [`FILE_MEMORY`].
     pub files: Arc<Semaphore>,
+    file_places: usize,
     /// In KiB.
     requests: Arc<Semaphore>,
     /// In KiB.
@@ -53,11 +56,15 @@ pub struct Limits {
 impl Limits {
     /// Divides `memory`: a half for queries, a quarter for requests, an eighth for responses and a
     /// sixteenth for the page cache. JSON can need 16 times its size when it is open, so the
-    /// requests can have a sixteenth of their quarter. Files get the last sixteenth.
+    /// requests can have a sixteenth of their quarter. Files get the last sixteenth. When that is
+    /// not enough for one file, the queries have less.
     pub fn new(memory: u64) -> Self {
         let processors = available_parallelism().map_or(2, usize::from).clamp(2, 16);
         let for_queries = memory / 2;
         let query_places = processors.min((for_queries / (64 * MIB)).max(1) as usize);
+        let file_places = (memory / 16 / FILE_MEMORY).clamp(1, 8);
+        let missing = (file_places * FILE_MEMORY).saturating_sub(memory / 16);
+        let for_queries = for_queries.saturating_sub(missing);
         let query_memory = (for_queries / query_places as u64).min(256 * MIB) as usize;
         let kib = |bytes: u64, least: usize| {
             let count = (bytes / 1024).max(least as u64 / 1024).min(1 << 22);
@@ -70,7 +77,8 @@ impl Limits {
             queries: count(query_places),
             writes: count(MAX_WRITES),
             backups: count(1),
-            files: count((memory / 16 / MAX_FILE as u64).clamp(1, 8) as usize),
+            files: count(file_places as usize),
+            file_places: file_places as usize,
             requests: kib(memory / 64, MAX_REQUEST),
             responses: kib(memory / 8, MAX_RESPONSE),
             query_memory,
@@ -92,6 +100,11 @@ impl Limits {
         }
         *count += 1;
         Some(Connection { from, addresses: Arc::clone(&self.addresses), _place: place })
+    }
+
+    /// The most bytes that the files of the running requests can add to the disk.
+    pub fn new_file_bytes(&self) -> usize {
+        (self.file_places - self.files.available_permits()) * MAX_FILE
     }
 
     pub async fn request(&self, bytes: usize) -> Option<OwnedSemaphorePermit> {

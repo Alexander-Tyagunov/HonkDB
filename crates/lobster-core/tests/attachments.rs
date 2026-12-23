@@ -224,6 +224,26 @@ fn a_backup_and_an_upgrade_keep_the_files() {
     assert_eq!(content(&db, id).unwrap(), [7; 100_000]);
 }
 
+/// An error at the commit would also fail the changes of other callers.
+#[test]
+fn a_wrong_number_of_uses_fails_only_its_own_change() {
+    let test = bills("files-uses");
+    let id = add(&test.db, file("a.pdf", b"one"));
+    let path = test.path("wrong.lobster");
+    test.db.backup(&path).unwrap();
+    let hash = test.db.read().unwrap().file("bills", id, "scan").unwrap().sha256();
+    let store = Store::open(&path).unwrap();
+    let mut txn = store.write().unwrap();
+    txn.put("file_uses", &hash, &[0u64.to_le_bytes(), 3u64.to_le_bytes()].concat()).unwrap();
+    txn.commit().unwrap();
+    drop(store);
+    let db = Database::open(&path).unwrap();
+    // A dry run ends the change and never commits.
+    let error = db.dry_run(|_, w| w.delete("bills", id)).unwrap_err();
+    assert!(error.to_string().contains("number of uses"), "{error}");
+    add(&db, Value::Null);
+}
+
 #[test]
 fn damage_in_a_file_is_reported() {
     type Damage = fn(&mut WriteTxn<'_>, &[u8]);
@@ -231,7 +251,7 @@ fn damage_in_a_file_is_reported() {
     add(&test.db, file("a.pdf", b"one"));
     let cases: [(&str, Damage); 6] = [
         ("the content of a file is wrong", |t, hash| assert!(t.put("files", hash, b"two").is_ok())),
-        ("the content of a file is wrong", |t, hash| {
+        ("a file has a wrong size", |t, hash| {
             assert!(t.put("files", hash, b"one!").is_ok());
         }),
         ("no record uses", |t, hash| assert!(t.delete("files", hash).is_ok())),

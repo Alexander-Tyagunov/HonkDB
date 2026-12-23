@@ -19,7 +19,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
-| A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, and no marks that hide its real ending. |
+| A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. The shell removes control characters. |
 
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
@@ -46,7 +46,7 @@ export. The app has no web view, does not use the network and never executes the
 
 It does not limit the number of requests of one client, and it does not stop an attack that fills
 your network. Let only the addresses in that you need. A client with a token can use all places for
-queries.
+queries and files, for example with a slow upload. Others then get "503" after 10 seconds.
 
 [The review of the server](docs/reviews/server.md) lists what an independent reader found.
 

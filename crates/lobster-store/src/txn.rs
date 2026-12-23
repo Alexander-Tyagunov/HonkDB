@@ -118,6 +118,15 @@ impl<'t> Tree<'t> {
         btree::get(self.source, self.state.root, key)
     }
 
+    /// The length of a value. This does not read a large value, whose length in a damaged file can
+    /// be anything.
+    pub fn value_len(&self, key: &[u8]) -> Result<Option<usize>> {
+        if self.layout()? == Some(Layout::Compact) {
+            return Ok(self.get(key)?.map(|value| value.len()));
+        }
+        btree::length_of(self.source, self.state.root, key)
+    }
+
     /// The number of keys. This does not read the tree.
     pub fn len(&self) -> u64 {
         self.state.len

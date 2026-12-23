@@ -16,6 +16,7 @@
 //! # }
 //! ```
 
+mod base64;
 mod catalog;
 mod check;
 mod choice;
@@ -45,6 +46,7 @@ mod value;
 mod writer;
 mod zone;
 
+pub use base64::encode_base64;
 pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
 pub use check::CheckReport;
 pub use choice::{Choices, Replace};
@@ -54,7 +56,7 @@ pub use database::{Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use dry_run::FullRecord;
 pub use error::{Error, InputError, Result};
-pub use file::{File, MAX_FILE, encode_base64};
+pub use file::{File, MAX_FILE, write_copy};
 pub use history::{ChangeInfo, History, RecordChange, State};
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
