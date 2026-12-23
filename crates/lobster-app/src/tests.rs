@@ -290,6 +290,7 @@ fn an_existing_collection_gets_a_check() {
     let mut shop = Shop::new("rules");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
     shop.click("Rules");
+    shop.click("Checks");
     shop.click("Add a check");
     let write = |shop: &mut Shop, text: &str| {
         shop.ui.get_all_by_role(Role::TextInput).nth_back(1).unwrap().focus();
@@ -304,9 +305,26 @@ fn an_existing_collection_gets_a_check() {
     assert!(shop.has("records of orders break the check 'total > 100'"));
     write(&mut shop, "total >= 0");
     assert!(shop.has("Saved the rules of orders"));
-    let db = shop.ui.state_mut().workspace().database();
+    let db = shop.ui.state_mut().workspace().database().clone();
     let catalog = db.read().unwrap().catalog().clone();
     assert_eq!(catalog.collection("orders").unwrap().checks[0].condition, "total >= 0");
+
+    // The window opens with the rules that are there, and keeps them.
+    shop.click("Rules");
+    shop.click("Unique together");
+    shop.click("Add a group");
+    let count = shop.ui.get_all_by_role(Role::TextInput).count();
+    shop.ui.get_all_by_role(Role::TextInput).nth(count - 1).unwrap().focus();
+    shop.settle();
+    let input = shop.ui.get_all_by_role(Role::TextInput).nth(count - 1).unwrap();
+    input.type_text("customer, placed, total, note");
+    shop.settle();
+    shop.click("Save rules");
+    assert!(shop.has("Saved the rules of orders"));
+    let catalog = db.read().unwrap().catalog().clone();
+    let orders = catalog.collection("orders").unwrap();
+    assert_eq!(orders.together[0].fields, ["customer", "placed", "total", "note"]);
+    assert_eq!(orders.checks.len(), 1);
 }
 
 #[test]
@@ -454,6 +472,7 @@ fn take_screenshots() {
     shop.save_picture("index.png");
     shop.click("Done");
     shop.click("Rules");
+    shop.click("Checks");
     shop.click("Add a check");
     shop.save_picture("rules.png");
 }

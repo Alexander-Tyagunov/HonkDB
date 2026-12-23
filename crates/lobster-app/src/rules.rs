@@ -1,21 +1,36 @@
-//! The dialog for the rules of an existing collection: required and unique fields, and checks.
+//! The dialog for the rules of an existing collection: required and unique fields, checks, and
+//! computed fields.
 
-use eframe::egui::{Grid, Id, Modal, ScrollArea, TextEdit, Ui};
+use eframe::egui::{Grid, Id, Key, Modal, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Check, Collection, Database, Type};
+use lobster_core::{Catalog, Check, Collection, Computed, Database, Type};
 
 use crate::app::Action;
 use crate::schema::{Answer, type_name};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button, icon_button};
+use crate::ui::{Look, button, icon_button, tabs};
+
+/// A part of the dialog.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Fields,
+    Checks,
+    Groups,
+    Computed,
+}
 
 pub struct Rules {
     collection: String,
+    part: Part,
     /// For each field: its name, `required` and `unique`.
     fields: Vec<(String, bool, bool)>,
     /// The condition and the message of each check.
     checks: Vec<(String, String)>,
+    /// The fields that are unique together, with commas between them.
+    groups: Vec<(String, String)>,
+    /// The name and the expression of each computed field.
+    computed: Vec<(String, String)>,
     /// The rules are saved now, on another thread, which reads all records.
     running: Option<Task<Result<(), String>>>,
     error: Option<String>,
@@ -25,10 +40,14 @@ impl Rules {
     pub fn new(schema: &Collection) -> Self {
         let field = |f: &lobster_core::Field| (f.name.clone(), f.required, f.unique);
         let check = |c: &Check| (c.condition.clone(), c.message.clone().unwrap_or_default());
+        let computed = |c: &Computed| (c.name.clone(), c.expression.clone());
         Self {
             collection: schema.name.clone(),
+            part: Part::Fields,
             fields: schema.fields.iter().map(field).collect(),
             checks: schema.checks.iter().map(check).collect(),
+            groups: schema.together.iter().map(|g| (g.fields.join(", "), String::new())).collect(),
+            computed: schema.computed.iter().map(computed).collect(),
             running: None,
             error: None,
         }
@@ -52,7 +71,7 @@ impl Rules {
         let mut answer = Answer::Open;
         let p = palette(ui);
         let is_running = self.running.is_some();
-        let modal = Modal::new(Id::unique("rules")).show(ui.ctx(), |ui| {
+        Modal::new(Id::unique("rules")).show(ui.ctx(), |ui| {
             ui.set_width(620.0);
             ui.label(title(format!("Rules for {}", self.collection), 20.0));
             ui.label(note(
@@ -61,10 +80,17 @@ impl Rules {
             ));
             ui.add_space(8.0);
             ui.add_enabled_ui(!is_running, |ui| {
-                ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    self.show_fields(ui, schema);
-                    ui.add_space(12.0);
-                    self.show_checks(ui);
+                let parts = [
+                    (Part::Fields, icon::TEXTBOX, "Fields"),
+                    (Part::Checks, icon::SHIELD_CHECK, "Checks"),
+                    (Part::Groups, icon::FINGERPRINT, "Unique together"),
+                    (Part::Computed, icon::FUNCTION, "Computed fields"),
+                ];
+                tabs(ui, "rule parts", &parts, &mut self.part);
+                ui.add_space(10.0);
+                ScrollArea::vertical().max_height(380.0).show(ui, |ui| match self.list() {
+                    Some(list) => list.show(ui),
+                    None => self.show_fields(ui, schema),
                 });
             });
             if let Some(error) = &self.error {
@@ -83,7 +109,8 @@ impl Rules {
             });
         });
         // The answer of the other thread must arrive, also when it is an error.
-        if self.running.is_none() && modal.should_close() {
+        // A click next to the dialog does not close it, because it would lose the texts.
+        if self.running.is_none() && ui.input(|i| i.key_pressed(Key::Escape)) {
             answer = Answer::Cancelled;
         }
         answer
@@ -108,31 +135,32 @@ impl Rules {
         });
     }
 
-    fn show_checks(&mut self, ui: &mut Ui) {
-        let p = palette(ui);
-        ui.label("Checks");
-        ui.label(note(
-            "Each check must be true for each record. An empty field makes it false.",
-            p,
-        ));
-        let mut removed = None;
-        for (i, (condition, message)) in self.checks.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                let text = TextEdit::singleline(condition).hint_text("total >= 0");
-                ui.add(text.desired_width(220.0));
-                let text = TextEdit::singleline(message).hint_text("The total cannot be negative");
-                ui.add(text.desired_width(300.0));
-                if icon_button(ui, icon::TRASH, "Remove this check").clicked() {
-                    removed = Some(i);
-                }
-            });
-        }
-        if let Some(i) = removed {
-            self.checks.remove(i);
-        }
-        if button(ui, icon::PLUS, "Add a check", Look::Quiet).clicked() {
-            self.checks.push(<(String, String)>::default());
-        }
+    /// The rows of the open part, or `None` for the fields.
+    fn list(&mut self) -> Option<List<'_>> {
+        Some(match self.part {
+            Part::Fields => return None,
+            Part::Checks => List {
+                note: "Each check must be true for each record. An empty field makes it false.",
+                rows: &mut self.checks,
+                hints: ["total >= 0", "The total cannot be negative"],
+                add: "Add a check",
+                remove: "Remove this check",
+            },
+            Part::Groups => List {
+                note: "Two records cannot have the same values in all of these fields.",
+                rows: &mut self.groups,
+                hints: ["customer, month", ""],
+                add: "Add a group",
+                remove: "Remove this group",
+            },
+            Part::Computed => List {
+                note: "Each query computes them from the other fields. No one can write them.",
+                rows: &mut self.computed,
+                hints: ["overdue", "status = \"sent\" and due < today()"],
+                add: "Add a computed field",
+                remove: "Remove this field",
+            },
+        })
     }
 
     fn save(&mut self, ui: &Ui, db: &Database, schema: &Collection) {
@@ -148,17 +176,66 @@ impl Rules {
             Some(Check { condition: text(condition)?, message: text(message) })
         };
         let checks: Vec<Check> = self.checks.iter().filter_map(check).collect();
+        let names = |(fields, _): &(String, String)| {
+            Some(text(fields)?.split(',').map(|name| name.trim().to_owned()).collect())
+        };
+        let groups: Vec<Vec<String>> = self.groups.iter().filter_map(names).collect();
+        // A name without an expression gives an error, so no text is lost in silence.
+        let field = |(name, expression): &(String, String)| {
+            let (name, expression) = (name.trim().to_owned(), expression.trim().to_owned());
+            (!(name.is_empty() && expression.is_empty())).then_some(Computed { name, expression })
+        };
+        let computed: Vec<Computed> = self.computed.iter().filter_map(field).collect();
         self.error = None;
         let work = move || {
             let mut writer = db.write()?;
             for (field, required, unique, default) in fields {
                 writer.set_rules(&collection, &field, required, unique, default)?;
             }
+            // The new checks can use the new computed fields, and the old checks the old ones.
+            writer.set_computed(&collection, computed)?;
             writer.set_checks(&collection, checks)?;
+            writer.set_unique_together(&collection, groups)?;
             writer.commit()
         };
         let task =
             Task::start(ui.ctx(), move || work().map_err(|e: lobster_core::Error| e.to_string()));
         self.running = Some(task);
+    }
+}
+
+/// Rows with one or two texts, and buttons to add and to remove them.
+struct List<'r> {
+    note: &'static str,
+    rows: &'r mut Vec<(String, String)>,
+    /// An example for each text. A row has no second text when its example is empty.
+    hints: [&'static str; 2],
+    add: &'static str,
+    remove: &'static str,
+}
+
+impl List<'_> {
+    fn show(self, ui: &mut Ui) {
+        ui.label(note(self.note, palette(ui)));
+        let mut removed = None;
+        for (i, (first, second)) in self.rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                let text = TextEdit::singleline(first).hint_text(self.hints[0]);
+                ui.add(text.desired_width(220.0));
+                if !self.hints[1].is_empty() {
+                    let text = TextEdit::singleline(second).hint_text(self.hints[1]);
+                    ui.add(text.desired_width(300.0));
+                }
+                if icon_button(ui, icon::TRASH, self.remove).clicked() {
+                    removed = Some(i);
+                }
+            });
+        }
+        if let Some(i) = removed {
+            self.rows.remove(i);
+        }
+        if button(ui, icon::PLUS, self.add, Look::Quiet).clicked() {
+            self.rows.push(<(String, String)>::default());
+        }
     }
 }
