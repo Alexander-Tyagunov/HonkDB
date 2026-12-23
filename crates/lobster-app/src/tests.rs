@@ -445,6 +445,33 @@ fn measure_frames() {
 }
 
 #[test]
+fn a_file_of_the_first_format_can_be_upgraded() {
+    let dir = std::env::temp_dir().join(format!("lobster-app-upgrade-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("old.lobster");
+    let old =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../lobster-core/tests/files/version-1.lobster");
+    std::fs::copy(old, &path).unwrap();
+    let mut shop = Shop { dir, ui: harness(App::new(Some(&path)), Theme::Light) };
+    shop.settle();
+    assert!(shop.ui.state_mut().workspace().database().is_old_format());
+
+    shop.ui.get_by_label("Upgrade the file").click();
+    shop.ui.run_steps(2);
+    let end = Instant::now() + Duration::from_secs(20);
+    while !shop.ui.state().is_open() {
+        assert!(Instant::now() < end, "the upgrade does not end");
+        std::thread::sleep(Duration::from_millis(5));
+        shop.ui.run_steps(1);
+    }
+    shop.settle();
+    assert!(!shop.ui.state_mut().workspace().database().is_old_format());
+    assert!(!shop.has("Upgrade the file"));
+    assert_eq!(shop.value("orders | agg count()"), "3");
+    assert!(shop.dir.join("old.lobster.before-upgrade").exists());
+}
+
+#[test]
 fn the_history_opens_the_records_of_an_earlier_time() {
     let mut shop = Shop::new("earlier");
     let db = shop.ui.state_mut().workspace().database().clone();

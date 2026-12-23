@@ -35,6 +35,8 @@ pub enum Action {
     Changed(String),
     /// Closes the database.
     Close,
+    /// Writes the file again in the newest format, and opens it.
+    Upgrade,
 }
 
 impl App {
@@ -62,6 +64,15 @@ impl App {
                     match action {
                         Action::Close => {
                             self.screen = Screen::Start(Start::default());
+                            break;
+                        }
+                        Action::Upgrade => {
+                            let path = workspace.path().to_owned();
+                            // This closes the database, because an upgrade needs the file alone.
+                            self.screen = Screen::Start(Start::default());
+                            if let Screen::Start(start) = &mut self.screen {
+                                start.upgrade(ui, path);
+                            }
                             break;
                         }
                         Action::Changed(message) => {
@@ -99,6 +110,11 @@ impl App {
                         ui.colored_label(p.base, message);
                     });
             });
+    }
+
+    #[cfg(test)]
+    pub fn is_open(&self) -> bool {
+        matches!(self.screen, Screen::Open(_))
     }
 
     #[cfg(test)]

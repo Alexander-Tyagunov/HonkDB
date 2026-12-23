@@ -35,6 +35,7 @@ enum Choice {
     Open,
     Create,
     Demo,
+    Upgrade,
 }
 
 impl Start {
@@ -109,11 +110,21 @@ impl Start {
     fn choose(&mut self, ui: &Ui, choice: Choice) {
         let dialog = rfd::FileDialog::new().add_filter("LobsterDB", &["lobster"]);
         let path = match choice {
-            Choice::Open => dialog.pick_file(),
+            Choice::Open | Choice::Upgrade => dialog.pick_file(),
             Choice::Create => dialog.set_file_name("my-data.lobster").save_file(),
             Choice::Demo => dialog.set_file_name("demo-shop.lobster").save_file(),
         };
-        let Some(path) = path else { return };
+        if let Some(path) = path {
+            self.start(ui, path, choice);
+        }
+    }
+
+    /// Writes the database again in the newest format, and then opens it.
+    pub fn upgrade(&mut self, ui: &Ui, path: PathBuf) {
+        self.start(ui, path, Choice::Upgrade);
+    }
+
+    fn start(&mut self, ui: &Ui, path: PathBuf, choice: Choice) {
         self.error = None;
         self.opening = Some(Task::start(ui.ctx(), move || {
             open(&path, choice).map(|db| (db, path.clone())).map_err(|e| explain(&path, &e))
@@ -122,7 +133,10 @@ impl Start {
 }
 
 fn open(path: &Path, choice: Choice) -> lobster_core::Result<Database> {
-    if matches!(choice, Choice::Open) {
+    if matches!(choice, Choice::Upgrade) {
+        Database::upgrade(path)?;
+    }
+    if matches!(choice, Choice::Open | Choice::Upgrade) {
         return Database::open(path);
     }
     let db = Database::create_with_history(path)?;
@@ -141,7 +155,8 @@ fn explain(path: &Path, error: &lobster_core::Error) -> String {
              or the other window, and open it again."
         ),
         lobster_core::Error::Store(StoreError::Io(e))
-            if e.kind() == std::io::ErrorKind::AlreadyExists =>
+            // An error with its own text is about the copy that an upgrade keeps.
+            if e.kind() == std::io::ErrorKind::AlreadyExists && e.get_ref().is_none() =>
         {
             format!("{name} exists already. Open it, or choose another name.")
         }

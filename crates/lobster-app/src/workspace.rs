@@ -1,6 +1,6 @@
 //! An open database: the collections on the left, and one view next to them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     Align, CentralPanel, Context, Frame, Layout, Margin, Panel, ScrollArea, Stroke, Ui,
@@ -26,6 +26,7 @@ use crate::ui::{Look, button, caption, heading, icon_button, is_narrow, nav, tab
 
 pub struct Workspace {
     db: Database,
+    path: PathBuf,
     file_name: String,
     pub view: View,
     pub records: Option<Records>,
@@ -66,6 +67,7 @@ impl Workspace {
         let view = if first.is_some() { View::Records } else { View::Import };
         Self {
             db,
+            path: path.to_owned(),
             file_name,
             view,
             records: first.map(|name| Records::new(name, String::new())),
@@ -80,6 +82,10 @@ impl Workspace {
             indexes: None,
             rules: None,
         }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     #[cfg(test)]
@@ -113,7 +119,7 @@ impl Workspace {
                 self.view = View::Query;
             }
             // The app handles these.
-            Action::Changed(_) | Action::Close => {}
+            Action::Changed(_) | Action::Close | Action::Upgrade => {}
         }
     }
 
@@ -243,10 +249,20 @@ impl Workspace {
                     }
                 });
             });
-            let height = (ui.available_height() - 46.0).max(60.0);
+            let is_old = self.db.is_old_format();
+            let height = (ui.available_height() - if is_old { 82.0 } else { 46.0 }).max(60.0);
             ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 self.show_collections(ui, snapshot);
             });
+            let hint = "Writes the file again, so that it can have choices, rules and a history. \
+                        The earlier file stays next to it, with the ending .before-upgrade.";
+            if is_old
+                && button(ui, icon::ARROW_FAT_UP, "Upgrade the file", Look::Main)
+                    .on_hover_text(hint)
+                    .clicked()
+            {
+                actions.push(Action::Upgrade);
+            }
             if button(ui, icon::SIGN_OUT, "Close database", Look::Ghost).clicked() {
                 actions.push(Action::Close);
             }
