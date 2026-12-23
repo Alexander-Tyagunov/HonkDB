@@ -3,3 +3,4 @@
 /fuzz/corpus
 /fuzz/artifacts
 *.lobster
+!/crates/lobster-core/tests/files/*.lobster
