@@ -1,0 +1,55 @@
+# LobsterDB
+
+A small, fast database for people, small businesses and agents. One file holds your data. There is
+no server to install and nothing to configure.
+
+![The records of a shop](docs/screenshots/records.png)
+
+## Try it
+
+You need [Rust](https://rustup.rs). Start the app, and select **Create a demo shop**:
+
+```bash
+cargo run --release -p lobster-app
+```
+
+Or use the command line:
+
+```bash
+cargo run --release -p lobster-cli -- demo demo.lobster
+```
+
+```bash
+cargo run --release -p lobster-cli -- query demo.lobster 'orders | where total > 100 | sort -total | take 10'
+```
+
+## Ask a query
+
+A query reads from left to right. Each `|` sends the rows to the next stage, and a link needs no
+join:
+
+```text
+orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue
+```
+
+The app shows the number of rows after each stage. Click a stage to see its rows.
+
+![A query and its stages](docs/screenshots/query.png)
+
+The full language is in [docs/lobsterquery.md](docs/lobsterquery.md).
+
+## Import and analyze
+
+Drop a CSV, JSON or JSON lines file on the window. LobsterDB finds the types and suggests links.
+**Analyze** draws charts of a collection without any setup.
+
+![Charts of the orders](docs/screenshots/analyze.png)
+
+## Connect an agent
+
+`lobster mcp <file>` serves a database over MCP on the standard input and output. It is read-only
+until you add `--allow-writes`.
+
+## Security
+
+Read [SECURITY.md](SECURITY.md) for the protections and their limits.

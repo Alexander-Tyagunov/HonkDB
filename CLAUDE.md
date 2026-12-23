@@ -7,14 +7,19 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 
 - `crates/lobster-store`: pages, B+tree, commits, snapshots. Uses only `std`.
 - `crates/lobster-core`: collections, records, links, indexes, LobsterQuery.
+- `crates/lobster-import`: CSV and JSON import, and the demo data.
+- `crates/lobster-app`: the desktop app (egui).
 - `crates/lobster-cli`: the `lobster` command and the MCP server.
+- `fuzz`: fuzz targets for files, queries and imports. `SECURITY.md`: the threat model.
 - `docs/format.md`: the file format. `docs/lobsterquery.md`: the query language.
 
 ## Commands
 
 - Check: `cargo clippy --workspace --all-targets -- -D warnings`
 - Test: `cargo test --workspace`
-- Run: `cargo run --release -p lobster-cli -- demo demo.lobster`
+- Dependencies: `cargo deny check`
+- Run: `cargo run --release -p lobster-app`
+- New screenshots: `cargo test -p lobster-app take_screenshots -- --ignored`
 
 ## Do not
 

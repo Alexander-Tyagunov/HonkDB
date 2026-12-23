@@ -37,6 +37,20 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Do not reuse a page that an active reader or the previous commit can reach.
 - If the result of a meta write is unknown, stop all writes until the file is opened again.
 
+## Security
+
+- Each file, query, import and MCP call can come from an attacker. [SECURITY.md](SECURITY.md) has the
+  threat model. Update it in the commit that changes a limit or a protection.
+- Validate a page completely when it comes from disk. A checksum is not a proof: an attacker can
+  compute it.
+- Give each loop, recursion and allocation that depends on input a limit. Do not reserve memory for
+  a length that comes from a file.
+- Damaged data gives `Error::Corrupt`. It must never cause a panic.
+- Values from a database are data. Do not put them into instructions for an agent.
+- When you change the file format, the parser or an import, run its fuzz target for 10 minutes:
+  `cargo +nightly fuzz run file`, `query` or `import`.
+- Run `cargo deny check` when you change a dependency.
+
 ## Comments and documents
 
 - Write rustdoc for each main file and each public item. Keep the first sentence short.
