@@ -1,0 +1,237 @@
+# Google Cloud: the machine, the disk and the backups
+
+This guide makes one Compute Engine machine with a Persistent Disk, and a Cloud Storage bucket for
+backups. Then [deploy.md](deploy.md) installs the server on it. These commands cost money from the first
+hour, see [Cost](#cost). They were compared with the official documents on 2026-12-23, but did not run.
+
+Why not Cloud Run: its files are in memory and go away with the instance
+([contract](https://docs.cloud.google.com/run/docs/container-contract)). A mounted bucket has no file
+locks ([buckets](https://docs.cloud.google.com/run/docs/configuring/services/cloud-storage-volume-mounts)),
+and NFS there has none either
+([NFS](https://docs.cloud.google.com/run/docs/configuring/services/nfs-volume-mounts)).
+
+You need the [gcloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk), signed in, and a project
+with billing. Do all steps in one terminal, because they use these names. Bucket names are unique in all
+of Google Cloud, so choose your own:
+
+```bash
+export ZONE=us-central1-a REGION=us-central1 BUCKET=my-lobster-backups-4711 PROJECT=$(gcloud config get-value project)
+```
+
+```bash
+gcloud services enable compute.googleapis.com
+```
+
+## 1. The bucket
+
+Someone who takes over the machine cannot delete backups: it has no permission, and Cloud Storage keeps
+deleted objects for 7 days
+([create](https://docs.cloud.google.com/sdk/gcloud/reference/storage/buckets/create)):
+
+```bash
+gcloud storage buckets create gs://$BUCKET --location=$REGION --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=7d
+```
+
+Delete backups after 30 days
+([lifecycle](https://docs.cloud.google.com/storage/docs/managing-lifecycles)). Save this as `lifecycle.json`:
+
+```json
+{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
+```
+
+```bash
+gcloud storage buckets update gs://$BUCKET --lifecycle-file=lifecycle.json
+```
+
+## 2. The identity of the machine
+
+The machine gets its own service account, so there is no key to steal or to change. The role
+`storage.objectCreator` can add objects, but it cannot read, list or delete them
+([roles](https://docs.cloud.google.com/storage/docs/access-control/iam-roles)):
+
+```bash
+gcloud iam service-accounts create lobster --display-name="LobsterDB"
+```
+
+```bash
+gcloud storage buckets add-iam-policy-binding gs://$BUCKET --member=serviceAccount:lobster@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectCreator
+```
+
+If the answer is that the account does not exist, wait half a minute and try again.
+
+## 3. The network and the firewall
+
+The `default` network allows SSH from all addresses
+([rules](https://docs.cloud.google.com/vpc/docs/firewalls)). A new network allows nothing, so make one. This
+rule lets in only the addresses of the Identity-Aware Proxy (IAP), which checks your Google account
+before SSH starts ([IAP](https://docs.cloud.google.com/iap/docs/using-tcp-forwarding)):
+
+```bash
+gcloud compute networks create lobster
+```
+
+```bash
+gcloud compute firewall-rules create lobster-ssh --network=lobster --direction=INGRESS --action=allow --rules=tcp:22 --source-ranges=35.235.240.0/20
+```
+
+If you do not own the project, you need the roles `iap.tunnelResourceAccessor`,
+`compute.instanceAdmin.v1` and `iam.serviceAccountUser`.
+
+## 4. The machine
+
+`e2-small` has 2 shared processors and 2 GB. Google encrypts each disk. `auto-delete=no` keeps the data
+disk when the machine goes away. The machine has a public address, because it loads packages, but the
+firewall lets nobody in through it. The scope `cloud-platform` is what Google recommends: the role above
+decides what the machine can do
+([scopes](https://docs.cloud.google.com/compute/docs/access/service-accounts)).
+
+```bash
+gcloud compute instances create lobster --zone=$ZONE --machine-type=e2-small --network=lobster --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --service-account=lobster@$PROJECT.iam.gserviceaccount.com --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --create-disk=name=lobster-data,device-name=lobster-data,size=20GB,type=pd-balanced,auto-delete=no
+```
+
+([instances create](https://docs.cloud.google.com/sdk/gcloud/reference/compute/instances/create))
+
+```bash
+gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap
+```
+
+## 5. The data disk
+
+On the machine. The name of the disk is stable
+([source](https://docs.cloud.google.com/compute/docs/disks/format-mount-disk-linux)). It must have no
+`FSTYPE`:
+
+```bash
+lsblk -f /dev/disk/by-id/google-lobster-data
+```
+
+**`mkfs` deletes all data on a disk:**
+
+```bash
+sudo mkfs.ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard /dev/disk/by-id/google-lobster-data && sudo mkdir -p /srv/lobster
+```
+
+```bash
+echo "UUID=$(sudo blkid -s UUID -o value /dev/disk/by-id/google-lobster-data) /srv/lobster ext4 discard,defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo mount -a
+```
+
+## 6. Copy the image and connect
+
+Do steps 1 to 3 of [deploy.md](deploy.md), with two changes. Build with `--platform linux/amd64`, and copy
+the image as a file:
+
+```bash
+docker save lobsterdb | gzip > lobsterdb.tar.gz && gcloud compute scp lobsterdb.tar.gz lobster:~ --zone=$ZONE --tunnel-through-iap
+```
+
+On the machine:
+
+```bash
+gunzip -c lobsterdb.tar.gz | sudo docker load
+```
+
+The tunnel for step 3 is ([ssh](https://docs.cloud.google.com/sdk/gcloud/reference/compute/ssh)):
+
+```bash
+gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap -- -N -L 7600:127.0.0.1:7600
+```
+
+Copy the backup files with `gcloud compute scp --recurse deploy lobster:~ --zone=$ZONE --tunnel-through-iap`.
+
+## 7. The upload
+
+The images of Ubuntu have the gcloud CLI
+([images](https://docs.cloud.google.com/compute/docs/images/os-details)). If `gcloud --version` shows
+nothing, install it with `sudo snap install google-cloud-cli --classic`.
+
+From 150 MiB, gcloud can upload a file in parts and then delete them, which this role does not allow
+([source](https://docs.cloud.google.com/storage/docs/parallel-composite-uploads)). So switch that off with the
+[variable of this property](https://docs.cloud.google.com/sdk/docs/properties). Write
+`/etc/lobster/backup.conf` as root, with the name of your bucket:
+
+```sh
+BACKUP_DIR=/srv/lobster/backups
+export HOME=/root
+PATH=$PATH:/snap/bin
+export CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False
+upload() { gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
+```
+
+Do not add a directory to the address of the bucket: then gcloud must list objects, which the role
+does not allow ([permissions](https://docs.cloud.google.com/storage/docs/access-control/iam-gcloud)).
+
+Continue with step 4 of [deploy.md](deploy.md). To restore, copy a backup with your own account, not with
+the machine: `gcloud storage cp gs://$BUCKET/NAME .`
+
+## Open it to other computers
+
+Only for step 6 of [deploy.md](deploy.md). Make the address of the machine
+[static](https://docs.cloud.google.com/compute/docs/ip-addresses/configure-static-external-ip-address). Use the
+addresses that need the server, and not `0.0.0.0/0`, for port 7600 if you can:
+
+```bash
+gcloud compute firewall-rules create lobster-certificate --network=lobster --direction=INGRESS --action=allow --rules=tcp:80 --source-ranges=0.0.0.0/0
+```
+
+```bash
+gcloud compute firewall-rules create lobster-tls --network=lobster --direction=INGRESS --action=allow --rules=tcp:7600 --source-ranges=0.0.0.0/0
+```
+
+## A larger disk
+
+A disk can grow while the server runs, but it cannot become smaller
+([resize](https://docs.cloud.google.com/compute/docs/disks/resize-persistent-disk)):
+
+```bash
+gcloud compute disks resize lobster-data --size=40GB --zone=$ZONE
+```
+
+On the machine:
+
+```bash
+sudo resize2fs /dev/disk/by-id/google-lobster-data
+```
+
+## Cost
+
+Prices for `us-central1`, read on 2026-12-23. Look at the pages before you start:
+
+| Part | Price |
+| --- | --- |
+| `e2-small` | [Machine prices](https://cloud.google.com/compute/vm-instance-pricing) |
+| Public IPv4 address | $0.005 each hour, about $3.65 each month ([network](https://cloud.google.com/vpc/network-pricing)) |
+| Balanced disk of 20 GiB | about $0.10 for each GiB and month, thus $2 ([disks](https://cloud.google.com/compute/disks-image-pricing)), and the system disk |
+| Backups | about $0.02 for each GiB and month ([storage](https://cloud.google.com/storage/pricing)). With one copy each hour for 30 days, and 7 more days for deleted ones, the bucket holds about 890 copies |
+
+For a large database, these copies are the main cost: 1 GiB of data is about $18 each month. Set
+`OnCalendar=daily` in the timer, or a lower `age`.
+
+## Delete everything
+
+**This deletes the database and all backups.** Keep a copy first.
+
+```bash
+gcloud compute instances delete lobster --zone=$ZONE
+```
+
+```bash
+gcloud compute disks delete lobster-data --zone=$ZONE
+```
+
+The network goes last, after all its firewall rules
+([delete](https://docs.cloud.google.com/vpc/docs/create-modify-vpc-networks)). If you opened the server, also
+delete `lobster-certificate` and `lobster-tls`:
+
+```bash
+gcloud compute firewall-rules delete lobster-ssh && gcloud compute networks delete lobster
+```
+
+```bash
+gcloud iam service-accounts delete lobster@$PROJECT.iam.gserviceaccount.com
+```
+
+This deletes all objects and the bucket ([rm](https://docs.cloud.google.com/sdk/gcloud/reference/storage/rm)):
+
+```bash
+gcloud storage rm --recursive gs://$BUCKET
+```

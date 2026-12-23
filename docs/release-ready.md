@@ -52,7 +52,7 @@ one commit with two syncs, which gives most of the speed without this risk.
 |---|---|---|---|---|
 | B1 | T | `lobster backup` copies one complete commit to a local file while clients write, and checks the copy | tests with writers, also through the server | done |
 | B2 | T | A restore never overwrites a database without a flag, and checks the copy first | test | done |
-| B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | measurement | open |
+| B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | [deploy.md](deploy.md): 0.9 GB, backup 8 s, restore 5 s on a Mac | part: not measured on a cloud disk |
 | B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | part: refuses a newer version, no list |
 | B5 | R | Files of each released version stay in the tests, and each new version opens them | `tests/old_files.rs` with a file of format 1 | part: one file, no released version yet |
 | B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | open |
@@ -69,7 +69,7 @@ account.
 | # | Gate | Must | Proof | Status |
 |---|---|---|---|---|
 | S1 | T | `lobster serve` owns the file. A second process cannot open it | `tests/server.rs` | done |
-| S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | load test | open |
+| S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | `tests/load.rs` with `LOAD_SECONDS=600` in a container with 1 GiB: 6,390 requests for each second | done |
 | S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address | part: no server test for the time and memory of a query |
 | S4 | T | A stop signal ends the running requests, and then closes the file | `serve/tests.rs` | done |
 | S5 | T | The program listens on `127.0.0.1`. Another address needs TLS, or a flag that names the danger. The container listens on all its addresses and has the same rule | `tests/server.rs`, and CI for the container | done |

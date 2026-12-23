@@ -1,0 +1,229 @@
+# Install the server on a machine in a cloud
+
+First make the machine, its disk and the storage for backups, with the guide of your cloud:
+[AWS](deploy-aws.md), [Google Cloud](deploy-gcp.md) or [Azure](deploy-azure.md). Then do the steps here.
+They are the same for each cloud.
+
+You get one small Ubuntu 24.04 machine with a separate encrypted disk, the server in a container, and
+a checked backup in the storage of the cloud each hour. The server is open to nobody on the
+internet: you use it through SSH. You can open it with TLS later.
+
+**One machine is one machine.** When it stops, the server stops. When its disk is lost, you lose the
+data since the last backup, thus up to one hour.
+
+In these steps, `HOST` is the SSH name of the machine, for example `ubuntu@203.0.113.7`.
+
+## 1. Build the image and copy it
+
+LobsterDB has no public image, so build it on your computer. `linux/arm64` is for the machine in the
+guide for AWS. The machines for Google Cloud and Azure need `linux/amd64`.
+
+```bash
+docker build --platform linux/arm64 -t lobsterdb .
+```
+
+On the machine:
+
+```bash
+sudo apt-get update && sudo apt-get install -y docker.io curl
+```
+
+Copy the image from your computer. It needs no registry:
+
+```bash
+docker save lobsterdb | gzip | ssh HOST 'gunzip | sudo docker load'
+```
+
+## 2. Start the server
+
+The guide of your cloud mounted the data disk at `/srv/lobster`. Stop here if this command does not
+show it, or the data goes to the wrong disk:
+
+```bash
+findmnt /srv/lobster
+```
+
+The program in the container is user 65532:
+
+```bash
+sudo install -d -o 65532 -g 65532 -m 700 /srv/lobster/data /srv/lobster/backups
+```
+
+Make an empty database, or use `demo` and not `new` for one with the data of a shop:
+
+```bash
+sudo docker run --rm -v /srv/lobster/data:/data lobsterdb new /data/main.lobster
+```
+
+```bash
+sudo docker run -d --name lobster --restart unless-stopped --stop-timeout 40 --memory 1g --read-only --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=10m --log-opt max-file=5 -p 127.0.0.1:7600:7600 -v /srv/lobster/data:/data -v /srv/lobster/backups:/backups lobsterdb serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls --backup-dir /backups
+```
+
+`-p 127.0.0.1:7600:7600` keeps the port private to the machine. Do not remove `127.0.0.1`: Docker
+opens a port before the firewall of Ubuntu sees it. `--without-tls` is safe here, because only SSH
+reaches this port. This needs Docker 28 or newer: before, other machines in the same local network could
+reach such a port ([Docker](https://docs.docker.com/engine/network/port-publishing/)). They would still
+need a token. If this shows an older version, install the newest updates of Ubuntu:
+
+```bash
+sudo docker version --format '{{.Server.Version}}'
+```
+
+```bash
+curl http://127.0.0.1:7600/readyz
+```
+
+## 3. Make a token and connect
+
+```bash
+sudo docker exec lobster lobster token add /data/main.lobster laptop --role write
+```
+
+This is the only time that you see the token. On your computer, open a tunnel and keep it open:
+
+```bash
+ssh -N -L 7600:127.0.0.1:7600 HOST
+```
+
+Now `http://127.0.0.1:7600` on your computer is the server. [The server](server.md) shows the requests
+and how to connect an agent.
+
+## 4. Back up each hour
+
+The disk must have five times the size of the database: the database, three copies, and the next one.
+
+Copy `deploy/` to the machine, for example with `scp -r deploy HOST:`. On the machine:
+
+```bash
+sudo install -m 755 deploy/lobster-backup.sh /usr/local/bin/lobster-backup
+```
+
+```bash
+sudo install -m 644 deploy/lobster-backup.service deploy/lobster-backup.timer /etc/systemd/system/
+```
+
+Make a token for the backup, in a file that only root can read:
+
+```bash
+sudo install -d -m 700 /etc/lobster && sudo install -m 600 /dev/null /etc/lobster/backup.header
+```
+
+```bash
+echo "Authorization: Bearer $(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" | sudo tee /etc/lobster/backup.header >/dev/null
+```
+
+Write `/etc/lobster/backup.conf`. The guide of your cloud has the line for `upload`. Then try it:
+
+```bash
+sudo lobster-backup
+```
+
+When it says `uploaded main-….lobster`, look for the file in the storage of the cloud. Then start the timer:
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now lobster-backup.timer
+```
+
+`journalctl -u lobster-backup` shows the last runs. The metric
+`lobster_last_backup_timestamp_seconds` is the time of the last checked copy on the machine, not of
+the last upload.
+
+## 5. Restore
+
+Try this before you need it. Copy the backup to `/srv/lobster/backups`. Then:
+
+```bash
+sudo docker stop lobster
+```
+
+```bash
+sudo docker run --rm -v /srv/lobster/data:/data -v /srv/lobster/backups:/backups lobsterdb restore /backups/BACKUP.lobster /data/main.lobster --replace
+```
+
+```bash
+sudo docker start lobster
+```
+
+The command checks the backup first, and keeps the earlier database as `main.lobster.before-restore`.
+Delete that file when all is well. On a new machine, make new tokens: a backup has none.
+
+## 6. Open it to other computers
+
+You need a name in DNS that points to the machine. Give the machine a fixed address first, or the name
+is wrong after a stop. The guide of your cloud has the commands for the firewall. Port 80 must be open to
+all addresses, because Let's Encrypt looks at it from several places before it gives a free certificate
+([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Open port 7600 only for the addresses that need
+it, if you know them.
+
+Certbot asks for an e-mail address and shows its terms:
+
+```bash
+sudo apt-get install -y certbot && sudo certbot certonly --standalone -d db.example.com
+```
+
+Certbot runs each program in `/etc/letsencrypt/renewal-hooks/deploy` after it gets a new certificate
+([Certbot](https://eff-certbot.readthedocs.io/en/stable/using.html)). Save this one there as
+`lobster`, with your name in it, make it executable, and run it one time now:
+
+```sh
+#!/bin/sh
+set -eu
+live=/etc/letsencrypt/live/db.example.com
+install -d -o 65532 -g 65532 -m 700 /srv/lobster/tls
+install -o 65532 -g 65532 -m 400 "$live/fullchain.pem" "$live/privkey.pem" /srv/lobster/tls/
+```
+
+Then remove the container with `sudo docker rm -f lobster` and start it again, with these changes to
+the command in step 2:
+
+- `-p 7600:7600` and not `-p 127.0.0.1:7600:7600`
+- also `-v /srv/lobster/tls:/tls:ro`
+- `--tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem` and not `--without-tls`
+
+The server finds a new certificate by itself. For the backup, the machine must reach itself by the name
+in the certificate, also when the firewall is closed:
+
+```bash
+echo "127.0.0.1 db.example.com" | sudo tee -a /etc/hosts
+```
+
+In `/etc/lobster/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`.
+
+## 7. Upgrade
+
+Make a backup with `sudo lobster-backup`. Keep the old image under another name, and copy the new one
+as in step 1:
+
+```bash
+sudo docker tag lobsterdb lobsterdb:before
+```
+
+Then remove the container and run the command of step 2 again. The data is on the disk, not in the
+container. If the new version has a problem, do the same with `lobsterdb:before`.
+
+Ubuntu installs its own security updates. A new kernel needs a restart of the machine, and the server
+starts again by itself.
+
+## How long it takes
+
+A database of 0.9 GB with 6 million records, on an Apple silicon Mac:
+
+| Step | Time |
+| --- | --- |
+| Backup and its check | 8 s |
+| Restore and its check | 5 s |
+| `lobster check` | 4.5 s |
+
+A small cloud machine is slower: its disk often gives only about 125 MB each second, and a backup or
+restore reads and writes the data and reads it again. Count with half a minute for 1 GB, and add the
+time to copy the file from the storage of the cloud. The largest loss is the data since the last
+upload: one hour with the timer as it is.
+
+## What was tested
+
+| Step | How |
+| --- | --- |
+| Steps 2, 3 and 5: the image, its start with these options, tokens, stop, restore | Ran in Docker on an ARM computer |
+| The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
+| TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
+| The commands of a cloud, the systemd timer, the tunnel | **Did not run.** They were compared with the official documents that each guide links |

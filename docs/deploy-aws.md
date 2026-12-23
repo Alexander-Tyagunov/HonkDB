@@ -1,0 +1,246 @@
+# AWS: the machine, the disk and the backups
+
+This guide makes one EC2 machine with an EBS disk, and an S3 bucket for backups. Then
+[deploy.md](deploy.md) installs the server on it. These commands cost money from the first hour, see
+[Cost](#cost). They were compared with the official documents on 2026-12-23, but did not run.
+
+Why not ECS or Fargate: a task cannot attach an existing EBS disk, and the disk of a service goes away
+with its task ([ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)). EFS
+is a network disk, which the server refuses.
+
+You need the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
+signed in, and an SSH key. Do all steps in one terminal, because they use these names. Bucket names are
+unique in all of AWS, so choose your own:
+
+```bash
+export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711 MY_IP=$(curl -s https://checkip.amazonaws.com)
+```
+
+## 1. The bucket
+
+```bash
+aws s3api create-bucket --bucket $BUCKET --region $AWS_REGION
+```
+
+Outside `us-east-1`, add `--create-bucket-configuration LocationConstraint=$AWS_REGION`
+([create-bucket](https://docs.aws.amazon.com/cli/latest/reference/s3api/create-bucket.html)). S3 encrypts
+all new objects, and a new bucket is closed to the public. This makes it explicit
+([put-public-access-block](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-public-access-block.html)):
+
+```bash
+aws s3api put-public-access-block --bucket $BUCKET --public-access-block-configuration "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
+```
+
+With versions, someone who takes over the machine cannot destroy an old backup by writing over it
+([put-bucket-versioning](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-bucket-versioning.html)):
+
+```bash
+aws s3api put-bucket-versioning --bucket $BUCKET --versioning-configuration Status=Enabled
+```
+
+Delete backups after 30 days
+([lifecycle](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-bucket-lifecycle-configuration.html)).
+Save this as `lifecycle.json`:
+
+```json
+{"Rules": [{"ID": "old-backups", "Status": "Enabled", "Filter": {"Prefix": "backups/"},
+  "Expiration": {"Days": 30}, "NoncurrentVersionExpiration": {"NoncurrentDays": 7},
+  "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}}]}
+```
+
+```bash
+aws s3api put-bucket-lifecycle-configuration --bucket $BUCKET --lifecycle-configuration file://lifecycle.json
+```
+
+## 2. The identity of the machine
+
+The machine gets a role, so there is no key to steal or to change. It can add backups, but it cannot
+read, list or delete them. Large files go up in parts, which needs only these two permissions
+([multipart upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)). Save as
+`trust.json` ([source](https://repost.aws/knowledge-center/iam-role-not-in-list)):
+
+```json
+{"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
+  "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]}
+```
+
+Save as `upload.json`, with the name of your bucket:
+
+```json
+{"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
+  "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
+  "Resource": "arn:aws:s3:::my-lobster-backups-4711/backups/*"}]}
+```
+
+```bash
+aws iam create-role --role-name lobster --assume-role-policy-document file://trust.json
+```
+
+```bash
+aws iam put-role-policy --role-name lobster --policy-name upload --policy-document file://upload.json
+```
+
+```bash
+aws iam create-instance-profile --instance-profile-name lobster && aws iam add-role-to-instance-profile --role-name lobster --instance-profile-name lobster && aws iam wait instance-profile-exists --instance-profile-name lobster
+```
+
+## 3. The firewall and the SSH key
+
+A new security group has no inbound rules
+([rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html)). This opens SSH only
+for your address:
+
+```bash
+SG=$(aws ec2 create-security-group --group-name lobster --description "LobsterDB" --query GroupId --output text)
+```
+
+```bash
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22 --cidr $MY_IP/32
+```
+
+```bash
+aws ec2 import-key-pair --key-name lobster --public-key-material fileb://$HOME/.ssh/id_ed25519.pub
+```
+
+## 4. The machine
+
+Canonical publishes the newest image of Ubuntu as a parameter
+([Ubuntu](https://ubuntu.com/aws/docs/aws-how-to/instances/find-ubuntu-images/)):
+
+```bash
+AMI=$(aws ssm get-parameters --names /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id --query 'Parameters[0].Value' --output text)
+```
+
+`t4g.small` has 2 processors and 2 GiB. The data disk is encrypted, and it stays when the machine goes
+away: without `DeleteOnTermination=false`, a disk from this command is deleted too
+([volumes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)).
+`HttpTokens=required` and a limit of 1 keep the role away from programs in containers
+([metadata](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html)).
+
+```bash
+VM=$(aws ec2 run-instances --image-id $AMI --instance-type t4g.small --key-name lobster --security-group-ids $SG --associate-public-ip-address --iam-instance-profile Name=lobster --metadata-options "HttpEndpoint=enabled,HttpTokens=required,HttpPutResponseHopLimit=1" --block-device-mappings '[{"DeviceName":"/dev/sdf","Ebs":{"VolumeSize":20,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":false}}]' --query 'Instances[0].InstanceId' --output text)
+```
+
+If the answer is `Invalid IAM Instance Profile`, wait some seconds and try again: the new role is not
+everywhere in AWS yet.
+
+```bash
+aws ec2 wait instance-running --instance-ids $VM && aws ec2 describe-instances --instance-ids $VM --query 'Reservations[0].Instances[0].PublicIpAddress' --output text
+```
+
+The SSH name is `ubuntu@` and this address. The address changes when the machine stops and starts.
+
+## 5. The data disk
+
+On the machine, find the disk of 20 GiB without a file system. The names can change at each start
+([NVMe](https://docs.aws.amazon.com/ebs/latest/userguide/identify-nvme-ebs-device.html)):
+
+```bash
+lsblk -o NAME,SIZE,SERIAL,FSTYPE,MOUNTPOINT
+```
+
+It is usually `/dev/nvme1n1`. **`mkfs` deletes all data on a disk, so look twice**
+([source](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-using-volumes.html)):
+
+```bash
+sudo mkfs.ext4 /dev/nvme1n1 && sudo mkdir -p /srv/lobster
+```
+
+```bash
+echo "UUID=$(sudo blkid -s UUID -o value /dev/nvme1n1) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo mount -a
+```
+
+Now do steps 1 to 3 of [deploy.md](deploy.md).
+
+## 6. The upload
+
+Install the AWS CLI on the machine for all users
+([source](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)):
+
+```bash
+sudo apt-get install -y unzip && curl -fsSL https://awscli.amazonaws.com/v2/install.sh | sudo bash -s -- --system
+```
+
+Write `/etc/lobster/backup.conf` as root, with the name of your bucket:
+
+```sh
+BACKUP_DIR=/srv/lobster/backups
+export HOME=/root
+upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
+```
+
+Continue with step 4 of [deploy.md](deploy.md). To restore, copy a backup with your own account, not with
+the machine: `aws s3 cp s3://$BUCKET/backups/NAME .`
+
+## Open it to other computers
+
+Only for step 6 of [deploy.md](deploy.md). An
+[Elastic IP](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html) is a fixed
+address. Use the addresses that need the server, and not `0.0.0.0/0`, for port 7600 if you can:
+
+```bash
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 80 --cidr 0.0.0.0/0
+```
+
+```bash
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr 0.0.0.0/0
+```
+
+## A larger disk
+
+A disk can grow while the server runs, but it cannot become smaller
+([modify](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-modify-volume.html)):
+
+```bash
+aws ec2 modify-volume --volume-id vol-... --size 40
+```
+
+When `aws ec2 describe-volumes-modifications` shows `optimizing`, run on the machine:
+
+```bash
+sudo resize2fs /dev/nvme1n1
+```
+
+## Cost
+
+Prices for US East (N. Virginia), read on 2026-12-23. Look at the pages before you start:
+
+| Part | Price |
+| --- | --- |
+| `t4g.small` | [EC2 prices](https://aws.amazon.com/ec2/pricing/on-demand/). AWS has a [free trial](https://aws.amazon.com/ec2/instance-types/t4/) of 750 hours each month until 2027-12-31 |
+| Public IPv4 address | $0.005 each hour, about $3.65 each month ([AWS](https://aws.amazon.com/vpc/pricing/)) |
+| gp3 disk of 20 GiB | $0.08 for each GiB and month, thus $1.60 ([EBS](https://aws.amazon.com/ebs/pricing/)), and the system disk |
+| Backups | from $0.023 for each GB and month ([S3](https://aws.amazon.com/s3/pricing/)). With one copy each hour for 30 days, and 7 more days as an [old version](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html), S3 holds about 890 copies |
+
+For a large database, these copies are the main cost: 1 GB of data is about $20 each month. Set
+`OnCalendar=daily` in the timer, or fewer days in `lifecycle.json`.
+
+## Delete everything
+
+**This deletes the database and all backups.** Keep a copy first.
+
+```bash
+aws ec2 terminate-instances --instance-ids $VM && aws ec2 wait instance-terminated --instance-ids $VM
+```
+
+The data disk still exists and costs money. Find it, and delete it by its id:
+
+```bash
+aws ec2 describe-volumes --filters Name=status,Values=available --query 'Volumes[].[VolumeId,Size,CreateTime]' --output table
+```
+
+```bash
+aws ec2 delete-volume --volume-id vol-...
+```
+
+```bash
+aws ec2 delete-security-group --group-id $SG && aws ec2 delete-key-pair --key-name lobster
+```
+
+```bash
+aws iam remove-role-from-instance-profile --instance-profile-name lobster --role-name lobster && aws iam delete-instance-profile --instance-profile-name lobster && aws iam delete-role-policy --role-name lobster --policy-name upload && aws iam delete-role --role-name lobster
+```
+
+A bucket with versions must lose all versions first
+([delete-bucket](https://docs.aws.amazon.com/cli/latest/reference/s3api/delete-bucket.html)). The easiest way
+is "Empty" and then "Delete" in the S3 console.
