@@ -1,9 +1,9 @@
 //! The parts that all views share: cards, buttons, tabs and the light in the background.
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Id, InnerResponse, Margin, Mesh, Painter, Pos2,
-    Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
-    epaint::RectShape, pos2, vec2,
+    Align2, Color32, CornerRadius, FontId, Frame, Id, InnerResponse, Margin, Mesh, Painter, Rect,
+    Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, epaint::RectShape,
+    pos2, vec2,
 };
 
 use crate::theme::{Palette, fade, glide, icons, medium, palette, shadow, strong};
@@ -163,6 +163,28 @@ pub fn floating<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> InnerResp
     shown
 }
 
+/// Hides the hard edge where a scrolled page goes under the controls above it.
+pub fn fade_top(ui: &Ui, area: Rect, offset: f32) {
+    let color = palette(ui).base;
+    let strength = (offset / 24.0).clamp(0.0, 1.0);
+    let mut mesh = Mesh::default();
+    for (x, y, alpha) in [(0, 0, 1.0), (1, 0, 1.0), (0, 1, 0.0), (1, 1, 0.0)] {
+        let at = pos2(
+            if x == 0 { area.left() } else { area.right() },
+            area.top() + if y == 0 { 0.0 } else { 28.0 },
+        );
+        mesh.colored_vertex(at, color.gamma_multiply(alpha * strength));
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 2, 3);
+    ui.painter().add(Shape::mesh(mesh));
+}
+
+/// Less room than this for a page makes its controls smaller.
+pub fn is_narrow(ui: &Ui) -> bool {
+    ui.max_rect().width() < 620.0
+}
+
 /// Tabs with a light that slides to the selected one. Returns `true` after a change.
 pub fn tabs<T: PartialEq + Copy>(
     ui: &mut Ui,
@@ -179,7 +201,9 @@ pub fn tabs<T: PartialEq + Copy>(
             ui.painter().layout_no_wrap(label, font.clone(), Color32::PLACEHOLDER)
         })
         .collect();
-    let widths: Vec<f32> = labels.iter().map(|label| label.size().x + 46.0).collect();
+    let is_narrow = is_narrow(ui);
+    let width = |text: f32| if is_narrow { 38.0 } else { text + 46.0 };
+    let widths: Vec<f32> = labels.iter().map(|label| width(label.size().x)).collect();
     let size = vec2(widths.iter().sum::<f32>() + 6.0, CONTROL + 4.0);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = Id::unique(("tabs", salt));
@@ -217,8 +241,12 @@ pub fn tabs<T: PartialEq + Copy>(
         let icon_font = FontId::new(15.0, icons());
         let at = pos2(places[i].left() + 20.0, y);
         ui.painter().text(at, Align2::CENTER_CENTER, *icon, icon_font, ink);
-        let at = pos2(places[i].left() + 33.0, y - label.size().y / 2.0);
-        ui.painter().galley(at, label, ink);
+        if is_narrow {
+            response.clone().on_hover_text(*name);
+        } else {
+            let at = pos2(places[i].left() + 33.0, y - label.size().y / 2.0);
+            ui.painter().galley(at, label, ink);
+        }
         if response.has_focus() {
             focus_ring(ui.painter(), places[i], CornerRadius::same(9), p);
         }
@@ -248,8 +276,8 @@ pub fn chip(ui: &mut Ui, color: Color32, name: &str, on: bool) -> Response {
     response
 }
 
-/// One line of the sidebar. `share` draws the size of a collection as a line under its name.
-pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, share: f32, selected: bool) -> bool {
+/// One line of the sidebar.
+pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) -> bool {
     let p = palette(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
@@ -272,63 +300,13 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, share: f32, select
     let at = pos2(rect.left() + 38.0, y);
     let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 62.0, rect.bottom()));
     let font = FontId::new(13.5, medium());
-    let place = painter.with_clip_rect(clip).text(at, Align2::LEFT_CENTER, name, font, ink);
-    if share > 0.0 {
-        let full = rect.right() - 12.0 - (rect.left() + 38.0);
-        let y = rect.bottom() - 4.0;
-        let from = pos2(place.left(), y);
-        let line = Stroke::new(1.5, p.live.gamma_multiply(0.25 + 0.35 * on));
-        painter.line_segment([from, from + vec2((full * share).max(2.0), 0.0)], line);
-    }
+    painter.with_clip_rect(clip).text(at, Align2::LEFT_CENTER, name, font, ink);
     let at = pos2(rect.right() - 12.0, y);
     painter.text(at, Align2::RIGHT_CENTER, number, FontId::proportional(11.5), p.muted);
     if response.has_focus() {
         focus_ring(painter, rect, CornerRadius::same(9), p);
     }
     response.clicked()
-}
-
-/// The deep sea: a dark plane with light from two sides.
-pub fn backdrop(ui: &Ui, rect: Rect) {
-    let p = palette(ui);
-    let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, p.base);
-    let strength = if p.is_dark { 0.55 } else { 0.75 };
-    let size = rect.width().max(rect.height());
-    let places = [
-        rect.left_top() + vec2(size * 0.16, -size * 0.12),
-        rect.right_bottom() + vec2(-size * 0.05, size * 0.18),
-    ];
-    for (at, color) in places.into_iter().zip(p.lights) {
-        painter.add(light(at, size * 0.62, color.gamma_multiply(strength)));
-    }
-}
-
-/// A round light that gets weaker to its edge.
-pub fn light(at: Pos2, radius: f32, color: Color32) -> Shape {
-    const SIDES: u32 = 48;
-    /// The distance and the strength. More rings give a softer edge.
-    const RINGS: [(f32, f32); 5] =
-        [(0.25, 0.82), (0.45, 0.5), (0.65, 0.22), (0.85, 0.05), (1.0, 0.0)];
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(at, color);
-    for (distance, strength) in RINGS {
-        for side in 0..SIDES {
-            let angle = std::f32::consts::TAU * side as f32 / SIDES as f32;
-            let place = at + Vec2::angled(angle) * radius * distance;
-            mesh.colored_vertex(place, color.gamma_multiply(strength));
-        }
-    }
-    for side in 0..SIDES {
-        let next = (side + 1) % SIDES;
-        mesh.add_triangle(0, 1 + side, 1 + next);
-        for ring in 1..RINGS.len() as u32 {
-            let (inner, outer) = (1 + (ring - 1) * SIDES, 1 + ring * SIDES);
-            mesh.add_triangle(inner + side, outer + side, outer + next);
-            mesh.add_triangle(inner + side, outer + next, inner + next);
-        }
-    }
-    Shape::mesh(mesh)
 }
 
 /// The name of a view.

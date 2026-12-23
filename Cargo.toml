@@ -59,6 +59,14 @@ strip = true
 # A wrong number must stop the program and not become a wrong length or position.
 overflow-checks = true
 
+# Full debug data and incremental files need several GB. A panic still shows file and line.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
 # The model tests do much work. Debug assertions stay on.
 [profile.dev.package.lobster-store]
 opt-level = 2

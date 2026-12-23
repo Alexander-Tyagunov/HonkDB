@@ -19,6 +19,8 @@ use crate::task::{Task, finished};
 use crate::theme::{Palette, is_motion_reduced, note, palette, strong, title};
 use crate::ui::{chip, floating, icon_button, tabs};
 
+/// A cloud of more points than this hides its inside.
+const CLOUD: u64 = 5_000;
 /// Above this number, one point is more than one record.
 const MAX_POINTS: usize = 150_000;
 /// The groups with a color of their own. More colors are not different enough for all eyes.
@@ -62,14 +64,17 @@ impl Space {
             let groups = snapshot.query(&query, &options).map_or(0, |r| r.rows.len());
             (2..=MAX_GROUPS).contains(&groups)
         });
-        let goal = Layout::Space.view();
+        // Many points in space hide each other. As stacks, all of them can be seen and counted.
+        let count = snapshot.count(schema).unwrap_or_default();
+        let layout = if count > CLOUD { Layout::Stacks } else { Layout::Space };
+        let goal = layout.view();
         Some(Self {
             collection: schema.name.clone(),
             options,
             axes,
             color: colors.first().cloned(),
             colors,
-            layout: Layout::Space,
+            layout,
             data: Data::default(),
             shape: None,
             model: Arc::default(),
@@ -99,6 +104,7 @@ impl Space {
             distance: self.now[2],
             target: [0.0, -0.08, 0.0],
             area,
+            lens: Camera::LENS,
         };
         let action = self.point_at(ui, &response, &camera, now, snapshot);
         self.draw(ui, area, camera, now);

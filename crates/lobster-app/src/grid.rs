@@ -1,13 +1,12 @@
 //! Tables and cells that the views share.
 
-use eframe::egui::{Align, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
+use eframe::egui::{Align, Frame, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
-use lobster_core::{QueryResult, Snapshot, Type, Value};
+use lobster_core::{ID, QueryResult, Snapshot, Type, Value};
 
 use crate::app::Action;
 use crate::theme::{icons, note, palette};
-use crate::ui::card_frame;
 
 pub const ROW_HEIGHT: f32 = 34.0;
 const HEADER_HEIGHT: f32 = 38.0;
@@ -115,32 +114,32 @@ pub struct GridClicks {
 }
 
 impl Grid<'_> {
-    /// The widths of the columns. They fill the panel. When it is narrow, only text gets less room.
+    /// The widths of the columns. They fill the panel, and get smaller to fit in a narrow one.
+    /// The result is wider than the panel only when all columns have their smallest width.
     fn widths(&self, available: f32) -> Vec<f32> {
         /// The space between two columns.
         const GAP: f32 = 24.0;
-        let is_text = |ty: &Type| matches!(ty, Type::String | Type::Json | Type::Link(_));
-        let wish = |(name, ty): &(&str, &Type)| match ty {
-            _ if *name == "id" => 64.0,
-            Type::Timestamp => 170.0,
-            Type::Bool => 80.0,
-            ty if is_text(ty) => 150.0,
-            _ => 104.0,
+        // The smallest width and the best width.
+        let limits = |(name, ty): &(&str, &Type)| match ty {
+            _ if *name == ID => (48.0, 64.0),
+            Type::Timestamp => (150.0, 170.0),
+            Type::Bool => (60.0, 80.0),
+            Type::String | Type::Json | Type::Link(_) => (90.0, 150.0),
+            _ => (84.0, 104.0),
         };
-        let wishes: Vec<f32> = self.columns.iter().map(wish).collect();
+        let limits: Vec<(f32, f32)> = self.columns.iter().map(limits).collect();
         let room = available - self.columns.len() as f32 * GAP - 8.0;
-        let all: f32 = wishes.iter().sum();
-        if room >= all {
-            return wishes.into_iter().map(|width| width * room / all).collect();
+        let least: f32 = limits.iter().map(|l| l.0).sum();
+        let best: f32 = limits.iter().map(|l| l.1).sum();
+        if room >= best {
+            return limits.into_iter().map(|(_, width)| width * room / best).collect();
         }
-        let columns = self.columns.iter().zip(&wishes);
-        let text: f32 = columns.clone().filter(|(c, _)| is_text(c.1)).map(|(_, w)| w).sum();
-        let less = ((text - (all - room)) / text.max(1.0)).max(0.6);
-        columns.map(|(c, w)| if is_text(c.1) { w * less } else { *w }).collect()
+        let part = ((room - least) / (best - least).max(1.0)).max(0.0);
+        limits.into_iter().map(|(least, best)| least + (best - least) * part).collect()
     }
 
     pub fn show(self, ui: &mut Ui, add_cell: impl FnMut(&mut Ui, usize, usize)) -> GridClicks {
-        let frame = card_frame(palette(ui)).inner_margin(6);
+        let frame = Frame::new();
         frame.show(ui, |ui| self.show_table(ui, add_cell)).inner
     }
 
@@ -164,7 +163,7 @@ impl Grid<'_> {
                 .auto_shrink([false, false]);
             for width in widths {
                 table =
-                    table.column(Column::initial(width).at_least(60.0).clip(true).resizable(true));
+                    table.column(Column::initial(width).at_least(48.0).clip(true).resizable(true));
             }
             table
                 .header(HEADER_HEIGHT, |mut header| {

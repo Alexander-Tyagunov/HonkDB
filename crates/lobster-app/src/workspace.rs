@@ -19,7 +19,7 @@ use crate::records::Records;
 use crate::schema::{Answer, NewCollection};
 use crate::space::Space;
 use crate::theme::{palette, title};
-use crate::ui::{Look, backdrop, button, caption, heading, icon_button, nav, tabs};
+use crate::ui::{Look, button, caption, heading, icon_button, is_narrow, nav, tabs};
 
 pub struct Workspace {
     db: Database,
@@ -117,7 +117,7 @@ impl Workspace {
         };
         let mut actions = Vec::new();
         self.open_dropped_file(ui);
-        backdrop(ui, ui.max_rect());
+        ui.painter().rect_filled(ui.max_rect(), 0.0, palette(ui).base);
         if let Some(command) = self.menu.show(ui.ctx(), snapshot.catalog()) {
             actions.extend(self.obey(command));
         }
@@ -189,13 +189,13 @@ impl Workspace {
             });
             ui.add_space(12.0);
             let key = if cfg!(target_os = "macos") { "Cmd K" } else { "Ctrl K" };
-            if nav(ui, icon::MAGNIFYING_GLASS, "Go to", key, 0.0, false) {
+            if nav(ui, icon::MAGNIFYING_GLASS, "Go to", key, false) {
                 self.menu.open();
             }
-            if nav(ui, icon::TERMINAL_WINDOW, "Ask a query", "", 0.0, self.view == View::Query) {
+            if nav(ui, icon::TERMINAL_WINDOW, "Ask a query", "", self.view == View::Query) {
                 self.view = View::Query;
             }
-            if nav(ui, icon::DOWNLOAD_SIMPLE, "Import a file", "", 0.0, self.view == View::Import) {
+            if nav(ui, icon::DOWNLOAD_SIMPLE, "Import a file", "", self.view == View::Import) {
                 self.view = View::Import;
             }
             ui.add_space(18.0);
@@ -221,14 +221,12 @@ impl Workspace {
     fn show_collections(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
         let collections = &snapshot.catalog().collections;
         let count = |c| snapshot.count(c).unwrap_or_default();
-        let largest = collections.iter().map(count).max().unwrap_or_default().max(1);
         for collection in collections {
             let count = count(collection);
             let shown = self.records.as_ref().map(|r| r.collection.as_str());
             let selected = shown == Some(collection.name.as_str()) && self.view.is_collection();
             let number = with_separators(&count.to_string());
-            let share = count as f32 / largest as f32;
-            if nav(ui, icon::STACK, &collection.name, &number, share, selected) {
+            if nav(ui, icon::STACK, &collection.name, &number, selected) {
                 self.select(collection.name.clone());
                 if !self.view.is_collection() {
                     self.view = View::Records;
@@ -246,10 +244,12 @@ impl Workspace {
             .fill(p.raised.gamma_multiply(if p.is_dark { 0.8 } else { 0.95 }))
             .stroke(Stroke::new(if panel.is_editing() { 2.0 } else { 1.0 }, edge))
             .inner_margin(18);
+        // The records keep room for their first fields.
+        let most = (ui.available_width() - 330.0).clamp(260.0, 560.0);
         let side = Panel::right("record")
             .default_size(320.0)
             .show_separator_line(false)
-            .size_range(260.0..=560.0);
+            .size_range(260.0..=most);
         let answer = side.frame(frame).show(ui, |ui| panel.show(ui, &self.db, snapshot)).inner;
         actions.extend(answer.actions);
         if answer.close {
@@ -262,9 +262,10 @@ impl Workspace {
             ui.label("Select a collection, or import a file.");
             return;
         };
+        let narrow = is_narrow(ui);
         ui.horizontal(|ui| {
             heading(ui, &records.collection);
-            ui.add_space(14.0);
+            ui.add_space(if narrow { 4.0 } else { 14.0 });
             let views = [
                 (View::Records, icon::TABLE, "Records"),
                 (View::Charts, icon::CHART_LINE_UP, "Charts"),
@@ -275,7 +276,12 @@ impl Workspace {
                 let Ok(schema) = snapshot.catalog().collection(&records.collection) else { return };
                 let is_editing = self.record.as_ref().is_some_and(RecordPanel::is_editing);
                 ui.add_enabled_ui(!is_editing, |ui| {
-                    if button(ui, icon::PLUS, "Add a record", Look::Main).clicked() {
+                    let add = if narrow {
+                        icon_button(ui, icon::PLUS, "Add a record")
+                    } else {
+                        button(ui, icon::PLUS, "Add a record", Look::Main)
+                    };
+                    if add.clicked() {
                         self.record = Some(RecordPanel::add(schema));
                     }
                 });

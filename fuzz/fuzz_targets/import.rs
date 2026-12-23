@@ -10,12 +10,16 @@ use lobster_import::{Plan, Source};
 use lobster_store::Store;
 
 static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    let dir = std::env::temp_dir().join(format!("lobster-fuzz-import-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    std::env::temp_dir().join(format!("lobster-fuzz-import-{}", std::process::id()))
 });
 
 fuzz_target!(|bytes: &[u8]| {
+    std::fs::create_dir_all(&*DIR).unwrap();
+    import(bytes);
+    let _ = std::fs::remove_dir_all(&*DIR);
+});
+
+fn import(bytes: &[u8]) {
     let Some((format, content)) = bytes.split_first() else { return };
     let path = DIR.join(["file.csv", "file.json", "file.jsonl"][usize::from(format % 3)]);
     std::fs::write(&path, content).unwrap();
@@ -28,4 +32,4 @@ fuzz_target!(|bytes: &[u8]| {
         drop(db);
         Store::open(&database).unwrap().check().unwrap();
     }
-});
+}

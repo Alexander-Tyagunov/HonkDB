@@ -1,5 +1,7 @@
 # LobsterDB
 
+<img src="assets/mascot/night-rider.svg" width="180" alt="The LobsterDB lobster, with a hat and a scarf">
+
 A small, fast database for people, small businesses and agents. One file holds your data. There is
 no server to install and nothing to configure.
 

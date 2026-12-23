@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Event, Key, Modifiers, Theme, Vec2, accesskit::Role};
+use eframe::egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, Theme, TouchPhase, Vec2,
+    accesskit::Role, pos2, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lobster_core::{Database, QueryOptions};
@@ -16,6 +19,7 @@ use crate::layout::Layout;
 use crate::records::Records;
 use crate::scene;
 use crate::space::Space;
+use crate::stage;
 use crate::start::EXAMPLE;
 use crate::theme;
 use crate::workspace::View;
@@ -91,8 +95,18 @@ impl Shop {
 
     fn save_picture(&mut self, name: &str) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots").join(name);
-        self.ui.render().unwrap().save(path).unwrap();
+        let on_stage = matches!(self.ui.state_mut().workspace().view, View::Charts);
+        picture(&mut self.ui, on_stage, &path);
     }
+}
+
+/// The light of the stage gets clean with the number of drawn frames.
+fn picture(ui: &mut Harness<'static, App>, on_stage: bool, path: &Path) {
+    for _ in 0..if on_stage { stage::FRAMES } else { 0 } {
+        ui.render().unwrap();
+        ui.step();
+    }
+    ui.render().unwrap().save(path).unwrap();
 }
 
 impl Drop for Shop {
@@ -121,6 +135,50 @@ fn the_example_on_the_start_page_is_true() {
     for (stage, rows) in EXAMPLE {
         query = if query.is_empty() { stage.into() } else { format!("{query} | {stage}") };
         assert_eq!(shop.value(&format!("{query} | agg n = count()")), rows.to_string(), "{query}");
+    }
+}
+
+#[test]
+fn a_page_fits_the_window_and_only_its_content_scrolls() {
+    let mut shop = Shop::new("fit");
+    shop.go(Action::Browse { collection: "items".into(), filter: String::new() });
+    let sizes = [(900.0, 560.0), (1280.0, 800.0), (1440.0, 900.0), (2200.0, 1300.0)];
+    let sizes = sizes.map(|(x, y)| vec2(x, y));
+    // Each size without and with an open record.
+    for (i, size) in sizes.into_iter().chain(sizes).enumerate() {
+        if i == 4 {
+            shop.go(Action::ShowRecord { collection: "items".into(), id: 1 });
+        }
+        shop.ui.set_size(size);
+        for (view, first) in [(View::Records, "price"), (View::Charts, "Sum of quantity")] {
+            shop.ui.state_mut().workspace().view = view;
+            shop.settle();
+            let window = Rect::from_min_size(pos2(0.0, 0.0), size);
+            let add = shop.ui.get_by_label("Add a record").rect();
+            assert!(add.width() > 10.0);
+            assert!(window.contains_rect(add), "{view:?} at {size}: {add}");
+            let top = |shop: &Shop| shop.ui.get_all_by_label(first).last().unwrap().rect();
+            let before = top(&shop);
+            assert!(before.right() <= size.x - 20.0, "{view:?} at {size}: {before}");
+            // Pulls past each edge, like two fingers on a trackpad.
+            // Next to an open record, a table can be wider than its room, and then it scrolls.
+            let pulls = [vec2(0.0, 25.0), vec2(25.0, 0.0), vec2(-25.0, 0.0)];
+            for pull in &pulls[..if i < 4 { 3 } else { 2 }] {
+                let pull = *pull;
+                shop.ui.hover_at((size * vec2(0.6, 0.7)).to_pos2());
+                for step in 0..20 {
+                    shop.ui.event(Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: pull,
+                        phase: if step == 0 { TouchPhase::Start } else { TouchPhase::Move },
+                        source: MouseWheelSource::Trackpad,
+                        modifiers: Modifiers::NONE,
+                    });
+                    shop.ui.step();
+                }
+                assert_eq!(top(&shop), before, "{view:?} at {size} moved with {pull}");
+            }
+        }
     }
 }
 
@@ -257,11 +315,11 @@ fn measure_frames() {
 #[test]
 #[ignore = "it changes docs/screenshots"]
 fn take_screenshots() {
-    let mut start = harness(App::new(None), Theme::Light);
+    let mut start = harness(App::new(None), Theme::Dark);
     start.run_steps(90);
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
     std::fs::create_dir_all(&folder).unwrap();
-    start.render().unwrap().save(folder.join("start.png")).unwrap();
+    picture(&mut start, true, &folder.join("start.png"));
 
     let mut shop = Shop::new("pictures");
     shop.go(Action::Query(
@@ -290,11 +348,14 @@ fn take_screenshots() {
     dark.click("Charts");
     dark.save_picture("charts.png");
     dark.click("3D");
-    dark.save_picture("space.png");
-    for (layout, name) in
-        [(Layout::Stacks, "stacks"), (Layout::Flat, "flat"), (Layout::Ring, "year")]
-    {
+    for (layout, name) in [
+        (Layout::Space, "space"),
+        (Layout::Stacks, "stacks"),
+        (Layout::Flat, "flat"),
+        (Layout::Ring, "year"),
+    ] {
         dark.click(match layout {
+            Layout::Space => "Space",
             Layout::Stacks => "Stacks",
             Layout::Flat => "Flat",
             _ => "Year",

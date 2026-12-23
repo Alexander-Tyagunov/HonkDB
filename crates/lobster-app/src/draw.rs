@@ -2,12 +2,12 @@
 
 use eframe::egui::{
     Align2, Color32, CornerRadius, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape,
-    Stroke, Ui, Vec2, pos2, vec2,
+    Stroke, Ui, pos2, vec2,
 };
 
 use crate::charts::{Chart, Kind, Time, or_empty, percent};
-use crate::scale::{self, exact, month_name, month_short, month_step, short};
-use crate::theme::{Palette, appear, note, palette, title};
+use crate::scale::{self, exact, month_name, month_step, short};
+use crate::theme::{Palette, appear, note, palette, strong, title};
 
 const LEFT: f32 = 46.0;
 const BOTTOM: f32 = 24.0;
@@ -23,11 +23,8 @@ pub fn draw(ui: &mut Ui, chart: &Chart, height: f32) {
     match &chart.kind {
         Kind::Bars { bars, total } => draw_bars(ui, area, &response, bars, *total, grow),
         Kind::Time(time) => draw_time(ui, area, &response, time, grow),
-        Kind::Histogram { start, step, counts, median } => {
-            draw_histogram(ui, area, &response, (*start, *step), counts, *median, grow);
-        }
-        Kind::Heat { names, first, rows } => {
-            draw_heat(ui, area, &response, names, *first, rows, grow);
+        Kind::Histogram { start, step, counts, middle } => {
+            draw_histogram(ui, area, &response, (*start, *step), counts, *middle, grow);
         }
     }
 }
@@ -102,8 +99,8 @@ fn draw_time(ui: &Ui, area: Rect, response: &Response, time: &Time, grow: f32) {
     let full = plot.height().max(1.0);
     for (i, point) in at.iter().enumerate() {
         let strength = 0.05 + 0.27 * (zero - point.y).abs() / full;
-        wash.colored_vertex(*point, p.live.gamma_multiply(strength));
-        wash.colored_vertex(pos2(point.x, zero), p.live.gamma_multiply(0.02));
+        wash.colored_vertex(*point, p.ink.gamma_multiply(strength * 0.55));
+        wash.colored_vertex(pos2(point.x, zero), Color32::TRANSPARENT);
         if i > 0 {
             let v = i as u32 * 2;
             wash.add_triangle(v - 2, v - 1, v);
@@ -113,13 +110,7 @@ fn draw_time(ui: &Ui, area: Rect, response: &Response, time: &Time, grow: f32) {
     marks.add(Shape::mesh(wash));
     let from = usize::from(time.partial[0]);
     let to = last - usize::from(time.partial[1]);
-    if p.is_dark && from < to {
-        marks.add(Shape::line(
-            at[from..=to].to_vec(),
-            Stroke::new(7.0, p.live.gamma_multiply(0.12)),
-        ));
-    }
-    let line = Stroke::new(2.0, p.live);
+    let line = Stroke::new(1.75, p.ink);
     if from < to {
         marks.add(Shape::line(at[from..=to].to_vec(), line));
     }
@@ -131,11 +122,21 @@ fn draw_time(ui: &Ui, area: Rect, response: &Response, time: &Time, grow: f32) {
         }
     }
 
+    if grow >= 1.0
+        && let Some(best) = time.highest()
+    {
+        painter.circle(at[best], 5.0, p.hot, Stroke::new(2.0, p.base));
+        let is_right = at[best].x > plot.center().x;
+        let (shift, align) =
+            if is_right { (-10.0, Align2::RIGHT_CENTER) } else { (10.0, Align2::LEFT_CENTER) };
+        let text = short(time.values[best]);
+        painter.text(at[best] + vec2(shift, -6.0), align, text, FontId::new(13.0, strong()), p.ink);
+    }
     let Some(pointer) = response.hover_pos() else { return };
     let i = ((pointer.x - plot.left()) / plot.width() * last as f32).round().clamp(0.0, last as f32)
         as usize;
     painter.vline(at[i].x, plot.y_range(), Stroke::new(1.0, p.muted.gamma_multiply(0.7)));
-    painter.circle(at[i], 5.0, p.live, Stroke::new(2.0, p.raised));
+    painter.circle(at[i], 4.0, p.ink, Stroke::new(2.0, p.base));
     let is_part = (i == 0 && time.partial[0]) || (i == last && time.partial[1]);
     let more = if is_part { "Only a part of this month has data".into() } else { change(time, i) };
     tip(response, &month_name(time.first + i as i64), &exact(time.values[i]), &more);
@@ -176,16 +177,14 @@ fn draw_bars(
         let y = area.top() + line * (i as f32 + 0.5);
         let is_quiet = pointed.is_some_and(|at| at != i && at < bars.len());
         names.text(pos2(area.left(), y), Align2::LEFT_CENTER, or_empty(name), font.clone(), p.ink);
-        let height = (line * 0.5).min(14.0);
-        // The empty part shows the size of the first bar.
+        let height = (line * 0.36).min(10.0);
         let track = Rect::from_min_size(pos2(left, y - height / 2.0), vec2(full, height));
-        ui.painter().rect_filled(track, 4.0, p.line.gamma_multiply(0.35));
         let width = full * (value.abs() / max) as f32 * grow;
         let bar = Rect::from_min_size(track.min, vec2(width.max(1.0), height));
-        let color = if *value < 0.0 { p.series[1] } else { p.series[0] };
-        let color = if is_quiet { color.gamma_multiply(0.45) } else { color };
-        let radius = CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 };
-        ui.painter().rect_filled(bar, radius, color);
+        // The first bar is the answer.
+        let color = if i == 0 { p.hot } else { p.mark };
+        let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
+        ui.painter().rect_filled(bar, CornerRadius::same(1), color);
         let at = pos2(area.right(), y);
         ui.painter().text(at, Align2::RIGHT_CENTER, short(*value), font.clone(), p.ink);
     }
@@ -206,7 +205,7 @@ fn draw_histogram(
     response: &Response,
     (start, step): (f64, f64),
     counts: &[u32],
-    median: f64,
+    (low, high): (f64, f64),
     grow: f32,
 ) {
     let p = palette(ui);
@@ -225,20 +224,16 @@ fn draw_histogram(
             pos2(left + width - 1.0, plot.bottom()),
         );
         let is_quiet = pointed.is_some_and(|at| at != i);
-        let color = if is_quiet { p.series[0].gamma_multiply(0.45) } else { p.series[0] };
-        painter.rect_filled(bar, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, color);
+        let center = start + step * (i as f64 + 0.5);
+        // The steps with half of the records are lighter. Hot is only for one highest thing.
+        let color = if center >= low && center <= high { p.ink } else { p.mark };
+        let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
+        painter.rect_filled(bar, CornerRadius::same(1), color);
     }
     for tick in scale::numbers(start, end, (plot.width() / 80.0) as usize) {
         let at = pos2(x(tick.at), plot.bottom() + 8.0);
         painter.text(at, Align2::CENTER_TOP, tick.text, axis_font(), p.muted);
     }
-    let at = x(median);
-    let line = [pos2(at, plot.top()), pos2(at, plot.bottom())];
-    painter.extend(Shape::dashed_line(&line, Stroke::new(1.5, p.muted), 6.0, 4.0));
-    let is_left = at < plot.center().x;
-    let (shift, align) = if is_left { (8.0, Align2::LEFT_TOP) } else { (-8.0, Align2::RIGHT_TOP) };
-    let text = format!("Median {}", short(median));
-    painter.text(pos2(at + shift, plot.top()), align, text, axis_font(), p.ink);
     if let Some((i, count)) = pointed.and_then(|i| Some((i, counts.get(i)?))) {
         let from = start + i as f64 * step;
         let name = format!("{} to {}", exact(from), exact(from + step));
@@ -246,67 +241,4 @@ fn draw_histogram(
         let share = format!("{} of the records", percent(f64::from(*count) / f64::from(all)));
         tip(response, &name, &exact(f64::from(*count)), &share);
     }
-}
-
-fn draw_heat(
-    ui: &Ui,
-    area: Rect,
-    response: &Response,
-    names: &[String],
-    first: i64,
-    rows: &[Vec<f64>],
-    grow: f32,
-) {
-    let p = palette(ui);
-    let painter = ui.painter();
-    let left = area.left() + (area.width() * 0.2).min(110.0);
-    let plot = Rect::from_min_max(pos2(left, area.top()), area.max - vec2(0.0, BOTTOM));
-    let columns = rows[0].len();
-    let cell = vec2(plot.width() / columns as f32, (plot.height() / rows.len() as f32).min(38.0));
-    let max = rows.iter().flatten().copied().fold(0.0, f64::max).max(f64::EPSILON);
-    let clip = Rect::from_x_y_ranges(area.left()..=left - 8.0, area.y_range());
-    let labels = painter.with_clip_rect(clip.intersect(ui.clip_rect()));
-    let place = |row: usize, column: usize| {
-        let at = plot.min + vec2(column as f32 * cell.x, row as f32 * cell.y);
-        Rect::from_min_size(at, cell).shrink(1.0)
-    };
-    for (r, row) in rows.iter().enumerate() {
-        let at = pos2(area.left(), place(r, 0).center().y);
-        let font = FontId::proportional(13.0);
-        labels.text(at, Align2::LEFT_CENTER, or_empty(&names[r]), font, p.ink);
-        for (c, value) in row.iter().enumerate() {
-            // The columns come from left to right.
-            let on = (grow * (columns as f32 + 6.0) - c as f32).clamp(0.0, 6.0) / 6.0;
-            let color = shade(p, value / max).gamma_multiply(on);
-            painter.rect_filled(place(r, c), 4.0, color);
-        }
-    }
-    let bottom = place(rows.len() - 1, 0).bottom() + 8.0;
-    let every = month_step(columns as i64, (plot.width() / 46.0) as usize);
-    for c in 0..columns {
-        let month = first + c as i64;
-        if month % every == 0 {
-            let at = pos2(place(0, c).center().x, bottom);
-            let text =
-                if month % 12 == 0 { (month / 12).to_string() } else { month_short(month).into() };
-            painter.text(at, Align2::CENTER_TOP, text, axis_font(), p.muted);
-        }
-    }
-    let Some(pointer) = response.hover_pos() else { return };
-    let at: Vec2 = (pointer - plot.min) / cell;
-    if at.x < 0.0 || at.y < 0.0 {
-        return;
-    }
-    let (r, c) = (at.y as usize, at.x as usize);
-    if let Some(value) = rows.get(r).and_then(|row| row.get(c)) {
-        let ring = Stroke::new(1.5, p.ink);
-        painter.rect_stroke(place(r, c), 4.0, ring, eframe::egui::StrokeKind::Outside);
-        let name = format!("{}, {}", or_empty(&names[r]), month_name(first + c as i64));
-        tip(response, &name, &exact(*value), "");
-    }
-}
-
-/// The color of a part of the highest value.
-fn shade(p: &Palette, part: f64) -> Color32 {
-    p.scale[0].lerp_to_gamma(p.scale[1], part.clamp(0.0, 1.0) as f32)
 }

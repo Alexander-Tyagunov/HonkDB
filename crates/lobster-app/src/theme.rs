@@ -1,7 +1,7 @@
 //! Colors, fonts and motion. `docs/design.md` has the rules.
 //!
-//! A living lobster is dark blue, and heat makes it red. The app uses the same code: blue is
-//! data and links, and red is a change that is not saved or cannot be undone.
+//! The app has no color of its own. Color is an answer: the one thing on a chart that its title
+//! talks about is hot.
 
 use std::sync::Arc;
 
@@ -34,9 +34,11 @@ pub struct Palette {
     pub cooked: Color32,
     /// The groups of a chart, in a fixed order.
     pub series: [Color32; 6],
-    /// The light in the background: top left and bottom right.
-    pub lights: [Color32; 2],
-    /// The two ends of the scale for a magnitude.
+    /// The answer of a chart. One thing on each chart has it.
+    pub hot: Color32,
+    /// All other marks of a chart.
+    pub mark: Color32,
+    /// A low and a high block on the stage.
     pub scale: [Color32; 2],
 }
 
@@ -46,50 +48,52 @@ const fn rgb(hex: u32) -> Color32 {
 
 static LIGHT: Palette = Palette {
     is_dark: false,
-    base: rgb(0xEEF2F9),
+    base: rgb(0xFFFFFF),
     raised: rgb(0xFFFFFF),
     overlay: rgb(0xFFFFFF),
-    line: rgb(0xDAE1EE),
-    ink: rgb(0x0E1830),
-    muted: rgb(0x53607B),
-    live: rgb(0x2B62E3),
-    press: rgb(0x2B62E3),
+    line: rgb(0xE3E3E3),
+    ink: rgb(0x111111),
+    muted: rgb(0x666666),
+    live: rgb(0x111111),
+    press: rgb(0x111111),
     on_color: rgb(0xFFFFFF),
-    cooked: rgb(0xCF3F2B),
+    cooked: rgb(0xC2182B),
+    hot: rgb(0xE8391D),
+    mark: rgb(0xB9BDC2),
     series: [
         rgb(0x2F6BEB),
-        rgb(0xE0523A),
-        rgb(0x0E8F6C),
         rgb(0xB07A10),
+        rgb(0x0E8F6C),
+        rgb(0xE0523A),
         rgb(0x8A55E0),
         rgb(0xC9417F),
     ],
-    lights: [rgb(0xCFDDFF), rgb(0xFFE3DC)],
-    scale: [rgb(0xE6EDFC), rgb(0x1B48B4)],
+    scale: [rgb(0xD0D3D8), rgb(0x747B87)],
 };
 
 static DARK: Palette = Palette {
     is_dark: true,
-    base: rgb(0x090D18),
-    raised: rgb(0x111930),
-    overlay: rgb(0x1A2442),
-    line: rgb(0x222D4D),
-    ink: rgb(0xEDF1FB),
-    muted: rgb(0x98A5C3),
-    live: rgb(0x6E9BFF),
-    press: rgb(0x3B6CF0),
-    on_color: rgb(0xFFFFFF),
-    cooked: rgb(0xFF7A66),
+    base: rgb(0x000000),
+    raised: rgb(0x0D0D0D),
+    overlay: rgb(0x1A1A1A),
+    line: rgb(0x262626),
+    ink: rgb(0xF4F4F4),
+    muted: rgb(0x949494),
+    live: rgb(0xF4F4F4),
+    press: rgb(0xF4F4F4),
+    on_color: rgb(0x000000),
+    cooked: rgb(0xFF6470),
+    hot: rgb(0xFF4B2E),
+    mark: rgb(0x5C6066),
     series: [
         rgb(0x4F86F7),
-        rgb(0xE8684F),
-        rgb(0x1BA37E),
         rgb(0xB9821A),
+        rgb(0x1BA37E),
+        rgb(0xE8684F),
         rgb(0xA070F0),
         rgb(0xD65A9A),
     ],
-    lights: [rgb(0x1D3A86), rgb(0x4A1F3C)],
-    scale: [rgb(0x17213F), rgb(0x86AEFF)],
+    scale: [rgb(0x353A44), rgb(0xC3CAD6)],
 };
 
 /// The colors for the current theme.
@@ -115,7 +119,11 @@ pub fn display() -> FontFamily {
 /// The name of a thing. A large one uses the shapes for large sizes.
 pub fn title(text: impl Into<String>, size: f32) -> RichText {
     let family = if size >= 20.0 { display() } else { strong() };
-    RichText::new(text).font(FontId::new(size, family))
+    RichText::new(text).font(FontId::new(size, family)).extra_letter_spacing(if size >= 20.0 {
+        -size * 0.022
+    } else {
+        0.0
+    })
 }
 
 /// A quiet note next to a value.
@@ -137,6 +145,8 @@ pub fn install(ctx: &Context) {
             style.spacing.window_margin = Margin::same(24);
             style.spacing.menu_margin = Margin::same(8);
             style.spacing.scroll.bar_width = 6.0;
+            // A pull past the edge must not move the page away from its toolbar.
+            style.spacing.scroll.kinetic.rubber_band = false;
             style.text_styles = [
                 (TextStyle::Small, FontId::proportional(11.5)),
                 (TextStyle::Body, FontId::proportional(13.5)),
@@ -154,25 +164,25 @@ fn visuals(theme: Theme, p: &Palette) -> Visuals {
     v.panel_fill = p.base;
     v.window_fill = p.overlay;
     v.window_stroke = Stroke::new(1.0, p.line);
-    v.window_corner_radius = CornerRadius::same(18);
-    v.menu_corner_radius = CornerRadius::same(12);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
     v.window_shadow = shadow(p, 48);
     v.popup_shadow = shadow(p, 28);
-    v.extreme_bg_color = if p.is_dark { p.base } else { rgb(0xF6F8FC) };
+    v.extreme_bg_color = if p.is_dark { rgb(0x121212) } else { rgb(0xF4F4F4) };
     v.faint_bg_color = p.line.gamma_multiply(0.25);
     v.override_text_color = Some(p.ink);
     v.weak_text_color = Some(p.muted);
     v.hyperlink_color = p.live;
     v.error_fg_color = p.cooked;
-    v.selection.bg_fill = p.live.gamma_multiply(0.24);
+    v.selection.bg_fill = p.ink.gamma_multiply(0.16);
     v.selection.stroke = Stroke::new(1.5, p.live);
     v.table.header_fill = Color32::TRANSPARENT;
     v.table.header_stroke = Stroke::new(1.0, p.line);
     v.table.hovered_row_fill = Some(p.live.gamma_multiply(0.07));
     v.table.cell_margin = Margin::symmetric(12, 0);
     let widgets = &mut v.widgets;
-    let quiet = if p.is_dark { rgb(0x18223F) } else { rgb(0xF6F8FC) };
-    let lit = if p.is_dark { rgb(0x202C52) } else { rgb(0xEAF0FC) };
+    let quiet = if p.is_dark { rgb(0x171717) } else { rgb(0xF4F4F4) };
+    let lit = if p.is_dark { rgb(0x232323) } else { rgb(0xEBEBEB) };
     for (widget, fill, line) in [
         (&mut widgets.noninteractive, p.raised, p.line),
         (&mut widgets.inactive, quiet, p.line),
@@ -184,7 +194,7 @@ fn visuals(theme: Theme, p: &Palette) -> Visuals {
         widget.weak_bg_fill = fill;
         widget.bg_stroke = Stroke::new(1.0, line);
         widget.fg_stroke = Stroke::new(1.0, p.ink);
-        widget.corner_radius = CornerRadius::same(8);
+        widget.corner_radius = CornerRadius::same(6);
         widget.expansion = 0.0;
     }
     v
@@ -192,8 +202,8 @@ fn visuals(theme: Theme, p: &Palette) -> Visuals {
 
 /// The shadow of a thing that floats.
 pub fn shadow(p: &Palette, blur: u8) -> Shadow {
-    let strength = if p.is_dark { 150 } else { 34 };
-    let color = Color32::from_rgba_unmultiplied(4, 8, 24, strength);
+    let strength = if p.is_dark { 190 } else { 30 };
+    let color = Color32::from_black_alpha(strength);
     Shadow { offset: [0, (blur / 4) as i8], blur, spread: 0, color }
 }
 

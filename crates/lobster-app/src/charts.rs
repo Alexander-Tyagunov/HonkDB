@@ -3,14 +3,15 @@
 use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
 
 use crate::grid::{self, record_name, with_separators};
-use crate::scale::{month_name, month_of, parse_month, short};
+use crate::relief::{self, Table};
+use crate::scale::{exact, month_name, month_of, parse_month, short};
 
 /// A category with more values than this does not fit in a chart.
 const MAX_GROUPS: usize = 40;
 const TOP: usize = 8;
 const BINS: usize = 32;
-/// The months in a table of months and categories.
-const HEAT_MONTHS: usize = 18;
+/// Bars that differ less than this say nothing.
+const LEAST_SPREAD: f64 = 1.2;
 
 /// One chart, with the query that made it.
 pub struct Chart {
@@ -27,10 +28,8 @@ pub enum Kind {
     Bars { bars: Vec<(String, f64)>, total: f64 },
     /// One value for each month without gaps.
     Time(Time),
-    /// The number of records in each step from `start`.
-    Histogram { start: f64, step: f64, counts: Vec<u32>, median: f64 },
-    /// A value for each name (row) and month (column).
-    Heat { names: Vec<String>, first: i64, rows: Vec<Vec<f64>> },
+    /// The number of records in each step from `start`. Half of the records are in `middle`.
+    Histogram { start: f64, step: f64, counts: Vec<u32>, middle: (f64, f64) },
 }
 
 pub struct Time {
@@ -51,6 +50,8 @@ pub struct Fact {
 /// Everything on the page of a collection.
 #[derive(Default)]
 pub struct Page {
+    /// The table on the stage.
+    pub table: Option<Table>,
     pub facts: Vec<Fact>,
     pub charts: Vec<Chart>,
 }
@@ -70,7 +71,7 @@ impl Measure {
         }
     }
 
-    fn agg(&self) -> String {
+    pub fn agg(&self) -> String {
         match self {
             Self::Count => "agg n = count()".into(),
             Self::Sum(field) => format!("agg n = sum({field})"),
@@ -97,17 +98,16 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
     let total = run(snapshot, &format!("{name} | {agg}"))
         .and_then(|r| r.rows.first()?.first()?.as_f64())
         .unwrap_or_default();
-    let mut first_category = None;
     for path in categories(snapshot, schema) {
         let query = format!("{name} | group {path} | {agg} | sort -n");
         if let Some(mut bars) = groups(snapshot, &query, None)
             && bars.len() <= MAX_GROUPS
             && bars.iter().filter(|(label, _)| !label.is_empty()).count() > 1
+            && has_signal(&bars)
         {
             bars.truncate(TOP);
-            first_category.get_or_insert_with(|| path.clone());
             let title = lead(&bars, total);
-            let what = format!("{what} by {path}");
+            let what = format!("{what} by {}", plain(&path));
             charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
         }
     }
@@ -116,27 +116,25 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         let query = format!("{name} | group {} | {agg} | sort -n | take {TOP}", field.name);
         if let Some(bars) = groups(snapshot, &query, Some(target))
             && bars.len() > 1
+            && has_signal(&bars)
         {
             let title = lead(&bars, total);
-            let what = format!("{what} by {}, top {TOP}", field.name);
+            let what = format!("{what} by {}, top {TOP}", plain(&field.name));
             charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
         }
-    }
-    let date = schema.fields.iter().find(|f| is_date(&f.ty));
-    if let (Some(date), Some(category)) = (date, first_category) {
-        charts.extend(heat(snapshot, name, &date.name, &category, measure));
     }
     for field in schema.fields.iter().filter(|f| grid::is_number(&f.ty)) {
         let query = format!("{name} | select {}", field.name);
         if let Some(kind) = run(snapshot, &query).and_then(|result| histogram(&result))
-            && let Kind::Histogram { median, .. } = kind
+            && let Kind::Histogram { middle: (low, high), .. } = kind
         {
-            let title = format!("Half of the records are below {}", short(median));
+            let title = format!("Half are between {} and {}", short(low), short(high));
             let what = format!("Records by {}", field.name);
             charts.push(Chart { title, what, query, kind });
         }
     }
-    Page { facts: facts(snapshot, schema, measure, &charts), charts }
+    let table = relief::select(snapshot, schema, measure);
+    Page { table, facts: facts(snapshot, schema, measure, &charts), charts }
 }
 
 /// The fields with text or a boolean, in the collection and in the records that it links to.
@@ -160,7 +158,7 @@ pub fn or_empty(name: &str) -> &str {
     if name.is_empty() { "Empty" } else { name }
 }
 
-fn run(snapshot: &Snapshot, query: &str) -> Option<QueryResult> {
+pub fn run(snapshot: &Snapshot, query: &str) -> Option<QueryResult> {
     snapshot.query(query, &QueryOptions::default()).ok()
 }
 
@@ -180,15 +178,37 @@ fn groups(snapshot: &Snapshot, query: &str, link: Option<&str>) -> Option<Vec<(S
     Some(named.collect())
 }
 
+/// Returns `false` when all bars are nearly equal, for example for the ids of orders.
+fn has_signal(bars: &[(String, f64)]) -> bool {
+    let values = || bars.iter().map(|(_, value)| *value);
+    let (low, high) = values().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+    low < 0.0 || high > low * LEAST_SPREAD
+}
+
 /// The share of the first bar in words.
 fn lead(bars: &[(String, f64)], total: f64) -> String {
     let Some((name, value)) = bars.first() else { return String::new() };
     let name = or_empty(name);
     // A share has no meaning when some values are negative.
     if total > 0.0 && *value > 0.0 && bars.iter().all(|(_, v)| *v >= 0.0) {
-        return format!("{name} is first, with {} of the total", percent(value / total));
+        return format!(
+            "{} is first, with {} of the total",
+            sentence(name),
+            percent(value / total)
+        );
     }
-    format!("{name} is first, with {}", short(*value))
+    format!("{} is first, with {}", sentence(name), short(*value))
+}
+
+/// Starts with a capital letter, also when it starts with a value.
+pub fn sentence(text: &str) -> String {
+    let mut rest = text.chars();
+    rest.next().map(|first| first.to_uppercase().chain(rest).collect()).unwrap_or_default()
+}
+
+/// The path of a linked field in words: `order placed`.
+pub fn plain(path: &str) -> String {
+    path.replace(['.', '_'], " ")
 }
 
 /// A share as text. A small share does not become 0%.
@@ -213,18 +233,29 @@ fn time(snapshot: &Snapshot, name: &str, field: &str, query: &str) -> Option<Tim
     for (month, value) in points {
         values[(month - first) as usize] = value;
     }
+    let (starts_late, ends_early) = ends(snapshot, name, field)?.2;
+    let partial = [starts_late, ends_early];
+    Some(Time { first, values, partial })
+}
+
+/// The first and the last month, and whether each has only a part of its days.
+fn ends(snapshot: &Snapshot, name: &str, field: &str) -> Option<(i64, i64, (bool, bool))> {
     let ends = run(snapshot, &format!("{name} | agg a = min({field}), b = max({field})"))?;
     let day = |i: usize| match ends.rows.first()?.get(i)? {
         Value::Date(date) => Some(*date),
         Value::Timestamp(time) => Some(time.date()),
         _ => None,
     };
-    let starts_late = day(0).is_some_and(|d| d.parts().2 > 3);
-    let ends_early = day(1).is_some_and(|d| {
-        let later = Date::from_days(i64::from(d.days()) + 3);
-        later.is_some_and(|later| month_of(later) == month_of(d))
-    });
-    Some(Time { first, values, partial: [starts_late, ends_early] })
+    let (first, last) = (day(0)?, day(1)?);
+    let later = Date::from_days(i64::from(last.days()) + 3);
+    let ends_early = later.is_some_and(|later| month_of(later) == month_of(last));
+    Some((month_of(first), month_of(last), (first.parts().2 > 3, ends_early)))
+}
+
+/// The first and the last month with all their days.
+pub fn full_months(snapshot: &Snapshot, name: &str, field: &str) -> Option<(i64, i64)> {
+    let (first, last, (starts_late, ends_early)) = ends(snapshot, name, field)?;
+    Some((first + i64::from(starts_late), last - i64::from(ends_early)))
 }
 
 impl Time {
@@ -233,57 +264,16 @@ impl Time {
         usize::from(self.partial[0])..self.values.len() - usize::from(self.partial[1])
     }
 
+    /// The full month with the highest value.
+    pub fn highest(&self) -> Option<usize> {
+        self.full().max_by(|a, b| self.values[*a].total_cmp(&self.values[*b]))
+    }
+
     fn answer(&self) -> String {
-        let full = self.full();
-        let best = full.max_by(|a, b| self.values[*a].total_cmp(&self.values[*b]));
-        let best = best.unwrap_or_default();
+        let best = self.highest().unwrap_or_default();
         let month = month_name(self.first + best as i64);
         format!("{month} was the highest, with {}", short(self.values[best]))
     }
-}
-
-fn heat(
-    snapshot: &Snapshot,
-    name: &str,
-    date: &str,
-    category: &str,
-    measure: &Measure,
-) -> Option<Chart> {
-    let query = format!(
-        "{name} | where {date} != null | group t = month({date}), c = {category} | {}",
-        measure.agg()
-    );
-    let result = run(snapshot, &query)?;
-    let cell = |row: &Vec<Value<'static>>| {
-        Some((parse_month(&grid::text(&row[0]))?, grid::text(&row[1]), row[2].as_f64()?))
-    };
-    let cells: Vec<_> = result.rows.iter().filter_map(cell).collect();
-    let last = cells.iter().map(|c| c.0).max()?;
-    let first = cells.iter().map(|c| c.0).min()?.max(last - HEAT_MONTHS as i64 + 1);
-    let mut names: Vec<(String, f64)> = Vec::new();
-    for (_, name, value) in cells.iter().filter(|c| c.0 >= first) {
-        match names.iter_mut().find(|(n, _)| n == name) {
-            Some((_, sum)) => *sum += value,
-            None => names.push((name.clone(), *value)),
-        }
-    }
-    names.sort_by(|a, b| b.1.total_cmp(&a.1));
-    names.truncate(TOP);
-    if names.len() < 2 || last - first < 2 {
-        return None;
-    }
-    let mut rows = vec![vec![0.0; (last - first + 1) as usize]; names.len()];
-    for (month, name, value) in cells.iter().filter(|c| c.0 >= first) {
-        if let Some(row) = names.iter().position(|(n, _)| n == name) {
-            rows[row][(month - first) as usize] = *value;
-        }
-    }
-    Some(Chart {
-        title: format!("{category} month by month"),
-        what: format!("{} by month of {date} and {category}", measure.name()),
-        query,
-        kind: Kind::Heat { names: names.into_iter().map(|(n, _)| n).collect(), first, rows },
-    })
 }
 
 fn histogram(result: &QueryResult) -> Option<Kind> {
@@ -299,14 +289,20 @@ fn histogram(result: &QueryResult) -> Option<Kind> {
         // A step with a part of a whole number would leave gaps between the bars.
         step = ((end - start + 1.0) / BINS as f64).ceil();
     }
-    let median = median(&values);
+    let middle = (values[values.len() / 4], values[values.len() * 3 / 4]);
     let mut counts = vec![0; BINS];
     for value in values {
         counts[(((value - start) / step) as usize).min(BINS - 1)] += 1;
     }
+    // An id has the same number of records in each step, and that is no answer.
+    let full = counts.iter().filter(|count| **count > 0);
+    let (least, most) = full.fold((u32::MAX, 0), |(a, b), c| (a.min(*c), b.max(*c)));
+    if f64::from(most) < f64::from(least) * LEAST_SPREAD {
+        return None;
+    }
     let used = counts.iter().rposition(|count| *count > 0)? + 1;
     counts.truncate(used);
-    Some(Kind::Histogram { start, step, counts, median })
+    Some(Kind::Histogram { start, step, counts, middle })
 }
 
 /// The middle of sorted values.
@@ -344,7 +340,7 @@ fn facts(
             facts.push(Fact {
                 name: format!("Sum of {field}"),
                 value: short(sum),
-                note: with_separators(&format!("{sum:.2}")),
+                note: exact(sum),
             });
             facts.push(Fact {
                 name: format!("Typical {field}"),
@@ -387,6 +383,14 @@ mod tests {
     }
 
     #[test]
+    fn equal_bars_are_not_a_chart() {
+        let bars = |values: &[f64]| values.iter().map(|v| (String::new(), *v)).collect::<Vec<_>>();
+        assert!(!has_signal(&bars(&[12.0, 12.0, 12.0])));
+        assert!(!has_signal(&bars(&[666.0, 663.0, 637.0])));
+        assert!(has_signal(&bars(&[93.0, 39.0])));
+    }
+
+    #[test]
     fn the_median_is_the_middle() {
         assert_eq!(median(&[1.0, 2.0, 9.0]), 2.0);
         assert_eq!(median(&[1.0, 2.0, 4.0, 9.0]), 3.0);
@@ -395,7 +399,7 @@ mod tests {
     #[test]
     fn a_share_needs_positive_values() {
         let bars = |b: f64| vec![("paid".to_owned(), 30.0), ("open".to_owned(), b)];
-        assert_eq!(lead(&bars(10.0), 40.0), "paid is first, with 75% of the total");
-        assert_eq!(lead(&bars(-10.0), 20.0), "paid is first, with 30");
+        assert_eq!(lead(&bars(10.0), 40.0), "Paid is first, with 75% of the total");
+        assert_eq!(lead(&bars(-10.0), 20.0), "Paid is first, with 30");
     }
 }

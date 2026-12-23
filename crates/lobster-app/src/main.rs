@@ -10,14 +10,17 @@ mod draw;
 mod grid;
 mod import;
 mod layout;
+mod mascot;
 mod plates;
 mod query;
 mod record;
 mod records;
+mod relief;
 mod scale;
 mod scene;
 mod schema;
 mod space;
+mod stage;
 mod start;
 mod suggest;
 mod task;
@@ -32,13 +35,16 @@ use std::path::PathBuf;
 /// Opens the window. An argument is the path of a database to open.
 fn main() -> eframe::Result {
     let path = std::env::args_os().nth(1).map(PathBuf::from);
-    let viewport = eframe::egui::ViewportBuilder::default()
+    let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_inner_size([1280.0, 820.0])
-        .with_min_inner_size([820.0, 520.0])
+        .with_min_inner_size([900.0, 560.0])
         // The background goes up behind the buttons of the window.
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
         .with_title_shown(false);
+    if let Some(icon) = mascot::icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "LobsterDB",
