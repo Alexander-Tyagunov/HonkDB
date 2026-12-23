@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "m1*"]
+    branches: [main, "m[0-9]*"]
   pull_request:
 
 permissions:
