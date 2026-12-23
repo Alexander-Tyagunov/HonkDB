@@ -137,6 +137,8 @@ pub fn install(ctx: &Context) {
             style.spacing.window_margin = Margin::same(24);
             style.spacing.menu_margin = Margin::same(8);
             style.spacing.scroll.bar_width = 6.0;
+            // A pull past the edge must not move the page away from its toolbar.
+            style.spacing.scroll.kinetic.rubber_band = false;
             style.text_styles = [
                 (TextStyle::Small, FontId::proportional(11.5)),
                 (TextStyle::Body, FontId::proportional(13.5)),

@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Event, Key, Modifiers, Theme, Vec2, accesskit::Role};
+use eframe::egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, Theme, TouchPhase, Vec2,
+    accesskit::Role, pos2, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lobster_core::{Database, QueryOptions};
@@ -121,6 +124,41 @@ fn the_example_on_the_start_page_is_true() {
     for (stage, rows) in EXAMPLE {
         query = if query.is_empty() { stage.into() } else { format!("{query} | {stage}") };
         assert_eq!(shop.value(&format!("{query} | agg n = count()")), rows.to_string(), "{query}");
+    }
+}
+
+#[test]
+fn a_page_fits_the_window_and_only_its_content_scrolls() {
+    let mut shop = Shop::new("fit");
+    shop.go(Action::Browse { collection: "items".into(), filter: String::new() });
+    for size in [vec2(820.0, 520.0), vec2(1280.0, 800.0), vec2(1440.0, 900.0), vec2(2200.0, 1300.0)]
+    {
+        shop.ui.set_size(size);
+        for (view, first) in [(View::Records, "price"), (View::Charts, "Sum of quantity")] {
+            shop.ui.state_mut().workspace().view = view;
+            shop.settle();
+            let window = Rect::from_min_size(pos2(0.0, 0.0), size);
+            let add = shop.ui.get_by_label("Add a record").rect();
+            assert!(window.contains_rect(add), "{view:?} at {size}: {add}");
+            let top = |shop: &Shop| shop.ui.get_all_by_label(first).last().unwrap().rect();
+            let before = top(&shop);
+            assert!(before.right() <= size.x - 20.0, "{view:?} at {size}: {before}");
+            // Pulls past each edge, like two fingers on a trackpad.
+            for pull in [vec2(0.0, 25.0), vec2(25.0, 0.0), vec2(-25.0, 0.0)] {
+                shop.ui.hover_at((size * vec2(0.6, 0.7)).to_pos2());
+                for step in 0..20 {
+                    shop.ui.event(Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: pull,
+                        phase: if step == 0 { TouchPhase::Start } else { TouchPhase::Move },
+                        source: MouseWheelSource::Trackpad,
+                        modifiers: Modifiers::NONE,
+                    });
+                    shop.ui.step();
+                }
+                assert_eq!(top(&shop), before, "{view:?} at {size} moved with {pull}");
+            }
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! One click shows the charts of a collection.
 
-use eframe::egui::{Align, ComboBox, FontId, Layout, RichText, ScrollArea, Ui, UiBuilder, vec2};
+use eframe::egui::{Align, ComboBox, FontId, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, Snapshot, Type};
 
@@ -16,6 +16,8 @@ use crate::ui::{card, icon_button};
 const NOT_ADDITIVE: [&str; 9] =
     ["price", "rate", "age", "year", "percent", "score", "lat", "lon", "zip"];
 const GAP: f32 = 14.0;
+/// The room for the scroll bar.
+const BAR: f32 = 16.0;
 const HEIGHT: f32 = 236.0;
 
 pub struct Analysis {
@@ -48,7 +50,13 @@ impl Analysis {
         self.show_measures(ui, db, schema);
         ui.add_space(4.0);
         let mut action = None;
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        // The bar is in the margin of the window, and not over the charts.
+        let mut area = ui.available_rect_before_wrap();
+        area.max.x += BAR;
+        let margin = Margin { right: BAR as i8, ..Margin::ZERO };
+        let scroll = ScrollArea::vertical().auto_shrink([false, false]).content_margin(margin);
+        let mut page = ui.new_child(UiBuilder::new().max_rect(area));
+        scroll.show(&mut page, |ui| {
             // The shadow of a card must not be cut at the edge.
             ui.add_space(2.0);
             show_facts(ui, &self.page.facts);
