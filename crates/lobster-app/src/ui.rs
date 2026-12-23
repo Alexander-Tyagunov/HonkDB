@@ -320,3 +320,13 @@ pub fn caption(ui: &mut Ui, text: &str) {
     let text = eframe::egui::RichText::new(text).font(FontId::new(12.0, strong())).color(p.muted);
     ui.label(text);
 }
+
+/// An error. The sign shows it to a person who cannot see the color.
+pub fn problem(ui: &mut Ui, text: &str) {
+    let p = palette(ui);
+    ui.horizontal_top(|ui| {
+        let sign = eframe::egui::RichText::new(egui_phosphor::regular::WARNING);
+        ui.label(sign.font(FontId::new(16.0, icons())).color(p.cooked));
+        ui.add(eframe::egui::Label::new(eframe::egui::RichText::new(text).color(p.cooked)).wrap());
+    });
+}

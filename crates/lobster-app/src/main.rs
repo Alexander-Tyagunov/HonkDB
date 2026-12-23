@@ -32,6 +32,7 @@ mod task;
 mod tests;
 mod theme;
 mod ui;
+mod unlock;
 mod workspace;
 mod zones;
 

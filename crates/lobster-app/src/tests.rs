@@ -770,3 +770,37 @@ fn history_pictures(shop: &mut Shop) {
     shop.settle();
     shop.save_picture("history.png");
 }
+
+#[test]
+fn an_encrypted_database_opens_with_its_password() {
+    let dir = std::env::temp_dir().join(format!("lobster-app-unlock-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shop.lobster");
+    let secret = lobster_core::Secret::new_password("correct horse battery").unwrap();
+    demo::fill(&Database::create_with_history_as(&path, Some(&secret)).unwrap()).unwrap();
+    let mut ui = harness(App::new(Some(&path)), Theme::Light);
+    let enter = |ui: &mut Harness<'static, App>, password: &str| {
+        ui.run_steps(3);
+        ui.get_by_role(Role::PasswordInput).type_text(password);
+        ui.run_steps(2);
+        ui.get_by_label("Unlock").click();
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            ui.run_steps(2);
+            let is_open = ui.state().is_open();
+            let is_wrong = ui.query_all_by_label_contains("password or the key").next().is_some();
+            if is_open || is_wrong {
+                return is_open;
+            }
+            assert!(Instant::now() < end, "the database does not open");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert!(!enter(&mut ui, "something else, wrong"));
+    if let Ok(path) = std::env::var("LOBSTER_PICTURE") {
+        picture(&mut ui, false, Path::new(&path));
+    }
+    assert!(enter(&mut ui, "correct horse battery"));
+    drop(ui);
+    let _ = std::fs::remove_dir_all(dir);
+}
