@@ -47,16 +47,26 @@ fn the_server_holds_under_load() {
     let mut saved = run(100, short, client, insert);
     report("insert, 100 clients", short, &saved);
     report("sort of 62,941 rows, 20 clients", short, &run(20, short, client, heavy));
-    println!("memory after the sorts: {} MiB", memory(&server) / 1024);
+    println!("most memory until now: {} MiB", memory(server.id(), "VmHWM"));
 
     let mixed = |i: u64| match i % 200 {
         0 => heavy(i),
         n if n % 4 == 1 => insert(i),
         _ => by_id(i),
     };
+    let id = server.id();
+    // Memory that grows from sample to sample would be a leak.
+    let samples = thread::spawn(move || {
+        let sample = |_| {
+            thread::sleep(time / 11);
+            memory(id, "VmRSS")
+        };
+        (0..10).map(sample).collect::<Vec<_>>()
+    });
     let all = run(100, time, client, mixed);
     report("all of them, 100 clients", time, &all);
-    println!("memory at the end: {} MiB", memory(&server) / 1024);
+    println!("memory during this, in MiB: {:?}", samples.join().unwrap());
+    println!("most memory: {} MiB", memory(server.id(), "VmHWM"));
     saved.extend(all.into_iter().filter(|(path, _)| *path == "/v1/write"));
     assert_eq!(count(&mut client()), before + saved.len(), "a saved record is not there");
     server.kill().unwrap();
@@ -84,20 +94,19 @@ fn start(db: &Path) -> (Child, String) {
     let mut line = String::new();
     log.read_line(&mut line).unwrap();
     let address = line.split("http://").nth(1).unwrap().split('"').next().unwrap().to_owned();
-    // Somebody must read the log, or the server waits.
+    // Without a reader, the server loses lines of the log.
     thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
     (server, address)
 }
 
-/// In KiB.
-fn memory(server: &Child) -> u64 {
-    let id = server.id().to_string();
+/// In MiB. Only Linux knows the most memory until now, `VmHWM`. Others give the memory of now.
+fn memory(id: u32, kind: &str) -> u64 {
     if let Ok(status) = fs::read_to_string(format!("/proc/{id}/status")) {
-        let line = status.lines().find(|line| line.starts_with("VmHWM")).unwrap();
-        return line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let line = status.lines().find(|line| line.starts_with(kind)).unwrap();
+        return line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024;
     }
-    let output = Command::new("ps").args(["-o", "rss=", "-p", &id]).output().unwrap();
-    String::from_utf8(output.stdout).unwrap().trim().parse().unwrap()
+    let output = Command::new("ps").args(["-o", "rss=", "-p", &id.to_string()]).output().unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
 }
 
 /// The path and the time of each request.

@@ -34,6 +34,10 @@ fixed number of threads. The same test with a budget of 1 GiB:
 | Memory at the end | 1,387 MiB | 317 MiB |
 | Sorts for each second | 47 | 44 |
 
+A run of 5 minutes with 100 clients showed that memory still grew slowly, to 496 MiB. With only 2 pools
+of the allocator, it stayed at 337 MiB from the first minute, so the program itself keeps nothing. The
+container now has 8 pools: memory stops at about 415 MiB.
+
 ## Still open
 
 - No limit for the requests or queries of one token.

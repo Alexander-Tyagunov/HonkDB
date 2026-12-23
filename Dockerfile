@@ -13,6 +13,9 @@ COPY --from=build /src/target/release/lobster /usr/bin/lobster
 COPY --from=build /src/LICENSE /usr/share/doc/lobster/LICENSE
 # A new volume gets the owner of this directory.
 COPY --from=build --chown=65532:65532 /data /data
+# The allocator keeps freed memory in up to 8 pools for each processor. With 8 in all, the server is
+# about as fast, and its memory stops growing after some minutes.
+ENV MALLOC_ARENA_MAX=8
 USER 65532:65532
 WORKDIR /data
 VOLUME /data
