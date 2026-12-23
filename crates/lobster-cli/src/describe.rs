@@ -25,6 +25,9 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
         for check in &collection.checks {
             let _ = writeln!(out, "  {check}");
         }
+        for trigger in &collection.triggers {
+            let _ = writeln!(out, "  {trigger}");
+        }
     }
     if out.is_empty() {
         out.push_str("the database has no collections\n");

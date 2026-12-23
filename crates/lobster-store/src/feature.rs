@@ -35,10 +35,12 @@ pub enum Feature {
     Files,
     /// Fields with a local time and its time zone.
     Appointments,
+    /// Writes that the program does after a write.
+    Triggers,
 }
 
 impl Feature {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -51,6 +53,7 @@ impl Feature {
         Self::DefaultExpressions,
         Self::Files,
         Self::Appointments,
+        Self::Triggers,
     ];
 
     /// The name in the file and in errors.
@@ -68,6 +71,7 @@ impl Feature {
             Self::DefaultExpressions => "default_expressions",
             Self::Files => "files",
             Self::Appointments => "appointments",
+            Self::Triggers => "triggers",
         }
     }
 }

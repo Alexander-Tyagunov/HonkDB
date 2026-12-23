@@ -1,6 +1,7 @@
 //! Conditions that each record of a collection must follow, such as `total >= 0`.
 
 use std::fmt;
+use std::sync::Arc;
 
 use lobster_store::{Direction, Feature};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use crate::error::InputError;
 use crate::query::Formula;
 use crate::record::Reader;
 use crate::rules::{SHOWN, broken};
+use crate::triggers::Ready;
 use crate::writer::Writer;
 use crate::{Catalog, Choices, Collection, Column, Result, Value, keys, write_json_text};
 
@@ -51,6 +53,7 @@ pub(crate) struct Formulas {
     computed: Vec<(Formula, Column)>,
     /// The defaults that need the other fields of the record.
     pub(crate) defaults: Vec<(usize, Formula)>,
+    pub(crate) triggers: Arc<Vec<Ready>>,
 }
 
 /// The schema has one line for each check and each computed field, and agents read it.
@@ -136,7 +139,8 @@ impl Writer<'_> {
             let computed = self.catalog.computed(collection)?;
             let checks = self.catalog.conditions(collection)?;
             let defaults = self.catalog.default_formulas(collection)?;
-            self.formulas.insert(c, Formulas { checks, computed, defaults });
+            let triggers = Arc::new(self.catalog.triggers(collection)?);
+            self.formulas.insert(c, Formulas { checks, computed, defaults, triggers });
         }
         Ok(())
     }
@@ -192,6 +196,7 @@ impl Writer<'_> {
         for c in 0..self.catalog.collections.len() {
             // A field can have another type now.
             self.catalog.default_formulas(&self.catalog.collections[c])?;
+            self.catalog.triggers(&self.catalog.collections[c])?;
             if !self.has_formulas(c) {
                 continue;
             }

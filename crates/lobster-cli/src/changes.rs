@@ -1,10 +1,11 @@
 //! The list of changes that an agent or a client sends as JSON.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use lobster_core::{
     Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Rules, State,
-    Writer, Zone,
+    Trigger, TriggerRun, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
@@ -13,6 +14,8 @@ use super::history::{Lines, difference};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
+/// The triggers of one request can use this time. All other writers wait for it.
+const TRIGGER_TIME: Duration = Duration::from_secs(5);
 
 /// Who sends the changes. The history shows the name.
 #[derive(Clone)]
@@ -76,6 +79,11 @@ enum Change {
     SetChecks {
         collection: String,
         checks: Vec<Check>,
+    },
+    /// Replaces all triggers of the collection.
+    SetTriggers {
+        collection: String,
+        triggers: Vec<Trigger>,
     },
     /// Gives new records automatic numbers. Without `auto`, it stops them.
     SetNumbers {
@@ -142,6 +150,7 @@ struct Saved {
     ids: Vec<u64>,
     /// For each new record that got default values or a number: its id and these values.
     defaults: Vec<Json>,
+    triggers: Vec<TriggerRun>,
 }
 
 fn insert(
@@ -165,6 +174,16 @@ fn insert(
     let shown: Map<_, _> = [("id".to_owned(), id.into())].into_iter().chain(defaults).collect();
     saved.defaults.push(shown.into());
     Ok(())
+}
+
+fn runs_json(runs: &[TriggerRun]) -> Json {
+    let one = |run: &TriggerRun| {
+        serde_json::json!({
+            "trigger": run.trigger, "collection": run.collection, "times": run.times,
+            "writes": run.writes, "changed": run.changed,
+        })
+    };
+    runs.iter().map(one).collect()
 }
 
 impl Changes {
@@ -197,6 +216,9 @@ impl Changes {
         if !saved.defaults.is_empty() {
             answer["defaults"] = saved.defaults.into();
         }
+        if !saved.triggers.is_empty() {
+            answer["triggers"] = runs_json(&saved.triggers);
+        }
         Ok(answer.to_string())
     }
 
@@ -207,9 +229,13 @@ impl Changes {
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
             };
+            let mut touched = saved.records;
+            for (collection, ids) in saved.triggers.iter().flat_map(|run| &run.changed) {
+                touched.extend(ids.iter().map(|id| (collection.clone(), *id)));
+            }
             let mut seen = HashSet::new();
             let mut lines = Lines::default();
-            for (collection, id) in saved.records.iter().filter(|record| seen.insert(*record)) {
+            for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
                 let old = if is_old { before.full_record(collection, *id)? } else { None };
@@ -220,12 +246,17 @@ impl Changes {
                 lines.add(difference(collection, *id, state(old), state(new)), MAX_SHOWN);
             }
             let records = &lines.answer("records")[1..];
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{records}"#))
+            let triggers = match saved.triggers.as_slice() {
+                [] => String::new(),
+                runs => format!(r#""triggers":{},"#, runs_json(runs)),
+            };
+            Ok(format!(r#"{{"committed":false,"dry_run":true,{triggers}{records}"#))
         })
     }
 
     fn apply(&self, writer: &mut Writer<'_>, author: &Author) -> Result<Saved> {
         writer.sign(&author.name, self.reason.as_deref());
+        writer.limit_triggers(TRIGGER_TIME);
         let mut saved = Saved::default();
         for (i, change) in self.changes.iter().enumerate() {
             let result = match change {
@@ -248,6 +279,15 @@ impl Changes {
                 }
                 Change::SetChecks { collection, checks } => {
                     writer.set_checks(collection, checks.clone())
+                }
+                // It runs on the writes of everybody, so a client can only try it.
+                Change::SetTriggers { .. } if !(author.is_owner || self.dry_run) => {
+                    Err(InputError::new("only the owner can save triggers")
+                        .hint("try it with dry_run, then give the owner the rule for: lobster trigger")
+                        .into())
+                }
+                Change::SetTriggers { collection, triggers } => {
+                    writer.set_triggers(collection, triggers.clone())
                 }
                 Change::CreateIndex { collection, field } => writer.create_index(collection, field),
                 Change::SetRules {
@@ -315,6 +355,7 @@ impl Changes {
                 other => other,
             })?;
         }
+        saved.triggers = writer.trigger_runs().to_vec();
         saved.change = writer.change_number()?;
         Ok(saved)
     }

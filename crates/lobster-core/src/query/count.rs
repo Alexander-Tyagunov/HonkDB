@@ -6,7 +6,7 @@ use super::bind::{Bound, Stage};
 use super::exec::{Operator, Output, Values, push};
 use super::expr::Links;
 use super::plan::{Access, Count, tree_name};
-use crate::database::{Snapshot, damaged_schema};
+use crate::database::{View, damaged_schema};
 use crate::record::Reader;
 use crate::{Choices, Collection, Result, Value, keys};
 
@@ -24,7 +24,7 @@ struct Group {
 
 /// Makes the rows of an `agg count()` from the keys of a tree.
 pub(super) fn rows(
-    snapshot: &Snapshot,
+    snapshot: &dyn View,
     bound: &Bound<'_>,
     access: &Access,
     links: &Links<'_>,
@@ -97,7 +97,7 @@ pub(super) fn rows(
 /// Removes the first `left` rows from the ranges of an access path, when the tree has counts.
 /// `left` becomes the number of rows that are still to skip.
 pub(super) fn skip(
-    snapshot: &Snapshot,
+    snapshot: &dyn View,
     source: &Collection,
     access: &Access,
     left: &mut u64,

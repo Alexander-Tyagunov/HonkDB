@@ -189,6 +189,27 @@ fn upgrade_keeps_the_earlier_database() {
 }
 
 /// Opens an MCP session, calls the tools and returns the results.
+#[test]
+fn the_owner_sets_changes_and_removes_a_trigger() {
+    let dir = directory("trigger");
+    fs::write(dir.join("notes.csv"), "text,size\na,1\n").unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    lobster(&dir, &["import", "a.lobster", "notes.csv", "--into", "notes"]);
+    let rule = "on insert when size > 1 do delete notes where size = 1";
+    let set = |rule| lobster(&dir, &["trigger", "a.lobster", "notes", "one", rule]);
+    assert_eq!(
+        set("on delete do delete notes where true"),
+        "notes one: on delete do delete notes where true\n"
+    );
+    assert_eq!(set(rule), format!("notes one: {rule}\n"));
+    assert!(lobster(&dir, &["describe", "a.lobster"]).contains(&format!("trigger one: {rule}")));
+    assert!(refused(&dir, &["trigger", "a.lobster", "notes", "one"]).contains("give a rule"));
+    let remove = ["trigger", "a.lobster", "notes", "one", "--remove"];
+    assert_eq!(lobster(&dir, &remove), "");
+    assert!(refused(&dir, &remove).contains("has no trigger 'one'"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
     let mut server = Command::new(LOBSTER)
         .current_dir(dir)

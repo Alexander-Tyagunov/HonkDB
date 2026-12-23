@@ -12,6 +12,7 @@ use crate::error::InputError;
 use crate::file::FileUses;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
+use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
 use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, keys};
@@ -163,6 +164,10 @@ impl<'s> Writer<'s> {
             self.next_ids.insert(c, id + 1);
         }
         self.use_numbers(c, used);
+        if self.has_triggers(c) {
+            let new: Vec<_> = values.iter().map(|value| value.clone().into_owned()).collect();
+            self.fire(c, On::Insert, id, None, Some(&new))?;
+        }
         Ok(id)
     }
 
@@ -200,7 +205,11 @@ impl<'s> Writer<'s> {
         }
         self.add_files(&new)?;
         self.remove_files(&old);
-        self.change_groups(c, id, Some(&old), Some(&new))
+        self.change_groups(c, id, Some(&old), Some(&new))?;
+        if old == new {
+            return Ok(());
+        }
+        self.fire(c, On::Update, id, Some(&old), Some(&new))
     }
 
     /// Removes a record. The commit fails if another record still links to it.
@@ -216,7 +225,7 @@ impl<'s> Writer<'s> {
         self.remove_files(&old);
         self.change_groups(c, id, Some(&old), None)?;
         self.link_targets.insert((c, id));
-        Ok(())
+        self.fire(c, On::Delete, id, Some(&old), None)
     }
 
     /// Adds a record from a JSON object. Missing fields get their default, or null.
@@ -361,6 +370,13 @@ impl<'s> Writer<'s> {
         let changes = self.index_changes.entry((c, f)).or_default();
         changes.push((key, add));
         if changes.len() < MAX_INDEX_CHANGES { Ok(()) } else { self.write_index(c, f) }
+    }
+
+    /// Writes the waiting changes of all indexes of a collection.
+    pub(crate) fn write_indexes(&mut self, c: usize) -> Result<()> {
+        let of_collection = self.index_changes.range((c, 0)..(c + 1, 0));
+        let fields: Vec<usize> = of_collection.map(|((_, f), _)| *f).collect();
+        fields.into_iter().try_for_each(|f| self.write_index(c, f))
     }
 
     /// Writes the waiting changes of an index into its tree.

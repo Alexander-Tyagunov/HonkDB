@@ -14,9 +14,9 @@ pub(crate) enum Token {
 }
 
 /// Longer symbols come first, so `<=` is not read as `<`.
-const SYMBOLS: [&str; 24] = [
+const SYMBOLS: [&str; 27] = [
     "||", "&&", "==", "!=", "<>", "<=", ">=", "|", "=", "<", ">", "!", "+", "-", "*", "/", "(",
-    ")", "[", "]", ",", ".", ";", "%",
+    ")", "[", "]", ",", ".", ";", "%", "{", "}", ":",
 ];
 
 pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {

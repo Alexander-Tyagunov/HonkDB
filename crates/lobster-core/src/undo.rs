@@ -142,6 +142,8 @@ impl Writer<'_> {
                 }
             }
         }
+        // The change has the writes of its triggers too, so they must not run again.
+        let were_off = std::mem::replace(&mut self.change.triggers.are_off, true);
         for (c, id, before) in &found {
             let name = self.catalog.collections[*c].name.clone();
             let exists = self.exists(*c, *id)?;
@@ -163,6 +165,7 @@ impl Writer<'_> {
                 }
             }
         }
+        self.change.triggers.are_off = were_off;
         self.change.undoes = Some(number);
         let name = |c: usize| self.catalog.collections[c].name.clone();
         Ok(found.into_iter().map(|(c, id, _)| (name(c), id)).collect())
@@ -173,7 +176,10 @@ impl Writer<'_> {
         let c = self.catalog.position(collection)?;
         let exists = self.exists(c, id)?;
         if exists {
+            // A trigger could copy the record that must go away.
+            let were_off = std::mem::replace(&mut self.change.triggers.are_off, true);
             self.delete(collection, id)?;
+            self.change.triggers.are_off = were_off;
         }
         self.write_index(c, HISTORY_SLOT)?;
         let tree = self.catalog.collections[c].history_tree();
@@ -198,7 +204,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn exists(&self, c: usize, id: u64) -> Result<bool> {
+    pub(crate) fn exists(&self, c: usize, id: u64) -> Result<bool> {
         let tree = self.txn.tree(&self.catalog.collections[c].records_tree())?;
         Ok(tree.get(&keys::record(id))?.is_some())
     }

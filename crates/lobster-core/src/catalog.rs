@@ -8,7 +8,7 @@ use serde_json::Value as Json;
 use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
 use crate::history::History;
-use crate::{Check, Computed, Together, Type, ZoneSetting};
+use crate::{Check, Computed, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -93,6 +93,9 @@ pub struct Collection {
     /// The unique groups of fields, see [`crate::Writer::set_unique_together`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub together: Vec<Together>,
+    /// The writes after a write, see [`crate::Writer::set_triggers`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Trigger>,
 }
 
 impl Collection {
@@ -197,6 +200,7 @@ impl Catalog {
             self.computed(collection)?;
             self.default_formulas(collection)?;
             self.conditions(collection)?;
+            self.triggers(collection)?;
             for field in &collection.fields {
                 if let Type::Link(target) = &field.ty
                     && !(field.indexed && names.contains(target.as_str()))
@@ -232,6 +236,7 @@ impl Catalog {
             checks: Vec::new(),
             computed: Vec::new(),
             together: Vec::new(),
+            triggers: Vec::new(),
         };
         collection.validate()?;
         self.default_formulas(&collection)?;
@@ -262,7 +267,7 @@ impl Catalog {
     }
 }
 
-fn validate_name(name: &str) -> Result<(), InputError> {
+pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
     let mut chars = name.chars();
     let starts_well = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
     if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > 100 {

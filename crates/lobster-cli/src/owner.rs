@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Args;
-use lobster_core::{Database, History, Zone};
+use lobster_core::{Database, History, InputError, Trigger, Zone};
 
 use crate::history::{DEFAULT_LINES, Request, setting};
 
@@ -60,6 +60,53 @@ impl HistoryArgs {
 
 /// The name of a person at the command line in the history.
 const BY: &str = "command line";
+
+/// The arguments of `lobster trigger`.
+#[derive(Args)]
+pub struct TriggerArgs {
+    pub db: PathBuf,
+    #[arg(requires = "name")]
+    collection: Option<String>,
+    name: Option<String>,
+    /// For example: on update when status = "paid" do insert payments { order: id, amount: total }
+    #[arg(conflicts_with = "remove")]
+    rule: Option<String>,
+    /// Remove this trigger
+    #[arg(long, requires = "name")]
+    remove: bool,
+}
+
+impl TriggerArgs {
+    pub fn run(self, db: &Database) -> Result<()> {
+        if let (Some(collection), Some(name)) = (self.collection, self.name) {
+            anyhow::ensure!(self.remove || self.rule.is_some(), "give a rule, or --remove");
+            let rule = self.rule;
+            db.change(move |writer| {
+                writer.sign(BY, None);
+                let mut all = writer.catalog().collection(&collection)?.triggers.clone();
+                let place = all.iter().position(|trigger| trigger.name == name);
+                match (&rule, place) {
+                    (Some(rule), Some(i)) => all[i].rule.clone_from(rule),
+                    (Some(rule), None) => {
+                        all.push(Trigger { name: name.clone(), rule: rule.clone() });
+                    }
+                    (None, Some(i)) => drop(all.remove(i)),
+                    (None, None) => {
+                        let error = format!("{collection} has no trigger '{name}'");
+                        return Err(InputError::new(error).into());
+                    }
+                }
+                writer.set_triggers(&collection, all)
+            })?;
+        }
+        for collection in &db.read()?.catalog().collections {
+            for Trigger { name, rule } in &collection.triggers {
+                writeln!(io::stdout(), "{} {name}: {rule}", collection.name)?;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Shows the time zone, or sets a new one.
 pub fn zone(db: &Database, name: Option<&str>) -> Result<()> {

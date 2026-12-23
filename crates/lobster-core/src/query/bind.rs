@@ -1,5 +1,6 @@
 //! The type checker. It resolves names, checks types and folds constants.
 
+use super::action::Event;
 use super::ast::{self, BinaryOp, ExprKind, Name, Span};
 use super::expr::{Expr, Hop};
 use super::functions::{self, Step, move_date};
@@ -96,6 +97,8 @@ pub(super) struct Binder<'c> {
     pub(super) uses_clock: bool,
     /// The expression is a computed field, which cannot use another one.
     pub(super) is_computed: bool,
+    /// The record that started an action. `new.total` and `old.total` are its values.
+    pub(super) event: Option<Event<'c>>,
     /// The bytes of the computed fields that the query used until now.
     pub(super) expanded: usize,
 }
@@ -114,7 +117,32 @@ impl<'c> Binder<'c> {
             scope,
             uses_clock: false,
             is_computed: false,
+            event: None,
             expanded: 0,
+        }
+    }
+
+    /// The names in an action. Without a `target`, a name is a field of the event.
+    pub(super) fn for_action(
+        catalog: &'c Catalog,
+        target: Option<&'c Collection>,
+        event: Option<Event<'c>>,
+        zone: Zone,
+    ) -> Self {
+        match target {
+            Some(target) => Self { event, ..Self::new(catalog, target, zone) },
+            None => Self {
+                catalog,
+                zone,
+                source: None,
+                linked: Vec::new(),
+                reverse: Vec::new(),
+                scope: Vec::new(),
+                uses_clock: false,
+                is_computed: false,
+                event,
+                expanded: 0,
+            },
         }
     }
 
@@ -303,6 +331,17 @@ impl<'c> Binder<'c> {
 
     /// Resolves a path. A column name can contain dots, so the longest match wins.
     fn path(&mut self, path: &[Name]) -> Result<Typed> {
+        if let Some(event) = &self.event {
+            match path {
+                [state, path @ ..]
+                    if !path.is_empty() && matches!(state.text.as_str(), "old" | "new") =>
+                {
+                    return event.value(Some(state), path);
+                }
+                _ if self.source.is_none() => return event.value(None, path),
+                _ => {}
+            }
+        }
         let found = (1..=path.len()).rev().find_map(|n| {
             let name = dotted(&path[..n]);
             self.scope.iter().position(|c| c.name == name).map(|i| (i, n))

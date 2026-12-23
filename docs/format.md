@@ -178,6 +178,9 @@ A field in the schema has a name, a type and `indexed`. It can also have `requir
 empty, from the parts `{year}` and `{month}` of the template. The text `today()` is the default of a date for the current day, and `now()` the one of a
 timestamp for the current time. A field with an unknown word is not valid.
 
+`triggers` of a collection is a list with a `name` and a `rule`, which is LobsterQuery. It needs the
+feature `triggers`. A file with a rule that is not valid does not open.
+
 `zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
 the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so
 another zone does not change the records. A program that does not know the name does not open the file.

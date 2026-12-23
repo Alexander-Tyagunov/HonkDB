@@ -5,7 +5,7 @@ use super::bind::{Binder, Column, Result, Stage, Typed};
 use super::expr::{Expr, Links, Row};
 use super::parser;
 use crate::error::InputError;
-use crate::{Catalog, Collection, Computed, Type, Value, Zone};
+use crate::{Catalog, Collection, Computed, Field, Type, Value, Zone};
 
 /// The most bytes of computed fields that one query can use. Each use of a name counts.
 const MAX_EXPANDED: usize = 200_000;
@@ -81,6 +81,27 @@ impl Formula {
     }
 }
 
+/// Makes sure that a field can get the value of an expression.
+pub(super) fn assignable(
+    expr: &Expr,
+    from: Option<&Type>,
+    field: &Field,
+    zone: Zone,
+) -> Result<()> {
+    let Some(from) = from else { return Ok(()) };
+    if let Expr::Const(Value::Str(text)) = expr {
+        // An empty text is null for most types, which `null` says better.
+        return Value::from_text(text, &field.ty, zone).map(drop);
+    }
+    let is_text = matches!((from, &field.ty), (Type::Choice(_), Type::String));
+    let is_id =
+        matches!((from, &field.ty), (Type::Int, Type::Link(_)) | (Type::Link(_), Type::Int));
+    if is_text || is_id || can_become(from, &field.ty) {
+        return Ok(());
+    }
+    Err(InputError::new(format!("'{}' is a {}, and the value is a {from}", field.name, field.ty)))
+}
+
 /// Returns `true` when a field of type `to` can store each value of `from`, or gives an error for
 /// a number that does not fit.
 fn can_become(from: &Type, to: &Type) -> bool {
@@ -93,11 +114,11 @@ fn can_become(from: &Type, to: &Type) -> bool {
         )
 }
 
-fn no_links(zone: Zone) -> Links<'static> {
+pub(super) fn no_links(zone: Zone) -> Links<'static> {
     Links::new(Vec::new(), Vec::new(), zone)
 }
 
-fn own_record(binder: &Binder<'_>) -> Result<()> {
+pub(super) fn own_record(binder: &Binder<'_>) -> Result<()> {
     if binder.linked.is_empty() && binder.reverse.is_empty() {
         return Ok(());
     }
@@ -187,9 +208,9 @@ impl<'c> Binder<'c> {
 }
 
 /// A record that is not in the file yet.
-struct NewRecord<'r> {
-    id: u64,
-    values: &'r [Value<'r>],
+pub(super) struct NewRecord<'r> {
+    pub(super) id: u64,
+    pub(super) values: &'r [Value<'r>],
 }
 
 impl Row for NewRecord<'_> {

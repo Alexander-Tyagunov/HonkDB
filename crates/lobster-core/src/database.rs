@@ -174,6 +174,26 @@ pub struct Snapshot {
     catalog: Arc<Catalog>,
 }
 
+/// The trees that a query reads: a snapshot, or a transaction with its changes until now.
+pub(crate) trait View {
+    fn tree(&self, name: &str) -> Result<Tree<'_>>;
+
+    fn records(&self, collection: &Collection) -> Result<Tree<'_>> {
+        self.tree(&collection.records_tree())
+    }
+
+    /// The number of records in a collection.
+    fn count(&self, collection: &Collection) -> Result<u64> {
+        Ok(self.records(collection)?.len())
+    }
+}
+
+impl View for Snapshot {
+    fn tree(&self, name: &str) -> Result<Tree<'_>> {
+        Ok(self.txn.tree(name)?)
+    }
+}
+
 impl Snapshot {
     /// The schema at this commit.
     pub fn catalog(&self) -> &Catalog {

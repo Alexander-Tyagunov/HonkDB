@@ -11,7 +11,7 @@ use super::budget::Work;
 use super::exec::needed_columns;
 use super::expr::{Expr, Links};
 use super::linked;
-use crate::database::Snapshot;
+use crate::database::View;
 use crate::{Collection, Result, Value, keys};
 
 /// The cost of one lookup by id, relative to one step of a scan.
@@ -81,7 +81,7 @@ pub(super) struct Candidate {
 
 /// What a planner needs. It can read linked records, within the limits of the query.
 pub(crate) struct Planner<'p, 's> {
-    pub(crate) snapshot: &'s Snapshot,
+    pub(crate) snapshot: &'s dyn View,
     pub(crate) linked: &'p [&'p Collection],
     pub(crate) links: &'p Links<'s>,
     pub(crate) work: &'p mut Work,
@@ -89,7 +89,7 @@ pub(crate) struct Planner<'p, 's> {
 
 /// Selects the access path. It removes the filters and the sort that the path makes unnecessary.
 pub(crate) fn plan<'s>(
-    snapshot: &'s Snapshot,
+    snapshot: &'s dyn View,
     bound: &mut Bound<'_>,
     links: &Links<'s>,
     work: &mut Work,
@@ -365,7 +365,7 @@ fn id_range(op: BinaryOp, value: &Value<'_>) -> Option<KeyRange> {
 
 /// Uses the key order for the sort stage when this is possible and less expensive.
 fn use_order(
-    snapshot: &Snapshot,
+    snapshot: &dyn View,
     bound: &mut Bound<'_>,
     filters: usize,
     best: &mut Candidate,

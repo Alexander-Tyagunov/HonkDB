@@ -19,6 +19,7 @@ use crate::database::{SCHEMA_TREE, damaged_schema};
 use crate::dry_run::FullRecord;
 use crate::error::InputError;
 use crate::record::{self, Reader};
+use crate::triggers::Triggers;
 use crate::{Collection, Database, Result, Timestamp, Type, Value, Writer, keys};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
@@ -118,6 +119,7 @@ pub(crate) struct OpenChange {
     by: Option<String>,
     reason: Option<String>,
     pub(crate) undoes: Option<u64>,
+    pub(crate) triggers: Triggers,
     schema: bool,
     records: u64,
     pub(crate) log: Option<Log>,

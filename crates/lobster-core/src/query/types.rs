@@ -27,7 +27,10 @@ pub(super) fn fold(op: BinaryOp, l: Expr, r: Expr, ty: Option<Type>, span: &Span
 /// Makes both sides of a comparison comparable. A constant takes the type of the other side.
 pub(super) fn unify(left: Typed, right: Typed, span: &Span, zone: Zone) -> Result<(Expr, Expr)> {
     let (l, r) = match (left, right) {
-        ((Expr::Const(value), from), (r, Some(to))) if !matches!(r, Expr::Const(_)) => {
+        // The value of a trigger is a constant with the type of its field.
+        ((Expr::Const(value), from), (r, Some(to)))
+            if !matches!(r, Expr::Const(_)) || from == Some(Type::String) && to != Type::String =>
+        {
             ((Expr::Const(coerce(value, &to, span, zone)?), from), (r, Some(to)))
         }
         ((l, Some(to)), (Expr::Const(value), from)) => {

@@ -4,6 +4,7 @@
 //! types), [`plan`] (index selection) and [`exec`]. The language is in
 //! `docs/lobsterquery.md`.
 
+mod action;
 mod ast;
 mod bind;
 mod budget;
@@ -23,6 +24,7 @@ mod types;
 
 use std::time::{Duration, Instant};
 
+pub(crate) use action::{On, Rule, Write, rule};
 pub use bind::Column;
 pub(crate) use formula::Formula;
 pub use parser::stages;

@@ -141,6 +141,9 @@ schema change is checked, but its effect on existing records is not in the list.
   group: `{"op": "set_unique_together", "collection": "budgets", "unique_together": [["customer", "month"]]}`.
   This replaces all groups, and `create_collection` also takes `unique_together`. A record with an
   empty field in the group does not conflict.
+- `triggers` are writes that follow a write, see [lobsterquery.md](lobsterquery.md#triggers):
+  `{"op": "set_triggers", "collection": "orders", "triggers": [{"name": "pay", "rule": "on update when …"}]}`.
+  Only a token with the role admin can save them. The answer has `triggers` with what they did.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
 An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.

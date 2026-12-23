@@ -81,6 +81,8 @@ enum Command {
     },
     /// Show the time zone of the database, or set it, for example Europe/Berlin
     Zone { db: PathBuf, zone: Option<String> },
+    /// Show the triggers, or set or remove one. A trigger writes after a write, in the same change
+    Trigger(owner::TriggerArgs),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -150,6 +152,10 @@ fn run(command: Command) -> Result<ExitCode> {
             return print_query(&open(&db)?, &query, &options);
         }
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
+        Command::Trigger(command) => {
+            let db = open(&command.db)?;
+            command.run(&db)?;
+        }
         Command::History(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;

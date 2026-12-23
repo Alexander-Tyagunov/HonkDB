@@ -3,7 +3,7 @@
 
 use eframe::egui::{Grid, Id, Key, Modal, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Check, Collection, Computed, Database, Field};
+use lobster_core::{Catalog, Check, Collection, Computed, Database, Field, Trigger};
 
 use crate::app::Action;
 use crate::history::BY;
@@ -21,6 +21,7 @@ enum Part {
     Checks,
     Groups,
     Computed,
+    Triggers,
 }
 
 pub struct Rules {
@@ -38,6 +39,8 @@ pub struct Rules {
     groups: Vec<(String, String)>,
     /// The name and the expression of each computed field.
     computed: Vec<(String, String)>,
+    /// The name and the rule of each trigger.
+    triggers: Vec<(String, String)>,
     /// The rules are saved now, on another thread, which reads all records.
     running: Option<Task<Result<(), String>>>,
     error: Option<String>,
@@ -49,6 +52,7 @@ impl Rules {
         let default = |f: &Field| Some((f.name.clone(), f.default_text()?));
         let check = |c: &Check| (c.condition.clone(), c.message.clone().unwrap_or_default());
         let computed = |c: &Computed| (c.name.clone(), c.expression.clone());
+        let trigger = |t: &Trigger| (t.name.clone(), t.rule.clone());
         Self {
             collection: schema.name.clone(),
             part: Part::Fields,
@@ -58,6 +62,7 @@ impl Rules {
             checks: schema.checks.iter().map(check).collect(),
             groups: schema.together.iter().map(|g| (g.fields.join(", "), String::new())).collect(),
             computed: schema.computed.iter().map(computed).collect(),
+            triggers: schema.triggers.iter().map(trigger).collect(),
             running: None,
             error: None,
         }
@@ -96,6 +101,7 @@ impl Rules {
                     (Part::Checks, icon::SHIELD_CHECK, "Checks"),
                     (Part::Groups, icon::FINGERPRINT, "Unique together"),
                     (Part::Computed, icon::FUNCTION, "Computed fields"),
+                    (Part::Triggers, icon::LIGHTNING, "Triggers"),
                 ];
                 tabs(ui, "rule parts", &parts, &mut self.part);
                 ui.add_space(10.0);
@@ -182,6 +188,14 @@ impl Rules {
                 add: "Add a computed field",
                 remove: "Remove this field",
             },
+            Part::Triggers => List {
+                note: "After a write, a trigger makes more writes in the same change. When one \
+                       fails, nothing is saved.",
+                rows: &mut self.triggers,
+                hints: ["restock", "on delete do update products where id = old.product set ..."],
+                add: "Add a trigger",
+                remove: "Remove this trigger",
+            },
         })
     }
 
@@ -226,6 +240,11 @@ impl Rules {
             (!(name.is_empty() && expression.is_empty())).then_some(Computed { name, expression })
         };
         let computed: Vec<Computed> = self.computed.iter().filter_map(field).collect();
+        let trigger = |(name, rule): &(String, String)| {
+            let (name, rule) = (name.trim().to_owned(), rule.trim().to_owned());
+            (!(name.is_empty() && rule.is_empty())).then_some(Trigger { name, rule })
+        };
+        let triggers: Vec<Trigger> = self.triggers.iter().filter_map(trigger).collect();
         let types = self.types.clone();
         self.error = None;
         let work = move || {
@@ -241,6 +260,7 @@ impl Rules {
             writer.set_computed(&collection, computed)?;
             writer.set_checks(&collection, checks)?;
             writer.set_unique_together(&collection, groups)?;
+            writer.set_triggers(&collection, triggers)?;
             writer.commit()
         };
         let task =

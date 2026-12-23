@@ -11,7 +11,7 @@ use super::count;
 use super::expr::{Expr, Links, Row};
 use super::group::Groups;
 use super::plan::{Access, Count, KeyRange, row_limit, tree_name};
-use crate::database::{Snapshot, damaged_schema};
+use crate::database::{View, damaged_schema};
 use crate::record::Reader;
 use crate::{Appointment, Choices, Collection, Field, File, Result, Value, keys};
 
@@ -51,7 +51,7 @@ pub(super) enum Operator<'q> {
 }
 
 pub(crate) fn execute<'w>(
-    snapshot: &Snapshot,
+    snapshot: &dyn View,
     bound: &Bound<'_>,
     access: &Access,
     links: &Links<'_>,
@@ -103,7 +103,7 @@ const ID_SIZE: usize = size_of::<KeyRange>() + 64;
 /// Collects the ids of the records that match all `filters`, in key order. It returns `None`
 /// when there are more than `limit`, or more than the memory of the query holds.
 pub(crate) fn matching_ids(
-    snapshot: &Snapshot,
+    snapshot: &dyn View,
     source: &Collection,
     access: &Access,
     filters: &[Expr],
@@ -139,7 +139,7 @@ pub(crate) fn matching_ids(
 
 /// Reads the rows of an access path until `visit` returns `false`.
 fn scan(
-    snapshot: &Snapshot,
+    snapshot: &dyn View,
     source: &Collection,
     access: &Access,
     needed: &[bool],

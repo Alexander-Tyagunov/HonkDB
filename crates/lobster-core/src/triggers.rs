@@ -1,0 +1,340 @@
+//! Triggers: writes that the database does itself after a write of a record.
+//!
+//! A trigger is one line of LobsterQuery in the schema. It runs in the same transaction, so its
+//! error stops the complete change. It cannot use files, the network or a loop, and it has limits.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lobster_store::{Feature, Tree};
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::validate_name;
+use crate::database::View;
+use crate::error::InputError;
+use crate::query::{On, Rule, Write, rule};
+use crate::writer::Writer;
+use crate::{Catalog, Collection, Error, QueryOptions, Result, Value};
+
+/// The most triggers of a collection.
+const MAX_TRIGGERS: usize = 100;
+/// The most bytes of a rule.
+const MAX_RULE: usize = 4000;
+/// A trigger can start another one. A chain has at most this many of them.
+const MAX_STEPS: usize = 8;
+/// The most records that a chain can change.
+const MAX_CHANGED: usize = 10_000;
+/// The longest time of a chain.
+const MAX_TIME: Duration = Duration::from_secs(1);
+/// The most memory of a search in a chain.
+const MAX_MEMORY: usize = 64 << 20;
+/// [`TriggerRun::changed`] has at most this many ids.
+const MAX_IDS: usize = 100;
+
+/// A rule that writes after each write to a collection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trigger {
+    /// The name in errors and in results.
+    pub name: String,
+    /// When it runs and what it does, for example
+    /// `on update when status = "paid" do insert payments { order: id, amount: total }`.
+    pub rule: String,
+}
+
+impl fmt::Display for Trigger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "trigger {}: {}", self.name, self.rule)
+    }
+}
+
+/// What a trigger did in one change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriggerRun {
+    /// The collection of the trigger.
+    pub collection: String,
+    /// The name of the trigger.
+    pub trigger: String,
+    /// How many times it ran.
+    pub times: u64,
+    /// How many writes it made.
+    pub writes: u64,
+    /// The first records that it wrote: ids by collection.
+    pub changed: BTreeMap<String, Vec<u64>>,
+}
+
+/// The triggers of the change that is open now.
+#[derive(Debug, Default)]
+pub(crate) struct Triggers {
+    /// An undo and a purge write exact states, so no trigger runs.
+    pub(crate) are_off: bool,
+    /// The collection and the position of each trigger that runs now.
+    running: Vec<(usize, usize)>,
+    /// The start of the chain, and the records that it changed.
+    started: Option<Instant>,
+    changed: usize,
+    /// The time of all chains, and its limit.
+    used: Duration,
+    limit: Option<Duration>,
+    runs: Vec<TriggerRun>,
+}
+
+/// A trigger with a parsed rule.
+pub(crate) struct Ready {
+    name: String,
+    rule: Rule,
+}
+
+impl Catalog {
+    /// Checks the names and the types in the triggers of a collection.
+    pub(crate) fn triggers(
+        &self,
+        collection: &Collection,
+    ) -> std::result::Result<Vec<Ready>, InputError> {
+        let all = &collection.triggers;
+        if all.len() > MAX_TRIGGERS {
+            let error = format!("{} can have at most {MAX_TRIGGERS} triggers", collection.name);
+            return Err(InputError::new(error));
+        }
+        let mut ready = Vec::with_capacity(all.len());
+        for (i, trigger) in all.iter().enumerate() {
+            validate_name(&trigger.name)?;
+            let wrong = |error: InputError| InputError {
+                message: format!(
+                    "the trigger '{}' of {}: {}",
+                    trigger.name, collection.name, error.message
+                ),
+                // The place is in the rule and not in a query.
+                span: None,
+                ..error
+            };
+            if all[..i].iter().any(|other| other.name == trigger.name) {
+                return Err(wrong(InputError::new("another trigger has the same name")));
+            }
+            // An agent reads one line for each trigger.
+            if trigger.rule.len() > MAX_RULE || trigger.rule.chars().any(char::is_control) {
+                let hint = format!("use one line with at most {MAX_RULE} bytes");
+                return Err(wrong(InputError::new("the text is wrong").hint(hint)));
+            }
+            let mut rule = rule(&trigger.rule).map_err(wrong)?;
+            rule.check(self, collection).map_err(wrong)?;
+            ready.push(Ready { name: trigger.name.clone(), rule });
+        }
+        Ok(ready)
+    }
+}
+
+impl View for Writer<'_> {
+    fn tree(&self, name: &str) -> Result<Tree<'_>> {
+        Ok(self.txn.tree(name)?)
+    }
+}
+
+impl Writer<'_> {
+    /// Replaces the triggers of a collection. They run from the next write on, in this order.
+    pub fn set_triggers(&mut self, collection: &str, triggers: Vec<Trigger>) -> Result<()> {
+        let c = self.catalog.position(collection)?;
+        let new = Collection { triggers, ..self.catalog.collections[c].clone() };
+        self.catalog.triggers(&new)?;
+        if new == self.catalog.collections[c] {
+            return Ok(());
+        }
+        if !new.triggers.is_empty() {
+            // Older programs would not run them.
+            self.txn.use_feature(Feature::Triggers)?;
+        }
+        self.catalog.collections[c] = new;
+        self.change_schema();
+        Ok(())
+    }
+
+    /// Lets all triggers of this change together use at most this time. Without it, only each chain
+    /// has a limit, so a long import can finish.
+    pub fn limit_triggers(&mut self, time: Duration) {
+        self.change.triggers.limit = Some(time);
+    }
+
+    /// What the triggers did in this change, in the order of their first run.
+    pub fn trigger_runs(&self) -> &[TriggerRun] {
+        &self.change.triggers.runs
+    }
+
+    pub(crate) fn has_triggers(&self, c: usize) -> bool {
+        !self.change.triggers.are_off && !self.catalog.collections[c].triggers.is_empty()
+    }
+
+    /// Runs the triggers of a record after its write.
+    pub(crate) fn fire(
+        &mut self,
+        c: usize,
+        on: On,
+        id: u64,
+        old: Option<&[Value<'static>]>,
+        new: Option<&[Value<'static>]>,
+    ) -> Result<()> {
+        if !self.has_triggers(c) {
+            return Ok(());
+        }
+        self.load_formulas(c)?;
+        let all = Arc::clone(&self.formulas[&c].triggers);
+        for (i, Ready { name, rule }) in all.iter().enumerate() {
+            // A trigger does not start itself, also not over another one.
+            if !rule.is_on(on) || self.change.triggers.running.contains(&(c, i)) {
+                continue;
+            }
+            let state = &mut self.change.triggers;
+            let is_first = state.running.is_empty();
+            if is_first {
+                (state.started, state.changed) = (Some(Instant::now()), 0);
+            }
+            let result = self.run_trigger((c, i), name, rule, (id, old, new));
+            let state = &mut self.change.triggers;
+            if is_first && let Some(started) = state.started.take() {
+                state.used += started.elapsed();
+            }
+            result.map_err(|error| match error {
+                Error::Input(error) => {
+                    let of = &self.catalog.collections[c].name;
+                    let message = format!("the trigger '{name}' of {of}: {}", error.message);
+                    InputError { message, span: None, ..error }.into()
+                }
+                other => other,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn run_trigger(
+        &mut self,
+        (c, i): (usize, usize),
+        name: &str,
+        rule: &Rule,
+        (id, old, new): (u64, Option<&[Value<'static>]>, Option<&[Value<'static>]>),
+    ) -> Result<()> {
+        let event = rule.event(&self.catalog.collections[c], id, old, new);
+        if !rule.applies(&self.catalog, event)? {
+            return Ok(());
+        }
+        let state = &mut self.change.triggers;
+        if state.running.len() >= MAX_STEPS {
+            let error = format!("a chain can have at most {MAX_STEPS} triggers");
+            return Err(InputError::new(error).into());
+        }
+        state.running.push((c, i));
+        let of = &self.catalog.collections[c].name;
+        let same = |run: &TriggerRun| run.trigger == name && run.collection == *of;
+        let place = state.runs.iter().position(same).unwrap_or_else(|| {
+            state.runs.push(TriggerRun {
+                collection: of.clone(),
+                trigger: name.to_owned(),
+                times: 0,
+                writes: 0,
+                changed: BTreeMap::new(),
+            });
+            state.runs.len() - 1
+        });
+        state.runs[place].times += 1;
+        for action in &rule.actions {
+            for read in &action.reads {
+                // The changes of an index wait in memory, and the search must see them.
+                self.write_indexes(*read)?;
+            }
+            let options = QueryOptions {
+                timeout: Some(self.time_left()?),
+                max_memory: MAX_MEMORY,
+                ..QueryOptions::default()
+            };
+            let event = rule.event(&self.catalog.collections[c], id, old, new);
+            let left = MAX_CHANGED - self.change.triggers.changed;
+            let writes = action.writes(self, &self.catalog, Some(event), left, &options)?;
+            self.write_all(writes, place)?;
+        }
+        self.change.triggers.running.pop();
+        Ok(())
+    }
+
+    fn write_all(&mut self, writes: Write, place: usize) -> Result<()> {
+        match writes {
+            Write::Insert(name, given) => {
+                self.count_write()?;
+                let zone = self.catalog.zone()?;
+                let target = self.catalog.collection(&name)?.clone();
+                let mut values = target.defaults(zone)?;
+                let mut is_given = vec![false; values.len()];
+                for (f, value) in given {
+                    values[f] = value;
+                    is_given[f] = true;
+                }
+                self.calculate_defaults(&name, &mut values, |f| is_given[f])?;
+                let id = self.insert(&name, None, &values)?;
+                self.note_write(place, &name, id);
+            }
+            Write::Update(name, ids, set) => {
+                let c = self.catalog.position(&name)?;
+                for id in ids {
+                    // A trigger of an earlier record can delete this one.
+                    if !self.exists(c, id)? {
+                        continue;
+                    }
+                    self.count_write()?;
+                    let record = self.load(c, id)?;
+                    let new = set.of(id, &record, &self.catalog.collections[c].fields)?;
+                    self.update(&name, id, &new)?;
+                    self.note_write(place, &name, id);
+                }
+            }
+            Write::Delete(name, ids) => {
+                let c = self.catalog.position(&name)?;
+                for id in ids {
+                    if !self.exists(c, id)? {
+                        continue;
+                    }
+                    self.count_write()?;
+                    self.delete(&name, id)?;
+                    self.note_write(place, &name, id);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Counts one write of a trigger before it happens.
+    fn count_write(&mut self) -> Result<()> {
+        self.time_left()?;
+        let state = &mut self.change.triggers;
+        state.changed += 1;
+        if state.changed > MAX_CHANGED {
+            let error = format!("one write can change at most {MAX_CHANGED} records with triggers");
+            return Err(InputError::new(error).into());
+        }
+        Ok(())
+    }
+
+    fn note_write(&mut self, place: usize, collection: &str, id: u64) {
+        let run = &mut self.change.triggers.runs[place];
+        run.writes += 1;
+        if run.changed.values().map(Vec::len).sum::<usize>() < MAX_IDS {
+            let ids = run.changed.entry(collection.to_owned()).or_default();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+
+    fn time_left(&self) -> Result<Duration> {
+        let state = &self.change.triggers;
+        let elapsed = state.started.map_or(Duration::ZERO, |started| started.elapsed());
+        let left = MAX_TIME.checked_sub(elapsed);
+        let left = match state.limit {
+            Some(limit) => left.min(limit.checked_sub(state.used + elapsed)),
+            None => left,
+        };
+        left.filter(|left| !left.is_zero()).ok_or_else(|| {
+            InputError::new("the triggers of this write need too much time")
+                .hint("add an index for their conditions, or send fewer changes at once")
+                .into()
+        })
+    }
+}

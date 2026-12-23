@@ -204,3 +204,38 @@ comparison = sum ( "=" | "==" | "!=" | "<>" | "<" | "<=" | ">" | ">="
 value      = text | number | "true" | "false" | "null" | path | call | "(" expr ")"
 path       = name { "." name }          call = name "(" [ expr { "," expr } ] ")"
 ```
+
+## Triggers
+
+A trigger belongs to a collection. After each write to it, the database makes more writes itself, in
+the same change:
+
+```text
+on update when status = "paid" and old.status != "paid" do insert payments { order: id, amount: total, at: now() }
+on insert do update products where id = new.product set stock = stock - new.quantity
+on delete do delete notes where order = old.id; insert log { text: old.name }
+```
+
+- `on` has one or more of `insert`, `update` and `delete`, with commas between them. `when` is optional.
+- There are three actions: `insert`, `update … where … set …` and `delete … where …`. A `;` is between two
+  of them. To change all records, write `where true`.
+- `new.total` is a field of the record that starts the trigger, after the write, and `old.total` is the
+  field before it. In `when` and in the values of an `insert`, `total` is the same as `new.total`, or
+  as `old.total` after a delete. After `update products` and `delete notes`, a name without a word
+  before it is a field of these records.
+- An event without an old or a new record gives null: `on insert, update when old.total != total` is
+  true for an insert.
+- A trigger uses the fields of its own record and of the records that it changes. A `where` can also
+  follow the links of these records, and it uses indexes as a query does.
+- A field without a value gets its default. All rules of the collection apply.
+- An error in a trigger stops the complete change. The error has the name of the trigger.
+- Triggers run in their order in the list. Each one sees the record as the first write left it.
+- An update that changes nothing starts no trigger. `undo` and `purge` start none too, and an undo takes
+  back what the triggers did.
+- A trigger does not start itself, also not over another one. One write can start a chain of at most
+  8 triggers, which change at most 10,000 records in at most 1 second. All triggers of one request to
+  a server have 5 seconds. Over a limit, nothing is saved.
+
+Set them in the app under Rules, or with `lobster trigger shop.lobster orders pay 'on update …'`. Over the
+server, `set_triggers` needs a token with the role admin. Other clients can try a trigger with `dry_run`.
+The answer of a write lists the triggers that ran.

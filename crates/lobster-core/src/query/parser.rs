@@ -26,7 +26,7 @@ pub(crate) fn formula(text: &str) -> Result<Expr> {
     whole(text, Parser::expr, "the end of the text")
 }
 
-fn whole<T>(text: &str, read: fn(&mut Parser) -> Result<T>, next: &str) -> Result<T> {
+pub(super) fn whole<T>(text: &str, read: fn(&mut Parser) -> Result<T>, next: &str) -> Result<T> {
     if text.len() > MAX_LEN {
         return Err(InputError::new(format!("the query is longer than {MAX_LEN} bytes")));
     }
@@ -59,7 +59,7 @@ pub fn stages(text: &str) -> Result<Vec<Span>> {
     Ok(stages)
 }
 
-struct Parser {
+pub(super) struct Parser {
     tokens: Vec<(Token, Span)>,
     at: usize,
     depth: usize,
@@ -140,7 +140,10 @@ impl Parser {
         })
     }
 
-    fn list<T>(&mut self, mut one: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
+    pub(super) fn list<T>(
+        &mut self,
+        mut one: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<Vec<T>> {
         let mut items = vec![one(self)?];
         while self.eat(",") {
             items.push(one(self)?);
@@ -178,7 +181,7 @@ impl Parser {
         Err(self.unexpected("a number of rows"))
     }
 
-    fn expr(&mut self) -> Result<Expr> {
+    pub(super) fn expr(&mut self) -> Result<Expr> {
         self.binary(0)
     }
 
@@ -334,7 +337,7 @@ impl Parser {
         Ok(Expr { kind, span: start..self.previous_end() })
     }
 
-    fn name(&mut self) -> Result<Name> {
+    pub(super) fn name(&mut self) -> Result<Name> {
         match self.peek() {
             Token::Word(word) => {
                 let name = Name { text: word.clone(), span: self.span() };
@@ -357,13 +360,13 @@ impl Parser {
         self.tokens[self.at.saturating_sub(1)].1.end
     }
 
-    fn eat(&mut self, symbol: &str) -> bool {
+    pub(super) fn eat(&mut self, symbol: &str) -> bool {
         let found = matches!(self.peek(), Token::Symbol(s) if *s == symbol);
         self.at += usize::from(found);
         found
     }
 
-    fn eat_word(&mut self, word: &str) -> bool {
+    pub(super) fn eat_word(&mut self, word: &str) -> bool {
         let found = self.is_word(0, word);
         self.at += usize::from(found);
         found
@@ -373,11 +376,15 @@ impl Parser {
         matches!(self.tokens.get(self.at + ahead), Some((Token::Word(w), _)) if w.eq_ignore_ascii_case(word))
     }
 
-    fn expect(&mut self, symbol: &str) -> Result<()> {
+    pub(super) fn expect(&mut self, symbol: &str) -> Result<()> {
         if self.eat(symbol) { Ok(()) } else { Err(self.unexpected(&format!("'{symbol}'"))) }
     }
 
-    fn unexpected(&self, expected: &str) -> InputError {
+    pub(super) fn is_end(&self) -> bool {
+        *self.peek() == Token::End
+    }
+
+    pub(super) fn unexpected(&self, expected: &str) -> InputError {
         let found = match self.peek() {
             Token::Word(w) | Token::Number(w) => format!("'{w}'"),
             Token::Text(t) => format!("text '{t}'"),

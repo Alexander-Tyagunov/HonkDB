@@ -123,7 +123,7 @@ seed.
 | F7 | Money | one currency for a field done; a currency for each value open |
 | F8 | Files | done |
 | F9 | Trash, history, undo and dry run | done |
-| F10 | Triggers, schedules, webhooks, roles and row rules | open |
+| F10 | Triggers, schedules, webhooks, roles and row rules | triggers done, the others open |
 
 ## 6. Speed
 

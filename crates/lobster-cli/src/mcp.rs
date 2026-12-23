@@ -245,7 +245,7 @@ fn change_fields() -> Json {
             "insert", "update", "delete", "create_collection", "create_index",
             "set_rules", "set_choices", "set_numbers",
             "set_currency", "set_checks", "set_computed",
-            "set_unique_together", "set_time_zone", "undo"
+            "set_unique_together", "set_time_zone", "set_triggers", "undo"
         ] },
         "collection": { "type": "string" },
         "id": { "type": "integer", "description": "For update and delete" },
@@ -310,6 +310,21 @@ fn change_fields() -> Json {
                     "message": { "type": "string", "description": "The error for a wrong record" }
                 },
                 "required": ["condition"]
+            }
+        },
+        "triggers": {
+            "type": "array",
+            "description": "For set_triggers, which replaces all triggers of the collection. Only the owner can save them; anyone can try them with dry_run, together with a record that starts them",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "rule": {
+                        "type": "string",
+                        "description": "Such as: on update when status = \"paid\" and old.status != \"paid\" do insert payments { order: id, amount: total }. Other actions: update stock where id = new.product set count = count - new.quantity, and delete notes where order = old.id. A ; is between two actions"
+                    }
+                },
+                "required": ["name", "rule"]
             }
         },
         "currency": {

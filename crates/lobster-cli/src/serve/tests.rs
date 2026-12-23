@@ -514,6 +514,35 @@ async fn a_client_can_use_choices_and_automatic_numbers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_can_try_a_trigger_and_only_an_admin_can_save_it() {
+    let server = Server::start().await;
+    let write = async |role: Role, changes: Json, dry_run: bool| {
+        let body = json!({ "changes": changes, "dry_run": dry_run }).to_string();
+        server.send(role, "POST", "/v1/write", &body).await
+    };
+    let rule = "on insert do insert items { name: lower(name) }";
+    let set = json!({ "op": "set_triggers", "collection": "items",
+        "triggers": [{ "name": "twice", "rule": rule }] });
+    let lamp = json!({ "op": "insert", "collection": "items",
+        "record": { "name": "Lamp" } });
+    let (status, body) = write(Role::Write, json!([set, lamp]), true).await;
+    assert_eq!(status, 200, "{body}");
+    let ran =
+        r#""trigger":"twice","collection":"items","times":1,"writes":1,"changed":{"items":[2]}"#;
+    assert!(body.contains(ran), "{body}");
+    assert!(body.contains(r#""id":2"#), "{body}");
+    let (status, body) = write(Role::Write, json!([set]), false).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("only the owner can save triggers"), "{body}");
+    assert_eq!(write(Role::Admin, json!([set]), false).await.0, 200);
+    let (_, body) = write(Role::Write, json!([lamp]), false).await;
+    assert!(body.contains(ran), "{body}");
+    let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
+    assert!(text.contains(&format!("trigger twice: {rule}")), "{text}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_can_write_query_and_make_a_backup() {
     let server = Server::start().await;
     let (status, body) = server.insert(Role::Write, "lamp").await;

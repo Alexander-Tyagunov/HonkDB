@@ -192,11 +192,13 @@ orders as of "2026-12-01" | agg sum(total)
   agent gave. No command changes a line of the history.
 - Only the owner can purge or shorten the history. An agent with write access cannot hide what it did.
 
-## Triggers (S)
+## Triggers (S), done
+
+The language is in [lobsterquery.md](lobsterquery.md#triggers).
 
 ```
-on update orders when status = "paid" and old.status != "paid"
-  insert payments { order: id, amount: total, at: now() }
+on update when status = "paid" and old.status != "paid"
+do insert payments { order: id, amount: total, at: now() }
 ```
 
 - A trigger is LobsterQuery with a write, and not a script. It cannot use the network, files or a

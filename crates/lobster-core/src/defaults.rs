@@ -4,7 +4,7 @@ use crate::conditions::check_text;
 use crate::error::InputError;
 use crate::query::Formula;
 use crate::writer::Writer;
-use crate::{Catalog, Collection, Field, Result, Value};
+use crate::{Catalog, Collection, Field, Result, Value, Zone};
 
 impl Catalog {
     /// Checks the types in the calculated defaults, and gives their fields and expressions.
@@ -28,6 +28,21 @@ impl Catalog {
             all.push((f, formula));
         }
         Ok(all)
+    }
+}
+
+impl Field {
+    /// Changes a calculated value to the type of the field.
+    pub(crate) fn take(
+        &self,
+        value: Value<'static>,
+        zone: Zone,
+    ) -> std::result::Result<Value<'static>, InputError> {
+        if value.is_null() || value.fits(&self.ty) {
+            return Ok(value);
+        }
+        // For example an int for a decimal, or a decimal with too many digits for a price.
+        Ok(Value::from_text(&value.to_string(), &self.ty, zone)?.into_owned())
     }
 }
 
@@ -85,14 +100,7 @@ impl Writer<'_> {
             };
             // The expression cannot use the id.
             let value = formula.value(0, values).map_err(|error| wrong(error.to_string()))?;
-            values[*f] = if value.is_null() || value.fits(&field.ty) {
-                value
-            } else {
-                // For example an int for a decimal, or a decimal with too many digits for a price.
-                let text = value.to_string();
-                let value = Value::from_text(&text, &field.ty, zone);
-                value.map_err(|error| wrong(error.to_string()))?.into_owned()
-            };
+            values[*f] = field.take(value, zone).map_err(|error| wrong(error.to_string()))?;
         }
         Ok(())
     }

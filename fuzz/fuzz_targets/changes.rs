@@ -3,7 +3,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::{
-    Check, Collection, Computed, Database, Field, History, QueryOptions, Snapshot, Type,
+    Check, Collection, Computed, Database, Field, History, QueryOptions, Snapshot, Trigger, Type,
 };
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
@@ -55,6 +55,12 @@ fuzz_target!(|bytes: &[u8]| {
     writer.set_unique_together("t", vec![vec!["d".into(), "j".into()]]).unwrap();
     let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
     writer.set_computed("u", vec![twice]).unwrap();
+    let rules = [
+        "on insert, update when a > 50 do insert u { a: a - 1, b: today() }",
+        "on delete do update t where g = old.id set a = a + 1; delete u where a = old.a",
+    ];
+    let triggers = rules.map(|rule| Trigger { name: rule[3..6].into(), rule: rule.into() });
+    writer.set_triggers("t", triggers.to_vec()).unwrap();
     writer.set_history(Some(History { days: Some(30) })).unwrap();
     writer.commit().unwrap();
     let mut states = Vec::new();
