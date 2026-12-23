@@ -1,0 +1,126 @@
+//! Runs random operations on the store and on a `BTreeMap`, and compares them.
+
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::{Rng, TempDb};
+use lobster_store::{Direction, MAX_KEY_LEN, Store, Tree};
+
+type Model = BTreeMap<Vec<u8>, Vec<u8>>;
+
+fn random_key(rng: &mut Rng) -> Vec<u8> {
+    let id = rng.below(3000);
+    let mut key = format!("k{id}").into_bytes();
+    // Long keys make branch pages split and merge.
+    if id.is_multiple_of(5) {
+        key.resize(20 + (id as usize * 7) % (MAX_KEY_LEN - 19), b'x');
+    }
+    key
+}
+
+fn random_value(rng: &mut Rng) -> Vec<u8> {
+    let len = match rng.below(20) {
+        0 => rng.below(20_000),
+        1..4 => rng.below(1_500),
+        _ => rng.below(60),
+    };
+    vec![rng.next() as u8; len as usize]
+}
+
+fn assert_same(tree: &Tree<'_>, model: &Model, rng: &mut Rng) {
+    assert_eq!(tree.len(), model.len() as u64);
+    assert_range(tree, model, &[], None);
+    for _ in 0..10 {
+        let (a, b) = (random_key(rng), random_key(rng));
+        assert_range(tree, model, &a.clone().min(b.clone()), Some(&a.max(b)));
+        let key = random_key(rng);
+        assert_eq!(tree.get(&key).unwrap().as_deref(), model.get(&key).map(Vec::as_slice));
+    }
+}
+
+fn assert_range(tree: &Tree<'_>, model: &Model, start: &[u8], end: Option<&[u8]>) {
+    let in_range = |k: &[u8]| k >= start && end.is_none_or(|end| k < end);
+    let mut expected: Vec<_> = model.iter().filter(|(k, _)| in_range(k)).collect();
+    for direction in [Direction::Forward, Direction::Reverse] {
+        let mut range = tree.range(start, end, direction).unwrap();
+        for (key, value) in &expected {
+            let entry = range.next_entry().unwrap().expect("the store has fewer keys");
+            assert_eq!(entry.key(), key.as_slice());
+            assert_eq!(&*entry.value().unwrap(), value.as_slice());
+        }
+        assert!(range.next_entry().unwrap().is_none());
+        expected.reverse();
+    }
+}
+
+fn run(seed: u64) {
+    let db = TempDb::new(&format!("model-{seed}"));
+    let mut rng = Rng(seed);
+    let mut models = [Model::new(), Model::new()];
+    drop(Store::create(db.path()).unwrap());
+
+    for round in 0..12 {
+        // A small cache makes the test read pages back from the file.
+        let store = Store::open_with_cache(db.path(), 64).unwrap();
+        for _ in 0..4 {
+            let mut next = models.clone();
+            let mut txn = store.write().unwrap();
+            // Later rounds delete more, so the trees shrink to almost nothing.
+            let delete_percent = if round < 6 { 20 } else { 75 };
+            for _ in 0..rng.below(1200) {
+                let which = rng.below(2) as usize;
+                let (name, model) = (["a", "b"][which], &mut next[which]);
+                let key = random_key(&mut rng);
+                if rng.below(100) < delete_percent {
+                    let existed = model.remove(&key).is_some();
+                    assert_eq!(txn.delete(name, &key).unwrap(), existed);
+                } else {
+                    let value = random_value(&mut rng);
+                    let added = txn.put(name, &key, &value).unwrap();
+                    assert_eq!(added, model.insert(key, value).is_none());
+                }
+            }
+            assert_same(&txn.tree("a").unwrap(), &next[0], &mut rng);
+            if rng.below(4) > 0 {
+                txn.commit().unwrap();
+                models = next;
+            }
+        }
+        store.check().unwrap();
+        let snapshot = store.read().unwrap();
+        for (name, model) in ["a", "b"].iter().zip(&models) {
+            assert_same(&snapshot.tree(name).unwrap(), model, &mut rng);
+        }
+    }
+}
+
+#[test]
+fn matches_a_btree_map_seed_1() {
+    run(0x1057_E12D);
+}
+
+#[test]
+fn matches_a_btree_map_seed_2() {
+    run(0xC1A7_5EED);
+}
+
+#[test]
+fn matches_a_btree_map_seed_3() {
+    run(0x5EA_F00D);
+}
+
+#[test]
+fn estimate_is_close_for_a_large_tree() {
+    let db = TempDb::new("estimate");
+    let store = Store::create(db.path()).unwrap();
+    let mut txn = store.write().unwrap();
+    for i in 0..50_000u32 {
+        txn.put("t", &i.to_be_bytes(), b"value").unwrap();
+    }
+    let tree = txn.tree("t").unwrap();
+    let estimate = tree.estimate(&10_000u32.to_be_bytes(), Some(&20_000u32.to_be_bytes()));
+    assert!((8_000..12_000).contains(&estimate.unwrap()));
+}
