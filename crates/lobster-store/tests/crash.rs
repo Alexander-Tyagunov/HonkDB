@@ -139,3 +139,23 @@ fn a_second_open_is_refused() {
     let _store = Store::create(db.path()).unwrap();
     assert!(matches!(Store::open(db.path()), Err(Error::Locked)));
 }
+
+/// A transaction can add pages at the end of the file and drop them before the commit. The file must
+/// then still have each page that its meta page counts, or the next open goes back a commit.
+#[test]
+fn a_commit_survives_dropped_pages_at_the_end_of_the_file() {
+    let db = TempDb::new("dropped-pages");
+    let store = Store::create(db.path()).unwrap();
+    for round in 0..20u32 {
+        let mut txn = store.write().unwrap();
+        txn.put("t", &round.to_be_bytes(), b"stays").unwrap();
+        txn.put("t", b"large", &vec![1; 40_000 * (round as usize + 1)]).unwrap();
+        txn.delete("t", b"large").unwrap();
+        txn.commit().unwrap();
+        let copy = TempDb::new("dropped-pages-copy");
+        std::fs::copy(db.path(), copy.path()).unwrap();
+        let copy = Store::open(copy.path()).unwrap();
+        copy.check().unwrap();
+        assert_eq!(copy.read().unwrap().tree("t").unwrap().len(), u64::from(round) + 1);
+    }
+}
