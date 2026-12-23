@@ -45,7 +45,7 @@ pub(super) enum Operator<'q> {
     Take(u64),
     Skip(u64),
     Sort { keys: &'q [(Expr, bool)], limit: Option<usize>, rows: Vec<(Vec<u8>, Values)>, seen: u64 },
-    Aggregate(Groups<'q>),
+    Aggregate(Box<Groups<'q>>),
 }
 
 pub(crate) fn execute<'w>(
@@ -268,7 +268,7 @@ fn operator<'q>(stage: &'q Stage, next: &[Stage]) -> Operator<'q> {
             let limit = row_limit(next).and_then(|n| usize::try_from(n).ok());
             Operator::Sort { keys, limit, rows: Vec::new(), seen: 0 }
         }
-        Stage::Aggregate { keys, aggs } => Operator::Aggregate(Groups::new(keys, aggs)),
+        Stage::Aggregate { keys, aggs } => Operator::Aggregate(Box::new(Groups::new(keys, aggs))),
     }
 }
 

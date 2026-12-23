@@ -15,6 +15,9 @@ const SEARCH_ALL: usize = 8;
 /// The most stored bytes to remember for a group.
 const MAX_KNOWN: usize = 64;
 
+/// The most links to remember with their group.
+const MAX_LINKED: usize = 1 << 16;
+
 /// The groups of an aggregate, in the order of their first rows.
 pub(super) struct Groups<'q> {
     keys: &'q [Expr],
@@ -32,6 +35,10 @@ pub(super) struct Groups<'q> {
     known: Vec<(Vec<u8>, usize)>,
     /// The position of each group with an int as its only key, such as a link.
     ints: HashMap<i64, usize>,
+    /// The link, when the only key is a field of a linked record: `group customer.country`.
+    link: Option<usize>,
+    /// The group of each id in this link. Thus each linked record is read one time.
+    linked: HashMap<i64, usize>,
 }
 
 struct Group {
@@ -41,9 +48,10 @@ struct Group {
 
 impl<'q> Groups<'q> {
     pub(super) fn new(keys: &'q [Expr], aggs: &'q [Agg]) -> Self {
-        let column = match keys {
-            [Expr::Column(column, hops)] if hops.is_empty() => Some(*column),
-            _ => None,
+        let (column, link) = match keys {
+            [Expr::Column(column, hops)] if hops.is_empty() => (Some(*column), None),
+            [Expr::Column(column, _)] => (None, Some(*column)),
+            _ => (None, None),
         };
         let mut groups = Self {
             keys,
@@ -55,6 +63,8 @@ impl<'q> Groups<'q> {
             known: Vec::new(),
             states: Vec::new(),
             ints: HashMap::new(),
+            link,
+            linked: HashMap::new(),
         };
         if keys.is_empty() {
             // Without keys there is always one result row.
@@ -87,6 +97,27 @@ impl<'q> Groups<'q> {
 
     /// Finds the group of a row, or adds it.
     fn find(&mut self, row: &impl Row, links: &Links<'_>, budget: &mut Budget) -> Result<usize> {
+        let Some(link) = self.link else { return self.find_by_key(row, links, budget) };
+        let Value::Int(id) = row.column(link)? else {
+            return self.find_by_key(row, links, budget);
+        };
+        if let Some(i) = self.linked.get(&id) {
+            return Ok(*i);
+        }
+        let i = self.find_by_key(row, links, budget)?;
+        if self.linked.len() < MAX_LINKED {
+            budget.take(size_of::<(i64, usize)>())?;
+            self.linked.insert(id, i);
+        }
+        Ok(i)
+    }
+
+    fn find_by_key(
+        &mut self,
+        row: &impl Row,
+        links: &Links<'_>,
+        budget: &mut Budget,
+    ) -> Result<usize> {
         let stored = self.column.and_then(|column| row.stored(column));
         if let Some(stored) = stored
             && let Some((_, i)) = self.known.iter().find(|(bytes, _)| bytes == stored)
@@ -156,6 +187,7 @@ impl<'q> Groups<'q> {
     pub(super) fn finish(&mut self) -> impl Iterator<Item = Result<(usize, Values)>> + use<> {
         self.positions = HashMap::new();
         self.ints = HashMap::new();
+        self.linked = HashMap::new();
         let list = std::mem::take(&mut self.list);
         let mut states = std::mem::take(&mut self.states).into_iter();
         let count = self.aggs.len();
