@@ -20,6 +20,8 @@ pub(super) struct Groups<'q> {
     keys: &'q [Expr],
     aggs: &'q [Agg],
     list: Vec<Group>,
+    /// The totals of all groups, one group after the other. One list is faster than one for each group.
+    states: Vec<AggState>,
     /// The position of each group, when there are more than `SEARCH_ALL`.
     positions: HashMap<Vec<u8>, usize>,
     /// The key of the current row. It stays here, so that a row needs no new memory.
@@ -28,12 +30,13 @@ pub(super) struct Groups<'q> {
     column: Option<usize>,
     /// For stored bytes of this column: their group. It makes the first groups fast to find.
     known: Vec<(Vec<u8>, usize)>,
+    /// The position of each group with an int as its only key, such as a link.
+    ints: HashMap<i64, usize>,
 }
 
 struct Group {
     key: Vec<u8>,
     values: Values,
-    states: Vec<AggState>,
 }
 
 impl<'q> Groups<'q> {
@@ -50,6 +53,8 @@ impl<'q> Groups<'q> {
             key: Vec::new(),
             column,
             known: Vec::new(),
+            states: Vec::new(),
+            ints: HashMap::new(),
         };
         if keys.is_empty() {
             // Without keys there is always one result row.
@@ -61,8 +66,8 @@ impl<'q> Groups<'q> {
     /// Adds a group with the current key.
     fn insert(&mut self, values: Values) {
         let state = |agg: &Agg| AggState { func: agg.func, count: 0, value: Value::Null };
-        let states = self.aggs.iter().map(state).collect();
-        self.list.push(Group { key: self.key.clone(), values, states });
+        self.states.extend(self.aggs.iter().map(state));
+        self.list.push(Group { key: self.key.clone(), values });
         if self.list.len() > SEARCH_ALL {
             // The first time, all groups are missing.
             let known = self.positions.len();
@@ -89,8 +94,16 @@ impl<'q> Groups<'q> {
             return Ok(*i);
         }
         self.key.clear();
+        let mut int = None;
         for expr in self.keys {
-            keys::encode(&expr.eval(row, links)?, &mut self.key);
+            let value = expr.eval(row, links)?;
+            if let (Value::Int(v), 1) = (&value, self.keys.len()) {
+                if let Some(i) = self.ints.get(v) {
+                    return Ok(*i);
+                }
+                int = Some(*v);
+            }
+            keys::encode(&value, &mut self.key);
         }
         let i = match self.position() {
             Some(i) => i,
@@ -99,12 +112,16 @@ impl<'q> Groups<'q> {
                 let values = values.collect::<Result<Values>>()?;
                 let states = self.aggs.len() * size_of::<AggState>();
                 // The list and the positions each have the key.
-                let position = self.key.len() + size_of::<(Vec<u8>, usize)>();
+                let position =
+                    self.key.len() + size_of::<(Vec<u8>, usize)>() + size_of::<(i64, usize)>();
                 budget.take(size_of_row(&self.key, &values) + states + position)?;
                 self.insert(values);
                 self.list.len() - 1
             }
         };
+        if let Some(int) = int {
+            self.ints.insert(int, i);
+        }
         // With many groups, a look at the stored bytes would only cost time.
         if self.list.len() > SEARCH_ALL {
             self.column = None;
@@ -125,7 +142,8 @@ impl<'q> Groups<'q> {
         budget: &mut Budget,
     ) -> Result<()> {
         let i = self.find(row, links, budget)?;
-        for (agg, state) in self.aggs.iter().zip(&mut self.list[i].states) {
+        let first = i * self.aggs.len();
+        for (agg, state) in self.aggs.iter().zip(&mut self.states[first..]) {
             match &agg.arg {
                 Some(expr) => state.add(&expr.eval(row, links)?, budget)?,
                 None => state.count += 1,
@@ -137,12 +155,17 @@ impl<'q> Groups<'q> {
     /// Gives the result rows in key order, each with the memory that it gives back.
     pub(super) fn finish(&mut self) -> impl Iterator<Item = Result<(usize, Values)>> + use<> {
         self.positions = HashMap::new();
-        let mut list = std::mem::take(&mut self.list);
-        list.sort_unstable_by(|a, b| a.key.cmp(&b.key));
-        list.into_iter().map(|group| {
+        self.ints = HashMap::new();
+        let list = std::mem::take(&mut self.list);
+        let mut states = std::mem::take(&mut self.states).into_iter();
+        let count = self.aggs.len();
+        let mut groups: Vec<(Group, Vec<AggState>)> =
+            list.into_iter().map(|group| (group, states.by_ref().take(count).collect())).collect();
+        groups.sort_unstable_by(|a, b| a.0.key.cmp(&b.0.key));
+        groups.into_iter().map(|(group, states)| {
             let size = size_of_row(&group.key, &group.values);
             let mut row = group.values;
-            for state in group.states {
+            for state in states {
                 row.push(state.finish()?);
             }
             Ok((size, row))
