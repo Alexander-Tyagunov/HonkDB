@@ -273,6 +273,29 @@ async fn a_request_without_a_body_cannot_announce_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_query_that_needs_too_much_memory_fails_alone() {
+    let server = Server::start().await;
+    // The rows need 300 MiB, and the complete server has 256 MiB.
+    let text = "x".repeat(1 << 20);
+    let record = json!({ "name": text });
+    let mut writer = server.db.write().unwrap();
+    for _ in 0..300 {
+        writer.insert_json("items", record.as_object().unwrap()).unwrap();
+    }
+    writer.commit().unwrap();
+    let large = json!({ "query": "items | sort name", "max_rows": 1000 }).to_string();
+    let small = json!({ "query": "items | agg n = count()" }).to_string();
+    let send = |body| server.send(Role::Read, "POST", "/v1/query", body);
+    let (first, second, other) = tokio::join!(send(&large), send(&large), send(&small));
+    for (status, answer) in [first, second] {
+        assert_eq!(status, 400, "{answer}");
+        assert!(answer.contains("memory"), "{answer}");
+    }
+    assert_eq!(other.0, 200);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_does_not_read_loses_its_connection() {
     let server = Server::start().await;
     let text = "x".repeat(1 << 20);

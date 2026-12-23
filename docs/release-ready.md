@@ -70,7 +70,7 @@ account.
 |---|---|---|---|---|
 | S1 | T | `lobster serve` owns the file. A second process cannot open it | `tests/server.rs` | done |
 | S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | `tests/load.rs` with `LOAD_SECONDS=600` in a container with 1 GiB: 6,390 requests for each second | done |
-| S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address | part: no server test for the time and memory of a query |
+| S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address, a query that needs too much memory | part: no server test for the time of a query |
 | S4 | T | A stop signal ends the running requests, and then closes the file | `serve/tests.rs` | done |
 | S5 | T | The program listens on `127.0.0.1`. Another address needs TLS, or a flag that names the danger. The container listens on all its addresses and has the same rule | `tests/server.rs`, and CI for the container | done |
 | S6 | T | `/healthz` and `/readyz` work without a token and give no data | `serve/tests.rs` | done |
@@ -93,7 +93,7 @@ account.
 | X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | [proposal](encryption.md) | part: no approval, no review, no code |
 | X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` on each push and each day | part: 4 libraries have no maintainer. Each has an end date in `deny.toml` |
 | X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
-| X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes in CI, and one run until 30 minutes give no new coverage | logs | part: 10 minutes for three targets, not in CI |
+| X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes in CI, and one run until 30 minutes give no new coverage | December 2026, 30 minutes for each target without a finding: 3.2 million files, 18.2 million queries, 1.4 million imports, 9.7 million lists of changes | part: coverage still grew at the end, and CI only builds the targets |
 | X9 | T | An independent review of the network protocol, the tokens and each cryptographic design | [review of the server](reviews/server.md), by an AI agent that did not write the code | part: no person from outside |
 | X10 | R | Releases have checksums, a signature, a list of components (SBOM) and a build record | release job | open |
 
