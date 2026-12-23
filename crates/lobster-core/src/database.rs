@@ -91,13 +91,26 @@ impl Database {
     /// The copy has the name `path` with `.partial` until the check is complete. Thus a file with
     /// the name `path` is always a good backup.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<CheckReport> {
-        let path = path.as_ref();
+        self.copy_to(path.as_ref(), |to| self.store.backup(to))
+    }
+
+    /// Writes the last commit to a new file as [`Self::backup`] does, but in the newest format and
+    /// without free pages.
+    pub(crate) fn rebuild(&self, path: &Path) -> Result<CheckReport> {
+        self.copy_to(path, |to| self.store.rebuild(to))
+    }
+
+    fn copy_to(
+        &self,
+        path: &Path,
+        copy: impl FnOnce(&Path) -> lobster_store::Result<Store>,
+    ) -> Result<CheckReport> {
         if path.try_exists().map_err(StoreError::from)? {
             return Err(StoreError::from(io::Error::from(io::ErrorKind::AlreadyExists)).into());
         }
         let mut partial = path.as_os_str().to_owned();
         partial.push(".partial");
-        let copy = Self::new(self.store.backup(&partial)?);
+        let copy = Self::new(copy(partial.as_ref())?);
         let report = copy.check();
         drop(copy);
         let report = report.and_then(|report| {
@@ -111,6 +124,12 @@ impl Database {
             let _ = fs::remove_file(&partial);
         }
         report
+    }
+
+    /// Returns `true` when the file has the first format, which does not have choices and rules.
+    /// [`Self::upgrade`] changes it.
+    pub fn is_old_format(&self) -> bool {
+        self.store.is_old_format()
     }
 
     /// The size and the use of the file. It waits for the current commit.

@@ -26,6 +26,7 @@ mod query;
 mod record;
 mod shared;
 mod time;
+mod upgrade;
 mod value;
 mod writer;
 
@@ -34,8 +35,9 @@ pub use check::CheckReport;
 pub use database::{Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use error::{Error, InputError, Result};
-pub use lobster_store::{Error as StoreError, Storage, Usage, sync_parent};
+pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use query::{Column, QueryOptions, QueryResult, Stats, stages};
 pub use time::{Date, Timestamp};
+pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
 pub use writer::Writer;

@@ -60,6 +60,11 @@ enum Command {
         #[arg(long)]
         replace: bool,
     },
+    /// Write the database again: in the newest file format, and as small as possible
+    ///
+    /// The earlier file does not change. It is kept as DB.before-upgrade.
+    #[command(visible_alias = "compact")]
+    Upgrade { db: PathBuf },
     /// Run one query and print JSON
     Query {
         db: PathBuf,
@@ -121,6 +126,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Restore { backup, db, replace } => {
             backup::restore(&open(&backup)?, &db, replace)?;
         }
+        Command::Upgrade { db } => backup::upgrade(&db)?,
         Command::Query { db, query, max_rows } => {
             return print_query(&open(&db)?, &query, max_rows);
         }

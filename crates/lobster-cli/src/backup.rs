@@ -1,13 +1,12 @@
-//! `lobster backup` and `lobster restore`.
+//! `lobster backup`, `lobster restore` and `lobster upgrade`.
 
 use std::ffi::OsString;
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use lobster_core::{Database, StoreError};
+use lobster_core::{Database, StoreError, replace_file};
 
 pub fn backup(db: &Database, to: &Path) -> Result<()> {
     copy(db, to, to)
@@ -52,12 +51,26 @@ pub fn restore(backup: &Database, db: &Path, replace: bool) -> Result<()> {
     };
     let new = with_suffix(db, ".restore");
     copy(backup, &new, db)?;
-    fs::rename(db, &old)?;
-    if let Err(error) = fs::rename(&new, db) {
-        fs::rename(&old, db)?;
-        return Err(error.into());
-    }
+    replace_file(&new, db, &old)?;
     writeln!(io::stdout(), "the earlier database is now {}", old.display())?;
+    Ok(())
+}
+
+pub fn upgrade(db: &Path) -> Result<()> {
+    let start = Instant::now();
+    let done = Database::upgrade(db).with_context(|| format!("cannot upgrade {}", db.display()))?;
+    let mb = |bytes: u64| bytes as f64 / 1e6;
+    writeln!(
+        io::stdout(),
+        "{}: {} records, checked, {:.1} MB before and {:.1} MB now, in {:.2} s\n\
+         the earlier database is {}. Delete it when you do not need it",
+        db.display(),
+        done.report.records,
+        mb(done.old_bytes),
+        mb(done.new_bytes),
+        start.elapsed().as_secs_f64(),
+        done.old.display()
+    )?;
     Ok(())
 }
 
