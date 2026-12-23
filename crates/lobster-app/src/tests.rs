@@ -321,6 +321,60 @@ fn an_existing_field_gets_an_index() {
 }
 
 #[test]
+fn an_existing_field_gets_choices_and_a_currency() {
+    let mut shop = Shop::new("retype");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        let fields = vec![Field::new("state", Type::String), Field::new("price", Type::Decimal)];
+        writer.create_collection("bills", fields)?;
+        for state in ["draft", "sent"] {
+            writer.insert("bills", None, &[Value::Str(state.into()), Value::Null])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let ty = |field: &str| {
+        let catalog = db.read().unwrap().catalog().clone();
+        let bills = catalog.collection("bills").unwrap();
+        bills.fields.iter().find(|f| f.name == field).unwrap().ty.to_string()
+    };
+    let write = |shop: &mut Shop, label: &str, text: &str| {
+        shop.click(label);
+        shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        shop.ui.get_by_role_and_label(Role::TextInput, label).type_text(text);
+        shop.settle();
+    };
+    shop.go(Action::Browse { collection: "bills".into(), filter: String::new() });
+    shop.click("Rules");
+    shop.ui.get_all_by_role(Role::ComboBox).next().unwrap().click();
+    shop.settle();
+    shop.click("Choice");
+    shop.ui.get_all_by_role(Role::ComboBox).nth(1).unwrap().click();
+    shop.settle();
+    shop.click("Money");
+    write(&mut shop, "Choices, in their order (state)", "draft, paid");
+    shop.click("Save rules");
+    // One record has a text that is not in the list, so nothing changes.
+    assert!(shop.has("sent"));
+    assert_eq!((ty("state"), ty("price")), ("string".into(), "decimal".into()));
+    write(&mut shop, "Choices, in their order (state)", "draft, sent");
+    shop.click("Save rules");
+    assert!(shop.has("Saved the rules of bills"));
+    assert_eq!((ty("state"), ty("price")), ("choice [draft, sent]".into(), "money EUR".into()));
+
+    // A new name for a choice.
+    shop.click("Rules");
+    write(&mut shop, "Choices, in their order (state)", "draft, mailed");
+    assert!(shop.has("Records with 'sent' get"));
+    shop.ui.get_all_by_role(Role::ComboBox).last().unwrap().click();
+    shop.settle();
+    shop.click("mailed");
+    shop.click("Save rules");
+    assert!(shop.has("Saved the rules of bills"));
+    assert_eq!(shop.value("bills | where state = \"mailed\" | agg count()"), "1");
+}
+
+#[test]
 fn an_existing_collection_gets_a_check() {
     let mut shop = Shop::new("rules");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });

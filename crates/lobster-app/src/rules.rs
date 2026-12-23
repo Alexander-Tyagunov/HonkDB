@@ -1,5 +1,5 @@
-//! The dialog for the rules of an existing collection: required and unique fields, checks, and
-//! computed fields.
+//! The dialog for the rules of an existing collection: types, required and unique fields, checks,
+//! and computed fields.
 
 use eframe::egui::{Grid, Id, Key, Modal, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
@@ -7,7 +7,8 @@ use lobster_core::{Catalog, Check, Collection, Computed, Database, Type};
 
 use crate::app::Action;
 use crate::history::BY;
-use crate::schema::{Answer, type_name};
+use crate::retype::Retype;
+use crate::schema::Answer;
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, icon_button, tabs};
@@ -26,6 +27,8 @@ pub struct Rules {
     part: Part,
     /// For each field: its name, `required` and `unique`.
     fields: Vec<(String, bool, bool)>,
+    /// The type of each field.
+    types: Vec<Retype>,
     /// The condition and the message of each check.
     checks: Vec<(String, String)>,
     /// The fields that are unique together, with commas between them.
@@ -46,6 +49,7 @@ impl Rules {
             collection: schema.name.clone(),
             part: Part::Fields,
             fields: schema.fields.iter().map(field).collect(),
+            types: schema.fields.iter().map(Retype::new).collect(),
             checks: schema.checks.iter().map(check).collect(),
             groups: schema.together.iter().map(|g| (g.fields.join(", "), String::new())).collect(),
             computed: schema.computed.iter().map(computed).collect(),
@@ -118,12 +122,12 @@ impl Rules {
     }
 
     fn show_fields(&mut self, ui: &mut Ui, schema: &Collection) {
-        let p = palette(ui);
         let grid = Grid::new("field rules").num_columns(4).min_col_width(110.0);
         grid.spacing([18.0, 8.0]).show(ui, |ui| {
-            for (field, (_, required, unique)) in schema.fields.iter().zip(&mut self.fields) {
+            let rows = self.fields.iter_mut().zip(&mut self.types);
+            for (field, ((_, required, unique), ty)) in schema.fields.iter().zip(rows) {
                 ui.label(&field.name);
-                ui.label(note(type_name(&field.ty), p));
+                ty.show_type(ui);
                 ui.checkbox(required, "Required").on_hover_text("Each record must have a value");
                 // An automatic number is always unique.
                 let can_be_unique = field.auto.is_none() && field.ty != Type::Json;
@@ -134,6 +138,9 @@ impl Rules {
                 ui.end_row();
             }
         });
+        for ty in &mut self.types {
+            ty.show_text(ui);
+        }
     }
 
     /// The rows of the open part, or `None` for the fields.
@@ -187,12 +194,16 @@ impl Rules {
             (!(name.is_empty() && expression.is_empty())).then_some(Computed { name, expression })
         };
         let computed: Vec<Computed> = self.computed.iter().filter_map(field).collect();
+        let types = self.types.clone();
         self.error = None;
         let work = move || {
             let mut writer = db.write()?;
             writer.sign(BY, None);
             for (field, required, unique, default) in fields {
                 writer.set_rules(&collection, &field, required, unique, default)?;
+            }
+            for ty in types {
+                ty.save(&mut writer, &collection)?;
             }
             // The new checks can use the new computed fields, and the old checks the old ones.
             writer.set_computed(&collection, computed)?;

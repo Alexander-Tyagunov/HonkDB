@@ -20,9 +20,9 @@ const SIMPLE_TYPES: [Type; 8] = [
     Type::Json,
 ];
 
-const CHOICE: &str = "Choice";
-const NUMBER: &str = "Automatic number";
-const MONEY: &str = "Money";
+pub const CHOICE: &str = "Choice";
+pub const NUMBER: &str = "Automatic number";
+pub const MONEY: &str = "Money";
 
 /// The name of a type for people.
 pub fn type_name(ty: &Type) -> String {
