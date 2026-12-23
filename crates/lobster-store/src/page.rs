@@ -12,8 +12,11 @@ pub const PAGE_SIZE: usize = 4096;
 pub(crate) const HEADER: usize = 24;
 /// The bytes that are available for slots and cells, or for chain payload.
 pub(crate) const CAPACITY: usize = PAGE_SIZE - HEADER;
-/// The largest cell of the other layouts, with its slot. Four such cells fit in a page, which makes each split legal.
+/// The largest cell of the other layouts, with its slot. Three cells always fit in a page, also with
+/// [`MAX_RESERVED`], which makes each split legal.
 pub(crate) const MAX_CELL: usize = CAPACITY / 4;
+/// The most bytes at the end of a page that a storage can keep for itself.
+pub(crate) const MAX_RESERVED: usize = 64;
 const SLOT: usize = 2;
 const LEAF_CELL_HEADER: usize = 6;
 /// The longest key, in bytes.
@@ -22,7 +25,8 @@ const OVERFLOW_BIT: u32 = 1 << 31;
 
 const _: () = assert!(MAX_KEY_LEN + Layout::Counted.branch_header() + SLOT <= MAX_CELL);
 const _: () = assert!(MAX_KEY_LEN + Layout::Compact.branch_header() + SLOT <= MAX_COMPACT_CELL);
-const _: () = assert!(MAX_COMPACT_CELL <= CAPACITY / 3);
+const _: () = assert!(MAX_COMPACT_CELL <= (CAPACITY - MAX_RESERVED) / 3);
+const _: () = assert!(MAX_CELL <= (CAPACITY - MAX_RESERVED) / 3);
 const _: () = assert!(MAX_KEY_LEN + LEAF_CELL_HEADER + 8 + SLOT <= MAX_CELL);
 
 pub(crate) type PageId = u64;
@@ -54,11 +58,27 @@ impl Page {
         page
     }
 
-    /// Makes an empty tree page.
-    pub(crate) fn node(kind: Kind, layout: Layout) -> Self {
+    /// Makes an empty tree page, with `reserved` bytes at its end that no cell uses.
+    pub(crate) fn node(kind: Kind, layout: Layout, reserved: usize) -> Self {
         let mut page = Self::new(kind);
+        page.0[20] = reserved as u8;
+        page.set_u16(16, page.end() as u16);
         page.0[5] = layout as u8;
         page
+    }
+
+    /// The position after the last cell of a tree page.
+    fn end(&self) -> usize {
+        PAGE_SIZE - self.reserved()
+    }
+
+    pub(crate) fn reserved(&self) -> usize {
+        usize::from(self.0[20])
+    }
+
+    /// The bytes for slots and cells of this tree page.
+    pub(crate) fn capacity(&self) -> usize {
+        self.end() - HEADER
     }
 
     pub(crate) fn layout(&self) -> Layout {
@@ -79,7 +99,7 @@ impl Page {
     ///
     /// A person can make a file with correct checksums and wrong content. Thus the other code
     /// depends on these checks, and not on the checksum.
-    pub(crate) fn from_disk(bytes: [u8; PAGE_SIZE], id: PageId) -> Result<Self> {
+    pub(crate) fn from_disk(bytes: [u8; PAGE_SIZE], id: PageId, reserved: usize) -> Result<Self> {
         let page = Self(bytes);
         // A fuzz test must reach the code after the checksum. An attacker can compute it.
         if !cfg!(fuzzing) && page.u32(0) != page.checksum(id) {
@@ -88,11 +108,12 @@ impl Page {
         let valid = match page.0[4] {
             1 | 2 => {
                 Layout::from_byte(page.0[5]).is_some()
+                    && page.reserved() == reserved
                     && page.cells_in_bounds()
                     && page.keys_in_order()
                     && page.blocks_are_valid()
             }
-            3 | 4 => page.count() <= CAPACITY,
+            3 | 4 => page.count() <= CAPACITY - reserved,
             5 => true,
             _ => false,
         };
@@ -158,7 +179,7 @@ impl Page {
     }
 
     pub(crate) fn used(&self) -> usize {
-        self.count() * SLOT + (PAGE_SIZE - self.heap_start()) - self.garbage()
+        self.count() * SLOT + (self.end() - self.heap_start()) - self.garbage()
     }
 
     pub(crate) fn key(&self, i: usize) -> &[u8] {
@@ -261,7 +282,7 @@ impl Page {
 
     /// Inserts a cell. Returns `false`, with no change, when the page is full.
     pub(crate) fn insert_cell(&mut self, i: usize, cell: &[u8]) -> bool {
-        if self.used() + cell.len() + SLOT > CAPACITY {
+        if self.used() + cell.len() + SLOT > self.capacity() {
             return false;
         }
         let slots_end = HEADER + self.count() * SLOT;
@@ -290,7 +311,7 @@ impl Page {
 
     fn compact(&mut self) {
         let old = self.clone();
-        let mut at = PAGE_SIZE;
+        let mut at = self.end();
         for i in 0..old.count() {
             let cell = old.cell(i);
             at -= cell.len();
@@ -318,25 +339,25 @@ impl Page {
     fn cells_in_bounds(&self) -> bool {
         let heap = self.heap_start();
         // The writer never stores an empty node.
-        if self.count() == 0 || HEADER + self.count() * SLOT > heap || heap > PAGE_SIZE {
+        if self.count() == 0 || HEADER + self.count() * SLOT > heap || heap > self.end() {
             return false;
         }
         let max = if self.layout() == Layout::Compact { MAX_COMPACT_CELL } else { MAX_CELL };
         let mut total = self.garbage();
         for i in 0..self.count() {
             let at = self.slot(i);
-            if at < heap || at + self.cell_header() > PAGE_SIZE {
+            if at < heap || at + self.cell_header() > self.end() {
                 return false;
             }
             let len = self.cell_len(at);
             let key = usize::from(self.u16(at));
-            if at + len > PAGE_SIZE || len + SLOT > max || key > MAX_KEY_LEN {
+            if at + len > self.end() || len + SLOT > max || key > MAX_KEY_LEN {
                 return false;
             }
             total += len;
         }
         // Shared cells would make a page grow when the writer moves its cells.
-        total == PAGE_SIZE - heap
+        total == self.end() - heap
     }
 
     /// In the compact layout, each value of a leaf is a list of ids.

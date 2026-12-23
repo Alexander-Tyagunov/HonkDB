@@ -6,7 +6,8 @@ use std::{fs, io};
 
 use lobster_store::{Error as StoreError, sync_parent};
 
-use crate::{CheckReport, Database, Result};
+use crate::database::{DEFAULT_CACHE, Protect};
+use crate::{CheckReport, Database, Result, Secret};
 
 /// What [`Database::upgrade`] did.
 #[derive(Clone, Debug)]
@@ -28,11 +29,31 @@ impl Database {
     /// No other program can use the database until this returns. When it returns an error, or stops
     /// at any moment, the database at `path` is the earlier one or the complete new one.
     pub fn upgrade(path: impl AsRef<Path>) -> Result<Upgrade> {
+        Self::upgrade_as(path, None)
+    }
+
+    /// The same for an encrypted database. The new file has the same data key.
+    pub fn upgrade_as(path: impl AsRef<Path>, secret: Option<&Secret>) -> Result<Upgrade> {
+        Self::rewrite(path.as_ref(), secret, Protect::Same)
+    }
+
+    /// Writes the database again as [`Self::upgrade`] does, but with a new data key and the secret
+    /// `new`. Without `new`, the new file is not encrypted. The earlier file keeps its protection:
+    /// when it had none, delete it.
+    pub fn protect(
+        path: impl AsRef<Path>,
+        old: Option<&Secret>,
+        new: Option<&Secret>,
+    ) -> Result<Upgrade> {
+        Self::rewrite(path.as_ref(), old, Protect::New(new))
+    }
+
+    fn rewrite(path: &Path, secret: Option<&Secret>, protect: Protect<'_>) -> Result<Upgrade> {
         // A rename of a symbolic link would leave the file at its place.
         let path = fs::canonicalize(path).map_err(StoreError::from)?;
         let old = with_suffix(&path, ".before-upgrade");
         let new = with_suffix(&path, ".upgrade");
-        let db = Self::open(&path)?;
+        let db = Self::open_as(&path, secret, DEFAULT_CACHE)?;
         if old.try_exists().map_err(StoreError::from)? {
             let exists = io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -43,7 +64,7 @@ impl Database {
         // A computer that lost its power leaves a part of a copy, which no one can need.
         let _ = fs::remove_file(with_suffix(&new, ".partial"));
         let _ = fs::remove_file(&new);
-        let report = db.rebuild(&new)?;
+        let report = db.rebuild(&new, protect)?;
         let snapshot = db.read()?;
         let mut records = 0;
         for collection in &snapshot.catalog().collections {

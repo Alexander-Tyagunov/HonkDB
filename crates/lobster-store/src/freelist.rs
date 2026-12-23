@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use crate::file::PageFile;
 use crate::meta::{FIRST_DATA_PAGE, Meta};
-use crate::page::{CAPACITY, Kind, PageId};
+use crate::page::{Kind, PageId};
 use crate::{Error, Result};
 
 /// The batch id for pages that are safe to use now.
@@ -100,11 +100,6 @@ impl Freelist {
         }
         Some(())
     }
-}
-
-/// The number of chain pages for an encoded list.
-pub(crate) fn chain_len(encoded: usize) -> usize {
-    encoded.div_ceil(CAPACITY)
 }
 
 fn encode_batch(out: &mut Vec<u8>, txid: u64, mut pages: Vec<PageId>) {

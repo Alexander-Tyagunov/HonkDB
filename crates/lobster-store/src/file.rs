@@ -20,6 +20,28 @@ pub trait Storage: Send + Sync {
 
     /// Returns after all earlier writes are durable.
     fn sync(&self) -> io::Result<()>;
+
+    /// Writes bytes that are there already to the same place. The bytes on the disk must not change, so
+    /// a power cut during the write does no harm.
+    fn write_again(&self, offset: u64, len: usize) -> io::Result<()> {
+        let mut bytes = vec![0; len];
+        self.read_at(&mut bytes, offset)?;
+        self.write_at(&bytes, offset)
+    }
+
+    /// The bytes at the end of each page that this storage needs for itself, at most 64. The engine
+    /// keeps them 0 and never reads them. A storage that encrypts has the nonce and the tag there. It
+    /// gets only complete pages, and reports a page that somebody changed as
+    /// [`io::ErrorKind::InvalidData`].
+    fn reserved(&self) -> usize {
+        0
+    }
+
+    /// Makes the storage for a copy of this database in an empty file. A storage that encrypts must
+    /// also encrypt the copy.
+    fn for_copy(&self, file: Box<dyn Storage>) -> io::Result<Box<dyn Storage>> {
+        Ok(file)
+    }
 }
 
 impl Storage for File {
@@ -67,8 +89,13 @@ impl PageFile {
 
     pub(crate) fn read(&self, id: PageId) -> Result<Page> {
         let mut bytes = [0; PAGE_SIZE];
-        self.0.read_at(&mut bytes, offset(id)?)?;
-        Page::from_disk(bytes, id)
+        self.0.read_at(&mut bytes, offset(id)?).map_err(damage)?;
+        Page::from_disk(bytes, id, self.0.reserved())
+    }
+
+    /// Writes a page of the file again, without any change.
+    pub(crate) fn write_again(&self, id: PageId) -> Result<()> {
+        self.0.write_again(offset(id)?, PAGE_SIZE).map_err(damage)
     }
 
     /// Writes consecutive pages, starting at `id`.
@@ -79,6 +106,14 @@ impl PageFile {
     pub(crate) fn sync(&self) -> Result<()> {
         Ok(self.0.sync()?)
     }
+}
+
+/// A storage that encrypts finds a changed page before the engine sees it.
+pub(crate) fn damage(error: io::Error) -> Error {
+    if error.kind() == io::ErrorKind::InvalidData {
+        return Error::Corrupt(error.to_string());
+    }
+    error.into()
 }
 
 fn offset(id: PageId) -> Result<u64> {

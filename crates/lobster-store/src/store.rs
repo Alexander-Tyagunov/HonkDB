@@ -7,7 +7,7 @@ use crate::cache::Cache;
 use crate::file::{self, PageFile, Storage, sync_parent};
 use crate::freelist::Freelist;
 use crate::meta::{Meta, OLD_VERSION};
-use crate::page::PAGE_SIZE;
+use crate::page::{MAX_RESERVED, PAGE_SIZE};
 use crate::pages::Disk;
 use crate::snapshot::Snapshots;
 use crate::txn::{ReadTxn, WriteTxn};
@@ -53,10 +53,28 @@ pub(crate) struct WriterState {
 impl Store {
     /// Creates a new file. It is an error if the file exists.
     pub fn create(path: impl AsRef<Path>) -> Result<Self> {
+        Self::create_with(path, Ok)
+    }
+
+    /// The same, but `wrap` can put another storage around the locked file, for example one that
+    /// encrypts. When it fails, there is no file.
+    pub fn create_with(
+        path: impl AsRef<Path>,
+        wrap: impl FnOnce(Box<dyn Storage>) -> Result<Box<dyn Storage>>,
+    ) -> Result<Self> {
         let path = path.as_ref();
-        let store = Self::create_in(Box::new(file::open(path, true)?), DEFAULT_CACHE_PAGES)?;
-        sync_parent(path)?;
-        Ok(store)
+        let file = Box::new(file::open(path, true)?);
+        let store = wrap(file)
+            .and_then(|storage| Self::create_in(storage, DEFAULT_CACHE_PAGES))
+            .and_then(|store| {
+                sync_parent(path)?;
+                Ok(store)
+            });
+        if store.is_err() {
+            // This function made the file. The first error is the one to report.
+            let _ = std::fs::remove_file(path);
+        }
+        store
     }
 
     /// Opens a file and takes an exclusive lock on it.
@@ -66,7 +84,21 @@ impl Store {
 
     /// Opens a file with a page cache of `pages` pages of 4 KiB.
     pub fn open_with_cache(path: impl AsRef<Path>, pages: usize) -> Result<Self> {
-        Self::open_in(Box::new(file::open(path.as_ref(), false)?), pages)
+        Self::open_with(path, pages, Ok)
+    }
+
+    /// The same, but `wrap` can put another storage around the locked file.
+    pub fn open_with(
+        path: impl AsRef<Path>,
+        pages: usize,
+        wrap: impl FnOnce(Box<dyn Storage>) -> Result<Box<dyn Storage>>,
+    ) -> Result<Self> {
+        Self::open_in(wrap(Box::new(file::open(path.as_ref(), false)?))?, pages)
+    }
+
+    /// Returns `true` when the storage encrypts the pages.
+    pub fn is_encrypted(&self) -> bool {
+        self.0.disk.file.0.reserved() > 0
     }
 
     /// Creates a database in empty storage. Only one [`Store`] can use it at a time.
@@ -84,6 +116,7 @@ impl Store {
     }
 
     fn start(file: PageFile, cache_pages: usize, is_durable: bool) -> Result<Self> {
+        assert!(file.0.reserved() <= MAX_RESERVED, "the storage needs too much of each page");
         let (meta, is_complete) = Meta::load(&file)?;
         let free = Freelist::load(&file, &meta)?;
         Ok(Self(Arc::new(Shared {
@@ -122,8 +155,7 @@ impl Store {
     /// put more into a meta page than this one knows.
     fn keep_opened_commit(&self, state: &mut WriterState) -> Result<()> {
         state.commit_unknown = true;
-        let page = self.0.disk.file.read(state.meta.slot())?;
-        self.0.disk.file.write(state.meta.slot(), page.bytes())?;
+        self.0.disk.file.write_again(state.meta.slot())?;
         self.0.disk.file.sync()?;
         state.commit_unknown = false;
         state.is_durable = true;

@@ -1,8 +1,8 @@
 //! The two meta pages. Commit `txid` writes page `txid % 2`.
 
-use crate::feature::Features;
+use crate::feature::{Feature, Features};
 use crate::file::PageFile;
-use crate::page::{Kind, Page, PageId, read_u32, read_u64};
+use crate::page::{Kind, PAGE_SIZE, Page, PageId, read_u32, read_u64};
 use crate::{Error, Result};
 
 const MAGIC: &[u8; 8] = b"LOBSTER\0";
@@ -57,6 +57,11 @@ impl Meta {
     }
 
     fn decode(page: &Page, slot: PageId) -> Result<Self> {
+        let meta = Self::decode_any(page, slot)?;
+        if meta.features.has(Feature::Encryption) { Err(Error::Encrypted) } else { Ok(meta) }
+    }
+
+    fn decode_any(page: &Page, slot: PageId) -> Result<Self> {
         page.expect(Kind::Meta, slot)?;
         let body = page.body();
         if &body[..8] != MAGIC {
@@ -107,6 +112,38 @@ impl Meta {
     }
 }
 
+/// The place in the body of an envelope for what the storage needs to find its key.
+const SECRET: usize = 1024;
+
+/// Makes one of the two first pages of an encrypted file. It is a meta page with the feature
+/// `encryption`, so each program without the key gives a clear error and changes nothing. Page
+/// `number % 2` of the file gets it, and a higher `number` is newer. `secret` has at most 1000 bytes
+/// and is readable for everybody.
+pub fn envelope(number: u64, secret: &[u8]) -> [u8; PAGE_SIZE] {
+    assert!(secret.len() <= 1000, "this has no place in an envelope");
+    let mut meta = Meta::empty(number);
+    meta.features.add(Feature::Encryption);
+    let mut page = meta.encode();
+    let body = page.body_mut();
+    body[SECRET..SECRET + 2].copy_from_slice(&(secret.len() as u16).to_le_bytes());
+    body[SECRET + 2..][..secret.len()].copy_from_slice(secret);
+    page.seal(meta.slot(), number);
+    *page.bytes()
+}
+
+/// Reads page `slot` of a file. It returns the number and the secret, or `None` when this is not a
+/// complete envelope.
+pub fn read_envelope(slot: u64, bytes: &[u8; PAGE_SIZE]) -> Option<(u64, Vec<u8>)> {
+    let page = Page::from_disk(*bytes, slot, 0).ok()?;
+    let meta = Meta::decode_any(&page, slot).ok()?;
+    if !meta.features.has(Feature::Encryption) || meta.slot() != slot {
+        return None;
+    }
+    let body = &page.body()[SECRET..];
+    let len = usize::from(u16::from_le_bytes([body[0], body[1]]));
+    Some((meta.txid, body.get(2..2 + len)?.to_vec()))
+}
+
 fn needs_newer_program(error: &Error) -> bool {
-    matches!(error, Error::UnsupportedVersion(_) | Error::UnknownFeature(_))
+    matches!(error, Error::UnsupportedVersion(_) | Error::UnknownFeature(_) | Error::Encrypted)
 }

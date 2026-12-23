@@ -5,7 +5,7 @@ use std::sync::{Arc, MutexGuard};
 
 use crate::cache::{Cache, IdMap};
 use crate::file::PageFile;
-use crate::freelist::{self, Batch, Freelist};
+use crate::freelist::{Batch, Freelist};
 use crate::layout::Layout;
 use crate::meta::OLD_VERSION;
 use crate::page::{CAPACITY, Kind, LeafValue, PAGE_SIZE, Page, PageId};
@@ -28,6 +28,9 @@ pub(crate) trait PageSource {
 
     /// No chain of pages can be longer than this.
     fn page_limit(&self) -> Result<u64>;
+
+    /// The bytes at the end of each page that the storage needs.
+    fn reserved(&self) -> usize;
 }
 
 /// Reads each page from the disk again.
@@ -38,6 +41,10 @@ impl PageSource for PageFile {
 
     fn page_limit(&self) -> Result<u64> {
         self.page_count()
+    }
+
+    fn reserved(&self) -> usize {
+        self.0.reserved()
     }
 }
 
@@ -53,6 +60,10 @@ impl PageSource for Disk {
 
     fn page_limit(&self) -> Result<u64> {
         self.file.page_count()
+    }
+
+    fn reserved(&self) -> usize {
+        self.file.reserved()
     }
 }
 
@@ -117,12 +128,13 @@ pub(crate) fn walk_overflow(
 ) -> Result<()> {
     // A loop would repeat the same pages until the length, which can be 2 GiB.
     let limit = source.page_limit()?;
+    let capacity = CAPACITY - source.reserved();
     let (mut next, mut seen, mut hops) = (head, 0, 0);
     while next != 0 && seen < len {
         let page = source.page(next)?;
         page.expect(Kind::Overflow, next)?;
         // Each page except the last one is full. This also stops a loop of empty pages.
-        if page.count() != (len - seen).min(CAPACITY) || hops == limit {
+        if page.count() != (len - seen).min(capacity) || hops == limit {
             break;
         }
         hops += 1;
@@ -161,6 +173,10 @@ impl PageSource for Workspace<'_> {
 
     fn page_limit(&self) -> Result<u64> {
         Ok(self.page_count)
+    }
+
+    fn reserved(&self) -> usize {
+        self.disk.file.reserved()
     }
 }
 
@@ -245,7 +261,7 @@ impl<'s> Workspace<'s> {
     }
 
     pub(crate) fn write_overflow(&mut self, value: &[u8]) -> Result<PageId> {
-        let mut chunks = value.chunks(CAPACITY).rev();
+        let mut chunks = value.chunks(CAPACITY - self.reserved()).rev();
         chunks.try_fold(0, |next, chunk| self.add(Page::chain(Kind::Overflow, chunk, next)))
     }
 
@@ -271,13 +287,14 @@ impl<'s> Workspace<'s> {
         reusable.append(&mut self.recycled);
 
         // The chain takes its own pages from the list. This can only make the encoding shorter.
-        let pages = freelist::chain_len(Freelist::encode(&reusable, &pending).len());
+        let capacity = CAPACITY - self.reserved();
+        let pages = Freelist::encode(&reusable, &pending).len().div_ceil(capacity);
         let chain: Vec<PageId> =
             (0..pages).map(|_| reusable.pop().unwrap_or_else(|| self.extend_file())).collect();
         let bytes = Freelist::encode(&reusable, &pending);
         for (i, &id) in chain.iter().enumerate() {
-            let start = (i * CAPACITY).min(bytes.len());
-            let end = (start + CAPACITY).min(bytes.len());
+            let start = (i * capacity).min(bytes.len());
+            let end = (start + capacity).min(bytes.len());
             let next = chain.get(i + 1).copied().unwrap_or(0);
             let page = Page::chain(Kind::Freelist, &bytes[start..end], next);
             self.dirty.insert(id, Arc::new(page));

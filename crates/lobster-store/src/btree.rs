@@ -83,13 +83,14 @@ pub(crate) fn put(
     let needs_overflow = layout != Layout::Compact && needs_overflow(key, value);
     let overflow = needs_overflow.then(|| ws.write_overflow(value)).transpose()?;
     let cell = leaf_cell(key, value, overflow);
-    let root = if root == 0 { ws.add(Page::node(Kind::Leaf, layout))? } else { root };
+    let root =
+        if root == 0 { ws.add(Page::node(Kind::Leaf, layout, ws.reserved()))? } else { root };
     let (left, split, change) = put_at(ws, root, layout, key, &cell, 0)?;
     let root = match split {
         None => left,
         Some(split) => {
             let (left_page, right_page) = (ws.page(left)?, ws.page(split.right)?);
-            let mut page = Page::node(Kind::Branch, layout);
+            let mut page = Page::node(Kind::Branch, layout, ws.reserved());
             page.insert_cell(0, &branch_cell(layout, &[], left, left_page.sum()));
             page.insert_cell(1, &branch_cell(layout, &split.key, split.right, right_page.sum()));
             ws.add(page)?
@@ -214,8 +215,8 @@ fn insert_or_split(
     // An append fills the left page completely. This keeps sequential loads compact.
     let middle = if i == old.count() { i } else { balanced_split(&cells) };
     let layout = old.layout();
-    let (left, right) =
-        (fill(kind, layout, &cells[..middle]), fill(kind, layout, &cells[middle..]));
+    let empty = Page::node(kind, layout, old.reserved());
+    let (left, right) = (fill(&empty, &cells[..middle]), fill(&empty, &cells[middle..]));
     let first = right.key(0);
     let key = match kind {
         Kind::Leaf => {
@@ -241,8 +242,8 @@ fn balanced_split(cells: &[&[u8]]) -> usize {
     fits.count().clamp(1, cells.len() - 1)
 }
 
-fn fill(kind: Kind, layout: Layout, cells: &[&[u8]]) -> Page {
-    let mut page = Page::node(kind, layout);
+fn fill(empty: &Page, cells: &[&[u8]]) -> Page {
+    let mut page = empty.clone();
     for (i, cell) in cells.iter().enumerate() {
         assert!(page.insert_cell(i, cell), "each half of a split fits in a page");
     }
@@ -333,7 +334,7 @@ fn rebalance(ws: &mut Workspace<'_>, parent: PageId, i: usize) -> Result<()> {
         .is(Kind::Branch)
         .then(|| branch_cell(right.layout(), limit, right.child(0), right.sum_of(0)));
     let grown = first.as_ref().map_or(0, |c| c.len().saturating_sub(right.cell(0).len()));
-    if left.used() + right.used() + grown > CAPACITY {
+    if left.used() + right.used() + grown > left.capacity() {
         return Ok(());
     }
     let left_id = ws.cow(left_id)?;

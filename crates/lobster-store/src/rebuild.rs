@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::{Direction, Feature, Result, Store};
+use crate::{Direction, Feature, Result, Storage, Store};
 
 /// The new pages stay in memory until a commit, so a large tree needs more than one.
 const BATCH_BYTES: usize = 16 << 20;
@@ -17,9 +17,20 @@ impl Store {
     /// from earlier changes. The trees that `has_ids` selects get the compact layout: their keys must
     /// be as in [`crate::WriteTxn::change_ids`]. Writers can work during the copy. A copy that stops early is a valid
     /// file with a part of the content, so give it its final name after the end.
+    /// An encrypted database gives an encrypted copy.
     pub fn rebuild(&self, path: impl AsRef<Path>, has_ids: impl Fn(&str) -> bool) -> Result<Self> {
+        self.rebuild_with(path, has_ids, |file| Ok(self.disk().file.0.for_copy(file)?))
+    }
+
+    /// The same, with `wrap` for the new file as in [`Store::create_with`].
+    pub fn rebuild_with(
+        &self,
+        path: impl AsRef<Path>,
+        has_ids: impl Fn(&str) -> bool,
+        wrap: impl FnOnce(Box<dyn Storage>) -> Result<Box<dyn Storage>>,
+    ) -> Result<Self> {
         let path = path.as_ref();
-        let copy = Self::create(path)?;
+        let copy = Self::create_with(path, wrap)?;
         let result = self.copy_trees(&copy, &has_ids);
         if let Err(error) = result {
             drop(copy);

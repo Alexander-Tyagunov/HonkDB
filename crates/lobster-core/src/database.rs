@@ -10,6 +10,7 @@ use lobster_store::{
 
 use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
+use crate::crypt::{self, Secret};
 use crate::error::InputError;
 use crate::query::{self, QueryOptions, QueryResult};
 use crate::record::Reader;
@@ -23,6 +24,18 @@ pub(crate) const SCHEMA_TREE: &str = "schema";
 pub(crate) const CATALOG_KEY: &[u8] = b"catalog";
 pub(crate) const VERSION_KEY: &[u8] = b"version";
 
+/// The page cache of [`Database::open`] in bytes.
+pub(crate) const DEFAULT_CACHE: usize = 1024 * PAGE_SIZE;
+
+/// The encryption of a copy.
+#[derive(Clone, Copy)]
+pub(crate) enum Protect<'a> {
+    /// As the original, with the same data key.
+    Same,
+    /// With a new data key and this secret, or without encryption.
+    New(Option<&'a Secret>),
+}
+
 /// An open database. A clone shares the same file.
 #[derive(Clone)]
 pub struct Database {
@@ -35,17 +48,42 @@ pub struct Database {
 impl Database {
     /// Creates a database file. It is an error if the file exists.
     pub fn create(path: impl AsRef<Path>) -> Result<Self> {
-        Ok(Self::new(Store::create(path)?))
+        Self::create_as(path, None)
+    }
+
+    /// Creates a database file, encrypted when there is a secret.
+    pub fn create_as(path: impl AsRef<Path>, secret: Option<&Secret>) -> Result<Self> {
+        Ok(Self::new(Store::create_with(path, |file| crypt::create(file, secret))?))
     }
 
     /// Opens a database file. One process can open a file at a time.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Ok(Self::new(Store::open(path)?))
+        Self::open_as(path, None, DEFAULT_CACHE)
     }
 
     /// Opens an existing database with a page cache of `bytes`.
     pub fn open_with_cache(path: impl AsRef<Path>, bytes: usize) -> Result<Self> {
-        Ok(Self::new(Store::open_with_cache(path, bytes / PAGE_SIZE)?))
+        Self::open_as(path, None, bytes)
+    }
+
+    /// Opens an existing database with a page cache of `cache` bytes. An encrypted one needs its
+    /// secret. With a secret, a database without encryption is an error, because somebody can have
+    /// put it in the place of the encrypted one.
+    pub fn open_as(path: impl AsRef<Path>, secret: Option<&Secret>, cache: usize) -> Result<Self> {
+        let wrap = |file| crypt::open(file, secret);
+        Ok(Self::new(Store::open_with(path, cache / PAGE_SIZE, wrap)?))
+    }
+
+    /// Replaces the password or the key file of an encrypted database. The data does not change, so
+    /// a copy from before still opens with the old secret.
+    pub fn change_secret(path: impl AsRef<Path>, old: &Secret, new: &Secret) -> Result<()> {
+        Store::open_with(path, 16, |file| crypt::change(file, old, new))?;
+        Ok(())
+    }
+
+    /// Returns `true` when the file is encrypted.
+    pub fn is_encrypted(&self) -> bool {
+        self.store.is_encrypted()
     }
 
     /// Creates a database in some storage, for example in one that fails for a test.
@@ -110,9 +148,13 @@ impl Database {
 
     /// Writes the last commit to a new file as [`Self::backup`] does, but in the newest format and
     /// without free pages.
-    pub(crate) fn rebuild(&self, path: &Path) -> Result<CheckReport> {
-        self.copy_to(path, |to| {
-            self.store.rebuild(to, |tree| COMPACT_INDEXES && tree.starts_with(INDEX_PREFIX))
+    pub(crate) fn rebuild(&self, path: &Path, protect: Protect<'_>) -> Result<CheckReport> {
+        let has_ids = |tree: &str| COMPACT_INDEXES && tree.starts_with(INDEX_PREFIX);
+        self.copy_to(path, |to| match protect {
+            Protect::Same => self.store.rebuild(to, has_ids),
+            Protect::New(secret) => {
+                self.store.rebuild_with(to, has_ids, |file| crypt::create(file, secret))
+            }
         })
     }
 

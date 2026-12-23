@@ -21,6 +21,12 @@ pub enum Error {
     UnknownFeature(String),
     /// The file has format 1, which cannot have this feature.
     OldFormat(Feature),
+    /// The file is encrypted. Open it with a storage that decrypts it.
+    Encrypted,
+    /// The password or the key does not open the file.
+    WrongKey,
+    /// The caller gave a password or a key, but the file is not encrypted.
+    NotEncrypted,
     /// The key is longer than [`crate::MAX_KEY_LEN`].
     KeyTooLong(usize),
     /// The value is too long to store.
@@ -46,6 +52,9 @@ impl Error {
             Self::UnsupportedVersion(v) => Self::UnsupportedVersion(*v),
             Self::UnknownFeature(name) => Self::UnknownFeature(name.clone()),
             Self::OldFormat(feature) => Self::OldFormat(*feature),
+            Self::Encrypted => Self::Encrypted,
+            Self::WrongKey => Self::WrongKey,
+            Self::NotEncrypted => Self::NotEncrypted,
             Self::KeyTooLong(n) => Self::KeyTooLong(*n),
             Self::ValueTooLong(n) => Self::ValueTooLong(*n),
             Self::TooManyReaders => Self::TooManyReaders,
@@ -68,6 +77,14 @@ impl fmt::Display for Error {
             Self::OldFormat(feature) => {
                 write!(f, "the file has an old format without '{feature}'. Upgrade the file first")
             }
+            Self::Encrypted => f.write_str("the database is encrypted, give its password or key"),
+            Self::WrongKey => f.write_str(
+                "this is not the password or the key of the database, or somebody changed the file",
+            ),
+            Self::NotEncrypted => f.write_str(
+                "the database is not encrypted, but there is a password or a key for it. If you \
+                 expected an encrypted file, somebody can have replaced it",
+            ),
             Self::KeyTooLong(n) => {
                 write!(f, "key has {n} bytes, the maximum is {}", crate::MAX_KEY_LEN)
             }

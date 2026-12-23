@@ -22,7 +22,7 @@ use crate::error::InputError;
 use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
 use crate::triggers::Triggers;
-use crate::{Collection, Database, Result, Timestamp, Type, Value, Writer, keys};
+use crate::{Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
 pub(crate) const LOG_KEY: &[u8] = b"history";
@@ -437,7 +437,12 @@ pub(crate) fn decode_number(key: &[u8]) -> Result<u64> {
 impl Database {
     /// Makes a new database that keeps its history for 90 days, see [`Database::create`].
     pub fn create_with_history(path: impl AsRef<Path>) -> Result<Self> {
-        let db = Self::create(path)?;
+        Self::create_with_history_as(path, None)
+    }
+
+    /// The same, but encrypted when there is a secret.
+    pub fn create_with_history_as(path: impl AsRef<Path>, secret: Option<&Secret>) -> Result<Self> {
+        let db = Self::create_as(path, secret)?;
         db.change(|writer| writer.set_history(Some(History { days: Some(DEFAULT_DAYS) })))?;
         Ok(db)
     }
