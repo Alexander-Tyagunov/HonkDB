@@ -1,6 +1,8 @@
 //! One click shows the charts of a collection.
 
-use eframe::egui::{Align, ComboBox, FontId, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, vec2};
+use eframe::egui::{
+    Align, ComboBox, FontId, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, vec2,
+};
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, Snapshot, Type};
 
@@ -8,14 +10,16 @@ use crate::app::Action;
 use crate::charts::{self, Chart, Fact, Kind, Measure, Page};
 use crate::draw;
 use crate::grid::is_number;
+use crate::mascot;
+use crate::relief::Look;
 use crate::task::{Task, finished};
 use crate::theme::{display, note, palette, title};
-use crate::ui::{card, icon_button};
+use crate::ui::icon_button;
 
 /// The sum of a field with such a name says nothing.
 const NOT_ADDITIVE: [&str; 9] =
     ["price", "rate", "age", "year", "percent", "score", "lat", "lon", "zip"];
-const GAP: f32 = 14.0;
+const GAP: f32 = 40.0;
 /// The room for the scroll bar.
 const BAR: f32 = 16.0;
 const HEIGHT: f32 = 236.0;
@@ -25,13 +29,20 @@ pub struct Analysis {
     /// `None` until the first frame, which selects a field from the schema.
     measure: Option<Measure>,
     page: Page,
+    look: Look,
     loading: Option<Task<Page>>,
 }
 
 impl Analysis {
     pub fn new(collection: &str) -> Self {
         let collection = collection.to_owned();
-        Self { collection, measure: None, page: Page::default(), loading: None }
+        Self {
+            collection,
+            measure: None,
+            page: Page::default(),
+            look: Look::default(),
+            loading: None,
+        }
     }
 
     #[cfg(test)]
@@ -56,13 +67,26 @@ impl Analysis {
         let margin = Margin { right: BAR as i8, ..Margin::ZERO };
         let scroll = ScrollArea::vertical().auto_shrink([false, false]).content_margin(margin);
         let mut page = ui.new_child(UiBuilder::new().max_rect(area));
+        let ui_height = area.height();
         scroll.show(&mut page, |ui| {
-            // The shadow of a card must not be cut at the edge.
             ui.add_space(2.0);
             show_facts(ui, &self.page.facts);
+            if let Some(table) = &self.page.table {
+                action = show_head(ui, &table.title, 22.0, &table.what, &table.query);
+                // The stage takes the free part of the window, and the charts are below it.
+                let height =
+                    (ui_height - (ui.cursor().top() - ui.min_rect().top())).clamp(330.0, 720.0);
+                action = action.take().or(table.show(ui, &mut self.look, height));
+                ui.add_space(GAP * 0.6);
+            }
             let charts = &self.page.charts;
-            if charts.is_empty() && self.loading.is_none() {
-                ui.label("There is nothing to chart yet. Add dates, numbers, links or categories.");
+            if charts.is_empty() && self.page.table.is_none() && self.loading.is_none() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui_height * 0.12);
+                    mascot::show(ui, 200.0);
+                    ui.label(title("Nothing to chart yet", 22.0));
+                    ui.label("Add a field with dates, numbers, links or categories.");
+                });
             }
             let is_wide = |chart: &&Chart| matches!(chart.kind, Kind::Time(_));
             for chart in charts.iter().filter(is_wide) {
@@ -146,30 +170,30 @@ fn show_facts(ui: &mut Ui, facts: &[Fact]) {
     ui.add_space(18.0);
 }
 
-fn show_chart(ui: &mut Ui, chart: &Chart) -> Option<Action> {
-    let mut action = None;
-    card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let p = palette(ui);
-        let head = ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.set_max_width(ui.available_width() - 40.0);
-            ui.label(title(&chart.title, 15.0));
-            ui.label(note(&chart.what, p));
-        });
-        let mut corner = head.response.rect;
-        corner.max.x = ui.max_rect().right();
-        ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                let open = icon_button(ui, icon::TERMINAL_WINDOW, "Open as a query");
-                if open.clicked() {
-                    action = Some(Action::Query(chart.query.clone()));
-                }
-            });
-        });
-        ui.add_space(8.0);
-        draw::draw(ui, chart, HEIGHT);
+/// The answer, what it is about, and the way to its query.
+fn show_head(ui: &mut Ui, text: &str, size: f32, what: &str, query: &str) -> Option<Action> {
+    let p = palette(ui);
+    let head = ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.set_max_width(ui.available_width() - 40.0);
+        ui.label(title(text, size));
+        ui.label(note(what, p));
     });
+    let mut corner = head.response.rect;
+    corner.max.x = ui.max_rect().right();
+    let open = ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            icon_button(ui, icon::TERMINAL_WINDOW, "Open as a query").clicked()
+        })
+    });
+    open.inner.inner.then(|| Action::Query(query.to_owned()))
+}
+
+/// Space separates the charts, and not boxes.
+fn show_chart(ui: &mut Ui, chart: &Chart) -> Option<Action> {
+    let action = show_head(ui, &chart.title, 16.0, &chart.what, &chart.query);
+    ui.add_space(10.0);
+    draw::draw(ui, chart, HEIGHT);
     action
 }
 

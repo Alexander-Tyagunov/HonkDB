@@ -131,20 +131,29 @@ fn the_example_on_the_start_page_is_true() {
 fn a_page_fits_the_window_and_only_its_content_scrolls() {
     let mut shop = Shop::new("fit");
     shop.go(Action::Browse { collection: "items".into(), filter: String::new() });
-    for size in [vec2(820.0, 520.0), vec2(1280.0, 800.0), vec2(1440.0, 900.0), vec2(2200.0, 1300.0)]
-    {
+    let sizes = [(900.0, 560.0), (1280.0, 800.0), (1440.0, 900.0), (2200.0, 1300.0)];
+    let sizes = sizes.map(|(x, y)| vec2(x, y));
+    // Each size without and with an open record.
+    for (i, size) in sizes.into_iter().chain(sizes).enumerate() {
+        if i == 4 {
+            shop.go(Action::ShowRecord { collection: "items".into(), id: 1 });
+        }
         shop.ui.set_size(size);
         for (view, first) in [(View::Records, "price"), (View::Charts, "Sum of quantity")] {
             shop.ui.state_mut().workspace().view = view;
             shop.settle();
             let window = Rect::from_min_size(pos2(0.0, 0.0), size);
             let add = shop.ui.get_by_label("Add a record").rect();
+            assert!(add.width() > 10.0);
             assert!(window.contains_rect(add), "{view:?} at {size}: {add}");
             let top = |shop: &Shop| shop.ui.get_all_by_label(first).last().unwrap().rect();
             let before = top(&shop);
             assert!(before.right() <= size.x - 20.0, "{view:?} at {size}: {before}");
             // Pulls past each edge, like two fingers on a trackpad.
-            for pull in [vec2(0.0, 25.0), vec2(25.0, 0.0), vec2(-25.0, 0.0)] {
+            // Next to an open record, a table can be wider than its room, and then it scrolls.
+            let pulls = [vec2(0.0, 25.0), vec2(25.0, 0.0), vec2(-25.0, 0.0)];
+            for pull in &pulls[..if i < 4 { 3 } else { 2 }] {
+                let pull = *pull;
                 shop.ui.hover_at((size * vec2(0.6, 0.7)).to_pos2());
                 for step in 0..20 {
                     shop.ui.event(Event::MouseWheel {

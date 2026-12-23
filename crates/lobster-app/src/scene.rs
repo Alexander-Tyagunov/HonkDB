@@ -32,6 +32,11 @@ pub fn install(ctx: &Context, state: Option<&eframe::egui_wgpu::RenderState>) {
     ctx.data_mut(|d| d.insert_temp(format_id(), format));
 }
 
+/// The format of the window.
+pub fn target_format(ctx: &Context) -> wgpu::TextureFormat {
+    ctx.data(|d| d.get_temp(format_id())).unwrap_or(wgpu::TextureFormat::Rgba8Unorm)
+}
+
 /// The points and lines of one layout. A new `version` sends them to the chip.
 #[derive(Default)]
 pub struct Model {
@@ -58,13 +63,15 @@ pub struct Frame {
 }
 
 /// Looks at `target` from a distance.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Camera {
     pub turn: f32,
     pub tilt: f32,
     pub distance: f32,
     pub target: Vec3,
     pub area: Rect,
+    /// The tangent of half the angle of view. A small one keeps upright lines upright.
+    pub lens: f32,
 }
 
 fn dot(a: Vec3, b: Vec3) -> f32 {
@@ -73,9 +80,22 @@ fn dot(a: Vec3, b: Vec3) -> f32 {
 
 impl Camera {
     /// The tangent of half the angle of view. A small angle keeps far things comparable.
-    const ANGLE: f32 = 0.32;
+    pub const LENS: f32 = 0.32;
 
-    fn axes(&self) -> (Vec3, Vec3, Vec3) {
+    pub fn eye(&self) -> Vec3 {
+        let (.., back) = self.axes();
+        [0, 1, 2].map(|i| self.target[i] + back[i] * self.distance)
+    }
+
+    /// The start and the direction of the ray through a place on the screen.
+    pub fn ray(&self, at: Pos2) -> (Vec3, Vec3) {
+        let (right, up, back) = self.axes();
+        let from = (at - self.area.center()) / (self.area.height() / 2.0) * self.lens;
+        (self.eye(), [0, 1, 2].map(|i| right[i] * from.x - up[i] * from.y - back[i]))
+    }
+
+    /// The directions to the right, up, and back to the camera.
+    pub fn axes(&self) -> (Vec3, Vec3, Vec3) {
         let ((ts, tc), (ps, pc)) = (self.turn.sin_cos(), self.tilt.sin_cos());
         let right = [tc, 0.0, -ts];
         let back = [ts * pc, ps, tc * pc];
@@ -88,14 +108,14 @@ impl Camera {
         let (right, up, back) = self.axes();
         let from = [0, 1, 2].map(|i| at[i] - self.target[i]);
         let depth = (self.distance - dot(from, back)).max(0.01);
-        let scale = self.area.height() / 2.0 / Self::ANGLE / depth;
+        let scale = self.area.height() / 2.0 / self.lens / depth;
         let center = self.area.center();
         (pos2(center.x + dot(from, right) * scale, center.y - dot(from, up) * scale), depth)
     }
 
     /// The size on the screen of a length at a distance.
     pub fn size_at(&self, length: f32, depth: f32) -> f32 {
-        length * self.area.height() / 2.0 / Self::ANGLE / depth
+        length * self.area.height() / 2.0 / self.lens / depth
     }
 
     /// The matrix from the world to the picture, in columns.
@@ -103,7 +123,7 @@ impl Camera {
         const NEAR: f32 = 0.05;
         const FAR: f32 = 40.0;
         let (right, up, back) = self.axes();
-        let y = 1.0 / Self::ANGLE;
+        let y = 1.0 / self.lens;
         let x = y * self.area.height() / self.area.width().max(1.0);
         let shift = [right, up, back].map(|axis| -dot(axis, self.target));
         let view_z = |i: usize| back[i];
@@ -149,8 +169,7 @@ impl Frame {
 
 /// Draws the model into `rect`.
 pub fn paint(painter: &Painter, rect: Rect, model: &Arc<Model>, frame: Frame) {
-    let format = painter.ctx().data(|d| d.get_temp(format_id()));
-    let format = format.unwrap_or(wgpu::TextureFormat::Rgba8Unorm);
+    let format = target_format(painter.ctx());
     let draw = Draw { rect, model: Arc::clone(model), frame, format };
     painter.add(Callback::new_paint_callback(rect, draw));
 }
@@ -502,7 +521,14 @@ mod tests {
     #[test]
     fn the_matrix_and_the_projection_agree() {
         let area = Rect::from_min_size(pos2(40.0, 30.0), vec2(900.0, 600.0));
-        let camera = Camera { turn: 0.7, tilt: 0.4, distance: 6.0, target: [0.1, -0.2, 0.3], area };
+        let camera = Camera {
+            turn: 0.7,
+            tilt: 0.4,
+            distance: 6.0,
+            target: [0.1, -0.2, 0.3],
+            area,
+            lens: 0.2,
+        };
         let m = camera.matrix();
         for at in [[0.0, 0.0, 0.0], [1.5, -0.9, 1.0], [-1.2, 0.8, -0.7]] {
             let clip = [0, 1, 2, 3]

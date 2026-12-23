@@ -7,7 +7,10 @@ use eframe::egui::{
     Context, FontId, Frame, Key, Modifiers, RichText, Stroke, TextBuffer, TextEdit, Ui,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{Database, Error, InputError, QueryOptions, QueryResult, Snapshot, stages};
+use lobster_core::{
+    Collection, Database, Error, Field, InputError, QueryOptions, QueryResult, Snapshot, Type,
+    stages,
+};
 
 use crate::app::Action;
 use crate::grid::{self, with_separators};
@@ -232,18 +235,28 @@ impl QueryView {
         ui.add_space(18.0);
         ui.label("Start with a collection. Each | sends the rows to the next stage. For example:");
         for collection in snapshot.catalog().collections.iter().take(4) {
-            let field = collection.fields.first().map_or("id", |f| f.name.as_str());
-            let name = &collection.name;
-            for query in [
-                format!("{name} | sort -id | take 20"),
-                format!("{name} | group {field} | agg n = count() | sort -n | take 10"),
-            ] {
+            for query in examples(collection) {
                 if ui.link(RichText::new(&query).monospace()).clicked() {
                     self.run(ui.ctx(), db, query);
                 }
             }
         }
     }
+}
+
+/// The newest records, and a total for each month when there is a date.
+fn examples(collection: &Collection) -> Vec<String> {
+    let name = &collection.name;
+    let mut queries = vec![format!("{name} | sort -id | take 20")];
+    let is_date = |f: &&Field| matches!(f.ty, Type::Date | Type::Timestamp);
+    if let Some(date) = collection.fields.iter().find(is_date) {
+        let amount = collection.fields.iter().find(|f| matches!(f.ty, Type::Decimal | Type::Float));
+        let total = amount.map_or("n = count()".into(), |f| format!("total = sum({})", f.name));
+        queries.push(format!("{name} | group month = month({}) | agg {total}", date.name));
+    } else if let Some(link) = collection.fields.iter().find(|f| matches!(f.ty, Type::Link(_))) {
+        queries.push(format!("{name} | group {} | agg n = count() | sort -n | take 10", link.name));
+    }
+    queries
 }
 
 fn count_rows(db: &Database, query: &str) -> Option<u64> {

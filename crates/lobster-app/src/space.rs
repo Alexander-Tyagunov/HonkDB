@@ -99,6 +99,7 @@ impl Space {
             distance: self.now[2],
             target: [0.0, -0.08, 0.0],
             area,
+            lens: Camera::LENS,
         };
         let action = self.point_at(ui, &response, &camera, now, snapshot);
         self.draw(ui, area, camera, now);

@@ -8,7 +8,7 @@ use crate::app::Action;
 use crate::grid::{self, Grid, with_separators};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette};
-use crate::ui::{Look, button};
+use crate::ui::{Look, button, icon_button, is_narrow};
 
 type Ids = Result<Vec<u64>, String>;
 
@@ -94,24 +94,46 @@ impl Records {
         let p = palette(ui);
         let Ok(schema) = snapshot.catalog().collection(&self.collection) else { return actions };
         ui.horizontal(|ui| {
-            ui.label(note("Show where", p));
+            let narrow = is_narrow(ui);
+            if !narrow {
+                ui.label(note("Show where", p));
+            }
             let hint = example_filter(&schema.fields);
             let input = TextEdit::singleline(&mut self.filter)
                 .font(eframe::egui::TextStyle::Monospace)
                 .hint_text(hint)
                 .margin(eframe::egui::Margin::symmetric(12, 8))
-                .desired_width((ui.available_width() - 400.0).max(160.0));
+                .desired_width(if narrow {
+                    (ui.available_width() - 104.0).max(120.0)
+                } else {
+                    (ui.available_width() - 400.0).max(160.0)
+                });
             let response = ui.add(input);
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if enter || button(ui, icon::FUNNEL, "Filter", Look::Quiet).clicked() {
+            let filter = if narrow {
+                icon_button(ui, icon::FUNNEL, "Filter")
+            } else {
+                button(ui, icon::FUNNEL, "Filter", Look::Quiet)
+            };
+            if enter || filter.clicked() {
                 self.stale = true;
             }
-            if !self.filter.is_empty() && button(ui, "", "Show all", Look::Ghost).clicked() {
+            // In a small window, an empty condition shows all.
+            let can_clear = !narrow && !self.filter.is_empty();
+            if can_clear && button(ui, "", "Show all", Look::Ghost).clicked() {
                 self.filter.clear();
                 self.stale = true;
             }
-            if button(ui, icon::TERMINAL_WINDOW, "Edit as query", Look::Ghost).clicked() {
+            let edit = if narrow {
+                icon_button(ui, icon::TERMINAL_WINDOW, "Edit as query")
+            } else {
+                button(ui, icon::TERMINAL_WINDOW, "Edit as query", Look::Ghost)
+            };
+            if edit.clicked() {
                 actions.push(Action::Query(self.query()));
+            }
+            if narrow {
+                return;
             }
             let count = with_separators(&self.ids.len().to_string());
             ui.label(note(format!("{count} records"), p));

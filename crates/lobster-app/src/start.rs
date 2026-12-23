@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{CentralPanel, Frame, Margin, RichText, Ui};
+use crate::mascot;
+use eframe::egui::{CentralPanel, Frame, Margin, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use egui_phosphor::regular as icon;
 use lobster_core::Database;
 use lobster_import::demo;
@@ -10,7 +11,7 @@ use lobster_import::demo;
 use crate::plates::{self, Plate};
 use crate::task::{Task, finished};
 use crate::theme::{palette, title};
-use crate::ui::{Look, backdrop, button};
+use crate::ui::{Look, button};
 
 type Opened = Result<(Database, PathBuf), String>;
 
@@ -48,10 +49,20 @@ impl Start {
         }
         let p = palette(ui);
         let frame = Frame::new().inner_margin(Margin::symmetric(72, 56));
-        backdrop(ui, ui.max_rect());
+        ui.painter().rect_filled(ui.max_rect(), 0.0, p.base);
         CentralPanel::default().frame(frame).show(ui, |ui| {
-            ui.set_max_width(860.0);
-            ui.add_space((ui.available_height() * 0.12).max(0.0));
+            // The lobster stands at the right when there is room for it.
+            let full = ui.max_rect();
+            let side = (full.width() * 0.40).min(full.height() * 0.78);
+            if full.width() > 820.0 {
+                let place = Rect::from_center_size(
+                    pos2(full.right() - side * 0.5, full.center().y),
+                    vec2(side, side),
+                );
+                mascot::show(&mut ui.new_child(UiBuilder::new().max_rect(place)), side);
+                ui.set_max_width(full.width() - side - 24.0);
+            }
+            ui.add_space((full.height() * 0.16).max(0.0));
             ui.label(title("LobsterDB", 64.0));
             ui.add_space(4.0);
             let text = "Your data in one file. Link it, ask it questions, and see the answer.";

@@ -39,7 +39,7 @@ pub fn short(value: f64) -> String {
 }
 
 /// A distance of 1, 2 or 5 times a power of ten that gives at most `count` steps.
-fn round_step(size: f64, count: usize) -> f64 {
+pub fn round_step(size: f64, count: usize) -> f64 {
     let rough = size / count.max(1) as f64;
     let power = 10_f64.powf(rough.log10().floor());
     let step = [1.0, 2.0, 5.0, 10.0].into_iter().find(|s| s * power >= rough * 0.999);

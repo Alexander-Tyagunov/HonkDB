@@ -12,9 +12,10 @@ use lobster_import::{Plan, Source, Target, suggest_link};
 
 use crate::app::Action;
 use crate::grid::with_separators;
+use crate::mascot;
 use crate::schema::{type_name, type_picker};
 use crate::task::{Task, finished};
-use crate::theme::{note, palette};
+use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, card, heading};
 
 const SAMPLES: usize = 3;
@@ -95,11 +96,19 @@ impl Import {
             ui.add_space(8.0);
             ui.colored_label(palette(ui).cooked, error);
         }
+        if self.file.is_none() && self.reading.is_none() {
+            ui.vertical_centered(|ui| {
+                let side = (ui.available_height() * 0.5).clamp(160.0, 320.0);
+                ui.add_space((ui.available_height() - side - 80.0).max(0.0) * 0.4);
+                mascot::show(ui, side);
+                ui.label(title("Drop a file here", 22.0));
+                ui.label("CSV, JSON or JSON lines. You see the fields before anything is saved.");
+            });
+        }
         actions
     }
 
     fn show_file(&mut self, ui: &mut Ui) {
-        let p = palette(ui);
         // With a file, the main action is the import.
         let look = if self.file.is_some() { Look::Quiet } else { Look::Main };
         ui.horizontal(|ui| {
@@ -116,8 +125,6 @@ impl Import {
             if let Some(file) = &self.file {
                 let rows = with_separators(&file.source.rows.len().to_string());
                 ui.label(format!("{}: {rows} records", self.file_name));
-            } else {
-                ui.colored_label(p.muted, "Or drop a CSV, JSON or JSON lines file here.");
             }
         });
     }

@@ -1,13 +1,12 @@
 //! Tables and cells that the views share.
 
-use eframe::egui::{Align, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
+use eframe::egui::{Align, Frame, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
 use lobster_core::{ID, QueryResult, Snapshot, Type, Value};
 
 use crate::app::Action;
 use crate::theme::{icons, note, palette};
-use crate::ui::card_frame;
 
 pub const ROW_HEIGHT: f32 = 34.0;
 const HEADER_HEIGHT: f32 = 38.0;
@@ -140,7 +139,7 @@ impl Grid<'_> {
     }
 
     pub fn show(self, ui: &mut Ui, add_cell: impl FnMut(&mut Ui, usize, usize)) -> GridClicks {
-        let frame = card_frame(palette(ui)).inner_margin(6);
+        let frame = Frame::new();
         frame.show(ui, |ui| self.show_table(ui, add_cell)).inner
     }
 
