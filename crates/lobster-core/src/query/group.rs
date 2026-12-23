@@ -7,6 +7,7 @@ use super::bind::{Agg, AggFunc};
 use super::budget::Budget;
 use super::exec::{Values, size, size_of_row};
 use super::expr::{Expr, Links, Row, binary, overflow};
+use super::positions::Positions;
 use crate::{Decimal, Result, Value, keys};
 
 /// With no more groups than this, a look at each one costs less than a hash.
@@ -34,11 +35,13 @@ pub(super) struct Groups<'q> {
     /// For stored bytes of this column: their group. It makes the first groups fast to find.
     known: Vec<(Vec<u8>, usize)>,
     /// The position of each group with an int as its only key, such as a link.
-    ints: HashMap<i64, usize>,
+    ints: Positions,
+    /// The only key had no other values than ints and null.
+    only_ints: bool,
     /// The link, when the only key is a field of a linked record: `group customer.country`.
     link: Option<usize>,
     /// The group of each id in this link. Thus each linked record is read one time.
-    linked: HashMap<i64, usize>,
+    linked: Positions,
 }
 
 struct Group {
@@ -62,9 +65,10 @@ impl<'q> Groups<'q> {
             column,
             known: Vec::new(),
             states: Vec::new(),
-            ints: HashMap::new(),
+            ints: Positions::default(),
+            only_ints: true,
             link,
-            linked: HashMap::new(),
+            linked: Positions::default(),
         };
         if keys.is_empty() {
             // Without keys there is always one result row.
@@ -78,18 +82,16 @@ impl<'q> Groups<'q> {
         let state = |agg: &Agg| AggState { func: agg.func, count: 0, value: Value::Null };
         self.states.extend(self.aggs.iter().map(state));
         self.list.push(Group { key: self.key.clone(), values });
+    }
+
+    /// Finds the group with the current key.
+    fn position(&mut self) -> Option<usize> {
         if self.list.len() > SEARCH_ALL {
-            // The first time, all groups are missing.
+            // Groups come into this table only when a search needs it.
             let known = self.positions.len();
             for (i, group) in self.list.iter().enumerate().skip(known) {
                 self.positions.insert(group.key.clone(), i);
             }
-        }
-    }
-
-    /// Finds the group with the current key.
-    fn position(&self) -> Option<usize> {
-        if self.list.len() > SEARCH_ALL {
             return self.positions.get(&self.key).copied();
         }
         self.list.iter().position(|group| group.key == self.key)
@@ -101,13 +103,12 @@ impl<'q> Groups<'q> {
         let Value::Int(id) = row.column(link)? else {
             return self.find_by_key(row, links, budget);
         };
-        if let Some(i) = self.linked.get(&id) {
-            return Ok(*i);
+        if let Some(i) = self.linked.get(id) {
+            return Ok(i);
         }
         let i = self.find_by_key(row, links, budget)?;
         if self.linked.len() < MAX_LINKED {
-            budget.take(size_of::<(i64, usize)>())?;
-            self.linked.insert(id, i);
+            self.linked.insert(id, i, budget)?;
         }
         Ok(i)
     }
@@ -129,29 +130,35 @@ impl<'q> Groups<'q> {
         for expr in self.keys {
             let value = expr.eval(row, links)?;
             if let (Value::Int(v), 1) = (&value, self.keys.len()) {
-                if let Some(i) = self.ints.get(v) {
-                    return Ok(*i);
+                if let Some(i) = self.ints.get(*v) {
+                    return Ok(i);
                 }
                 int = Some(*v);
+            } else {
+                self.only_ints &= value.is_null();
             }
             keys::encode(&value, &mut self.key);
         }
-        let i = match self.position() {
+        // `ints` has each int, so a new one is a new group. A float can be equal to an int.
+        let is_new = int.is_some() && self.only_ints;
+        let i = match if is_new { None } else { self.position() } {
             Some(i) => i,
             None => {
-                let values = self.keys.iter().map(|e| e.eval(row, links).map(Value::into_owned));
-                let values = values.collect::<Result<Values>>()?;
+                // The totals follow the keys in the result row.
+                let mut values = Values::with_capacity(self.keys.len() + self.aggs.len());
+                for expr in self.keys {
+                    values.push(expr.eval(row, links)?.into_owned());
+                }
                 let states = self.aggs.len() * size_of::<AggState>();
                 // The list and the positions each have the key.
-                let position =
-                    self.key.len() + size_of::<(Vec<u8>, usize)>() + size_of::<(i64, usize)>();
+                let position = self.key.len() + size_of::<(Vec<u8>, usize)>();
                 budget.take(size_of_row(&self.key, &values) + states + position)?;
                 self.insert(values);
                 self.list.len() - 1
             }
         };
         if let Some(int) = int {
-            self.ints.insert(int, i);
+            self.ints.insert(int, i, budget)?;
         }
         // With many groups, a look at the stored bytes would only cost time.
         if self.list.len() > SEARCH_ALL {
@@ -186,18 +193,17 @@ impl<'q> Groups<'q> {
     /// Gives the result rows in key order, each with the memory that it gives back.
     pub(super) fn finish(&mut self) -> impl Iterator<Item = Result<(usize, Values)>> + use<> {
         self.positions = HashMap::new();
-        self.ints = HashMap::new();
-        self.linked = HashMap::new();
-        let list = std::mem::take(&mut self.list);
-        let mut states = std::mem::take(&mut self.states).into_iter();
+        self.ints = Positions::default();
+        self.linked = Positions::default();
+        let mut list: Vec<(usize, Group)> =
+            std::mem::take(&mut self.list).into_iter().enumerate().collect();
+        list.sort_unstable_by(|a, b| a.1.key.cmp(&b.1.key));
+        let mut states = std::mem::take(&mut self.states);
         let count = self.aggs.len();
-        let mut groups: Vec<(Group, Vec<AggState>)> =
-            list.into_iter().map(|group| (group, states.by_ref().take(count).collect())).collect();
-        groups.sort_unstable_by(|a, b| a.0.key.cmp(&b.0.key));
-        groups.into_iter().map(|(group, states)| {
+        list.into_iter().map(move |(i, group)| {
             let size = size_of_row(&group.key, &group.values);
             let mut row = group.values;
-            for state in states {
+            for state in &mut states[i * count..][..count] {
                 row.push(state.finish()?);
             }
             Ok((size, row))
@@ -253,8 +259,8 @@ impl AggState {
         Ok(())
     }
 
-    fn finish(self) -> Result<Value<'static>> {
-        match (self.func, self.value) {
+    fn finish(&mut self) -> Result<Value<'static>> {
+        match (self.func, std::mem::replace(&mut self.value, Value::Null)) {
             (AggFunc::Count, _) => Ok(Value::Int(self.count)),
             (AggFunc::Sum, Value::Null) => Ok(Value::Int(0)),
             (AggFunc::Avg, Value::Decimal(sum)) => {
@@ -271,6 +277,41 @@ impl AggState {
 mod tests {
     use super::*;
     use crate::query::QueryOptions;
+
+    /// The groups of the values, with the number of rows in each.
+    fn count(values: Vec<Value<'static>>) -> Vec<Values> {
+        let keys = [Expr::Column(0, Vec::new())];
+        let aggs = [Agg { func: AggFunc::Count, arg: None }];
+        let links = Links::new(Vec::new(), Vec::new(), crate::Zone::UTC);
+        let mut budget = Budget::new(&QueryOptions::default());
+        let mut groups = Groups::new(&keys, &aggs);
+        for value in values {
+            groups.add(&vec![value], &links, &mut budget).unwrap();
+        }
+        groups.finish().map(|row| row.unwrap().1).collect()
+    }
+
+    /// Ints have a table of their own. Null and equal floats must still find the correct group.
+    #[test]
+    fn ints_floats_and_null_find_the_same_groups() {
+        let ints = || (0..20).chain(0..20).map(Value::Int);
+        let with_null = [Value::Null].into_iter().chain(ints()).chain([Value::Null]).collect();
+        let rows = count(with_null);
+        assert_eq!(rows.len(), 21);
+        assert!(rows.iter().all(|row| row[1] == Value::Int(2)), "{rows:?}");
+
+        let encoded = |value: Value<'_>| {
+            let mut bytes = Vec::new();
+            keys::encode(&value, &mut bytes);
+            bytes
+        };
+        let floats = || (0..20).map(|i| Value::Float(f64::from(i)));
+        // Zero has the same bytes in both types, and the other numbers do not.
+        let all: std::collections::HashSet<_> = ints().chain(floats()).map(encoded).collect();
+        let groups = all.len();
+        assert_eq!(count(ints().chain(floats()).collect()).len(), groups);
+        assert_eq!(count(floats().chain(ints()).collect()).len(), groups);
+    }
 
     /// The change from a search of all groups to the hash table must not lose or repeat a group.
     #[test]
