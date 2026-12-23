@@ -1,7 +1,7 @@
 # The server
 
 `lobster serve` gives one database to many programs and agents, over HTTP and MCP. To install it in a
-cloud, start with [AWS](deploy-aws.md), [Google Cloud](deploy-gcp.md) or [Azure](deploy-azure.md).
+cloud, start with [the install guide](deploy.md).
 
 ## Start
 
@@ -96,14 +96,18 @@ Another address needs TLS, because a token on an open network is not a secret:
 lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-key privkey.pem
 ```
 
-The server accepts TLS 1.2 and 1.3, and looks for a new certificate each minute. If a proxy on the
+The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. If a proxy on the
 same computer or in the same private network adds TLS, use `--without-tls`.
 
 ## Backups
 
 Start the server with `--backup-dir DIR`. Each `POST /v1/backup` writes one complete copy there while
-clients continue to write, and checks it. The server chooses the name and does not delete old copies.
+clients continue to write, and checks it. The name ends in `.partial` until the check is done. The
+server refuses a backup when the disk does not have 1.25 times the size of the database free, and it
+does not delete old copies.
+
 Copy them to another place: a backup on the same disk does not help when the disk is lost.
+[`deploy/lobster-backup.sh`](../deploy/lobster-backup.sh) does this each hour, and keeps three copies here.
 
 To restore, stop the server:
 
@@ -145,8 +149,8 @@ there without an error. Use a local disk or a block volume of the cloud.
 
 | Limit | Value |
 | --- | --- |
-| Connections | 512 |
-| Time for the head of a request, a TLS handshake, or an idle connection | 15 s |
+| Connections | 512, and 256 from one address. For IPv6, a /64 network is one address |
+| Time for the head of a request, a TLS handshake, or an idle connection | 10 s |
 | Time for the body of a request | 30 s |
 | Time to send an answer to a slow client | 120 s |
 | Time for a query | 30 s |
@@ -154,15 +158,17 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Size of an answer | 16 MiB, and 1 MiB for an agent |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | Rows for an agent | 100 without `max_rows`, and at most 1,000 |
-| Queries at the same time | the number of processors, at most 16. Others wait for 10 s |
+| Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 
-The server divides the memory of its container, or `--memory` in MiB, or 1 GiB. A half is for the
-rows and groups of queries. A query that needs more gets an error, and the others continue.
+The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
+for the rows and groups of queries. A query that needs more gets an error, and the others continue.
 
 ## Watch it
 
 The log on the standard error has one line of JSON for each request: the time, the route, the
-status, the milliseconds, the name of the token and the size. It has no token, no query and no value.
+status, the milliseconds, the address of the client, the name of the token and the size. It has no
+token, no query and no value. When nobody reads the log, lines are lost and the server continues:
+`lobster_log_lines_lost_total` counts them.
 
 These metrics need an alarm:
 

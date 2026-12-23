@@ -5,12 +5,13 @@ all-features = true
 
 [advisories]
 unmaintained = "all"
-# A new advisory stops the build. Each exception needs a reason.
+# A new advisory stops the build. Each exception needs a reason and an end date. On that date, remove
+# the library or decide again.
 ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono: no known defect, required by the MCP library" },
-    { id = "RUSTSEC-2026-0370", reason = "zvariant: no known defect, Linux accessibility of egui" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names: no known defect, Linux accessibility of egui" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: no known defect, as zvariant" },
+    { id = "RUSTSEC-2026-0543", reason = "until 2027-03-31. chrono: no known defect, required by the MCP library" },
+    { id = "RUSTSEC-2026-0370", reason = "until 2027-03-31. zvariant: no known defect, Linux accessibility of egui" },
+    { id = "RUSTSEC-2026-0371", reason = "until 2027-03-31. zbus_names: no known defect, Linux accessibility of egui" },
+    { id = "RUSTSEC-2026-0372", reason = "until 2027-03-31. zvariant_derive: no known defect, as zvariant" },
 ]
 
 [licenses]

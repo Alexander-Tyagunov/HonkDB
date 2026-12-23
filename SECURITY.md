@@ -37,11 +37,16 @@ export. The app has no web view, does not use the network and never executes the
 - HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an
   `Origin`) get an error, which stops attacks through a browser.
 - Time, size, connections, queries and memory have limits, so one client cannot stop the others.
+- One address can have at most half of the connections. Memory is reserved only for a client with a
+  token, so a stranger cannot use it up.
 - An error does not show file names. The log has no token, query or value.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
 It does not limit the number of requests of one client, and it does not stop an attack that fills
-your network. Let only the addresses in that you need.
+your network. Let only the addresses in that you need. A client with a token can use all places for
+queries.
+
+[The review of the server](docs/reviews/server.md) lists what an independent reader found.
 
 ## What LobsterDB does not protect
 
