@@ -153,6 +153,10 @@ fn change_fields() -> Json {
             "type": "object",
             "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id. Write a decimal as a text. A file is {\"name\": \"a.txt\", \"text\": \"...\"} or {\"name\": \"a.pdf\", \"content\": \"<base64>\"}"
         },
+        "expected": {
+            "type": "object",
+            "description": "For update and delete: values of the record that you read before. If one is different now, nothing is saved, and the error is record_changed. Then read the record again"
+        },
         "field": {
             "type": "string", "description": "For create_index and all set_ operations"
         },

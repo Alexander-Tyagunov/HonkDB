@@ -29,7 +29,7 @@ use serde_json::Value as Json;
 use self::answer::{MAX_ANSWER, short};
 pub use self::quota::Quota;
 use self::split::Arguments;
-pub use self::split::{MAX_MESSAGE, MAX_REST, split};
+pub use self::split::{Held, MAX_MESSAGE, MAX_REST, split};
 
 use crate::changes::{Author, Changes};
 use crate::files::Place;
@@ -329,20 +329,29 @@ impl ServerHandler for Server {
             Err(reason) => return Ok(Failure::tool(&reason).into_result().into()),
         };
         let parts = context.extensions.get::<hyper::http::request::Parts>();
-        let arguments = parts.and_then(|parts| parts.extensions.get::<Arguments>()?.take());
+        let sent = parts.and_then(|parts| parts.extensions.get::<Arguments>());
+        let is_write = sent.is_some_and(|sent| sent.is_write);
+        let held = parts.and_then(|parts| parts.extensions.get::<Held>()?.take());
+        let arguments = sent.and_then(Arguments::take);
         let arguments = arguments.or(request.arguments).unwrap_or_default();
         let cancel = Arc::clone(&client.cancel);
         let stop = StopOnDrop(Arc::clone(&cancel));
         // A long query must not stop the protocol loop.
         let work = move || {
             // It counts until the work ends, also when the client does not wait for it.
-            let _call = call;
+            let _held = (call, held);
             if cancel.load(Ordering::Relaxed) {
                 return Err(Failure::tool("the client cancelled this call"));
             }
             server.call(&request.name, arguments, client)
         };
-        let call = self.pool.run(work);
+        // A write can wait for a long one. On the threads for queries, it would stop the reads.
+        let call = async {
+            match is_write {
+                true => tokio::task::spawn_blocking(work).await.ok(),
+                false => self.pool.run(work).await,
+            }
+        };
         tokio::pin!(call);
         let result = tokio::select! {
             result = &mut call => result,

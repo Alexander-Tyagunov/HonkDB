@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "lobster-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "lobster-import"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "calamine",
  "csv",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "lobster-store"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "log"

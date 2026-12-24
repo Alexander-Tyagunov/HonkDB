@@ -206,7 +206,11 @@ codes. The message does not show the values of a request or a record. To get the
 | 500 | The server cannot use its file. See the log |
 
 If the connection breaks before the answer, or an error comes from a proxy, the changes can be saved or not. An
-answer of this server has the header `Lobster-Api-Version`. Look at the data before you send a write again.
+answer of this server has the header `Lobster-Api-Version`. Look at the data before you send a write again,
+or give each write a key: with the header `Idempotency-Key` and 22 to 64 random characters, the server saves the write only once. For one hour, the same
+request with the same key gets the first answer again, with the header `Lobster-Replayed: yes`.
+[The contract](api/README.md#the-key-for-a-safe-write) has the rules. **After the first write with a key, a LobsterDB version before 0.2.0 cannot open the
+database any more.** Make a backup before it when you perhaps need the older version.
 Each answer also has `Lobster-Request-Id`, and the log has the same `id`.
 
 ## Files
@@ -435,6 +439,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
+| Writes with an `Idempotency-Key` | 200,000 of one token in 70 minutes, which is about 47 in a second. More get "503", and nothing is saved |
 | Wrong tokens of one address | 20, and then 1 in a second. After that, the address waits for 1 s, and up to 60 s. A valid token always works |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |

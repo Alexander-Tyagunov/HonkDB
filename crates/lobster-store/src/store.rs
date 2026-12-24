@@ -39,6 +39,8 @@ pub(crate) struct Shared {
     writer: Mutex<WriterState>,
     /// `false` when one of the two meta pages was damaged.
     is_complete: bool,
+    /// A commit keeps the format, so this needs no lock.
+    is_old_format: bool,
 }
 
 pub(crate) struct WriterState {
@@ -123,6 +125,7 @@ impl Store {
             disk: Disk { file, cache: Cache::new(cache_pages) },
             snapshots: Snapshots::new(meta.txid, meta.root),
             is_complete,
+            is_old_format: meta.version == OLD_VERSION,
             writer: Mutex::new(WriterState { free, meta, commit_unknown: false, is_durable }),
         })))
     }
@@ -174,9 +177,10 @@ impl Store {
         !self.0.is_complete
     }
 
-    /// Returns `true` when the file has format 1, which cannot have any [`Feature`].
+    /// Returns `true` when the file has format 1, which cannot have any [`Feature`]. It never waits
+    /// for the writer.
     pub fn is_old_format(&self) -> bool {
-        self.lock_writer().meta.version == OLD_VERSION
+        self.0.is_old_format
     }
 
     /// The features that the file uses.
