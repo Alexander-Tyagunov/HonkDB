@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use lobster_core::{Catalog, Column, Database, Field, QueryOptions, Snapshot, Type};
 use lobster_plot::{
-    Bars, Fields, GroupKind, Kind, MAX_ROWS, Numbers, Order, Plot, Shape, Source, counted_query,
-    query, shape, shape_of_large_groups,
+    Bars, Fields, GroupKind, Kind, MAX_NAME, MAX_ROWS, Numbers, Order, Plot, Shape, Source,
+    counted_query, query, shape, shape_of_large_groups,
 };
 use serde_json::json;
 
@@ -107,6 +107,17 @@ fn other_people_do_not_see_the_name_of_a_small_group() {
     let columns = bars.table(Numbers::Shown).columns;
     let columns: Vec<&str> = columns.iter().map(|column| column.name.as_str()).collect();
     assert_eq!(columns, ["customer name and id", "Number of records"]);
+}
+
+#[test]
+fn records_with_the_same_start_of_a_long_name_keep_their_ids() {
+    let long = "'".repeat(1_000);
+    let (one, two) = (format!("{long}1"), format!("{long}2"));
+    let (_dir, db) = shop("long", &[(Some(&one), 3), (Some(&two), 2)]);
+    let bars = draw_all(&db, &by_customer(Kind::Bars(Bars::Plain)));
+    let names = labels(&bars);
+    assert!(names[0].ends_with("'… (1)") && names[1].ends_with("'… (2)"), "{names:?}");
+    assert!(names.iter().all(|name| name.chars().count() <= MAX_NAME));
 }
 
 #[test]

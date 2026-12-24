@@ -2,12 +2,15 @@
 
 use std::cmp::Ordering;
 use std::io::{self, Write};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lobster_core::{Column, Type, Value};
+use lobster_core::{Column, InputError, Type, Value};
 use lobster_import::{FileKind, TableWriter, starts_like_formula};
 
-use crate::{Amount, Axis, Group, GroupKind, Kind, Shape, scale};
+use crate::{
+    Amount, Axis, Group, GroupKind, Kind, Limited, MAX_FILE, Result, Shape, scale, too_large,
+};
 
 /// How many digits leave the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,19 +38,22 @@ impl Numbers {
     }
 }
 
-/// Rows with named columns. It has only what a picture shows.
+/// Rows with named columns. It has only what a picture shows. The names in it are those of the plot,
+/// because each of them can be in thousands of rows.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Table {
+pub struct Table<'a> {
     /// The columns. The type says how a screen shows the values.
     pub columns: Vec<Column>,
     /// One value for each column.
-    pub rows: Vec<Vec<Value<'static>>>,
+    pub rows: Vec<Vec<Value<'a>>>,
 }
 
 impl Shape {
     /// One row for each number of the plot. The groups inside `Other` are not there, because a
     /// [`Shape`] has no names for them.
-    pub fn table(&self, numbers: Numbers) -> Table {
+    pub fn table(&self, numbers: Numbers) -> Table<'_> {
+        // The picture of one number has all its digits.
+        let numbers = if self.kind == Kind::Number { Numbers::Exact } else { numbers };
         let number = |ty: &Type| if numbers == Numbers::Exact { ty.clone() } else { Type::Float };
         let column = |name: &str, ty| Column { name: name.to_owned(), ty };
         let mut columns = match self.axis {
@@ -94,7 +100,7 @@ impl Shape {
         Table { columns, rows }
     }
 
-    fn place(&self, group: &Group, numbers: Numbers) -> Value<'static> {
+    fn place<'a>(&self, group: &'a Group, numbers: Numbers) -> Value<'a> {
         match (group.number, group.kind) {
             // An axis of numbers has rounded marks, and a bar has all digits of its number.
             (Some(number), GroupKind::Value) if self.axis == Axis::Numbers => numbers.value(number),
@@ -104,16 +110,16 @@ impl Shape {
 }
 
 /// The name of a group: a number of a number field, or text.
-fn name(group: &Group) -> Value<'static> {
+fn name(group: &Group) -> Value<'_> {
     match (group.number, group.kind) {
         (Some(number), GroupKind::Value) => number.value(),
-        _ => Value::Str(group.label.clone().into()),
+        _ => Value::Str(group.label.as_str().into()),
     }
 }
 
 /// Sorts the rows of single records by their numbers, dates and names. So the order does not tell the
 /// order of the records, and rounded rows do not tell the order of the exact numbers.
-pub fn sort_rows(rows: &mut [Vec<Value<'static>>]) {
+pub fn sort_rows(rows: &mut [Vec<Value<'_>>]) {
     let compare = |a: &Value<'_>, b: &Value<'_>| match (a, b) {
         (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
         (Value::Date(a), Value::Date(b)) => a.cmp(b),
@@ -126,27 +132,48 @@ pub fn sort_rows(rows: &mut [Vec<Value<'static>>]) {
     });
 }
 
-impl Table {
+impl Table<'_> {
+    /// Copies the names, so that the table can stay longer than its plot.
+    pub fn into_owned(self) -> Table<'static> {
+        let row = |row: Vec<Value<'_>>| row.into_iter().map(Value::into_owned).collect();
+        Table { columns: self.columns, rows: self.rows.into_iter().map(row).collect() }
+    }
+
     /// Writes a CSV file, and returns the number of rows.
     ///
     /// A text that a program for tables could read as a formula gets a quote before it. A number
     /// stays a number, also a negative one.
-    pub fn write_csv(&self, out: impl Write + Send + 'static) -> lobster_import::Result<usize> {
-        let mut file = TableWriter::new(out, FileKind::Csv, "", self.columns.clone())?;
-        for row in &self.rows {
-            let row: Vec<Value<'_>> = row.iter().map(safe).collect();
-            file.row(&row)?;
-        }
-        file.finish()
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file would have more than `most` bytes, or when a write fails.
+    pub fn write_csv(&self, out: impl Write + Send + 'static, most: usize) -> Result<usize> {
+        let out = Limited::new(out, most);
+        let is_full = out.full();
+        let write = || {
+            let mut file = TableWriter::new(out, FileKind::Csv, "", self.columns.clone())?;
+            for row in &self.rows {
+                let row: Vec<Value<'_>> = row.iter().map(safe).collect();
+                file.row(&row)?;
+            }
+            file.finish()
+        };
+        write().map_err(|error: lobster_import::Error| {
+            if is_full.load(Relaxed) { too_large(most) } else { InputError::new(error.to_string()) }
+        })
     }
 
     /// The same file as a text.
-    pub fn csv(&self) -> lobster_import::Result<String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file would have more than [`MAX_FILE`] bytes.
+    pub fn csv(&self) -> Result<String> {
         let text = Shared::default();
-        self.write_csv(text.clone())?;
+        self.write_csv(text.clone(), MAX_FILE)?;
         let bytes = std::mem::take(&mut *text.0.lock().unwrap_or_else(PoisonError::into_inner));
         // The writer makes only UTF-8.
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        String::from_utf8(bytes).map_err(|error| InputError::new(error.to_string()))
     }
 }
 
@@ -167,9 +194,10 @@ impl Write for Shared {
 
 /// [`TableWriter`] leaves a text such as `+46 70 123` or `-5` as it is. A plot is for sharing, so
 /// here each text with such a start gets the quote. The writer does not add a second one.
-fn safe<'a>(value: &'a Value<'static>) -> Value<'a> {
+fn safe<'a>(value: &'a Value<'_>) -> Value<'a> {
     match value {
         Value::Str(text) if starts_like_formula(text) => Value::Str(format!("'{text}").into()),
+        Value::Str(text) => Value::Str(text.as_ref().into()),
         other => other.clone(),
     }
 }

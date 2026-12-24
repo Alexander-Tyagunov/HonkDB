@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub(crate) mod api;
+pub(crate) mod builds;
 mod chunks;
 pub(crate) mod content;
 mod entry;
@@ -18,9 +19,11 @@ pub(crate) mod listen;
 pub(crate) mod memory;
 mod pages;
 mod password;
+mod people;
 pub(crate) mod places;
 mod plot;
 pub(crate) mod plot_data;
+mod plot_files;
 pub(crate) mod plot_form;
 pub(crate) mod ports;
 mod prompt;

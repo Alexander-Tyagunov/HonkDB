@@ -2,7 +2,8 @@
 //!
 //! 1. [`check()`] says whether a [`Plot`] fits its [`Fields`]. [`suggest`] gives a first plot.
 //!    [`controls`] has what a person can select, in the words of both apps.
-//! 2. [`first_query`] is `None` for most kinds. A scatter plot and a histogram need its answer.
+//! 2. [`first_query`] is `None` for many plots. Groups of dates, a scatter plot and a histogram need its
+//!    answer.
 //! 3. [`query()`] gives the text to run with at most [`MAX_ROWS`] rows. The database does the sums.
 //! 4. [`shape()`] makes the finished series, or an error. It never makes a part of a plot.
 //! 5. [`picture()`] gives each mark its place, for a program that paints it. [`svg()`], [`page()`],
@@ -15,6 +16,9 @@
 //!
 //! [`Prepared`] is the file with which an app prepares a live frame. The program for frames shows all
 //! views with [`view_script`].
+//!
+//! Names from the data have at most [`MAX_NAME`] characters in all of them, and a file has at most
+//! [`MAX_FILE`] bytes. A writer stops there with an error for a person.
 //!
 //! Run both queries on one snapshot. The crate does not read, write or draw by itself.
 
@@ -42,6 +46,7 @@ mod small;
 mod solid;
 mod svg;
 mod table;
+mod text;
 mod tip;
 mod warning;
 
@@ -53,7 +58,7 @@ pub use controls::{Change, Choice, Control, columns, controls, fit};
 pub use fields::Fields;
 pub use grid::{Group, GroupKind, Series};
 pub use linked::name_field;
-pub use name::file_name;
+pub use name::{MAX_NAME, file_name, short_name};
 pub use page::{embed_code, page};
 pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, picture};
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
@@ -67,6 +72,7 @@ pub use solid::{
 };
 pub use svg::svg;
 pub use table::{Numbers, Table, sort_rows};
+pub use text::{Limited, MAX_FILE, MAX_RECORDS_FILE, too_large};
 pub use tip::{Tip, TipValue};
 pub use warning::{FRAME_OF_POINTS, FRAME_OF_VALUES, NOT_PROTECTED};
 

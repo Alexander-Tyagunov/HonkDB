@@ -198,6 +198,7 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 | Pages, passes for websites, passes that a page swaps, and requests with a wrong session | 50 a second and 100 at once for each of the four, from all together |
 | Rows of a plot | 10,000 |
 | Records in the 3D view of single records | 100,000 |
+| The numbers and names of one chart | 8 MiB |
 
 The log has a line when a frame is published, changed or stopped, when its key changes, and the number of new passes. It
 never has a pass, a key or a value.

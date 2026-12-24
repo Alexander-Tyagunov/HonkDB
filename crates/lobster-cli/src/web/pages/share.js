@@ -8,6 +8,7 @@ import { frameForm } from "./frame.js";
 import { percent, short } from "./numbers.js";
 import { onCanvas, paint } from "./paint.js";
 import { Requests } from "./session.js";
+import { cut } from "./stage.js";
 import { button, make, makeProblem, showError } from "./ui.js";
 
 const KINDS = {
@@ -36,12 +37,9 @@ export function shownNumbers(chart, zone) {
     case "table":
       return { ...about, kind: "heatmap", split_name: chart.split, groups: chart.values[0].map((_, c) => chart.columnName(c)),
         series: chart.names.map((name, r) => ({ name: orEmpty(name), values: chart.values[r] })) };
-    case "time": {
-      const last = chart.values.length - 1;
-      const isPart = (i) => (i === 0 && chart.partial[0]) || (i === last && chart.partial[1]);
-      return { ...about, kind: "line", series: one(chart.values),
-        groups: chart.values.map((_, i) => chart.columnName(i) + (isPart(i) ? " (a part)" : "")) };
-    }
+    case "time":
+      return { ...about, kind: "line", series: one(chart.values), parts: chart.partial,
+        groups: chart.values.map((_, i) => chart.columnName(i)) };
     case "days":
       return { ...about, kind: "bars", groups: chart.names, series: one(chart.values) };
     case "steps":
@@ -54,6 +52,23 @@ export function shownNumbers(chart, zone) {
       return { ...about, kind: "bars", groups: chart.bars.map(({ name }) => orEmpty(name)),
         series: one(chart.bars.map((bar) => bar.value)) };
   }
+}
+
+/** The same picture with its title above, on a canvas of its own. A view in 3D has no title of its own. */
+function withTitle(picture, title) {
+  const scale = devicePixelRatio || 1;
+  const room = Math.round(44 * scale);
+  const canvas = make("canvas", { width: picture.width, height: picture.height + room });
+  const pen = canvas.getContext("2d");
+  const look = getComputedStyle(document.body);
+  pen.fillStyle = look.backgroundColor;
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.drawImage(picture, 0, room);
+  pen.fillStyle = look.color;
+  pen.font = `600 ${16 * scale}px ${look.fontFamily}`;
+  pen.textBaseline = "middle";
+  pen.fillText(cut(pen, title, canvas.width - 32 * scale), 16 * scale, room / 2);
+  return canvas;
 }
 
 /** A choice between a few things, with one of them pressed. */
@@ -71,7 +86,7 @@ function choices(label, list, select) {
 }
 
 /**
- * Exports a chart. `job` is the request for its files. A view in 3D gives `view()`, which returns a
+ * Exports a chart. `job` is the request for its files, and each file is a request of its own. A view in 3D gives `view()`, which returns a
  * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
  * and its pictures end with it. `note` says what a person cannot do with this chart.
  */
@@ -82,6 +97,9 @@ export async function askChart(title, job, life, view, note = "") {
   const seen = view?.();
   // Only a plot has settings with which another program can read its numbers again.
   const frame = job.plot && !seen ? frameForm(title, job, life) : null;
+  if (seen) job = { ...job, is_solid: true };
+  /** The same with the title of the other files, which the server made short. */
+  let titled = null;
   const kinds = Object.keys(seen ? SOLID : KINDS).filter((name) => name !== "frame" || frame);
   let files = null;
   let kind = "png";
@@ -144,29 +162,59 @@ export async function askChart(title, job, life, view, note = "") {
     extra.replaceChildren(...({ html: embedding, csv: precision, frame: () => [frame] }[kind]?.() ?? []));
   };
 
+  /** Reads what the person sees before the export. */
+  const read = async () => {
+    files = null;
+    try {
+      const answer = await requests.call("/api/plot", job);
+      requests.check();
+      files = answer;
+      // The person sees the numbers that the files have, also when the data changed a moment ago.
+      if (seen) {
+        if (titled) titled.width = 0;
+        titled = withTitle(seen, files.title);
+        preview.replaceChildren(titled);
+      } else preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
+      fields.textContent = files.fields.join(", ");
+      warning.textContent = files.warning ?? "";
+      warning.hidden = !files.warning;
+      save.disabled = false;
+      draw();
+    } catch (error) {
+      if (requests.signal.aborted) return;
+      fields.textContent = "";
+      showError(problem, error);
+    }
+  };
+
   const write = async () => {
     showError(problem, null);
     save.disabled = true;
     try {
       let content;
       if (kind === "png") {
-        const canvas = seen ?? onCanvas(files.picture);
+        const canvas = titled ?? onCanvas(files.picture);
         content = await new Promise((done) => canvas.toBlob(done, "image/png"));
-        if (canvas !== seen) canvas.width = 0;
+        if (canvas !== titled) canvas.width = 0;
         requests.check();
         if (!content) throw new Error("The browser could not make the picture.");
       } else {
-        const text = kind === "csv" ? files.csv[numbers] : files[kind];
-        content = new Blob([text], { type: TYPES[kind] });
+        const wanted = { ...job, file: kind === "csv" ? numbers : kind, state: files.state };
+        const { file } = await requests.call("/api/plot", wanted);
+        requests.check();
+        content = new Blob([file], { type: TYPES[kind] });
       }
       download(content, files.names[kind], life);
       dialog.close();
       // The event of a closed window needs a frame, and a hidden page gets none.
       requests.stop();
     } catch (error) {
-      if (!requests.signal.aborted) showError(problem, error);
+      if (requests.signal.aborted) return;
+      // The person must see the new numbers before they are in a file.
+      if (error.code === "plot_changed") await read();
+      if (!requests.signal.aborted && problem.hidden) showError(problem, error);
     } finally {
-      save.disabled = false;
+      save.disabled = !files;
     }
   };
 
@@ -180,7 +228,7 @@ export async function askChart(title, job, life, view, note = "") {
     // The browser can hold a closed window until the next frame, and with it all that this function knows.
     files = job = view = null;
     // A canvas without a size has no picture.
-    if (seen) seen.width = 0;
+    for (const canvas of [seen, titled]) if (canvas) canvas.width = 0;
     dialog.replaceChildren();
     dialog.remove();
     hideTip();
@@ -193,21 +241,5 @@ export async function askChart(title, job, life, view, note = "") {
   if (seen) preview.append(seen);
   document.body.append(dialog);
   dialog.showModal();
-  try {
-    const answer = await requests.call("/api/plot", job);
-    requests.check();
-    files = answer;
-    if (seen) Object.assign(files, files.solid);
-    // The person sees the numbers that the files have, also when the data changed a moment ago.
-    if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
-    fields.textContent = files.fields.join(", ");
-    warning.textContent = files.warning ?? "";
-    warning.hidden = !files.warning;
-    save.disabled = false;
-    draw();
-  } catch (error) {
-    if (requests.signal.aborted) return;
-    fields.textContent = "";
-    showError(problem, error);
-  }
+  await read();
 }

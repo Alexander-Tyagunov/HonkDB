@@ -26,6 +26,7 @@ use super::definition::{Definition, Folder, Id};
 use super::drawn::{Drawn, Finished};
 use super::reader::{Reader, Rights, Told, Trouble};
 use crate::log;
+use crate::web::builds::{Builds, MOST};
 use crate::web::memory::Memory;
 
 /// The time between two checks of a token.
@@ -140,14 +141,15 @@ pub enum Nothing {
 pub struct Results {
     folder: Folder,
     memory: Arc<Memory>,
+    builds: Arc<Builds>,
     slots: Mutex<HashMap<Id, Arc<Slot>>>,
     /// The number of the last result.
     last: AtomicU64,
 }
 
 impl Results {
-    pub fn new(folder: Folder, memory: Arc<Memory>) -> Self {
-        Self { folder, memory, slots: Mutex::default(), last: AtomicU64::new(0) }
+    pub fn new(folder: Folder, memory: Arc<Memory>, builds: Arc<Builds>) -> Self {
+        Self { folder, memory, builds, slots: Mutex::default(), last: AtomicU64::new(0) }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Id, Arc<Slot>>> {
@@ -223,7 +225,10 @@ impl Results {
         let told = check(&reader, definition).await?;
         let Definition { title, shows, is_rounded, .. } = definition;
         let finished = Finished::read(&reader, &told.schema, title, shows, *is_rounded).await?;
-        Ok((told, finished.store()))
+        // The memory for the work stays taken until it ends.
+        let work = move |_held| finished.store();
+        let drawn = self.builds.work(&self.memory, MOST, work).await;
+        Ok((told, drawn.map_err(|_| Trouble::Later(anyhow!("this program is busy")))??))
     }
 
     /// Nothing goes to the server for a frame that stopped or changed in the meantime.

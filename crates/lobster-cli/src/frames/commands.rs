@@ -253,6 +253,8 @@ fn read(
     let work = async {
         let told = reader.rights().await?;
         let finished = Finished::read(&reader, &told.schema, title, shows, is_rounded).await?;
+        // The owner learns here that the answers would be too large, and not from an empty frame.
+        finished.store()?;
         Ok((told, finished))
     };
     runtime.block_on(work).map_err(|trouble| match trouble {

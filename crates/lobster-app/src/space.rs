@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, ComboBox, CursorIcon, FontId, Id, Layout as UiLayout, Rect, Response, Rgba,
-    Sense, TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
+    Align, Align2, ComboBox, CursorIcon, FontId, Id, Label, Layout as UiLayout, Rect, Response,
+    Rgba, Sense, TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type};
@@ -12,6 +12,7 @@ use lobster_plot::Framed;
 use lobster_plot::cloud::{
     self, Axis, COLORS, Data, Layout, Shape, View, random, ring_axes, value_text,
 };
+use lobster_plot::short_name;
 
 use crate::app::Action;
 use crate::charts::{categories, or_empty};
@@ -118,6 +119,14 @@ impl Space {
         let is_picture = shot::is_of(ui.ctx(), self.picture_id());
         let (moved, reload) =
             if is_picture { (false, false) } else { self.show_controls(ui, area, &mut action) };
+        if is_picture {
+            // In the place of the controls.
+            let place =
+                Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(14.0, 14.0));
+            ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+                ui.add(Label::new(title(&short_name(&self.title()), 20.0)).truncate());
+            });
+        }
         self.show_legend(ui, area);
         if reload || (self.changed_at.is_none() && self.loading.is_none()) {
             let query = cloud::query(&self.collection, &self.axes, self.color.as_deref());
@@ -342,12 +351,16 @@ impl Space {
         share::picture_id("records", &self.collection)
     }
 
+    fn title(&self) -> String {
+        format!("Records of {}", self.collection)
+    }
+
     fn picture(&self) -> Picture {
         let axes = self.axes.iter().enumerate();
         let axes: Vec<_> = axes.filter(|(i, _)| self.layout.has_axis(*i, &self.axes)).collect();
         let color = self.color.as_deref();
         let table = files::of_points(&self.data, &axes, color, self.group);
-        let title = format!("Records of {}", self.collection);
+        let title = self.title();
         let view = (self.layout, color, self.group);
         let cloud = cloud::Picture::new(title.clone(), &self.data, &self.axes, view);
         let shows = Framed::Records {

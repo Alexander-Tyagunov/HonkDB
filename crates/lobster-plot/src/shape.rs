@@ -1,9 +1,10 @@
 //! The finished numbers of a plot.
 
-use lobster_core::{InputError, QueryResult, Type, Value};
+use lobster_core::{Date, InputError, QueryResult, Type, Value};
 
 use crate::grid::{Grid, Line, fold, total};
 use crate::linked::Names;
+use crate::name::{short_name, shorten};
 use crate::plot::in_words;
 use crate::query::{COUNT, SPLIT, SPLIT_NAME, VALUE, X, X_NAME};
 use crate::small::{LEAST, hide, merge, split_counts};
@@ -45,6 +46,8 @@ pub struct Shape {
     pub without_x: Vec<Option<Amount>>,
     /// Each number is the value of one record, and not of a group.
     pub is_of_records: bool,
+    /// Its numbers have all their digits. A frame has only those that the picture shows.
+    pub(crate) has_all_digits: bool,
 }
 
 /// What the places on the x axis are.
@@ -66,6 +69,8 @@ pub(crate) struct Known {
     pub count: u64,
     pub without_x: u64,
     pub bins: Option<Bins>,
+    /// The first and the last day of the x axis.
+    pub days: Option<(Date, Date)>,
 }
 
 impl Known {
@@ -74,11 +79,20 @@ impl Known {
         fields: &Fields<'_>,
         first: Option<&QueryResult>,
     ) -> Result<Self> {
-        if !matches!(plot.kind, Kind::Scatter { .. } | Kind::Histogram) {
+        let has_points = matches!(plot.kind, Kind::Scatter { .. } | Kind::Histogram);
+        if !has_points && plot.bucket.is_none() {
             return Ok(Self::default());
         }
         let wrong = || InputError::new("the plot needs the answer to its first query");
         let row = first.and_then(|first| first.rows.first()).ok_or_else(wrong)?;
+        if !has_points {
+            let days = match row.as_slice() {
+                [Value::Date(first), Value::Date(last)] => Some((*first, *last)),
+                [Value::Null, Value::Null] => None,
+                _ => return Err(wrong()),
+            };
+            return Ok(Self { days, ..Self::default() });
+        }
         let count = |i: usize| match row.get(i) {
             Some(Value::Int(count)) => u64::try_from(*count).map_err(|_| wrong()),
             _ => Err(wrong()),
@@ -95,7 +109,8 @@ impl Known {
             _ => None,
         };
         let known = count(1)?;
-        Ok(Self { count: known, without_x: count(0)?.saturating_sub(known), bins })
+        let without_x = count(0)?.saturating_sub(known);
+        Ok(Self { count: known, without_x, bins, days: None })
     }
 }
 
@@ -170,12 +185,31 @@ fn finish(
         Some((rows, counts)) => Rows { rows, counts: Some(counts) },
         None => Rows { rows: &answer.rows, counts: None },
     };
-    match plot.kind {
-        Kind::Number => number(shape, rows),
-        Kind::Scatter { .. } => scatter(shape, answer, &known),
-        Kind::Histogram => histogram(shape, rows, &known),
-        _ => Ok(with_names(groups(shape, plot, rows, &names)?, &names, only_large)),
+    let shape = match plot.kind {
+        Kind::Number => number(shape, rows)?,
+        Kind::Scatter { .. } => scatter(shape, answer, &known)?,
+        Kind::Histogram => histogram(shape, rows, &known)?,
+        _ => with_names(groups(shape, plot, rows, &names, known.days)?, &names, only_large),
+    };
+    Ok(shape.with_short_names())
+}
+
+impl Shape {
+    /// Makes all names short and safe, before a picture, a table or a file has them.
+    pub(crate) fn with_short_names(mut self) -> Self {
+        let names = [&mut self.title, &mut self.x_name, &mut self.value_name];
+        for name in names.into_iter().chain(&mut self.split_name) {
+            *name = short_name(name);
+        }
+        shorten(self.groups.iter_mut().map(label));
+        shorten(self.series.iter_mut().filter_map(|series| series.group.as_mut()).map(label));
+        self
     }
+}
+
+/// The name of a group, and `false` when it is a text of this program.
+fn label(group: &mut Group) -> (&mut String, bool) {
+    (&mut group.label, group.kind == GroupKind::Value)
 }
 
 fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result<Shape> {
@@ -216,6 +250,7 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         of: 0,
         without_x: Vec::new(),
         is_of_records: plot.is_of_records(),
+        has_all_digits: true,
     })
 }
 
@@ -298,11 +333,7 @@ fn histogram(shape: Shape, Rows { rows, counts }: Rows<'_>, known: &Known) -> Re
     values = values[first..end].to_vec();
     bins = bins.part(first..end);
     let edge = |i: usize| scale::with_separators(&bins.edge(i).show(&shape.x_type));
-    let group = |i: usize| Group {
-        label: format!("{} to {}", edge(i), edge(i + 1)),
-        kind: GroupKind::Value,
-        number: None,
-    };
+    let group = |i: usize| Group::new(format!("{} to {}", edge(i), edge(i + 1)), GroupKind::Value);
     let groups: Vec<Group> = (0..bins.count()).map(group).collect();
     let shown = groups.len() as u64;
     Ok(Shape {
@@ -330,12 +361,17 @@ fn groups(
     plot: &Plot,
     Rows { rows, counts }: Rows<'_>,
     names: &[Option<Names>; 2],
+    days: Option<(Date, Date)>,
 ) -> Result<Shape> {
     let is_sum = plot.measure.is_sum();
     let only_large = counts.is_some();
     let is_pie = matches!(plot.kind, Kind::Pie { .. });
     let Grid { series, mut lines } =
         Grid::read(rows, counts, names, plot.bucket, plot.split.is_some(), is_sum)?;
+    // Before a small group goes away: the group after it is then the first one, and it is complete.
+    if let Some(bucket) = plot.bucket {
+        mark_parts(&mut lines, bucket, days)?;
+    }
     // A pie has a rest of its own, see `slices`.
     if only_large && !is_pie {
         // A small month has no place among the others, so it is a gap.
@@ -387,6 +423,21 @@ fn groups(
     let shown = lines.len() as u64;
     let groups = lines.into_iter().map(|line| line.group).collect();
     Ok(Shape { groups, series, shown, of, without_x, ..shape })
+}
+
+/// Finds the first and the last group of dates, and marks each one with only a part of its days.
+fn mark_parts(lines: &mut [Line], bucket: Bucket, days: Option<(Date, Date)>) -> Result<()> {
+    let places = || lines.iter().filter_map(|line| line.place);
+    let ends = days.map(|(first, last)| bucket.ends(first, last));
+    let found = places().min().zip(places().max());
+    if ends.map(|[(first, _), (last, _)]| (first, last)) != found {
+        return Err(changed());
+    }
+    let parts = ends.into_iter().flatten().filter(|(_, is_part)| *is_part);
+    let parts: Vec<i64> = parts.map(|(place, _)| place).collect();
+    let is_part = |line: &&mut Line| line.place.is_some_and(|place| parts.contains(&place));
+    lines.iter_mut().filter(is_part).for_each(|line| line.group.mark_part());
+    Ok(())
 }
 
 /// The largest slices, and one for the rest.
@@ -452,7 +503,7 @@ fn without_gaps(
     for place in first..=last {
         let label = bucket.label(place).unwrap_or_default();
         all.push(Line {
-            group: Group { label, kind: GroupKind::Value, number: None },
+            group: Group::new(label, GroupKind::Value),
             place: Some(place),
             values: vec![missing; series],
             counts: vec![0; series],

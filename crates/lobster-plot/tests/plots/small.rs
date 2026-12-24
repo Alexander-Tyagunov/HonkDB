@@ -1,6 +1,8 @@
 //! Plots for other people: no number of a group stands for fewer than five records.
 
-use lobster_plot::{Bars, Bucket, GroupKind, Kind, Measure, Order, Plot, Source};
+use lobster_plot::{
+    Bars, Bucket, GroupKind, Kind, Mark, Measure, Order, Plot, Shape, Source, picture,
+};
 
 use crate::shop::{Sale, Shop, labels, numbers, sales, shop, total};
 
@@ -194,4 +196,27 @@ fn rounded_numbers_hide_one_more_record() {
         numbers(&shape, 0)
     });
     assert_eq!(shapes, [["100"], ["100"]]);
+}
+
+#[test]
+fn the_mark_of_an_incomplete_month_goes_away_with_its_small_group() {
+    let days = [("2025-01-20", "a", 2), ("2025-02-03", "a", 6), ("2025-03-05", "a", 7)];
+    let shop = shop_of("small-parts", &days);
+    let plot = by_month(Kind::Bars(Bars::Plain), Measure::Count);
+    assert_eq!(labels(&shop.draw(&plot)), ["2025-01 (a part)", "2025-02", "2025-03 (a part)"]);
+    assert_eq!(labels(&shop.draw_large(&plot)), ["2025-02", "2025-03 (a part)"]);
+}
+
+#[test]
+fn one_number_for_other_people_has_only_its_short_form() {
+    let list = [(Some(DAY), Some("a"), "12345.678", None); 5];
+    let shop = shop("small-number", &list);
+    let mut shape = shop.draw_large(&Plot { measure: total(), ..sales(Kind::Number) });
+    let texts = |shape: &Shape| {
+        let marks = picture(shape, (400.0, 300.0), false).marks;
+        marks.iter().filter(|mark| matches!(mark, Mark::Text { .. })).count()
+    };
+    assert_eq!(texts(&shape), 2);
+    shape.keep_shown_digits();
+    assert_eq!(texts(&shape), 1);
 }

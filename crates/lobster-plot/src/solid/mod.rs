@@ -6,9 +6,12 @@
 
 use std::fmt::Write as _;
 
-use lobster_core::{Date, File, encode_base64};
+use lobster_core::{Date, File, InputError, encode_base64};
 
-use crate::{Amount, Kind, Series, Shape, cloud, scale, svg::escaped};
+use crate::cloud::{self, MAX_NUMBER, write_list};
+use crate::svg::escaped;
+use crate::text::Text;
+use crate::{Kind, MAX_FILE, MAX_RECORDS_FILE, Result, Shape, scale};
 
 /// The style sheet of the 3D views.
 pub const VIEW_STYLE: &str = include_str!("solid.css");
@@ -53,31 +56,58 @@ pub fn view_script(main: &str) -> String {
     script(&[&VIEWS[..], &[main]].concat())
 }
 
-/// Makes a web page with the blocks of a table, or `None` when blocks cannot show its numbers.
+/// Makes a web page with the blocks of a table.
 ///
 /// Blocks need a number from zero up for each group of each series. The page has only the rounded
 /// numbers of [`crate::Numbers::Shown`]. `day` is the date of the export.
-pub fn solid_page(shape: &Shape, day: Date) -> Option<String> {
-    write(&shape.title, &data(shape, false)?, &BLOCKS, day)
+///
+/// # Errors
+///
+/// Returns an error when blocks cannot show the numbers, or when the page would have more than
+/// [`MAX_FILE`] bytes.
+pub fn solid_page(shape: &Shape, day: Date) -> Result<String> {
+    let values = values(shape, false)?;
+    let data = |out: &mut Text| write_data(out, shape, &values);
+    write(Text::new(MAX_FILE), &shape.title, data, &BLOCKS, day)
 }
 
-/// Makes a web page with the 3D view of single records, or `None` when there are no records.
+/// Makes a web page with the 3D view of single records.
 ///
 /// The page has the rounded values of each record on the axes of the view, and no id. `day` is the
 /// date of the export.
-pub fn cloud_page(picture: &cloud::Picture, day: Date) -> Option<String> {
+///
+/// # Errors
+///
+/// Returns an error when there are no records, when a number is too large, or when the page would have
+/// more than [`MAX_RECORDS_FILE`] bytes.
+pub fn cloud_page(picture: &cloud::Picture, day: Date) -> Result<String> {
     if picture.count() == 0 {
-        return None;
+        return Err(InputError::new("there are no records"));
     }
-    write(picture.title(), &cloud_data(picture), &RECORDS, day)
+    if !picture.fits() {
+        return Err(too_high());
+    }
+    let data = |out: &mut Text| picture.write_json(out, json);
+    write(Text::new(MAX_RECORDS_FILE), picture.title(), data, &RECORDS, day)
 }
 
-fn write(title: &str, data: &str, parts: &[&str], day: Date) -> Option<String> {
+fn too_high() -> InputError {
+    InputError::new("a number is too large for a page that a reader can turn")
+        .hint("save the picture or the numbers")
+}
+
+fn write(
+    mut out: Text,
+    title: &str,
+    data: impl FnOnce(&mut Text),
+    parts: &[&str],
+    day: Date,
+) -> Result<String> {
     let (script, style) = (script(parts), lines(VIEW_STYLE));
     let (script_hash, style_hash) = (hash(&script)?, hash(&style)?);
     let title = escaped(title);
     // The policy must be before everything that it is about.
-    Some(format!(
+    out.push_str(&format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
          script-src 'sha256-{script_hash}'; style-src 'sha256-{style_hash}'; base-uri 'none'; \
@@ -88,9 +118,11 @@ fn write(title: &str, data: &str, parts: &[&str], day: Date) -> Option<String> {
          <noscript><p>This page shows its numbers only when scripts are on.</p></noscript>\n\
          <div id=\"view\"></div>\n\
          <details id=\"numbers\" open><summary>Show the numbers</summary></details>\n</main>\n\
-         <script type=\"application/json\" id=\"data\">{data}</script>\n\
-         <script>{script}</script>\n</body>\n</html>\n"
-    ))
+         <script type=\"application/json\" id=\"data\">"
+    ));
+    data(&mut out);
+    out.push_str(&format!("</script>\n<script>{script}</script>\n</body>\n</html>\n"));
+    out.finish()
 }
 
 /// The code that shows the page in another page. The frame can run its script, and it has no
@@ -113,52 +145,86 @@ fn embed_code(title: &str) -> String {
 }
 
 /// The blocks of a table as JSON, for [`view_script`]. A number that is not there, because its group
-/// is too small, is `null`. Returns `None` when blocks cannot show the numbers.
-pub fn solid_data(shape: &Shape) -> Option<String> {
-    data(shape, true)
+/// is too small, is `null`.
+///
+/// # Errors
+///
+/// Returns an error when blocks cannot show the numbers, or for more than [`MAX_FILE`] bytes.
+pub fn solid_data(shape: &Shape) -> Result<String> {
+    let values = values(shape, true)?;
+    let mut out = Text::new(MAX_FILE);
+    write_data(&mut out, shape, &values);
+    out.finish()
 }
 
 /// The single records of a view as JSON, for [`view_script`].
-pub fn cloud_data(picture: &cloud::Picture) -> String {
-    picture.json(json)
+///
+/// # Errors
+///
+/// Returns an error when a number is too large, or for more than [`MAX_FILE`] bytes.
+pub fn cloud_data(picture: &cloud::Picture) -> Result<String> {
+    if !picture.fits() {
+        return Err(too_high());
+    }
+    let mut out = Text::new(MAX_FILE);
+    picture.write_json(&mut out, json);
+    out.finish()
 }
 
-/// The numbers and the names that the view shows, as JSON. An export has no gaps.
-fn data(shape: &Shape, has_gaps: bool) -> Option<String> {
+/// The rounded numbers of each series, when blocks can show all of them. An export has no gaps.
+fn values(shape: &Shape, has_gaps: bool) -> Result<Vec<Vec<Option<f64>>>> {
+    let wrong = || InputError::new("a page can turn only a table of numbers from zero up");
     if shape.kind != Kind::Heatmap || shape.groups.is_empty() || shape.series.is_empty() {
-        return None;
+        return Err(wrong());
     }
-    let number = |amount: &Option<Amount>| {
-        let Some(amount) = amount else { return has_gaps.then_some(None) };
-        let value = scale::rounded(amount.to_f64());
-        (value.is_finite() && value >= 0.0).then_some(Some(value))
-    };
-    let row = |series: &Series| series.values.iter().map(number).collect::<Option<Vec<_>>>();
-    let values = shape.series.iter().map(row).collect::<Option<Vec<_>>>()?;
-    let mut all = values.iter().flatten().flatten();
-    if !all.any(|value| *value > 0.0) {
-        return None;
+    let mut all = Vec::with_capacity(shape.series.len());
+    for series in &shape.series {
+        let mut row = Vec::with_capacity(series.values.len());
+        for amount in &series.values {
+            let Some(amount) = amount else {
+                if !has_gaps {
+                    return Err(wrong());
+                }
+                row.push(None);
+                continue;
+            };
+            let value = scale::rounded(amount.to_f64());
+            if value > MAX_NUMBER {
+                return Err(too_high());
+            }
+            if value.is_nan() || value < 0.0 {
+                return Err(wrong());
+            }
+            row.push(Some(value));
+        }
+        all.push(row);
     }
-    let names = shape.series.iter().map(|series| series.group.as_ref().map(|g| g.label.as_str()));
-    let names = names.collect::<Option<Vec<&str>>>()?;
-    let numbers = values.iter().map(|row| {
-        let number = |value: &Option<f64>| value.map_or("null".to_owned(), |v| v.to_string());
-        let row: Vec<String> = row.iter().map(number).collect();
-        format!("[{}]", row.join(","))
-    });
-    Some(format!(
-        "{{\"title\":{},\"split\":{},\"value\":{},\"columns\":{},\"names\":{},\"values\":[{}]}}",
+    let has_height = all.iter().flatten().flatten().any(|value| *value > 0.0);
+    if has_height { Ok(all) } else { Err(wrong()) }
+}
+
+/// Writes the numbers and the names that the view shows as JSON. Each name is there one time.
+fn write_data(out: &mut Text, shape: &Shape, values: &[Vec<Option<f64>>]) {
+    out.push_str(&format!(
+        "{{\"title\":{},\"split\":{},\"value\":{},\"columns\":",
         json(&shape.title),
         json(shape.split_name.as_deref().unwrap_or_default()),
-        json(&shape.value_name),
-        list(shape.groups.iter().map(|group| group.label.as_str())),
-        list(names),
-        numbers.collect::<Vec<_>>().join(",")
-    ))
-}
-
-fn list<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
-    format!("[{}]", texts.into_iter().map(json).collect::<Vec<_>>().join(","))
+        json(&shape.value_name)
+    ));
+    write_list(out, shape.groups.iter().map(|group| json(&group.label)));
+    out.push_str(",\"names\":");
+    let names = shape.series.iter().map(|series| series.group.as_ref());
+    write_list(out, names.map(|group| json(group.map_or("", |group| &group.label))));
+    out.push_str(",\"values\":[");
+    for (i, row) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let number =
+            |value: &Option<f64>| value.map_or_else(|| "null".to_owned(), |v| v.to_string());
+        write_list(out, row.iter().map(number));
+    }
+    out.push_str("]}");
 }
 
 /// A text of JSON. Without a less-than sign, no text can end the block of data or start a script.
@@ -199,9 +265,9 @@ fn lines(text: &str) -> String {
 }
 
 /// The SHA-256 of a text, for the policy.
-fn hash(text: &str) -> Option<String> {
-    let file = File::new("part.txt", None, text.as_bytes()).ok()?;
-    Some(encode_base64(&file.sha256()))
+fn hash(text: &str) -> Result<String> {
+    let file = File::new("part.txt", None, text.as_bytes())?;
+    Ok(encode_base64(&file.sha256()))
 }
 
 #[cfg(test)]

@@ -213,6 +213,25 @@ test("all visuals have an export, and the page never opens a file", async () => 
   assert.deepEqual(await page.run(kinds), ["png", "html", "csv"]);
   const png = await saved(page, "png");
   assert.ok(png.type === "image/png" && png.size > 10_000, `${png.type} ${png.size}`);
+  // The title is in the pixels above the view, and not in a text part of the file.
+  const { parts, size, stage, inks } = await page.run(async () => {
+    const { content } = window.files.at(-1);
+    const bytes = new DataView(await content.arrayBuffer());
+    const names = new Set();
+    // After 8 bytes, each part has its length, its name, its data and a checksum.
+    for (let at = 8; at < bytes.byteLength; at += bytes.getUint32(at) + 12) {
+      names.add(String.fromCharCode(...[4, 5, 6, 7].map((i) => bytes.getUint8(at + i))));
+    }
+    const image = await createImageBitmap(content);
+    const pen = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    pen.drawImage(image, 0, 0);
+    const above = pen.getImageData(0, 0, image.width, Math.round(44 * devicePixelRatio)).data;
+    const canvas = document.querySelector(".stage3d canvas");
+    return { parts: [...names], size: [image.width, image.height], stage: [canvas.width, canvas.height],
+      inks: new Set(new Uint32Array(above.buffer)).size };
+  });
+  for (const part of ["tEXt", "zTXt", "iTXt", "eXIf"]) assert.ok(!parts.includes(part), parts.join(" "));
+  assert.ok(size[0] === stage[0] && size[1] > stage[1] && inks > 1, `${size} ${stage} ${inks}`);
   assert.equal(await page.run(() => document.querySelectorAll("iframe, object, embed").length), 0);
   await ask();
   await worksAlone((await saved(page, "html")).text);
@@ -310,12 +329,47 @@ test("a sign-out in one tab removes the charts, the export and its files in anot
   assert.deepEqual(await second.run(remains), { ...nothing, files: 1 });
 });
 
+/** Opens the export of a plot, with a file that the server makes. */
+async function exporting(collection) {
+  const page = await plot(collection);
+  await page.click('.plotting [title="Export this chart"]');
+  await page.wait(".share footer .main:not([disabled])");
+  await page.click('.share [data-name="svg"]');
+  return page;
+}
+
+test("a file has the numbers that the person saw", async () => {
+  const page = await exporting("orders");
+  await catchFiles(page);
+  // The first answer to the save says that the numbers are other ones now.
+  let isFirst = true;
+  const sent = [];
+  page.paused = ({ requestId, request }) => {
+    sent.push(JSON.parse(request.postData));
+    const body = btoa(JSON.stringify({ error: { message: "The numbers changed.", code: "plot_changed" } }));
+    const headers = [{ name: "Content-Type", value: "application/json" }];
+    if (isFirst) page.send("Fetch.fulfillRequest", { requestId, responseCode: 409, responseHeaders: headers, body });
+    else page.send("Fetch.continueRequest", { requestId });
+    isFirst = false;
+  };
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/plot", requestStage: "Request" }] });
+  await page.click(".share footer .main");
+  await expect(page, () => document.querySelector(".share .problem").textContent, "The numbers changed.");
+  await page.wait(".share footer .main:not([disabled])");
+  assert.equal(await page.run(() => window.files.length), 0);
+  assert.match((await saved(page, "svg")).text, /^<svg /);
+  // The save, the new numbers for the window, and the save after the person saw them.
+  assert.deepEqual(sent.map(({ file }) => file), ["svg", undefined, "svg"]);
+  assert.ok(sent[2].state);
+});
+
 test("an answer after a sign-out is not drawn and not saved", async () => {
-  // A plot, the files of the export and a chart: the server answers each one after the sign-out.
+  // A plot, the window of the export, a file and a chart: the server answers each one after the sign-out.
   const tab = (i) => `.stage > header .tabs button:nth-of-type(${i})`;
   const cases = [
     [() => open("orders"), "*/api/plot", tab(3)],
     [() => plot("orders"), "*/api/plot", '.plotting [title="Export this chart"]'],
+    [() => exporting("orders"), "*/api/plot", ".share footer .main"],
     [() => open("orders"), "*/api/query", tab(2)],
   ];
   for (const [start, path, button] of cases) {

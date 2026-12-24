@@ -24,6 +24,7 @@ use crate::names;
 use crate::serve::guard::Bucket;
 use crate::serve::held::Held;
 use crate::web::api::{JSON, body_of};
+use crate::web::builds::Builds;
 use crate::web::content::Content;
 use crate::web::listen::Service;
 use crate::web::memory::Memory;
@@ -104,6 +105,7 @@ pub struct App {
     pub passes: Passes,
     pub results: Arc<Results>,
     pub memory: Arc<Memory>,
+    builds: Arc<Builds>,
     pub limits: Limits,
     pub watch: Watch,
 }
@@ -185,9 +187,14 @@ impl From<Reply> for Full {
 
 impl App {
     pub fn new(folder: Folder, port: u16, memory: Memory) -> Self {
-        let memory = Arc::new(memory);
+        let (memory, builds) = (Arc::new(memory), Arc::new(Builds::new()));
         Self {
-            results: Arc::new(Results::new(folder.clone(), Arc::clone(&memory))),
+            results: Arc::new(Results::new(
+                folder.clone(),
+                Arc::clone(&memory),
+                Arc::clone(&builds),
+            )),
+            builds,
             folder,
             host: format!("{NAME}:{port}"),
             passes: Passes::default(),
@@ -333,14 +340,15 @@ impl App {
         let definition = self.signed(headers, place, id)?;
         let found = self.results.get(id, &definition).await.map_err(nothing)?;
         let next = found.next.max(Duration::from_secs(1)).as_secs();
-        let held = self.memory.answer(found.drawn.most()).await.ok_or_else(Reply::busy)?;
-        let body = found.drawn.answer(size, found.number, next);
+        let (drawn, number) = (Arc::clone(&found.drawn), found.number);
+        let work = move || drawn.answer(size, number, next).map_err(|_| refused());
+        let built = self.builds.run(&self.memory, found.drawn.most(), work).await?;
         // The query and the place in the memory can take some time.
         if self.definition(id).is_none_or(|now| now.version != definition.version) {
             return Err(refused());
         }
         self.results.allows(id, &definition, found.number).map_err(nothing)?;
-        Ok(Reply { held: Some(held), ..Reply::new(StatusCode::OK, JSON, body) })
+        Ok(Reply { held: Some(built.held), ..Reply::new(StatusCode::OK, JSON, built.body) })
     }
 }
 

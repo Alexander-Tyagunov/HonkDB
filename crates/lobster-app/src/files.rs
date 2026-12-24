@@ -4,7 +4,9 @@
 //! are not there.
 
 use lobster_core::{Column, Date, Type, Value};
-use lobster_plot::{Amount, Axis, Bars, Kind as PlotKind, Shape, Table, cloud, sort_rows};
+use lobster_plot::{
+    Amount, Axis, Bars, Kind as PlotKind, Shape, Table, cloud, short_name, sort_rows,
+};
 
 use crate::charts::{Chart, Kind, or_empty, percent};
 use crate::relief;
@@ -20,12 +22,7 @@ pub fn of_chart(chart: &Chart) -> Shape {
             (bars, list.iter().map(|(name, value)| (or_empty(name).to_owned(), *value)).collect())
         }
         Kind::Time(time) => {
-            let last = time.values.len() - 1;
-            let month = |(i, value): (usize, &f64)| {
-                let is_part = (i == 0 && time.partial[0]) || (i == last && time.partial[1]);
-                let name = month_name(time.first + i as i64);
-                (if is_part { format!("{name} (a part)") } else { name }, *value)
-            };
+            let month = |(i, value): (usize, &f64)| (month_name(time.first + i as i64), *value);
             (PlotKind::Line, time.values.iter().enumerate().map(month).collect())
         }
         Kind::Share { points, .. } => {
@@ -42,6 +39,9 @@ pub fn of_chart(chart: &Chart) -> Shape {
     let (names, values) = groups.into_iter().unzip();
     let axes = (chart.axes.0.as_str(), chart.axes.1.as_str());
     let mut shape = Shape::of_numbers(kind, &chart.title, axes, names, vec![(None, values)]);
+    if let Kind::Time(time) = &chart.kind {
+        shape = shape.with_parts(time.partial);
+    }
     if let Kind::Share { points, .. } = &chart.kind {
         // The parts of the records are numbers, so the line has their real distances.
         shape.axis = Axis::Numbers;
@@ -66,7 +66,7 @@ pub fn of_table(table: &relief::Table) -> Shape {
         columns,
         series.collect(),
     );
-    shape.split_name = Some(down);
+    shape.split_name = Some(short_name(&down));
     shape
 }
 
@@ -79,7 +79,7 @@ pub fn of_points(
     axes: &[(usize, &cloud::Axis)],
     color: Option<&str>,
     group: Option<usize>,
-) -> Table {
+) -> Table<'static> {
     let axis = |(_, axis): &(usize, &cloud::Axis)| {
         let ty = if axis.is_date { Type::Date } else { Type::Float };
         Column { name: axis.path.clone(), ty }

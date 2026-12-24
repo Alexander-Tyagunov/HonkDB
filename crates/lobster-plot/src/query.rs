@@ -24,7 +24,8 @@ pub fn columns_query(from: &Source) -> Result<String> {
 
 /// The query to run before the one of the plot, or `None` when the plot does not need it.
 ///
-/// A histogram needs the range of its numbers, and a scatter plot tells the number of all points.
+/// A histogram needs the range of its numbers, and a scatter plot tells the number of all points. With
+/// groups of dates, the first and the last day tell whether the groups at the ends are complete.
 pub fn first_query(plot: &Plot, fields: &Fields<'_>) -> Result<Option<String>> {
     check(plot, fields)?;
     let source = source(&plot.source)?;
@@ -35,6 +36,9 @@ pub fn first_query(plot: &Plot, fields: &Fields<'_>) -> Result<Option<String>> {
         }
         Kind::Histogram => {
             Some(format!("{source}| agg n = count(), k = count({x}), a = min({x}), b = max({x})"))
+        }
+        _ if plot.bucket.is_some() => {
+            Some(format!("{source}| agg a = min(date({x})), b = max(date({x}))"))
         }
         _ => None,
     })

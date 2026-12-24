@@ -2,6 +2,12 @@
 
 use lobster_core::{Date, Value};
 
+use crate::months::month_of;
+
+/// A group whose first or last records are at least this many days from its end has only a part of its
+/// days. Fewer days can be a weekend.
+const MISSING: i64 = 3;
+
 /// The size of a group of dates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bucket {
@@ -50,6 +56,26 @@ impl Bucket {
         (self.label(place)? == value.to_string()).then_some(place)
     }
 
+    /// The place of the group with a day.
+    fn place_of(self, day: Date) -> i64 {
+        match self {
+            Self::Day => i64::from(day.days()),
+            Self::Week => (i64::from(day.days()) + 3).div_euclid(7),
+            Self::Month => month_of(day),
+            Self::Quarter => month_of(day).div_euclid(3),
+            Self::Year => month_of(day).div_euclid(12),
+        }
+    }
+
+    /// The groups with the first and the last day, and whether each has only a part of its days.
+    pub(crate) fn ends(self, first: Date, last: Date) -> [(i64, bool); 2] {
+        [(first, -MISSING), (last, MISSING)].map(|(day, step)| {
+            let place = self.place_of(day);
+            let near = Date::from_days(i64::from(day.days()) + step);
+            (place, near.is_some_and(|near| self.place_of(near) == place))
+        })
+    }
+
     /// The text of a group, the same as in an answer.
     pub(crate) fn label(self, place: i64) -> Option<String> {
         let year = |year: i64| (1..=9999).contains(&year).then_some(year);
@@ -75,4 +101,41 @@ impl Bucket {
 fn monday_of_first_week(year: i64) -> Option<i64> {
     let day: Date = format!("{year:04}-01-04").parse().ok()?;
     Some((i64::from(day.days()) + 3).div_euclid(7))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+
+    #[test]
+    fn the_first_and_the_last_group_can_have_a_part_of_their_days() {
+        let parts = |bucket: Bucket, first: &str, last: &str| {
+            let days = [first, last].map(|day| day.parse::<Date>().unwrap());
+            let ends = bucket.ends(days[0], days[1]);
+            for (day, (place, _)) in days.iter().zip(ends) {
+                let text = bucket.label(place).unwrap();
+                let start = match bucket {
+                    Bucket::Day => day.to_string(),
+                    Bucket::Week => format!("{:04}-W{:02}", day.week().0, day.week().1),
+                    Bucket::Quarter => {
+                        format!("{:04}-Q{}", day.parts().0, (day.parts().1 - 1) / 3 + 1)
+                    }
+                    Bucket::Month => day.to_string()[..7].to_owned(),
+                    Bucket::Year => day.to_string()[..4].to_owned(),
+                };
+                assert_eq!(text, start);
+            }
+            ends.map(|(_, is_part)| is_part)
+        };
+        assert_eq!(parts(Bucket::Month, "2025-01-03", "2025-02-26"), [false, false]);
+        assert_eq!(parts(Bucket::Month, "2025-01-04", "2025-02-25"), [true, true]);
+        // Monday to Wednesday, and Friday to Sunday.
+        assert_eq!(parts(Bucket::Week, "2025-01-01", "2025-01-10"), [false, false]);
+        assert_eq!(parts(Bucket::Week, "2025-01-02", "2025-01-09"), [true, true]);
+        assert_eq!(parts(Bucket::Quarter, "2025-04-03", "2025-08-31"), [false, true]);
+        assert_eq!(parts(Bucket::Year, "1969-02-01", "2025-12-29"), [true, false]);
+        assert_eq!(parts(Bucket::Day, "1969-12-31", "2025-06-15"), [false, false]);
+    }
 }

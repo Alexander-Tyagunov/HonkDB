@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use lobster_core::{InputError, Value};
 
 use crate::linked::Names;
+use crate::name::with_end;
 use crate::small::{Parts, parts};
 use crate::{Amount, Bucket, MAX_SERIES, Result};
 
@@ -17,6 +18,29 @@ pub struct Group {
     pub kind: GroupKind,
     /// The number, when the field is a number.
     pub number: Option<Amount>,
+    /// The first or the last group of dates has only a part of its days. Its label says so too.
+    pub is_part: bool,
+}
+
+/// The end of the label of a group with a part of its days.
+const PART: &str = " (a part)";
+
+impl Group {
+    pub(crate) fn new(label: String, kind: GroupKind) -> Self {
+        Self { label, kind, number: None, is_part: false }
+    }
+
+    /// Says that the group has only a part of its days, or its number looks like a fall.
+    pub(crate) fn mark_part(&mut self) {
+        self.is_part = true;
+        self.label = with_end(&self.label, PART);
+    }
+
+    /// The label without the words of [`Group::mark_part`].
+    pub(crate) fn plain_label(&self) -> &str {
+        let label = self.label.strip_suffix(PART).filter(|_| self.is_part);
+        label.unwrap_or(&self.label)
+    }
 }
 
 /// What a group has in it.
@@ -114,6 +138,7 @@ impl<'a> Groups<'a> {
             label,
             kind,
             number: if is_number { Amount::read(value)? } else { None },
+            is_part: false,
         });
         self.positions.insert(text, self.list.len() - 1);
         Ok(self.list.len() - 1)
@@ -227,7 +252,7 @@ pub(crate) fn fold(
     let mut groups: Vec<Group> = kept_groups.into_iter().map(|(_, group)| group).collect();
     if !other.is_empty() {
         let kind = GroupKind::Other { groups: other.len() };
-        groups.push(Group { label: String::new(), kind, number: None });
+        groups.push(Group::new(String::new(), kind));
     }
     for old in other {
         position[old] = Some(count);

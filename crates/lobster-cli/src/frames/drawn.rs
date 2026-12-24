@@ -1,15 +1,16 @@
 //! From the settings of a frame to what its page draws. An answer has only what the picture shows.
 
-use std::borrow::Cow;
-
 use anyhow::anyhow;
-use lobster_core::{Type, Value, Zone};
+use lobster_core::{InputError, Type, Value, Zone};
 use lobster_plot::cloud::{self, Data, Picture};
-use lobster_plot::{Kind, Measure, Numbers, Shape, Source, cloud_data, solid_data};
+use lobster_plot::{
+    Kind, MAX_FILE, Measure, Numbers, Shape, Source, cloud_data, short_name, solid_data,
+};
 use serde_json::json;
 
 use super::prepared::{Shows, check_axes, layout};
 use super::reader::{Reader, Trouble};
+use crate::web::builds;
 use crate::web::files::Schema;
 use crate::web::plot_data::{Failed, Known, Viewer};
 use crate::web::plot_form as form;
@@ -56,7 +57,7 @@ impl Finished {
                 let known = Known::read(reader, schema, &plot.source).await.map_err(trouble)?;
                 let made = known.shape(reader, &plot, Viewer::Others).await.map_err(trouble)?;
                 let mut shape = Box::new(made.1);
-                title.clone_into(&mut shape.title);
+                shape.title = short_name(title);
                 shape.keep_shown_digits();
                 if is_rounded {
                     // The points of a scatter plot are values, and not numbers of records.
@@ -124,32 +125,35 @@ impl Finished {
         }
     }
 
-    /// The form that stays in the memory.
-    pub fn store(self) -> Drawn {
-        match self {
+    /// The form that stays in the memory. It is refused when an answer would be too large.
+    pub fn store(&self) -> Result<Drawn, Trouble> {
+        Ok(match self {
             Self::Records { picture, .. } => {
-                let view = View::Records(cloud_data(&picture));
+                let view = View::Records(cloud_data(picture).map_err(refused)?);
                 Drawn { title: picture.title().to_owned(), note: "", view }
             }
             Self::Plot { shape, has_blocks } => {
-                let blocks = if has_blocks { solid_data(&shape) } else { None };
+                let blocks = if *has_blocks { solid_data(shape).ok() } else { None };
                 let title = shape.title.clone();
                 let is_points = matches!(shape.kind, Kind::Scatter { .. });
                 let note = if is_points { "" } else { SMALL_GROUPS };
                 // Blocks cannot show a number below zero. Then the same numbers are a flat heatmap.
-                let view = blocks.map_or_else(|| flat(shape), View::Blocks);
+                let view = match blocks {
+                    Some(blocks) => View::Blocks(blocks),
+                    None => flat(shape.clone()).map_err(refused)?,
+                };
                 Drawn { title, note, view }
             }
-        }
+        })
     }
 }
 
 /// The largest picture has the most marks and the longest numbers. Another size can have some more
 /// names on an axis, so there is a part more.
-fn flat(shape: Box<Shape>) -> View {
+fn flat(shape: Box<Shape>) -> Result<View, InputError> {
     let largest = form::fit((f64::INFINITY, f64::INFINITY));
-    let size = form::drawing(&shape, largest, false).to_string().len();
-    View::Flat { shape, most: size + size / 4 }
+    let size = builds::json(&form::drawing(&shape, largest, false), MAX_FILE)?.len();
+    Ok(View::Flat { shape, most: (size + size / 4).min(MAX_FILE) })
 }
 
 /// The name of a group, as the desktop app shows it.
@@ -184,19 +188,22 @@ enum View {
 impl Drawn {
     /// The answer for a page. `number` is the one of the result, and `next` is the time in seconds
     /// until there are new numbers.
-    pub fn answer(&self, size: (f64, f64), number: u64, next: u64) -> String {
+    pub fn answer(&self, size: (f64, f64), number: u64, next: u64) -> Result<Vec<u8>, InputError> {
+        let flat;
         let (name, data) = match &self.view {
-            View::Flat { shape, .. } => {
-                ("flat", Cow::from(form::drawing(shape, form::fit(size), false).to_string()))
+            View::Flat { shape, most } => {
+                flat = builds::json(&form::drawing(shape, form::fit(size), false), *most)?;
+                ("flat", flat.as_slice())
             }
-            View::Blocks(data) => ("blocks", Cow::from(data)),
-            View::Records(data) => ("records", Cow::from(data)),
+            View::Blocks(data) => ("blocks", data.as_bytes()),
+            View::Records(data) => ("records", data.as_bytes()),
         };
         let (title, note) = (json!(self.title), json!(self.note));
-        format!(
+        let head = format!(
             "{{\"title\":{title},\"note\":{note},\"result\":{number},\"next\":{next},\
-             \"view\":\"{name}\",\"data\":{data}}}"
-        )
+             \"view\":\"{name}\",\"data\":"
+        );
+        Ok([head.as_bytes(), data, b"}"].concat())
     }
 
     /// The most bytes of an answer, so that it gets its place in the memory before it exists.
@@ -219,6 +226,8 @@ impl Drawn {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
     use lobster_plot::Bars;
 
     use super::*;
@@ -252,9 +261,9 @@ mod tests {
             let kind = shape.kind.clone();
             for has_blocks in [false, true] {
                 let shape = Box::new(shape.clone());
-                let drawn = Finished::Plot { shape, has_blocks }.store();
+                let drawn = Finished::Plot { shape, has_blocks }.store().ok().unwrap();
                 for size in sides.iter().flat_map(|w| sides.map(|h| (*w, h))) {
-                    let answer = drawn.answer(size, u64::MAX, u64::MAX);
+                    let answer = drawn.answer(size, u64::MAX, u64::MAX).unwrap();
                     assert!(answer.len() <= drawn.most(), "{kind:?} {size:?} {has_blocks}");
                 }
             }

@@ -77,7 +77,7 @@ pub(crate) fn merge(lines: Vec<Line>, is_sum: bool) -> Result<Vec<Line>> {
             (None, _) => {}
             (Some(false), _) => all.push(line),
             (Some(true), None) => {
-                let group = Group { label: String::new(), kind, number: None };
+                let group = Group::new(String::new(), kind);
                 rest = Some(Line { group, ..line });
             }
             (Some(true), Some(rest)) => {
@@ -132,6 +132,7 @@ impl Shape {
 
     /// Keeps only the digits that the picture shows, so that no other part of an answer has more.
     pub fn keep_shown_digits(&mut self) {
+        self.has_all_digits = false;
         self.each(Amount::shown);
     }
 

@@ -327,7 +327,7 @@ impl Frames {
 async fn start_program(folder: &Folder, tasks: &mut JoinSet<()>) -> (u16, Arc<App>, AbortHandle) {
     let (socket, ports) = (Socket::new(folder.path()).await.unwrap(), Ports::open(0).unwrap());
     let port = ports.port();
-    let app = Arc::new(App::new(folder.clone(), port, Memory::new(64 << 20)));
+    let app = Arc::new(App::new(folder.clone(), port, Memory::new(super::MEMORY)));
     let (own, folder) = (Arc::clone(&app), folder.clone());
     let program = tasks.spawn(async move {
         super::serve(ports, socket, &own, folder, std::future::pending()).await.unwrap();

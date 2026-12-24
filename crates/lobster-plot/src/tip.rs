@@ -2,10 +2,10 @@
 
 use lobster_core::Type;
 
-use crate::{Amount, Shape, Spot, scale};
+use crate::{Amount, Paint, Shape, Spot, scale};
 
 /// The numbers of one place of a picture.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tip {
     /// The group. A point of a scatter plot has none.
     pub group: Option<String>,
@@ -14,14 +14,14 @@ pub struct Tip {
 }
 
 /// One number at the pointer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TipValue {
     /// All digits, and the part of the whole when the kind has one.
     pub text: String,
     /// The name of the series, or of the axis.
     pub name: Option<String>,
-    /// The position of the series, for its color. Only a tip with more than one series has it.
-    pub series: Option<usize>,
+    /// The color of the series. Only a tip with more than one series has it.
+    pub paint: Option<Paint>,
 }
 
 impl Shape {
@@ -32,7 +32,7 @@ impl Shape {
             let value = |name: &str, amount, ty| TipValue {
                 text: digits(Some(amount), ty),
                 name: Some(name.to_owned()),
-                series: None,
+                paint: None,
             };
             let x = value(&self.x_name, *x, &self.x_type);
             let y = value(&self.value_name, *y, &self.value_type);
@@ -48,7 +48,7 @@ impl Shape {
             TipValue {
                 text: digits(amount, &self.value_type) + &part,
                 name: series.group.as_ref().map(|group| group.label.clone()),
-                series: one.is_none().then_some(i),
+                paint: one.is_none().then(|| self.paint(i)),
             }
         });
         Tip { group: Some(group.clone()), values: values.collect() }
@@ -56,7 +56,7 @@ impl Shape {
 }
 
 /// All digits of a number.
-fn digits(amount: Option<Amount>, ty: &Type) -> String {
+pub(crate) fn digits(amount: Option<Amount>, ty: &Type) -> String {
     match (amount, ty) {
         (None, _) => "No value".into(),
         (Some(amount), Type::Float) => scale::exact(amount.to_f64()),

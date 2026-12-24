@@ -6,7 +6,10 @@
 use lobster_core::{Date, Value};
 
 use crate::svg::{add, escaped, slice_start, write_marks};
-use crate::{MAX_SERIES, Numbers, Paint, Place, Series, Shape, Spot, picture, scale};
+use crate::text::Text;
+use crate::{
+    Kind, MAX_FILE, MAX_SERIES, Numbers, Paint, Place, Result, Series, Shape, Spot, picture, scale,
+};
 
 /// The size of the drawing. A browser makes it smaller or larger.
 const SIZE: (f64, f64) = (960.0, 500.0);
@@ -36,11 +39,16 @@ const STYLE_HASH: &str = "J4vTfQxIDZV9xqyq8bfUv2JcoapncGtL6z/hR6O3q4c=";
 
 /// Makes a web page with the drawing, its numbers at the pointer and a table of them.
 ///
-/// It has only the rounded numbers of [`Numbers::Shown`]. `day` is the date of the export, because
+/// It has only the numbers of [`Numbers::Shown`]. `day` is the date of the export, because
 /// the numbers in the page never change. The colors follow the light or dark mode of the reader.
-pub fn page(shape: &Shape, day: Date) -> String {
+///
+/// # Errors
+///
+/// Returns an error when the page would have more than [`MAX_FILE`] bytes.
+pub fn page(shape: &Shape, day: Date) -> Result<String> {
     let title = escaped(&shape.title);
-    let mut out = String::from("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
+    let mut out = Text::new(MAX_FILE);
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
     // The policy must be before everything that it is about.
     add(&mut out, format_args!("<meta charset=\"utf-8\">"));
     add(
@@ -57,7 +65,7 @@ pub fn page(shape: &Shape, day: Date) -> String {
     drawing(&mut out, shape, &title);
     table(&mut out, shape);
     out.push_str("</main>\n</body>\n</html>\n");
-    out
+    out.finish()
 }
 
 /// The code that shows the page of a plot in another page. The frame has no rights at all.
@@ -69,7 +77,7 @@ pub fn embed_code(shape: &Shape) -> String {
     )
 }
 
-fn drawing(out: &mut String, shape: &Shape, title: &str) {
+fn drawing(out: &mut Text, shape: &Shape, title: &str) {
     let picture = picture(shape, SIZE, false);
     let (width, height) = SIZE;
     add(
@@ -82,6 +90,9 @@ fn drawing(out: &mut String, shape: &Shape, title: &str) {
     write_marks(out, &picture.marks, theme_color);
     // A browser shows the title of the last shape under the pointer, as the app does.
     for spot in &picture.spots {
+        if out.is_full() {
+            return;
+        }
         let text = escaped_lines(&numbers_at(shape, spot));
         let hint = format_args!("fill=\"none\" pointer-events=\"all\"><title>{text}</title>");
         match &spot.place {
@@ -119,8 +130,16 @@ fn theme_color(paint: Paint) -> String {
     }
 }
 
-/// The rounded numbers of a place, one on each line.
+/// The numbers of a place as the picture has them, one on each line.
 fn numbers_at(shape: &Shape, spot: &Spot) -> Vec<String> {
+    if shape.kind == Kind::Number {
+        let tip = shape.tip(spot);
+        return tip
+            .group
+            .into_iter()
+            .chain(tip.values.into_iter().map(|value| value.text))
+            .collect();
+    }
     let number = |value: f64| scale::exact(scale::rounded(value));
     if let Some((x, y)) = shape.points.get(spot.group) {
         return vec![
@@ -147,7 +166,7 @@ fn escaped_lines(lines: &[String]) -> String {
     lines.iter().map(|line| escaped(line)).collect::<Vec<_>>().join("\n")
 }
 
-fn table(out: &mut String, shape: &Shape) {
+fn table(out: &mut Text, shape: &Shape) {
     let table = shape.table(Numbers::Shown);
     out.push_str("<details>\n<summary>Show the numbers</summary>\n<table>\n<tr>");
     for column in &table.columns {
@@ -155,9 +174,16 @@ fn table(out: &mut String, shape: &Shape) {
     }
     out.push_str("</tr>\n");
     for row in &table.rows {
+        if out.is_full() {
+            return;
+        }
         out.push_str("<tr>");
-        for value in row {
+        for (value, column) in row.iter().zip(&table.columns) {
             out.push_str(&match value {
+                Value::Int(_) | Value::Decimal(_) if shape.kind == Kind::Number => {
+                    let number = scale::with_separators(&value.show(&column.ty));
+                    format!("<td class=\"n\">{}</td>", escaped(&number))
+                }
                 Value::Null => "<td></td>".to_owned(),
                 Value::Float(number) => format!("<td class=\"n\">{}</td>", scale::exact(*number)),
                 other => format!("<td>{}</td>", escaped(&other.to_string())),

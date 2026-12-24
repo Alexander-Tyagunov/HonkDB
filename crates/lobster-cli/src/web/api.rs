@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
 use super::accounts::Accounts;
+use super::builds::Builds;
 use super::content::Content;
 use super::errors;
 use super::guard::{Site, proof};
@@ -60,6 +61,7 @@ pub struct App {
     pub strangers: Lane,
     pub known: Lane,
     pub files: Files,
+    pub builds: Builds,
 }
 
 impl App {
@@ -80,6 +82,7 @@ impl App {
             strangers: Lane::new(),
             known: Lane::new(),
             files,
+            builds: Builds::new(),
         }
     }
 

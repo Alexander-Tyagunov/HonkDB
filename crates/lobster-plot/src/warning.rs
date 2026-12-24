@@ -34,6 +34,12 @@ impl Shape {
             return Some(of_records(self.points.len(), &[&self.x_name, &self.value_name]));
         }
         self.is_of_records.then(|| {
+            if self.kind == Kind::Number {
+                return format!(
+                    "The file contains the exact value of a single record: {}.",
+                    self.value_name
+                );
+            }
             format!(
                 "The file contains the values of single records: each number of {} is from one \
                  record.",

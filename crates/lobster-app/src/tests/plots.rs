@@ -329,6 +329,8 @@ fn a_picture_has_the_chart_and_nothing_around_it() {
         assert_eq!(shop.count("Export this chart"), buttons - 1);
         assert!(!shop.has("These fields leave the database"));
         assert!(!shop.has("Back to the first view"));
+        // The records have no title on the screen, and their picture has one.
+        assert!(mode != Mode::Records || shop.has("Records of orders"));
         let end = Instant::now() + Duration::from_secs(20);
         while !path.exists() {
             assert!(Instant::now() < end, "there is no file");
@@ -392,9 +394,10 @@ fn show_plots() {
             let name = format!("{i:02}-{theme}");
             picture(&mut shop.ui, false, &folder.join(format!("{name}.png")));
             let shape = shop.ui.state_mut().workspace().plot.as_ref().unwrap().shape().unwrap();
-            let web = page(shape, "2026-12-24".parse().unwrap());
+            let web = page(shape, "2026-12-24".parse().unwrap()).unwrap();
             std::fs::write(folder.join(format!("{name}.html")), web).unwrap();
-            std::fs::write(folder.join(format!("{name}.svg")), svg(shape, 960, 540)).unwrap();
+            let drawing = svg(shape, 960, 540).unwrap();
+            std::fs::write(folder.join(format!("{name}.svg")), drawing).unwrap();
         }
         shop.draw(&Kind::Bars(Bars::Stacked));
         shop.export_chart();
@@ -420,9 +423,10 @@ fn show_plots() {
         shop.click("Plot");
         picture(&mut shop.ui, false, &folder.join(format!("names-{theme}.png")));
         let shape = shop.ui.state_mut().workspace().plot.as_ref().unwrap().shape().unwrap();
-        let web = page(shape, "2026-12-24".parse().unwrap());
+        let web = page(shape, "2026-12-24".parse().unwrap()).unwrap();
         std::fs::write(folder.join(format!("names-{theme}.html")), web).unwrap();
-        std::fs::write(folder.join(format!("names-{theme}.svg")), svg(shape, 960, 540)).unwrap();
+        let drawing = svg(shape, 960, 540).unwrap();
+        std::fs::write(folder.join(format!("names-{theme}.svg")), drawing).unwrap();
     }
 }
 

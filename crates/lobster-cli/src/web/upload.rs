@@ -1,11 +1,10 @@
 //! Files on their way to and from the process that reads and writes them, see [`super::files`].
 
-use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::BodyExt;
@@ -21,6 +20,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::api::{broken, not_valid};
 use super::files::{LIMITS, NO_LIMITS, Work};
+use super::people::{self, People};
 use super::route::{Reply, Step};
 use crate::names;
 use crate::token::{hex, random};
@@ -50,20 +50,13 @@ pub struct Files {
     turns: Arc<Semaphore>,
     processes: Arc<Semaphore>,
     /// The people with a file on its way.
-    people: Arc<Mutex<HashSet<String>>>,
+    people: People,
 }
 
 /// The place of one person. A person has at most one, so nobody can take the places of the others.
 pub struct Turn {
-    name: String,
-    people: Arc<Mutex<HashSet<String>>>,
+    _person: people::Work,
     _place: OwnedSemaphorePermit,
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        self.people.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.name);
-    }
 }
 
 /// A process that ends together with this value.
@@ -78,19 +71,18 @@ impl Files {
             program,
             turns: Arc::new(Semaphore::new(TURNS)),
             processes: Arc::new(Semaphore::new(PROCESSES)),
-            people: Arc::default(),
+            people: People::new(1),
         }
     }
 
     pub async fn enter(&self, name: &str) -> Step<Turn> {
         let place = timeout(WAIT, Arc::clone(&self.turns).acquire_owned()).await;
         let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
-        let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
-        if !people.insert(name.to_owned()) {
+        let person = self.people.enter(name).ok_or_else(|| {
             let message = "Another import or export of this account is not done yet. Wait for it.";
-            return Err(Reply::error(StatusCode::CONFLICT, message));
-        }
-        Ok(Turn { name: name.to_owned(), people: Arc::clone(&self.people), _place: place })
+            Reply::error(StatusCode::CONFLICT, message)
+        })?;
+        Ok(Turn { _person: person, _place: place })
     }
 
     /// Starts the process. It gets nothing from this one but the two streams.
