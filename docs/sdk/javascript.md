@@ -40,8 +40,8 @@ node --version
 - Never put the token in code, in an address, in the arguments of a command or in a file of the project.
 - A monitoring tool in the same process can see the header `Authorization`, and so the token. Turn the recording of
   headers off for this client.
-- Never set the variable `NODE_DEBUG` where real tokens are in use. Node.js can then write the headers of requests, and
-  so a token, to the output of the program.
+- Never set the variable `NODE_DEBUG` where real tokens are in use. Node.js then writes details of its connections, and
+  for the requests of many packages also the headers with the token.
 - The text of an error has no token. The client gives you the text of the server separately, and it can have names from
   your data. Do not write that text to a log.
 

@@ -77,8 +77,69 @@ LobsterDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
 ## When a file is damaged
 
 `lobster check shop.lobster` reads the complete file and says what is wrong. When it finds damage, use the last good
-copy, and check your disk. To save newer data, first try `lobster export shop.lobster orders --output orders.jsonl` for each
-collection: a collection without damage can still be read.
+copy, and check your disk. To save newer data, first try `lobster export shop.lobster orders --output orders.jsonl`
+for each collection: a collection without damage can still be read.
 
-A damaged file can refuse `lobster purge`. Then nothing was purged. If you must erase the data, purge it in the good copy, and also delete the
-damaged file and all backups that have it: see [saved answers](format.md#saved-answers).
+### Erase a record when the file is damaged
+
+A damaged file can refuse `lobster purge`. Then nothing was purged. The newest data can be only in this file, so **do
+not delete anything before step 5**. In this example, the record is number 7 of `customers`.
+
+1. **Export each collection from the damaged file**, without the record:
+
+   ```bash
+   lobster export shop.lobster 'customers | where id != 7' --output customers.jsonl
+   ```
+
+   The exports can be incomplete. When the command cannot read a part, it stops with an error and leaves no file. Then
+   try the records before and after the damage, for example with `where id < 5000 and id != 7`. When the file does not
+   open, no export is possible. An export never has the history, the content of files, the rules, the triggers, the
+   schedules and the roles. It is not encrypted, also when the database is.
+2. **Restore the last good copy under a new name:**
+
+   ```bash
+   lobster restore shop-copy.lobster restored.lobster
+   ```
+
+   Without a good copy, make a new database with `lobster new restored.lobster`, and [import](import.md) the exports
+   into it. If this is not possible either, stop here and delete nothing.
+3. **Purge the record in the restored copy**, then add the newer data. A new database from the exports needs neither.
+
+   ```bash
+   lobster purge restored.lobster customers 7
+   ```
+
+   ```bash
+   lobster import restored.lobster customers.jsonl --into customers --update-by id
+   ```
+
+   LobsterDB refuses the purge while another record links to this one, or when the record has an automatic number.
+   Change the links first. For a record with a number, make a new database as in step 2.
+
+   Import a collection before the ones that link to it. LobsterDB refuses an import with a link to the purged record,
+   and saves nothing of it: correct the export first. The import into the restored copy runs its triggers. It cannot
+   write files, computed fields and the automatic number of a new record. Leave them out of the export with
+   `--step 'drop NAME'`. A new record then gets the next number. A record that you deleted after the last backup is
+   there again.
+4. **Write the file again, check it, and look at the data:**
+
+   ```bash
+   lobster upgrade restored.lobster
+   ```
+
+   ```bash
+   lobster check restored.lobster
+   ```
+
+   After a purge, free pages can still have the data. The upgrade writes a file without them, and the check then reads
+   the file that you keep. It cannot know what is missing, so compare the number of records and look for the newest
+   ones. Then make a new backup:
+
+   ```bash
+   lobster backup restored.lobster shop-new.lobster
+   ```
+
+5. **Only when all of this is good, delete the old files.** Nobody can undo this. Delete the damaged file and each
+   copy of it, the exports, and all old backups that have the record, in each place where you keep them. Also delete
+   the backup from step 2, and the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and
+   the new database. [Saved answers](format.md#saved-answers) has the complete list of files.

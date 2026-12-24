@@ -67,8 +67,8 @@ Two programs can read the same record, calculate and write. Then the later write
 - When no answer to the write arrives, `edit` stops and does not run the function again. The change can be saved or not,
   so look at the data first.
 
-The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-python/blob/main/docs/guide.md#change-a-record) has an example
-and all rules. `edit` uses `expected`, which is still a
+The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-python/blob/main/docs/guide.md#change-a-record) has an
+example and all rules. `edit` uses `expected`, which is still a
 [draft in the API](../parallel-use.md#two-people-change-the-same-record).
 
 ## Queries and writes

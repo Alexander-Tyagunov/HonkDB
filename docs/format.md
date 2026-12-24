@@ -311,11 +311,13 @@ and refuse it. There are two ways out:
 - Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
   and the roles.
 
-**When you must erase data, this is not enough.** The damaged file and its backups still have that data. After you purged in the good copy, or left the record
-out of the new database, also delete:
+**When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so first
+do steps 1 to 4 of [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged). Go on only when `lobster check` finds no damage
+in the new database, you looked at its data, and you have a new backup. Then delete:
 
-- the damaged file, which `lobster restore --replace` keeps as `.before-restore`
-- the files `.before-upgrade` and `.before-repair` beside it
+- the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
+- the files `.before-upgrade` and `.before-repair` beside the damaged file and beside the new database. A second repair adds a number: `.before-repair-2`
+- files that end in `.partial`, `.upgrade` or `.restore`, which a command leaves when the computer stops during its work
 - all backups that have the record, in each place where you keep them, also the copy that you restored, and the exported files.
 
 ### Index keys
