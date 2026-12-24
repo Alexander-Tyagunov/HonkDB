@@ -239,8 +239,8 @@ compare the two texts: when they are different, a commit changed a collection th
   show that somebody changed a hidden record. A token with `--can` does not get it either.
 - It covers each collection that the query reads, also through links, computed fields and `has`. It can change without a difference in the rows. The same
   `state` means the same rows only for the same query, parameters, `zone` and `max_rows`, and when the query does not use the current time.
-- It is a text without a meaning, at most 64 characters. It is made with a random secret of the server, so nobody can calculate it or read a number
-  of changes from it. A restored backup gets a new secret, so no earlier `state` comes back for other data.
+- It is a text without a meaning, at most 64 characters. It is made with a random secret that the server makes at each start and never saves. So each `state`
+  changes after a new start, also after a restored backup. Nobody can calculate it or read a number of changes from it.
 - It only tells that something changed. The server never accepts it in a request, and it is no proof that a record is the same. For a safe
   write, use [`expected`](#a-change-only-when-the-record-is-still-the-same).
 
@@ -359,7 +359,8 @@ An `update` or a `delete` in `/v1/write` can have `expected`: the values that th
 - A dry run compares too, and can answer `409 record_changed`. It needs the same rights as the write. It does not look up, store or use up a key.
 - With an [`Idempotency-Key`](#the-key-for-a-safe-write), the server looks up the key before it compares. When the first try was saved, a repeated request gets the stored
   answer, also when the record changed since then. Before that, the server checks the token and its rights again, also the right to
-  read the record and the fields in `expected`.
+  the operation, and to read the collection and the fields in `expected`. It does not look for the record again, because the write itself can have
+  deleted or hidden it. When a right is missing now, the client does not get the stored answer, and the error does not tell that a key exists.
 - The server never stores a `409 record_changed`. The same request with the same key after a `409` is a new try, and it can succeed later.
 
 An SDK MUST NOT send the write again on its own after `record_changed`. The program reads the record again and decides.
@@ -470,29 +471,29 @@ server at most two. More of them wait for 10 s and get `503 busy`.
             "rows": 100000, "requests_per_second": 1000}}
 ```
 
+`load_bytes` and `mcp_request_bytes` are missing in a version that does not have these limits. A client MUST NOT guess them.
 
 ## Agents: `/mcp`
 
-`POST /mcp` speaks the Model Context Protocol. The tools have the same rights, checks and value formats as `/v1`.
+`POST /mcp` speaks the Model Context Protocol. The tools have the same rights and checks as `/v1`.
 These parts differ, because the reader of an answer is a model:
 
 | | `/mcp` | `/v1` |
 | --- | --- | --- |
-| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write` | 4 MiB |
+| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write`. A line for `lobster mcp` has at most 16 MiB | 4 MiB |
 | Values in the JSON of a message | 50,000, also for `lobster mcp` | 200,000 |
 | Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
 | Bytes of an answer | at most 40,000 | see [the limits](#limits) |
-| Calls of one client | 10 in a second, and 60 at once | see [the limits](#limits) |
+| Calls of one token. For `lobster mcp`, which has no token, it is one running program | 10 in a second, and 60 at once | see [the limits](#limits) |
 
 A call over this limit gets an answer with `isError`, and nothing runs. [The MCP server](../mcp.md) describes the tools.
-
-Until the value formats are the same, the tools write `int`, `decimal`, `money` and `link` as JSON numbers.
+The [formats of values](#values) are the same.
 
 ## Limits
 
 | Limit | Value | Error |
 | --- | --- | --- |
-| A body | 4 MiB; a message to `/mcp` 1 MiB; a file 25 MiB; a load up to 256 MiB | 413 |
+| A body | 4 MiB; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load up to 256 MiB | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
 | An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
 | The time of a query | 30 s | 422 `query_timeout` |
