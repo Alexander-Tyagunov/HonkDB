@@ -28,6 +28,7 @@ use super::sessions::{Sessions, Signed};
 use super::throttle::{Throttle, Who, browser_of, known_browser};
 use super::upstream::{Call, Upstream};
 use crate::log;
+use crate::names;
 use crate::serve::held::Held;
 use crate::token::random;
 
@@ -326,6 +327,15 @@ fn allowed(body: &[u8]) -> Step<Json> {
 }
 
 fn object(body: &[u8]) -> Step<Json> {
+    // The values need much more memory than their text, so this looks at their number first. It also
+    // refuses a name that is there two times: this program and the server must read the same value.
+    names::check(body).map_err(|error| {
+        if names::is_too_large(&error) {
+            let message = "The request has too many values. Send it in parts.";
+            return Reply::error(StatusCode::PAYLOAD_TOO_LARGE, message);
+        }
+        not_valid()
+    })?;
     let value: Json = parse(body)?;
     if value.is_object() { Ok(value) } else { Err(not_valid()) }
 }

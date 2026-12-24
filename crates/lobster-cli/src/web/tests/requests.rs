@@ -250,9 +250,9 @@ async fn a_person_can_do_only_what_the_account_permits() {
     // The server must see the same operation that this program checked.
     let two = r#"{"changes": [{"op": "purge", "op": "delete", "collection": "items", "id": 1}]}"#;
     let answer = web.post("/api/write", &anna.head(), two).await;
-    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.status, 400, "{}", answer.body);
     let history = web.call(&anna, "/api/history", &json!({ "collection": "items", "id": 1 })).await;
-    assert_eq!(history.json()["changes"].as_array().unwrap().len(), 2, "{}", history.body);
+    assert_eq!(history.json()["changes"].as_array().unwrap().len(), 1, "{}", history.body);
     for wrong in ["", "[]", "1", "{\"changes\": 1}", "{", "\u{0}"] {
         assert_eq!(web.post("/api/write", &anna.head(), wrong).await.status, 400, "{wrong}");
     }
@@ -266,6 +266,9 @@ async fn a_large_or_slow_request_ends() {
     let large = "x".repeat(5000);
     assert_eq!(web.post("/api/sign-in", "", &large).await.status, 413);
     assert_eq!(web.post("/api/query", &anna.head(), &"x".repeat(65 << 10)).await.status, 413);
+    // A small text with very many values.
+    let many = format!("{{\"changes\": [{}1]}}", "1,".repeat(300_000));
+    assert_eq!(web.post("/api/write", &anna.head(), &many).await.status, 413);
     let host = web.host();
     let head = format!("Origin: {}\r\n{}", web.origin(), anna.head());
     let whole = request("POST", "/api/query", &host, &head, "{}");

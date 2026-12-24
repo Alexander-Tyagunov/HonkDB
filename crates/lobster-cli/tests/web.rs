@@ -3,16 +3,17 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const LOBSTER: &str = env!("CARGO_BIN_EXE_lobster");
 const PASSWORD: &str = "marker password 1";
 
 /// A program that stops at the end of the test, also after a failure.
@@ -26,7 +27,7 @@ struct Running {
 
 impl Running {
     fn start(args: &[&str]) -> Self {
-        let mut command = Command::new(LOBSTER);
+        let mut command = common::lobster();
         let mut child =
             command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let mut log = BufReader::new(child.stderr.take().unwrap());
@@ -62,7 +63,7 @@ impl Drop for Running {
 }
 
 fn lobster(args: &[&str], input: &str) -> Output {
-    let mut command = Command::new(LOBSTER);
+    let mut command = common::lobster();
     let command = command.args(args).stdin(Stdio::piped());
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();

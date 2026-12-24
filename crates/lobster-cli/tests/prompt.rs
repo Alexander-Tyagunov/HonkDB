@@ -3,13 +3,15 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+mod common;
+
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,8 +39,8 @@ impl Terminal {
         let mut options = OpenOptions::new();
         options.read(true).write(true).custom_flags(OFlags::NOCTTY.bits().cast_signed());
         let screen = options.open(OsStr::from_bytes(name.as_bytes())).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_lobster"));
-        command.arg("web-account").arg("add").arg(db).arg("anna").env_clear();
+        let mut command = common::lobster();
+        command.arg("web-account").arg("add").arg(db).arg("anna");
         command.stdin(screen.try_clone().unwrap()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
         let errors = BufReader::new(child.stderr.take().unwrap());
@@ -86,7 +88,7 @@ fn new_dir(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-    let made = Command::new(env!("CARGO_BIN_EXE_lobster")).arg("new").arg(dir.join("a")).status();
+    let made = common::lobster().arg("new").arg(dir.join("a")).status();
     assert!(made.unwrap().success());
     dir
 }
