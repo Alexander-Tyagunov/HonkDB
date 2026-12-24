@@ -26,12 +26,12 @@ impl Decimal {
     pub fn to_f64(self) -> f64 {
         /// A float holds each whole number up to this one, so only the division rounds.
         const MAX_EXACT: u128 = 1 << 53;
-        let quotient = self.0 as f64 / ONE as f64;
-        if self.0.unsigned_abs() <= MAX_EXACT {
-            return quotient;
+        let units = self.0.unsigned_abs();
+        if units <= MAX_EXACT {
+            return self.0 as f64 / ONE as f64;
         }
-        // To round two times can give a neighbour of the nearest float.
-        self.to_string().parse().unwrap_or(quotient)
+        let value = nearest_quotient(units);
+        if self.0 < 0 { -value } else { value }
     }
 
     /// Returns the integer when there is nothing after the point.
@@ -118,6 +118,31 @@ impl fmt::Display for Decimal {
     }
 }
 
+/// Divides by [`ONE`] and rounds one time, to the nearest float. `units` must be more than 2^53.
+///
+/// It divides the first 96 bits in steps of 32. That gives more digits than a float has, and the last bit
+/// tells if something is left, so a number near the middle of two floats goes to the correct side.
+fn nearest_quotient(units: u128) -> f64 {
+    const DIVISOR: u64 = ONE as u64;
+    const LOW: u64 = u32::MAX as u64;
+    let shift = units.leading_zeros();
+    let bits = units << shift;
+    let (high, low) = ((bits >> 64) as u64, bits as u64);
+    let step = |rest: u64, next: u64| {
+        let part = (rest << 32) | next;
+        (part / DIVISOR, part % DIVISOR)
+    };
+    let (first, rest) = step(0, high >> 32);
+    let (second, rest) = step(rest, high & LOW);
+    let (third, rest) = step(rest, low >> 32);
+    let is_more = (third & 7) | rest | (low & LOW) != 0;
+    // `first` is from 2 to 4, so this has 63 or 64 bits.
+    let quotient = (first << 61) | (second << 29) | (third >> 3) | u64::from(is_more);
+    // The steps left out 32 bits and the quotient 3. This power of two is exact.
+    let scale = f64::from_bits(u64::from(1023 + 35 - shift) << 52);
+    quotient as f64 * scale
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +160,36 @@ mod tests {
         assert_eq!(Decimal(1).checked_mul(dec("0.5")), Some(Decimal(1)));
         assert_eq!(Decimal(1).checked_mul(dec("0.4")), Some(Decimal(0)));
         assert_eq!(dec("1").checked_div(dec("0")), None);
+    }
+
+    #[test]
+    fn a_decimal_becomes_the_nearest_float() {
+        // The standard library reads a text exactly.
+        let assert_nearest = |units: i128| {
+            let decimal = Decimal(units);
+            let expected: f64 = decimal.to_string().parse().unwrap();
+            assert_eq!(decimal.to_f64().to_bits(), expected.to_bits(), "{decimal}");
+        };
+        let mut seed = 7u128;
+        for i in 0..200_000 {
+            // A generator of Lehmer, which is good enough for a test.
+            seed = seed.wrapping_mul(0xda94_2042_e4dd_58b5) | 1;
+            let units = ((seed ^ (seed >> 64)) >> (i % 80 + 1)) as i128;
+            assert_nearest(units);
+            assert_nearest(-units);
+        }
+        for units in [0, 1, 1 << 53, (1 << 53) + 1, i128::MAX, i128::MIN + 1, i128::MIN] {
+            assert_nearest(units);
+        }
+        // The middle of two floats, and its neighbours.
+        for power in 0..42 {
+            for odd in [(1i128 << 53) + 1, (1 << 53) + 3, (1 << 54) - 1] {
+                let Some(middle) = (odd << power).checked_mul(ONE) else { continue };
+                for near in -1..=1 {
+                    assert_nearest(middle + near);
+                }
+            }
+        }
     }
 
     #[test]
