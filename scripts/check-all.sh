@@ -5,7 +5,7 @@
 #   scripts/check-all.sh all             all parts. The last four need Docker
 #   scripts/check-all.sh linux windows   only these parts
 #
-# code      format, clippy, tests and the known vulnerabilities of the libraries
+# code      format, clippy, tests, the known vulnerabilities of the libraries and the names in the API contract
 # speed     the limits of speed in docs/release-ready.md, on a quiet computer. On a Mac also the syncs
 # fuzz      each fuzz target, for FUZZ_SECONDS (60)
 # linux     clippy and all tests on Linux, for each platform in LINUX (ARM and x86-64)
@@ -31,6 +31,7 @@ code() {
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
     cargo deny check
+    ruby scripts/check-names.rb docs/api/openapi.yaml docs/api/README.md tests/conformance/*.json
 }
 
 speed() {

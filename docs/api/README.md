@@ -80,8 +80,8 @@ it for the answer to its next request. `Lobster-Request-Check` finds this:
 - With another form, or with the header two times, the answer is `400 invalid_request`, or the error of an earlier check. It does not
   have the header.
 - The value has no other meaning. It is not a key for a safe write, and it gives no right. The server does not store it or write it to its log.
-- The header is optional. Without it, nothing changes. `/v1/info` has `"request_check": true` when the server supports it. A server without
-  this member ignores the header.
+- The server does not require the header, so a request from `curl` works without it, and nothing changes. An official SDK MUST send it
+  with every request when `/v1/info` has `"request_check": true`. A server without this member ignores the header.
 - An answer without `Lobster-Api-Version` does not have it either, because it does not come from the API.
 
 A client that sent a value MUST compare it, once it knows that the server supports the header. When the value is missing or different, the
