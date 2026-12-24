@@ -3,16 +3,31 @@
 # The directory /etc/lobster has two files:
 #   backup.conf     BACKUP_DIR=   the directory of --backup-dir on this computer
 #                   upload()      a function that copies the file $1 to the storage of the cloud
-#                   LOBSTER_URL=  only when the address is not http://127.0.0.1:7600
+#                   LOBSTER_URL=  only when the address is not http://127.0.0.1:7600. Another name needs https
 #   backup.header   one line with an admin token: Authorization: Bearer lob_...
 set -eu
 
 conf=${LOBSTER_CONF:-/etc/lobster}
 . "$conf/backup.conf"
 
+url=${LOBSTER_URL:-http://127.0.0.1:7600}
+known=yes
+case $url in
+*[@\\?#]*) known= ;;
+https://?*) ;;
+http://127.0.0.1 | http://127.0.0.1[:/]*) ;;
+"http://[::1]" | "http://[::1]"[:/]*) ;;
+*) known= ;;
+esac
+if test -z "$known"; then
+    echo "LOBSTER_URL must start with https://, http://127.0.0.1 or http://[::1]" >&2
+    exit 1
+fi
+
 # curl reads the token from a file, so it is not in the list of processes.
-answer=$(curl --fail-with-body --silent --show-error --max-time 3600 --request POST \
-    --header "@$conf/backup.header" "${LOBSTER_URL:-http://127.0.0.1:7600}/v1/backup") || {
+# It connects to the server itself, and does not read the settings of a person.
+answer=$(curl -q --noproxy '*' --globoff --proto '=http,https' --fail-with-body --silent --show-error \
+    --max-time 3600 --request POST --header "@$conf/backup.header" "$url/v1/backup") || {
     echo "no backup: $answer" >&2
     exit 1
 }

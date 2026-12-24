@@ -118,7 +118,8 @@ image() {
     run -d --name "$name" -p 127.0.0.1::7600 "$name" \
         serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
     address=$(docker port "$name" 7600/tcp)
-    curl --fail --silent --retry 10 --retry-all-errors --retry-delay 1 "http://$address/readyz"
+    curl -q --noproxy '*' --fail --silent --retry 10 --retry-all-errors --retry-delay 1 \
+        "http://$address/readyz"
     docker stop --timeout 40 "$name"
     test "$(docker inspect "$name" --format '{{.State.ExitCode}}')" = 0
     run --rm "$name" check /data/main.lobster

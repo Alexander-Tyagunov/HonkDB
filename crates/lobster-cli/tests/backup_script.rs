@@ -6,7 +6,8 @@
 mod common;
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, ErrorKind};
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
@@ -56,12 +57,13 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
         fs::write(conf.join("backup.conf"), text).unwrap();
     };
     fs::write(conf.join("backup.header"), format!("Authorization: Bearer {token}")).unwrap();
-    let run = || -> Output {
+    let run_with = |variables: &[(&str, &str)]| -> Output {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
         let tools = ["curl", "sed", "cp", "ls", "grep", "sort", "tail", "rm", "false"];
         let mut command = common::script(&script, &tools, &dir.join("bin"));
-        command.env("LOBSTER_CONF", &conf).output().unwrap()
+        command.env("LOBSTER_CONF", &conf).envs(variables.iter().copied()).output().unwrap()
     };
+    let run = || run_with(&[]);
 
     fs::write(local.join("notes.txt"), "not a backup").unwrap();
     settings(&format!("cp \"$1\" '{}'", cloud.display()));
@@ -73,6 +75,19 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     assert_eq!(uploaded.len(), 5);
     assert_eq!(files(&local), [&uploaded[2..], &["notes.txt".to_owned()]].concat());
     lobster(&["check"], &cloud.join(&uploaded[4]), &[]);
+
+    // Settings of a person do not change where the script connects.
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let proxy = format!("http://{}", other.local_addr().unwrap());
+    let output = run_with(&[("http_proxy", &proxy), ("all_proxy", &proxy), ("ALL_PROXY", &proxy)]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join(".curlrc"), format!("proxy = \"{proxy}\"\n")).unwrap();
+    let output = run_with(&[("HOME", home.to_str().unwrap())]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(other.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 
     // An upload that fails is an error, and it removes nothing.
     settings("false");
@@ -90,6 +105,52 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
 }
 
 #[test]
+fn the_backup_script_uses_http_only_on_this_computer() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("backup-address");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::write(dir.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
+    // `false` stands in for curl, so no address gets a connection.
+    std::os::unix::fs::symlink(common::find("false"), dir.join("bin/curl")).unwrap();
+    let run = |url: &str| {
+        let text = format!("BACKUP_DIR=/none\nLOBSTER_URL='{url}'\nupload() {{ false; }}\n");
+        fs::write(dir.join("backup.conf"), text).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
+        let mut command = common::script(&script, &[], &dir.join("bin"));
+        let output = command.env("LOBSTER_CONF", &dir).output().unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for good in [
+        "",
+        "http://127.0.0.1",
+        "http://127.0.0.1:7600",
+        "http://[::1]",
+        "http://[::1]:7600",
+        "https://db.example.com:7600",
+    ] {
+        assert_eq!(run(good), "no backup: \n", "{good}");
+    }
+    for bad in [
+        "http://db.example.com:7600",
+        "HTTP://db.example.com:7600",
+        "db.example.com:7600",
+        "http://localhost:7600",
+        "http://127.0.0.10:7600",
+        "http://127.0.0.1.example.com",
+        "http://127.0.0.1:7600@db.example.com",
+        "http://[::1]:7600@db.example.com",
+        "http://[::1].example.com",
+        "https://",
+        "ftp://127.0.0.1",
+    ] {
+        let answer = run(bad);
+        assert!(answer.starts_with("LOBSTER_URL must start with"), "{bad}: {answer}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_key_script_keeps_only_a_complete_key() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("key-script");
     let _ = fs::remove_dir_all(&dir);
@@ -97,11 +158,11 @@ fn the_key_script_keeps_only_a_complete_key() {
     let run = |load: &str| {
         fs::write(dir.join("key.conf"), format!("load() {{ {load}; }}\n")).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-key.sh");
-        let tools =
-            ["cat", "chmod", "grep", "id", "mkdir", "mv", "printf", "rm", "seq", "tr", "wc"];
+        let tools = ["cat", "chmod", "id", "mkdir", "mv", "seq", "tr"];
         let mut command = common::script(&script, &tools, &dir.join("bin"));
         command.env("LOBSTER_CONF", &dir).env("LOBSTER_RUN", dir.join("run"));
-        command.env("LOBSTER_TRIES", "1").output().unwrap().status.success()
+        let output = command.env("LOBSTER_TRIES", "1").output().unwrap();
+        (output.status.success(), String::from_utf8(output.stderr).unwrap())
     };
     let key = dir.join("run/key");
     for wrong in [
@@ -111,14 +172,20 @@ fn the_key_script_keeps_only_a_complete_key() {
         "printf 'g%.0s' $(seq 64)",
         "printf 'a%.0s' $(seq 64); echo; echo b",
     ] {
-        assert!(!run(wrong) && !key.exists(), "{wrong}");
+        assert!(!run(wrong).0 && !key.exists(), "{wrong}");
     }
+    // The error helps to find the mistake, and does not show the text.
+    let (_, error) = run("echo not-the-key");
+    let hint = "load() gave 11 characters, and a key is 64 characters of 0-9 and a-f";
+    assert!(error.contains(hint) && !error.contains("not-the-key"), "{error}");
     let new = dir.join("new.key");
     lobster(&["key", "new"], &new, &[]);
-    // A cloud gives the text with or without the end of the line.
-    assert!(run(&format!("tr -d '\\n' <'{}'", new.display())));
+    // A cloud gives the text without the end of the line, or adds another one.
+    assert!(run(&format!("tr -d '\\n' <'{}'", new.display())).0);
     lobster(&["new"], &dir.join("a.lobster"), &["--key-file", key.to_str().unwrap()]);
-    assert!(run(&format!("cat '{}'", new.display())));
+    assert!(run(&format!("cat '{}'; echo", new.display())).0);
+    assert_eq!(fs::read(&key).unwrap().len(), 65);
+    assert!(run(&format!("cat '{}'", new.display())).0);
     let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&key).unwrap().permissions());
     assert_eq!(mode & 0o777, 0o400);
 }
