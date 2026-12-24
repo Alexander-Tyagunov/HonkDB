@@ -262,6 +262,8 @@ impl Catalog {
             triggers: Vec::new(),
         };
         collection.validate()?;
+        validate_new_name(name)?;
+        collection.fields.iter().try_for_each(|field| validate_new_name(&field.name))?;
         collection.check_patterns()?;
         self.default_formulas(&collection)?;
         self.collections.push(collection);
@@ -304,6 +306,19 @@ pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
     Ok(())
 }
 
+/// Refuses a new name that a query reads as a word of the language. Such words ignore upper and lower
+/// case, so a field `True` would give the value `true`.
+///
+/// It is not in [`validate_name`], because an earlier version made files with such names.
+pub(crate) fn validate_new_name(name: &str) -> Result<(), InputError> {
+    match RESERVED.into_iter().find(|word| word.eq_ignore_ascii_case(name)) {
+        // A query reads `ID` as another name than `id`.
+        Some(word) if word != ID => Err(InputError::new(format!("'{name}' is a reserved name"))
+            .hint(format!("a query reads it as the word {word}"))),
+        _ => Ok(()),
+    }
+}
+
 /// Changes any text to a valid name: `Order Date` becomes `order_date`.
 pub fn clean_name(text: &str) -> String {
     let mut name = String::new();
@@ -319,4 +334,46 @@ pub fn clean_name(text: &str) -> String {
         return format!("f_{name}");
     }
     name.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+    use crate::{Computed, Database, Value};
+
+    #[test]
+    fn a_file_with_a_name_that_is_a_word_still_opens() {
+        let path = std::env::temp_dir().join(format!("lobster-old-names-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Database::create(&path).unwrap();
+        db.change(|w| {
+            w.create_collection(
+                "old",
+                vec![Field::new("a", Type::Int), Field::new("b", Type::Int)],
+            )?;
+            w.insert("old", None, &[Value::Int(7), Value::Int(8)])?;
+            // Earlier versions accepted these names.
+            w.catalog.collections[0].fields[0].name = "True".into();
+            w.catalog.collections[0].fields[1].name = "matches".into();
+            w.change_schema();
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let computed = |name: &str| vec![Computed { name: name.into(), expression: "id".into() }];
+        // The other parts of the schema can still change.
+        db.change(move |w| w.set_computed("old", computed("same"))).unwrap();
+        assert!(db.change(move |w| w.set_computed("old", computed("Not"))).is_err());
+        db.change(|w| w.update("old", 1, &[(0, Value::Int(9))])).unwrap();
+        let rows = |text: &str| db.query(text, &crate::QueryOptions::default()).unwrap().rows;
+        assert_eq!(rows("old"), [[1, 9, 8, 1].map(Value::Int)]);
+        // This is why nobody can add such a name now: it is the value `true`.
+        assert!(db.query("old | where True = 9", &crate::QueryOptions::default()).is_err());
+        assert_eq!(rows("old | where matches = 8 | select matches"), [[Value::Int(8)]]);
+        db.check().unwrap();
+    }
 }

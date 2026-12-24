@@ -323,3 +323,29 @@ fn the_rules_of_a_collection_and_a_role_have_a_limit_for_patterns() {
     assert!(writer.set_roles(vec![role]).is_err());
     writer.commit().unwrap();
 }
+
+#[test]
+fn a_new_name_is_not_a_word_of_the_language() {
+    let test = TestDb::new("word-names");
+    let mut writer = test.db.write().unwrap();
+    for name in ["True", "FALSE", "Null", "NOT", "And", "oR", "In", "Contains", "Desc", "true"] {
+        let error = writer.create_collection("t", vec![Field::new(name, Type::Int)]).unwrap_err();
+        assert!(error.to_string().contains("reserved"), "{name}: {error}");
+        assert!(
+            writer.create_collection(name, vec![Field::new("a", Type::Int)]).is_err(),
+            "{name}"
+        );
+    }
+    // Each other word works as a field.
+    let names = ["Matches", "matches", "asc", "ID", "where", "select", "sum", "today", "has", "as"];
+    let fields = names.map(|name| Field::new(name, Type::Int)).to_vec();
+    writer.create_collection("t", fields).unwrap();
+    let values: Vec<_> = (1..=names.len() as i64).map(Value::Int).collect();
+    writer.insert("t", None, &values).unwrap();
+    writer.commit().unwrap();
+    for (i, name) in names.iter().enumerate() {
+        let query = format!("t | where {name} = {} | sort {name} desc | select {name}", i + 1);
+        let rows = test.db.query(&query, &QueryOptions::default()).unwrap().rows;
+        assert_eq!(rows, [[Value::Int(i as i64 + 1)]], "{query}");
+    }
+}

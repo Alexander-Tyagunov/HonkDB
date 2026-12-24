@@ -3,6 +3,7 @@
 use lobster_store::Feature;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::validate_new_name;
 use crate::conditions::check_text;
 use crate::database::Snapshot;
 use crate::error::InputError;
@@ -78,6 +79,10 @@ impl Writer<'_> {
         let c = self.catalog.position(collection)?;
         let new = Collection { computed, ..self.catalog.collections[c].clone() };
         new.validate()?;
+        let old = &self.catalog.collections[c].computed;
+        for field in new.computed.iter().filter(|new| old.iter().all(|old| old.name != new.name)) {
+            validate_new_name(&field.name)?;
+        }
         new.check_patterns()?;
         self.catalog.computed(&new)?;
         if new == self.catalog.collections[c] {
