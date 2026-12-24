@@ -112,6 +112,15 @@ image() {
     docker stop --timeout 40 "$name"
     test "$(docker inspect "$name" --format '{{.State.ExitCode}}')" = 0
     run --rm "$name" check /data/main.lobster
+    # Docker on a Mac gives a folder of the Mac as a network disk, and the server must refuse it.
+    if test "$(uname)" = Darwin; then
+        folder=$(mktemp -d "$PWD/target/shared.XXXXXX")
+        docker run --rm -v "$folder:/data" "$name" new /data/main.lobster
+        answer=$(docker run --rm -v "$folder:/data" "$name" serve /data/main.lobster 2>&1 || true)
+        rm -r "$folder"
+        echo "$answer"
+        case $answer in *"where a lock or a sync may not work"*) ;; *) exit 1 ;; esac
+    fi
 }
 
 if test "$#" = 0; then set -- code speed fuzz; fi
