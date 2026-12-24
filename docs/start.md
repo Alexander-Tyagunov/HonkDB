@@ -122,6 +122,7 @@ the rights and the limits.
 ## Go on
 
 - [Share the database](server.md) with other people and programs, and [install it in a cloud](deploy.md).
+- [Parallel use and crashes](parallel-use.md): several people at the same time, and when a write is safe.
 - [Back it up](backup.md).
 - [Encrypt it](encryption.md), which is experimental.
 - [The limits](limits.md).

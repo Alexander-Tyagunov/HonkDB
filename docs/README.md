@@ -18,6 +18,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Commands](commands.md): each command of `lobster` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.
+- [Parallel use and crashes](parallel-use.md): what readers and writers see at the same time, and when a write is safe.
 - [Limits](limits.md): the largest file, record, query and import, each with its test.
 
 ## Serve

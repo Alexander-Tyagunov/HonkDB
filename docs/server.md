@@ -158,7 +158,8 @@ Never join text from a person or another program to the text of a query. Write a
 
 ### Writes
 
-A write is one transaction: the server saves all changes in the list, or none.
+A write is one transaction: the server saves all changes in the list, or none. [Parallel use](parallel-use.md) tells what
+happens when several clients write at the same time.
 
 ```json
 {"changes": [
