@@ -6,7 +6,7 @@ use std::time::Duration;
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
 use lobster_core::{
-    Check, Computed, Field, InputError, RequestKey, SavedAnswer, Timestamp, Writer,
+    Check, Computed, Field, InputError, JsonTexts, RequestKey, SavedAnswer, Timestamp, Writer,
 };
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -334,7 +334,7 @@ fn run_all(
     }
     if head.create.is_some() {
         let create = new_collection(lines.first()).map_err(|reply| refuse(reply, 0))?;
-        run.add(writer, 0, &create)?;
+        run.add_with_own(writer, 0, &create, &[], &JsonTexts::new())?;
     }
     for (i, line) in compared() {
         run.check(writer, i, &open(i, line)?)?;
@@ -343,7 +343,8 @@ fn run_all(
         let mut change = open(i, line)?;
         let label = labels.take(&mut change).map_err(|error| changes::at(error, i))?;
         let own = labels.resolve(writer, &mut change).map_err(|error| changes::at(error, i))?;
-        if let Some(id) = run.add_with_own(writer, i, &change, &own)? {
+        let texts = change.texts(writer, || Some(line));
+        if let Some(id) = run.add_with_own(writer, i, &change, &own, &texts)? {
             labels.add(i, &change, label, id);
         }
     }

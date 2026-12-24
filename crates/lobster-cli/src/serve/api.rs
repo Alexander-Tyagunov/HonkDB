@@ -240,7 +240,7 @@ impl App {
             Route::Write => {
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
-                    let changes: Changes = parse(&body)?;
+                    let changes = parse::<Changes>(&body)?.with_text(body.clone());
                     let key = key.map(|key| key.of(route, &body));
                     if !changes.only_remove()
                         && !app.is_known(key.as_ref())?

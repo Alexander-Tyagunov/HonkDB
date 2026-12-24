@@ -329,6 +329,19 @@ impl<'a> Value<'a> {
         }
     }
 
+    /// The value of a `json` field, from the text that the client sent for `json`. The text has all
+    /// digits of each number, and `json` has only a float for some of them.
+    pub(crate) fn from_sent(json: &Json, text: &'a str) -> Result<Self, InputError> {
+        if json.is_null() {
+            return Ok(Self::Null);
+        }
+        debug_assert_eq!(serde_json::from_str::<Json>(text).ok().as_ref(), Some(json));
+        // It needs no memory, and a wrong text must not get into the file.
+        serde_json::from_str::<IgnoredAny>(text)
+            .map_err(|_| InputError::new("the text of a json value is not JSON"))?;
+        Ok(Self::Json(Cow::Borrowed(text)))
+    }
+
     /// The same as [`Value::write_json`], but decimals and integers are texts. Many programs read
     /// each JSON number as a float, and that loses digits. An amount has all digits of its currency.
     pub fn write_exact_json(&self, ty: &Type, out: &mut String) {

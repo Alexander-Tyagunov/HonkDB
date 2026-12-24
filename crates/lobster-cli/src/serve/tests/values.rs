@@ -268,6 +268,110 @@ async fn a_value_that_is_not_in_a_list_gets_a_quick_answer() {
     server.stop().await;
 }
 
+/// A parser changes each of these numbers, or writes it in another form.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_in_a_json_field_keeps_its_text() {
+    const NUMBERS: [&str; 7] = [
+        "0.1234567890123456789012345",
+        "18446744073709551616",
+        "-123456789012345678901234567890",
+        "-0",
+        "1.5e3",
+        "1.50",
+        "1E-7",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let random = std::iter::repeat_with(move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        f64::from_bits(state)
+    });
+    let numbers = NUMBERS.map(str::to_owned).into_iter();
+    // Each one has 17 digits.
+    let random = random.filter(|v| v.is_finite()).take(200).map(|v| format!("{v:.16e}"));
+    let numbers: Vec<_> = numbers.chain(random).collect();
+    let sent =
+        |n: &String| format!(r#"{{ "n" : [ {n} , "] }} \" , " ] ,"\u0065" : {{"m":{n}}} }}"#);
+    let kept = |n: &String| format!(r#"{{"n":[{n},"] }} \" , "],"\u0065":{{"m":{n}}}}}"#);
+
+    let server = Server::start().await;
+    let fields = json!([{ "name": "data", "type": "json" }, { "name": "text", "type": "string" }]);
+    let changes = json!([
+        { "op": "keep_history", "days": 90 },
+        { "op": "create_collection", "collection": "notes", "fields": fields }
+    ]);
+    let body = json!({ "changes": changes }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &body).await.0, 200);
+    let post = async |path: &str, body: &str| {
+        let (status, answer) = server.send(Role::Write, "POST", path, body).await;
+        assert_eq!(status, 200, "{path}: {answer:.500}");
+        answer
+    };
+    let read = async || -> Vec<String> {
+        let answer = post("/v1/export", r#"{"query":"notes | sort id | select data"}"#).await;
+        let lines: Vec<_> = answer.lines().map(str::to_owned).collect();
+        lines[1..lines.len() - 1].to_vec()
+    };
+    let row = |n: &String| format!("[{}]", kept(n));
+    // The names of the members are also in other values, and one is written with `\u`.
+    let insert = |n: &String| {
+        format!(
+            r#"{{"op":"insert","collection":"notes","record":{{"text":"\"data\": 1, \"record\"","d\u0061ta":{}}}}}"#,
+            sent(n)
+        )
+    };
+    let inserts: Vec<_> = numbers.iter().map(insert).collect();
+    let body = format!(
+        r#"{{"reason":"\"changes\":[1]","changes":[{{"op":"delete","collection":"notes","id":"1"}},{}]}}"#,
+        inserts.join(" , ")
+    );
+    // The first change has no record, and the first id is gone.
+    post("/v1/write", &format!(r#"{{"changes":[{}]}}"#, insert(&"1".to_owned()))).await;
+    post("/v1/write", &body).await;
+    let mut wanted: Vec<_> = numbers.iter().map(row).collect();
+    assert_eq!(read().await, wanted);
+
+    post("/v1/load", &format!("{{}}\n{}\n", inserts.join("\n"))).await;
+    wanted.extend(numbers.iter().map(row));
+    assert_eq!(read().await, wanted);
+
+    // Each record gets the number of another one.
+    let updates = numbers.iter().rev().enumerate().map(|(i, n)| {
+        let (id, data) = (i + 2, sent(n));
+        format!(r#"{{"op":"update","collection":"notes","id":"{id}","record":{{"data":{data}}}}}"#)
+    });
+    let updates: Vec<_> = updates.collect();
+    let body = format!(r#"{{"dry_run":true,"changes":[{}]}}"#, updates[200..].join(","));
+    let answer = post("/v1/write", &body).await;
+    for n in &numbers[..7] {
+        assert!(
+            answer.contains(&format!(r#""after":{{"data":{}}}"#, kept(n))),
+            "{n}: {answer:.900}"
+        );
+    }
+    let call = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"write","arguments":{{"changes":[{}]}}}}}}"#,
+        updates.join(",")
+    );
+    let answer = post("/mcp", &call).await;
+    assert!(answer.contains("committed"), "{answer:.500}");
+    for (row, n) in wanted.iter_mut().zip(numbers.iter().rev()) {
+        *row = format!("[{}]", kept(n));
+    }
+    assert_eq!(read().await, wanted);
+
+    let answer = post("/v1/history", r#"{"collection":"notes","id":"2"}"#).await;
+    for n in [&numbers[0], &numbers[206]] {
+        assert!(answer.contains(&kept(n)), "{n}: {answer}");
+    }
+    let null =
+        r#"{"changes":[{"op":"update","collection":"notes","id":"2","record":{"data": null}}]}"#;
+    post("/v1/write", null).await;
+    assert_eq!(read().await[0], "[null]");
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_can_use_the_values_of_an_answer_and_no_rounded_number() {
     let (server, record) = server().await;

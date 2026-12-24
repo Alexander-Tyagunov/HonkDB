@@ -25,6 +25,8 @@ Corrected:
 
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
   could refuse an unchanged value, and the server refused the largest float in the form of its own answers.
+- A number in a `json` field keeps all its digits and its form, in `/v1/write`, `/v1/load`, `/mcp` and `lobster mcp`. Before, a number with a fraction,
+  an exponent or more digits than 64 bits was rounded to a float. An import of a file and a `default` still round it.
 - A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
   neighbour of it, and find nothing.
 - A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.

@@ -1,15 +1,18 @@
 //! The list of changes that an agent or a client sends as JSON.
 
+#[path = "changes/exact.rs"]
+pub mod exact;
 #[path = "changes/repeat.rs"]
 mod repeat;
 
-use std::collections::HashSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use lobster_core::{
     Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
-    InputError, Replace, Result, Role, Rules, SavedAnswer, Schedule, State, Trigger, TriggerRun,
-    Writer, Zone,
+    InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State, Trigger,
+    TriggerRun, Type, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
@@ -45,6 +48,9 @@ pub struct Changes {
     dry_run: bool,
     /// Why, for the history.
     reason: Option<String>,
+    /// The JSON that these changes come from, see [`Changes::with_text`].
+    #[serde(skip)]
+    text: Option<Box<dyn AsRef<[u8]> + Send>>,
 }
 
 #[derive(Deserialize)]
@@ -187,13 +193,10 @@ fn insert(
     collection: &str,
     record: &Map<String, Json>,
     own: &[String],
+    texts: &JsonTexts,
     saved: &mut Saved,
 ) -> Result<u64> {
-    let id = if own.is_empty() {
-        writer.insert_json(collection, record)?
-    } else {
-        writer.insert_with_own(collection, record, own)?
-    };
+    let id = writer.insert_with_own(collection, record, own, texts)?;
     saved.answer.inserted += 1;
     if saved.only_counts {
         return Ok(id);
@@ -319,6 +322,39 @@ impl Change {
         )
     }
 
+    /// The values for `json` fields as the client wrote them, with all digits of their numbers. `text`
+    /// gives the JSON of this change. It runs only when the change has such a value.
+    pub fn texts<'t>(
+        &self,
+        writer: &Writer<'_>,
+        text: impl FnOnce() -> Option<&'t [u8]>,
+    ) -> JsonTexts {
+        let mut texts = JsonTexts::new();
+        let (Self::Insert { collection, record, .. } | Self::Update { collection, record, .. }) =
+            self
+        else {
+            return texts;
+        };
+        // The write itself has the errors about names.
+        let Ok(target) = writer.catalog().collection(collection) else { return texts };
+        let has_value = |name: &str| record.get(name).is_some_and(|value| !value.is_null());
+        let fields = target.fields.iter().filter(|field| field.ty == Type::Json);
+        let wanted: BTreeSet<&str> =
+            fields.map(|field| field.name.as_str()).filter(|name| has_value(name)).collect();
+        if wanted.is_empty() {
+            return texts;
+        }
+        let record = text().and_then(|text| exact::member(text, "record"));
+        for (name, value) in record.into_iter().flat_map(exact::members) {
+            if wanted.contains(&*name)
+                && let Some(value) = exact::compact(value)
+            {
+                texts.insert(name.into_owned(), value);
+            }
+        }
+        texts
+    }
+
     /// Refuses what this client can never do.
     fn check_client(&self, author: &Author, is_dry: bool) -> Result<()> {
         let refuse = |what: &str| InputError::new(what).code(ErrorCode::NotAllowed);
@@ -357,6 +393,14 @@ impl Change {
 }
 
 impl Changes {
+    /// Gives the changes the JSON that they come from, so that a number in a `json` field keeps all its
+    /// digits. `names::check` must have looked at it.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn with_text(mut self, text: impl AsRef<[u8]> + Send + 'static) -> Self {
+        self.text = Some(Box::new(text));
+        self
+    }
+
     /// Returns `true` when the changes need no place for new data.
     #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn only_remove(&self) -> bool {
@@ -454,8 +498,18 @@ impl Changes {
         for (i, change) in self.changes.iter().enumerate() {
             run.check(writer, i, change)?;
         }
+        let parts = OnceCell::new();
+        let part = |i: usize| {
+            let parts: &Vec<&[u8]> = parts.get_or_init(|| {
+                let text = self.text.as_ref().map(|text| (**text).as_ref());
+                let list = text.and_then(|text| exact::member(text, "changes"));
+                list.map(|list| exact::values(list).collect()).unwrap_or_default()
+            });
+            parts.get(i).copied()
+        };
         for (i, change) in self.changes.iter().enumerate() {
-            run.add(writer, i, change)?;
+            let texts = change.texts(writer, || part(i));
+            run.add_with_own(writer, i, change, &[], &texts)?;
         }
         run.end(writer)
     }
@@ -514,18 +568,15 @@ impl<'a> Run<'a> {
         change.is_current(writer).map(drop).map_err(|error| at(error, i))
     }
 
-    pub fn add(&mut self, writer: &mut Writer<'_>, i: usize, change: &Change) -> Result<()> {
-        self.add_with_own(writer, i, change, &[]).map(drop)
-    }
-
-    /// The same, but the links in the fields `own` can go to records that the client added before.
-    /// Returns the id of a new record.
+    /// Does a change. The links in the fields `own` can go to records that the client added before, and
+    /// `texts` comes from [`Change::texts`]. Returns the id of a new record.
     pub fn add_with_own(
         &mut self,
         writer: &mut Writer<'_>,
         i: usize,
         change: &Change,
         own: &[String],
+        texts: &JsonTexts,
     ) -> Result<Option<u64>> {
         let mut new = None;
         let Self { author, saved, stale, is_dry, .. } = self;
@@ -591,16 +642,12 @@ impl<'a> Run<'a> {
                 writer.set_choices(collection, field, choices, replace)
             }
             Change::Insert { collection, record, .. } => {
-                insert(writer, collection, record, own, saved).map(|id| new = Some(id))
+                insert(writer, collection, record, own, texts, saved).map(|id| new = Some(id))
             }
             Change::Update { collection, id, record, .. } => {
                 saved.touch(collection, *id);
                 saved.answer.updated += 1;
-                if own.is_empty() {
-                    writer.update_json(collection, *id, record)
-                } else {
-                    writer.update_with_own(collection, *id, record, own)
-                }
+                writer.update_with_own(collection, *id, record, own, texts)
             }
             Change::Delete { collection, id, .. } => {
                 saved.touch(collection, *id);

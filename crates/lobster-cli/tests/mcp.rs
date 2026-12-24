@@ -369,6 +369,35 @@ fn a_value_from_an_answer_goes_back_unchanged() {
 }
 
 #[test]
+fn a_number_in_a_json_field_keeps_its_text() {
+    let mut client = Client::with_writes("json-numbers");
+    let fields = json!([{ "name": "data", "type": "json" }]);
+    let new = json!({ "op": "create_collection", "collection": "notes", "fields": fields });
+    client.write(&json!([new]));
+    let data = r#"[0.1234567890123456789012345,18446744073709551616,-0,1.5e3,1.50]"#;
+    // The client cannot give another text beside its arguments.
+    for (id, meta) in [
+        (101, ""),
+        (102, r#","_meta":{"progressToken":1}"#),
+        (103, r#","_meta":{"lobsterdb/arguments":"{\"changes\":[]}"}"#),
+    ] {
+        let insert =
+            format!(r#"{{"op":"insert","collection":"notes","record":{{"data": {data}}}}}"#);
+        let arguments = format!(r#"{{"changes":[{insert}]}}"#);
+        let params = format!(r#"{{"name":"write","arguments":{arguments}{meta}}}"#);
+        client.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{params}}}"#
+        ));
+        let answer = client.receive();
+        assert_eq!(answer["id"], id, "{answer}");
+        assert!(answer.to_string().contains("inserted_ids"), "{answer}");
+    }
+    let (text, _) = client.call("query", &json!({ "query": "notes | select data" }));
+    assert!(text.contains(&format!("[[{data}],[{data}],[{data}]]")), "{text}");
+    client.stop();
+}
+
+#[test]
 fn a_value_in_params_is_never_a_part_of_the_query() {
     let mut client = Client::with_writes("params");
     let texts = [

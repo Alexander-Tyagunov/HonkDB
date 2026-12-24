@@ -31,6 +31,11 @@ const MAX_INDEX_CHANGES: usize = 1 << 16;
 /// Keys of an index, with `true` to add the key and `false` to remove it.
 type KeyChanges = Vec<(Vec<u8>, bool)>;
 
+/// For names of `json` fields: the value as the client wrote it, without spaces between its parts. A
+/// parser rounds some numbers, and the text has all their digits. It must be the same value as in the
+/// record.
+pub type JsonTexts = BTreeMap<String, String>;
+
 /// A record position: the collection position and the id.
 type RecordRef = (usize, u64);
 
@@ -257,13 +262,17 @@ impl<'s> Writer<'s> {
         &self,
         collection: &'j Collection,
         object: &'j Map<String, Json>,
+        texts: &'j JsonTexts,
         zone: Zone,
     ) -> Result<Vec<(usize, Value<'j>)>> {
         let mut values = Vec::with_capacity(object.len());
         for (name, json) in object.iter().filter(|(name, _)| *name != ID) {
             let f = collection.field(name)?;
             let ty = &collection.fields[f].ty;
-            let value = self.check_exact(ty, json).and_then(|()| Value::from_json(json, ty, zone));
+            let value = match texts.get(name) {
+                Some(text) if *ty == Type::Json => Value::from_sent(json, text),
+                _ => self.check_exact(ty, json).and_then(|()| Value::from_json(json, ty, zone)),
+            };
             values.push((f, value.map_err(|error| error.context(format!("field '{name}'")))?));
         }
         Ok(values)
@@ -288,10 +297,19 @@ impl<'s> Writer<'s> {
 
     /// Adds a record from a JSON object. Missing fields get their default, or null.
     pub fn insert_json(&mut self, collection: &str, object: &Map<String, Json>) -> Result<u64> {
+        self.insert_texts(collection, object, &JsonTexts::new())
+    }
+
+    pub(crate) fn insert_texts(
+        &mut self,
+        collection: &str,
+        object: &Map<String, Json>,
+        texts: &JsonTexts,
+    ) -> Result<u64> {
         let target = self.catalog.collections[self.writable(collection)?].clone();
         let zone = self.catalog.zone()?;
         let mut values = target.defaults(zone)?;
-        let given = self.fields_from_json(&target, object, zone)?;
+        let given = self.fields_from_json(&target, object, texts, zone)?;
         let mut is_given = vec![false; values.len()];
         for (f, value) in given {
             values[f] = value;
@@ -308,12 +326,22 @@ impl<'s> Writer<'s> {
         id: u64,
         object: &Map<String, Json>,
     ) -> Result<()> {
+        self.update_texts(collection, id, object, &JsonTexts::new())
+    }
+
+    pub(crate) fn update_texts(
+        &mut self,
+        collection: &str,
+        id: u64,
+        object: &Map<String, Json>,
+        texts: &JsonTexts,
+    ) -> Result<()> {
         let target = self.catalog.collections[self.writable(collection)?].clone();
         if id_from_json(object)?.is_some_and(|new| new != id) {
             return Err(InputError::new("the id of a record cannot change").into());
         }
         let zone = self.catalog.zone()?;
-        self.update(collection, id, &self.fields_from_json(&target, object, zone)?)
+        self.update(collection, id, &self.fields_from_json(&target, object, texts, zone)?)
     }
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
