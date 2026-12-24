@@ -104,7 +104,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   no option without a check.
 - **It uses only the answer to its own request.** Each request to the database server has a random value that the answer must
   repeat. So one person does not get the answer for another one.
-- **Each start has a new address**, `http://LABEL.localhost:PORT/`, with 128 random bits in the label. What another
+- **Each start has a new address**, `LABEL.localhost:PORT` without TLS, with 128 random bits in the label. What another
   program with this port left in the browser (a service worker, a cookie, an open tab) belongs to another address.
   Each other name gets 421, and the answer does not tell the label. The label is on the terminal, and in no log.
   With `--tls-cert`, the names do not change, because the certificate shows who answers.
@@ -113,6 +113,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   second if `[::1]` is there, and stops when it cannot take the port. When it loses a port, it ends all sessions.
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
+
+### Files, saves and sign-out in the web app
+
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
   after the file. It cannot write a file, and it cannot make a copy of itself. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
   million cells, 60 seconds of processor time and 4 GiB of memory. When the system does not set or follow these limits,
@@ -146,7 +149,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **A new password also gives a new token of the server.** An old copy of `DB.web-accounts` is then useless. A stop in
   the middle leaves the old or the new password in use, and the next sign-in removes the token that is too much.
 
-What it does not protect:
+### What the web app does not protect
 
 - **Do not use `lobster web` without `--tls-cert` on a computer that other people use.** The protection against other
   programs on the same computer changed, and the security review of the change is not complete.

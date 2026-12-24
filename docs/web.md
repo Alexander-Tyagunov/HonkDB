@@ -30,9 +30,10 @@ lobster web shop.lobster --socket run
 `run` is a directory that `lobster serve` makes. Only your user can open it. `lobster web` asks the system which user runs
 the server, and sends no token when it is another one.
 
-The second command prints an address such as `http://3f0c…9a.localhost:7700/`. Open it in a browser. Each start makes a
-new address, so a bookmark does not work. `127.0.0.1:7700` and an old address show only an error. With `--tls-cert`,
-use `https://localhost:7700/`, which does not change.
+The second command prints an address with a long random name, such as `3f0c…9a.localhost:7700`. Copy the complete address
+from the terminal, and open it in a browser. Each start makes a new address, so a bookmark does not work.
+`127.0.0.1:7700` and an old address show only an error. With `--tls-cert`, the name is `localhost:7700`, with `https://`
+before it. This address does not change.
 
 The program needs its port on `127.0.0.1` and on `[::1]`. If another program uses one of them, stop that program, or
 select another port with `--listen 127.0.0.1:PORT`. With port 0, `lobster web` finds a free one.
