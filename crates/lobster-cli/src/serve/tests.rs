@@ -33,6 +33,8 @@ mod export;
 mod load;
 mod mcp;
 mod queries;
+#[cfg(unix)]
+mod socket;
 mod values;
 
 struct Server {
@@ -76,12 +78,19 @@ impl Server {
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
         let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
-        let address = listeners.addresses().unwrap()[0].to_string();
+        let address = listeners.addresses().unwrap().first().map(ToString::to_string);
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
             serve(listeners, tls, app, async { drop(stopped.await) }).await.unwrap()
         });
-        Self { address, dir, db, tokens, stop: Mutex::new(Some(stop)), task }
+        Self {
+            address: address.unwrap_or_default(),
+            dir,
+            db,
+            tokens,
+            stop: Mutex::new(Some(stop)),
+            task,
+        }
     }
 
     async fn connect(&self) -> TcpStream {

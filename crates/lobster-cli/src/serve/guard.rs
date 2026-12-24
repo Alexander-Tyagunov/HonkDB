@@ -10,6 +10,7 @@ use hyper::header;
 use hyper::http::uri::Authority;
 use hyper::{Uri, header::HeaderValue};
 
+use super::socket;
 use super::tls::Tls;
 
 /// The wrong tokens that one network can send at once, and in each second after that.
@@ -77,6 +78,14 @@ impl Hosts {
             || self.names.contains(&name)
             || self.tls.as_ref().is_some_and(|tls| tls.has_name(bare))
     }
+}
+
+/// Over the Unix socket, the server has exactly one name.
+pub fn is_socket_host(uri: &Uri, headers: &HeaderMap<HeaderValue>) -> bool {
+    let mut names = headers.get_all(header::HOST).iter();
+    let (Some(name), None) = (names.next(), names.next()) else { return false };
+    let is_ours = |name: &[u8]| name.eq_ignore_ascii_case(socket::HOST.as_bytes());
+    is_ours(name.as_bytes()) && uri.authority().is_none_or(|name| is_ours(name.as_str().as_bytes()))
 }
 
 fn plain(name: &str) -> String {

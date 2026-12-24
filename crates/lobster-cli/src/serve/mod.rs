@@ -18,11 +18,12 @@ mod planned;
 mod request;
 mod route;
 mod schema;
+mod socket;
 #[cfg(test)]
 mod tests;
 mod tls;
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -41,7 +42,7 @@ use crate::token::Tokens;
 use api::App;
 use guard::Hosts;
 use limits::Limits;
-use listen::Listeners;
+use listen::{Incoming, Listeners};
 use request::Peer;
 use tls::Tls;
 
@@ -60,9 +61,14 @@ const MAX_REPORTED: usize = 20;
 #[derive(clap::Args)]
 pub struct Args {
     db: PathBuf,
-    /// The address and the port. Another address than 127.0.0.1 needs TLS
-    #[arg(long, default_value = "127.0.0.1:7600")]
-    listen: SocketAddr,
+    /// The address and the port. Another address than 127.0.0.1 needs TLS. Without --socket, the
+    /// default is 127.0.0.1:7600
+    #[arg(long)]
+    listen: Option<SocketAddr>,
+    /// Listen on the Unix socket lobster.sock in this folder. Only programs of the same user can use
+    /// it. Without --listen, the server then has no port
+    #[arg(long, value_name = "DIR")]
+    socket: Option<PathBuf>,
     /// The certificate chain as a PEM file. A changed file is used without a new start
     #[arg(long, requires = "tls_key")]
     tls_cert: Option<PathBuf>,
@@ -122,11 +128,19 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
         _ => None,
     };
-    if tls.is_none() && !args.listen.ip().is_loopback() && !args.without_tls {
+    let default = SocketAddr::from((Ipv4Addr::LOCALHOST, 7600));
+    let listen = args.listen.or_else(|| args.socket.is_none().then_some(default));
+    if listen.is_none() && tls.is_some() {
+        bail!("a socket has no TLS: add --listen, or remove --tls-cert and --tls-key");
+    }
+    let public = listen.filter(|address| !address.ip().is_loopback());
+    if let Some(address) = public
+        && tls.is_none()
+        && !args.without_tls
+    {
         bail!(
-            "{} is open to other computers. Add --tls-cert and --tls-key, or --without-tls when \
-             a proxy adds TLS",
-            args.listen
+            "{address} is open to other computers. Add --tls-cert and --tls-key, or --without-tls when \
+             a proxy adds TLS"
         );
     }
     let mut limits =
@@ -155,13 +169,13 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
         .enable_all()
         .max_blocking_threads(limits::THREADS)
         .build()?;
-    if !args.listen.ip().is_loopback() && args.hosts.is_empty() {
+    if public.is_some() && args.hosts.is_empty() {
         eprintln!("clients can use this server only under its address: add --host NAME for a name");
     }
     let mut app = App::new(db, args.db, tokens, limits, args.backup_dir);
     app.hosts = Hosts::new(args.hosts);
     let state = runtime.block_on(async {
-        let listeners = Listeners::new(args.listen).await?;
+        let listeners = Listeners::open(listen, args.socket.as_deref()).await?;
         serve(listeners, tls, app, stop_signal()).await
     });
     // A backup that still runs has the name of a partial one. Do not wait for it.
@@ -182,17 +196,19 @@ async fn serve(
     stop: impl Future<Output = ()>,
 ) -> Result<State> {
     let tls = tls.map(Arc::new);
-    let first = listeners.addresses()?[0];
-    app.hosts.local_port = first.ip().is_loopback().then_some(first.port());
+    let addresses = listeners.addresses()?;
+    let first = addresses.first().filter(|first| first.ip().is_loopback());
+    app.hosts.local_port = first.map(SocketAddr::port);
     app.hosts.tls.clone_from(&tls);
     let app = Arc::new(app);
     let mut state = app.state.subscribe();
     let scheme = if tls.is_some() { "https" } else { "http" };
     let show = |at: &SocketAddr| format!("{scheme}://{at}");
-    let addresses = listeners.addresses()?;
+    let socket =
+        listeners.socket.as_ref().map(|socket| format!("unix:{}", socket.path().display()));
+    let shown: Vec<_> = addresses.iter().map(show).chain(socket).collect();
     log::line(&serde_json::json!({
-        "event": "start", "address": show(&first),
-        "also": addresses[1..].iter().map(show).collect::<Vec<_>>()
+        "event": "start", "address": shown.first(), "also": shown.get(1..)
     }));
     if listeners.is_without_ipv6 {
         log::line(&serde_json::json!({
@@ -242,22 +258,30 @@ async fn serve(
             }
             continue;
         };
-        let Ok((stream, from)) = accepted else {
+        let Ok(incoming) = accepted else {
             // Usually there are too many open files. Some connections must end first.
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
-        let local = stream.local_addr().ok().map(|address| address.ip());
-        let peer = Peer { from: from.ip(), local };
+        let peer = match &incoming {
+            Incoming::Port(stream, from) => {
+                let _ = stream.set_nodelay(true);
+                let local = stream.local_addr().ok().map(|address| address.ip());
+                Peer { from: from.ip(), local, is_socket: false }
+            }
+            Incoming::Socket(_) => {
+                Peer { from: Ipv4Addr::LOCALHOST.into(), local: None, is_socket: true }
+            }
+        };
         // Without a free place, the new connection closes. The others continue.
         let Some(place) = app.limits.connection(peer.from) else { continue };
-        let _ = stream.set_nodelay(true);
         let (app, acceptor) = (Arc::clone(&app), tls.as_ref().map(|tls| tls.acceptor()));
         connections.spawn(async move {
             let _place = place;
-            match acceptor {
-                None => connection(stream, peer, app).await,
-                Some(acceptor) => {
+            match (incoming, acceptor) {
+                (Incoming::Socket(stream), _) => connection(stream, peer, app).await,
+                (Incoming::Port(stream, _), None) => connection(stream, peer, app).await,
+                (Incoming::Port(stream, _), Some(acceptor)) => {
                     let handshake = tokio::time::timeout(HEAD_TIME, acceptor.accept(stream));
                     if let Ok(Ok(stream)) = handshake.await {
                         connection(stream, peer, app).await;

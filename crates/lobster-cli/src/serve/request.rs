@@ -15,6 +15,7 @@ use lobster_core::{MAX_FILE, Timestamp};
 
 use super::api::App;
 use super::errors::{self, Code, wants_values};
+use super::guard;
 use super::held::Held;
 use super::limits::{self, Growing, Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
 use super::load::{self, Lines};
@@ -44,6 +45,8 @@ pub struct Peer {
     pub from: IpAddr,
     /// The address of the server that the client used.
     pub local: Option<IpAddr>,
+    /// The client uses the Unix socket.
+    pub is_socket: bool,
 }
 
 /// A request whose client may make it.
@@ -139,7 +142,7 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
         log::line(&serde_json::json!({
             "time": Timestamp::now().to_string(),
             "id": id,
-            "from": peer.from.to_canonical().to_string(),
+            "from": if peer.is_socket { "socket".into() } else { peer.from.to_canonical().to_string() },
             "route": name,
             "status": reply.status.as_u16(),
             "code": code,
@@ -190,7 +193,12 @@ async fn check_and_run(
 ) -> Step<Reply> {
     let (_, method, role) = route.rules();
     // Without this check, a page in a browser could reach the server under a name of its own.
-    if role.is_some() && !app.hosts.allow(&parts.uri, &parts.headers, peer.local) {
+    let is_known = if peer.is_socket {
+        guard::is_socket_host(&parts.uri, &parts.headers)
+    } else {
+        app.hosts.allow(&parts.uri, &parts.headers, peer.local)
+    };
+    if role.is_some() && !is_known {
         let reply = Reply::error(Code::WRONG_HOST, "the server does not know this host name");
         return Err(reply.hint(
             "use the address of the server, such as http://127.0.0.1:7600. The owner can permit a \

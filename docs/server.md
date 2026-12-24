@@ -26,6 +26,26 @@ later, the server takes that address too, or stops. Use the address and not the 
 runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
 running requests first.
 
+### A socket and no port
+
+On Linux and macOS, the server can use a Unix socket:
+
+```bash
+lobster serve shop.lobster --socket ~/.lobster-run
+```
+
+The socket is the file `lobster.sock` in this folder. The server then has a port only when you add `--listen` too.
+
+A port does not tell a client which program answers. While your server does not run, another user of the same computer can take
+the port and wait for a token. Only programs of your own user can use the socket, and a client can check the user of the
+server before it sends a token. Use the socket when other people have an account on the computer.
+
+- The server makes the folder when it is not there. A folder that other users can open, that belongs to another user or that is a link is an error.
+- The server closes a connection of another user without an answer. This is also so for `root`.
+- After a crash, the next server removes the old socket. It never removes another kind of file, and never a socket on which a program answers.
+- The name for `Host` is `lobster.sock`. The API, the tokens and the limits are the same as with a port.
+- The path of the socket can have at most 103 bytes.
+
 ## Tokens
 
 Each client sends a token: `Authorization: Bearer lob_...`

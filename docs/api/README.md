@@ -33,9 +33,13 @@ MUST and MUST NOT are requirements.
   address, such as `http://127.0.0.1:7600`, and not a name for it. For another address, the server needs TLS
   1.2 or 1.3, or the option `--without-tls` for a proxy in front of it. A client MUST refuse `http://` for
   an address that is not a loopback address.
-- `lobster serve DB --socket DIR` listens on the Unix socket `DIR/lobster.sock` and on no port. A client
-  MUST check the user of the other side before it sends a byte.
-  The security rules (SRV-24) have the details. The `Host` is `lobster.sock`. (Draft)
+- `lobster serve DB --socket DIR` listens on the Unix socket `DIR/lobster.sock`, and on a port only with `--listen`. The
+  API, the tokens and the limits are the same. The `Host` is `lobster.sock`, and no other one. (Draft)
+  - The server closes a connection of another user without an answer.
+  - Before a client sends a byte, it MUST check that `DIR` is a folder and not a link, that it belongs to the user of the client, and that
+    other users cannot open it. After it connects, it MUST check that the program on the other side has the same user
+    (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
+  - When a check or the connection fails, the client reports an error. It MUST NOT try a port instead.
 - **`Host` has a list of permitted names.** They are:
   - each loopback address, such as `127.0.0.1` and `[::1]`, and the address on which the connection arrived,
   - each name from `--host NAME`, and with TLS each whole name in the certificate of the server. A name that

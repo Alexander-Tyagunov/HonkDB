@@ -37,6 +37,9 @@ export. The app has no web view, does not use the network and never executes the
 `lobster serve` is the only part that uses the network. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
+- A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
+  the port and get the token of a client. With `--socket DIR`, the server uses a Unix socket in a folder that only its user can open. It closes
+  connections of other users, and a client can check the user of the server first.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. An address that

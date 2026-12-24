@@ -3,11 +3,14 @@
 use std::future::poll_fn;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
 use std::task::Poll;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
+
+use super::socket::{self, Socket};
 
 const V4: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
@@ -17,13 +20,33 @@ const TRIES: usize = 20;
 /// A program on this computer answers much faster.
 const ANSWER_TIME: Duration = Duration::from_secs(1);
 
+/// A new connection.
+pub enum Incoming {
+    Port(TcpStream, SocketAddr),
+    Socket(socket::Stream),
+}
+
 pub struct Listeners {
     all: Vec<TcpListener>,
+    pub socket: Option<Socket>,
     /// This computer had no IPv6 yet, so the server has only the address of IPv4.
     pub is_without_ipv6: bool,
 }
 
 impl Listeners {
+    /// Takes the port, the socket in the folder `dir`, or both.
+    pub async fn open(address: Option<SocketAddr>, dir: Option<&Path>) -> Result<Self> {
+        let socket = match dir {
+            Some(dir) => Some(Socket::new(dir).await?),
+            None => None,
+        };
+        let ports = match address {
+            Some(address) => Self::new(address).await?,
+            None => Self { all: Vec::new(), socket: None, is_without_ipv6: false },
+        };
+        Ok(Self { socket, ..ports })
+    }
+
     pub async fn new(address: SocketAddr) -> Result<Self> {
         let ips = match address.ip() {
             ip if ip.is_loopback() => vec![ip, V4, V6],
@@ -56,7 +79,7 @@ impl Listeners {
             let first = bind(address).await;
             let first = first.with_context(|| format!("cannot listen on {address}"))?;
             let port = first.local_addr()?.port();
-            let mut found = Self { all: vec![first], is_without_ipv6: false };
+            let mut found = Self { all: vec![first], socket: None, is_without_ipv6: false };
             for ip in others.iter().filter(|ip| **ip != address.ip()) {
                 let other = SocketAddr::new(*ip, port);
                 match bind(other).await {
@@ -96,11 +119,17 @@ impl Listeners {
         self.all.iter().map(TcpListener::local_addr).collect()
     }
 
-    pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+    pub async fn accept(&self) -> io::Result<Incoming> {
         poll_fn(|context| {
+            if let Some(socket) = &self.socket
+                && let Poll::Ready(accepted) = socket.poll_accept(context)
+            {
+                return Poll::Ready(accepted.map(Incoming::Socket));
+            }
             for listener in &self.all {
                 if let Poll::Ready(accepted) = listener.poll_accept(context) {
-                    return Poll::Ready(accepted);
+                    let port = |(stream, from)| Incoming::Port(stream, from);
+                    return Poll::Ready(accepted.map(port));
                 }
             }
             Poll::Pending
@@ -166,7 +195,7 @@ mod tests {
             assert_eq!(addresses, [at(ip, port), at(if ip == V4 { V6 } else { V4 }, port)]);
             for address in addresses {
                 let client = TcpStream::connect(address).await.unwrap();
-                let (stream, from) = all.accept().await.unwrap();
+                let Incoming::Port(stream, from) = all.accept().await.unwrap() else { panic!() };
                 assert_eq!(from, client.local_addr().unwrap());
                 assert_eq!(stream.local_addr().unwrap(), address);
                 assert!(TcpListener::bind(address).await.is_err(), "{address}");
