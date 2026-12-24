@@ -210,3 +210,15 @@ func TestSDK06_Slog(t *testing.T) {
 		}
 	}
 }
+
+// TestSDK12_WrongNumberOfRows has numbers that would need too much memory before the first row is read.
+func TestSDK12_WrongNumberOfRows(t *testing.T) {
+	for _, columns := range []string{"", `"a"`, `"a","b"`} {
+		for _, rows := range []string{"-1", "1", "100001", "4611686018427387904", "9223372036854775807"} {
+			text := `{"columns":[` + columns + `],"types":[` + columns + `],"rows":[],"stats":{"truncated":false,"rows":` + rows + `}}`
+			if _, err := decodeResult([]byte(text)); err == nil {
+				t.Errorf("accepted: %s", text)
+			}
+		}
+	}
+}
