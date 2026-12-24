@@ -103,7 +103,7 @@ These rules are for tokens with a role of the database, on each route, in MCP an
 - A collection or a field that the role hides gives the same answer as a name that does not exist:
   `400 unknown_name`. The hint names only what the role shows. This is also so for the type `link NAME` of a parameter.
 - A `403` names only what the role shows, or nothing.
-- The answer to a query has no `plan`, no `scanned` and no `elapsed_us`. They depend on hidden records and on the
+- The answer to a query has no `plan`, no `scanned`, no `elapsed_us` and no `state`. They depend on hidden records and on the
   use of indexes. The members are missing, not empty. `rows` and `truncated` stay, because they
   describe the answer. This makes a measurement of time less exact. It does not prevent one, because a
   client can measure the time of a request itself.
@@ -234,12 +234,12 @@ stops.
 **A sign of a change (draft, and no server has it).** An answer of `/v1/query` can have `"state": "..."`. A program that shows a result can ask again and
 compare the two texts: when they are different, a commit changed a collection that the query reads.
 
-- Only a token that can read everything gets `state`. It is missing for a token with a [role of the database](#what-a-client-cannot-see) and for one
-  with `--can`, because it would show that somebody changed a hidden record.
+- Only a token that can read everything gets `state`. It is missing for a token with a [role of the database](#what-a-client-cannot-see), because it would
+  show that somebody changed a hidden record. A token with `--can` does not get it either.
 - It covers each collection that the query reads, also through links, computed fields and `has`. It can change without a difference in the rows. The same
   `state` means the same rows only for the same query, parameters, `zone` and `max_rows`, and when the query does not use the current time.
-- It is a text without a meaning, at most 64 characters. It has no counter, no time and no name that a client can read. After a restored backup, no
-  earlier `state` comes back for other data.
+- It is a text without a meaning, at most 64 characters. It is made with a random secret of the server, so nobody can calculate it or read a number
+  of changes from it. A restored backup gets a new secret, so no earlier `state` comes back for other data.
 - It only tells that something changed. The server never accepts it in a request, and it is no proof that a record is the same. For a safe
   write, use [`expected`](#a-change-only-when-the-record-is-still-the-same).
 
@@ -326,26 +326,38 @@ An `update` or a `delete` in `/v1/write` can have `expected`: the values that th
 
 - The server compares inside the transaction of the write. When one value is different, it saves nothing of the request. The answer is
   `409 record_changed` with the `position` of the change.
-- `expected` has at least one field, and only stored fields, not computed ones. A field with the type `file` or `json`
-  is `400 invalid_value`, but only for a client that can read this field.
-- Before it compares, the server checks that the client can **read** the record and each field in `expected`. A record that does not exist, or that
-  the client can write but not see, is `404 record_not_found`. A field that does not exist, or that it can write but not see, is `400 unknown_name`.
-  This is the same answer for each type of the field. Without these checks, a client could guess hidden values one by one.
-- These checks and those of the rights are for **all** changes of the request. When one change is refused, the answer is its error and never
-  `record_changed`, also when an earlier change has a different value. So a `409` never tells something next to a refused change.
+- `expected` has at least one field, and only stored fields.
+- **Before it compares anything**, the server checks each `expected` of the request, in this order:
+  1. The client can **read** the record. A record that does not exist, or that the client can write but not see, is `404 record_not_found`. This is about
+     the time before the request, so it is also `404` when an earlier change of the request would make the record visible.
+  2. The client can read each field. A field that does not exist, and one that the client can write but not see, get the same `400 unknown_name`,
+     whatever the type of the field and the value in the request.
+  3. The fields and values are right. A computed field, a field with the type `file` or `json` and a value with a wrong format are `400 invalid_value`.
+- The rights for all changes of the request also come first. When one change is refused, the answer is its error and never `record_changed`.
+- Just before it compares a change, the server checks again that the client can read the record, because an earlier change of the request
+  can hide it. Then the answer is `404 record_not_found`.
 - The answer never has a value, the name of a field that differs, or the record. `detail` does not have them either, and they never go to a log.
-- A value must be exactly the same, and have the type of its field. The formats are those of [Values](#values), and a wrong one is `400 invalid_value`.
-  `null` is the same as a field that never got a value, and different from each value, also from `""` and `"0"`. A field that is not in `expected` is not compared.
-  Texts are compared byte by byte, without a change of capital letters or of Unicode forms. A `decimal` is compared as an exact number, never as a float: `"1"`, `"1.0"` and `"1.00"` are
-  the same. For an `int` field, `"1.0"` is not a whole number and gets `400 invalid_value`. An amount has the currency of its field. The text cannot name another one, and
-  amounts of different currencies are never the same. A `timestamp` is a moment, so two offsets can name the same one. An `appointment` must have the same local time and the same zone.
-  A `float` must have the same bits, but `-0` is the same as `0`.
+- A value must be exactly the same, in the format of [Values](#values):
+
+  | Type | Rule |
+  | --- | --- |
+  | each type | `null` is the same as a field that never got a value. It is different from each value, also from `""` and `"0"` |
+  | `string`, `choice` | byte by byte, without a change of capital letters or of Unicode forms |
+  | `int` | `"24.0"` is `400 invalid_value` |
+  | `decimal` | an exact number, never a float: `"24"` and `"24.00"` are the same. A JSON number is `400 invalid_value` |
+  | `money EUR` | like `decimal`. The amount has the currency of the field, and a text with a currency is `400 invalid_value` |
+  | `timestamp` | a moment, so two offsets can name the same one |
+  | `appointment` | the same local time and the same zone |
+  | `float` | the same bits, but `-0` is the same as `0` |
+
+- A field that is not in `expected` is not compared.
 - The server compares each change with the state after the changes before it in the same request, and with what their triggers did.
 - The values count for the [limits](#limits) of a request. A name can be in `expected` only once.
-- A dry run compares too, and can answer `409 record_changed`. It needs the same rights as the write.
-- With an [`Idempotency-Key`](#the-key-for-a-safe-write), the server looks for the key first, and compares only when it does not know the key. So a write that was
-  saved, but whose answer got lost, gives its stored answer and not a `409` because of its own change. The server never stores a `409 record_changed`. The same
-  request with the same key after a `409` is a new try, and it can succeed later.
+- A dry run compares too, and can answer `409 record_changed`. It needs the same rights as the write. It does not look up, store or use up a key.
+- With an [`Idempotency-Key`](#the-key-for-a-safe-write), the server looks up the key before it compares. When the first try was saved, a repeated request gets the stored
+  answer, also when the record changed since then. Before that, the server checks the token and its rights again, also the right to
+  read the record and the fields in `expected`.
+- The server never stores a `409 record_changed`. The same request with the same key after a `409` is a new try, and it can succeed later.
 
 An SDK MUST NOT send the write again on its own after `record_changed`. The program reads the record again and decides.
 
@@ -451,7 +463,7 @@ server at most two. More of them wait for 10 s and get `503 busy`.
 {"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
  "idempotency": null,
- "limits": {"request_bytes": 4194304, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 134217728,
+ "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 134217728,
             "rows": 100000, "requests_per_second": 1000}}
 ```
 
@@ -463,17 +475,21 @@ These parts differ, because the reader of an answer is a model:
 
 | | `/mcp` | `/v1` |
 | --- | --- | --- |
+| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write` | 4 MiB |
+| Values in the JSON of a message | 50,000, also for `lobster mcp` | 200,000 |
 | Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
 | Bytes of an answer | at most 40,000 | see [the limits](#limits) |
 | Calls of one client | 10 in a second, and 60 at once | see [the limits](#limits) |
 
 A call over this limit gets an answer with `isError`, and nothing runs. [The MCP server](../mcp.md) describes the tools.
 
+Until the value formats are the same, the tools write `int`, `decimal`, `money` and `link` as JSON numbers.
+
 ## Limits
 
 | Limit | Value | Error |
 | --- | --- | --- |
-| A body | 4 MiB; a file 25 MiB; a load up to 256 MiB | 413 |
+| A body | 4 MiB; a message to `/mcp` 1 MiB; a file 25 MiB; a load up to 256 MiB | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). 10 s without a new byte | 408 |
 | An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
 | The time of a query | 30 s | 422 `query_timeout` |

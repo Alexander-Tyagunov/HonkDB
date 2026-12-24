@@ -528,7 +528,9 @@ components:
         rows: { type: array, items: { $ref: "#/components/schemas/Row" } }
         next: { type: string, x-state: draft, pattern: "^[A-Za-z0-9_-]{43}$", description: 256 random bits for the next page }
         state:
-          description: A text that changes when a commit touches a collection of the query. Not for tokens with limits. No server has it yet.
+          description: >-
+            A text that changes when a commit touches a collection of the query. It is no proof that a record is
+            unchanged. A token with a role of the database and a token with --can do not get it. No server has it yet.
           x-state: draft
           x-hidden-from-database-roles: true
           type: string
@@ -595,7 +597,9 @@ components:
             expected: { $ref: "#/components/schemas/Expected" }
     Expected:
       description: >-
-        Values that the client read. When one is different now, nothing is saved and the answer is 409 record_changed.
+        Values that the client read before. It needs the right to read the record and each field. Computed fields and
+        fields with the type file or json are not allowed. When one value is different now, nothing is saved, and the
+        answer is 409 record_changed with only the position of the change.
         Only in /v1/write. No server has it yet.
       x-state: draft
       type: object
@@ -744,7 +748,7 @@ components:
             seconds: { $ref: "#/components/schemas/Count" }
         limits:
           type: object
-          required: [request_bytes, response_bytes, file_bytes, load_bytes, rows, requests_per_second]
+          required: [request_bytes, mcp_request_bytes, response_bytes, file_bytes, load_bytes, rows, requests_per_second]
           additionalProperties: { $ref: "#/components/schemas/Count" }
     Schema:
       type: object
