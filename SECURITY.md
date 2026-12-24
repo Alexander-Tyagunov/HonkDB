@@ -60,7 +60,7 @@ A role such as `write orders where owner = me()` limits a client to some collect
 engine applies it to each read and write, so no address of the server can forget it. A token with a role
 that does not exist can do nothing. Hidden records do not come into a result, a total, a link, `has()`,
 a file, a dry run or an error text, and the client cannot read the history, the plan of a query or
-the triggers.
+the triggers. The answer to its write has no number of the change and does not name a trigger.
 
 A client with a role can still learn this:
 
@@ -75,9 +75,9 @@ A client with a role can still learn this:
 
 The name of a token is the result of `me()`. Only the owner of the file can make a token.
 
-It does not limit the number of requests of one client, and it does not stop an attack that fills
-your network. Let only the addresses in that you need. A client with a token can use all places for
-queries and files, for example with a slow upload. Others then get "503" after 10 seconds.
+It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
+512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
+others there. They then get "503" after 10 seconds.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
