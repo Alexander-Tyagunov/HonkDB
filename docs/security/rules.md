@@ -3,7 +3,7 @@
 The [threat model](threat-model.md) gives the reasons. Each rule has an ID that never changes and is never used
 again. A change that breaks a rule needs the approval of the owner.
 
-**MUST** and **MUST NOT** have no exceptions in a release. The column "State" is about the commit `5d45493` of
+**MUST** and **MUST NOT** have no exceptions in a release. The column "State" is about the commit `366fd6b` of
 the branch `m2-links`:
 
 - **now**: the code does it, and a test or a reading of the code shows it.
@@ -22,29 +22,29 @@ weakness that is not fixed as [SECURITY.md](../../SECURITY.md#report-a-problem) 
 | SRV-02 | Each request MUST need a valid token, except `/healthz` and `/readyz`, which MUST tell nothing but `ok` or busy | Attack test: each route with no, a wrong, an old and a removed token | now |
 | SRV-03 | There MUST NOT be a setting that turns tokens off, and no token that exists by default | Read the arguments; start without tokens | now |
 | SRV-04 | A token MUST have at least 256 bits from the random source of the system. The disk MUST have only its hash, in a file with the mode `0600` | Test of the file and its mode | now |
-| SRV-05 | The time of an answer MUST NOT depend on how much of a token is correct | Reading: the server looks for the hash | now |
+| SRV-05 | The time of an answer MUST NOT help a client to find a secret. A random token with 256 bits can be looked up by its SHA-256, because nobody can choose the start of that hash. A comparison with a password hash, a MAC or a secret of another kind MUST take constant time | Reading: the server looks for the hash of a token | now |
 | SRV-06 | A token MUST have an end by default. The server MUST refuse an old or removed token from the next request on, also on an open connection | Attack test on one connection | now |
 | SRV-07 | The server MUST accept a token only in `Authorization`, and never in an address or a cookie | Attack test | now |
 | SRV-08 | Tokens, queries, values, file names of records and the text of a request MUST NOT be in the log or in the metrics | Attack test with a marker in each place; look for it in the log | now |
 | SRV-09 | An error MUST NOT have a path, a page or another internal text. It MUST NOT tell a client with a role about a record or a collection that the role hides, except for the list in `SECURITY.md` | Attack test with two users | now |
 | SRV-10 | The engine MUST apply the role on each path: query, total, link, `has()`, file, dry run, describe, history, backup, metrics, MCP and error. A new path MUST have a test with two users before it is merged | Attack test with two users on each path | now |
 | SRV-11 | Each change that can widen what a role shows MUST need the role `admin` | Attack test with a `write` token for each operation on the schema | now |
-| SRV-12 | A query MUST take values as bound parameters, apart from its text. A parameter MUST NOT become a name, an operator or a stage | Attack test | not met yet |
+| SRV-12 | A query MUST take values as bound parameters, apart from its text. A parameter MUST NOT become a name, an operator or a stage | Attack test | now |
 | SRV-13 | The server MUST refuse each request with an `Origin`, and MUST NOT send a header that permits another origin | Attack test, also with `Origin: null` and a preflight | now |
-| SRV-14 | The server MUST refuse a `Host` that is not its address, a loopback name or a name that the owner gave | Attack test | not met yet |
+| SRV-14 | The server MUST refuse each request with data whose `Host` is not one of these: a loopback address, such as `127.0.0.1` or `[::1]`, with any port or none; the address that the connection used; `localhost` with the exact port, only when the server listens on loopback; a name that the owner gave with `--host`; and a whole name or address in its certificate. A name that fits only a `*` of the certificate is not one of them. A missing `Host`, two of them, and an absolute address with another name MUST be an error | Attack test | now |
 | SRV-15 | Head, body, answer, rows, nesting, memory, time and connections MUST have limits. A client without a token MUST NOT reserve memory for a body | Attack test: large, slow, cut and wrong requests | now |
-| SRV-16 | One token MUST NOT be able to take all places for queries, bodies or files | Attack test | not met yet |
-| SRV-17 | Many failed tokens from one address MUST become slower or get 429, and MUST NOT fill the log | Attack test | not met yet |
-| SRV-18 | TLS MUST be 1.2 or later, with a maintained library. The private key MUST NOT be in a log or an error, and the server MUST warn when other users can read its file | Attack test | not met yet |
+| SRV-16 | One token MUST NOT be able to take all places for queries, bodies or files. The documented limit: with less than 512 MiB of `--memory`, there is one place for queries and one for files, so one client can delay the others | Attack test: slow uploads with one token, and a query with another | now |
+| SRV-17 | Many failed tokens from one address MUST become slower or get 429, and MUST NOT fill the log | Attack test | now |
+| SRV-18 | TLS MUST be 1.2 or later, with a maintained library. The private key MUST NOT be in a log or an error, and the server MUST warn when other users can read its file | Test of the warning; reading of the versions of TLS | now |
 | SRV-19 | Data, tokens, keys, backups and exports MUST have the mode `0600` from the moment they exist. A client MUST NOT choose a path on the disk of the server | Test of the modes; attack test with `../` in each name | now |
 | SRV-20 | A stored file MUST go out as a download: `application/octet-stream`, `nosniff`, a policy that permits nothing, and an encoded name | Attack test with HTML, SVG and a name with quotes and line ends | now |
 | SRV-21 | An import MUST limit the size, the unpacked size, the cells and the text while it reads. It MUST NOT open a link, a macro or an external XML entity | Fuzz targets `import` and `excel`; test files | now |
-| SRV-22 | Text from a database MUST NOT control a terminal. All control characters MUST be removed or escaped, also `U+007F` to `U+009F`, and those that change the direction of the text | Test of each command that prints data | not met yet |
+| SRV-22 | Text from a database MUST NOT control a terminal. All control characters MUST be removed or escaped, also `U+007F` to `U+009F`, and those that change the direction of the text | Test of each command that prints data | now |
 | SRV-23 | The server MUST NOT open a connection to an address that comes from a client or a record | Reading: it opens none now. A webhook needs its own rules first | now |
 | SRV-24 | A client on the same computer MUST be able to check that it talks to the real server before it sends a token. [The two ways](#how-a-client-checks-the-server) are a Unix socket and a pinned certificate. `lobster web` MUST use one of them | Attack test | not met yet |
-| SRV-25 | An address MUST NOT need a value of a record, such as the name of a file: a proxy writes addresses to its log | Reading of the routes | not met yet |
+| SRV-25 | An address MUST NOT need a value of a record, such as the name of a file: a proxy writes addresses to its log | Reading of the routes | now |
 | SRV-26 | A key that makes a second try of a write safe MUST be saved in the same transaction as the write and stay after a restart. It belongs to the identity of the token and to a hash of the whole request: another request with it is refused, and another token MUST NOT learn that it exists. Two at the same time run once. Before the saved answer goes out, the server MUST check the token and what it permits now. The lifetime is stated, the space for each token has a limit, and a key MUST NOT go away early. A key has at least 128 random bits | Attack test | not met yet |
-| SRV-27 | A listener on loopback, of `lobster serve` and of `lobster web`, MUST hold `127.0.0.1` and `::1` with the same port, for itself only. When one of them is taken, it MUST NOT start. When the computer gets IPv6 later, it MUST take `::1` too or stop | Attack test | not met yet |
+| SRV-27 | A listener on loopback, of `lobster serve` and of `lobster web`, MUST hold `127.0.0.1` and `::1` with the same port, for itself only. When one of them is taken, it MUST NOT start. When the computer gets IPv6 later, it MUST take `::1` too or stop | Tests of the listeners on macOS, and reading. Windows is not tested | now |
 
 ### How a client checks the server
 
@@ -162,13 +162,13 @@ The web app is a process of its own, `lobster web`. It has the tokens, and the b
 | BLD-02 | A lock file MUST pin all versions, and a build MUST fail when it does not fit | `--locked`, `npm ci` and the same for the others | now |
 | BLD-03 | A known vulnerability MUST stop the checks. An exception MUST have a reason and an end date | `cargo deny check`; the same for each language with libraries | now |
 | BLD-04 | Install scripts of packages MUST be off. A package of ours MUST NOT have one | Read the settings and the package | new |
-| BLD-05 | Actions, images and tools in a build MUST have the hash of their content. A job MUST have only the right to read, unless it needs more | Reading of `.github` and `Dockerfile` | now |
+| BLD-05 | Actions, images and tools of a build for a release MUST have the hash of their content. For other builds, an exact version is sufficient. A job MUST have only the right to read, unless it needs more | Reading of `.github` and `Dockerfile` | now |
 | BLD-06 | A package MUST have only a fixed list of files. A test MUST look for tokens, keys, databases and paths of a home folder in it | Test of the package | not met yet |
 | BLD-07 | Only the owner publishes. A job MUST use a short-lived identity of the registry and not a stored token | Reading | new |
 | BLD-08 | A release MUST have checksums and a signature | `scripts/release.sh verify` | now |
 | BLD-09 | A test that runs examples of a document MUST run only those that a person marked one by one. All others stay unrun. A cloud tool, an installation, a package manager, `sudo`, a service and a deletion MUST NOT be in a marked example | Attack test: an example without a mark, and a marked one with each of these | new |
 | BLD-10 | The runner MUST start programs itself, by name, from a short fixed list. It MUST refuse everything else, also through a shell, `env`, `xargs`, `eval`, a substitution, a script, a path or an alias. To give a text to a shell after a search for bad words does not follow this rule | Attack test: each of these ways, with a stand-in | new |
-| BLD-11 | The `PATH` of the runner MUST have only the permitted programs, and `HOME` MUST be a new empty directory. The environment MUST start empty, so it has no variable of a cloud, a token, a proxy, an agent for keys or a configuration file. A new `HOME` alone is not sufficient: a sign-in can also come from a variable, the keychain, a configuration in another place, a socket of an agent or the metadata address of a cloud | Attack test: a stand-in writes its environment; set markers for each of these before the start | new |
+| BLD-11 | The `PATH` of the runner MUST have only the permitted programs, and `HOME` MUST be a new empty directory. The environment MUST start empty, so it has no variable of a cloud, a token, a proxy, an agent for keys or a configuration file. A new `HOME` alone is not sufficient: a sign-in can also come from a variable, the keychain, a configuration in another place, a socket of an agent or the metadata address of a cloud. All of this is also for each program that a test starts, and not only for examples: it gets the variables that the test names, and no others | Attack test: a stand-in writes its environment; set markers for each of these before the start | new |
 | BLD-12 | An example MUST reach only loopback, and the system MUST enforce this where it can. Where it cannot, the runner says so. A time limit MUST stop the complete group of processes | Attack test: a connection to another address, and a child that stays after its parent | new |
 | BLD-13 | A command that a protection refused MUST NOT run again in another form, in parts or from a file. Stop, report it, and ask the owner | Reading of the history | new |
 | BLD-14 | The tests of a runner MUST use harmless stand-ins that write down each call, and MUST NOT call a real cloud tool, not even for its version | Attack test: no stand-in has a call | new |
