@@ -63,6 +63,7 @@ Each answer has these headers:
 **Two kinds of answers do not have them.** When the head of a request is not HTTP or is too large, the HTTP library answers
 before the API sees the request: `400`, `414` or `431` without a body and without these headers. And a proxy has its own errors.
 So an answer without `Lobster-Api-Version` does not come from the API, and this text does not describe it.
+After a write, such an answer does not tell if the write was saved. This is also so for an empty `400`, `414` or `431`. An SDK MUST report that the result is unknown.
 
 ## Tokens
 
@@ -173,7 +174,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `string`, `choice` | `"text"` | a string |
 | `date` | `"2026-12-24"` | the same |
 | `timestamp` | `"2026-12-24T04:33:42.5Z"`, always UTC | with `Z` or an offset. Without them, it is a local time in the zone of the database, or in `zone` of the request |
-| `appointment` | `"2027-05-03T09:00[Europe/Paris]"` | the same. Without a zone, it gets the zone of the database |
+| `appointment` | `"2027-05-03T09:00:00[Europe/Paris]"`, always with seconds | the same, also without the seconds. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
 | `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
 | `json` | any JSON | any JSON. JavaScript and some other languages lose digits of a number above 2^53 in it: send such a number as a string |
