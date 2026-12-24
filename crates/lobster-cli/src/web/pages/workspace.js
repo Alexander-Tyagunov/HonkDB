@@ -75,6 +75,7 @@ export class Workspace {
     try {
       this.#schema = await readSchema();
     } catch (error) {
+      if (this.#abort.signal.aborted) return;
       const problem = make("p", { className: "problem" });
       problem.setAttribute("role", "alert");
       showError(problem, error);
@@ -82,6 +83,8 @@ export class Workspace {
         button({ name: "reload", text: "Try again", look: "quiet" }, () => this.load(place)));
       return;
     }
+    // Another page is there now, so no screen starts here any more.
+    if (this.#abort.signal.aborted) return;
     this.#drawSide();
     const [first] = this.#schema.collections;
     if (place && await this.#return(place)) return;
@@ -130,6 +133,7 @@ export class Workspace {
     const screen = this.#screen;
     // The numbers at the side are old after an error, and the screen shows its own error.
     this.#schema = await readSchema().catch(() => this.#schema);
+    if (this.#abort.signal.aborted) return;
     this.#drawSide();
     if (this.#screen !== screen) return;
     screen.schema = this.#schema;

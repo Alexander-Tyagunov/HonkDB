@@ -81,6 +81,30 @@ test("WEB-17: a person who can only read gets no button and no collection", asyn
   assert.equal(status, 403);
 });
 
+test("WEB-17: a role of the database gets no window for the structure, also not by a direct request", async () => {
+  const page = await signIn("cleo");
+  // The person can change records, so this is not only the case of a reader.
+  await page.wait("#add");
+  const found = await page.run(() => ({ make: document.querySelector("#new-collection").hidden, fields: document.querySelectorAll("#fields").length }));
+  assert.deepEqual(found, { make: true, fields: 0 });
+  const answers = await page.run(async () => {
+    const { call } = await import("/session.js");
+    const list = [
+      { op: "create_collection", collection: "stolen", fields: [{ name: "a", type: "string" }] },
+      { op: "set_choices", collection: "customers", field: "name", choices: ["one"] },
+      { op: "set_currency", collection: "orders", field: "total", currency: "EUR" },
+    ];
+    const answers = [];
+    for (const change of list) {
+      for (const dry_run of [true, false]) {
+        answers.push(await call("/api/write", { changes: [change], dry_run }).then(() => "saved", (error) => error.status));
+      }
+    }
+    return answers;
+  });
+  assert.deepEqual(answers, Array(6).fill(403));
+});
+
 test("WEB-15: a name with script text stays a text", async () => {
   const page = await signIn("anna");
   await page.click("#new-collection");

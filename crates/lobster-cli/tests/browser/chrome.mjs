@@ -59,12 +59,13 @@ async function start(command, args, find, options = {}) {
   throw new Error(`${command} is not ready: ${program.log}`);
 }
 
-/** Makes a database with example data and two people, and starts `lobster serve`. */
+/** Makes a database with example data and three people, one of them with a role of the database, and starts `lobster serve`. */
 export async function shop() {
   const dir = newDir();
   const run = (args, input = "") => execFileSync(LOBSTER, args, { cwd: dir, env, input, stdio: "pipe" });
   run(["demo", "shop.lobster"]);
-  for (const [name, role] of [["anna", "write"], ["bo", "read"]]) {
+  run(["role", "shop.lobster", "sales", "write customers; read orders"]);
+  for (const [name, role] of [["anna", "write"], ["bo", "read"], ["cleo", "sales"]]) {
     run(["web-account", "add", "shop.lobster", name, "--role", role, "--from", "-"], PASSWORD);
   }
   const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"];

@@ -116,9 +116,14 @@ data in the file, and not your records. When your last password is older than 15
 
 A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person
 and replaces the token for the server.
-After a session ends, the data leaves the page. When the same person signs in again on this page, it opens the same
-collection with the same filter, or the same query text. When the page says that another program changed
-the cookies of the app, the app removed them and ended the session: sign in again. Select **Change password** at the side to change the password.
+After a session ends, the data leaves the page, in all tabs. For a session that ends without a click in this browser, this
+takes about one minute, or longer in a tab that you do not see. When the same person signs in again on this page, it
+opens the same collection with the same filter, or the same query text. When the page says that another program changed
+the cookies of the app, the app removed them and ended the session: sign in again. Select **Change password** at the side
+to change the password.
+
+A sign-out does not stop a save that has reached the database. The database completes it, and the page does not show the
+answer any more. When you signed out during a save, look at the record after the next sign-in.
 
 The web app refuses operations that remove data for ever, and those that change roles, triggers, schedules, the
 history or the time zone. Use the command `lobster` for them.
@@ -149,7 +154,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,records,edit,files,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

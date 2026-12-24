@@ -80,6 +80,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   request, after 12 hours, at the sign-out, at a new password, and when the account or its token is gone.
   The proof ends after 15 minutes, and the page then needs a new one. The server looks at the session again directly
   before a request goes to the database and before data goes out, so a slow request does not outlive its session.
+- **The end of a session clears all its tabs.** A sign-out, a new password and the end of a session reach the other tabs of
+  the browser at once. A page that nobody touches asks the server each minute if its session is over, which does not make
+  the session longer. An answer that arrives after the end, such as a preview or an export, goes to no screen and no file.
 - **A page that loads again signs a random text** with a private key that no script can read. The browser made
   it at the sign-in, and it belongs to this address and port. Without the key, the person signs in again.
 - **Requests from other pages get an error.** `Origin` and `Host` must be exact, with the port. All requests

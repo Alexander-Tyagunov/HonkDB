@@ -1,4 +1,4 @@
-import { call, canSignIn, forget, resume, signIn, signOut } from "./session.js";
+import { call, canSignIn, endAll, forget, resume, signIn, signOut } from "./session.js";
 import { Scene } from "./scene.js";
 import { make, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
@@ -61,11 +61,32 @@ addEventListener("lobster-signed-out", ({ detail }) => {
   if (!workspace) return;
   earlier = { name: workspace.name, place: workspace.place };
   // The data leaves the page now, so the person must know what is gone.
-  const lost = unsaved.size ? ` Not saved: ${[...unsaved].join(", ")}.` : "";
-  forget();
+  const lost = notSaved();
+  endAll();
   const isPlanted = detail.code === "cookies_changed";
   showSignIn((isPlanted ? detail.message : "Your session ended. Sign in again.") + lost);
 });
+
+/** Another tab signed in or out. The data here belongs to the last session, so it goes at once. */
+addEventListener("lobster-other-tab", ({ detail }) => {
+  if (!workspace) return;
+  // After a sign-out, the next person must not see where the last one was.
+  earlier = detail === "ended" ? { name: workspace.name, place: workspace.place } : null;
+  const lost = notSaved();
+  if (detail === "started") {
+    put(gate(make("p", { role: "status", textContent: `Another tab signed in.${lost}` })));
+    start();
+    return;
+  }
+  const message = (detail === "left" ? "You signed out in another tab." : "Your session ended. Sign in again.") + lost;
+  // Without the server, no page asks for a password. The data goes in all cases.
+  if (document.querySelector("#lost")) put(gate(make("p", { role: "status", textContent: message })));
+  else showSignIn(message);
+});
+
+function notSaved() {
+  return unsaved.size ? ` Not saved: ${[...unsaved].join(", ")}.` : "";
+}
 
 function showSignIn(message = "") {
   if (document.querySelector("#lost")) return;
@@ -122,7 +143,7 @@ async function showHome() {
 /** A new password ends all sessions of the person, also this one. */
 async function startAgain(message) {
   earlier = { name: workspace.name, place: workspace.place };
-  await forget();
+  await endAll();
   showSignIn(message);
 }
 
@@ -147,18 +168,23 @@ async function leave() {
   }
 }
 
-try {
-  if (!canSignIn()) {
-    const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
-    const picture = new Scene();
-    put(gate(picture.element, make("h1", { textContent: "LobsterDB" }),
-      make("p", { id: "no-key", textContent: text })), picture);
-  } else if (await resume()) {
-    await showHome();
-  } else {
-    await forget();
-    showSignIn();
+/** Goes on with the session of this browser, or asks for a sign-in. */
+async function start() {
+  try {
+    if (!canSignIn()) {
+      const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
+      const picture = new Scene();
+      put(gate(picture.element, make("h1", { textContent: "LobsterDB" }),
+        make("p", { id: "no-key", textContent: text })), picture);
+    } else if (await resume()) {
+      await showHome();
+    } else {
+      await forget();
+      showSignIn();
+    }
+  } catch (failure) {
+    showSignIn(failure.message);
   }
-} catch (failure) {
-  showSignIn(failure.message);
 }
+
+await start();
