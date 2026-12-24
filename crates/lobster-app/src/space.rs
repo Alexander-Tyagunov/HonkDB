@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type};
+use lobster_plot::Framed;
 use lobster_plot::cloud::{
     self, Axis, COLORS, Data, Layout, Shape, View, random, ring_axes, value_text,
 };
@@ -349,7 +350,14 @@ impl Space {
         let title = format!("Records of {}", self.collection);
         let view = (self.layout, color, self.group);
         let cloud = cloud::Picture::new(title.clone(), &self.data, &self.axes, view);
-        Picture { id: self.picture_id(), title, data: share::Data::Points { table, cloud } }
+        let shows = Framed::Records {
+            collection: self.collection.clone(),
+            axes: self.axes.clone(),
+            color: self.color.clone(),
+            layout: self.layout,
+        };
+        let data = share::Data::Points { table, cloud };
+        Picture { id: self.picture_id(), title, data, shows: Some(shows) }
     }
 
     /// Returns two answers: the layout changed, and the data must load again.

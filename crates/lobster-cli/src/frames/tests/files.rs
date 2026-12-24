@@ -185,6 +185,17 @@ fn only_the_reader_can_reach_the_database_server() {
 }
 
 #[test]
+fn the_web_app_prepares_what_the_command_reads() {
+    let page = include_str!("../../web/pages/frame.js").replace('_', "");
+    for (minutes, text) in lobster_plot::REFRESH {
+        assert!(page.contains(&format!("[{minutes}, \"{text}\"]")), "{text}");
+    }
+    assert!(page.contains(&format!("FORMAT = {};", lobster_plot::PREPARED_FORMAT)));
+    let command = lobster_plot::publish_command("");
+    assert!(page.contains(&command) && page.contains("lobster-frame-"));
+}
+
+#[test]
 fn the_command_reads_what_the_desktop_app_prepares() {
     use lobster_plot::{Bucket, Framed, Kind, Measure, Order, Plot, Source};
     let title = "Orders \"by month\" </script>";

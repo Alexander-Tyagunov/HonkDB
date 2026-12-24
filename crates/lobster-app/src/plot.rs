@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use eframe::egui::{Align, Layout, Ui, UiBuilder};
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Column, Database, Error, InputError, QueryOptions, Snapshot};
-use lobster_plot::{Fields, MAX_ROWS, Numbers, Plot, Shape, Source, Table};
+use lobster_plot::{Fields, Framed, MAX_ROWS, Numbers, Plot, Shape, Source, Table};
 
 use crate::app::Action;
 use crate::grid::{self, Grid};
@@ -39,6 +39,8 @@ pub struct PlotView {
 
 /// A finished plot.
 struct Drawn {
+    /// The settings that made it.
+    plot: Plot,
     shape: Shape,
     /// The numbers on the screen. The files have a table of their own.
     table: Table,
@@ -191,7 +193,7 @@ fn load(
         QueryOptions { max_rows: MAX_ROWS, cancel: Some(stop), ..QueryOptions::default() };
     let (query, shape) = read(&snapshot, plot, &fields, &options)?;
     let table = shape.table(Numbers::Exact);
-    Ok(Drawn { shape, table, query })
+    Ok(Drawn { plot: plot.clone(), shape, table, query })
 }
 
 /// Reads a plot, and returns its query too. `options` must have `max_rows` of [`MAX_ROWS`].
@@ -243,7 +245,8 @@ fn show_head(ui: &mut Ui, drawn: &Drawn, is_table: &mut bool, is_loading: bool) 
                 // A picture has the plot, and a table has a file type of its own.
                 *is_table = false;
                 let (title, data) = (drawn.shape.title.clone(), Data::Flat(drawn.shape.clone()));
-                action = Some(Action::Share(Box::new(Picture { id, title, data })));
+                let shows = Some(Framed::Plot { plot: drawn.plot.clone(), has_blocks: false });
+                action = Some(Action::Share(Box::new(Picture { id, title, data, shows })));
             }
         });
     });

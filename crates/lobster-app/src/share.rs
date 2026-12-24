@@ -1,4 +1,4 @@
-//! The export of a chart: a picture, a drawing or its numbers.
+//! The export of a chart: a picture, a drawing, a web page, its numbers or a live frame.
 //!
 //! The dialog lists the fields that leave the database. A file has only what the chart shows.
 
@@ -10,11 +10,12 @@ use eframe::egui::{Context, Id, Label, RichText, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::Value;
 use lobster_plot::{
-    Numbers, Shape, Table, cloud, cloud_embed_code, cloud_page, embed_code, file_name, page, scale,
-    solid_embed_code, solid_page, svg,
+    Framed, Numbers, Shape, Table, cloud, cloud_embed_code, cloud_page, embed_code, file_name,
+    page, scale, solid_embed_code, solid_page, svg,
 };
 
 use crate::export::save_as;
+use crate::frame::FrameForm;
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, caption, dialog, problem, tabs};
@@ -30,6 +31,8 @@ pub struct Picture {
     pub id: Id,
     pub title: String,
     pub data: Data,
+    /// The settings for a live frame, when the chart has them.
+    pub shows: Option<Framed>,
 }
 
 /// The numbers of a chart.
@@ -54,6 +57,8 @@ pub enum FileType {
     /// A web page. That of a 3D view has a script, so that a reader can turn it.
     Html,
     Csv,
+    /// Not a file with numbers, but the settings for a chart that reads them again.
+    Frame,
 }
 
 impl FileType {
@@ -63,6 +68,7 @@ impl FileType {
             Self::Svg => "svg",
             Self::Html => "html",
             Self::Csv => "csv",
+            Self::Frame => "json",
         }
     }
 }
@@ -74,6 +80,7 @@ pub struct ShareView {
     fields: Vec<String>,
     pub file: FileType,
     pub numbers: Numbers,
+    pub frame: Option<FrameForm>,
     saving: Option<Task<Result<String, String>>>,
     error: Option<String>,
 }
@@ -113,8 +120,11 @@ impl Picture {
 }
 
 impl ShareView {
-    pub fn new(picture: Picture) -> Self {
+    pub fn new(mut picture: Picture) -> Self {
+        // The program for frames does not run on Windows.
+        let shows = picture.shows.take().filter(|_| cfg!(unix));
         Self {
+            frame: shows.map(|shows| FrameForm::new(&picture.title, shows)),
             fields: picture.fields(),
             picture,
             file: FileType::Png,
@@ -154,8 +164,14 @@ impl ShareView {
         }
         files.push((FileType::Html, icon::FILE_HTML, "Web page"));
         files.push((FileType::Csv, icon::FILE_CSV, "Numbers"));
+        if self.frame.is_some() {
+            files.push((FileType::Frame, icon::BROADCAST, "Live frame"));
+        }
         tabs(ui, "share file", &files, &mut self.file);
         ui.add_space(8.0);
+        if let (FileType::Frame, Some(frame)) = (self.file, &mut self.frame) {
+            return if frame.show(ui) { Outcome::Closed } else { Outcome::Open };
+        }
         match (self.file, &self.picture.data) {
             (FileType::Png, Data::Flat(_)) => {
                 ui.label("A PNG file with the chart as it is in the window now.");

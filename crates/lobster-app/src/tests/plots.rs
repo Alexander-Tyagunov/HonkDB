@@ -354,3 +354,31 @@ fn show_plots() {
         std::fs::write(folder.join(format!("names-{theme}.svg")), svg(shape, 960, 540)).unwrap();
     }
 }
+
+#[test]
+#[cfg(unix)]
+fn a_live_frame_starts_as_a_file_without_numbers() {
+    let mut shop = Shop::new("export-frame");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    shop.export_chart();
+    assert!(!shop.has("Live frame"), "an automatic chart has no settings");
+    shop.click("Cancel");
+    shop.click("Plot");
+    shop.export_chart();
+    shop.click("Live frame");
+    assert!(shop.has("The one website that can show it"));
+    assert!(!shop.has("These fields leave the database"));
+    let folder = shop.dir.join("downloads");
+    std::fs::create_dir(&folder).unwrap();
+    let share = shop.ui.state_mut().workspace().share.as_mut().unwrap();
+    let frame = share.frame.as_mut().unwrap();
+    frame.prepared.website = "https://shop.example".into();
+    frame.write(&folder).unwrap();
+    shop.settle();
+    assert!(shop.has("lobster frames publish lobster-frame-"));
+    let files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(files.len(), 1);
+    let text = std::fs::read_to_string(&files[0]).unwrap();
+    assert!(text.starts_with("{\"format\":1,") && text.contains("\"collection\":\"orders\""));
+}

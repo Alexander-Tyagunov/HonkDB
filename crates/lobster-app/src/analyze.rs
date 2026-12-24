@@ -263,7 +263,8 @@ fn show_head(
                 action = Some(Action::Query(query.to_owned()));
             }
             if icon_button(ui, icon::EXPORT, "Export this chart").clicked() {
-                let picture = Picture { id, title: text.to_owned(), data: data() };
+                let (title, data) = (text.to_owned(), data());
+                let picture = Picture { id, title, data, shows: None };
                 action = Some(Action::Share(Box::new(picture)));
             }
         });

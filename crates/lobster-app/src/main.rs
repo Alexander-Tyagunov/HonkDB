@@ -9,6 +9,7 @@ mod command;
 mod draw;
 mod export;
 mod files;
+mod frame;
 mod grid;
 mod history;
 mod import;

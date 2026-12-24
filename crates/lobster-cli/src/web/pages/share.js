@@ -4,6 +4,7 @@
 import { orEmpty } from "./analysis.js";
 import { hideTip } from "./draw.js";
 import { download } from "./export.js";
+import { frameForm } from "./frame.js";
 import { percent, short } from "./numbers.js";
 import { onCanvas, paint } from "./paint.js";
 import { Requests } from "./session.js";
@@ -15,6 +16,7 @@ const KINDS = {
   html: ["Web page", "A web page with the chart, its rounded numbers at the pointer and a table of them. It has no script, "
     + "and it loads nothing from the internet."],
   csv: ["Numbers", "A CSV file with one row for each number of the chart."],
+  frame: ["Live frame", ""],
 };
 const TYPES = { svg: "image/svg+xml", html: "text/html", csv: "text/csv" };
 /** The same files of a 3D view. It has no drawing without its angle. */
@@ -78,7 +80,9 @@ export async function askChart(title, job, life, view) {
   const requests = new Requests();
   // The picture is the one that the person saw when the window opened.
   const seen = view?.();
-  const kinds = Object.keys(seen ? SOLID : KINDS);
+  // Only a plot has settings with which another program can read its numbers again.
+  const frame = job.plot && !seen ? frameForm(title, job, life) : null;
+  const kinds = Object.keys(seen ? SOLID : KINDS).filter((name) => name !== "frame" || frame);
   let files = null;
   let kind = "png";
   let numbers = "shown";
@@ -87,6 +91,8 @@ export async function askChart(title, job, life, view) {
   const preview = make("div", { className: "preview" });
   const fields = make("p", { className: "fields", textContent: "Reading the numbers" });
   fields.setAttribute("role", "status");
+  const leaving = make("div", {}, make("h3", { textContent: "These fields leave the database" }), fields,
+    make("p", { className: "note", textContent: "Everyone who gets the file can read them." }));
   const problem = makeProblem();
   const save = button({ name: "export", text: "Save the file", look: "main" }, () => write());
   save.disabled = true;
@@ -127,9 +133,12 @@ export async function askChart(title, job, life, view) {
   const draw = () => {
     tabs.press(kind);
     about.textContent = seen ? SOLID[kind] : KINDS[kind][1];
-    preview.hidden = kind === "csv";
+    preview.hidden = kind === "csv" || kind === "frame";
+    // A frame has a file without numbers, so the text about the fields is not for it.
+    leaving.hidden = kind === "frame";
+    save.hidden = kind === "frame";
     if (!files) return;
-    extra.replaceChildren(...(kind === "html" ? embedding() : kind === "csv" ? precision() : []));
+    extra.replaceChildren(...({ html: embedding, csv: precision, frame: () => [frame] }[kind]?.() ?? []));
   };
 
   const write = async () => {
@@ -159,8 +168,7 @@ export async function askChart(title, job, life, view) {
   const dialog = make("dialog", { className: "ask form share" },
     make("h2", { id: "share-title", textContent: "Export a chart" }),
     make("p", { className: "note", textContent: title }), tabs.element, about, preview, extra,
-    make("h3", { textContent: "These fields leave the database" }), fields,
-    make("p", { className: "note", textContent: "Everyone who gets the file can read them." }), problem,
+    leaving, problem,
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
