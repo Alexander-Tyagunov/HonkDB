@@ -80,5 +80,4 @@ async fn an_answer_too_many_does_not_go_to_the_next_person() {
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
     assert_eq!(connections.load(Ordering::Relaxed), 2, "the second one needs a new connection");
-    fs::remove_dir_all(&dir).unwrap();
 }

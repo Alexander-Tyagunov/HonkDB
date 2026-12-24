@@ -18,6 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
+use self::dir::Dir;
 use super::accounts::{self, Accounts};
 use super::api::App;
 use super::guard::Site;
@@ -31,6 +32,8 @@ use super::upstream::Upstream;
 use crate::token::{self, hex};
 
 mod answers;
+#[path = "../../tests/common/dir.rs"]
+mod dir;
 mod files;
 mod identity;
 mod requests;
@@ -45,7 +48,7 @@ const LABEL: &str = "0123456789abcdef0123456789abcdef";
 
 struct Web {
     port: u16,
-    dir: PathBuf,
+    dir: Dir,
     db: PathBuf,
     app_accounts: Accounts,
     /// The database server answers a new connection after this number of milliseconds.
@@ -198,12 +201,6 @@ impl Web {
     }
 }
 
-impl Drop for Web {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
 fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> String {
     let kind = if path == "/api/import" { "octet-stream" } else { "json" };
     format!(
@@ -234,14 +231,11 @@ fn program() -> PathBuf {
         .expect("run `cargo test` for the whole package")
 }
 
-fn new_dir() -> PathBuf {
+fn new_dir() -> Dir {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
     // The usual directory for tests has a path that is too long for a socket.
-    let dir = PathBuf::from(format!("/tmp/lobster-web-{}-{next}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-    dir
+    Dir::new(PathBuf::from(format!("/tmp/lobster-web-{}-{next}", std::process::id())))
 }
 
 /// Makes the directory and the socket as `lobster serve` must make them.

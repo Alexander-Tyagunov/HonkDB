@@ -183,7 +183,6 @@ async fn the_xml_of_an_excel_file_reads_no_other_file_and_does_not_grow() {
     let answer = look_at_texts(&web, &anna, &texts(&outside, "&e;")).await;
     assert!([200, 422].contains(&answer.status), "{}", answer.body);
     assert!(!answer.body.contains("do-not-show"), "{}", answer.body);
-    fs::remove_dir_all(&dir).unwrap();
 
     let mut growing = String::from("<!DOCTYPE sst [<!ENTITY a0 \"grow\">");
     for i in 1..30 {
@@ -218,7 +217,6 @@ async fn the_file_process_gets_no_environment_and_no_name_of_a_file() {
         let own = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
         assert!(own.contains(&name), "{name}");
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-21
@@ -329,7 +327,6 @@ async fn a_file_process_without_limits_saves_nothing() {
         assert_eq!(answer.status, 500, "{act}: {}", answer.body);
     }
     assert_eq!(web.rows(&anna, "items").await, json!([]));
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-17, WEB-26: a file belongs to the person who asked, and the cookie alone gets none.
