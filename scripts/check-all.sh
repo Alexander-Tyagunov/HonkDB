@@ -15,7 +15,8 @@
 # site      the numbers and the safety of the website in site/
 # image     the Docker image of the server: start, stop and check without rights
 #
-# It removes what it makes, except target/ and the inputs in fuzz/corpus.
+# It removes what it makes, except target/, the inputs in fuzz/corpus and its output, which it keeps in
+# check-logs/ in a file with the name of the commit.
 set -eu
 cd "$(dirname "$0")/.."
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
@@ -31,6 +32,7 @@ code() {
     scripts/docs.py check
     python3 scripts/test_docs.py
     cargo fmt --all --check
+    cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
     cargo deny check
@@ -149,8 +151,22 @@ for part in "$@"; do
     *) echo "there is no part '$part'" && exit 2 ;;
     esac
 done
+if test -z "${CHECK_LOG:-}"; then
+    CHECK_LOG=check-logs/$(git rev-parse --short HEAD).log
+    export CHECK_LOG
+    mkdir -p check-logs
+    {
+        echo "== commit $(git rev-parse HEAD), $(date -u +%Y-%m-%dT%H:%M:%SZ): $*"
+        git status --short | sed 's/^/== not in the commit: /'
+        code=0
+        sh scripts/check-all.sh "$@" 2>&1 || code=$?
+        # A pipe loses the exit code, so the last line of the file keeps it.
+        echo "== exit $code"
+    } | tee -a "$CHECK_LOG"
+    exit "$(sed -n '$s/^== exit //p' "$CHECK_LOG")"
+fi
 for part in "$@"; do
-    echo "== $part"
+    echo "== $part, $(date -u +%H:%M:%S)"
     # In its own process, where an error stops the part.
     ("$part")
 done
