@@ -5,8 +5,8 @@ the web app, the MCP server and your own programs. If the server does something 
 defect.
 
 **State of this text.** The project is before its first release. *Fixed* means that the rule does not
-change any more. *Draft* means that the shape can still change. The tests in `conformance/` show what a
-server does now; until they exist, some fixed rules are not in the program yet.
+change any more. *Draft* means that the shape can still change. The [conformance tests](../../tests/conformance/README.md) show what a
+server does now.
 
 | Section | State |
 | --- | --- |
