@@ -170,6 +170,7 @@ the triggers. The answer to its write has no number of the change and does not n
 A client with a role can still learn this:
 
 - The names of all fields in its collections, and the names of the collections that they link to.
+- The `id` of a hidden record that one of its own records links to. All other fields of that record stay hidden.
 - That a hidden record exists: a value of a `unique` field is taken, a hidden record links to a record
   that the client wants to delete, or a trigger stops a change.
 - About how many records a collection has or had, from the `id` of the first record that it makes: a new one gets

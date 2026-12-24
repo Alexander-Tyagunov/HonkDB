@@ -27,7 +27,7 @@ fn fill(writer: &mut Writer<'_>, has_all: bool) -> lobster_core::Result<()> {
     };
     insert("customers", json!({ "id": 1, "name": "Ada", "region": "north" }))?;
     insert("customers", json!({ "id": 3, "name": "Eve", "region": "north" }))?;
-    // The customer of the second order is hidden. Then the link shows no value.
+    // The customer of the second order is hidden. Queries that read more than its id see no value.
     let second = if has_all { json!("2") } else { Json::Null };
     if has_all {
         let name = format!("{HIDDEN} customer");
@@ -123,14 +123,14 @@ async fn a_search_a_link_and_a_total_show_only_the_records_of_the_role() {
         "customers | where name starts_with \"hidden\" | agg count()",
         "orders | where lower(title) contains \"hidden\"",
         "orders | where id = 4",
-        "orders | sort -total | take 1",
+        "orders | sort -total | take 1 | select id, title, owner, total, follows",
         "orders | skip 2 | take 5",
         // Links, from both sides.
         "orders | sort id | select title, customer.name, customer.region",
         "orders | where customer.name = \"hidden customer\"",
         "orders | where customer.region = \"south\" | agg count()",
         "orders | where customer.name = null | select id",
-        "customers | sort id | select name, has(orders)",
+        "customers | sort id | select name, with_orders = has(orders)",
         "customers | where not has(orders) | select name",
         // Totals, as the charts ask for them.
         "customers | agg count()",
@@ -157,6 +157,19 @@ async fn a_search_a_link_and_a_total_show_only_the_records_of_the_role() {
         assert_eq!((&part["is_filtered"], &part["count"]), (&json!(true), &Json::Null), "{part}");
     }
     assert_eq!(two.ask("/api/describe", &json!({})).await.status, 200);
+}
+
+/// WEB-17: the link of a visible record has the id of a hidden one, because the id is a value of the
+/// visible record. This is the only thing about the hidden record that an answer has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_shows_only_the_id_of_a_hidden_record() {
+    let Two { all: (web, cleo), .. } = Two::start().await;
+    let body = json!({ "query": "orders | where id = 2 | select customer, customer.name" });
+    let answer = web.call(&cleo, "/api/query", &body).await;
+    assert_eq!(answer.json()["rows"], json!([["2", null]]), "{}", answer.body);
+    let body = json!({ "query": "customers | where id = 2" });
+    let answer = web.call(&cleo, "/api/query", &body).await;
+    assert_eq!(answer.json()["rows"], json!([]), "{}", answer.body);
 }
 
 /// WEB-17: an error must not tell a hidden record or name from one that does not exist.
@@ -218,7 +231,7 @@ async fn an_error_does_not_tell_that_a_record_or_a_name_is_hidden() {
 async fn a_file_has_and_changes_only_the_records_of_the_role() {
     let two = Two::start().await;
     for (query, status) in [
-        ("orders | sort id", 200),
+        ("orders | sort id | select id, title, owner, total, follows", 200),
         ("orders | sort id | select title, customer.name", 200),
         ("customers", 200),
         ("hidden_plans", 400),
