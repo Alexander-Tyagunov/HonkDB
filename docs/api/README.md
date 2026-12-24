@@ -18,7 +18,7 @@ server does now; until they exist, some fixed rules are not in the program yet.
 | [Queries](#queries) | fixed, pages are a draft |
 | [Files](#files) | fixed |
 | [Writes](#writes) | fixed |
-| [When to send a request again](#when-to-send-a-request-again) | fixed, the key is a draft |
+| [When to send a request again](#when-to-send-a-request-again) | fixed, the [key](#the-key-for-a-safe-write) is a draft |
 | [Schema, load and export](#schema-load-and-export) | draft |
 | [Limits](#limits) | draft: the numbers |
 | [Versions](#versions) | fixed |
@@ -51,6 +51,10 @@ Each answer has these headers:
 | `Lobster-Api-Version` | `1` |
 | `Cache-Control` | `no-store` |
 | `X-Content-Type-Options` | `nosniff` |
+
+**Two kinds of answers do not have them.** When the head of a request is not HTTP or is too large, the HTTP library answers
+before the API sees the request: `400`, `414` or `431` without a body and without these headers. And a proxy has its own errors.
+So an answer without `Lobster-Api-Version` does not come from the API, and this text does not describe it.
 
 ## Tokens
 
@@ -122,7 +126,7 @@ sent or can read. Do not write `detail` to a log.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress`, `instance_changed`, `answer_lost` |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `invalid_value`: a value does not fit its field. `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
@@ -130,6 +134,8 @@ sent or can read. Do not write `detail` to a log.
 | 500 | `internal`. The log of the server has the reason under the request ID |
 | 503 | `busy`, with `Retry-After` |
 | 507 | `disk_full`: reading and deleting still work |
+
+When a value in `params` or in a record is wrong, `message` names its place, and only `detail` has the value.
 
 A client MUST accept a code that it does not know, and use the status. The server sends a `413` before it reads a
 body whose `Content-Length` is too large, and takes the rest of the body for a short time, so that the client can read
@@ -152,9 +158,14 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `appointment` | `"2027-05-03T09:00[Europe/Paris]"` | the same. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
 | `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
-| `json` | any JSON | any JSON |
+| `json` | any JSON | any JSON. JavaScript and some other languages lose digits of a number above 2^53 in it: send such a number as a string |
 
 - Each type can be `null`.
+- `types` is next to the values in each answer, so a client does not need the schema to read them. In a result it is a list with one type
+  for each column. In the history, a dry run and `defaults`, it is an object with the collections and the fields of this answer:
+  `"types": {"orders": {"total": "money EUR", "customer": "link customers"}}`. A field never changes from one kind of value to another,
+  and amounts never get another currency. So these types are also right for old values. A `decimal` field can become `money`, and then its old values are shown as
+  `money` too.
 - An `id` of a record is a string in each answer: in `rows`, `inserted_ids`, `defaults` and the history. A request can
   use a string or a number.
 - Counts and numbers of the server itself are JSON numbers: `change`, `rows`, `records`, `more`, `size`. They are
@@ -173,8 +184,11 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 - A client MUST send values in `params` and MUST NOT put them into the text. The server puts each one in the place of its
   `$name` after it has read the text, so a value cannot become a name, an operator or a stage.
 - In `params`, a string, a number without a fraction, `true`, `false` and `null` need no type. Others are
-  `{"type": T, "value": "..."}`, where `T` is `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp` or `appointment`.
-  A list is for `in $name`, and has at most 10,000 values. A name without a value and a value without a name are
+  `{"type": T, "value": "..."}`. `T` is a name as in `types` of an answer: `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp`,
+  `appointment`, `choice`, `money EUR` or `link customers`. So a client can send a value of an answer back with its type, unchanged.
+- An amount with a currency cannot be compared with one of another currency, and a link to `customers` cannot be compared with a link to
+  another collection. Both are `400 invalid_query`. `file` and `json` are not types of a parameter, because no query can compare them.
+- A list is for `in $name`, and has at most 10,000 values. A name without a value and a value without a name are
   `400 unknown_name`.
 - `max_rows` is 1000 without a value, and at most 100,000.
 
@@ -248,7 +262,8 @@ Cache-Control: no-store
 ```
 
 ```json
-{"committed": true, "inserted_ids": ["10"], "change": 41, "defaults": [{"id": "10", "status": "new"}]}
+{"committed": true, "inserted_ids": ["10"], "change": 41, "types": {"products": {"status": "choice"}},
+ "defaults": [{"collection": "products", "id": "10", "record": {"status": "new"}}]}
 ```
 
 - `inserted_ids` has one id for each `insert`, in their order. `defaults` has the values that the server added, up to
@@ -256,33 +271,50 @@ Cache-Control: no-store
 - `change` is the number in the history. It is missing when the database keeps no history.
 - An answer with the status 200 comes after the data is on the disk.
 - With `"dry_run": true`, the server checks everything and saves nothing. The answer is
-  `{"committed": false, "dry_run": true, "records": [{"collection", "id", "before", "after"}], "more": 0}`. It has at most 100 records.
+  `{"committed": false, "dry_run": true, "types": {...}, "records": [{"collection", "id", "before", "after"}], "more": 0}`. It has at most 100 records.
 - [server.md](../server.md#requests) describes all operations, also those that change the schema.
 
-`POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. Its answer has
-`before` and `after` with the same values as above.
+`POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
+1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above.
 
 ## When to send a request again
 
-| Answer | Was something saved? | Again? |
-| --- | --- | --- |
-| 200 | yes | no |
-| 4xx, 507 | no | not without a change. After 408 and 429, yes |
-| 503 | **no, never** | yes, after `Retry-After` |
-| 500, or no answer | perhaps | a read: yes. A write: only with a key, or after a look |
+This table is only for an answer that has the header `Lobster-Api-Version` **and** an error with a `code`:
 
-The server decides that it is busy before the commit. After a commit, it always sends the 200. An SDK MUST
-NOT send a write again on its own after a 500 or a broken connection, if it has no key.
+| Answer | Did a write save something? |
+| --- | --- |
+| 200 | yes |
+| 4xx, 507 | no |
+| 503 | **no, never** |
+| 500 | perhaps |
 
-**The key (draft).** `Idempotency-Key: <instance>.<random>` makes a second try of `/v1/write` or `/v1/load` safe.
-`instance` comes from `/v1/info`. `random` has 16 to 64 of the characters `A-Z a-z 0-9 - _`.
+In all other cases, **the result of a write is unknown**: a `502`, `503`, `504` or `408` from a proxy, a broken connection, no answer in time, or an
+answer that is not complete. An SDK MUST report this as its own kind of error, so that the program can look at the data.
 
-- The same token, key and body give the first answer again, with the header `Lobster-Replayed: yes`. The server does not save it twice.
-- The same key with another body is `409 key_reused`. A key whose first request still runs is `409 in_progress`.
-- The server keeps a key for 2 minutes and only in its memory. After a new start, `instance` is another one, and the server refuses
-  the old keys with `409 instance_changed`. Then the client must look at the data.
-- Only a saved write uses up its key. An error does not. When the first answer was larger than 256 KiB, the second is `409 answer_lost`: the
-  data is saved, but the server does not have the answer any more.
+The server decides that it is busy before the commit. After a commit, it always sends the 200.
+
+- **Writes.** An SDK MUST NOT send a write again on its own, whatever the status. Writes are `/v1/write`, `/v1/load`, `PUT /v1/file`, `/v1/backup`, and `/mcp`
+  with a tool that can write.
+- **Reads.** An SDK can repeat a read after `429` or `503` with `Retry-After`, or after a broken connection. It MUST have a small fixed number of tries, a
+  maximum for `Retry-After`, and it MUST NOT go past the deadline of its caller. `x-read: true` in [openapi.yaml](openapi.yaml) marks the reads.
+
+### The key for a safe write
+
+**This part is a draft, and no server has it.** `/v1/info` has `"idempotency": null` until it does. An SDK MUST NOT repeat a write until this part is
+fixed and the server gives a time there.
+
+`Idempotency-Key: <random>` on `/v1/write` or `/v1/load` makes a second try safe. The SDK makes a random key of at least 128 bits for each call, as 22 to 64 of the characters
+`A-Z a-z 0-9 - _`, and uses it only to repeat this call.
+
+- The database saves the key in the same commit as the write, so there is never one without the other. A key also survives a new start.
+- A key belongs to a token, and to the method, the address, the body and the headers of its request that matter. The same key with another request is `409 key_reused`. For
+  another token, the key does not exist, and nothing tells that somebody uses it.
+- Of two requests with the same key at the same time, one writes. The other one waits for it, or gets `409 in_progress`.
+- Before the server repeats an answer, it checks the token and its rights again. A client whose rights are smaller now does not get the old answer. A repeated answer has
+  the header `Lobster-Replayed: yes`.
+- `"idempotency": {"seconds": N}` in `/v1/info` is the time that a key lives. An SDK MUST stop well before its end. The server never removes a key earlier. When a token has too
+  many keys, its next write with a key gets `503 busy`, and nothing is saved.
+- A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
 
 ## Schema, load and export
 
@@ -331,11 +363,12 @@ The status is sent before the last row, so a client MUST look for the last line.
 complete. After a failure, the last line is `{"error":{…}}` with the members of an [error](#errors). The server waits for
 a slow client, but ends the export when the client takes nothing for 2 minutes.
 
-`GET /v1/info` tells about the server and the token:
+`GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 
 ```json
 {"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d65",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
+ "idempotency": null,
  "limits": {"request_bytes": 4194304, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 134217728,
             "rows": 100000, "requests_per_second": 1000}}
 ```

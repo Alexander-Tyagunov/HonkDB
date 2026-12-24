@@ -6,7 +6,8 @@ info:
   description: |
     The contract is this file together with README.md in the same directory. README.md has the rules
     that a schema cannot say: the order of the checks, what a role hides, and when to send a request
-    again. `x-state` is `fixed` or `draft`.
+    again. `x-state` is `fixed` or `draft`. An SDK can repeat only a request with `x-read: true`.
+    An answer without the header Lobster-Api-Version does not come from this API.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -24,6 +25,7 @@ paths:
   /healthz:
     get:
       operationId: health
+      x-read: true
       tags: [health]
       summary: The program runs
       x-state: fixed
@@ -33,6 +35,7 @@ paths:
   /readyz:
     get:
       operationId: ready
+      x-read: true
       tags: [health]
       summary: The server can answer queries
       x-state: fixed
@@ -43,6 +46,7 @@ paths:
   /v1/info:
     get:
       operationId: info
+      x-read: true
       tags: [data]
       summary: The server, its limits, and the token of the caller
       x-role: read
@@ -60,6 +64,7 @@ paths:
   /v1/describe:
     get:
       operationId: describe
+      x-read: true
       tags: [data]
       summary: The structure as text, for agents and people
       x-role: read
@@ -77,6 +82,7 @@ paths:
   /v1/schema:
     get:
       operationId: schema
+      x-read: true
       tags: [data]
       summary: The structure as JSON
       x-role: read
@@ -94,6 +100,7 @@ paths:
   /v1/query:
     post:
       operationId: query
+      x-read: true
       tags: [data]
       summary: Run a query, or get the next page of one
       x-role: read
@@ -119,6 +126,7 @@ paths:
   /v1/export:
     post:
       operationId: export
+      x-read: true
       tags: [data]
       summary: All rows of a query as a stream
       description: The last line tells if the export is complete. See README.md.
@@ -147,6 +155,7 @@ paths:
   /v1/write:
     post:
       operationId: write
+      x-read: false
       tags: [data]
       summary: Save a list of changes, all or none
       x-role: write
@@ -174,6 +183,7 @@ paths:
   /v1/load:
     post:
       operationId: load
+      x-read: false
       tags: [data]
       summary: Save many records in one transaction
       x-role: write
@@ -202,6 +212,7 @@ paths:
   /v1/history:
     post:
       operationId: history
+      x-read: true
       tags: [data]
       summary: Who changed what, when and why
       x-role: write
@@ -228,6 +239,7 @@ paths:
       - { name: field, in: query, required: true, schema: { type: string } }
     get:
       operationId: getFile
+      x-read: true
       tags: [files]
       summary: Download the file of a record
       x-role: read
@@ -255,6 +267,7 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     put:
       operationId: putFile
+      x-read: false
       tags: [files]
       summary: Put a file in a field of a record that exists
       description: >
@@ -289,6 +302,7 @@ paths:
   /v1/backup:
     post:
       operationId: backup
+      x-read: false
       tags: [owner]
       summary: Write a checked copy to the backup directory of the server
       x-role: admin
@@ -311,6 +325,7 @@ paths:
   /metrics:
     get:
       operationId: metrics
+      x-read: true
       tags: [owner]
       summary: Numbers for Prometheus
       x-role: admin
@@ -349,8 +364,8 @@ components:
       in: header
       required: false
       x-state: draft
-      description: The instance from /v1/info, a point, and 16 to 64 random characters.
-      schema: { type: string, pattern: "^[0-9a-f]{16}\\.[A-Za-z0-9_-]{16,64}$" }
+      description: At least 128 random bits for this call. No server has it until /v1/info gives a time.
+      schema: { type: string, pattern: "^[A-Za-z0-9_-]{22,64}$" }
   responses:
     Ok:
       description: The text "ok" and a line end
@@ -398,7 +413,7 @@ components:
                 "404": [not_found, record_not_found]
                 "405": [method_not_allowed]
                 "408": [request_timeout]
-                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, in_progress, instance_changed, answer_lost]
+                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, in_progress]
                 "413": [request_too_large]
                 "421": [wrong_host]
                 "422": [invalid_value, required, check_failed, query_too_large, query_timeout, result_too_large]
@@ -421,10 +436,21 @@ components:
       minimum: 0
     AnswerId: { type: string, pattern: "^[0-9]{1,19}$" }
     Count: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    Decimal:
+      description: For decimal and money, in both directions. Never a JSON number.
+      type: string
+      pattern: "^-?[0-9]{1,29}(\\.[0-9]{1,9})?$"
+    Types:
+      description: The collections and the fields of an answer, each with its type
+      type: object
+      additionalProperties:
+        type: object
+        additionalProperties: { type: string, example: money EUR }
     Value:
       description: >
-        int, decimal, money and link are strings in an answer. A decimal and money are strings in a
-        request too. README.md has the form of each type.
+        int, link, decimal and money are strings in an answer. A decimal and money have the schema
+        Decimal in a request too, and the server refuses a number for them. README.md has the form of
+        each type. The type of a value is in `types` of the answer or in /v1/schema.
       type: [string, number, boolean, "null", object, array]
     Row:
       type: array
@@ -448,8 +474,26 @@ components:
           additionalProperties: false
           required: [type, value]
           properties:
-            type: { enum: [string, int, float, decimal, bool, date, timestamp, appointment] }
+            type: { enum: [string, int, float, bool, date, timestamp, appointment, choice] }
             value: { type: [string, number, boolean, "null"] }
+        - type: object
+          additionalProperties: false
+          required: [type, value]
+          properties:
+            type: { type: string, pattern: "^(decimal|money [A-Z]{3})$" }
+            value:
+              oneOf:
+                - $ref: "#/components/schemas/Decimal"
+                - type: "null"
+        - type: object
+          additionalProperties: false
+          required: [type, value]
+          properties:
+            type: { type: string, pattern: "^link .+$" }
+            value:
+              oneOf:
+                - $ref: "#/components/schemas/Id"
+                - type: "null"
     Query:
       type: object
       additionalProperties: false
@@ -557,14 +601,22 @@ components:
         change: { $ref: "#/components/schemas/Count" }
         defaults:
           type: array
-          description: The id of a new record and the values that the server added
-          items: { $ref: "#/components/schemas/Record" }
+          description: The new records with the values that the server added
+          items:
+            type: object
+            required: [collection, id, record]
+            properties:
+              collection: { type: string }
+              id: { $ref: "#/components/schemas/AnswerId" }
+              record: { $ref: "#/components/schemas/Record" }
+        types: { $ref: "#/components/schemas/Types", description: Only with defaults }
         defaults_complete: { const: false, description: Only when some defaults are missing here }
         triggers: { type: array, items: { type: object } }
     DryRun:
       type: object
-      required: [committed, dry_run, records, more]
+      required: [committed, dry_run, types, records, more]
       properties:
+        types: { $ref: "#/components/schemas/Types" }
         committed: { const: false }
         dry_run: { const: true }
         records: { type: array, items: { $ref: "#/components/schemas/Difference" } }
@@ -608,11 +660,14 @@ components:
         id: { $ref: "#/components/schemas/Id" }
         change: { type: integer, minimum: 1 }
         before: { type: integer, minimum: 1 }
-        limit: { type: integer, minimum: 0, default: 50, description: More than 1000 gives 1000. }
+        limit: { type: integer, minimum: 1, default: 50, description: More than 1000 gives 1000. }
     History:
       type: object
       required: [more]
       properties:
+        types:
+          $ref: "#/components/schemas/Types"
+          description: Only when the answer has before and after
         changes: { type: array, items: { $ref: "#/components/schemas/Change" } }
         states: { type: array, items: { $ref: "#/components/schemas/Difference" } }
         more: { $ref: "#/components/schemas/Count" }
@@ -649,7 +704,7 @@ components:
         database_role: { type: [string, "null"] }
     Info:
       type: object
-      required: [name, version, api, instance, token, limits]
+      required: [name, version, api, instance, token, idempotency, limits]
       properties:
         name: { const: lobsterdb }
         version: { type: string }
@@ -665,6 +720,12 @@ components:
                   type: [array, "null"]
                   items: { enum: [insert, update, delete, schema] }
                 last_day: { type: [string, "null"], format: date }
+        idempotency:
+          description: null when the server has no keys for a safe write
+          type: [object, "null"]
+          required: [seconds]
+          properties:
+            seconds: { $ref: "#/components/schemas/Count" }
         limits:
           type: object
           required: [request_bytes, response_bytes, file_bytes, load_bytes, rows, requests_per_second]
