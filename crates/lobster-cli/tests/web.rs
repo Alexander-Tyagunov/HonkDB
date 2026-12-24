@@ -217,6 +217,18 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     let answer = post(&web, "/api/query", &head, r#"{"query": "markercollection"}"#);
     assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
     assert!(post(&web, "/api/markerpath", &head, "{}").starts_with("HTTP/1.1 404"));
+    // The name and the content of an uploaded file, also when it cannot be read.
+    for (extension, status) in [("csv", "200"), ("json", "422"), ("xlsx", "422")] {
+        let job = format!(r#"{{"act": "look", "name": "markerfile", "extension": "{extension}"}}"#);
+        let upload =
+            request(&web.host, "/api/import", &head, &format!("{job}\nname\nmarkercell\n"));
+        let upload = upload.replace("application/json", "application/octet-stream");
+        let mut stream = TcpStream::connect(&web.address).unwrap();
+        stream.write_all(upload.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with(&format!("HTTP/1.1 {status}")), "{extension}: {answer}");
+    }
 
     // WEB-27: each start has a new address, and no log has it.
     let again = Running::start(&[&["web", db, "--listen", free], &to[..]].concat());
