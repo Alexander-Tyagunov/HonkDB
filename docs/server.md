@@ -235,8 +235,14 @@ them again.
 
 ## Files
 
-A record with a field of the type `file` must exist first. To send a file, a client needs the role `write`: make a second
-[token](#tokens) for it, with another name and the file `shop-write.header`. Then send the bytes, and get them back:
+A record with a field of the type `file` must exist first. To send a file, a client needs the role `write`. This makes a
+second token for it, which ends after one day:
+
+```bash
+(umask 077 && set -C && f=~/.lobster/shop-write.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster token add shop.lobster upload --role write --days 1)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+```
+
+Send the bytes, and get them back with the token that only reads:
 
 ```bash
 curl --noproxy 127.0.0.1 -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan&name=invoice.pdf" -H @"$HOME/.lobster/shop-write.header"
@@ -244,6 +250,12 @@ curl --noproxy 127.0.0.1 -T invoice.pdf "http://127.0.0.1:7600/v1/file?collectio
 
 ```bash
 curl --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H @"$HOME/.lobster/shop.header"
+```
+
+When you are done, stop the second token and delete its file:
+
+```bash
+lobster token remove shop.lobster upload && rm ~/.lobster/shop-write.header
 ```
 
 A part of the address with a space or `&` needs its `%` code. The ending of the name gives the media type,
