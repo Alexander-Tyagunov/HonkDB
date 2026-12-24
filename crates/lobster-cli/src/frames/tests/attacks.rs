@@ -116,6 +116,35 @@ async fn a_pass_or_a_session_of_one_frame_is_nothing_for_another() {
     assert_eq!(frames.data(&one.id, &session).await.status, 200);
 }
 
+/// Sends one request again and again until the server is busy.
+async fn use_up(what: &str, mut send: impl AsyncFnMut() -> Answer) {
+    for _ in 0..5_000 {
+        if send().await.status == 503 {
+            return;
+        }
+    }
+    panic!("{what} has no limit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_requests_of_one_kind_do_not_stop_the_others() {
+    let frames = Frames::start().await;
+    let frame = frames.publish("limits", &prepared("Orders", &bars())).await;
+    let session = frames.open(&frame).await;
+    let pass = frames.pass(&frame).await;
+
+    use_up("a wrong session", async || frames.data(&frame.id, "wrong").await).await;
+    assert_eq!(frames.data(&frame.id, &session).await.status, 200);
+    use_up("the page", async || frames.page(&frame.id).await).await;
+    assert_eq!(frames.data(&frame.id, &session).await.status, 200);
+    use_up("a wrong key", async || frames.ask_pass(&frame.id, "wrong", "").await).await;
+    // The other limits are used up, or were a moment ago.
+    assert_eq!(frames.swap(&frame.id, &pass).await.status, 200);
+    use_up("a wrong pass", async || frames.swap(&frame.id, "wrong").await).await;
+    assert_eq!(frames.data(&frame.id, &session).await.status, 200);
+    assert_eq!(frames.check(&frame.id, &session).await.status, 200);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_ends_open_pages_and_leaves_no_file() {
     let frames = Frames::start().await;

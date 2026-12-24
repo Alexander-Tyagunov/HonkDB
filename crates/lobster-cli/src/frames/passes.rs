@@ -119,6 +119,11 @@ impl Passes {
         Ok(Swap::Session(secret))
     }
 
+    /// Returns `true` when there is such a session. It can be over, or belong to another frame.
+    pub fn has_session(&self, session: &str) -> bool {
+        hash_of(SESSION_START, session).is_some_and(|key| self.lock().sessions.contains_key(&key))
+    }
+
     /// Looks if a session is good for this frame now.
     pub fn check(&self, id: &Id, definition: &Definition, session: &str, now: Moment) -> Use {
         let Some(key) = hash_of(SESSION_START, session) else { return Use::Refused };
@@ -128,12 +133,11 @@ impl Passes {
             all.sessions.remove(&key);
             return Use::Refused;
         }
-        if session.id != *id {
-            return Use::Refused;
-        }
         match session.bucket.take(BURST, PER_SECOND, now.steady) {
-            Ok(()) => Use::Good,
             Err(wait) => Use::Wait(wait),
+            // A wrong frame counts too, so it is no way around the limit.
+            Ok(()) if session.id != *id => Use::Refused,
+            Ok(()) => Use::Good,
         }
     }
 

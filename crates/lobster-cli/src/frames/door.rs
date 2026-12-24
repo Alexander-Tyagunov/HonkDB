@@ -39,7 +39,7 @@ pub async fn answer(app: Arc<App>, request: Request<Incoming>) -> Response<Conte
 async fn pass(app: &App, request: Request<Incoming>) -> Step<Reply> {
     let (parts, body) = request.into_parts();
     check(&parts)?;
-    app.take()?;
+    app.limits.keys.take()?;
     let job: ForPass = read(&body_of(&app.memory, MOST_BYTES, body).await?)?;
     let id = read_id(&job.frame)?;
     let definition = app.definition(&id).ok_or_else(refused)?;

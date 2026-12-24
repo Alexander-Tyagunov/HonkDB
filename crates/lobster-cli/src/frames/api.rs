@@ -34,7 +34,7 @@ use crate::web::route::{Reply, Step};
 /// name, so the web app and the frames need different ones.
 const NAME: &str = "frames.localhost";
 pub const MOST_BYTES: usize = 4 << 10;
-/// Requests without a session, from all together.
+/// The requests of one kind without a session, from all together.
 const BURST: f64 = 100.0;
 const PER_SECOND: f64 = 50.0;
 /// The same text for an unknown, a stopped and an ended frame, and for a wrong pass or key.
@@ -68,6 +68,35 @@ impl<'a> Route<'a> {
     }
 }
 
+/// A limit for one kind of requests.
+pub struct Limit(Mutex<Bucket>);
+
+impl Default for Limit {
+    fn default() -> Self {
+        Self(Mutex::new(Bucket::new(BURST, Moment::now().steady)))
+    }
+}
+
+impl Limit {
+    pub fn take(&self) -> Step<()> {
+        let mut bucket = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        bucket.take(BURST, PER_SECOND, Moment::now().steady).map_err(|_| Reply::busy())
+    }
+}
+
+/// The limits for requests without a session. Each kind has its own one, so that many requests of one
+/// kind do not stop the others.
+#[derive(Default)]
+pub struct Limits {
+    pages: Limit,
+    /// The server of a website asks for a pass.
+    pub keys: Limit,
+    /// A page swaps its pass for a session.
+    swaps: Limit,
+    /// Requests for data with a wrong session. A good one has its own limit, see [`Passes::check`].
+    strangers: Limit,
+}
+
 pub struct App {
     folder: Folder,
     /// The name and the port, as a browser sends them.
@@ -75,7 +104,7 @@ pub struct App {
     pub passes: Passes,
     pub results: Arc<Results>,
     pub memory: Arc<Memory>,
-    strangers: Mutex<Bucket>,
+    pub limits: Limits,
     pub watch: Watch,
 }
 
@@ -163,7 +192,7 @@ impl App {
             host: format!("{NAME}:{port}"),
             passes: Passes::default(),
             memory,
-            strangers: Mutex::new(Bucket::new(BURST, Moment::now().steady)),
+            limits: Limits::default(),
             watch: Watch::default(),
         }
     }
@@ -229,7 +258,7 @@ impl App {
             Route::Script => Ok(file("text/javascript; charset=utf-8", page::script()).into()),
             Route::Style => Ok(file("text/css; charset=utf-8", page::style()).into()),
             Route::Page(id) => {
-                self.take()?;
+                self.limits.pages.take()?;
                 let found = Id::read(id).and_then(|id| self.definition(&id));
                 Ok(found.map_or_else(
                     || page::nothing().into(),
@@ -237,7 +266,7 @@ impl App {
                 ))
             }
             Route::Session => {
-                self.take()?;
+                self.limits.swaps.take()?;
                 Ok(self.session(&body.await?)?.into())
             }
             Route::Data => {
@@ -259,12 +288,6 @@ impl App {
         }
     }
 
-    /// Requests without a session share one limit.
-    pub fn take(&self) -> Step<()> {
-        let mut bucket = self.strangers.lock().unwrap_or_else(PoisonError::into_inner);
-        bucket.take(BURST, PER_SECOND, Moment::now().steady).map_err(|_| Reply::busy())
-    }
-
     fn session(&self, body: &[u8]) -> Step<Reply> {
         let job: ForSession = read(body)?;
         let id = read_id(&job.frame)?;
@@ -281,8 +304,12 @@ impl App {
 
     /// The definition for a request with a session.
     fn signed(&self, headers: &HeaderMap, place: &Place, id: &Id) -> Step<Definition> {
+        let session = secret(headers).unwrap_or_default();
+        if !self.passes.has_session(session) {
+            self.limits.strangers.take()?;
+            return Err(refused());
+        }
         let definition = self.definition(id).ok_or_else(refused)?;
-        let session = secret(headers).ok_or_else(refused)?;
         match self.passes.check(id, &definition, session, Moment::now()) {
             Use::Good => {
                 place.is_signed_in();

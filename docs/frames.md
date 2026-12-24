@@ -186,7 +186,7 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 | Unused passes for one frame | 100 |
 | Open sessions for one frame | 500 |
 | Requests of one session | 1 a second, and 10 at once |
-| Requests without a session, from all together | 50 a second, and 100 at once |
+| Pages, passes for websites, passes that a page swaps, and requests with a wrong session | 50 a second and 100 at once for each of the four, from all together |
 | Rows of a plot | 10,000 |
 | Records in the 3D view of single records | 100,000 |
 
