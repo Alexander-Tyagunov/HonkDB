@@ -32,6 +32,7 @@ impl App {
                 "mcp_request_bytes": MAX_REQUEST,
                 "response_bytes": MAX_RESPONSE,
                 "file_bytes": MAX_FILE,
+                "load_bytes": self.limits.load_bytes,
                 "rows": MAX_ROWS,
                 "requests_per_second": self.limits.rate,
             },

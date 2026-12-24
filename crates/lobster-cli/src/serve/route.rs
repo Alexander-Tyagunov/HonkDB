@@ -20,6 +20,7 @@ pub enum Route {
     Schema,
     Query,
     Write,
+    Load,
     History,
     Backup,
     GetFile,
@@ -38,6 +39,7 @@ impl Route {
             "/v1/schema" => Self::Schema,
             "/v1/query" => Self::Query,
             "/v1/write" => Self::Write,
+            "/v1/load" => Self::Load,
             "/v1/history" => Self::History,
             "/v1/backup" => Self::Backup,
             "/v1/file" if method == Method::PUT => Self::PutFile,
@@ -58,6 +60,7 @@ impl Route {
             Self::Schema => ("schema", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
+            Self::Load => ("load", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.
             Self::History => ("history", Method::POST, Some(Role::Write)),
             Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
@@ -69,7 +72,15 @@ impl Route {
     }
 
     pub fn has_body(self) -> bool {
-        matches!(self, Self::Query | Self::Write | Self::History | Self::PutFile | Self::Mcp)
+        matches!(
+            self,
+            Self::Query
+                | Self::Write
+                | Self::Load
+                | Self::History
+                | Self::PutFile
+                | Self::Mcp
+        )
     }
 }
 
@@ -127,6 +138,20 @@ impl Reply {
 
     pub fn error(code: Code, message: &str) -> Self {
         Self::problem(Problem::new(code, message))
+    }
+
+    /// Removes the texts that can repeat a value of the client.
+    pub fn without_values(mut self) -> Self {
+        if let Some(problem) = &mut self.extra.problem {
+            problem.detail = None;
+        }
+        self
+    }
+
+    /// Tells the client which line of its body is wrong.
+    pub fn at(mut self, line: usize) -> Self {
+        self.extra.problem = self.extra.problem.map(|problem| problem.at(line));
+        self
     }
 
     /// Tells the client what to do. An earlier hint stays.

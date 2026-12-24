@@ -16,7 +16,8 @@ use lobster_core::{MAX_FILE, Timestamp};
 use super::api::App;
 use super::errors::{self, Code, wants_values};
 use super::held::Held;
-use super::limits::{self, Growing, Kind, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
+use super::limits::{self, Growing, Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
+use super::load::{self, Lines};
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
@@ -52,6 +53,8 @@ pub struct Ready {
     pub held: Option<Place>,
     /// The memory for a file.
     pub file: Option<Growing>,
+    /// The body of a load and the memory for it.
+    pub load: Option<(Lines, Load)>,
     pub user: Option<Arc<User>>,
     pub client: Option<Client>,
 }
@@ -214,8 +217,19 @@ async fn check_and_run(
         client = Some(Client { author, role, token: Some(Arc::new(token)), cancel });
     }
     let user = seen.user.clone();
-    let (bytes, held, file) = read_body(app, route, body, user.as_deref()).await?;
-    let ready = Ready { parts, body: bytes, held, file, user, client };
+    let mut ready =
+        Ready { parts, body: Bytes::new(), held: None, file: None, load: None, user, client };
+    if let (Route::Load, Some(user), Some(arriving)) = (route, &ready.user, body.as_mut()) {
+        let (lines, place) =
+            load::read(app, user, arriving).await.map_err(Reply::without_values)?;
+        *body = None;
+        let open = app.limits.take_bytes(user, Kind::Open, lines.open).await;
+        ready.held = Some(open.ok_or_else(Reply::busy)?);
+        ready.load = Some((lines, place));
+    } else {
+        let user = ready.user.as_deref();
+        (ready.body, ready.held, ready.file) = read_body(app, route, body, user).await?;
+    }
     // A client that goes away must not stop a request halfway: its place would be free too early.
     let app = Arc::clone(app);
     let task = tokio::spawn(async move {
@@ -224,7 +238,7 @@ async fn check_and_run(
     });
     let reply = task.await.unwrap_or_else(|_| Err(Reply::crashed()));
     reply.map_err(|reply| {
-        let is_write = matches!(route, Route::Write | Route::PutFile | Route::Mcp);
+        let is_write = matches!(route, Route::Write | Route::Load | Route::PutFile | Route::Mcp);
         if is_write && reply.status == StatusCode::INTERNAL_SERVER_ERROR {
             return reply
                 .hint("a write can be saved or not: look at the data before you repeat it");

@@ -440,8 +440,9 @@ All of this section is a draft.
 is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one `insert`, `update` or `delete` as in `/v1/write`.
 
 - The checks, roles and limits are those of `/v1/write`. A line has at most 4 MiB, and the body at most `load_bytes` of `/v1/info`, which is up to 256 MiB.
-- The server takes the complete body before it starts to write, so a slow client does not stop other writers. It runs one load at a time; a second one waits, and
-  then gets `503 busy`.
+- The server takes the complete body and looks at all lines before it starts to write, so a slow client does not stop other writers. A token can send one load at a
+  time, and the server writes one load at a time. Others wait for 10 s, and then get `503 busy`.
+- An error has the number of its line in `position`, and never `detail`. One line that the token may not write refuses the complete load.
 - The body is **only in memory**, in a part that the server keeps for this, and never in a file. A file would be a copy of the data without the
   encryption of the database, and it could stay after a crash. This is why `load_bytes` depends on the memory of the server.
 - The time for the body is 30 s, and 1 s more for each 512 KiB that arrived. After 10 s without a new byte it ends too, with `408`. The server checks each line when it

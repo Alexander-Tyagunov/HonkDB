@@ -29,6 +29,7 @@ use crate::token::{self, Role, Tokens};
 
 mod contract;
 mod documents;
+mod load;
 mod mcp;
 mod queries;
 mod values;
@@ -875,7 +876,7 @@ async fn a_query_that_needs_too_much_memory_fails_alone() {
 async fn a_client_that_does_not_read_loses_its_connection() {
     let server = Server::start().await;
     let text = "x".repeat(1 << 20);
-    for _ in 0..12 {
+    for _ in 0..8 {
         assert_eq!(server.insert(Role::Write, &text).await.0, 200);
     }
     let mut stream = server.connect().await;
@@ -885,7 +886,7 @@ async fn a_client_that_does_not_read_loses_its_connection() {
     let mut bytes = Vec::new();
     let _ = stream.read_to_end(&mut bytes).await;
     assert!(bytes.starts_with(b"HTTP/1.1 200"));
-    assert!(bytes.len() < 12 << 20, "the client got all {} bytes", bytes.len());
+    assert!(bytes.len() < 8 << 20, "the client got all {} bytes", bytes.len());
     server.stop().await;
 }
 

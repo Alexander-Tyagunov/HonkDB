@@ -21,7 +21,8 @@ use tokio::sync::watch;
 use super::State;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_RESPONSE};
+use super::limits::{Kind, Limits, MAX_REQUEST, MAX_RESPONSE};
+use super::load;
 use super::metrics::Metrics;
 use super::place::{self, Disk};
 use super::request::{Ready, random_id};
@@ -118,7 +119,7 @@ impl App {
         self.db.read().is_ok()
     }
 
-    fn failed(&self, error: Error) -> Reply {
+    pub(super) fn failed(&self, error: Error) -> Reply {
         match error {
             Error::Input(input) => Reply::problem(Problem::of(input)),
             // The text can name files and pages, which are for the owner and not for the client.
@@ -156,7 +157,7 @@ impl App {
 
     /// Answers a request that passed all checks.
     pub async fn run(self: Arc<Self>, route: Route, ready: Ready) -> Step<Reply> {
-        let Ready { parts, body, held, file, user, client } = ready;
+        let Ready { parts, body, held, file, load: lines, user, client } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
@@ -228,6 +229,13 @@ impl App {
                         Some(held) if is_saved => reply.memory(Memory::Saved(held)),
                         _ => reply,
                     })
+                })
+                .await
+            }
+            Route::Load => {
+                let Some((lines, memory)) = lines else { return Err(Reply::crashed()) };
+                self.blocking((held, memory, take(Kind::Writes).await?), move |app| {
+                    load::save(app, &lines, &client.author).map_err(Reply::without_values)
                 })
                 .await
             }

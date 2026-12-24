@@ -26,6 +26,9 @@ pub const THREADS: usize = MAX_WRITES + 8;
 const WAIT: Duration = Duration::from_secs(10);
 pub const MAX_REQUEST: usize = 4 << 20;
 pub const MAX_RESPONSE: usize = 16 << 20;
+const MAX_LOAD: u64 = 256 * MIB;
+/// The memory for the new pages of a load, as a multiple of its body.
+const LOAD_PAGES: u64 = 3;
 /// While the server saves or reads a file: the content for the hash and the pages of the commit.
 const FILE_WORK: u64 = 2 * MAX_FILE as u64;
 /// Answers up to this size need no reservation. With all connections, they are 8 MiB.
@@ -62,8 +65,13 @@ pub enum Kind {
     Files,
     /// KiB of answers, until the client has them.
     Responses,
+    /// KiB of the bodies of loads, from the first byte to the end of the commit.
+    Loads,
+    /// Queries that send their rows while they run. A slow client keeps such a place for minutes, so
+    /// they take none from [`Kind::Queries`].
+    Exports,
 }
-const KINDS: usize = 10;
+const KINDS: usize = 12;
 
 /// The places of one kind.
 struct Room {
@@ -118,12 +126,20 @@ impl Growing {
     }
 }
 
+/// The memory of one load.
+pub struct Load {
+    _turn: OwnedSemaphorePermit,
+    kib: usize,
+    body: Option<Place>,
+    pages: Option<(Place, OwnedSemaphorePermit)>,
+}
+
 /// What one token uses now.
 pub struct User {
     is_admin: bool,
     own: [Arc<Semaphore>; KINDS],
-    /// For [`Growing::rest`]: one for requests and one for files.
-    turns: [Arc<Semaphore>; 2],
+    /// For [`Growing::rest`], one for requests and one for files. The third is for a load.
+    turns: [Arc<Semaphore>; 3],
     bucket: Mutex<Bucket>,
 }
 
@@ -134,9 +150,13 @@ pub struct Limits {
     users: Mutex<HashMap<String, Arc<User>>>,
     /// Requests of one token in a second. 0 means no limit.
     pub rate: u32,
-    /// It has one thread for each place for a query.
+    /// It has one thread for each place for a query or an export.
     pub pool: Pool,
     pub backups: Arc<Semaphore>,
+    /// The memory for the new pages of one load.
+    load_pages: Arc<Semaphore>,
+    /// The most bytes of one load.
+    pub load_bytes: usize,
     file_places: usize,
     /// The memory for the rows and groups of one query.
     pub query_memory: usize,
@@ -151,6 +171,8 @@ impl Limits {
     /// Divides `memory`: a half for queries, 3/16 for open requests, an eighth for responses, and a
     /// sixteenth each for arriving requests, the page cache and files. JSON can need 16 times its
     /// size when it is open. When a part is too small for one request or file, the queries have less.
+    /// They also give the memory for loads: five bodies, and [`LOAD_PAGES`] bodies for the new pages
+    /// of the one that runs. That one takes the place of a file too, so its memory counts.
     pub fn new(memory: u64) -> Self {
         let processors = available_parallelism().map_or(2, usize::from).clamp(2, 16);
         let for_queries = memory / 2;
@@ -162,8 +184,15 @@ impl Limits {
         let arriving_files = (memory / 64).clamp(8 * MIB, 4 * file);
         let missing = file_places * FILE_WORK + transfers * file + arriving_files;
         let missing = missing.saturating_sub(memory / 16);
+        // The smallest server needs its memory for large results, so it takes only small loads.
+        let load = memory.saturating_sub(128 * MIB) / 64;
+        let load = load.clamp(2 * MIB, MAX_LOAD) / MIB * MIB;
+        let missing = missing + 5 * load + (LOAD_PAGES * load).saturating_sub(FILE_WORK);
         let for_queries = for_queries.saturating_sub(missing).max(16 * MIB);
-        let query_memory = (for_queries / query_places as u64).min(256 * MIB) as usize;
+        // An export has half of the memory of a query, because it keeps no rows.
+        let exports = (query_places / 2).clamp(1, 2);
+        let shares = (2 * query_places + exports) as u64;
+        let query_memory = (2 * for_queries / shares).min(256 * MIB) as usize;
 
         let kib = |bytes: u64| (bytes / 1024).min(1 << 22) as usize;
         let (request, response) = (MAX_REQUEST / KIB, MAX_RESPONSE / KIB);
@@ -189,6 +218,9 @@ impl Limits {
             Room::new(transfers, transfers, (transfers / 2).max(1)),
             Room::new(file_places as usize, file_places as usize, file_places as usize),
             Room::new(responses, responses - response, response.max((responses - response) / 2)),
+            // Four tokens can send the largest load, and an admin too, so none waits for another.
+            Room::new(5 * kib(load), 4 * kib(load), kib(load)),
+            Room::new(exports, exports, 1),
         ];
         Self {
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
@@ -197,12 +229,14 @@ impl Limits {
             users: Mutex::default(),
             rate: RATE,
             backups: Arc::new(Semaphore::new(1)),
+            load_pages: Arc::new(Semaphore::new(1)),
+            load_bytes: load as usize,
             file_places: file_places as usize,
             query_memory,
             query_time: mcp::TIMEOUT,
             disk_reserve: None,
             cache: (memory / 16).min(1024 * MIB) as usize,
-            pool: Pool::new(query_places),
+            pool: Pool::new(query_places + exports),
         }
     }
 
@@ -290,6 +324,38 @@ impl Limits {
         };
         growing.rest = rest.map(|rest| (turn, rest));
         growing.rest.is_some()
+    }
+
+    /// Starts a load. A token can have one at a time.
+    pub async fn start_load(&self, user: &User) -> Option<Load> {
+        let turn = Arc::clone(&user.turns[2]).acquire_owned();
+        let turn = tokio::time::timeout(WAIT, turn).await.ok()?.ok()?;
+        Some(Load { _turn: turn, kib: 0, body: None, pages: None })
+    }
+
+    /// Makes the memory of a load enough for `bytes` that arrived.
+    pub async fn grow_load(&self, user: &User, load: &mut Load, bytes: usize) -> bool {
+        let kib = bytes.div_ceil(KIB);
+        if kib > load.kib {
+            let Some(more) = self.take(user, Kind::Loads, kib - load.kib).await else {
+                return false;
+            };
+            match &mut load.body {
+                Some(body) => body.merge(more),
+                None => load.body = Some(more),
+            }
+            load.kib = kib;
+        }
+        true
+    }
+
+    /// Waits for the memory for the new pages. The body is complete, so a slow client never has it.
+    pub async fn open_load(&self, user: &User, load: &mut Load) -> bool {
+        let Some(file) = self.take(user, Kind::Files, 1).await else { return false };
+        let pages = Arc::clone(&self.load_pages).acquire_owned();
+        let pages = tokio::time::timeout(WAIT, pages).await.ok().and_then(Result::ok);
+        load.pages = pages.map(|pages| (file, pages));
+        load.pages.is_some()
     }
 
     /// Takes places for bytes, in KiB.

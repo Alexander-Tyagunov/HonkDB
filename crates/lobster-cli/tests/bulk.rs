@@ -1,0 +1,201 @@
+//! Loads into the real server: a crash in the middle, and on request the memory and the time.
+//!
+//! ```bash
+//! BULK_MEMORY=1024 cargo test --release -p lobster-cli --test bulk -- --ignored --nocapture
+//! ```
+
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
+
+fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
+    let output = common::lobster().args(command).arg(db).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// A new database with one collection, and a token that can write.
+fn new_db(name: &str) -> (PathBuf, PathBuf, String) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bulk-{name}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("shop.lobster");
+    lobster(&["new"], &db, &[]);
+    let token = lobster(&["token", "add"], &db, &["load", "--role", "admin"]);
+    (dir, db, token.trim().to_owned())
+}
+
+fn start(db: &Path, args: &[&str]) -> (Child, String) {
+    let mut server = common::lobster()
+        .arg("serve")
+        .arg(db)
+        .args(["--listen", "127.0.0.1:0"])
+        .args(args)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(server.stderr.take().unwrap()).lines();
+    let address = loop {
+        let line = log.next().unwrap().unwrap();
+        if let Some((_, rest)) = line.split_once("http://") {
+            break rest.split('"').next().unwrap().to_owned();
+        }
+    };
+    thread::spawn(move || log.for_each(drop));
+    (server, address)
+}
+
+/// Returns the answer, or `None` when the server went away.
+fn send(address: &str, token: &str, method: &str, path: &str, body: &str) -> Option<String> {
+    let mut stream = TcpStream::connect(address).ok()?;
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n\
+         Connection: close\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes()));
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    (!answer.is_empty()).then_some(answer)
+}
+
+fn add_collection(address: &str, token: &str) {
+    let fields = r#"[{"name":"name","type":"string"},{"name":"number","type":"int"}]"#;
+    let create = format!(r#"{{"op":"create_collection","collection":"items","fields":{fields}}}"#);
+    let index = r#"{"op":"create_index","collection":"items","field":"number"}"#;
+    let body = format!(r#"{{"changes":[{{"op":"keep_history","days":30}},{create},{index}]}}"#);
+    let answer = send(address, token, "POST", "/v1/write", &body).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+fn line(i: usize) -> String {
+    let record = format!(r#"{{"name":"item {i}","number":{}}}"#, i * 7919 % 1_000_003);
+    format!("{{\"op\":\"insert\",\"collection\":\"items\",\"record\":{record}}}\n")
+}
+
+fn count(db: &Path) -> usize {
+    let text = lobster(&["query"], db, &["items | agg count()"]);
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let value = &answer["rows"][0][0];
+    value.as_u64().unwrap_or_else(|| value.as_str().unwrap().parse().unwrap()) as usize
+}
+
+/// A crash at different times of a load leaves all of its records or none.
+#[test]
+fn a_crash_leaves_all_of_a_load_or_nothing() {
+    const LINES: usize = 20_000;
+    let (dir, db, token) = new_db("crash");
+    let (mut server, mut address) = start(&db, &[]);
+    add_collection(&address, &token);
+    let body = "{}\n".to_owned() + &(0..LINES).map(line).collect::<String>();
+    let begin = Instant::now();
+    let answer = send(&address, &token, "POST", "/v1/load", &body).unwrap();
+    let time = begin.elapsed();
+    assert!(answer.contains("\"inserted\":20000"), "{answer}");
+    let mut saved = LINES;
+    for step in 1..=8 {
+        let answer = thread::scope(|scope| {
+            let client = scope.spawn(|| send(&address, &token, "POST", "/v1/load", &body));
+            thread::sleep(time * step / 8);
+            server.kill().unwrap();
+            server.wait().unwrap();
+            client.join().unwrap()
+        });
+        lobster(&["check"], &db, &[]);
+        let now = count(&db);
+        let is_saved = answer.is_some_and(|answer| answer.contains("\"committed\":true"));
+        // Without an answer, the client does not know which one of the two it is.
+        assert!(now == saved + LINES || (now == saved && !is_saved), "{saved} {now} {is_saved}");
+        saved = now;
+        (server, address) = start(&db, &[]);
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The memory that the server uses now, in MiB.
+fn memory(id: u32) -> u64 {
+    let id = id.to_string();
+    let ps = common::command(common::find("ps")).args(["-o", "rss=", "-p", &id]).output().unwrap();
+    String::from_utf8(ps.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
+}
+
+/// Shows the memory and the time of the largest load. `BULK_TOKENS` tokens send one each. While it
+/// runs, another client measures the longest wait of a small write.
+#[test]
+#[ignore = "it needs much memory"]
+fn the_largest_load_stays_in_its_memory() {
+    let number = |name: &str, usual: usize| {
+        env::var(name).map_or(usual, |text| text.parse::<usize>().unwrap())
+    };
+    let (dir, db, token) = new_db("memory");
+    let tokens: Vec<_> = (0..number("BULK_TOKENS", 1))
+        .map(|n| lobster(&["token", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
+        .collect();
+    let limit = number("BULK_MEMORY", 256).to_string();
+    let (mut server, address) = start(&db, &["--memory", &limit]);
+    add_collection(&address, &token);
+    let info = send(&address, &token, "GET", "/v1/info", "").unwrap();
+    let most = info.split("\"load_bytes\":").nth(1).unwrap().split(',').next().unwrap();
+    let most: usize = most.parse().unwrap();
+    let mut body = "{}\n".to_owned();
+    for i in 0.. {
+        let line = line(i);
+        if body.len() + line.len() > most {
+            break;
+        }
+        body.push_str(&line);
+    }
+    let (id, before) = (server.id(), memory(server.id()));
+    let is_done = AtomicBool::new(false);
+    let small = format!(r#"{{"changes":[{}]}}"#, line(1).trim());
+    thread::scope(|scope| {
+        let peak = scope.spawn(|| {
+            let mut peak = 0;
+            while !is_done.load(Ordering::Relaxed) {
+                peak = peak.max(memory(id));
+                thread::sleep(Duration::from_millis(20));
+            }
+            peak
+        });
+        let wait = scope.spawn(|| {
+            let mut longest = Duration::ZERO;
+            while !is_done.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                send(&address, &token, "POST", "/v1/write", &small).unwrap();
+                longest = longest.max(start.elapsed());
+            }
+            longest
+        });
+        let start = Instant::now();
+        let loads: Vec<_> = tokens
+            .iter()
+            .map(|token| scope.spawn(|| send(&address, token.trim(), "POST", "/v1/load", &body)))
+            .collect();
+        for load in loads {
+            let answer = load.join().unwrap().unwrap();
+            println!("{}", answer.lines().next().unwrap());
+        }
+        let time = start.elapsed();
+        is_done.store(true, Ordering::Relaxed);
+        let (peak, wait) = (peak.join().unwrap(), wait.join().unwrap());
+        println!(
+            "--memory {limit}: {} loads of {} MiB in {time:.1?}, memory {before} to {peak} MiB, a \
+             small write waited {wait:.1?}",
+            tokens.len(),
+            body.len() >> 20
+        );
+    });
+    server.kill().unwrap();
+    server.wait().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
