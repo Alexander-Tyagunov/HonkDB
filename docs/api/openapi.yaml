@@ -93,7 +93,7 @@ paths:
       tags: [data]
       summary: The structure as JSON
       x-role: read
-      x-state: draft
+      x-state: fixed
       responses:
         "200":
           description: Only the collections and fields that the token can see

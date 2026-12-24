@@ -360,7 +360,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time for the body of a request | 30 s, and 120 s for a file. In each 10 s, 32 KiB or the end of the body must arrive |
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
-| Size of a request | 4 MiB, and 25 MiB for a file |
+| Size of a request | 4 MiB, and 25 MiB for a file. A load of many records can have 2 MiB with 256 MiB of memory, 14 MiB with 1 GiB, 126 MiB with 8 GiB, and at most 256 MiB |
 | Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
@@ -369,9 +369,13 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
+| Exports at the same time | two, or one with less than 512 MiB of memory or 4 processors. A token can have one. An export ends after 10 minutes, or after 30 s without progress |
+| Loads at the same time | one. A token can also send only one. Others wait for 10 s |
+
+While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries, and one sixteenth for files. One file
+for the rows and groups of queries, for exports and for loads, and one sixteenth for files. One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
 that the program gave back. Give such a container a limit of 512 MiB or more.

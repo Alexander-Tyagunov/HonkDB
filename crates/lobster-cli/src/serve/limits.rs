@@ -27,7 +27,8 @@ const WAIT: Duration = Duration::from_secs(10);
 pub const MAX_REQUEST: usize = 4 << 20;
 pub const MAX_RESPONSE: usize = 16 << 20;
 const MAX_LOAD: u64 = 256 * MIB;
-/// The memory for the new pages of a load, as a multiple of its body.
+/// The memory for the new pages of a load, as a multiple of its body. `tests/bulk.rs` measured at most
+/// 2.0 for 14 MiB of small records with an index and history, and 1.1 for 126 MiB.
 const LOAD_PAGES: u64 = 3;
 /// While the server saves or reads a file: the content for the hash and the pages of the commit.
 const FILE_WORK: u64 = 2 * MAX_FILE as u64;
