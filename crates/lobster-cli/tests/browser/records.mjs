@@ -1,7 +1,7 @@
 // Tests of the screens with records, in Chrome and with the real programs. See security.mjs.
 
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, shop, sleep, web } from "./chrome.mjs";
 
@@ -14,11 +14,25 @@ before(async () => {
 });
 after(end);
 
+// A page that stays open after a failure can hide the next one, and a hidden page draws nothing.
+const pages = new Set();
+afterEach(async () => {
+  for (const page of pages) await page.close();
+  pages.clear();
+});
+
+async function signIn(name) {
+  const page = await browser.open(app.found, await browser.newContext());
+  pages.add(page);
+  await page.send("Page.bringToFront");
+  await page.signIn(name);
+  await page.wait(".grid-row:not(.waiting)");
+  return page;
+}
+
 /** Opens the page as anna, and waits for the records. */
 async function open(collection) {
-  const page = await browser.open(app.found, await browser.newContext());
-  await page.signIn("anna");
-  await page.wait(".grid-row:not(.waiting)");
+  const page = await signIn("anna");
   await show(page, collection);
   return page;
 }
@@ -67,7 +81,7 @@ test("WEB-15: values of the database are only text", async () => {
   await page.wait("#query");
   await page.type("#query", `customers | where id = ${id}`);
   await page.click(".records .main");
-  await page.wait(".grid-row");
+  await page.wait(".grid-row:not(.waiting)");
   assert.ok((await page.text(".grid")).includes(hostile));
   await page.type("#query", `customers | where name = <img src=x onerror="window.attacked=1">`);
   await page.click(".records .main");
@@ -77,7 +91,6 @@ test("WEB-15: values of the database are only text", async () => {
   // WEB-24: neither the address nor the storage has a value.
   const places = () => [location.href, localStorage.length, sessionStorage.length].join(" ");
   assert.equal(await page.run(places), `${app.found} 0 0`);
-  await page.close();
 });
 
 test("a large table has few elements and shows the correct rows", async () => {
@@ -108,7 +121,6 @@ test("a large table has few elements and shows the correct rows", async () => {
     const edge = document.querySelector(".grid").getBoundingClientRect().bottom;
     return row?.firstChild.textContent === "31500" && row.getBoundingClientRect().bottom <= edge + 1;
   }, true);
-  await page.close();
 });
 
 test("a wrong filter shows its reason and keeps the list", async () => {
@@ -125,7 +137,6 @@ test("a wrong filter shows its reason and keeps the list", async () => {
   await page.run(() => document.querySelector(".grid-title").click());
   await expect(page, () => document.querySelector('[aria-sort="ascending"]')?.textContent, "id");
   assert.equal(await page.text("#count"), count);
-  await page.close();
 });
 
 test("a link opens its record", async () => {
@@ -135,7 +146,6 @@ test("a link opens its record", async () => {
   await page.wait(".panel dl");
   assert.equal(await page.text("#title"), "customers");
   assert.ok((await page.text(".panel")).includes(name));
-  await page.close();
 });
 
 test("a person can take a change back after a preview", async () => {
@@ -169,17 +179,149 @@ test("a person can take a change back after a preview", async () => {
   await page.click("dialog footer .main");
   await expect(page, () => /^Took back change/.test(document.querySelector(".changes li")?.textContent), true);
   assert.equal(await status(), before);
-  await page.close();
 });
 
 test("a person who can only read sees records without the history", async () => {
-  const page = await browser.open(app.found, await browser.newContext());
-  await page.signIn("bo");
-  await page.wait(".grid-row:not(.waiting)");
+  const page = await signIn("bo");
   await page.run(() => document.querySelector(".grid-row > div").click());
   await page.wait(".panel dl");
   await page.click(".side button:nth-of-type(3)");
   await page.wait(".history .problem:not([hidden])");
   assert.equal(await page.run(() => document.querySelectorAll(".tools button").length), 0);
-  await page.close();
+});
+
+/** Opens the charts of a collection and waits until all of them are there. */
+async function charts(collection) {
+  const page = await open(collection);
+  await page.click(".stage > header .tabs button:last-child");
+  await page.wait(".first .chart");
+  await page.wait(".analysis:not([aria-busy]) .charts article");
+  return page;
+}
+
+const in3d = (page) => page.click(".first .tabs button:last-child");
+/** The picture is complete when its texts are visible. */
+const isOpen = () => document.querySelector(".labels")?.style.opacity === "1";
+
+test("the flat chart, its table and the 3D view show the same numbers", async () => {
+  const page = await charts("orders");
+  await page.click(".first summary");
+  await page.wait(".first .numbers td");
+  const rows = await page.run(async () => {
+    const { call } = await import("/session.js");
+    return (await call("/api/query", { query: "orders | group status | agg sum(total)" })).rows;
+  });
+  const names = () => [...document.querySelectorAll(".first .numbers thead th:not(:first-child)")].map((cell) => cell.textContent);
+  const inTable = await page.run(names);
+  assert.deepEqual([...inTable].sort(), rows.map(([name]) => name).sort());
+  const highest = await page.run(() => {
+    const cells = [...document.querySelectorAll(".first .numbers td")];
+    return `${Math.round(Math.max(...cells.map((cell) => Number(cell.textContent.replaceAll(",", "")))) / 1000)}k`;
+  });
+  const values = () => [...document.querySelectorAll(".first .chart .value")].map((text) => text.textContent);
+  assert.ok((await page.run(values)).includes(highest), highest);
+  await in3d(page);
+  await expect(page, isOpen, true);
+  assert.equal(await page.text(".labels .top strong"), highest);
+  const inPicture = () => [...document.querySelectorAll(".labels .row")].map((label) => label.textContent);
+  assert.deepEqual(await page.run(inPicture), inTable);
+  assert.deepEqual(page.console, []);
+});
+
+test("the 3D view keeps its shape and its texts in each window size and turn", async () => {
+  const page = await charts("orders");
+  await in3d(page);
+  await expect(page, isOpen, true);
+  const turn = (key, times) => page.run(async (name, count) => {
+    const canvas = document.querySelector(".stage3d canvas");
+    for (let i = 0; i < count; i++) canvas.dispatchEvent(new KeyboardEvent("keydown", { key: name }));
+  }, key, times);
+  for (const [width, height] of [[1400, 900], [900, 700], [420, 800]]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    for (const key of ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"]) {
+      await turn(key, 20);
+      await sleep(700);
+      const found = await page.run(() => {
+        const canvas = document.querySelector(".stage3d canvas");
+        const area = canvas.getBoundingClientRect();
+        const texts = [...document.querySelectorAll(".labels span:not([hidden])")];
+        const outside = texts.filter((text) => {
+          const box = text.getBoundingClientRect();
+          return box.left < area.left - 1 || box.right > area.right + 1 || box.top < area.top - 1 || box.bottom > area.bottom + 1;
+        });
+        const stretch = (canvas.width / canvas.height) / (area.width / area.height);
+        return { outside: outside.map((text) => text.textContent), isTrue: Math.abs(stretch - 1) < 0.01 };
+      });
+      assert.deepEqual(found, { outside: [], isTrue: true }, `${width} ${key}`);
+    }
+  }
+});
+
+test("a click on a bar or on a block opens exactly its records", async () => {
+  const page = await charts("orders");
+  const count = async () => {
+    await page.wait('[aria-label="Records of orders"] .grid-row:not(.waiting)');
+    await expect(page, () => / of |record/.test(document.querySelector("#count").textContent), true);
+    return page.text("#count");
+  };
+  const expected = async () => page.run(async () => {
+    const { call } = await import("/session.js");
+    const where = document.querySelector("#filter").value;
+    return Number((await call("/api/query", { query: `orders | where ${where} | agg count()` })).rows[0][0]).toLocaleString("en-US");
+  });
+  await in3d(page);
+  await expect(page, isOpen, true);
+  await page.run(() => document.querySelector(".first").scrollIntoView());
+  // The lower end of the line of the highest block is just above this block.
+  const [x, y] = await page.run(() => {
+    const top = document.querySelector(".labels .top");
+    const box = top.getBoundingClientRect();
+    return [top.classList.contains("right") ? box.right : box.left, box.bottom + 16];
+  });
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  }
+  const text = await count();
+  assert.match(await page.run(() => document.querySelector("#filter").value), /status.*shipped/);
+  assert.ok(text.startsWith(await expected()), text);
+});
+
+test("reduced motion shows the 3D view at once and draws no more frames", async () => {
+  const page = await charts("orders");
+  await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const frames = await page.run(async () => {
+    let count = 0;
+    const draw = WebGL2RenderingContext.prototype.clearColor;
+    WebGL2RenderingContext.prototype.clearColor = function (...color) {
+      count++;
+      return draw.apply(this, color);
+    };
+    document.querySelector(".first .tabs button:last-child").click();
+    await new Promise((done) => setTimeout(done, 1500));
+    return [count, document.querySelector(".labels").style.opacity];
+  });
+  assert.ok(frames[0] >= 1 && frames[0] <= 2, `${frames[0]} frames`);
+  assert.equal(frames[1], "1");
+});
+
+test("WEB-15: names of categories in the charts are only text", async () => {
+  const page = await open("orders");
+  const hostile = `<img src=x onerror="window.attacked=1">' or 1 = 1`;
+  await page.run(async (name) => {
+    const { call } = await import("/session.js");
+    const changes = [5, 6].map((id) => ({ op: "update", collection: "orders", id, record: { status: name } }));
+    await call("/api/write", { changes });
+  }, hostile);
+  await page.click(".stage > header .tabs button:last-child");
+  await page.wait(".analysis:not([aria-busy]) .charts article");
+  assert.ok((await page.text(".charts")).includes(hostile));
+  await in3d(page);
+  await expect(page, isOpen, true);
+  assert.equal(await page.run(() => document.querySelectorAll(".analysis :is(img, script, a, iframe)").length), 0);
+  assert.equal(await page.run(() => window.attacked), undefined);
+  // The name is a value in the filter, and never a part of the query.
+  await page.run((name) => [...document.querySelectorAll(".bars button")]
+    .find((bar) => bar.textContent.includes(name)).click(), hostile);
+  await page.wait('[aria-label="Records of orders"] .grid-row:not(.waiting)');
+  await expect(page, () => document.querySelector("#count").textContent, "2 records");
 });

@@ -47,7 +47,8 @@ export class Records {
   #turn = 0;
 
   /** `go` opens other screens: `go.record(collection, id)` and `go.query(text)`. */
-  constructor(schema, collection, go) {
+  constructor(schema, collection, go, filter = "") {
+    this.#filter = filter;
     this.schema = schema;
     this.collection = collection;
     this.go = go;
@@ -55,7 +56,7 @@ export class Records {
     this.grid.onOpen = (row) => this.open(row[0]);
     this.grid.onSort = (name) => this.#sortBy(name);
     this.input = make("input", { id: "filter", type: "text", spellcheck: false, autocomplete: "off",
-      title: FILTER });
+      title: FILTER, value: filter });
     this.input.setAttribute("autocapitalize", "off");
     this.count = make("span", { id: "count", className: "note" });
     this.count.setAttribute("role", "status");

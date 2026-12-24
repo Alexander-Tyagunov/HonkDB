@@ -5,6 +5,7 @@ import { readSchema } from "./schema.js";
 import { Records } from "./records.js";
 import { Query } from "./query.js";
 import { History } from "./history.js";
+import { Charts } from "./charts.js";
 
 const IS_MAC = navigator.platform.startsWith("Mac");
 
@@ -17,6 +18,7 @@ export class Workspace {
     record: (collection, id) => this.#record(collection, id),
     query: (text) => this.#query(text),
     changed: () => this.#changed(),
+    browse: (collection, filter) => this.#open(collection, filter),
   };
 
   constructor(name, leave) {
@@ -37,9 +39,12 @@ export class Workspace {
         make("p", { id: "who", textContent: `Signed in as ${name}` }), out));
     this.side.setAttribute("aria-label", "Collections and screens");
     this.title = make("h1", { id: "title" });
+    this.tabs = make("div", { className: "tabs", hidden: true });
+    this.tabs.setAttribute("role", "group");
+    this.tabs.setAttribute("aria-label", "How to show this collection");
     this.content = make("div", { className: "content" });
     this.element = make("div", { className: "workspace" }, this.side,
-      make("div", { className: "stage" }, make("header", {}, this.title), this.content));
+      make("div", { className: "stage" }, make("header", {}, this.title, this.tabs), this.content));
     const { signal } = this.#abort;
     addEventListener("keydown", (event) => {
       if (event.key.toLowerCase() !== "k" || !(IS_MAC ? event.metaKey : event.ctrlKey)) return;
@@ -113,6 +118,7 @@ export class Workspace {
     this.#screen?.stop();
     this.#screen = screen;
     this.title.textContent = title;
+    this.#drawTabs(screen);
     for (const entry of this.side.querySelectorAll("button")) {
       if (entry === current) entry.setAttribute("aria-current", "page");
       else entry.removeAttribute("aria-current");
@@ -120,11 +126,33 @@ export class Workspace {
     this.content.replaceChildren(screen.element);
   }
 
-  async #open(collection) {
-    const screen = new Records(this.#schema, collection, this.#go);
-    const entry = [...this.list.querySelectorAll("button")]
-      .find(({ dataset }) => dataset.collection === collection);
-    this.#put(screen, collection, entry);
+  /** Only a screen of one collection has the two tabs. */
+  #drawTabs(screen) {
+    const { collection } = screen;
+    this.tabs.hidden = !collection;
+    if (!collection) return;
+    const isRecords = screen instanceof Records;
+    const records = button({ name: "table", text: "Records" }, () => isRecords || this.#open(collection));
+    const charts = button({ name: "bars", text: "Charts", title: "Draws what the numbers of this collection say." },
+      () => isRecords && this.#charts(collection));
+    records.setAttribute("aria-pressed", String(isRecords));
+    charts.setAttribute("aria-pressed", String(!isRecords));
+    this.tabs.replaceChildren(records, charts);
+  }
+
+  #entry(collection) {
+    return [...this.list.querySelectorAll("button")].find(({ dataset }) => dataset.collection === collection);
+  }
+
+  async #open(collection, filter) {
+    const screen = new Records(this.#schema, collection, this.#go, filter);
+    this.#put(screen, collection, this.#entry(collection));
+    await screen.load();
+  }
+
+  async #charts(collection) {
+    const screen = new Charts(this.#schema, collection, this.#go);
+    this.#put(screen, collection, this.#entry(collection));
     await screen.load();
   }
 

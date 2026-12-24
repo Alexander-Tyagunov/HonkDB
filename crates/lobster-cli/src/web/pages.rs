@@ -27,7 +27,7 @@ macro_rules! page {
     };
 }
 
-pub static PAGES: [Page; 16] = [
+pub static PAGES: [Page; 23] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
@@ -39,6 +39,13 @@ pub static PAGES: [Page; 16] = [
     page!("/records.js", "text/javascript; charset=utf-8", "records.js"),
     page!("/query.js", "text/javascript; charset=utf-8", "query.js"),
     page!("/history.js", "text/javascript; charset=utf-8", "history.js"),
+    page!("/charts.js", "text/javascript; charset=utf-8", "charts.js"),
+    page!("/analysis.js", "text/javascript; charset=utf-8", "analysis.js"),
+    page!("/table.js", "text/javascript; charset=utf-8", "table.js"),
+    page!("/numbers.js", "text/javascript; charset=utf-8", "numbers.js"),
+    page!("/draw.js", "text/javascript; charset=utf-8", "draw.js"),
+    page!("/stage.js", "text/javascript; charset=utf-8", "stage.js"),
+    page!("/light.js", "text/javascript; charset=utf-8", "light.js"),
     page!("/workspace.js", "text/javascript; charset=utf-8", "workspace.js"),
     page!("/inter.ttf", "font/ttf", in "../../../lobster-app/assets/", "InterVariable.ttf"),
     page!("/mono.ttf", "font/ttf", in "../../../lobster-app/assets/", "JetBrainsMonoVariable.ttf"),
