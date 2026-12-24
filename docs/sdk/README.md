@@ -3,8 +3,8 @@
 No SDK has a release yet. The languages are Java, Python, JavaScript with TypeScript, Go and Rust.
 
 These documents have one short page for each language. The detailed documents, with all examples, come with each SDK, so
-that they always fit its version. Four short pages are written: [Go](go.md), [Java](java.md), [Python](python.md), and
-[JavaScript and TypeScript](javascript.md).
+that they always fit its version. The short pages are [Go](go.md), [Java](java.md), [Python](python.md),
+[JavaScript and TypeScript](javascript.md) and [Rust](rust.md).
 
 ## The short page here
 

@@ -48,6 +48,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe. It has no release yet.
 - [Python](sdk/python.md): what the client for Python does, its Python versions, and how to keep the token safe. It has no release yet.
 - [JavaScript and TypeScript](sdk/javascript.md): what the client for Node.js does, its Node.js versions, and how to keep the token safe. It has no release yet.
+- [Rust](sdk/rust.md): what the client for Rust does, its Rust versions, and how to keep the token safe. It has no release yet.
 - [File format](format.md): each byte of the file.
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.
