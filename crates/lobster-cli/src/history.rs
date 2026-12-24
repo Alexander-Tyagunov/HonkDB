@@ -33,6 +33,9 @@ impl Request {
     }
 
     pub fn answer_as(&self, snapshot: &Snapshot, form: Form) -> Result<String> {
+        if self.limit == Some(0) {
+            return Err(InputError::new("limit must be 1 or more").into());
+        }
         let limit = self.limit.unwrap_or(DEFAULT_LINES).min(MAX_LINES);
         let mut lines = Lines::within(form.max);
         let mut encoder = Encoder::new(snapshot.catalog(), form);
@@ -47,8 +50,13 @@ impl Request {
                 let change = snapshot.change(number)?;
                 for record in snapshot.changed_records(number, limit)? {
                     let (before, after) = (record.before, record.after);
-                    let line =
-                        difference(&mut encoder, &record.collection, Some(record.id), before, after)?;
+                    let line = difference(
+                        &mut encoder,
+                        &record.collection,
+                        Some(record.id),
+                        before,
+                        after,
+                    )?;
                     lines.add(line, limit);
                 }
                 lines.more += change.records.saturating_sub(lines.count());
