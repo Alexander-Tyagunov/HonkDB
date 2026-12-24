@@ -179,10 +179,17 @@ impl InputError {
         match nearest {
             Some(near) => error.hint(format!("did you mean '{near}'?")),
             None if known.is_empty() => error.hint(format!("there is no {what} yet")),
+            None if known.len() > MAX_LISTED => {
+                let (first, more) = known.split_at(MAX_LISTED);
+                error.hint(format!("available: {} and {} more", first.join(", "), more.len()))
+            }
             None => error.hint(format!("available: {}", known.join(", "))),
         }
     }
 }
+
+/// The most known names in a hint.
+const MAX_LISTED: usize = 20;
 
 /// The most bytes of a name in an error, and of one that gets a suggestion.
 const MAX_NAME: usize = 200;
@@ -259,6 +266,15 @@ mod tests {
         assert_eq!(edit_distance(&lower("kitten"), "Sitting", 3), Some(3));
         assert_eq!(edit_distance(&lower("kitten"), "Sitting", 2), None);
         assert_eq!(edit_distance(&[], "abc", 3), Some(3));
+    }
+
+    #[test]
+    fn a_hint_lists_at_most_20_names() {
+        let names: Vec<_> = (10..35).map(|i| format!("name{i}")).collect();
+        let known: Vec<_> = names.iter().map(String::as_str).collect();
+        let first = known[..20].join(", ");
+        assert_eq!(hint("zzzzzzzz", &known), format!("available: {first} and 5 more"));
+        assert_eq!(hint("zzzzzzzz", &known[..20]), format!("available: {first}"));
     }
 
     #[test]
