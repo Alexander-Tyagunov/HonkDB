@@ -189,8 +189,9 @@ fn a_text_with_the_start_of_a_formula_is_safe_and_a_number_stays_a_number() {
     assert_eq!(texts, "status,Sum of total\n'+46 70 123,1\n'-5,-2\n");
     assert_eq!(csv(&by("items"), Numbers::Exact), "items,Sum of total\n-7,1\n3,-2\n");
 
-    // The spaces before a sign and the wide forms of a sign change nothing.
-    let starts = [" =1", "\u{a0}@a", "  -5", "＝1", "＋1", "－1", " ＠a", "\tb"];
+    // Spaces and invisible signs before a sign and the wide forms of a sign change nothing.
+    let starts =
+        [" =1", "\u{a0}@a", "  -5", "＝1", "＋1", "－1", " ＠a", "\tb", "\u{200b}=1", "\u{feff}-5"];
     let harmless = [" a", "a=1", "1-2", "'=1"];
     let names = starts.iter().chain(&harmless).map(|name| (*name).to_owned()).collect();
     let kind = Kind::Bars(Bars::Plain);

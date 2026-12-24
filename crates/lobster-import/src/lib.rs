@@ -28,7 +28,7 @@ mod words;
 pub use changes::{Changes, Existing};
 pub use clean::cell_text;
 pub use error::{Error, Result};
-pub use export::{Export, FileKind, TableWriter, write_rows};
+pub use export::{Export, FileKind, TableWriter, starts_like_formula, write_rows};
 pub use limits::Limits;
 pub use part::Part;
 pub use plan::{Plan, Target, suggest_link};
