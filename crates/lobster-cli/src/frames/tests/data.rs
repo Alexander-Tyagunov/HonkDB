@@ -266,3 +266,44 @@ async fn single_records_show_only_the_selected_fields() {
     let text = answer.to_string();
     assert!(text.contains("north") && !text.contains(HIDDEN), "{text}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mark_of_a_month_comes_only_from_records_of_the_frame() {
+    let frames = Frames::start().await;
+    let visit = |region: &str, day: &str, total: usize| {
+        json!({ "region": region, "day": day, "total": total }).as_object().unwrap().clone()
+    };
+    // The visible records have the complete month. The hidden ones start before it and end after it.
+    let mut visits = vec![visit(HIDDEN, "2026-01-20", 0), visit(HIDDEN, "2026-06-10", 0)];
+    for (total, day) in ["01", "04", "08", "12", "15", "18", "31"].into_iter().enumerate() {
+        visits.push(visit("north", &format!("2026-03-{day}"), total));
+    }
+    let change = move |writer: &mut Writer<'_>| {
+        let fields = vec![
+            Field::new("region", Type::String),
+            Field::new("day", Type::Date),
+            Field::new("total", Type::Int),
+        ];
+        writer.create_collection("visits", fields)?;
+        for visit in &visits {
+            writer.insert_json("visits", visit)?;
+        }
+        writer.set_roles(roles("read visits where region != \"secret\""))
+    };
+    frames.db.change(change).unwrap();
+
+    let mut shows = plot("bars", Some("day"));
+    shows["of"]["collection"] = "visits".into();
+    shows["plot"]["bucket"] = "month".into();
+    shows["plot"]["order"] = "natural".into();
+    let all = frames.publish("all", &prepared("Visits", &shows)).await;
+    let numbers = frames.numbers(&all).await;
+    assert!(numbers.contains("2026-03") && !numbers.contains("(a part)"), "{numbers}");
+    assert!(!numbers.contains("2026-01") && !numbers.contains("2026-06"), "{numbers}");
+
+    // Without its last record, the month ends on day 18.
+    shows["of"] = json!({ "query": "visits | where total < 6" });
+    let some = frames.publish("some", &prepared("Visits", &shows)).await;
+    let numbers = frames.numbers(&some).await;
+    assert!(numbers.contains("2026-03 (a part)"), "{numbers}");
+}

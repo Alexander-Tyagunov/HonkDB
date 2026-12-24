@@ -168,6 +168,8 @@ reader first. A website at `localhost` with a port does not have this problem.
   it asks.
 - **A histogram tells a little about hidden values**, because the size of its steps depends on the smallest and the
   largest value.
+- **"(a part)" at a month or another date step tells that the records of the chart start or end inside it.** The
+  program looks only at records that the role can read and that pass the filter of the plot.
 - **Two readings can tell what a new record added.** Select a longer time, or numbers with two digits, when this matters.
 - **A stopped frame clears itself.** An open page asks each 30 seconds if it can stay. It becomes empty after a refusal,
   or after 60 seconds without an answer.
