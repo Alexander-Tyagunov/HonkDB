@@ -159,6 +159,27 @@ fn a_clock_that_jumps_ends_no_key() {
     assert_eq!(save(&db, key(1, 1), at(5_000)).unwrap(), (Known::New, true));
 }
 
+/// The clock of a computer without a battery can jump by years while the program runs.
+#[test]
+fn a_large_jump_ends_no_key_of_this_run() {
+    const JUMP: i64 = 8 * 24 * 60;
+    let disk = Disk::default();
+    let db = database(&disk);
+    save(&db, key(1, 1), at(0)).unwrap();
+    drop(db);
+    let db = open(&disk);
+    save(&db, key(1, 2), at(1)).unwrap();
+    // Another client also looks for old answers when it writes.
+    assert_eq!(save(&db, key(2, 1), at(JUMP)).unwrap(), (Known::New, true));
+    for minutes in [0, 69] {
+        pass(&db, minutes);
+        assert!(matches!(save(&db, key(1, 2), at(JUMP + 69)).unwrap().0, Known::Saved(_)));
+    }
+    assert_eq!(count(&db), 3);
+    pass(&db, 3);
+    assert_eq!(save(&db, key(1, 2), at(JUMP + 72)).unwrap(), (Known::New, true));
+}
+
 /// A program that never runs for 70 minutes also removes old answers.
 #[test]
 fn a_short_program_removes_answers_after_a_week() {

@@ -24,8 +24,8 @@ const LIFE: Duration = Duration::from_secs(60 * 60);
 /// The file keeps an answer longer. It goes away when it is older than this by the clock of the computer
 /// and also by the one of [`Ages`], which cannot jump.
 const KEPT: Duration = Duration::from_secs(70 * 60);
-/// An answer that is older than this by the clock of the computer goes away in any case. A program that
-/// never runs for [`KEPT`] would remove none without this.
+/// An answer from before the start of the program also goes away when it is older than this by the clock of
+/// the computer. A program that never runs for [`KEPT`] would remove none without this.
 const MAX_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// The most answers of one client.
 const MAX_ANSWERS: u64 = if cfg!(test) { 20 } else { 200_000 };
@@ -199,7 +199,7 @@ fn micros(at: Timestamp) -> u64 {
 /// Older answers than this do not count any more.
 fn oldest(now: Timestamp, ages: &Ages) -> u64 {
     let before = |age: Duration| micros(now).saturating_sub(age.as_micros() as u64);
-    before(KEPT).min(ages.lowest(KEPT)).max(before(MAX_KEPT))
+    before(KEPT).min(ages.lowest(KEPT, before(MAX_KEPT)))
 }
 
 impl RequestKey {

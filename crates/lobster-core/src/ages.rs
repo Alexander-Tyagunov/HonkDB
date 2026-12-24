@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 const STEP: Duration = Duration::from_secs(60);
 
 /// Which answers this program saved in the last time. All clones share it.
-///
-/// Nobody knows the age of an answer from before the start, so it counts from the start.
 #[derive(Clone)]
 pub(crate) struct Ages(Arc<Mutex<State>>);
 
 struct State {
+    /// When this program opened the file.
+    start: Instant,
     /// The start of a [`STEP`], and the lowest time that an answer of this step has in the file.
     steps: VecDeque<(Instant, u64)>,
     #[cfg(test)]
@@ -33,10 +33,9 @@ impl State {
 
 impl Default for Ages {
     fn default() -> Self {
-        // An answer in the file can have each time.
-        let steps = VecDeque::from([(Instant::now(), 0)]);
         Self(Arc::new(Mutex::new(State {
-            steps,
+            start: Instant::now(),
+            steps: VecDeque::new(),
             #[cfg(test)]
             skipped: Duration::ZERO,
         })))
@@ -56,7 +55,10 @@ impl Ages {
 
     /// The lowest time in the file that an answer younger than `life` can have. All answers with a
     /// lower time are older.
-    pub(crate) fn lowest(&self, life: Duration) -> u64 {
+    ///
+    /// Nobody knows the age of an answer from before the start. Until this program has run for `life`,
+    /// such an answer counts as younger when its time is `earlier` or later.
+    pub(crate) fn lowest(&self, life: Duration, earlier: u64) -> u64 {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let now = state.now();
         // The last answer of a step can be younger than its start.
@@ -64,7 +66,8 @@ impl Ages {
         {
             state.steps.pop_front();
         }
-        state.steps.iter().map(|(_, lowest)| *lowest).min().unwrap_or(u64::MAX)
+        let earlier = if now.duration_since(state.start) > life { u64::MAX } else { earlier };
+        state.steps.iter().fold(earlier, |all, (_, lowest)| all.min(*lowest))
     }
 
     /// Lets time pass without a wait.

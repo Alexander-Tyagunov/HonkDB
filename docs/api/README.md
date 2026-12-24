@@ -480,8 +480,9 @@ write. It is `null` for a database that has the first file format.
 - A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
   has no `triggers`. `purge` of a record also removes its id from the stored answers: a repeated answer has `"0"` in its place, so the other ids keep their order.
 - `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server keeps it for 10 minutes more, and never removes it earlier to make place.
-  The server must also have run for these 70 minutes since the write, or since its own start for an earlier write. A key that is older than 7 days by the clock of the
-  computer ends in any case. **Known limit:** a clock that jumps forward by about 7 days or more can end a key before `seconds`.
+  The server must also have run for these 70 minutes since the write, or since its own start for an earlier write. A key from before the start also ends when it is
+  older than 7 days by the clock of the computer. **Known limit:** when the server starts again after a write and the clock jumps forward by about 7 days or more, before or
+  after that start, the key can end before `seconds`.
 - When a token has 200,000 keys, its next write with a key gets `503 busy`, and nothing is saved. In 70 minutes, this is about 47 writes in a second. After a start of the
   server, only keys older than 7 days go away in the first 70 minutes, so the others from before the start count for longer.
 - A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
