@@ -115,7 +115,9 @@ claude mcp add shop -- lobster mcp /home/me/my.lobster
 ```
 
 The agent can read the complete database, and what it reads goes to the service that runs its model. So do not connect
-it to data that must stay on your computer. It can change data only after you add `--allow-writes` before the path. For other agents, use the command `lobster mcp` with the path as a local MCP server.
+it to data that must stay on your computer. It can change data only after you add `--allow-writes` before the path. For
+other agents, use the command `lobster mcp` with the path as a local MCP server. [The MCP server](mcp.md) has the tools,
+the rights and the limits.
 
 ## Go on
 
