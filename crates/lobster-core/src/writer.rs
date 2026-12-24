@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use lobster_store::{Bytes, Direction, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
 
+use crate::ages::Ages;
 use crate::catalog::check_indexable;
 use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
@@ -68,10 +69,16 @@ pub struct Writer<'s> {
     /// JSON numbers for decimals are errors.
     needs_exact: bool,
     last_changes: LastChanges,
+    pub(crate) ages: Ages,
 }
 
 impl<'s> Writer<'s> {
-    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog, last_changes: LastChanges) -> Self {
+    pub(crate) fn new(
+        txn: WriteTxn<'s>,
+        catalog: Catalog,
+        last_changes: LastChanges,
+        ages: Ages,
+    ) -> Self {
         Self {
             txn,
             catalog,
@@ -88,6 +95,7 @@ impl<'s> Writer<'s> {
             change: OpenChange::default(),
             needs_exact: false,
             last_changes,
+            ages,
         }
     }
 
