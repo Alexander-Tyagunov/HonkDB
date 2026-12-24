@@ -122,12 +122,13 @@ In a commit message, say what changed and why. Do not say that you kept the rest
 
 ## Safe examples
 
-People and agents copy an example as it is, so an unsafe example is a security fault. The rules are DOC-01 to DOC-08 in
-`docs/security/rules.md`, and BLD-01 to BLD-08 for builds and packages. A page follows them like this:
+People and agents copy an example as it is, so an unsafe example is a security fault. The rules are DOC-01 to DOC-10 in
+`docs/security/rules.md`, and BLD-01 to BLD-14 for builds, packages and tests of examples. A page follows them like
+this:
 
 - The name of a file, such as `shop.header`, stands for a token. To explain the form, write `lob_...`.
-- An address on the same computer is the literal one on which the server listens, `127.0.0.1` or `[::1]`. The literal address
-  is required, so do not write a name for it.
+- An address on the same computer is the literal one on which the server listens, `127.0.0.1`, and not a name for
+  it. The literal address is required (DOC-10).
 - An example with `--without-tls`, `--no-end` or `--allow-network-disk` says in the same section why it is safe there.
 - An example that uses input from a person or a program sends it as a [parameter](lobsterquery.md#parameters), and never
   joins it to the text of a query.

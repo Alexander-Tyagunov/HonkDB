@@ -22,7 +22,7 @@ The firewall needs the IPv4 address of your internet connection. This asks for i
 ```bash
 unset MY_IP
 IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
-case "$IP" in *[^0-9.]*) IP= ;; esac
+case "$IP" in 0.0.0.0 | *[^0-9.]*) IP= ;; esac
 if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
 ```
 
@@ -208,6 +208,9 @@ computers, write their addresses after it, with a space between them. Do not ope
 ```bash
 az network nsg rule create --resource-group $RG --nsg-name lobster --name certificate --priority 110 --source-address-prefixes '*' --destination-port-ranges 80 --protocol Tcp --access Allow
 ```
+
+Your address can have changed since the start of this page, so run the step that asks for it again just before you open
+port 7600.
 
 ```bash
 az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 7600 --protocol Tcp --access Allow

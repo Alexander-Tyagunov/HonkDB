@@ -21,7 +21,7 @@ The firewall needs the IPv4 address of your internet connection. This asks for i
 ```bash
 unset MY_IP
 IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
-case "$IP" in *[^0-9.]*) IP= ;; esac
+case "$IP" in 0.0.0.0 | *[^0-9.]*) IP= ;; esac
 if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
 ```
 
@@ -194,6 +194,9 @@ each other computer that needs the server, run the second command with its addre
 ```bash
 aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 80 --cidr 0.0.0.0/0
 ```
+
+Your address can have changed since the start of this page, so run the step that asks for it again just before you open
+port 7600.
 
 ```bash
 aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr "${MY_IP:?}/32"

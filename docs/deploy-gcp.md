@@ -184,7 +184,7 @@ This asks for the IPv4 address of your internet connection, and accepts only one
 ```bash
 unset MY_IP
 IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
-case "$IP" in *[^0-9.]*) IP= ;; esac
+case "$IP" in 0.0.0.0 | *[^0-9.]*) IP= ;; esac
 if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
 ```
 
