@@ -214,7 +214,7 @@ or add `&type=application/pdf`. A name cannot have a path. Nobody checks that th
 name, so treat a file as you treat one from an e-mail. The answer always is a download of the type
 `application/octet-stream`, also for HTML and SVG.
 
-An agent has the tool `read_file` for files up to 256 KiB. Without a server, use
+An agent has the tool `read_file`, which gives a file in parts of up to 256 KiB. Without a server, use
 `lobster file put DB bills 7 scan invoice.pdf` and `lobster file get DB bills 7 scan copy.pdf`.
 
 ## History and undo
@@ -332,10 +332,10 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
-| Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
+| Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
-| Rows for an agent | 100 without `max_rows`, and at most 1,000 |
+| An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
