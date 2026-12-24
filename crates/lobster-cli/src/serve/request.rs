@@ -14,9 +14,9 @@ use hyper::{Request, Response, StatusCode};
 use lobster_core::{MAX_FILE, Timestamp};
 
 use super::api::App;
-use super::errors::{Code, wants_values};
+use super::errors::{self, Code, wants_values};
 use super::held::Held;
-use super::limits::{Kind, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
+use super::limits::{self, Kind, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
@@ -309,7 +309,12 @@ async fn read_body(
         return Ok((bytes.into(), Some(arriving)));
     }
     // Only a complete request gets the memory that its JSON needs.
-    let open = app.limits.take_bytes(user, Kind::Open, bytes.len()).await;
+    let size = if route == Route::Mcp {
+        limits::open_size(2 * bytes.len(), 2 * errors::check_agent(&bytes)?)
+    } else {
+        limits::open_size(bytes.len(), errors::check(&bytes)?)
+    };
+    let open = app.limits.take_bytes(user, Kind::Open, size).await;
     Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?)))
 }
 

@@ -38,6 +38,7 @@ pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
 pub(crate) use lexer::{Token, tokenize};
 pub use params::Params;
+pub(crate) use parser::TOO_DEEP;
 pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
 

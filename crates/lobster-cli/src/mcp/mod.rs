@@ -19,7 +19,6 @@ use rmcp::model::{
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
-use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -33,15 +32,13 @@ use crate::files::Place;
 use crate::pool::Pool;
 use crate::serve::place::{Disk, full_disk};
 use crate::token::{Role, Token};
-use crate::{describe, error_json, history, log, visible};
+use crate::{describe, error_json, history, lines, log, visible};
 
 const DEFAULT_ROWS: usize = 100;
 /// More rows than this fill the context of an agent and help nobody.
 const MAX_ROWS: usize = 1000;
 /// The most characters of an error, which can repeat a part of the question.
 const MAX_ERROR: usize = 1_000;
-/// The most bytes of one message on the standard input. The server has the same limit.
-const MAX_LINE: usize = crate::serve::limits::MAX_REQUEST;
 const MAX_MEMORY: usize = 256 << 20;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// The number of calls that run at the same time.
@@ -138,9 +135,10 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
             pool: Pool::new(MAX_CALLS),
             quota: Quota::new(MAX_WAITING),
         };
-        let transport = AsyncRwTransport::new_server(tokio::io::stdin(), tokio::io::stdout());
-        let service = service.serve(transport.with_max_line_length(MAX_LINE)).await?;
+        let (input, output, writer) = lines::checked(tokio::io::stdin(), tokio::io::stdout());
+        let service = service.serve((input, output)).await?;
         service.waiting().await?;
+        writer.await?;
         Ok(())
     })
 }

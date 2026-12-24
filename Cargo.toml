@@ -44,7 +44,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 zeroize = "1"
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
-tokio = { version = "1", features = ["io-std", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }

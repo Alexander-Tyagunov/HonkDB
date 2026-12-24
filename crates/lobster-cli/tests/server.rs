@@ -2,19 +2,20 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::thread;
 
-const LOBSTER: &str = env!("CARGO_BIN_EXE_lobster");
 const WRITERS: usize = 20;
 const WRITES: usize = 20;
 
 fn lobster(command: &[&str], db: &Path, args: &[&str]) -> Output {
-    Command::new(LOBSTER).args(command).arg(db).args(args).output().unwrap()
+    common::lobster().args(command).arg(db).args(args).output().unwrap()
 }
 
 /// Returns the status of the answer.
@@ -63,7 +64,7 @@ fn the_program_keeps_its_file_its_secrets_and_the_good_writes() {
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--without-tls"));
 
-    let mut server = Command::new(LOBSTER)
+    let mut server = common::lobster()
         .arg("serve")
         .arg(&db)
         .args(["--listen", "127.0.0.1:0"])

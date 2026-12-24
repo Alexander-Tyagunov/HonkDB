@@ -241,10 +241,12 @@ impl Changes {
         if self.dry_run {
             return self.show(db, &author, form);
         }
+        // The number tells how much others write, and a trigger can touch hidden records.
+        let has_role = author.access.is_some();
         let mut saved = db.change(move |writer| self.apply(writer, &author, form))?;
         let ids: Vec<_> = saved.ids.iter().map(|id| form.id(*id)).collect();
         let mut answer = serde_json::json!({ "committed": true, "inserted_ids": ids });
-        if let Some(change) = saved.change {
+        if let Some(change) = saved.change.filter(|_| !has_role) {
             answer["change"] = change.into();
         }
         // The caller did not write these values, so it must see them.
@@ -262,7 +264,7 @@ impl Changes {
         if !saved.defaults.is_empty() {
             answer["defaults"] = saved.defaults.into();
         }
-        if !saved.triggers.is_empty() {
+        if !saved.triggers.is_empty() && !has_role {
             answer["triggers"] = runs_json(&saved.triggers, form);
         }
         Ok(answer.to_string())
@@ -294,6 +296,7 @@ impl Changes {
             let records = &lines.answer("records")[1..];
             let triggers = match saved.triggers.as_slice() {
                 [] => String::new(),
+                _ if author.access.is_some() => String::new(),
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             Ok(format!(r#"{{"committed":false,"dry_run":true,{triggers}{records}"#))

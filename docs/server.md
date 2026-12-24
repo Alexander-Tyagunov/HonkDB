@@ -267,6 +267,10 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 | `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
 | `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all of it |
 
+When a database of an earlier version has a rule with too many levels, the program refuses it and names
+the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
+the earlier file as `.before-repair`. No record changes.
+
 A purge does not change your backups. Free pages of the file can also have the values until
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
 
@@ -290,7 +294,8 @@ lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-
 The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. If a proxy on the
 same computer or in the same private network adds TLS, use `--without-tls`.
 
-Clients can use the server under its own address, a name in its certificate or a name that you give. The server refuses all
+Clients can use the server under its own address, a name in its certificate or a name that you give
+with `--host`. If the certificate has `*.example.com`, give the whole name with `--host`. The server refuses all
 others with the status 421, because a web page can make its own name point to your computer:
 
 ```bash
@@ -356,6 +361,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
+| Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |

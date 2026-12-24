@@ -702,6 +702,43 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     assert_eq!(status, 400);
     assert!(body.contains("unknown collection 'papers'") && !body.contains("scan"), "{body}");
     assert_eq!(send("POST", "/v1/history", "{}").await.0, 403);
+    // The database has a history and a trigger on another collection. No answer tells it.
+    let watch = json!({ "changes": [
+        { "op": "keep_history", "days": 30 },
+        { "op": "create_collection", "collection": "secret_log",
+          "fields": [{ "name": "name", "type": "string" }] },
+        { "op": "set_triggers", "collection": "items", "triggers": [
+            { "name": "watch", "rule": "on insert, update, delete do insert secret_log { name: \"x\" }" }] },
+    ] });
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &watch.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = server.insert(Role::Admin, "unseen").await;
+    assert!(body.contains(r#""change":"#) && body.contains("secret_log"), "{body}");
+    let own = |op: Json, dry_run: bool| json!({ "changes": [op], "dry_run": dry_run });
+    let record = json!({ "op": "insert", "collection": "items", "record": { "name": "anna" } });
+    // Record 4 is the one that the first insert saves.
+    for (path, id) in [("/v1/write", 2), ("/mcp", 4)] {
+        let update = json!({ "op": "update", "collection": "items", "id": id,
+            "record": { "name": "anna" } });
+        let delete = json!({ "op": "delete", "collection": "items", "id": id });
+        for (op, dry_run) in
+            [&record, &update, &delete].into_iter().flat_map(|op| [(op, true), (op, false)])
+        {
+            let mut body = own(op.clone(), dry_run).to_string();
+            if path == "/mcp" {
+                let arguments = own(op.clone(), dry_run);
+                body = rpc("tools/call", &json!({ "name": "write", "arguments": arguments }));
+            }
+            let (status, text) = send("POST", path, &body).await;
+            assert_eq!(status, 200, "{text}");
+            let text = text.replace('\\', "");
+            assert!(text.contains(&format!("\"committed\":{}", !dry_run)), "{path}: {text}");
+            for hidden in ["\"change\"", "trigger", "watch", "secret_log"] {
+                assert!(!text.contains(hidden), "{path}, {hidden}: {text}");
+            }
+        }
+    }
+    assert_eq!(write(insert("anna")).await.0, 200);
     let earlier = r#"{"query": "items as of today()"}"#;
     assert_eq!(send("POST", "/v1/query", earlier).await.0, 403);
     assert_eq!(send("GET", "/metrics", "").await.0, 403);
@@ -722,6 +759,14 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
         let (_, body) = send("POST", "/mcp", &call).await;
         assert!(!body.contains(wrong), "{tool}: {body}");
     }
+
+    // The answer to a file has no number of a change either. The owner gets it.
+    let papers = role("write papers");
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &papers).await.0, 200);
+    let (status, body) = send("PUT", new, "x").await;
+    assert!(status == 200 && body.ends_with(r#"{"committed":true}"#), "{body}");
+    let (_, body) = server.send(Role::Admin, "PUT", new, "y").await;
+    assert!(body.contains(r#""change":"#), "{body}");
 
     // A role that can only read has no write tool, and a role that is gone can do nothing.
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &role("read items")).await.0, 200);
