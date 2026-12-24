@@ -413,7 +413,7 @@ components:
                 "404": [not_found, record_not_found]
                 "405": [method_not_allowed]
                 "408": [request_timeout]
-                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, in_progress]
+                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, in_progress, record_changed]
                 "413": [request_too_large]
                 "421": [wrong_host]
                 "422": [required, check_failed, query_too_large, query_timeout, result_too_large]
@@ -527,6 +527,12 @@ components:
         types: { type: array, items: { type: string } }
         rows: { type: array, items: { $ref: "#/components/schemas/Row" } }
         next: { type: string, x-state: draft, pattern: "^[A-Za-z0-9_-]{43}$", description: 256 random bits for the next page }
+        state:
+          description: A text that changes when a commit touches a collection of the query. Not for tokens with limits. No server has it yet.
+          x-state: draft
+          x-hidden-from-database-roles: true
+          type: string
+          maxLength: 64
         stats:
           type: object
           required: [rows, truncated]
@@ -577,6 +583,7 @@ components:
             op: { const: update }
             collection: { type: string }
             id: { $ref: "#/components/schemas/Id" }
+            expected: { $ref: "#/components/schemas/Expected" }
             record: { $ref: "#/components/schemas/Record" }
         - type: object
           additionalProperties: false
@@ -585,6 +592,15 @@ components:
             op: { const: delete }
             collection: { type: string }
             id: { $ref: "#/components/schemas/Id" }
+            expected: { $ref: "#/components/schemas/Expected" }
+    Expected:
+      description: >-
+        Values that the client read. When one is different now, nothing is saved and the answer is 409 record_changed.
+        Only in /v1/write. No server has it yet.
+      x-state: draft
+      type: object
+      minProperties: 1
+      additionalProperties: true
     OtherChange:
       description: docs/server.md has the members of each operation. The server refuses unknown ones.
       type: object

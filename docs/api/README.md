@@ -15,9 +15,9 @@ server does now; until they exist, some fixed rules are not in the program yet.
 | [What a client cannot see](#what-a-client-cannot-see) | fixed |
 | [Errors](#errors) | fixed |
 | [Values](#values) | fixed |
-| [Queries](#queries) | fixed, pages are a draft |
+| [Queries](#queries) | fixed, pages and `state` are drafts |
 | [Files](#files) | fixed |
-| [Writes](#writes) | fixed |
+| [Writes](#writes) | fixed, [`expected`](#a-change-only-when-the-record-is-still-the-same) is a draft |
 | [When to send a request again](#when-to-send-a-request-again) | fixed, the [key](#the-key-for-a-safe-write) is a draft |
 | [Schema, load and export](#schema-load-and-export) | draft |
 | [Limits](#limits) | draft: the numbers |
@@ -143,7 +143,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress` (draft) |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress`, `record_changed` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
@@ -231,6 +231,18 @@ stops.
   open results, and the server has at most 16, fewer with little memory. More of them get `503 busy`.
 - A cursor that ended, a wrong one and one of another token all get the same `409 cursor_expired`.
 
+**A sign of a change (draft, and no server has it).** An answer of `/v1/query` can have `"state": "..."`. A program that shows a result can ask again and
+compare the two texts: when they are different, a commit changed a collection that the query reads.
+
+- Only a token that can read everything gets `state`. It is missing for a token with a [role of the database](#what-a-client-cannot-see) and for one
+  with `--can`, because it would show that somebody changed a hidden record.
+- It covers each collection that the query reads, also through links, computed fields and `has`. It can change without a difference in the rows. The same
+  `state` means the same rows only for the same query, parameters, `zone` and `max_rows`, and when the query does not use the current time.
+- It is a text without a meaning, at most 64 characters. It has no counter, no time and no name that a client can read. After a restored backup, no
+  earlier `state` comes back for other data.
+- It only tells that something changed. The server never accepts it in a request, and it is no proof that a record is the same. For a safe
+  write, use [`expected`](#a-change-only-when-the-record-is-still-the-same).
+
 ## Files
 
 A file is in a field of a record that exists.
@@ -301,6 +313,36 @@ Cache-Control: no-store
 
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
 1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above.
+
+### A change only when the record is still the same
+
+**This part is a draft, and no server has it.** Until then, `expected` is an unknown member and gets `400 invalid_request`.
+
+An `update` or a `delete` in `/v1/write` can have `expected`: the values that the client read before.
+
+```json
+{"op": "update", "collection": "bills", "id": "7", "expected": {"status": "sent", "total": "24.50"}, "record": {"status": "paid"}}
+```
+
+- The server compares inside the transaction of the write. When one value is different, it saves nothing of the request. The answer is
+  `409 record_changed` with the `position` of the change.
+- `expected` has at least one field, and only stored fields, not computed ones. A field with the type `file` or `json` is `400 invalid_value`.
+- Before it compares, the server checks that the client can **read** the record and each field in `expected`. A record that does not exist, or that
+  the client can write but not see, is `404 record_not_found`. A field that does not exist, or that it can write but not see, is `400 unknown_name`.
+  Without these checks, a client could guess hidden values one by one.
+- The answer never has a value, the name of a field that differs, or the record. `detail` does not have them either, and they never go to a log.
+- A value must be exactly the same, and have the type of its field. The formats are those of [Values](#values), and a wrong one is `400 invalid_value`.
+  `null` is only the same as a field without a value. A field that is not in `expected` is not compared.
+  Texts are compared byte by byte, without a change of capital letters or of Unicode forms. A `decimal` has no memory of its zeros: `"1.0"` and `"1.00"` are the
+  same number. A `timestamp` is a moment, so two offsets can name the same one. An `appointment` must have the same local time and the same zone.
+  A `float` must have the same bits, but `-0` is the same as `0`.
+- The server compares each change with the state after the changes before it in the same request, and with what their triggers did.
+- The values count for the [limits](#limits) of a request. A name can be in `expected` only once.
+- With `dry_run`, the server compares too, and can answer `409 record_changed`.
+- With an [`Idempotency-Key`](#the-key-for-a-safe-write), the server stores only the answer of a write that it saved. It never stores or repeats a `409 record_changed`: the
+  same request with the same key is compared again with the record as it is then, and can succeed.
+
+An SDK MUST NOT send the write again on its own after `record_changed`. The program reads the record again and decides.
 
 ## When to send a request again
 
