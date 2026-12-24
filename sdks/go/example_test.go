@@ -10,7 +10,7 @@ import (
 	lobsterdb "github.com/Alexander-Tyagunov/LobsterDB/sdks/go"
 )
 
-// TestServer_Examples runs each example. TestReadme compares the README with their text.
+// TestExamples and TestServer_Examples run each example. TestReadme compares the README with their text.
 
 func Example() {
 	db, err := lobsterdb.New("http://127.0.0.1:7600", os.Getenv("LOBSTER_TOKEN"))
@@ -18,8 +18,13 @@ func Example() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	least, err := lobsterdb.ParseDecimal("5.00")
+	if err != nil {
+		log.Fatal(err)
+	}
 	result, err := db.Query(context.Background(), lobsterdb.Query{
-		Text: "products | sort -price | take 2 | select name, price",
+		Text:   "products | where price > $least | sort -price | select name, price",
+		Params: map[string]any{"least": least},
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -39,11 +44,19 @@ func Example_write() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	saved, err := db.Write(context.Background(), []lobsterdb.Change{
+	changes := []lobsterdb.Change{
 		lobsterdb.Insert("products", lobsterdb.Record{"name": "Lamp", "price": price}),
-	}, &lobsterdb.WriteOptions{Reason: "new in the shop"})
+		lobsterdb.Update("products", 1, lobsterdb.Record{"price": price}),
+		lobsterdb.Delete("products", 2),
+	}
+	preview, err := db.DryRun(context.Background(), changes, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(preview.Records))
+	saved, err := db.Write(context.Background(), changes, &lobsterdb.WriteOptions{Reason: "new prices"})
 	if errors.Is(err, lobsterdb.ErrUnknownOutcome) {
-		log.Fatal("The lamp can be saved or not. Look before you send it again.")
+		log.Fatal("The changes can be saved or not. Look before you send them again.")
 	}
 	if err != nil {
 		log.Fatal(err)
