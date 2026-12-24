@@ -10,8 +10,8 @@ The client has its own repository, [lobsterdb-go](https://github.com/Alexander-T
 examples. The repository is private until the release, so you need access to open these links.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
-`Lobster-Request-Check` back. A server from an older commit can have the same version number, `0.1.0`, without this
-header. The client refuses its answers. In a server that fits, `GET /v1/info` has `"request_check": true`.
+`Lobster-Request-Check` back. LobsterDB 0.2.0 does this. Only some builds with the number 0.1.0 do it, and the client
+refuses the answers of the others. The tests of the client ran with such a build of 0.1.0, and not yet with 0.2.0.
 
 ## Go version
 

@@ -45,7 +45,7 @@ fields that it has, so:
 - when they change the same field, the later write wins, and Ben gets no error. The
   [history](server.md#history-and-undo) shows both changes, if the database keeps one.
 
-**A draft in the API can prevent this. It can still change.** An `update` or a `delete` in `/v1/write` can have
+**`expected` prevents this. It is a draft, so its form can still change.** An `update` or a `delete` can have
 `expected`, with the values that the program read before:
 
 ```json
@@ -56,7 +56,8 @@ fields that it has, so:
 ```
 
 If one of these values is different now, the server saves nothing of the request and answers `409 record_changed`. Then
-read the record again and decide. `expected` does not work in `/mcp` or in the command `lobster`.
+read the record again and decide. `expected` works in `/v1/write` and in the tool `write` of
+[an agent](mcp.md#change-a-record-only-when-it-is-still-the-same), and not in `/v1/load`.
 [The contract](api/README.md#a-change-only-when-the-record-is-still-the-same) has all rules.
 
 This request is an example of the form. The demo shop has no collection `bills`, and no test runs this exact text. Tests
@@ -78,8 +79,25 @@ After a crash or a power cut, the file has the last write or the one before it, 
 writing program, and simulate a power cut after each step of a write: see
 [Release-ready](release-ready.md#1-durability-and-crash-recovery). [The file format](format.md#commit) has the steps.
 
-**A write without an answer can be saved or not**, for example when the connection breaks. Look at the data before you
-send it again. The server page has [the meaning of each status](server.md#writes).
+## A write without an answer
+
+When the connection breaks before the answer, the write can be saved or not. There are two safe ways to continue:
+
+- **With a key.** Send the write with the header `Idempotency-Key` and a new random value. When no answer comes, send
+  the same bytes with the same key and the same token again. The server saves the write only once, also when it started
+  again in between. A repeated answer has the header `Lobster-Replayed: yes`.
+- **Without a key.** Look at the data before you send the write again.
+
+A key works for `/v1/write` and `/v1/load`, and not for `/mcp` or `/v1/file`. `GET /v1/info` has the time that a
+key lives in `idempotency`, which is one hour. Stop well before its end, because later the same request is a new write.
+
+An error of the second try tells only about the second try: the first one can be saved. A database that you restored
+from a backup does not have the later keys, so a repeated write can be saved a second time there.
+
+**After the first write with a key, LobsterDB 0.1.0 cannot open the database any more.** See
+[Before you use a newer version](backup.md#before-you-use-a-newer-version). The contract has
+[all rules for the key](api/README.md#the-key-for-a-safe-write), and the server page has
+[the meaning of each status](server.md#writes).
 
 ## Long reads and the size of the file
 

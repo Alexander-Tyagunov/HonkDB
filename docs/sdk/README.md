@@ -10,7 +10,7 @@ that they always fit its version. Two short pages are written: [Go](go.md) and [
 It says only what stays true when the SDK changes:
 
 - what the client does, and that it needs a server with version 1 of the [API](../api/README.md) that sends the header
-  `Lobster-Request-Check` back;
+  `Lobster-Request-Check` back, as LobsterDB 0.2.0 does;
 - which versions of the language work;
 - if there is a release, and where the detailed documents are;
 - how a program keeps its token safe and uses TLS.
