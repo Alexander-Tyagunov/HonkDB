@@ -8,7 +8,6 @@ use serde_json::Value as Json;
 use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
 use crate::history::History;
-use crate::query::{Token, tokenize};
 use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
@@ -232,23 +231,6 @@ impl Catalog {
         self.plans()?;
         self.check_roles()?;
         Ok(())
-    }
-
-    /// Whether a saved rule or expression has a number with an exponent.
-    pub(crate) fn has_exponent(&self) -> bool {
-        let of_collections = self.collections.iter().flat_map(|c| {
-            let defaults = c.fields.iter().filter_map(|field| field.default_expression.as_ref());
-            let checks = c.checks.iter().map(|check| &check.condition);
-            let computed = c.computed.iter().map(|field| &field.expression);
-            let triggers = c.triggers.iter().map(|trigger| &trigger.rule);
-            defaults.chain(checks).chain(computed).chain(triggers)
-        });
-        let schedules = self.schedules.iter().map(|schedule| &schedule.rule);
-        let roles = self.roles.iter().map(|role| &role.rule);
-        let is_one = |token: &Token| matches!(token, Token::Number(n) if n.contains(['e', 'E']));
-        of_collections.chain(schedules).chain(roles).any(|text| {
-            tokenize(text).is_ok_and(|tokens| tokens.iter().any(|(token, _)| is_one(token)))
-        })
     }
 
     pub(crate) fn position(&self, name: &str) -> Result<usize, InputError> {
