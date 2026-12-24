@@ -312,7 +312,7 @@ and refuse it. There are two ways out:
   and the roles.
 
 **When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so first
-do steps 1 to 7 of [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged). Go on only when `lobster check` finds no damage
+do steps 1 to 10 of [Erase a record from a damaged file](erase.md). Go on only when `lobster check` finds no damage
 in the new database, you looked at its data, and you have a new backup. Then delete:
 
 - the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
