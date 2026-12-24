@@ -159,15 +159,22 @@ identity of the machine
 sudo install -d -m 755 /etc/apt/keyrings && sudo curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o /etc/apt/keyrings/microsoft.asc
 ```
 
-Compare the fingerprint of the key before you go on:
+Look at the key before you go on:
 
 ```bash
 gpg --show-keys --with-fingerprint /etc/apt/keyrings/microsoft.asc
 ```
 
-It must be `BC52 8686 B50D 79E3 39D3 721C EB3E 94AD BE12 29CF`, as on
-[the page of Microsoft](https://learn.microsoft.com/en-us/linux/packages), which was read on 2026-12-24. Look there again: Microsoft
-can change the key. If they differ, delete the file and stop.
+- **It must show exactly one key**, thus one line that starts with `pub`. A changed file can have the correct key and a
+  second one, and `apt` would trust both.
+- Its fingerprint must be `BC52 8686 B50D 79E3 39D3 721C EB3E 94AD BE12 29CF`.
+
+If one of them is different, delete the file and stop.
+
+Two pages of Microsoft are the source, and both were read on 2026-12-24. The install guide above uses the file
+`microsoft.asc` for this package source, and its list has Ubuntu 24.04. The
+[page about the keys](https://learn.microsoft.com/en-us/linux/packages) has the fingerprint of that file. It does not
+name the Azure CLI. Microsoft also has a newer key for other package sources, so look at both pages again before you start.
 
 ```bash
 printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\nSuites: noble\nComponents: main\nSigned-By: /etc/apt/keyrings/microsoft.asc\n' | sudo tee /etc/apt/sources.list.d/azure-cli.sources
@@ -180,7 +187,13 @@ sudo apt-get update && sudo apt-get install -y azure-cli
 `noble` is Ubuntu 24.04. With `Signed-By`, `apt` accepts from this source only lists that this key signed, and it compares
 each package with the checksum in the list. This does not protect you from a wrong key, so compare the fingerprint.
 
-Write `/etc/lobster/backup.conf` as root, with the name of your account:
+Make the folder for the settings, which only root can open:
+
+```bash
+sudo install -d -o root -g root -m 700 /etc/lobster
+```
+
+Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your account:
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups
