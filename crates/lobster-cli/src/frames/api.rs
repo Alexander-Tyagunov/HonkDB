@@ -333,8 +333,8 @@ impl App {
         let definition = self.signed(headers, place, id)?;
         let found = self.results.get(id, &definition).await.map_err(nothing)?;
         let next = found.next.max(Duration::from_secs(1)).as_secs();
+        let held = self.memory.answer(found.drawn.most()).await.ok_or_else(Reply::busy)?;
         let body = found.drawn.answer(size, found.number, next);
-        let held = self.memory.answer(body.len()).await.ok_or_else(Reply::busy)?;
         // The query and the place in the memory can take some time.
         if self.definition(id).is_none_or(|now| now.version != definition.version) {
             return Err(refused());

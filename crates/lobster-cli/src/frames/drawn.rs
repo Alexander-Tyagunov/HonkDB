@@ -18,6 +18,8 @@ use crate::web::plot_form as form;
 const SAMPLE: usize = 10;
 /// The most single records of a view. `lobster serve` has the same limit for an answer.
 const MOST_RECORDS: usize = 100_000;
+/// The bytes of an answer without its data: a title of 120 characters, a note and the names.
+const AROUND: usize = 2 << 10;
 const SMALL_GROUPS: &str = "Groups with fewer than 5 records are not here, or they are in Other.";
 
 /// The numbers of a frame, ready for other people.
@@ -135,11 +137,19 @@ impl Finished {
                 let is_points = matches!(shape.kind, Kind::Scatter { .. });
                 let note = if is_points { "" } else { SMALL_GROUPS };
                 // Blocks cannot show a number below zero. Then the same numbers are a flat heatmap.
-                let view = blocks.map_or_else(|| View::Flat(shape), View::Blocks);
+                let view = blocks.map_or_else(|| flat(shape), View::Blocks);
                 Drawn { title, note, view }
             }
         }
     }
+}
+
+/// The largest picture has the most marks and the longest numbers. Another size can have some more
+/// names on an axis, so there is a part more.
+fn flat(shape: Box<Shape>) -> View {
+    let largest = form::fit((f64::INFINITY, f64::INFINITY));
+    let size = form::drawing(&shape, largest, false).to_string().len();
+    View::Flat { shape, most: size + size / 4 }
 }
 
 /// The name of a group, as the desktop app shows it.
@@ -161,7 +171,11 @@ pub struct Drawn {
 
 enum View {
     /// The page has its own size, so each answer has its own places.
-    Flat(Box<Shape>),
+    Flat {
+        shape: Box<Shape>,
+        /// No answer has more bytes for the picture.
+        most: usize,
+    },
     /// Finished JSON.
     Blocks(String),
     Records(String),
@@ -172,7 +186,7 @@ impl Drawn {
     /// until there are new numbers.
     pub fn answer(&self, size: (f64, f64), number: u64, next: u64) -> String {
         let (name, data) = match &self.view {
-            View::Flat(shape) => {
+            View::Flat { shape, .. } => {
                 ("flat", Cow::from(form::drawing(shape, form::fit(size), false).to_string()))
             }
             View::Blocks(data) => ("blocks", Cow::from(data)),
@@ -185,11 +199,65 @@ impl Drawn {
         )
     }
 
+    /// The most bytes of an answer, so that it gets its place in the memory before it exists.
+    pub fn most(&self) -> usize {
+        let data = match &self.view {
+            View::Flat { most, .. } => *most,
+            View::Blocks(data) | View::Records(data) => data.len(),
+        };
+        data + AROUND
+    }
+
     /// The bytes that it holds, about.
     pub fn size(&self) -> usize {
         match &self.view {
-            View::Flat(_) => 0,
+            View::Flat { .. } => 0,
             View::Blocks(data) | View::Records(data) => data.len(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lobster_plot::Bars;
+
+    use super::*;
+
+    /// Shapes with few and with many groups, with short and with long names.
+    fn shapes() -> Vec<Shape> {
+        let mut all = Vec::new();
+        for (count, name) in [(1, "a"), (12, "north"), (60, "a name that is much longer <&\"'")] {
+            let groups: Vec<String> = (0..count).map(|i| format!("{name} {i}")).collect();
+            let values: Vec<f64> = (0..count).map(|i| f64::from(i) * 1_234.5 - 3_000.0).collect();
+            for kind in [Kind::Bars(Bars::Plain), Kind::Line, Kind::Heatmap] {
+                let lines = if kind == Kind::Heatmap { 7 } else { 1 };
+                let series = (0..lines).map(|i| {
+                    let own = (kind == Kind::Heatmap).then(|| format!("{name} line {i}"));
+                    (own, values.clone())
+                });
+                let names = ("region", "sum of net total");
+                let series = series.collect();
+                all.push(Shape::of_numbers(kind.clone(), "Title", names, groups.clone(), series));
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn an_answer_is_never_larger_than_its_place() {
+        let title = "\"".repeat(120);
+        let sides = [0.0, 240.0, 333.0, 640.0, 1_000.0, 2_000.0, 4_000.0, 1e9];
+        for mut shape in shapes() {
+            shape.title.clone_from(&title);
+            let kind = shape.kind.clone();
+            for has_blocks in [false, true] {
+                let shape = Box::new(shape.clone());
+                let drawn = Finished::Plot { shape, has_blocks }.store();
+                for size in sides.iter().flat_map(|w| sides.map(|h| (*w, h))) {
+                    let answer = drawn.answer(size, u64::MAX, u64::MAX);
+                    assert!(answer.len() <= drawn.most(), "{kind:?} {size:?} {has_blocks}");
+                }
+            }
         }
     }
 }
