@@ -27,6 +27,7 @@ use crate::web::tests::dir::Dir;
 use crate::web::tests::{Answer, listen, new_dir, read, request};
 
 mod attacks;
+mod check;
 mod data;
 mod files;
 mod secrets;

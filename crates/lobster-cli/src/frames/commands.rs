@@ -14,7 +14,7 @@ use super::drawn::Finished;
 use super::prepared::{Prepared, Shows};
 use super::reader::{Reader, Rights, Told, Trouble};
 use super::results::is_shorter;
-use crate::term::line;
+use crate::term::{line, one_line};
 use crate::web::memory::Memory;
 use crate::web::plot_form::Of;
 use crate::web::secret::ServerToken;
@@ -95,7 +95,7 @@ pub fn list(folder: &Folder) -> Result<()> {
         match folder.find(&id) {
             Ok(Some(frame)) => {
                 let end = day(frame.last_day);
-                let ended = if frame.last_day < Date::today().days() { ", ended" } else { "" };
+                let ended = if frame.is_live() { "" } else { ", ended" };
                 line(format_args!("{id}  {end}{ended}  {}  {}", frame.website, frame.title))?;
             }
             Ok(None) => {}
@@ -105,16 +105,28 @@ pub fn list(folder: &Folder) -> Result<()> {
     Ok(())
 }
 
-/// Reads the numbers in the same way as the program for frames, and says why there are none.
+/// Shows the numbers of a frame, or says why there are none.
 pub fn test(folder: &Folder, id: &str) -> Result<()> {
+    for text in tested(folder, id)? {
+        line(format_args!("{text}"))?;
+    }
+    Ok(())
+}
+
+/// Reads the numbers in the same way and with the same checks as the program for frames. It changes
+/// nothing, and it gives lines that cannot control a terminal.
+pub fn tested(folder: &Folder, id: &str) -> Result<Vec<String>> {
     let id = read_id(id)?;
     let frame = folder.find(&id)?.with_context(|| format!("there is no frame {id}"))?;
+    ensure!(frame.is_live(), "the last day of the frame was {}", day(frame.last_day));
     let token = folder.token(&id)?;
     let own = Rights { database_role: frame.database_role.clone(), last_day: frame.last_day };
     let (told, finished) =
         read(&frame.socket, token, &frame.title, &frame.shows, frame.is_rounded)?;
     ensure!(told.rights == own, "the role or the last day of the token changed");
-    show_numbers(&finished)
+    // As in the program, the owner can change or stop the frame while the query runs.
+    ensure!(folder.live(&id)?.as_ref() == Some(&frame), "the frame changed during this test");
+    Ok(numbers(&finished))
 }
 
 pub fn stop(folder: &Folder, id: &str) -> Result<()> {
@@ -185,7 +197,9 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
             line(format_args!("single records of the collection: {collection}"))?;
         }
     }
-    show_numbers(&finished)?;
+    for text in numbers(&finished) {
+        line(format_args!("{text}"))?;
+    }
     line(format_args!("role of the token: {}", rights.database_role))?;
     line(format_args!("website: {website}"))?;
     let refresh = REFRESH.iter().find(|(minutes, _)| minutes == refresh_minutes);
@@ -209,14 +223,15 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     Ok((Definition::new(prepared, Access { socket, database_role, last_day }), text))
 }
 
-fn show_numbers(finished: &Finished) -> Result<()> {
-    line(format_args!("fields: {}", finished.fields().join(", ")))?;
+/// The fields and the first rows, one line for each.
+fn numbers(finished: &Finished) -> Vec<String> {
     let (rows, count) = finished.sample();
-    line(format_args!("the first {} of {count} rows:", rows.len()))?;
-    for row in rows {
-        line(format_args!("  {row}"))?;
-    }
-    Ok(())
+    let mut lines = vec![
+        format!("fields: {}", finished.fields().join(", ")),
+        format!("the first {} of {count} rows:", rows.len()),
+    ];
+    lines.extend(rows.iter().map(|row| format!("  {row}")));
+    lines.iter().map(|text| one_line(text)).collect()
 }
 
 fn confirm(question: &str, ask: Ask<'_>) -> Result<()> {

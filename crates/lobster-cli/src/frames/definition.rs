@@ -123,6 +123,11 @@ impl Definition {
         }
     }
 
+    /// The last day is a part of the time of a frame, in UTC.
+    pub fn is_live(&self) -> bool {
+        Date::today().days() <= self.last_day
+    }
+
     fn check(&self) -> Result<()> {
         ensure!(self.format == FORMAT, "it needs another version of this program");
         ensure!(website::origin(&self.website)? == self.website, "its website has another form");
@@ -142,6 +147,13 @@ impl Folder {
         let made = fs::DirBuilder::new().recursive(true).mode(0o700).create(&path);
         made.with_context(|| format!("cannot make the folder {}", path.display()))?;
         let folder = Self(path);
+        folder.check()?;
+        Ok(folder)
+    }
+
+    /// Takes a folder that is there, and makes none.
+    pub fn existing(path: &Path) -> Result<Self> {
+        let folder = Self(std::path::absolute(path)?);
         folder.check()?;
         Ok(folder)
     }
@@ -193,8 +205,7 @@ impl Folder {
 
     /// The same, but a frame after its last day is not there.
     pub fn live(&self, id: &Id) -> Result<Option<Definition>> {
-        let today = Date::today().days();
-        Ok(self.find(id)?.filter(|definition| today <= definition.last_day))
+        Ok(self.find(id)?.filter(Definition::is_live))
     }
 
     /// The file with the token, for a change that keeps it.

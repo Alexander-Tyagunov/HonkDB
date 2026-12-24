@@ -57,12 +57,15 @@ pub struct Place {
 }
 
 impl Place {
+    fn path(&self) -> Result<PathBuf> {
+        match &self.folder {
+            Some(folder) => Ok(folder.clone()),
+            None => Ok(home()?.join(".lobster").join("frames")),
+        }
+    }
+
     fn open(&self) -> Result<Folder> {
-        let folder = match &self.folder {
-            Some(folder) => folder.clone(),
-            None => home()?.join(".lobster").join("frames"),
-        };
-        Folder::open(&folder)
+        Folder::open(&self.path()?)
     }
 }
 
@@ -134,7 +137,7 @@ pub fn run(command: Command) -> Result<()> {
             commands::publish(&place.open()?, &name, downloads, from, ask).map(drop)
         }
         Command::List { place } => commands::list(&place.open()?),
-        Command::Test { id, place } => commands::test(&place.open()?, &id),
+        Command::Test { id, place } => commands::test(&Folder::existing(&place.path()?)?, &id),
         Command::Change { id, name, from, place } => {
             commands::change(&place.open()?, &id, &name, downloads, from, ask)
         }

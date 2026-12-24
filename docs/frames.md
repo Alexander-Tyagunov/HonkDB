@@ -60,7 +60,7 @@ single records can be prepared only in the app.
 | `lobster frames start` | Shows the published frames, at `http://frames.localhost:7710`. `--port` selects another port |
 | `lobster frames publish NAME` | Checks a prepared file, shows it, asks, and publishes it |
 | `lobster frames list` | Shows all frames |
-| `lobster frames test ID` | Reads the numbers of a frame now, or says why there are none |
+| `lobster frames test ID` | Reads the numbers of a frame now, or says why there are none. It changes nothing |
 | `lobster frames change ID NAME` | Shows something else in the frame. All open pages end, and the key stays the same |
 | `lobster frames stop ID` | Stops a frame for ever, also while the program is not running |
 | `lobster frames replace-key ID` | Makes a new key. The old key and its unused passes end at once. It asks if open pages end too |
