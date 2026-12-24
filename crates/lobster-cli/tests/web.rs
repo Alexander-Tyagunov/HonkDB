@@ -18,23 +18,33 @@ const PASSWORD: &str = "marker password 1";
 struct Running {
     child: Child,
     address: String,
+    /// What a browser sends as the host.
+    host: String,
     log: Option<JoinHandle<String>>,
 }
 
 impl Running {
     fn start(args: &[&str]) -> Self {
         let mut command = Command::new(LOBSTER);
-        let mut child = command.args(args).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child =
+            command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let mut log = BufReader::new(child.stderr.take().unwrap());
         let mut first = String::new();
         log.read_line(&mut first).unwrap();
-        let address = first.split("://").nth(1).expect(&first).split('"').next().unwrap().into();
+        let address: String =
+            first.split("://").nth(1).expect(&first).split('"').next().unwrap().into();
+        let mut host = address.clone();
+        if args[0] == "web" {
+            let mut line = String::new();
+            BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+            host = line.trim().split("http://").nth(1).unwrap().trim_end_matches('/').to_owned();
+        }
         let log = thread::spawn(move || {
             let mut text = String::new();
             log.read_to_string(&mut text).unwrap();
             text
         });
-        Self { child, address, log: Some(log) }
+        Self { child, address, host, log: Some(log) }
     }
 
     fn stop(mut self) -> String {
@@ -58,11 +68,11 @@ fn lobster(args: &[&str], input: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-fn post(address: &str, path: &str, head: &str, body: &str) -> String {
-    let mut stream = TcpStream::connect(address).unwrap();
-    let length = body.len();
+fn post(server: &Running, path: &str, head: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(&server.address).unwrap();
+    let (host, length) = (&server.host, body.len());
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\n\
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
          Connection: close\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\
          {head}\r\n{body}"
     );
@@ -124,7 +134,7 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     let sign_in = |name: &str, password: &str| {
         let body =
             format!(r#"{{"name": "{name}", "password": "{password}", "browser": "{public}"}}"#);
-        post(&web.address, "/api/sign-in", "", &body)
+        post(&web, "/api/sign-in", "", &body)
     };
     assert!(sign_in("anna", "wrongmarker").starts_with("HTTP/1.1 401"));
     assert!(sign_in("markername", "x").starts_with("HTTP/1.1 401"));
@@ -134,18 +144,23 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     let proof = answer.split(r#""proof":""#).nth(1).unwrap().split('"').next().unwrap();
     let head = format!("Cookie: {cookie}\r\nX-Lobster-Proof: {proof}\r\n");
     let query = r#"{"query": "products | where name = \"Marker value\""}"#;
-    let answer = post(&web.address, "/api/query", &head, query);
+    let answer = post(&web, "/api/query", &head, query);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    let answer = post(&web.address, "/api/query", &head, r#"{"query": "markercollection"}"#);
+    let answer = post(&web, "/api/query", &head, r#"{"query": "markercollection"}"#);
     assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
-    assert!(post(&web.address, "/api/markerpath", &head, "{}").starts_with("HTTP/1.1 404"));
+    assert!(post(&web, "/api/markerpath", &head, "{}").starts_with("HTTP/1.1 404"));
 
+    // WEB-27: each start has a new address, and no log has it.
+    let again = Running::start(&[&["web", &db, "--listen", free], &to[..]].concat());
+    let labels = [&web, &again].map(|web| web.host.split('.').next().unwrap().to_owned());
+    assert!(labels[0].len() == 32 && labels[0] != labels[1]);
+    let more = again.stop();
     let address = web.address.clone();
     let log = web.stop();
     assert!(log.contains(r#""route":"sign_in""#) && log.contains(r#""account":"anna""#), "{log}");
     let (_, cookie) = cookie.split_once('=').unwrap();
-    let log = format!("{log}{}", server.stop());
-    for secret in ["marker", "Marker", "lob_", PASSWORD, cookie, proof] {
+    let log = format!("{log}{more}{}", server.stop());
+    for secret in ["marker", "Marker", "lob_", PASSWORD, cookie, proof, &labels[0], &labels[1]] {
         assert!(!log.contains(secret), "a log has {secret}");
     }
     assert!(TcpStream::connect(address).is_err());

@@ -16,20 +16,34 @@ const BROWSER_TIME: &str = "; Max-Age=15552000";
 /// The addresses that a browser can use for this server, and the names of its cookies.
 pub struct Site {
     /// The host with its port, as the browser sends it.
-    hosts: [String; 3],
+    hosts: Vec<String>,
     is_tls: bool,
     session: String,
     browser: String,
 }
 
 impl Site {
-    pub fn new(port: u16, is_tls: bool) -> Self {
-        let hosts = ["127.0.0.1", "localhost", "[::1]"].map(|host| format!("{host}:{port}"));
+    /// Without TLS, the only name is `LABEL.localhost`, with a new label for each start. A worker, a
+    /// tab or a cookie from another program that had this port thus belongs to another address. With
+    /// TLS, the certificate does this, and the names do not change.
+    pub fn new(port: u16, label: Option<&str>) -> Self {
+        let is_tls = label.is_none();
+        let names = match label {
+            Some(label) => vec![format!("{label}.localhost")],
+            None => ["127.0.0.1", "localhost", "[::1]"].map(str::to_owned).to_vec(),
+        };
+        let hosts = names.iter().map(|name| format!("{name}:{port}")).collect();
         // `__Host-` makes a browser refuse a cookie from another host or without TLS. The port
         // keeps two servers on this computer apart, because cookies ignore ports.
         let prefix = if is_tls { "__Host-" } else { "" };
         let name = format!("{prefix}lobster-{port}");
         Self { hosts, is_tls, browser: format!("{name}-browser"), session: name }
+    }
+
+    /// The address for people. Its label must not go to a log or to an error.
+    pub fn address(&self) -> String {
+        let scheme = if self.is_tls { "https" } else { "http" };
+        format!("{scheme}://{}/", self.hosts.first().map_or("", String::as_str))
     }
 
     /// Refuses a request that another web page could cause.
@@ -39,7 +53,11 @@ impl Site {
         let host = one(&parts.headers, &header::HOST).unwrap_or_default();
         let is_ours = self.hosts.iter().any(|ours| ours == host);
         if !is_ours || parts.uri.authority().is_some() || parts.version != Version::HTTP_11 {
-            return refuse("This address does not belong to the server.");
+            // The answer must not say which address is correct. The browser removes what another
+            // program left for this one.
+            let message = "This address is not in use. Open the one that lobster web printed.";
+            let reply = Reply::error(StatusCode::MISDIRECTED_REQUEST, message);
+            return Err(Reply { clears: true, ..reply });
         }
         // The app has no service worker. One from a program that had this port before must not stay.
         if parts.headers.contains_key(SERVICE_WORKER) {

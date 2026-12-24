@@ -34,6 +34,8 @@ mod sign_in;
 
 const PASSWORD: &str = "correct horse battery";
 
+const LABEL: &str = "0123456789abcdef0123456789abcdef";
+
 struct Web {
     port: u16,
     dir: PathBuf,
@@ -83,10 +85,6 @@ impl Person {
 
 impl Web {
     async fn start() -> Self {
-        Self::start_with(false).await
-    }
-
-    async fn start_with(is_tls: bool) -> Self {
         let dir = new_dir();
         let path = dir.join("shop.lobster");
         let db = Database::create(&path).unwrap();
@@ -109,7 +107,7 @@ impl Web {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let upstream = Upstream::new(Server::socket(socket).unwrap());
-        let (site, limits) = (Site::new(port, is_tls), Limits::new(256 << 20));
+        let (site, limits) = (Site::new(port, Some(LABEL)), Limits::new(256 << 20));
         let app = App::new(site, Accounts::of(&path), upstream, limits);
         tasks.spawn(async move {
             serve(listener, None, app, std::future::pending()).await.unwrap();
@@ -118,7 +116,11 @@ impl Web {
     }
 
     fn origin(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
+        format!("http://{}", self.host())
+    }
+
+    fn host(&self) -> String {
+        format!("{LABEL}.localhost:{}", self.port)
     }
 
     /// Sends exactly this text.
@@ -135,7 +137,7 @@ impl Web {
     async fn post(&self, path: &str, head: &str, body: &str) -> Answer {
         let origin = self.origin();
         let head = format!("Origin: {origin}\r\nSec-Fetch-Site: same-origin\r\n{head}");
-        self.raw(&request("POST", path, &format!("127.0.0.1:{}", self.port), &head, body)).await
+        self.raw(&request("POST", path, &self.host(), &head, body)).await
     }
 
     async fn call(&self, person: &Person, path: &str, body: &Json) -> Answer {

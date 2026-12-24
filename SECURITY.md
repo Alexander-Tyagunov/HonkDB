@@ -76,22 +76,28 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   same user runs the server. With TLS, the server must have one exact certificate and its private key. There is
   no option without a check.
 
+- **Each start has a new address**, `http://LABEL.localhost:PORT/`, with 128 random bits in the label. What another
+  program with this port left in the browser (a service worker, a cookie, an open tab) belongs to another address.
+  Each other name gets 421, and the answer does not tell the label. The label is on the terminal, and in no log.
+  With `--tls-cert`, the names do not change, because the certificate shows who answers.
+- **A new password also gives a new token of the server.** An old copy of `DB.web-accounts` is then useless. A stop in
+  the middle leaves the old or the new password in use, and the next sign-in removes the token that is too much.
+
 What it does not protect:
 
-- On `127.0.0.1` without TLS, a browser cannot know that the page is genuine. While `lobster web` is stopped,
-  another program of this computer can take its port, show a false page and get the password. It can also leave
-  a service worker in the browser, which shows a false page after `lobster web` is back. In Chrome 159, the
-  browser then asked for the worker again, got an error, and removed it: two visits were false, and the third
-  was correct. We have not tested Safari and Firefox.
-- A tab that such a program opened keeps the same address. It stays open after `lobster web` is back, and can use
-  the next session, also with the key in the browser. Neither the proof nor the empty storage stops it. Close all
-  tabs of this address before you start `lobster web` again. On a shared computer, use `--tls-cert` with a certificate that the browser trusts.
-- A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait.
-- After a new password, an old copy of `DB.web-accounts` still opens with the old one. When both can be in
-  wrong hands, remove the account and make it again. This also makes a new token.
-- The memory of the token is empty after the session, but copies in buffers of the network libraries can stay
-  for a time.
+- **The passwords do not use Argon2id yet**, which the rule WEB-03 needs. PBKDF2 needs little memory, so somebody with
+  a copy of `DB.web-accounts` can try more passwords in the same time. Use a long password.
+- While `lobster web` is stopped, another program on this computer can take its port. A tab that is still open then
+  shows what that program sends after a reload, for example a false page that asks for the password. Without TLS, the
+  browser cannot see the difference. On a shared computer, use `--tls-cert` with a certificate that the browser trusts.
+- The new address is tested only in Chrome 159. Safari and Firefox are not tested.
+- A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait. After each
+  new start without TLS, all browsers are new.
+- Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
+- The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.
 - A program of the same user can read all of this, and the database file too.
+
+[docs/web-design.md](docs/web-design.md) names the published design behind each part, and each difference from it.
 
 ### Roles
 

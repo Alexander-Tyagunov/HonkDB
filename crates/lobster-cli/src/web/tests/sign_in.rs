@@ -5,6 +5,7 @@ use std::time::Instant;
 use super::*;
 use crate::web::accounts::Command;
 use crate::web::api::{CHECKS, WAITING};
+use crate::web::secret::ServerToken;
 
 /// WEB-07, WEB-08, WEB-18
 #[tokio::test(flavor = "multi_thread")]
@@ -27,7 +28,7 @@ async fn a_sign_in_gives_new_secrets_and_no_token() {
     let fixed = format!("Cookie: {old}\r\nX-Lobster-Proof: {proof}\r\n");
     assert_eq!(web.post("/api/me", &fixed, "{}").await.status, 401);
 
-    let tls = Site::new(443, true);
+    let tls = Site::new(443, None);
     let cookie = tls.session_cookie("x").unwrap();
     let expected = "__Host-lobster-443=x; Path=/; HttpOnly; SameSite=Strict; Secure";
     assert_eq!(cookie.to_str().unwrap(), expected);
@@ -101,6 +102,52 @@ async fn a_session_ends_on_the_server() {
     accounts::run(Command::Remove { db: web.db.clone(), name: "cleo".into() }).unwrap();
     assert!(!web.is_signed_in(&cleo).await);
     assert!(token::remove(&web.db, "cleo").is_err(), "the token is gone too");
+}
+
+/// WEB-09, WEB-18: a new password also gives a new token.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_copy_of_the_accounts_is_useless_after_a_new_password() {
+    let web = Web::start().await;
+    let [tokens, all] =
+        ["tokens", "web-accounts"].map(|end| web.dir.join(format!("shop.lobster.{end}")));
+    let is_valid =
+        |token: &ServerToken| token::Tokens::of(&web.db).find(token.expose()).unwrap().is_some();
+    let count = || fs::read_to_string(&tokens).unwrap().matches("\"anna\"").count();
+    let open = |password: &str| Accounts::of(&web.db).open("anna", password).unwrap();
+    let new = "a completely new sentence";
+    let (_, old) = open(PASSWORD).unwrap();
+    let old_accounts = fs::read(&all).unwrap();
+
+    // The program stops after step 1: the old password works, and the sign-in removes the rest.
+    token::add_next(&web.db, "anna", old.expose(), "lob_nobody_has_this").unwrap();
+    assert_eq!(count(), 2);
+    web.sign_in("anna").await;
+    assert_eq!(count(), 1);
+    assert!(is_valid(&old));
+
+    let anna = web.sign_in("anna").await;
+    let body = json!({ "old": PASSWORD, "new": new });
+    let answer = web.call(&anna, "/api/password", &body).await;
+    assert_eq!(answer.json(), json!({ "changed": true, "complete": true }));
+    let (_, next) = open(new).unwrap();
+    assert!(open(PASSWORD).is_none() && is_valid(&next) && !is_valid(&old));
+    assert_eq!(count(), 1);
+
+    // It stops after step 2: the new password works, and its sign-in removes the old token.
+    let mut file: Json = serde_json::from_slice(&fs::read(&tokens).unwrap()).unwrap();
+    let list = file["tokens"].as_array_mut().unwrap();
+    let mut entry = list.iter().find(|token| token["name"] == "anna").unwrap().clone();
+    entry["sha256"] = token::hash(old.expose()).into();
+    list.push(entry);
+    fs::write(&tokens, file.to_string()).unwrap();
+    assert!(is_valid(&old) && is_valid(&next));
+    assert_eq!(web.try_sign_in("anna", new, "").await.0.status, 200);
+    assert!(!is_valid(&old) && is_valid(&next));
+
+    // Somebody brings the old file back. The old password opens it, but the server refuses.
+    fs::write(&all, old_accounts).unwrap();
+    assert!(open(PASSWORD).is_some());
+    assert_eq!(web.try_sign_in("anna", PASSWORD, "").await.0.status, 401);
 }
 
 /// WEB-04

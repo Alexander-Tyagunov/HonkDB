@@ -1,0 +1,72 @@
+# The security design of the web app
+
+This page is for a review. `lobster web` uses only standard algorithms, from `aws-lc-rs` and from WebCrypto in the browser. It
+follows published designs. This page names them, and gives each difference with its reason.
+
+## The accounts file
+
+The design is password-based encryption as PBES2 in RFC 8018, with the authenticated encryption of RFC 5116.
+
+| Part | Choice | Source |
+| --- | --- | --- |
+| Key from the password | PBKDF2-HMAC-SHA-512, 1,000,000 passes, a random salt of 128 bits | RFC 8018, NIST SP 800-132. The OWASP Password Storage Cheat Sheet asks for at least 210,000 passes |
+| Encryption of the token | AES-256-GCM, a random nonce of 96 bits | NIST SP 800-38D |
+| Bound to the data | A fixed text, the format, the name and the version of the account | Associated data of RFC 5116 |
+| Random numbers | `SystemRandom` of `aws-lc-rs` | |
+
+Differences:
+
+- **AES-GCM in place of AES-CBC**, which PBES2 names. GCM also finds changes in the file.
+- **No separate hash of the password.** A successful decryption is the check. So there is only one value to attack, and the web
+  server cannot get a token without the password.
+- **PBKDF2 and not Argon2id.** The rule WEB-03 is not met. `Work` in `password.rs` has a kind, and the file has a format number, so
+  an account can change its algorithm at a sign-in. This change is not built.
+
+Each password makes a new salt and thus a new key, so a key encrypts only one value. A nonce cannot repeat under it.
+
+## A new password
+
+It also replaces the token of the server:
+
+1. `DB.tokens` gets a second token with the same name, role and last day.
+2. `DB.web-accounts` changes in one step (a new file, `fsync`, rename). It has the new token under the new password.
+3. The old token goes away.
+
+After a stop before 2, the old password works. After a stop between 2 and 3, the new password works. In both cases there is one token
+too much, and the next sign-in of this person removes it. The file `DB.web-accounts.new` is the lock during 1 and 2. When a
+stop leaves it there, the sign-in still works, but a change of the password gives an error until the owner deletes the file.
+
+## The session
+
+The session is a random cookie as in the OWASP Session Management Cheat Sheet. The second secret follows the idea of DPoP
+(RFC 9449): a request must come from the browser that signed in, and a copied cookie is not sufficient.
+
+1. At the sign-in, the browser makes a key pair for ECDSA P-256 with SHA-256. No script can export the private key. The public
+   key goes with the password.
+2. The answer has the cookie (`HttpOnly`, `SameSite=Strict`) and a *proof* of 256 random bits. The page keeps the proof in
+   its memory and sends it in the header `X-Lobster-Proof`. The server stores only the SHA-256 of both.
+3. After a reload, the memory is empty. The page gets a challenge of 256 random bits, signs it, and gets a new proof.
+
+The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
+time, for 30 seconds, in one session.
+
+| DPoP, RFC 9449 | Here | Reason |
+| --- | --- | --- |
+| The browser signs each request | It signs once for each load of the page, and then sends the proof | A script in the page could use the key in both designs. The proof is never in the storage. It can be stolen only from the memory of the page, or from the connection, which stays on this computer or has TLS |
+| The proof is a JWT with `typ`, `alg` and `jwk` | A fixed text without a choice of the algorithm | There is one algorithm, so no parser and no attack on `alg`. The key comes from the session and never from the request |
+| `htm` and `htu` name the method and the address | The origin only | The signature is good for one route, `/api/resume` |
+| `iat` and `jti` against a second use | A challenge from the server, one time and 30 s | It does the work of the `nonce` of section 8, and needs no equal clocks |
+| `ath` binds an access token | The challenge exists only in the session of the cookie | There is no access token in the browser |
+
+A review must decide if a signature for each request is worth its cost. It would make the proof unnecessary.
+
+## The database server
+
+- A Unix socket: the system tells which user runs the other side, before the first byte.
+- TLS 1.3 with one exact certificate. This is the pinning of RFC 7858, section 4.2, with the complete certificate in
+  place of the hash of its key. `rustls` checks the signature of the handshake. There is no trust on first use.
+
+## A known browser
+
+After a sign-in, a browser gets a cookie with HMAC-SHA-256 over the name and a random number. It only selects the queue and the counter
+for wrong passwords, as in the OWASP page "Slow Down Online Guessing Attacks with Device Cookies". It gives no access.

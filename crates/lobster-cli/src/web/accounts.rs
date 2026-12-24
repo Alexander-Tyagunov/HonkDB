@@ -275,6 +275,7 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// The accounts of a web server that runs. It reads the file again after a change.
 pub struct Accounts {
+    db: PathBuf,
     path: PathBuf,
     loaded: Mutex<Loaded>,
 }
@@ -288,7 +289,7 @@ struct Loaded {
 
 impl Accounts {
     pub fn of(db: &Path) -> Self {
-        Self { path: path(db), loaded: Mutex::default() }
+        Self { db: db.into(), path: path(db), loaded: Mutex::default() }
     }
 
     /// Refuses a file that other users of the computer can read, or one with an error.
@@ -338,16 +339,53 @@ impl Accounts {
         Ok(token.filter(|_| is_known).map(|token| (account.version, token)))
     }
 
-    /// Encrypts the token with a new password. Returns `false` for a wrong old password.
-    pub fn change_password(&self, name: &str, old: &str, new: &str) -> Result<bool> {
-        let Some((version, token)) = self.open(name, old)? else { return Ok(false) };
-        let account = Account::seal(name, token.expose(), new)?;
+    /// Gives the account a new password and a new token for the server. An old copy of the file is
+    /// then useless. A stop in the middle leaves the old or the new password, and never none:
+    ///
+    /// 1. The new token comes beside the old one.
+    /// 2. The file of the accounts changes in one step, with the new token.
+    /// 3. The old token goes away. If this fails, the next sign-in does it, see [`Self::tidy`].
+    ///
+    /// The lock of the file holds during 1 and 2, so nobody removes the new token between them.
+    pub fn change_password(&self, name: &str, old: &str, new: &str) -> Result<Change> {
+        let Some((version, token)) = self.open(name, old)? else { return Ok(Change::Wrong) };
+        let secret = Zeroizing::new(token::new_secret()?);
+        let account = Account::seal(name, &secret, new)?;
         token::replace(&self.path, |file: &mut AccountFile| {
             let place = file.accounts.iter_mut().find(|a| a.name == name && a.version == version);
             // Another command changed or removed the account in the meantime.
-            *place.context("the account changed, try again")? = account;
+            let place = place.context("the account changed, try again")?;
+            token::add_next(&self.db, name, token.expose(), &secret)?;
+            *place = account;
             Ok(())
         })?;
-        Ok(true)
+        Ok(match token::keep_only(&self.db, name, &secret) {
+            Ok(()) => Change::Done,
+            Err(error) => Change::OldTokenStays(error),
+        })
     }
+
+    /// Removes tokens that a stopped change of the password left.
+    pub fn tidy(&self, name: &str, version: &str, token: &ServerToken) -> Result<()> {
+        if !token::has_others(&self.db, name, token.expose())? {
+            return Ok(());
+        }
+        token::replace(&self.path, |file: &mut AccountFile| {
+            let is_current = |account: &Account| account.name == name && account.version == version;
+            if !file.accounts.iter().any(is_current) {
+                bail!("the account changed");
+            }
+            token::keep_only(&self.db, name, token.expose())
+        })
+    }
+}
+
+/// What a change of the password did.
+#[derive(Debug)]
+pub enum Change {
+    /// The old password is not correct.
+    Wrong,
+    Done,
+    /// The new password is saved, but the server still accepts the old token.
+    OldTokenStays(anyhow::Error),
 }

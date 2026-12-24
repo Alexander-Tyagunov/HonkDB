@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 use tokio::sync::Semaphore;
 
-use super::accounts::{self, Accounts, unhex};
+use super::accounts::{self, Accounts, Change, unhex};
 use super::guard::{Site, origin, proof};
 use super::password;
 use super::proofs::Signature;
@@ -136,7 +136,16 @@ impl App {
         };
         self.throttle.enter(&who).map_err(too_early)?;
         let (accounts, asked) = (Arc::clone(&self.accounts), name.clone());
-        let opened = lane.run(move || accounts.open(&asked, &password)).await?;
+        let work = move || {
+            let opened = accounts.open(&asked, &password)?;
+            if let Some((version, token)) = &opened
+                && let Err(error) = accounts.tidy(&asked, version, token)
+            {
+                log::error(&format!("an old token of an account is still valid: {error:#}"));
+            }
+            anyhow::Ok(opened)
+        };
+        let opened = lane.run(work).await?;
         let Some((version, token)) = opened.map_err(|error| defect(&error))? else {
             return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
         };
@@ -237,13 +246,24 @@ impl App {
         self.throttle.enter(&who).map_err(too_early)?;
         let (accounts, name) = (Arc::clone(&self.accounts), signed.name.clone());
         let work = move || accounts.change_password(&name, &old, &new);
-        if !self.known.run(work).await?.map_err(|error| defect(&error))? {
-            return Err(Reply::error(StatusCode::BAD_REQUEST, "The old password is not correct."));
-        }
+        let is_complete = match self.known.run(work).await?.map_err(|error| defect(&error))? {
+            Change::Wrong => {
+                let message = "The old password is not correct.";
+                return Err(Reply::error(StatusCode::BAD_REQUEST, message));
+            }
+            Change::Done => true,
+            Change::OldTokenStays(error) => {
+                log::error(&format!("an old token of an account is still valid: {error:#}"));
+                false
+            }
+        };
         self.throttle.succeed(&who);
         // Also this one: the person signs in with the new password.
         self.sessions.end_all(&signed.name);
-        let mut reply = Reply { clears: true, ..Reply::json(&json!({ "changed": true })) };
+        let mut reply = Reply {
+            clears: true,
+            ..Reply::json(&json!({ "changed": true, "complete": is_complete }))
+        };
         reply.cookies.extend(self.site.no_session());
         Ok(reply)
     }

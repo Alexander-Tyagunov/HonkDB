@@ -133,7 +133,7 @@ pub fn add(
     if !db.try_exists()? {
         bail!("there is no database {}", db.display());
     }
-    let secret = format!("{PREFIX}{}", hex(&random::<32>()?));
+    let secret = new_secret()?;
     let token = Token {
         name: name.into(),
         role,
@@ -149,6 +149,38 @@ pub fn add(
         Ok(())
     })?;
     Ok(secret)
+}
+
+pub fn new_secret() -> Result<String> {
+    Ok(format!("{PREFIX}{}", hex(&random::<32>()?)))
+}
+
+/// Adds a second token with the name, the role and the last day of `old`. Both work until
+/// [`keep_only`], so a program that stops in the middle locks nobody out.
+pub fn add_next(db: &Path, name: &str, old: &str, new: &str) -> Result<()> {
+    let old = hash(old);
+    change(db, |file| {
+        let found = file.tokens.iter().find(|token| token.name == name && token.sha256 == old);
+        let next = Token { sha256: hash(new), ..found.context("the token is gone")?.clone() };
+        file.tokens.push(next);
+        Ok(())
+    })
+}
+
+/// Tells if a name has more tokens than this one.
+pub fn has_others(db: &Path, name: &str, secret: &str) -> Result<bool> {
+    let secret = hash(secret);
+    let tokens = read::<TokenFile>(&path(db))?.tokens;
+    Ok(tokens.iter().any(|token| token.name == name && token.sha256 != secret))
+}
+
+/// Removes all other tokens of a name.
+pub fn keep_only(db: &Path, name: &str, secret: &str) -> Result<()> {
+    let secret = hash(secret);
+    change(db, |file| {
+        file.tokens.retain(|token| token.name != name || token.sha256 == secret);
+        Ok(())
+    })
 }
 
 /// Removes a token. A server refuses it from the next request.

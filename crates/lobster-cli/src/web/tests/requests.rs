@@ -49,7 +49,7 @@ async fn a_request_from_another_page_is_refused() {
     let web = Web::start().await;
     let anna = web.sign_in("anna").await;
     let port = web.port;
-    let (host, origin) = (format!("127.0.0.1:{port}"), web.origin());
+    let (host, origin) = (web.host(), web.origin());
     let ours = format!("Origin: {origin}\r\n{}", anna.head());
     let local = format!("Origin: http://localhost:{port}\r\n");
     let with = |origin: &str| format!("Origin: {origin}\r\n{}", anna.head());
@@ -59,12 +59,12 @@ async fn a_request_from_another_page_is_refused() {
             (host.as_str(), anna.head()),
             (&host, with("null")),
             (&host, with("http://evil.example")),
-            (&host, with(&format!("https://127.0.0.1:{port}"))),
+            (&host, with(&origin.replace("http", "https"))),
             (&host, with("http://127.0.0.1")),
             (&host, with(&format!("http://127.0.0.1:{}", port ^ 1))),
             (&host, with(&format!("{origin}.evil.example"))),
             (&host, format!("{ours}Origin: {origin}\r\n")),
-            // The two names of this computer are two origins.
+            // Another name of this computer is another origin.
             (&host, local.clone()),
             (&host, site("cross-site")),
             (&host, site("same-site")),
@@ -77,7 +77,11 @@ async fn a_request_from_another_page_is_refused() {
         ] {
             let answer = web.raw(&request("POST", path, host, &head, "{}")).await;
             // hyper refuses two hosts or gives them to us, but nobody gets an answer with data.
-            assert!([400, 403].contains(&answer.status), "{path} {host} {head}: {}", answer.status);
+            assert!(
+                [400, 403, 421].contains(&answer.status),
+                "{path} {host} {head}: {}",
+                answer.status
+            );
             assert!(answer.header("access-control-allow-origin").is_none());
         }
         let head = ours.replace("application/json", "text/plain");
@@ -87,7 +91,26 @@ async fn a_request_from_another_page_is_refused() {
     }
     // A name that changes to this address cannot read the pages. Neither can a preflight pass.
     let evil = format!("evil.example:{port}");
-    assert_eq!(web.raw(&request("GET", "/", &evil, "", "")).await.status, 403);
+    let other = LABEL.replace('0', "1");
+    for name in [
+        &*evil,
+        "",
+        &format!("127.0.0.1:{port}"),
+        &format!("localhost:{port}"),
+        &format!("[::1]:{port}"),
+        &format!("{other}.localhost:{port}"),
+        &format!("x.{LABEL}.localhost:{port}"),
+        &format!("{LABEL}.localhost"),
+        &format!("{LABEL}.localhost.:{port}"),
+    ] {
+        for path in ["/", "/sw.js", "/api/me"] {
+            let answer = web.raw(&request("GET", path, name, "", "")).await;
+            assert_eq!(answer.status, 421, "{name}");
+            assert_eq!(answer.header("clear-site-data"), Some("\"storage\""));
+            let all = format!("{:?}{}", answer.headers, answer.body);
+            assert!(!all.contains(LABEL), "the answer tells the correct address");
+        }
+    }
     let ask =
         format!("Origin: http://evil.example\r\n{}", "Access-Control-Request-Method: POST\r\n");
     let answer = web.raw(&request("OPTIONS", "/api/query", &host, &ask, "")).await;
@@ -101,7 +124,7 @@ async fn a_request_from_another_page_is_refused() {
 async fn a_get_request_reaches_only_the_pages() {
     let web = Web::start().await;
     let anna = web.sign_in("anna").await;
-    let host = format!("127.0.0.1:{}", web.port);
+    let host = web.host();
     let get = |path: &str| request("GET", path, &host, &anna.head(), "");
     for path in API.map(|(path, _)| path).iter().chain(&[
         "/app.js?x=1",
@@ -127,7 +150,7 @@ async fn a_get_request_reaches_only_the_pages() {
 async fn all_answers_have_the_protection_of_the_browser() {
     let web = Web::start().await;
     let anna = web.sign_in("anna").await;
-    let host = format!("127.0.0.1:{}", web.port);
+    let host = web.host();
     let mut answers = Vec::new();
     for path in ["/", "/app.js", "/app.css", "/nothing"] {
         answers.push(web.raw(&request("GET", path, &host, "", "")).await);
@@ -168,7 +191,7 @@ async fn all_answers_have_the_protection_of_the_browser() {
 #[tokio::test(flavor = "multi_thread")]
 async fn there_is_no_service_worker() {
     let web = Web::start().await;
-    let host = format!("127.0.0.1:{}", web.port);
+    let host = web.host();
     for path in ["/", "/app.js", "/sw.js"] {
         let ask = request("GET", path, &host, "Service-Worker: script\r\n", "");
         let answer = web.raw(&ask).await;
@@ -237,7 +260,7 @@ async fn a_large_or_slow_request_ends() {
     let large = "x".repeat(5000);
     assert_eq!(web.post("/api/sign-in", "", &large).await.status, 413);
     assert_eq!(web.post("/api/query", &anna.head(), &"x".repeat(65 << 10)).await.status, 413);
-    let host = format!("127.0.0.1:{}", web.port);
+    let host = web.host();
     let head = format!("Origin: {}\r\n{}", web.origin(), anna.head());
     let whole = request("POST", "/api/query", &host, &head, "{}");
     let cut = whole.replace("Content-Length: 2", "Content-Length: 9");

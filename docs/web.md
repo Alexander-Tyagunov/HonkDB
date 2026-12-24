@@ -38,7 +38,11 @@ lobster serve shop.lobster --listen 127.0.0.1:7600 --tls-cert server-cert --tls-
 lobster web shop.lobster --server 127.0.0.1:7600 --server-cert server-cert
 ```
 
-Open `http://127.0.0.1:7700/`. `localhost` is a different address for the browser, and has its own sign-in.
+The second command prints an address such as `http://3f0c…9a.localhost:7700/`. Open it in a browser. Each start makes a
+new address, so a bookmark does not work. `127.0.0.1:7700` and an old address show only an error. With `--tls-cert`,
+use `https://localhost:7700/`, which does not change.
+
+This works in Chrome 159. Safari and Firefox are not tested.
 
 `--socket DIR` is for a server with a Unix socket. `lobster serve` cannot make this socket yet.
 
@@ -55,19 +59,35 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 
 ## What a session can do
 
-A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person.
+A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person
+and replaces the token for the server.
 The web app refuses operations that remove data for ever, and those that change roles, triggers, schedules, the
 history or the time zone. Use the command `lobster` for them.
 
 ## Before you use it on a shared computer
 
-Without TLS, a browser cannot know which program answers at `127.0.0.1:7700`. While `lobster web` is stopped, another
-program on this computer can take the port. It can then:
+Without TLS, a browser cannot know which program answers. While `lobster web` is stopped, another program on this
+computer can take the port. It can then:
 
-- show a false page and get the password,
-- leave a service worker in the browser, which shows a false page after `lobster web` is back,
-- keep a tab open, which can use the next session after `lobster web` is back,
-- use what the browser stores for this address.
+- show a false page for the sign-in in a tab that is still open, and get the password,
+- use what the browser stores for the old address, such as the key for the session. The session itself ended with the
+  program.
+
+It cannot reach the address of the next start. Close the tabs of `lobster web` when you stop it.
 
 Use `--tls-cert` and `--tls-key` with a certificate that the browser trusts. `lobster web` refuses each address that is
 not on this computer, also with TLS. [SECURITY.md](../SECURITY.md#the-web-app) has all protections and their limits.
+
+## Test it in Chrome
+
+With Node 24 and Google Chrome:
+
+```bash
+cargo build -p lobster-cli
+```
+
+```bash
+node --test crates/lobster-cli/tests/browser/security.mjs
+```
+
+The tests use a new profile of Chrome, example data and no library.

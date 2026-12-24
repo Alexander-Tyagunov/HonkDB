@@ -18,6 +18,7 @@ mod tests;
 mod throttle;
 mod upstream;
 
+use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,6 +38,7 @@ use crate::serve::io::Timed;
 use crate::serve::limits::Limits;
 use crate::serve::stop_signal;
 use crate::serve::tls::Tls;
+use crate::token::{hex, random};
 use accounts::Accounts;
 use api::App;
 use guard::Site;
@@ -99,7 +101,10 @@ pub fn run(args: Args) -> Result<()> {
         let listener = TcpListener::bind(args.listen)
             .await
             .with_context(|| format!("cannot listen on {}", args.listen))?;
-        let site = Site::new(listener.local_addr()?.port(), tls.is_some());
+        let label = hex(&random::<16>()?);
+        let site = Site::new(listener.local_addr()?.port(), tls.is_none().then_some(&label));
+        // Not in the log: a log can go to other people and programs.
+        writeln!(io::stdout(), "Open this address in a browser: {}", site.address())?;
         let app = App::new(site, accounts, Upstream::new(server), Limits::new(MEMORY));
         serve(listener, tls, app, stop_signal()).await
     });
