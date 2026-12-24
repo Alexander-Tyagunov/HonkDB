@@ -60,6 +60,17 @@ pub struct Rights {
     pub last_day: i32,
 }
 
+/// What the server told about a token.
+pub struct Told {
+    pub rights: Rights,
+    pub schema: Schema,
+    /// It changes with the collections, the fields and the rights that the role has. It stays the
+    /// same when only the condition of a rule changes.
+    pub version: String,
+    /// The role reads only some records of a collection.
+    pub is_filtered: bool,
+}
+
 type MayGo = Box<dyn Fn() -> bool + Send + Sync>;
 
 /// Reads the database with the token of one frame.
@@ -104,7 +115,7 @@ impl Reader {
 
     /// Asks the server what the token can do. It is an error when the token can write, or when the
     /// answer does not say clearly that it cannot.
-    pub async fn rights(&self) -> Result<(Rights, Schema), Trouble> {
+    pub async fn rights(&self) -> Result<Told, Trouble> {
         let info = self.send(Read::Info, b"").await?;
         let schema = self.send(Read::Schema, b"").await?;
         rights(&info, &schema).map_err(Trouble::Refused)
@@ -236,7 +247,7 @@ struct Computed {
 /// `/v1/schema` has each collection that the role can write, with `write` as its access. A client
 /// with a role of the database cannot change the structure, the triggers or the roles. The server
 /// tells this only in its known version, so another version is an error too.
-fn rights(info: &[u8], schema: &[u8]) -> Result<(Rights, Schema)> {
+fn rights(info: &[u8], schema: &[u8]) -> Result<Told> {
     names::check(info)?;
     names::check(schema)?;
     let Info { name, version, api, token, .. } = serde_json::from_slice(info)?;
@@ -264,7 +275,7 @@ fn rights(info: &[u8], schema: &[u8]) -> Result<(Rights, Schema)> {
     let last_day: Date =
         last_day.parse().map_err(|()| anyhow!("the token has an unknown last day"))?;
 
-    let Structure { caller, collections, .. } = serde_json::from_slice(schema)?;
+    let Structure { version, caller, collections, .. } = serde_json::from_slice(schema)?;
     ensure!(
         caller.name == token.name
             && caller.role == token.role
@@ -278,7 +289,8 @@ fn rights(info: &[u8], schema: &[u8]) -> Result<(Rights, Schema)> {
         );
     }
     let rights = Rights { database_role: role.to_owned(), last_day: last_day.days() };
-    Ok((rights, serde_json::from_slice(schema)?))
+    let is_filtered = collections.iter().any(|part| part.is_filtered);
+    Ok(Told { rights, schema: serde_json::from_slice(schema)?, version, is_filtered })
 }
 
 #[cfg(test)]
@@ -315,15 +327,19 @@ mod tests {
         })
     }
 
-    fn ask(info: &Json, schema: &Json) -> Result<(Rights, Schema)> {
+    fn ask(info: &Json, schema: &Json) -> Result<Told> {
         rights(info.to_string().as_bytes(), schema.to_string().as_bytes())
     }
 
     #[test]
     fn only_a_clear_answer_shows_a_token_that_can_only_read() {
-        let (rights, _) = ask(&info(), &schema()).unwrap();
+        let Told { rights, version, is_filtered, .. } = ask(&info(), &schema()).unwrap();
         assert_eq!(rights.database_role, "sales");
         assert_eq!(rights.last_day, "2999-01-02".parse::<Date>().unwrap().days());
+        assert_eq!((version.as_str(), is_filtered), ("1", false));
+        let mut filtered = schema();
+        filtered["collections"][0]["is_filtered"] = true.into();
+        assert!(ask(&info(), &filtered).unwrap().is_filtered);
 
         type Change = fn(&mut Json, &mut Json);
         let changes: [(&str, Change); 16] = [

@@ -12,7 +12,8 @@ use zeroize::Zeroizing;
 use super::definition::{Access, Definition, Folder, Id, token_text};
 use super::drawn::Finished;
 use super::prepared::{Prepared, Shows};
-use super::reader::{Reader, Rights, Trouble};
+use super::reader::{Reader, Rights, Told, Trouble};
+use super::results::is_shorter;
 use crate::term::line;
 use crate::web::memory::Memory;
 use crate::web::plot_form::Of;
@@ -110,9 +111,9 @@ pub fn test(folder: &Folder, id: &str) -> Result<()> {
     let frame = folder.find(&id)?.with_context(|| format!("there is no frame {id}"))?;
     let token = folder.token(&id)?;
     let own = Rights { database_role: frame.database_role.clone(), last_day: frame.last_day };
-    let (rights, finished) =
+    let (told, finished) =
         read(&frame.socket, token, &frame.title, &frame.shows, frame.is_rounded)?;
-    ensure!(rights == own, "the role or the last day of the token changed");
+    ensure!(told.rights == own, "the role or the last day of the token changed");
     show_numbers(&finished)
 }
 
@@ -172,7 +173,8 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     let text = token_text(&token_file)?;
     let token = ServerToken::new(text.clone()).context("the file has no token")?;
     let Prepared { title, shows, website, refresh_minutes, is_rounded } = &prepared;
-    let (rights, finished) = read(&socket, token, title, shows, *is_rounded)?;
+    let (told, finished) = read(&socket, token, title, shows, *is_rounded)?;
+    let Told { rights, is_filtered, .. } = told;
     ensure!(rights.last_day >= Date::today().days(), "the token ended");
 
     line(format_args!("title: {title}"))?;
@@ -188,6 +190,11 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     line(format_args!("website: {website}"))?;
     let refresh = REFRESH.iter().find(|(minutes, _)| minutes == refresh_minutes);
     line(format_args!("new numbers: {}", refresh.map_or("", |(_, text)| *text)))?;
+    if is_shorter(*refresh_minutes, is_filtered) {
+        line(format_args!(
+            "the role reads only some of the records, so there are new numbers after one hour at most"
+        ))?;
+    }
     let numbers = if *is_rounded { "two digits" } else { "the digits that the chart shows" };
     line(format_args!("numbers: {numbers}"))?;
     line(format_args!("last day: {} (UTC)", day(rights.last_day)))?;
@@ -224,14 +231,14 @@ fn read(
     title: &str,
     shows: &Shows,
     is_rounded: bool,
-) -> Result<(Rights, Finished)> {
+) -> Result<(Told, Finished)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let memory = Arc::new(Memory::new(MEMORY));
     let reader = Reader::new(socket, token, memory, Box::new(|| true))?;
     let work = async {
-        let (rights, schema) = reader.rights().await?;
-        let finished = Finished::read(&reader, &schema, title, shows, is_rounded).await?;
-        Ok((rights, finished))
+        let told = reader.rights().await?;
+        let finished = Finished::read(&reader, &told.schema, title, shows, is_rounded).await?;
+        Ok((told, finished))
     };
     runtime.block_on(work).map_err(|trouble| match trouble {
         Trouble::Refused(error) => error,

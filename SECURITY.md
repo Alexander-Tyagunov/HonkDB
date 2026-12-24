@@ -191,6 +191,10 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   part that is missing, an answer that is cut off and another version of the server count as a right to write, and the
   frame then loses its numbers at once. The program has only three requests to the server: information, structure
   and query.
+- **Numbers do not outlive the right to read them.** The program keeps the version of the structure that the role sees with
+  each result, and compares it at each check of the token. After a change, it deletes the result, and an open page must
+  load new numbers. The version does not tell when only the condition of a role changes, so the numbers of a role with a
+  condition are at most one hour old. The command says this before it publishes.
 - **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
   are an error, and the frame then shows nothing. The program reads the definition again for each request.
 - **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a
@@ -214,6 +218,7 @@ What it does not protect:
 - A script on the page of the website can take the pass before the frame uses it.
 - Between two checks of a token, its role can get a right to write. The program sends no write in this time, but another
   program with the same token could.
+- After a change of only the condition of a role, a frame can show the earlier numbers for one more hour.
 - Who compares two readings of the data can see what a new record added. The steps of a histogram tell something about the
   smallest and the largest value. A plot of points and the 3D view of single records show single records.
 - While the program is stopped, another program on this computer can take its port and show a false chart.

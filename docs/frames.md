@@ -132,7 +132,10 @@ reader first. `http://localhost` with a port does not have this problem.
 ## What the reader sees
 
 - **New numbers** come after the time that you selected, one hour if you selected nothing. This time starts again when
-  the program starts.
+  the program starts. When the role reads only some records of a collection, they come after one hour at most, because
+  the program cannot see a change of this condition.
+- **Numbers end with the right to read them.** When the role loses a collection or a field, the program finds it within a
+  minute, deletes its numbers and reads new ones. An open page then asks for them, or clears itself.
 - **Small groups are not shown.** At each reading, a group with fewer than 5 records goes into "Other" or is hidden. So
   is a total from which somebody can calculate a hidden group. A plot of points and the 3D view of single records show
   each record, and the command warns you.

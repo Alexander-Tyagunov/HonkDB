@@ -110,8 +110,7 @@ fn one_frame_cannot_take_the_places_of_another() {
     session(&passes, &other, &own, now);
 
     passes.end(&id);
-    assert!(!passes.has_sessions(&id));
-    assert!(passes.has_sessions(&other));
+    assert_eq!(passes.frames(), [other]);
     passes.sweep(now.after(SESSION_TIME));
     assert!(passes.frames().is_empty());
 }

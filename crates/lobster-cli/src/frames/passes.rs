@@ -137,11 +137,6 @@ impl Passes {
         }
     }
 
-    /// Returns `true` when a reader can still have the frame open.
-    pub fn has_sessions(&self, id: &Id) -> bool {
-        self.lock().sessions.values().any(|session| session.id == *id)
-    }
-
     /// Ends all passes and sessions of a frame.
     pub fn end(&self, id: &Id) {
         let mut all = self.lock();

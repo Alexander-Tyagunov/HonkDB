@@ -276,7 +276,13 @@ impl Frames {
     }
 
     async fn check(&self, id: &Id, session: &str) -> Answer {
-        self.post("/check", session, &json!({ "frame": id.to_string() })).await
+        self.check_result(id, session, &json!(0)).await
+    }
+
+    /// Asks if a page may still show the result with this number.
+    async fn check_result(&self, id: &Id, session: &str, number: &Json) -> Answer {
+        let body = json!({ "frame": id.to_string(), "result": number });
+        self.post("/check", session, &body).await
     }
 
     /// The numbers for a new reader, who must get them.

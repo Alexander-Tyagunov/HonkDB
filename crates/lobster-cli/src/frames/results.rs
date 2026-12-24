@@ -10,8 +10,11 @@
 //! - A check that started before a refusal and ends after it: the same rule stops it.
 //! - A stop or a change during a query: the definition is read again before the result is stored.
 //! - Two requests without a result: `turn` lets one query run, and the other one finds its result.
+//! - A change of the role during a query: the result has the version of the schema from before the
+//!   query, so the next check finds another version and deletes the result.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -21,10 +24,8 @@ use serde_json::json;
 use super::clock::Moment;
 use super::definition::{Definition, Folder, Id};
 use super::drawn::{Drawn, Finished};
-use super::passes::Passes;
-use super::reader::{Reader, Rights, Trouble};
+use super::reader::{Reader, Rights, Told, Trouble};
 use crate::log;
-use crate::web::files::Schema;
 use crate::web::memory::Memory;
 
 /// The time between two checks of a token.
@@ -35,13 +36,30 @@ const LOST: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 60_0
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 /// A request waits for the query of another one. After this time, it gets "busy".
 const TURN: Duration = Duration::from_secs(10);
+/// The server does not tell when the condition of a role changes, so a result of such a role does not
+/// get older than this.
+const MOST_AGE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 3_600 });
 /// All finished 3D views together.
 const MOST_BYTES: usize = 512 << 20;
 
 struct Stored {
     version: u64,
+    /// No other result of this program has it.
+    number: u64,
+    /// The version of the schema that the role had.
+    schema: String,
     drawn: Arc<Drawn>,
     made: Moment,
+    /// The time until there are new numbers.
+    lasts: Duration,
+}
+
+/// The numbers for a page.
+pub struct Found {
+    pub drawn: Arc<Drawn>,
+    pub number: u64,
+    /// The time until there are new numbers.
+    pub next: Duration,
 }
 
 #[derive(Default)]
@@ -73,11 +91,12 @@ impl State {
         self.checked.is_some_and(|(own, at)| own == version && now.since(at) < LOST)
     }
 
-    /// The result, when it is young enough, and the time until there are new numbers.
-    fn young(&self, definition: &Definition, now: Moment) -> Option<(Arc<Drawn>, Duration)> {
-        let stored = self.stored.as_ref().filter(|own| own.version == definition.version)?;
-        let left = refresh(definition).checked_sub(now.since(stored.made))?;
-        (!left.is_zero()).then(|| (Arc::clone(&stored.drawn), left))
+    /// The result, when it is young enough.
+    fn young(&self, version: u64, now: Moment) -> Option<Found> {
+        let stored = self.stored.as_ref().filter(|own| own.version == version)?;
+        let next = stored.lasts.checked_sub(now.since(stored.made))?;
+        let drawn = Arc::clone(&stored.drawn);
+        (!next.is_zero()).then_some(Found { drawn, number: stored.number, next })
     }
 
     fn refuse(&mut self, version: u64) {
@@ -87,14 +106,24 @@ impl State {
         self.epoch += 1;
     }
 
-    fn accept(&mut self, version: u64, start: Moment) {
+    /// The token is good. A result from before a change of the schema goes away, because the role can
+    /// have lost the right to read it.
+    fn accept(&mut self, version: u64, start: Moment, schema: &str) {
         self.checked = Some((version, start));
         self.refused = None;
+        self.stored.take_if(|own| own.schema != schema);
     }
 }
 
-fn refresh(definition: &Definition) -> Duration {
-    Duration::from_secs(u64::from(definition.refresh_minutes) * 60)
+/// The time until a frame gets new numbers.
+fn lasts(definition: &Definition, is_filtered: bool) -> Duration {
+    let selected = Duration::from_secs(u64::from(definition.refresh_minutes) * 60);
+    if is_filtered { selected.min(MOST_AGE) } else { selected }
+}
+
+/// Returns `true` when the numbers come earlier than the owner selected.
+pub fn is_shorter(refresh_minutes: u32, is_filtered: bool) -> bool {
+    is_filtered && u64::from(refresh_minutes) * 60 > MOST_AGE.as_secs()
 }
 
 /// Why a page gets no numbers.
@@ -104,17 +133,21 @@ pub enum Nothing {
     Refused,
     /// The page can ask again.
     Later,
+    /// The page shows other numbers than the stored ones, and needs new ones now.
+    Old,
 }
 
 pub struct Results {
     folder: Folder,
     memory: Arc<Memory>,
     slots: Mutex<HashMap<Id, Arc<Slot>>>,
+    /// The number of the last result.
+    last: AtomicU64,
 }
 
 impl Results {
     pub fn new(folder: Folder, memory: Arc<Memory>) -> Self {
-        Self { folder, memory, slots: Mutex::default() }
+        Self { folder, memory, slots: Mutex::default(), last: AtomicU64::new(0) }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Id, Arc<Slot>>> {
@@ -125,12 +158,8 @@ impl Results {
         Arc::clone(self.lock().entry(id.clone()).or_default())
     }
 
-    /// The numbers of a frame, and the time until there are new ones.
-    pub async fn get(
-        &self,
-        id: &Id,
-        definition: &Definition,
-    ) -> Result<(Arc<Drawn>, Duration), Nothing> {
+    /// The numbers of a frame.
+    pub async fn get(&self, id: &Id, definition: &Definition) -> Result<Found, Nothing> {
         let slot = self.slot(id);
         if let Some(found) = Self::now(&slot, definition) {
             return found;
@@ -150,16 +179,20 @@ impl Results {
             return Err(Nothing::Refused);
         }
         match read {
-            Ok(drawn) if stored + drawn.size() > MOST_BYTES => {
+            Ok((_, drawn)) if stored + drawn.size() > MOST_BYTES => {
                 log::error("the results of all frames need too much memory");
                 Err(Nothing::Later)
             }
-            Ok(drawn) => {
-                let (version, drawn) = (definition.version, Arc::new(drawn));
-                let result = Arc::clone(&drawn);
-                state.accept(version, start);
-                state.stored = Some(Stored { version, drawn, made: start });
-                Ok((result, refresh(definition).saturating_sub(Moment::now().since(start))))
+            Ok((told, drawn)) => {
+                let (version, schema, drawn) = (definition.version, told.version, Arc::new(drawn));
+                // Only its difference from the others counts, and not the order of other memory.
+                let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+                let lasts = lasts(definition, told.is_filtered);
+                let next = lasts.saturating_sub(Moment::now().since(start));
+                let found = Found { drawn: Arc::clone(&drawn), number, next };
+                state.accept(version, start, &schema);
+                state.stored = Some(Stored { version, number, schema, drawn, made: start, lasts });
+                Ok(found)
             }
             Err(Trouble::Later(_)) => Err(Nothing::Later),
             Err(Trouble::Refused(_)) => {
@@ -172,10 +205,7 @@ impl Results {
     }
 
     /// The answer without a query, or `None` when only a query can give one.
-    fn now(
-        slot: &Slot,
-        definition: &Definition,
-    ) -> Option<Result<(Arc<Drawn>, Duration), Nothing>> {
+    fn now(slot: &Slot, definition: &Definition) -> Option<Result<Found, Nothing>> {
         let (state, now) = (slot.lock(), Moment::now());
         // Each page asks again after a refusal, and the server must not get all of these requests.
         let is_refused =
@@ -183,17 +213,17 @@ impl Results {
         if state.refused.is_some_and(is_refused) {
             return Some(Err(Nothing::Refused));
         }
-        let found = state.young(definition, now)?;
+        let found = state.young(definition.version, now)?;
         state.is_checked(definition.version, now).then_some(Ok(found))
     }
 
     /// Checks the token, and then reads the data.
-    async fn read(&self, id: &Id, definition: &Definition) -> Result<Drawn, Trouble> {
+    async fn read(&self, id: &Id, definition: &Definition) -> Result<(Told, Drawn), Trouble> {
         let reader = self.reader(id, definition)?;
-        let schema = check(&reader, definition).await?;
+        let told = check(&reader, definition).await?;
         let Definition { title, shows, is_rounded, .. } = definition;
-        let finished = Finished::read(&reader, &schema, title, shows, *is_rounded).await?;
-        Ok(finished.store())
+        let finished = Finished::read(&reader, &told.schema, title, shows, *is_rounded).await?;
+        Ok((told, finished.store()))
     }
 
     /// Nothing goes to the server for a frame that stopped or changed in the meantime.
@@ -220,16 +250,18 @@ impl Results {
         slots.iter().map(size).sum()
     }
 
-    /// Says if a page may still show what it has. It asks nobody.
-    pub fn allows(&self, id: &Id, definition: &Definition) -> Result<(), Nothing> {
+    /// Says if a page may still show the result with this number. It asks nobody.
+    pub fn allows(&self, id: &Id, definition: &Definition, number: u64) -> Result<(), Nothing> {
         let slot = self.lock().get(id).cloned().ok_or(Nothing::Later)?;
         let state = slot.lock();
         if state.refused.is_some_and(|(own, _)| own == definition.version) {
             return Err(Nothing::Refused);
         }
-        let has_result = state.stored.as_ref().is_some_and(|own| own.version == definition.version);
-        let is_good = has_result && state.is_checked(definition.version, Moment::now());
-        is_good.then_some(()).ok_or(Nothing::Later)
+        if !state.is_checked(definition.version, Moment::now()) {
+            return Err(Nothing::Later);
+        }
+        let is_same = state.stored.as_ref().is_some_and(|own| own.number == number);
+        is_same.then_some(()).ok_or(Nothing::Old)
     }
 
     /// Asks the server if the token of a stored result is still good.
@@ -253,7 +285,7 @@ impl Results {
             return;
         }
         match result {
-            Ok(_) => state.accept(definition.version, start),
+            Ok(told) => state.accept(definition.version, start, &told.version),
             Err(Trouble::Later(_)) => {}
             Err(Trouble::Refused(_)) => {
                 state.refuse(definition.version);
@@ -278,7 +310,7 @@ impl Results {
     }
 
     /// Removes all results that nobody may see any more. Returns the frames whose token needs a check.
-    pub fn sweep(&self, passes: &Passes) -> Vec<(Id, Definition)> {
+    pub fn sweep(&self) -> Vec<(Id, Definition)> {
         let slots: Vec<(Id, Arc<Slot>)> =
             self.lock().iter().map(|(id, slot)| (id.clone(), Arc::clone(slot))).collect();
         let mut due = Vec::new();
@@ -289,12 +321,7 @@ impl Results {
             };
             let (mut state, now) = (slot.lock(), Moment::now());
             let version = definition.version;
-            let is_old = state.stored.as_ref().is_some_and(|own| {
-                own.version != version
-                    || !state.is_checked(version, now)
-                    || (state.young(&definition, now).is_none() && !passes.has_sessions(&id))
-            });
-            if is_old {
+            if state.young(version, now).is_none() || !state.is_checked(version, now) {
                 state.stored = None;
             }
             let needs_check = state.checked.is_none_or(|(_, at)| now.since(at) >= CHECK);
@@ -311,13 +338,13 @@ fn is_version(folder: &Folder, id: &Id, version: u64) -> bool {
 }
 
 /// The token must still be the one that the owner saw at publishing.
-async fn check(reader: &Reader, definition: &Definition) -> Result<Schema, Trouble> {
-    let (rights, schema) = reader.rights().await?;
-    let Rights { database_role, last_day } = rights;
-    if database_role != definition.database_role || last_day != definition.last_day {
+async fn check(reader: &Reader, definition: &Definition) -> Result<Told, Trouble> {
+    let told = reader.rights().await?;
+    let Rights { database_role, last_day } = &told.rights;
+    if *database_role != definition.database_role || *last_day != definition.last_day {
         return Err(Trouble::Refused(anyhow!("the role or the last day of the token changed")));
     }
-    Ok(schema)
+    Ok(told)
 }
 
 /// The reason can have values of the database, so it is not in the log.

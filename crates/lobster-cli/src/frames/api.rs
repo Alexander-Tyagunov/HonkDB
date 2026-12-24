@@ -89,7 +89,7 @@ fn refused() -> Reply {
 fn nothing(nothing: Nothing) -> Reply {
     match nothing {
         Nothing::Refused => refused(),
-        Nothing::Later => Reply::busy(),
+        Nothing::Later | Nothing::Old => Reply::busy(),
     }
 }
 
@@ -118,6 +118,14 @@ fn read_id(text: &str) -> Step<Id> {
 #[serde(deny_unknown_fields)]
 struct ForFrame {
     frame: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForCheck {
+    frame: String,
+    /// The number of the result that the page shows.
+    result: u64,
 }
 
 #[derive(Deserialize)]
@@ -256,11 +264,15 @@ impl App {
                 Ok(self.data(&parts.headers, place, &read_id(&job.frame)?, size).await?.into())
             }
             Route::Check => {
-                let job: ForFrame = read(&body.await?)?;
+                let job: ForCheck = read(&body.await?)?;
                 let id = read_id(&job.frame)?;
                 let definition = self.signed(&parts.headers, place, &id)?;
-                self.results.allows(&id, &definition).map_err(nothing)?;
-                Ok(Reply::json(&json!({})).into())
+                let is_old = match self.results.allows(&id, &definition, job.result) {
+                    Ok(()) => false,
+                    Err(Nothing::Old) => true,
+                    Err(other) => return Err(nothing(other)),
+                };
+                Ok(Reply::json(&json!({ "is_old": is_old })).into())
             }
         }
     }
@@ -326,15 +338,15 @@ impl App {
         size: (f64, f64),
     ) -> Step<Reply> {
         let definition = self.signed(headers, place, id)?;
-        let (drawn, next) = self.results.get(id, &definition).await.map_err(nothing)?;
-        let next = next.max(Duration::from_secs(1)).as_secs();
-        let body = drawn.answer(size, next);
+        let found = self.results.get(id, &definition).await.map_err(nothing)?;
+        let next = found.next.max(Duration::from_secs(1)).as_secs();
+        let body = found.drawn.answer(size, found.number, next);
         let held = self.memory.answer(body.len()).await.ok_or_else(Reply::busy)?;
         // The query and the place in the memory can take some time.
-        let is_same = self.definition(id).is_some_and(|now| now.version == definition.version);
-        if !is_same || self.results.allows(id, &definition) == Err(Nothing::Refused) {
+        if self.definition(id).is_none_or(|now| now.version != definition.version) {
             return Err(refused());
         }
+        self.results.allows(id, &definition, found.number).map_err(nothing)?;
         Ok(Reply { held: Some(held), ..Reply::new(StatusCode::OK, JSON, body) })
     }
 }

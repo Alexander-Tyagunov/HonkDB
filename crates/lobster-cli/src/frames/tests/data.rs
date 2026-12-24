@@ -73,6 +73,57 @@ async fn a_role_that_gains_a_right_to_write_ends_the_frame() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_role_that_loses_a_right_to_read_ends_its_numbers() {
+    let frames = Frames::start().await;
+    // Without a condition, the age of the numbers has no limit that could end them here.
+    frames.set_role("read orders");
+    let frame = frames.publish("loses", &prepared("Orders", &bars())).await;
+    let session = frames.open(&frame).await;
+    let first = frames.data(&frame.id, &session).await.json();
+    let is_old = async |number: &Json| {
+        let answer = frames.check_result(&frame.id, &session, number).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()["is_old"] == true
+    };
+    assert!(!is_old(&first["result"]).await);
+
+    // The role is still good for a frame, but it cannot read the orders any more.
+    let fields = || vec![Field::new("a", Type::Int)];
+    frames.db.change(move |writer| writer.create_collection("other", fields())).unwrap();
+    frames.set_role("read other");
+    until("the page keeps its numbers", async || is_old(&first["result"]).await).await;
+    let answer = frames.data(&frame.id, &session).await;
+    assert_eq!(answer.status, 403);
+    assert!(!answer.body.contains("north"), "{}", answer.body);
+
+    // The numbers come back, and a page with the earlier ones must load them.
+    frames.set_role("read orders");
+    until("the frame does not come back", async || {
+        frames.data(&frame.id, &frames.open(&frame).await).await.status == 200
+    })
+    .await;
+    assert!(is_old(&first["result"]).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_narrower_condition_of_a_role_ends_its_numbers() {
+    let frames = Frames::start().await;
+    let frame = frames.publish("narrow", &prepared("Orders", &bars())).await;
+    let session = frames.open(&frame).await;
+    let first = frames.data(&frame.id, &session).await;
+    assert!(first.body.contains("west"));
+    // The server tells no difference between the two roles, so only the age of the result counts.
+    frames.set_role("read orders where region = \"north\"");
+    let number = first.json()["result"].clone();
+    until("the page keeps its numbers", async || {
+        frames.check_result(&frame.id, &session, &number).await.json()["is_old"] == true
+    })
+    .await;
+    let new = frames.numbers(&frame).await;
+    assert!(new.contains("north") && !new.contains("west"), "{new}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_goes_away_takes_the_result_with_it() {
     let mut frames = Frames::start().await;
     let frame = frames.publish("away", &prepared("Orders", &bars())).await;

@@ -168,8 +168,9 @@ enum View {
 }
 
 impl Drawn {
-    /// The answer for a page. `next` is the time in seconds until there are new numbers.
-    pub fn answer(&self, size: (f64, f64), next: u64) -> String {
+    /// The answer for a page. `number` is the one of the result, and `next` is the time in seconds
+    /// until there are new numbers.
+    pub fn answer(&self, size: (f64, f64), number: u64, next: u64) -> String {
         let (name, data) = match &self.view {
             View::Flat(shape) => {
                 ("flat", Cow::from(form::drawing(shape, form::fit(size), false).to_string()))
@@ -179,7 +180,8 @@ impl Drawn {
         };
         let (title, note) = (json!(self.title), json!(self.note));
         format!(
-            "{{\"title\":{title},\"note\":{note},\"next\":{next},\"view\":\"{name}\",\"data\":{data}}}"
+            "{{\"title\":{title},\"note\":{note},\"result\":{number},\"next\":{next},\
+             \"view\":\"{name}\",\"data\":{data}}}"
         )
     }
 

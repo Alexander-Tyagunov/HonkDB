@@ -175,7 +175,7 @@ async fn look(app: Arc<App>, folder: Folder) {
         app.watch.look(&folder);
         app.passes.sweep(clock::Moment::now());
         app.end_stopped();
-        for (id, definition) in app.results.sweep(&app.passes) {
+        for (id, definition) in app.results.sweep() {
             // One server that does not answer must not stop the checks of other frames.
             let results = Arc::clone(&app.results);
             tokio::spawn(async move { results.check(&id, &definition).await });

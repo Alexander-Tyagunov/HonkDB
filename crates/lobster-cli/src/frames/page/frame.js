@@ -27,6 +27,8 @@ let isBusy = false;
 let nextData = 0;
 let nextCheck = 0;
 let shown = null;
+/** The number of the result that the page shows. */
+let result = 0;
 let size = [0, 0];
 let drawing = null;
 let resizing = 0;
@@ -126,13 +128,20 @@ async function load() {
   // The page can have ended while the answer was on its way.
   if (isOver) return;
   draw(answer);
+  ({ result } = answer);
   say("");
   nextData = Date.now() + answer.next * 1000;
   nextCheck = Date.now() + CHECK_TIME;
 }
 
 async function check() {
-  await post("/check", {});
+  const { is_old: isOld } = await post("/check", { result });
+  if (isOld) {
+    // Nobody may read the old numbers any more, perhaps. So this is not a good answer, and the page
+    // clears itself when the new numbers do not come in time.
+    nextData = 0;
+    throw new Error("old");
+  }
   nextCheck = Date.now() + CHECK_TIME;
 }
 
