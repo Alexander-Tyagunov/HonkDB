@@ -175,7 +175,8 @@ pub struct Limits {
 impl Limits {
     /// Divides `memory`: a half for queries, 3/16 for open requests, an eighth for responses, and a
     /// sixteenth each for arriving requests, the page cache and files. JSON can need 16 times its
-    /// size when it is open. When a part is too small for one request or file, the queries have less.
+    /// size when it is open. When a part is too small for one request or file, or for three of the
+    /// largest answers, the queries have less.
     /// They also give the memory for loads: five bodies, and [`LOAD_PAGES`] bodies for the new pages
     /// of the one that runs. That one takes the place of a file too, so its memory counts.
     pub fn new(memory: u64) -> Self {
@@ -193,6 +194,9 @@ impl Limits {
         let load = memory.saturating_sub(128 * MIB) / 64;
         let load = load.clamp(2 * MIB, MAX_LOAD) / MIB * MIB;
         let missing = missing + 5 * load + (LOAD_PAGES * load).saturating_sub(FILE_WORK);
+        // Two tokens and an admin can each have the largest answer at the same time.
+        let responses = (memory / 8).max(3 * MAX_RESPONSE as u64);
+        let missing = missing + (responses - memory / 8);
         let for_queries = for_queries.saturating_sub(missing).max(16 * MIB);
         // An export has half of the memory of a query, because it keeps no rows.
         let exports = (query_places / 2).clamp(1, 2);
@@ -208,7 +212,7 @@ impl Limits {
         // Four tokens can fill the places of the others, but not those of an admin.
         let quarter = |all: usize| Room::new(all, all / 8 * 7, all / 32 * 7);
         let open = kib(memory / 256 * 3).max(request);
-        let responses = kib(memory / 8).max(2 * response);
+        let responses = kib(responses);
         let (queries, transfers) = (query_places, transfers as usize);
         let for_others = queries.saturating_sub(1).max(1);
         // In the order of `Kind`.
@@ -222,7 +226,8 @@ impl Limits {
             Room::new(MAX_WRITES, MAX_WRITES - 8, MAX_WRITES / 2),
             Room::new(transfers, transfers, (transfers / 2).max(1)),
             Room::new(file_places as usize, file_places as usize, file_places as usize),
-            Room::new(responses, responses - response, response.max((responses - response) / 2)),
+            // One token has at most a half of what the others share.
+            Room::new(responses, responses - response, (responses - response) / 2),
             // Four tokens can send the largest load, and an admin too, so none waits for another.
             Room::new(5 * kib(load), 4 * kib(load), kib(load)),
             Room::new(exports, exports, 1),
@@ -501,7 +506,7 @@ mod tests {
                     held.push(place);
                 }
                 assert!(!held.is_empty(), "{kind:?} with {memory} MiB");
-                let is_small = matches!(kind, Kind::Queries | Kind::Responses) && memory < 512;
+                let is_small = matches!(kind, Kind::Queries) && memory < 512;
                 let other = limits.take(&user("other"), kind, one).await;
                 assert!(other.is_some() || is_small, "{kind:?} with {memory} MiB");
                 let admin = limits.take(&user("admin"), kind, one).await;
@@ -511,6 +516,31 @@ mod tests {
                     "{kind:?} with {memory} MiB"
                 );
             }
+        }
+    }
+
+    /// Many small answers of one token leave a half for the others, who then do not wait at all.
+    #[tokio::test(start_paused = true)]
+    async fn one_token_has_at_most_half_of_the_memory_for_answers() {
+        for memory in [256, 300, 384, 512, 1024, 16 << 10] {
+            let limits = Limits::new(memory * MIB);
+            let room = &limits.rooms[Kind::Responses as usize];
+            let all = room.others.available_permits();
+            assert!(room.share >= MAX_RESPONSE / KIB, "{memory} MiB");
+            let greedy = limits.user("greedy", false);
+            let mut held = Vec::new();
+            while let Some(place) = limits.take(&greedy, Kind::Responses, 256).await {
+                held.push(place);
+            }
+            assert!(held.len() * 256 <= all / 2, "{} with {memory} MiB", held.len());
+            let start = tokio::time::Instant::now();
+            for name in ["other", "admin"] {
+                let user = limits.user(name, name == "admin");
+                let place = limits.take_bytes(&user, Kind::Responses, MAX_RESPONSE).await;
+                assert!(place.is_some(), "{name} with {memory} MiB");
+                held.extend(place);
+            }
+            assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB");
         }
     }
 

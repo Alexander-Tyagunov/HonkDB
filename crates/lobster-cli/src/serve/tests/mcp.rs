@@ -575,6 +575,47 @@ async fn a_query_ends_at_its_time_and_one_client_cannot_take_all_places() {
     Arc::into_inner(server).unwrap().stop().await;
 }
 
+/// The writes of one client wait for a long one. They must not hold what the others need to read.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_writes_do_not_stop_the_reads_of_another_client() {
+    // It has 256 MiB, which is the smallest server.
+    let server = Arc::new(Server::start().await);
+    let long = server.db.write().unwrap();
+    let calls: Vec<_> = (0..8)
+        .map(|i| {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                let changes = insert(&format!("{i}"));
+                ask(&server, &server.tokens[Role::Write as usize], "write", &changes).await
+            })
+        })
+        .collect();
+    sleep(Duration::from_millis(500)).await;
+    let token = &server.tokens[Role::Read as usize];
+    let query = json!({ "query": "items | agg count()" });
+    for _ in 0..5 {
+        for tool in ["query", "describe"] {
+            let start = Instant::now();
+            let args = if tool == "query" { query.clone() } else { json!({}) };
+            let body = ask_all(&server, token, tool, &args).await;
+            assert!(!body.contains("\"isError\":true"), "{tool}: {body}");
+            assert!(start.elapsed() < Duration::from_secs(1), "{tool}: {:?}", start.elapsed());
+        }
+        let start = Instant::now();
+        let answer = server.send(Role::Read, "POST", "/v1/query", &query.to_string()).await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    }
+    assert!(calls.iter().all(|call| !call.is_finished()), "a write did not wait");
+    drop(long);
+    for call in calls {
+        let (status, body) = call.await.unwrap();
+        assert!(status == 200 && body.contains("inserted_ids"), "{status} {body}");
+    }
+    assert_eq!(server.count(), "8");
+    Arc::into_inner(server).unwrap().stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_known_host_reaches_the_tools() {
     let server = Server::start().await;

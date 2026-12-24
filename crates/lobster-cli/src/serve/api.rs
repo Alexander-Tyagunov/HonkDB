@@ -41,6 +41,9 @@ use crate::{describe, log, mcp, owner};
 
 const DEFAULT_ROWS: usize = 1000;
 pub(super) const MAX_ROWS: usize = 100_000;
+/// The memory for the answer to an agent. A tool gives about 40,000 bytes, and each quote needs two in
+/// the message. A longer answer, such as an error with a long `id`, takes its memory at the end.
+const AGENT_ANSWER: usize = 256 << 10;
 const TOOL_ERROR: &[u8] = b"\"isError\":true";
 
 pub struct App {
@@ -329,15 +332,22 @@ impl App {
                 .await
             }
             Route::Mcp => {
-                let length = body.len();
                 let (rest, arguments) = mcp::split(body).map_err(|error| errors::wrong(&error))?;
-                let kind = if arguments.is_write { Kind::Writes } else { Kind::Queries };
-                let places = mcp::Held::new((held, take(kind).await?));
-                // A tool can write, so the answer has its memory before the tool runs. It has at
-                // most the ids for this body, and one text of 1 MiB with each quote as `\"`.
-                let bytes = length + (2 << 20);
-                let memory = self.limits.take_bytes(&user, Kind::Responses, bytes).await;
-                let memory = memory.ok_or_else(Reply::busy)?;
+                let is_write = arguments.is_write;
+                // A write can wait long for another one, so it takes the memory for its answer after
+                // its work, as in `/v1/write`. A query takes it first, because the others need its
+                // place while it waits for the memory.
+                let memory = match is_write {
+                    true => None,
+                    false => {
+                        let memory =
+                            self.limits.take_bytes(&user, Kind::Responses, AGENT_ANSWER).await;
+                        Some(memory.ok_or_else(Reply::busy)?)
+                    }
+                };
+                let held = Arc::new(held);
+                let place = take(if is_write { Kind::Writes } else { Kind::Queries }).await?;
+                let places = mcp::Held::new((Arc::clone(&held), place));
                 if rest.len() > mcp::MAX_REST {
                     let max = mcp::MAX_REST >> 10;
                     let message = format!("a message without its arguments can have {max} KiB");
@@ -355,7 +365,14 @@ impl App {
                     let check = tokio::task::spawn_blocking(move || app.stop_after_failed_sync());
                     let _ = check.await;
                 }
-                Ok(reply.memory(Memory::Has(memory)))
+                // The work is done, so this is the last owner of the memory for the body.
+                let held = Arc::into_inner(held).flatten().filter(|_| is_write);
+                let has_enough = reply.body.len() <= AGENT_ANSWER;
+                Ok(match (memory.filter(|_| has_enough), held) {
+                    (Some(memory), _) => reply.memory(Memory::Has(memory)),
+                    (None, Some(held)) => reply.memory(Memory::Saved(held)),
+                    (None, None) => reply,
+                })
             }
         }
     }

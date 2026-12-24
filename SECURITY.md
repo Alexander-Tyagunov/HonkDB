@@ -93,10 +93,8 @@ It does not stop an attack that fills your network. Let only the addresses in th
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
 others there. They then get "503" after 10 seconds. A body that arrives slowly has no place for a
 query, a write or a file yet, and takes only the memory for the bytes that are here. Four tokens or more that send
-large bodies at the same time can still delay the others. An `admin` token has its own places.
-
-**Open:** a query over `/mcp` takes its place before it reserves the memory for its answer. The order must be the other way
-round. Until a version corrects this, do not open a server to a network that you do not trust.
+large bodies at the same time can still delay the others. An `admin` token has its own places. One token has at most half
+of the memory for answers that the tokens without the role `admin` share.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at

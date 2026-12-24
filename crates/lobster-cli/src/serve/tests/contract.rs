@@ -4,7 +4,7 @@ use std::net::{Ipv6Addr, SocketAddr};
 
 use tokio::net::TcpListener;
 
-use super::super::limits::{Kind, MAX_RESPONSE};
+use super::super::limits::{Kind, MAX_RESPONSE, SMALL_RESPONSE};
 use super::*;
 
 /// Returns the head in small letters, and the body.
@@ -328,7 +328,8 @@ async fn a_busy_server_says_so_but_never_after_a_write() {
     for (name, kind, count) in [
         ("a", Kind::Responses, MAX_RESPONSE >> 10),
         ("b", Kind::Responses, MAX_RESPONSE >> 10),
-        ("c", Kind::Exports, 1),
+        ("c", Kind::Responses, MAX_RESPONSE >> 10),
+        ("d", Kind::Exports, 1),
     ] {
         let user = limits.user(name, true);
         taken.push(limits.take(&user, kind, count).await.unwrap());
@@ -340,13 +341,24 @@ async fn a_busy_server_says_so_but_never_after_a_write() {
     let check = format!("lobster-request-check: {}\r\n", "0a".repeat(16));
     let head = format!("{}{check}", server.login(Role::Read));
     let export = whole(&server, request("POST", "/v1/export", &head, r#"{"query": "items"}"#));
-    let ((status, answer), (busy, _)) = tokio::join!(write, export);
+    // An agent also gets the answer to its write, but a query does not run.
+    let call = |name: &str, arguments: Json| {
+        rpc("tools/call", &json!({ "name": name, "arguments": arguments }))
+    };
+    let agent = call("write", json!({ "changes": changes }));
+    let agent = server.send(Role::Write, "POST", "/mcp", &agent);
+    let read = call("query", json!({ "query": "items" }));
+    let read = server.send(Role::Read, "POST", "/mcp", &read);
+    let ((status, answer), (busy, _), agent, read) = tokio::join!(write, export, agent, read);
+    assert_eq!(agent.0, 200, "{}", agent.1);
+    assert!(agent.1.len() > SMALL_RESPONSE && agent.1.contains("inserted_ids"), "{}", agent.1);
+    assert_eq!(read.0, 503, "{}", read.1);
     // Also this answer tells to which request it belongs.
     assert!(busy.starts_with("http/1.1 503") && busy.contains(check.trim_end()), "{busy}");
     assert_eq!(status, 200, "{answer}");
     let answer: Json = serde_json::from_str(&answer).unwrap();
     assert_eq!(answer["inserted_ids"].as_array().unwrap().len(), 5000);
-    assert_eq!(server.count(), "5000");
+    assert_eq!(server.count(), "10000");
     drop(taken);
     server.stop().await;
 }
