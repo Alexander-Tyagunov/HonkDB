@@ -392,3 +392,34 @@ async fn a_query_ends_at_its_time_and_one_client_cannot_take_all_places() {
     assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
     Arc::into_inner(server).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn there_are_no_sessions_and_no_large_bodies() {
+    let server = Server::start().await;
+    let login = server.login(Role::Read);
+    let info = json!({
+        "protocolVersion": "2025-11-25", "capabilities": {},
+        "clientInfo": { "name": "test", "version": "1" },
+    });
+    let start = request("POST", "/mcp", &login, &rpc("initialize", &info));
+    let answer = raw(&server, &start).await.to_lowercase();
+    assert!(answer.starts_with("http/1.1 200"), "{answer}");
+    assert!(!answer.contains("mcp-session-id"), "{answer}");
+    // Nobody can open a stream that stays, or end the session of another client.
+    let session = format!("Mcp-Session-Id: 1\r\nAccept: text/event-stream\r\n{login}");
+    for method in ["GET", "DELETE"] {
+        let answer = raw(&server, &request(method, "/mcp", &session, "")).await;
+        assert!(answer.starts_with("HTTP/1.1 405"), "{method}: {answer}");
+    }
+    // The server says no before it reads the body.
+    let head = format!("{login}Content-Length: {}\r\n", 5 << 20);
+    let large = format!("POST /mcp HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{head}\r\n");
+    let answer = raw(&server, &large).await;
+    assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+    let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    let answer = raw(&server, &request("POST", "/mcp", &login, &deep)).await;
+    assert!(answer.starts_with("HTTP/1.1 4"), "{answer}");
+    let (status, _) = ask(&server, &server.tokens[0], "describe", &json!({})).await;
+    assert_eq!(status, 200);
+    server.stop().await;
+}
