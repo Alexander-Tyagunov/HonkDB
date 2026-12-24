@@ -158,6 +158,35 @@ They do not read the folders in `docs/`, such as `docs/sdk`. They compare no ans
 - Use the demo shop or a small file that the page makes, so the reader gets the same answer.
 - Copy an error text from the output of the program. Do not write it from memory.
 
+### Run marked examples
+
+`scripts/examples.py` runs the examples that have a mark, and no others. It runs only on macOS, and
+`scripts/check-all.sh` does not call it. To mark an example, read it and add its page and its exact command to
+`scripts/examples.json`, in the order of the page. A person must confirm each new or changed mark before the runner
+runs it. When the example changes, the mark does not fit any more, and the runner stops.
+
+This shows the marks and starts nothing:
+
+```bash
+python3 scripts/examples.py list
+```
+
+This runs them with `target/debug/lobster`, which must exist:
+
+```bash
+python3 scripts/examples.py run
+```
+
+- The only program is `lobster`, with the commands and options in `COMMANDS` of the runner. It refuses everything else,
+  also each character that means something to a shell. One bad mark stops all of them before the first one runs.
+- The runner starts the program itself, and not through a shell. `PATH` has only this program, `HOME` is a new empty
+  folder, and the environment has only `PATH`, `HOME` and `TMPDIR`.
+- The sandbox of macOS blocks the network and the start of other programs. The example writes only to the folder of its
+  run, and cannot read the content of `/Users`, `/Volumes` and other temporary folders. It can still read files of the
+  system. Without the sandbox, nothing runs.
+- After 60 s, the runner stops the example and its group of processes.
+- When a protection refuses an example, do not try it in another form. Ask the owner.
+
 ## Before you commit
 
 1. Read the text aloud. Rewrite a sentence that you would not say to a colleague.

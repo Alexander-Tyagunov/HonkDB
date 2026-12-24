@@ -4,6 +4,7 @@
 //! has a limit, and shows characters that a person cannot see.
 
 mod answer;
+mod docs;
 mod quota;
 mod split;
 mod tools;
@@ -164,7 +165,7 @@ impl Server {
 
     /// The tools that the client can use, always in the same order.
     fn tools(&self, client: &Client) -> Vec<Tool> {
-        let mut list = vec![tools::describe(), tools::query(), tools::read_file()];
+        let mut list = vec![tools::describe(), tools::query(), tools::read_file(), tools::docs()];
         let access = client.author.access.as_ref();
         let can_write = |access| self.db.read_as(Some(access)).is_ok_and(|view| view.can_write());
         if client.role >= Role::Write && access.is_none_or(can_write) {
@@ -211,6 +212,10 @@ impl Server {
                 let FileArgs { collection, id, field, from } = parse(args)?;
                 let place = Place { collection, id, field };
                 Ok(place.read_json(&view()?, from.unwrap_or(0), MAX_ANSWER)?)
+            }
+            "docs" => {
+                let request: docs::Request = parse(args)?;
+                Ok(visible::json(request.answer().map_err(Error::from)?.to_string()))
             }
             "write" => match author {
                 Some(author) => {

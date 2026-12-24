@@ -25,7 +25,8 @@ memory.
 | A file to import | 256 MiB and 50 million cells. An `.xls` file: 32 MiB. Divide a larger one | `limits.rs` of the import |
 | A sheet to export | 1,048,575 records and 16,384 columns, as in Excel. CSV and JSON have no limit | |
 
-An import is one commit: all of the file is saved, or nothing.
+An import is one commit: all of the file is saved, or nothing. [Parallel use](parallel-use.md) explains the limits for
+readers and programs.
 
 The step `cast … to choice … or empty` compares each text that is not in the list with the names of the list. An import with many such
 texts and a long list of choices takes longer.

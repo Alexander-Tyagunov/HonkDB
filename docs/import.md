@@ -51,6 +51,10 @@ lobster import my.lobster shop.xlsx > shop.recipe
 lobster import my.lobster shop.xlsx --recipe shop.recipe
 ```
 
+A program that adds many records through the server uses
+[`/v1/load`](api/README.md#a-new-collection-and-labels-in-a-load). It can create a collection and link the new records
+to each other. This part of the API is a draft.
+
 An import is one transaction. After an error, the database is as before, and the error names the tab, the
 step and the row.
 
@@ -125,7 +129,9 @@ In a CSV file, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it
 a formula. Phone numbers such as `+46 70 123` stay as they are. An Excel file keeps all texts as they are,
 because it knows that they are text.
 
-A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer number becomes a text.
+A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer whole number or decimal becomes a text. A
+`float` stays a number, and Excel shows at most 15 digits of it. CSV and JSON have all digits of a `float`, so a field
+with the type `float` gets the same number back.
 
 ## Limits
 
