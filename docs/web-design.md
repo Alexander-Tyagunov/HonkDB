@@ -108,6 +108,20 @@ another program: the first one after it took the port. It has the cookie and the
 - TLS 1.3 with one exact certificate. This is the pinning of RFC 7858, section 4.2, with the complete certificate in
   place of the hash of its key. `rustls` checks the signature of the handshake. There is no trust on first use.
 
+Each request has a new random value in `Lobster-Request-Check`, and the server repeats it in its answer. When the value is
+missing or different, `lobster web` closes the connection and does not use the answer. So a connection with one answer too many
+cannot show a person the data of another one. A read on a connection that was open before goes out one more time on a new
+connection. A write never does, and its result is then unknown.
+
+## Files
+
+A process of its own reads each uploaded file and writes each exported one. `lobster web` starts its own program for this, with
+an empty environment, and sets the limits before the program reads a byte. The parent does not trust the result: it accepts
+only changes to the collections of the recipe, and only to insert and update records, and to make a collection or an index.
+
+The browser sends the file again with each step. So no upload waits on the disk between two steps, and nobody must remove it
+later. The names of the files are in no path, no log and no process list.
+
 ## A known browser
 
 After a sign-in, a browser gets a cookie with HMAC-SHA-256 over the name and a random number. It only selects the queue and the counter

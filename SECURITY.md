@@ -92,7 +92,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **It checks the database server before it sends a token.** With a Unix socket, the system must say that the
   same user runs the server. With TLS, the server must have one exact certificate and its private key. There is
   no option without a check.
-
+- **It uses only the answer to its own request.** Each request to the database server has a random value that the answer must
+  repeat. So one person does not get the answer for another one.
 - **Each start has a new address**, `http://LABEL.localhost:PORT/`, with 128 random bits in the label. What another
   program with this port left in the browser (a service worker, a cookie, an open tab) belongs to another address.
   Each other name gets 421, and the answer does not tell the label. The label is on the terminal, and in no log.
