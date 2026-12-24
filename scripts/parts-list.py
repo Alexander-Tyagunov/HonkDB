@@ -59,7 +59,7 @@ def main(programs, wants_licenses):
 
     order = sorted(found, key=reference)
     if wants_licenses:
-        write_licenses([packages[id] for id in order if packages[id]["source"]])
+        write_licenses([packages[id] for id in order])
         return
     parts = {
         "bomFormat": "CycloneDX",
@@ -82,13 +82,16 @@ def write_licenses(packages):
         name = f"{package['name']} {package['version']} ({package['license']})"
         folder = pathlib.Path(package["manifest_path"]).parent
         files = [f for f in folder.rglob("*") if f.is_file()
-                 and re.match(r"(un)?licen[cs]e|copying|copyright|notice|ofl", f.name, re.I)
+                 and re.search(r"licen[cs]e|^(copying|copyright|notice|ofl|ufl|hack-)", f.name, re.I)
                  and f.suffix not in (".rs", ".c", ".h", ".py")]
         for file in files:
             text = file.read_text(errors="replace").strip()
             texts.setdefault(text, set()).add(name)
-        if not files:
-            texts.setdefault("(The package has no file with its license.)", set()).add(name)
+        # The license of this project is a file of its own in the release.
+        if not files and package["source"]:
+            authors = ", ".join(package["authors"]) or "the authors of the project"
+            text = f"No file with the license. Copyright: {authors}, {package['repository']}"
+            texts.setdefault(text, set()).add(name)
     for text, names in sorted(texts.items(), key=lambda item: sorted(item[1])):
         print("=" * 80, *sorted(names), "-" * 80, text, "", sep="\n")
 
