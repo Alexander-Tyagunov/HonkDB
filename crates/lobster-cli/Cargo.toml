@@ -17,6 +17,7 @@ path = "src/main.rs"
 lobster-core.workspace = true
 lobster-import.workspace = true
 anyhow.workspace = true
+argon2.workspace = true
 clap.workspace = true
 aws-lc-rs.workspace = true
 zeroize.workspace = true

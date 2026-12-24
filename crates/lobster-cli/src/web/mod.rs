@@ -9,6 +9,8 @@ mod guard;
 mod identity;
 mod pages;
 mod password;
+mod places;
+mod ports;
 mod proofs;
 mod route;
 mod secret;
@@ -19,17 +21,16 @@ mod throttle;
 mod upstream;
 
 use std::io::{self, Write};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
@@ -43,6 +44,8 @@ use accounts::Accounts;
 use api::App;
 use guard::Site;
 use identity::Server;
+use places::{Place, Places};
+use ports::Ports;
 use upstream::Upstream;
 
 const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -67,7 +70,7 @@ pub struct Args {
     /// The certificate of `lobster serve` as a PEM file. No other server gets a token
     #[arg(long, requires = "server")]
     server_cert: Option<PathBuf>,
-    /// The address and the port for browsers on this computer
+    /// The port for browsers on this computer. The app always uses both 127.0.0.1 and `::1`
     #[arg(long, default_value = "127.0.0.1:7700")]
     listen: SocketAddr,
     /// The certificate chain for browsers as a PEM file
@@ -98,15 +101,13 @@ pub fn run(args: Args) -> Result<()> {
         .max_blocking_threads(16)
         .build()?;
     let result = runtime.block_on(async {
-        let listener = TcpListener::bind(args.listen)
-            .await
-            .with_context(|| format!("cannot listen on {}", args.listen))?;
+        let ports = Ports::open(args.listen.port())?;
         let label = hex(&random::<16>()?);
-        let site = Site::new(listener.local_addr()?.port(), tls.is_none().then_some(&label));
+        let site = Site::new(ports.port(), tls.is_none().then_some(&label));
         // Not in the log: a log can go to other people and programs.
         writeln!(io::stdout(), "Open this address in a browser: {}", site.address())?;
         let app = App::new(site, accounts, Upstream::new(server), Limits::new(MEMORY));
-        serve(listener, tls, app, stop_signal()).await
+        serve(ports, tls, app, stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();
@@ -116,6 +117,10 @@ pub fn run(args: Args) -> Result<()> {
 /// Other computers cannot connect, also not with TLS, until `lobster serve` follows the rules
 /// SRV-11, SRV-14, SRV-16, SRV-17 and SRV-24.
 fn check_listen(listen: SocketAddr) -> Result<()> {
+    if !cfg!(unix) {
+        // Another program could share the port there.
+        bail!("lobster web works only on macOS and Linux");
+    }
     if !listen.ip().is_loopback() {
         bail!(
             "{listen} is open to other computers. lobster web works only on this computer until \
@@ -123,11 +128,14 @@ fn check_listen(listen: SocketAddr) -> Result<()> {
              serve. TLS does not change this. Use 127.0.0.1"
         );
     }
+    if ![IpAddr::from(Ipv4Addr::LOCALHOST), Ipv6Addr::LOCALHOST.into()].contains(&listen.ip()) {
+        bail!("a browser does not look for the app at {}. Use 127.0.0.1", listen.ip());
+    }
     Ok(())
 }
 
 async fn serve(
-    listener: TcpListener,
+    mut ports: Ports,
     tls: Option<Tls>,
     app: App,
     stop: impl Future<Output = ()>,
@@ -135,43 +143,55 @@ async fn serve(
     let (app, tls) = (Arc::new(app), tls.map(Arc::new));
     let scheme = if tls.is_some() { "https" } else { "http" };
     log::line(&serde_json::json!({
-        "event": "start", "address": format!("{scheme}://{}", listener.local_addr()?)
+        "event": "start", "address": format!("{scheme}://127.0.0.1:{}", ports.port())
     }));
     let look = tokio::spawn(look(Arc::clone(&app), tls.clone()));
     let (stopping, _) = watch::channel(false);
+    let places = Arc::<Places>::default();
     let mut connections = JoinSet::new();
     tokio::pin!(stop);
-    loop {
+    let failure = loop {
         let accepted = tokio::select! {
-            accepted = listener.accept() => accepted,
-            () = &mut stop => break,
+            accepted = ports.accept() => accepted,
+            () = &mut stop => break None,
             Some(_) = connections.join_next() => continue,
         };
-        let Ok((stream, from)) = accepted else {
-            // Usually there are too many open files. Some connections must end first.
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            continue;
+        let (stream, from) = match accepted {
+            Ok(accepted) => accepted,
+            Err(error) => break Some(error),
         };
         let from = from.ip();
-        let Some(place) = app.limits.connection(from) else { continue };
+        let Some(place) = places.enter() else { continue };
         let _ = stream.set_nodelay(true);
         let (app, acceptor) = (Arc::clone(&app), tls.as_ref().map(|tls| tls.acceptor()));
         let stops = stopping.subscribe();
         connections.spawn(async move {
-            let _place = place;
-            match acceptor {
-                None => connection(stream, from, app, stops).await,
-                Some(acceptor) => {
-                    let handshake = tokio::time::timeout(HEAD_TIME, acceptor.accept(stream));
-                    if let Ok(Ok(stream)) = handshake.await {
-                        connection(stream, from, app, stops).await;
+            let work = async {
+                match acceptor {
+                    None => connection(stream, from, app, &place, stops).await,
+                    Some(acceptor) => {
+                        let handshake = tokio::time::timeout(HEAD_TIME, acceptor.accept(stream));
+                        if let Ok(Ok(stream)) = handshake.await {
+                            connection(stream, from, app, &place, stops).await;
+                        }
                     }
                 }
+            };
+            tokio::select! {
+                () = work => {}
+                () = place.taken() => {}
             }
         });
-    }
-    drop(listener);
+    };
     look.abort();
+    if let Some(error) = failure {
+        // A browser can now reach another program at this port, so nothing here can continue.
+        app.sessions.clear();
+        connections.shutdown().await;
+        log::line(&serde_json::json!({ "event": "stop", "error": format!("{error:#}") }));
+        return Err(error);
+    }
+    drop(ports);
     stopping.send_replace(true);
     let all = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(STOP_TIME, all).await;
@@ -190,13 +210,18 @@ async fn look(app: Arc<App>, tls: Option<Arc<Tls>>) {
     }
 }
 
-async fn connection<S>(stream: S, from: IpAddr, app: Arc<App>, mut stops: watch::Receiver<bool>)
-where
+async fn connection<S>(
+    stream: S,
+    from: IpAddr,
+    app: Arc<App>,
+    place: &Arc<Place>,
+    mut stops: watch::Receiver<bool>,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let service = service_fn(move |request| {
-        let app = Arc::clone(&app);
-        async move { Ok::<_, std::convert::Infallible>(api::answer(app, from, request).await) }
+        let (app, place) = (Arc::clone(&app), Arc::clone(place));
+        async move { Ok::<_, std::convert::Infallible>(api::answer(app, from, place, request).await) }
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())

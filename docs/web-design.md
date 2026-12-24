@@ -33,8 +33,8 @@ It also replaces the token of the server:
 3. The old token goes away.
 
 After a stop before 2, the old password works. After a stop between 2 and 3, the new password works. In both cases there is one token
-too much, and the next sign-in of this person removes it. The file `DB.web-accounts.new` is the lock during 1 and 2. When a
-stop leaves it there, the sign-in still works, but a change of the password gives an error until the owner deletes the file.
+too much, and the next sign-in of this person removes it. A lock of the operating system on `DB.web-accounts.lock` holds
+during 1 and 2. The system gives it back when the program ends, so a crash blocks no later change.
 
 ## The session
 
@@ -52,13 +52,27 @@ time, for 30 seconds, in one session.
 
 | DPoP, RFC 9449 | Here | Reason |
 | --- | --- | --- |
-| The browser signs each request | It signs once for each load of the page, and then sends the proof | A script in the page could use the key in both designs. The proof is never in the storage. It can be stolen only from the memory of the page, or from the connection, which stays on this computer or has TLS |
+| The browser signs each request | It signs once for each load of the page and at least every 15 minutes, and then sends the proof | A script in the page could use the key in both designs. The proof is never in the storage. It can be stolen only from the memory of the page, or from the connection, which stays on this computer or has TLS |
 | The proof is a JWT with `typ`, `alg` and `jwk` | A fixed text without a choice of the algorithm | There is one algorithm, so no parser and no attack on `alg`. The key comes from the session and never from the request |
 | `htm` and `htu` name the method and the address | The origin only | The signature is good for one route, `/api/resume` |
 | `iat` and `jti` against a second use | A challenge from the server, one time and 30 s | It does the work of the `nonce` of section 8, and needs no equal clocks |
 | `ath` binds an access token | The challenge exists only in the session of the cookie | There is no access token in the browser |
 
-A review must decide if a signature for each request is worth its cost. It would make the proof unnecessary.
+**This is weaker than DPoP if the proof itself leaks.** Somebody with the cookie and the proof can then send requests until the
+proof ends. With DPoP, a stolen signature works for one request only. These limits make the time short:
+
+- Each load of the page gets its own proof, and it works only with the cookie of its session.
+- A proof ends 15 minutes after its start. A use does not make it longer. The page gets a new one after 13 minutes, with a new
+  challenge, before its next request.
+- A new proof does not count as a use of the session, so a page that nobody touches still loses its session after 30 minutes.
+- The proof is only in the header of requests to the address of the page. It is never in an address or in the storage.
+
+## When the server is gone
+
+After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
+says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. One request can still go to
+another program: the first one after it took the port. It has the cookie and the proof of a session that ended with
+`lobster web`, and the content of the request.
 
 ## The database server
 

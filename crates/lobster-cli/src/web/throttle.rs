@@ -1,8 +1,11 @@
 //! Makes guessing slow, without a way to lock a person out.
 //!
-//! Each wrong password makes the next try wait longer, for the name and for the address. A stranger
-//! who guesses at the name of a person would make this person wait too. Thus a browser that signed in
-//! once gets a cookie, which is valid only for this name, and has its own waiting time.
+//! Each wrong password makes the next try for this name wait longer. A stranger who guesses at the
+//! name of a person would make this person wait too. Thus a browser that signed in once gets a cookie,
+//! which is valid only for this name, and has its own waiting time.
+//!
+//! There is no count for an address: all browsers of this computer have the same one, so one program
+//! could stop everybody. The places in `api::Lane` limit the checks of all names together.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -14,8 +17,6 @@ use crate::token::hex;
 
 /// So many wrong passwords are free, because people make mistakes.
 const FREE: u32 = 5;
-/// An address can have several people behind it.
-const FREE_FOR_ADDRESS: u32 = 20;
 /// Nobody waits longer than this for the next try.
 pub const LONGEST: Duration = Duration::from_secs(60);
 /// After this time without a try, the wrong passwords are forgotten.
@@ -26,7 +27,6 @@ const MOST: usize = 20_000;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Who {
     Name(String),
-    Address(String),
     /// A browser that signed in with this name before.
     Browser(String),
 }
@@ -71,26 +71,29 @@ impl Throttle {
             }
             count.wrong = count.wrong.saturating_add(1);
             count.last = now;
-            let free = if matches!(one, Who::Address(_)) { FREE_FOR_ADDRESS } else { FREE };
-            if count.wrong >= free {
-                let seconds = 1_u64 << (count.wrong - free).min(6);
+            if count.wrong >= FREE {
+                let seconds = 1_u64 << (count.wrong - FREE).min(6);
                 count.next = now + Duration::from_secs(seconds).min(LONGEST);
             }
         }
         Ok(())
     }
 
-    /// The password was correct. The address keeps its count: one good account must not permit
-    /// endless guesses at others.
+    /// The password was correct.
     pub fn succeed(&self, who: &[Who]) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         for one in who {
-            if let Who::Address(_) = one {
-                if let Some(count) = all.get_mut(one) {
-                    count.wrong = count.wrong.saturating_sub(1);
-                }
-            } else {
-                all.remove(one);
+            all.remove(one);
+        }
+    }
+
+    /// The server was too busy to look at the password, so this was not a try.
+    pub fn cancel(&self, who: &[Who]) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for one in who {
+            if let Some(count) = all.get_mut(one) {
+                count.wrong = count.wrong.saturating_sub(1);
+                count.next = count.last;
             }
         }
     }
@@ -125,7 +128,7 @@ mod tests {
     #[test]
     fn guesses_get_slow_but_a_known_browser_does_not_wait_for_them() {
         let (throttle, mut now) = (Throttle::default(), Instant::now());
-        let stranger = [Who::Name("anna".into()), Who::Address("192.0.2.1".into())];
+        let stranger = [Who::Name("anna".into())];
         let mut tries = 0;
         let end = now + Duration::from_secs(24 * 60 * 60);
         while now < end {
@@ -141,6 +144,20 @@ mod tests {
         let _ = throttle.enter_at(&stranger, now);
         assert!(throttle.enter_at(&stranger, now).is_err());
         assert!(throttle.enter_at(&[Who::Browser("b".into())], now).is_ok());
+    }
+
+    #[test]
+    fn a_busy_server_does_not_count_as_a_wrong_password() {
+        let (throttle, now) = (Throttle::default(), Instant::now());
+        let anna = [Who::Name("anna".into())];
+        for _ in 0..100 {
+            throttle.enter_at(&anna, now).unwrap();
+            throttle.cancel(&anna);
+        }
+        for _ in 0..FREE {
+            throttle.enter_at(&anna, now).unwrap();
+        }
+        assert!(throttle.enter_at(&anna, now).is_err());
     }
 
     #[test]

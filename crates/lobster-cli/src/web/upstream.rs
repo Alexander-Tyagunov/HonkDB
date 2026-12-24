@@ -74,24 +74,28 @@ impl Upstream {
     }
 
     /// Sends one request. The error has no text from the server and no token.
+    ///
+    /// `may_go` runs directly before the first byte. When it returns `false`, nothing goes out, and
+    /// the result is `None`: a session can end while a connection opens.
     pub async fn send(
         &self,
         call: Call,
         token: &ServerToken,
         body: &[u8],
         limits: &Limits,
-    ) -> Result<Answer> {
+        may_go: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Answer>> {
         // The server can close an old connection at each moment. Then nobody knows if it did a
         // write, so a write gets a new connection and is never sent two times.
         let old = if call == Call::Write { None } else { self.idle() };
         if let Some(stream) = old
-            && let Ok(answer) = self.exchange(stream, call, token, body, limits).await
+            && let Ok(answer) = self.exchange(stream, call, token, body, limits, may_go).await
         {
             return Ok(answer);
         }
         let stream = tokio::time::timeout(CONNECT_TIME, self.server.connect());
         let stream = stream.await.context("the database server does not answer")??;
-        self.exchange(stream, call, token, body, limits).await
+        self.exchange(stream, call, token, body, limits, may_go).await
     }
 
     async fn exchange(
@@ -101,7 +105,11 @@ impl Upstream {
         token: &ServerToken,
         body: &[u8],
         limits: &Limits,
-    ) -> Result<Answer> {
+        may_go: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Answer>> {
+        if !may_go() {
+            return Ok(None);
+        }
         let work = async {
             let (method, path) = call.address();
             let head = Zeroizing::new(format!(
@@ -121,7 +129,7 @@ impl Upstream {
         if stays_open && idle.len() < MOST_IDLE {
             idle.push((stream, Instant::now()));
         }
-        Ok(answer)
+        Ok(Some(answer))
     }
 }
 

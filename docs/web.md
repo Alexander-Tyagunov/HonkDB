@@ -42,7 +42,8 @@ The second command prints an address such as `http://3f0c…9a.localhost:7700/`.
 new address, so a bookmark does not work. `127.0.0.1:7700` and an old address show only an error. With `--tls-cert`,
 use `https://localhost:7700/`, which does not change.
 
-This works in Chrome 159. Safari and Firefox are not tested.
+Google Chrome is the only supported browser. The tests ran in Chrome 159. Safari and Firefox are not tested. A browser
+without WebCrypto gets no form for the sign-in.
 
 `--socket DIR` is for a server with a Unix socket. `lobster serve` cannot make this socket yet.
 

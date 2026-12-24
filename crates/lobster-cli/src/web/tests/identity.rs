@@ -18,8 +18,8 @@ const TOKEN: &str = "lob_marker";
 async fn send(server: Server) -> Result<u16, String> {
     let token = ServerToken::new(Zeroizing::new(TOKEN.into())).unwrap();
     let upstream = Upstream::new(server);
-    let answer = upstream.send(Call::Look, &token, b"", &Limits::new(256 << 20)).await;
-    answer.map(|answer| answer.status.as_u16()).map_err(|error| format!("{error:#}"))
+    let answer = upstream.send(Call::Look, &token, b"", &Limits::new(256 << 20), &|| true).await;
+    answer.map(|answer| answer.unwrap().status.as_u16()).map_err(|error| format!("{error:#}"))
 }
 
 /// Accepts connections, and saves all that it gets.
@@ -197,6 +197,7 @@ fn only_this_computer_can_connect() {
     let check = |address: &str| crate::web::check_listen(address.parse().unwrap());
     assert!(check("127.0.0.1:7700").is_ok());
     assert!(check("[::1]:7700").is_ok());
+    assert!(check("127.0.0.2:7700").is_err());
     for address in ["0.0.0.0:7700", "[::]:7700", "192.0.2.1:443", "[::ffff:192.0.2.1]:1"] {
         assert!(check(address).unwrap_err().to_string().contains("SRV-24"), "{address}");
     }

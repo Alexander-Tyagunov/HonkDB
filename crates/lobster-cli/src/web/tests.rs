@@ -22,6 +22,7 @@ use super::accounts::{self, Accounts};
 use super::api::App;
 use super::guard::Site;
 use super::identity::{SOCKET, Server};
+use super::ports::Ports;
 use super::proofs::Browser;
 use super::serve;
 use super::upstream::Upstream;
@@ -30,6 +31,7 @@ use crate::token::{self, hex};
 
 mod identity;
 mod requests;
+mod review;
 mod sign_in;
 
 const PASSWORD: &str = "correct horse battery";
@@ -41,6 +43,8 @@ struct Web {
     dir: PathBuf,
     db: PathBuf,
     app_accounts: Accounts,
+    /// The database server answers a new connection after this number of milliseconds.
+    delay: Arc<AtomicU32>,
     /// The servers stop with it.
     _tasks: JoinSet<()>,
 }
@@ -102,17 +106,18 @@ impl Web {
         let behind = inner.local_addr().unwrap();
         tasks.spawn(crate::serve::run_for_test(inner, None, db, path.clone()));
         let socket = dir.join("run");
-        tasks.spawn(bridge(listen(&socket), behind));
+        let delay = Arc::new(AtomicU32::new(0));
+        tasks.spawn(bridge(listen(&socket), behind, Arc::clone(&delay)));
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let ports = Ports::open(0).unwrap();
+        let port = ports.port();
         let upstream = Upstream::new(Server::socket(socket).unwrap());
         let (site, limits) = (Site::new(port, Some(LABEL)), Limits::new(256 << 20));
         let app = App::new(site, Accounts::of(&path), upstream, limits);
         tasks.spawn(async move {
-            serve(listener, None, app, std::future::pending()).await.unwrap();
+            serve(ports, None, app, std::future::pending()).await.unwrap();
         });
-        Self { port, app_accounts: Accounts::of(&path), dir, db: path, _tasks: tasks }
+        Self { port, app_accounts: Accounts::of(&path), dir, db: path, delay, _tasks: tasks }
     }
 
     fn origin(&self) -> String {
@@ -212,10 +217,12 @@ fn listen(dir: &Path) -> UnixListener {
 }
 
 /// Gives the server a socket, until `lobster serve` has its own.
-async fn bridge(listener: UnixListener, to: std::net::SocketAddr) {
+async fn bridge(listener: UnixListener, to: std::net::SocketAddr, delay: Arc<AtomicU32>) {
     loop {
         let (mut from, _) = listener.accept().await.unwrap();
+        let delay = Duration::from_millis(delay.load(Ordering::Relaxed).into());
         tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
             let mut to = TcpStream::connect(to).await.unwrap();
             let _ = copy_bidirectional(&mut from, &mut to).await;
         });

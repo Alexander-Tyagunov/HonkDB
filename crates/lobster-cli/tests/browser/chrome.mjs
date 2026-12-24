@@ -12,6 +12,9 @@ const LOBSTER = path.resolve(import.meta.dirname, "../../../../target", process.
 export const PASSWORD = "test shop sentence 7";
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+// The environment of a developer can have secrets. The programs get only what they need.
+const env = Object.fromEntries(["PATH", "HOME", "TMPDIR"].map((name) => [name, process.env[name] ?? ""]));
+
 const running = new Set();
 const dirs = [];
 const sockets = [];
@@ -24,7 +27,7 @@ export function newDir() {
 
 /** Starts a program, and waits until `find` finds something in its output. */
 async function start(command, args, find, options = {}) {
-  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], ...options });
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env, ...options });
   running.add(child);
   const program = { child, out: "", log: "" };
   child.stdout.on("data", (data) => (program.out += data));
@@ -47,7 +50,7 @@ async function start(command, args, find, options = {}) {
 /** Makes a database with example data and two people, and starts `lobster serve`. */
 export async function shop() {
   const dir = newDir();
-  const run = (args, input = "") => execFileSync(LOBSTER, args, { cwd: dir, input, stdio: "pipe" });
+  const run = (args, input = "") => execFileSync(LOBSTER, args, { cwd: dir, env, input, stdio: "pipe" });
   run(["demo", "shop.lobster"]);
   for (const [name, role] of [["anna", "write"], ["bo", "read"]]) {
     run(["web-account", "add", "shop.lobster", name, "--role", role, "--from", "-"], PASSWORD);
@@ -55,7 +58,7 @@ export async function shop() {
   const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"];
   const files = ["-keyout", "server-private", "-out", "server-cert"];
   const request = ["req", "-x509", ...curve, "-nodes", "-days", "2", "-subj", "/CN=localhost", ...files];
-  execFileSync("openssl", request, { cwd: dir, stdio: "pipe" });
+  execFileSync("openssl", request, { cwd: dir, env, stdio: "pipe" });
   for (const file of ["server-private", "server-cert"]) fs.chmodSync(path.join(dir, file), 0o600);
   const tls = ["--tls-cert", "server-cert", "--tls-key", "server-private"];
   const address = (program) => program.log.match(/https:\/\/([\d.]+:\d+)/)?.[1];

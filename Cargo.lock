@@ -2350,6 +2350,7 @@ name = "lobster-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "argon2",
  "aws-lc-rs",
  "clap",
  "http-body-util",

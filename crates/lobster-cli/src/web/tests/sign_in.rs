@@ -4,7 +4,6 @@ use std::time::Instant;
 
 use super::*;
 use crate::web::accounts::Command;
-use crate::web::api::{CHECKS, WAITING};
 use crate::web::secret::ServerToken;
 
 /// WEB-07, WEB-08, WEB-18
@@ -161,18 +160,20 @@ async fn an_unknown_name_looks_like_a_wrong_password() {
     assert_eq!((wrong.status, &wrong.body), (strange.status, &strange.body));
     assert!(!wrong.headers.contains_key("set-cookie"));
 
-    let median = |name: &str| {
-        let mut times: Vec<_> = (0..101)
-            .map(|_| {
-                let start = Instant::now();
-                assert!(web.app_accounts.open(name, "a wrong password").unwrap().is_none());
-                start.elapsed().as_secs_f64()
-            })
-            .collect();
+    // The two names take turns, so that other work on the computer slows both.
+    let mut times = [Vec::new(), Vec::new()];
+    for _ in 0..151 {
+        for (name, times) in ["anna", "nobody"].iter().zip(&mut times) {
+            let start = Instant::now();
+            assert!(web.app_accounts.open(name, "a wrong password").unwrap().is_none());
+            times.push(start.elapsed().as_secs_f64());
+        }
+    }
+    let [anna, nobody] = times.map(|mut times| {
         times.sort_by(f64::total_cmp);
-        times[50]
-    };
-    let ratio = median("anna") / median("nobody");
+        times[times.len() / 2]
+    });
+    let ratio = anna / nobody;
     assert!((0.7..1.4).contains(&ratio), "{ratio}");
 }
 
@@ -206,7 +207,7 @@ async fn only_some_checks_of_passwords_run_at_one_time() {
     let anna = web.sign_in("anna").await;
     let known = format!("Cookie: {}\r\n", anna.known);
     let mut tries = JoinSet::new();
-    // They come from one address, so it must wait too. `api::tests` has a test of the places only.
+    // `api::tests` has a test of the number of checks.
     for i in 0..100 {
         let web = Arc::clone(&web);
         tries.spawn(async move { web.try_sign_in(&format!("n{i}"), PASSWORD, "").await.0.status });
@@ -219,10 +220,8 @@ async fn only_some_checks_of_passwords_run_at_one_time() {
     while let Some(status) = tries.join_next().await {
         *counts.entry(status.unwrap()).or_insert(0) += 1;
     }
-    let checked = counts.get(&401).copied().unwrap_or_default();
-    assert!(checked <= CHECKS + WAITING, "{counts:?}");
     assert_eq!(counts.values().sum::<usize>(), 100);
-    assert!(counts.keys().all(|status| [401, 429, 503].contains(status)), "{counts:?}");
+    assert!(counts.keys().all(|status| [401, 503].contains(status)), "{counts:?}");
 }
 
 /// WEB-03, WEB-06, WEB-18
@@ -278,6 +277,8 @@ fn the_accounts_file_has_no_secret_that_somebody_can_use() {
     assert!(swapped.open("anna", PASSWORD).unwrap().is_none());
     let version = changed(&|list| list[0]["version"] = "00".into());
     assert!(version.open("anna", PASSWORD).unwrap().is_none());
+    let memory = changed(&|list| list[0]["work"]["memory_kib"] = 4_000_000_000_u32.into());
+    assert!(memory.open("anna", PASSWORD).is_err());
     let cheap = changed(&|list| list[0]["work"]["passes"] = 0.into());
     assert!(cheap.open("anna", PASSWORD).is_err());
     let endless = changed(&|list| list[0]["work"]["passes"] = 4_000_000_000_u32.into());

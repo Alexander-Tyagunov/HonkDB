@@ -62,6 +62,11 @@ impl Sessions {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Ends the sessions of everybody.
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
     /// Starts a session with new secrets. The client cannot choose them.
     pub fn start(
         &self,
@@ -70,9 +75,9 @@ impl Sessions {
         token: ServerToken,
         public: Vec<u8>,
     ) -> Result<Issued> {
-        let (proofs, proof) = Proofs::new(public)?;
-        let issued = Issued { cookie: hex(&random::<32>()?), proof };
         let now = Instant::now();
+        let (proofs, proof) = Proofs::new(public, now)?;
+        let issued = Issued { cookie: hex(&random::<32>()?), proof };
         let mut all = self.lock();
         all.retain(|_, session| session.is_alive(now));
         let count = all.values().filter(|session| session.name == name).count();
@@ -109,7 +114,7 @@ impl Sessions {
             all.remove(&id);
             return None;
         }
-        if !session.proofs.has(proof) {
+        if !session.proofs.has(proof, now) {
             return None;
         }
         session.used = now;
@@ -138,15 +143,10 @@ impl Sessions {
         self.with(cookie, |session, now| session.proofs.challenge(now).map(Some))
     }
 
-    /// Returns a new proof for a page of the browser that signed in.
+    /// Returns a new proof for a page of the browser that signed in. This is not a use: a page that
+    /// nobody touches must not keep its session.
     pub fn resume(&self, cookie: &str, signed: &Signature<'_>) -> Result<Option<String>> {
-        self.with(cookie, |session, now| {
-            let proof = session.proofs.resume(signed, now)?;
-            if proof.is_some() {
-                session.used = now;
-            }
-            Ok(proof)
-        })
+        self.with(cookie, |session, now| session.proofs.resume(signed, now))
     }
 
     /// The server said that the token is good.
@@ -197,18 +197,39 @@ mod tests {
         let sessions = Sessions::default();
         let one = sessions.start("anna", "1".into(), token(), Vec::new()).unwrap();
         let start = Instant::now();
-        let find = |after| sessions.find_at(&one.cookie, &one.proof, start + after).is_some();
+        // The page gets a new proof in time.
+        let find = |after| {
+            let now = start + after;
+            let proof = sessions.lock().values_mut().next()?.proofs.add(now).unwrap();
+            sessions.find_at(&one.cookie, &proof, now)
+        };
         let step = IDLE - Duration::from_secs(1);
         let mut at = Duration::ZERO;
         while at + step < LONGEST {
             at += step;
-            assert!(find(at), "{at:?}");
+            assert!(find(at).is_some(), "{at:?}");
         }
-        assert!(!find(LONGEST));
+        assert!(find(LONGEST).is_none());
         let two = sessions.start("anna", "1".into(), token(), Vec::new()).unwrap();
         let later = Instant::now() + IDLE + Duration::from_secs(1);
         assert!(sessions.find_at(&two.cookie, &two.proof, later).is_none());
         assert!(sessions.find(&two.cookie, &two.proof).is_none(), "it is gone, and not only late");
+    }
+
+    /// WEB-07, WEB-26
+    #[test]
+    fn a_new_proof_does_not_make_a_session_longer() {
+        use crate::web::proofs::Browser;
+
+        let (sessions, browser) = (Sessions::default(), Browser::new());
+        let one = sessions.start("anna", "1".into(), token(), browser.public()).unwrap();
+        let used = || sessions.lock().values().next().unwrap().used;
+        let before = used();
+        let challenge = sessions.challenge(&one.cookie).unwrap().unwrap();
+        let (origin, signature) = ("http://a", browser.sign("http://a", &challenge));
+        let signed = Signature { origin, challenge: &challenge, signature: &signature };
+        assert!(sessions.resume(&one.cookie, &signed).unwrap().is_some());
+        assert_eq!(used(), before);
     }
 
     /// WEB-26

@@ -273,6 +273,39 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
     pairs.map(|pair| u8::from_str_radix(pair?, 16).ok()).collect()
 }
 
+/// Opens the accounts file, or returns `None` when there is none. It must be a usual file that only
+/// this user can use. The look is at the open file, so nobody can exchange it after the look.
+fn open_own(path: &Path) -> Result<Option<fs::File>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        // A link is an error, and a pipe must not make this wait.
+        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags.bits().cast_signed());
+    }
+    let file = match options.open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        file => file.with_context(|| format!("cannot open {}", path.display()))?,
+    };
+    let data = file.metadata()?;
+    if !data.is_file() {
+        bail!("{} is not a usual file", path.display());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if data.uid() != rustix::process::geteuid().as_raw() {
+            bail!("{} belongs to another user", path.display());
+        }
+        if data.mode() & 0o077 != 0 {
+            bail!("other users can use {0}. Run: chmod 600 {0}", path.display());
+        }
+    }
+    Ok(Some(file))
+}
+
 /// The accounts of a web server that runs. It reads the file again after a change.
 pub struct Accounts {
     db: PathBuf,
@@ -292,24 +325,30 @@ impl Accounts {
         Self { db: db.into(), path: path(db), loaded: Mutex::default() }
     }
 
-    /// Refuses a file that other users of the computer can read, or one with an error.
+    /// Refuses a file that other users of the computer can use, or one with an error.
     pub fn check(&self) -> Result<usize> {
-        #[cfg(unix)]
-        if let Ok(data) = fs::metadata(&self.path)
-            && std::os::unix::fs::PermissionsExt::mode(&data.permissions()) & 0o077 != 0
-        {
-            bail!("other users can use {0}. Run: chmod 600 {0}", self.path.display());
-        }
         self.with(|loaded| loaded.by_name.len())
     }
 
     fn with<T>(&self, look: impl FnOnce(&Loaded) -> T) -> Result<T> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        let stamp = fs::metadata(&self.path).and_then(|file| token::stamp(&file)).ok();
+        let opened = open_own(&self.path);
+        let stamp = match &opened {
+            Ok(Some(file)) => token::stamp(&file.metadata()?).ok(),
+            _ => None,
+        };
         if stamp.is_none() || stamp != loaded.stamp {
             // An error in the file refuses all accounts.
             *loaded = Loaded::default();
-            let file = token::read::<AccountFile>(&self.path)?;
+            let mut text = Vec::new();
+            let file = match opened? {
+                Some(mut file) => {
+                    file.read_to_end(&mut text)?;
+                    serde_json::from_slice(&text)
+                        .with_context(|| format!("{} has a wrong content", self.path.display()))?
+                }
+                None => AccountFile::default(),
+            };
             if file.format > FORMAT {
                 bail!("{} is from a newer version", self.path.display());
             }

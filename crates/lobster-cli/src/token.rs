@@ -6,11 +6,11 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use aws_lc_rs::digest::{SHA256, digest};
@@ -25,6 +25,8 @@ use crate::term;
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
 const PREFIX: &str = "lob_";
 const MAX_NAME: usize = 64;
+/// How long a command waits for another one that changes the same file.
+const LOCK_TIME: Duration = Duration::from_secs(10);
 
 /// Each role can also do what the earlier ones can.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ValueEnum)]
@@ -225,15 +227,18 @@ pub fn replace<T: Default + Serialize + DeserializeOwned>(
     path: &Path,
     change: impl FnOnce(&mut T) -> Result<()>,
 ) -> Result<()> {
+    // Two commands at the same time would lose one change.
+    let _lock = lock(path)?;
     let new = with_suffix(path, ".new");
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    // The new file is also the lock: two commands at the same time would lose one change.
-    let mut out = options.open(&new).with_context(|| {
-        format!("cannot make {}. If no other command changes this file, delete it", new.display())
-    })?;
+    // A program that stopped can leave this file. With the lock, nobody uses it now.
+    match fs::remove_file(&new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(error).with_context(|| format!("cannot remove {}", new.display()));
+        }
+        _ => {}
+    }
+    let mut out = private().create_new(true).open(&new);
+    let out = out.as_mut().map_err(|error| anyhow!("cannot make {}: {error}", new.display()))?;
     let result = (|| {
         let mut file = read(path)?;
         change(&mut file)?;
@@ -248,6 +253,38 @@ pub fn replace<T: Default + Serialize + DeserializeOwned>(
         let _ = fs::remove_file(&new);
     }
     result
+}
+
+/// Options for a file that only the owner can use.
+fn private() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
+/// Waits for the lock of a file. The system gives it back when the program ends, also after a crash.
+/// The empty file `.lock` stays: without it, two programs could lock two different files.
+fn lock(path: &Path) -> Result<fs::File> {
+    let place = with_suffix(path, ".lock");
+    let file = private().create(true).truncate(false).open(&place);
+    let file = file.with_context(|| format!("cannot open {}", place.display()))?;
+    let end = Instant::now() + LOCK_TIME;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(TryLockError::WouldBlock) => {
+                bail!("another command changes {} for a long time", path.display())
+            }
+            Err(TryLockError::Error(error)) => {
+                return Err(error).with_context(|| format!("cannot lock {}", place.display()));
+            }
+        }
+    }
 }
 
 /// Bytes that nobody can guess.
@@ -356,6 +393,26 @@ mod tests {
         assert!(tokens.find(&secret).unwrap().is_none());
         fs::write(path(&db), "{").unwrap();
         assert!(tokens.find(&secret).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn many_changes_at_one_time_are_all_saved_also_after_a_crash() {
+        let dir = std::env::temp_dir().join(format!("lobster-lock-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("a.lobster");
+        fs::write(&db, "").unwrap();
+        // A program stopped in the middle of a change.
+        fs::write(with_suffix(&path(&db), ".new"), "{").unwrap();
+        fs::write(with_suffix(&path(&db), ".lock"), "").unwrap();
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                let db = &db;
+                scope.spawn(move || add(db, &format!("n{i}"), Role::Read, None, None).unwrap());
+            }
+        });
+        assert_eq!(read::<TokenFile>(&path(&db)).unwrap().tokens.len(), 16);
+        assert!(!with_suffix(&path(&db), ".new").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

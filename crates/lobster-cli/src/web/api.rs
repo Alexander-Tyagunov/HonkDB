@@ -17,6 +17,7 @@ use tokio::sync::Semaphore;
 use super::accounts::{self, Accounts, Change, unhex};
 use super::guard::{Site, origin, proof};
 use super::password;
+use super::places::Place;
 use super::proofs::Signature;
 use super::route::{Reply, Route, Step};
 use super::secret::{Password, ServerToken};
@@ -32,8 +33,9 @@ const JSON: &str = "application/json";
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 /// The most checks of a password at the same time. Each one uses a processor for some time.
 pub const CHECKS: usize = 2;
-/// The most requests that wait for a check. More of them get "busy" at once.
-pub const WAITING: usize = 32;
+/// The most requests that wait for a check, in the order in which they came. More of them get "busy"
+/// at once.
+pub const WAITING: usize = 64;
 const CHECK_TIME: Duration = Duration::from_secs(20);
 const MOST_ROWS: u64 = 10_000;
 /// What a person can change from the page. The owner does the rest with the `lobster` command, so a
@@ -109,7 +111,7 @@ impl App {
         }
     }
 
-    async fn sign_in(&self, from: IpAddr, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
+    async fn sign_in(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -128,11 +130,8 @@ impl App {
         let key = self.accounts.browser_key().map_err(|error| defect(&error))?;
         let cookie = self.site.browser(headers).filter(|_| !key.is_empty());
         let (who, lane) = match cookie.and_then(|cookie| browser_of(&key, &name, cookie)) {
-            Some(id) => (vec![Who::Browser(id)], &self.known),
-            None => {
-                let from = Who::Address(from.to_canonical().to_string());
-                (vec![Who::Name(name.clone()), from], &self.strangers)
-            }
+            Some(id) => ([Who::Browser(id)], &self.known),
+            None => ([Who::Name(name.clone())], &self.strangers),
         };
         self.throttle.enter(&who).map_err(too_early)?;
         let (accounts, asked) = (Arc::clone(&self.accounts), name.clone());
@@ -145,7 +144,7 @@ impl App {
             }
             anyhow::Ok(opened)
         };
-        let opened = lane.run(work).await?;
+        let opened = lane.run(work).await.inspect_err(|_| self.throttle.cancel(&who))?;
         let Some((version, token)) = opened.map_err(|error| defect(&error))? else {
             return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
         };
@@ -193,8 +192,8 @@ impl App {
 
     /// Asks the server if a token is good, and refuses a token of an admin.
     async fn look(&self, token: &ServerToken) -> Step<()> {
-        let answer = self.upstream.send(Call::Look, token, b"", &self.limits).await;
-        let answer = answer.map_err(|error| no_server(&error))?;
+        let answer = self.upstream.send(Call::Look, token, b"", &self.limits, &|| true).await;
+        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
         let refuse = |message| Err(Reply::error(StatusCode::UNAUTHORIZED, message));
         match answer.status {
             StatusCode::FORBIDDEN => Ok(()),
@@ -231,6 +230,16 @@ impl App {
         Ok(signed)
     }
 
+    /// Looks again at the session of a request that took some time. A sign-out, a new password or a
+    /// removed account can come while the body arrives, while a connection opens, or while the
+    /// database server works.
+    fn is_still_signed(&self, headers: &HeaderMap, signed: &Signed) -> bool {
+        let secrets = self.site.session(headers).zip(proof(headers));
+        let found = secrets.and_then(|(cookie, proof)| self.sessions.find(cookie, proof));
+        found.is_some_and(|found| found.id == signed.id)
+            && self.accounts.version(&signed.name).ok().flatten().as_ref() == Some(&signed.version)
+    }
+
     async fn change_password(&self, signed: &Signed, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -246,7 +255,8 @@ impl App {
         self.throttle.enter(&who).map_err(too_early)?;
         let (accounts, name) = (Arc::clone(&self.accounts), signed.name.clone());
         let work = move || accounts.change_password(&name, &old, &new);
-        let is_complete = match self.known.run(work).await?.map_err(|error| defect(&error))? {
+        let changed = self.known.run(work).await.inspect_err(|_| self.throttle.cancel(&who))?;
+        let is_complete = match changed.map_err(|error| defect(&error))? {
             Change::Wrong => {
                 let message = "The old password is not correct.";
                 return Err(Reply::error(StatusCode::BAD_REQUEST, message));
@@ -269,9 +279,16 @@ impl App {
     }
 
     /// Sends a request to the server with the token of the person.
-    async fn call(&self, call: Call, signed: &Signed, body: &[u8]) -> Step<Reply> {
-        let answer = self.upstream.send(call, &signed.token, body, &self.limits).await;
-        let Answer { status, body, held } = answer.map_err(|error| no_server(&error))?;
+    async fn call(&self, call: Call, from: &From, body: &[u8]) -> Step<Reply> {
+        let From { headers, signed } = from;
+        let may_go = || self.is_still_signed(headers, signed);
+        let answer = self.upstream.send(call, &signed.token, body, &self.limits, &may_go).await;
+        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        // A write is done, so the page must get its result. Data must not go to an old session.
+        if call != Call::Write && !may_go() {
+            return Err(Reply::signed_out());
+        }
+        let Answer { status, body, held } = answer;
         let kind = if call == Call::Describe { "text/plain; charset=utf-8" } else { JSON };
         match status {
             StatusCode::OK => Ok(Reply { held: Some(held), ..Reply::new(status, kind, body) }),
@@ -292,7 +309,11 @@ impl App {
         }
     }
 
-    async fn run(self: Arc<Self>, route: Route, signed: Signed, body: Bytes) -> Step<Reply> {
+    async fn run(self: Arc<Self>, route: Route, from: From, body: Bytes) -> Step<Reply> {
+        let From { headers, signed } = &from;
+        if !self.is_still_signed(headers, signed) {
+            return Err(Reply::signed_out());
+        }
         match route {
             Route::Me => Ok(Reply::json(&json!({ "name": signed.name }))),
             Route::SignOut => {
@@ -302,25 +323,31 @@ impl App {
                 reply.cookies.extend(self.site.no_session());
                 Ok(reply)
             }
-            Route::ChangePassword => self.change_password(&signed, &body).await,
-            Route::Describe => self.call(Call::Describe, &signed, b"").await,
+            Route::ChangePassword => self.change_password(signed, &body).await,
+            Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Query => {
                 let mut query = object(&body)?;
                 let rows = query.get("max_rows").and_then(Json::as_u64).unwrap_or(1000);
                 query["max_rows"] = rows.min(MOST_ROWS).into();
-                self.call(Call::Query, &signed, query.to_string().as_bytes()).await
+                self.call(Call::Query, &from, query.to_string().as_bytes()).await
             }
             Route::History => {
-                self.call(Call::History, &signed, object(&body)?.to_string().as_bytes()).await
+                self.call(Call::History, &from, object(&body)?.to_string().as_bytes()).await
             }
             Route::Write => {
                 let changes = allowed(&body)?;
-                self.call(Call::Write, &signed, changes.to_string().as_bytes()).await
+                self.call(Call::Write, &from, changes.to_string().as_bytes()).await
             }
             // They have no session, so they never come here.
             Route::Page(_) | Route::SignIn | Route::Challenge | Route::Resume => Err(nothing()),
         }
     }
+}
+
+/// A request with data: its session, and the headers that prove it.
+struct From {
+    headers: HeaderMap,
+    signed: Signed,
 }
 
 /// Refuses each change that is not in the list. The server gets the text that this function read,
@@ -378,11 +405,16 @@ fn too_early(wait: Duration) -> Reply {
 }
 
 /// Checks and runs one request, and writes one line to the log.
-pub async fn answer(app: Arc<App>, from: IpAddr, request: Request<Incoming>) -> Response<Held> {
+pub async fn answer(
+    app: Arc<App>,
+    from: IpAddr,
+    place: Arc<Place>,
+    request: Request<Incoming>,
+) -> Response<Held> {
     let start = Instant::now();
     let route = Route::find(request.method(), request.uri().path());
     let mut user = None;
-    let reply = check_and_run(&app, route, from, request, &mut user).await;
+    let reply = check_and_run(&app, route, &place, request, &mut user).await;
     let reply = reply.unwrap_or_else(|reply| reply);
     // The log has no text from the request: a person can type a password as the name.
     log::line(&json!({
@@ -421,7 +453,7 @@ pub async fn answer(app: Arc<App>, from: IpAddr, request: Request<Incoming>) -> 
 async fn check_and_run(
     app: &Arc<App>,
     route: Option<Route>,
-    from: IpAddr,
+    place: &Arc<Place>,
     request: Request<Incoming>,
     user: &mut Option<String>,
 ) -> Step<Reply> {
@@ -445,9 +477,12 @@ async fn check_and_run(
         }
         Route::SignIn => {
             let body = read(app, route, body).await?;
-            let app = Arc::clone(app);
+            let (app, works) = (Arc::clone(app), place.work());
             // A client that goes away must not stop a check halfway.
-            let task = async move { app.sign_in(from, &parts.headers, &body).await };
+            let task = async move {
+                let _works = works;
+                app.sign_in(&parts.headers, &body).await
+            };
             tokio::spawn(task).await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }
         Route::Challenge => app.challenge(&parts.headers),
@@ -455,9 +490,14 @@ async fn check_and_run(
         _ => {
             // Only a person who is signed in can make the server read more than a sign-in.
             let signed = app.signed(&parts.headers).await?;
+            place.is_signed_in();
             *user = Some(signed.name.clone());
             let body = read(app, route, body).await?;
-            let task = tokio::spawn(Arc::clone(app).run(route, signed, body));
+            let task = tokio::spawn(Arc::clone(app).run(
+                route,
+                From { headers: parts.headers, signed },
+                body,
+            ));
             task.await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }
     }

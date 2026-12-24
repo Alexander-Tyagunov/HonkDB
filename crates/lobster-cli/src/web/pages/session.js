@@ -3,7 +3,15 @@
 
 const PURPOSE = "lobster web: continue a session";
 const ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
+// The server refuses a proof after 15 minutes. The page gets a new one before that.
+const RENEW = 13 * 60 * 1000;
 let proof = "";
+let proofStart = 0;
+let renewal = null;
+let isLost = false;
+let isLeaving = false;
+addEventListener("pagehide", () => (isLeaving = true));
+addEventListener("pageshow", () => (isLeaving = false));
 
 export class Failure extends Error {
   constructor(status, answer) {
@@ -13,7 +21,18 @@ export class Failure extends Error {
   }
 }
 
-async function send(path, body) {
+/** The server is gone. The page sends nothing more: another program can have the port now. */
+function lose(path) {
+  if (!isLost && !isLeaving) {
+    isLost = true;
+    proof = "";
+    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite: path === "/api/write" } }));
+  }
+  return new Failure(0);
+}
+
+async function send(path, body, signal) {
+  if (isLost) throw new Failure(0);
   let answer;
   try {
     answer = await fetch(path, {
@@ -22,30 +41,53 @@ async function send(path, body) {
       body: JSON.stringify(body),
       cache: "no-store",
       redirect: "error",
+      signal,
     });
-  } catch {
-    throw new Failure(0);
+  } catch (error) {
+    // The page stopped this request, for example because a newer one replaces it.
+    if (signal?.aborted) throw error;
+    throw lose(path);
   }
+  // This address belongs to an earlier start of the program.
+  if (answer.status === 421) throw lose(path);
   if (!answer.ok) {
     throw new Failure(answer.status, await answer.json().catch(() => null));
   }
   return answer;
 }
 
-/** Sends a request of a person who is signed in, and returns the JSON of the answer. */
-export async function call(path, body = {}) {
-  return (await send(path, body)).json();
+async function read(path, body, signal) {
+  return (await send(path, body, signal)).json();
 }
 
-/** Continues the session after the page loads. Returns false when the person must sign in. */
-export async function resume() {
+/** Sends a request of a person who is signed in, and returns the JSON of the answer. */
+export async function call(path, body = {}, signal) {
+  if (performance.now() - proofStart > RENEW) await resume();
   try {
-    const { challenge } = await call("/api/challenge");
+    return await read(path, body, signal);
+  } catch (error) {
+    // After a sleep of the computer, the proof can be too old. The server did nothing yet, so the
+    // request can go out again, also a write.
+    if (!(error instanceof Failure) || error.status !== 401 || !(await resume())) throw error;
+    return read(path, body, signal);
+  }
+}
+
+/** Gets a new proof for the session. Returns false when the person must sign in. */
+export function resume() {
+  renewal ??= renew().finally(() => (renewal = null));
+  return renewal;
+}
+
+async function renew() {
+  try {
+    const { challenge } = await read("/api/challenge", {});
     const key = await stored((keys) => keys.get("browser"), "readonly");
     if (!key) return false;
     const text = new TextEncoder().encode(`${PURPOSE}\n${location.origin}\n${challenge}`);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, text);
-    ({ proof } = await call("/api/resume", { challenge, signature: hex(signature) }));
+    ({ proof } = await read("/api/resume", { challenge, signature: hex(signature) }));
+    proofStart = performance.now();
     return true;
   } catch (error) {
     if (error instanceof Failure && error.status !== 401) throw error;
@@ -53,13 +95,19 @@ export async function resume() {
   }
 }
 
+/** Says if this browser has all that a session needs. Nothing replaces a missing part. */
+export function canSignIn() {
+  return isSecureContext && Boolean(globalThis.crypto?.subtle && globalThis.indexedDB);
+}
+
 /** Makes a new key and signs in. Without a place for the key, there is no sign-in. */
 export async function signIn(name, password) {
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
   await stored((keys) => keys.put(pair.privateKey, "browser"), "readwrite");
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const answer = await call("/api/sign-in", { name, password, browser });
+  const answer = await read("/api/sign-in", { name, password, browser });
   proof = answer.proof;
+  proofStart = performance.now();
   return answer.name;
 }
 

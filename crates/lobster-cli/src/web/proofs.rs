@@ -6,7 +6,7 @@
 //!
 //! A page that loads again has lost its proof. At the sign-in, the browser made a private key that
 //! no script can read, and that belongs to one origin with its port. The page signs a random text
-//! with it, and gets a new proof.
+//! with it, and gets a new proof. It does the same before a proof is too old.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -21,6 +21,8 @@ use crate::token::{hash, hex, random};
 const MOST_PROOFS: usize = 16;
 const MOST_CHALLENGES: usize = 8;
 const CHALLENGE_TIME: Duration = Duration::from_secs(30);
+/// A proof that somebody steals is useless after this time.
+pub const PROOF_TIME: Duration = Duration::from_secs(15 * 60);
 /// A signature for another purpose is not good here.
 const PURPOSE: &str = "lobster web: continue a session";
 
@@ -28,33 +30,34 @@ const PURPOSE: &str = "lobster web: continue a session";
 pub struct Proofs {
     /// The public key of the browser: a point of the curve P-256.
     public: Vec<u8>,
-    /// Hashes, with the oldest first.
-    hashes: VecDeque<String>,
+    /// Hashes and their start, with the oldest first.
+    hashes: VecDeque<(String, Instant)>,
     challenges: VecDeque<(String, Instant)>,
 }
 
 impl Proofs {
     /// Returns also the first proof.
-    pub fn new(public: Vec<u8>) -> Result<(Self, String)> {
+    pub fn new(public: Vec<u8>, now: Instant) -> Result<(Self, String)> {
         let mut proofs = Self { public, hashes: VecDeque::new(), challenges: VecDeque::new() };
-        let first = proofs.add()?;
+        let first = proofs.add(now)?;
         Ok((proofs, first))
     }
 
-    fn add(&mut self) -> Result<String> {
+    pub fn add(&mut self, now: Instant) -> Result<String> {
         let proof = hex(&random::<32>()?);
+        self.hashes.retain(|(_, start)| is_young(*start, now));
         if self.hashes.len() == MOST_PROOFS {
             self.hashes.pop_front();
         }
-        self.hashes.push_back(hash(&proof));
+        self.hashes.push_back((hash(&proof), now));
         Ok(proof)
     }
 
-    pub fn has(&self, proof: &str) -> bool {
+    pub fn has(&self, proof: &str, now: Instant) -> bool {
         let proof = hash(proof);
         let is_same =
             |ours: &String| verify_slices_are_equal(ours.as_bytes(), proof.as_bytes()).is_ok();
-        self.hashes.iter().any(is_same)
+        self.hashes.iter().any(|(ours, start)| is_young(*start, now) && is_same(ours))
     }
 
     /// Returns a random text that the browser must sign.
@@ -79,8 +82,12 @@ impl Proofs {
         if public.verify(text.as_bytes(), signed.signature).is_err() {
             return Ok(None);
         }
-        self.add().map(Some)
+        self.add(now).map(Some)
     }
+}
+
+fn is_young(start: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(start) < PROOF_TIME
 }
 
 /// What a page sends to continue its session.
@@ -128,8 +135,8 @@ mod tests {
     #[test]
     fn only_the_key_of_the_session_gets_a_new_proof() {
         let (ours, other, now) = (Browser::new(), Browser::new(), Instant::now());
-        let (mut proofs, first) = Proofs::new(ours.public()).unwrap();
-        let (mut others, _) = Proofs::new(other.public()).unwrap();
+        let (mut proofs, first) = Proofs::new(ours.public(), now).unwrap();
+        let (mut others, _) = Proofs::new(other.public(), now).unwrap();
         let resume = |proofs: &mut Proofs, challenge: &str, signature: &[u8], now| {
             let signed = Signature { origin: ORIGIN, challenge, signature };
             proofs.resume(&signed, now).unwrap()
@@ -138,8 +145,8 @@ mod tests {
         let signed = ours.sign(ORIGIN, &text);
         assert!(resume(&mut others, &text, &signed, now).is_none(), "another session");
         let second = resume(&mut proofs, &text, &signed, now).unwrap();
-        assert!(proofs.has(&second));
-        assert!(proofs.has(&first), "another tab continues");
+        assert!(proofs.has(&second, now));
+        assert!(proofs.has(&first, now), "another tab continues");
         assert!(resume(&mut proofs, &text, &signed, now).is_none(), "used one time");
 
         let mut refused = |signature: &dyn Fn(&str) -> Vec<u8>, after| {
@@ -158,12 +165,30 @@ mod tests {
 
     #[test]
     fn the_lists_have_an_end() {
-        let (mut proofs, first) = Proofs::new(Vec::new()).unwrap();
+        let now = Instant::now();
+        let (mut proofs, first) = Proofs::new(Vec::new(), now).unwrap();
         for _ in 0..100 {
-            proofs.challenge(Instant::now()).unwrap();
-            proofs.add().unwrap();
+            proofs.challenge(now).unwrap();
+            proofs.add(now).unwrap();
         }
         assert_eq!((proofs.hashes.len(), proofs.challenges.len()), (MOST_PROOFS, MOST_CHALLENGES));
-        assert!(!proofs.has(&first));
+        assert!(!proofs.has(&first, now));
+    }
+
+    /// WEB-26
+    #[test]
+    fn a_proof_ends_after_15_minutes_and_a_signature_gives_a_new_one() {
+        let (ours, start) = (Browser::new(), Instant::now());
+        let (mut proofs, first) = Proofs::new(ours.public(), start).unwrap();
+        let limit = start + Duration::from_secs(15 * 60);
+        assert!(proofs.has(&first, limit - Duration::from_secs(1)));
+        assert!(!proofs.has(&first, limit), "a use does not make it longer");
+        let text = proofs.challenge(limit).unwrap();
+        let signature = ours.sign(ORIGIN, &text);
+        let signed = Signature { origin: ORIGIN, challenge: &text, signature: &signature };
+        let second = proofs.resume(&signed, limit).unwrap().unwrap();
+        assert!(proofs.has(&second, limit));
+        assert!(!proofs.has(&first, limit));
+        assert_eq!(proofs.hashes.len(), 1, "the old one is gone");
     }
 }

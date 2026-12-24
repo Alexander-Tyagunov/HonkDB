@@ -1,4 +1,4 @@
-import { call, forget, resume, signIn, signOut } from "./session.js";
+import { call, canSignIn, forget, resume, signIn, signOut } from "./session.js";
 
 const app = document.querySelector("#app");
 
@@ -9,7 +9,41 @@ function make(name, values = {}, ...children) {
   return element;
 }
 
+/** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
+export const unsaved = new Set();
+addEventListener("beforeunload", (event) => {
+  if (unsaved.size) event.preventDefault();
+});
+
+/** Covers the page after the server is gone. It never asks for a password: another program can
+ * have the port now. The page behind it stays, so that a person can copy an edit. */
+function showLost({ detail }) {
+  const parts = [
+    make("h1", { id: "lost-title", textContent: "LobsterDB has stopped" }),
+    make("p", { textContent: "This page has no connection to lobster web any more." }),
+    make("p", { textContent: "Start lobster web again, and open the address that it prints. "
+      + "This page cannot continue. Do not enter your password here." }),
+  ];
+  if (detail.wasWrite) {
+    parts.push(make("p", { textContent: "The last change did not get an answer. Look at the data "
+      + "before you make it again: it can be saved." }));
+  }
+  if (unsaved.size) {
+    const list = [...unsaved].map((name) => make("li", { textContent: name }));
+    parts.push(make("p", { textContent: "Not saved:" }), make("ul", { id: "unsaved" }, ...list));
+  }
+  const close = make("button", { textContent: "Show the page behind" });
+  const dialog = make("dialog", { id: "lost" }, ...parts, close);
+  dialog.setAttribute("aria-labelledby", "lost-title");
+  close.addEventListener("click", () => dialog.close());
+  document.querySelector("#name")?.closest("form").remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+addEventListener("lobster-lost", showLost);
+
 function showSignIn(message = "") {
+  if (document.querySelector("#lost")) return;
   const name = make("input", { id: "name", autocomplete: "username", required: true });
   const password = make("input", {
     id: "password",
@@ -59,7 +93,10 @@ async function showHome() {
 }
 
 try {
-  if (await resume()) {
+  if (!canSignIn()) {
+    const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
+    app.replaceChildren(make("h1", { textContent: "LobsterDB" }), make("p", { id: "no-key", textContent: text }));
+  } else if (await resume()) {
     await showHome();
   } else {
     await forget();
