@@ -244,6 +244,81 @@ fn a_client_writes_only_its_records() {
     assert_eq!(shop.change("anna", move |w| w.delete("orders", id)), Ok(()));
 }
 
+/// The next id tells how many records there are, also the hidden ones.
+#[test]
+fn a_client_cannot_learn_the_next_id() {
+    let shop = shop("roles-next-id", None);
+    // The next order has the id 601. Nothing of this is saved.
+    let order = |code: &str| object(json!({"owner": "anna", "total": 1, "code": code}));
+    let try_with = |record: Map<String, Json>, work: &dyn Fn(&mut Writer<'_>) -> Tried| {
+        let tried = shop.0.db.dry_run_as(Some(&access("anna")), |_, writer| {
+            writer.insert_json("orders", &record)?;
+            work(writer)
+        });
+        let Err(lobster_core::Error::Input(error)) = tried else { panic!("{tried:?}") };
+        format!("{} ({})", error.message, error.hint.unwrap_or_default())
+    };
+    let nothing = |_: &mut Writer<'_>| Ok(());
+    let mut link = order("new");
+    link.insert("customer".into(), json!(77));
+    let errors = [
+        (try_with(link, &nothing), "a new record of orders links to customers 77"),
+        (try_with(order("k4"), &nothing), "orders 4 and a new record of orders have the same"),
+        (
+            try_with(order("new"), &|w| w.insert_json("orders", &order("new")).map(drop)),
+            "two new records of orders have the same 'code'",
+        ),
+    ];
+    for (error, start) in errors {
+        assert!(error.starts_with(start) && !error.contains("60"), "{error}");
+    }
+
+    // A client that guesses the id gets the same as for one that does not exist.
+    let same = |work: &dyn Fn(&mut Writer<'_>, u64) -> Tried| {
+        let error = |id: u64| try_with(order("new"), &|writer| work(writer, id));
+        assert_eq!(error(601), error(602).replace("602", "601"));
+    };
+    same(&|w, id| w.delete("orders", id));
+    same(&|w, id| w.update_json("orders", id, &object(json!({"total": 2}))));
+    same(&|w, id| w.is_same("orders", id, &object(json!({"total": 1}))).map(drop));
+}
+
+/// A client can guess the id for a link. A trigger can use the new record.
+#[test]
+fn a_new_record_is_not_a_target_until_it_is_saved() {
+    let test = TestDb::new("roles-new-target");
+    let mut writer = test.db.write().unwrap();
+    let fields = vec![
+        Field::new("owner", Type::String),
+        Field::new("parent", Type::Link("docs".into())),
+        Field::new("seen", Type::Bool),
+    ];
+    writer.create_collection("docs", fields).unwrap();
+    let rule = "on insert do update docs where id = new.id set seen = true";
+    writer.set_triggers("docs", vec![trigger(rule)]).unwrap();
+    writer.set_roles(vec![role("write docs where owner = me()")]).unwrap();
+    writer.commit().unwrap();
+    let insert = |parent: Json| {
+        let record = object(json!({"owner": "anna", "parent": parent}));
+        test.db.change(move |writer| {
+            writer.limit_to(&access("anna"))?;
+            writer.insert_json("docs", &object(json!({"owner": "anna"})))?;
+            writer.insert_json("docs", &record)
+        })
+    };
+    assert_eq!(insert(Json::Null).unwrap(), 2);
+    assert_eq!(insert(json!(2)).unwrap(), 4);
+    // The first new record, the record itself, and one that does not exist.
+    for id in [5, 6, 7] {
+        let error = insert(json!(id)).unwrap_err().to_string();
+        let start = format!("a new record of docs links to docs {id}, which does not exist (");
+        assert!(error.starts_with(&start), "{error}");
+    }
+    assert_eq!(test.rows("docs | where seen = true | agg count()"), "[[4]]");
+}
+
+type Tried = lobster_core::Result<()>;
+
 #[test]
 fn a_client_with_a_role_cannot_do_the_work_of_the_owner() {
     let shop = shop("roles-owner", None);

@@ -136,6 +136,8 @@ These rules are for tokens with a role of the database, on each route, in MCP an
 - Gaps in `inserted_ids` can show how many records other clients added in between, also hidden ones. A value of
   a unique field can be taken by a hidden record (`409 not_unique`).
   [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
+- A new record has no id for the client until the write is saved. A change, a comparison or a link in the same request that uses
+  this id gives the same error as for a record that does not exist. An error calls it "a new record", without its id.
 - A cursor works only with the token that got it, and it has no information in it.
 - The `version` of `/v1/schema` does not change when only hidden parts of the schema change.
 

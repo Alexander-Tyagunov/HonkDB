@@ -18,7 +18,7 @@ impl Writer<'_> {
     /// errors come before each error about the values, so they tell nothing about a hidden record.
     pub fn is_same(&self, collection: &str, id: u64, expected: &Map<String, Json>) -> Result<bool> {
         let c = self.writable(collection)?;
-        if self.is_hidden(c, id)? {
+        if self.is_added(c, id) || self.is_hidden(c, id)? {
             return Err(no_record(collection, id).into());
         }
         let record = self.load(c, id)?;
