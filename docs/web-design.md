@@ -82,6 +82,19 @@ proof ends. With DPoP, a stolen signature works for one request only. These limi
 - A new proof does not count as a use of the session, so a page that nobody touches still loses its session after 30 minutes.
 - The proof is only in the header of requests to the address of the page. It is never in an address or in the storage.
 
+## The end of a session
+
+1. The page removes the key from the storage of the browser, and keeps it only in its memory.
+2. It asks the server to end the session. The server removes the session with its token, and the browser its cookie.
+3. After the answer, the page forgets the key and the proof.
+
+If step 2 fails, the page says "You are not signed out yet". With the key in its memory it can get a new proof, so a new try
+also works after 15 minutes. The answer 401 means that the session was over before.
+
+A request can have two cookies with the name of the session. Then nobody knows which one is from the server. The answer
+removes the name for each path and domain that this address can have. If the proof belongs to one of the sessions, the
+server ends it, because its browser cannot use it any more. The answer has the code `cookies_changed`.
+
 ## When the server is gone
 
 After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It

@@ -318,3 +318,68 @@ test("WEB-27: another program comes to the port during a session", async () => {
   await Promise.all(others.map(({ stop }) => stop()));
   await app.stop();
 });
+
+test("WEB-09: a sign-out that the server does not confirm is not over", async () => {
+  const app = await web(data);
+  const page = await browser.open(app.found);
+  await page.signIn("anna");
+  await page.wait("#who");
+  // Something between the page and the server answers in its place.
+  const stopped = [];
+  page.paused = ({ requestId, request }) => {
+    stopped.push(request.url);
+    page.send("Fetch.fulfillRequest", { requestId, responseCode: 503 });
+  };
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/sign-out" }] });
+  await page.click("#sign-out");
+  await page.wait("#again");
+  assert.match(await page.text("#app"), /not signed out yet/);
+  assert.equal(await page.run(() => document.querySelectorAll("#who, #name").length), 0);
+  assert.equal(await page.run(async () => (await indexedDB.databases()).length), 0, "the key is gone");
+  await page.click("#again");
+  for (let i = 0; i < 100 && stopped.length < 2; i++) await sleep(25);
+  assert.equal(stopped.length, 2);
+  await page.wait("#again");
+  const { cookies } = await page.send("Network.getCookies");
+  assert.equal(cookies.length, 2, "the session is still there");
+
+  // Also after the time of the proof, the page can end the session with the key in its memory.
+  await page.run(() => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 13 * 60 * 1000 + 1;
+  });
+  await page.send("Fetch.disable");
+  await page.click("#again");
+  await page.wait("#name");
+  assert.equal(await page.text("#error"), "");
+  const after = await page.send("Network.getCookies");
+  assert.ok(after.cookies.every(({ name }) => name.endsWith("-browser")));
+  assert.match(app.log, /"route":"sign_out","status":200/);
+  // A copy of the cookie is useless now, because the session ended on the server.
+  const { name, value } = cookies.find(({ name }) => !name.endsWith("-browser"));
+  await page.send("Network.setCookie", { name, value, url: app.found });
+  const challenge = await page.run(() => fetch("/api/challenge", { method: "POST", body: "{}",
+    headers: { "content-type": "application/json" } }).then((answer) => answer.status));
+  assert.equal(challenge, 401);
+  await Promise.all([page.close(), app.stop()]);
+});
+
+test("WEB-07: the page says that another program changed the cookies", async () => {
+  const app = await web(data);
+  const { port, hostname } = new URL(app.found);
+  const page = await browser.open(app.found);
+  const plant = () => page.send("Network.setCookie", {
+    name: `lobster-${port}`, value: "a".repeat(64), domain: hostname, path: "/api",
+  });
+  await page.signIn("anna");
+  await page.wait("#who");
+  await plant();
+  await page.reload();
+  await page.wait("#name");
+  assert.match(await page.text("#error"), /Another program on this computer changed the cookies/);
+  assert.deepEqual((await page.send("Network.getCookies", { urls: [`${app.found}api/me`] })).cookies
+    .filter(({ name }) => name === `lobster-${port}`), []);
+  await page.signIn("anna");
+  await page.wait("#who");
+  await Promise.all([page.close(), app.stop()]);
+});

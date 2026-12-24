@@ -3,6 +3,7 @@
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Method, StatusCode, Version};
+use serde_json::json;
 
 use super::route::Reply;
 
@@ -112,7 +113,14 @@ impl Site {
         }
         let message = "Another program on this computer changed the cookies of this app. They are \
                        removed now. Sign in again.";
-        Err(Reply { body: Reply::error(reply.status, message).body, ..reply })
+        // The page shows this reason, and not only the form of the sign-in.
+        let body = json!({ "error": { "code": "cookies_changed", "message": message } });
+        Err(Reply { body: body.to_string().into(), ..reply })
+    }
+
+    /// All cookies with the name of the session, also those from another program.
+    pub fn all_sessions<'a>(&self, headers: &'a HeaderMap) -> impl Iterator<Item = &'a str> {
+        cookies(headers, &self.session)
     }
 
     /// The parts of a cookie that select its host: only this one, and each one that contains it.

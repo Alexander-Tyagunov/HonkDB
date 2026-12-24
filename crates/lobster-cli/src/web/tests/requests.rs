@@ -11,19 +11,22 @@ const OPEN: [&str; 3] = ["/api/sign-in", "/api/challenge", "/api/resume"];
 async fn each_route_with_data_needs_a_cookie_and_a_proof() {
     let web = Web::start().await;
     let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
-    let heads = [
+    let mut heads = [
         String::new(),
         format!("Cookie: {}\r\n", anna.cookie),
         format!("X-Lobster-Proof: {}\r\n", anna.proof),
         format!("Cookie: {}\r\nX-Lobster-Proof: {}\r\n", anna.cookie, bo.proof),
-        // A cookie from another program on this computer.
-        format!("Cookie: {0}; {0}\r\nX-Lobster-Proof: {1}\r\n", anna.cookie, anna.proof),
+        String::new(),
         format!("Cookie: {}\r\nCookie: {}\r\n", anna.cookie, bo.cookie),
         format!("{0}X-Lobster-Proof: {1}\r\n", anna.head(), bo.proof),
         format!("Cookie: lobster={}\r\nX-Lobster-Proof: {}\r\n", &anna.cookie[14..], anna.proof),
     ];
     let mut open = Vec::new();
     for (path, _) in API {
+        // A cookie from another program on this computer. This request ends the session.
+        let other = web.sign_in("anna").await;
+        heads[4] =
+            format!("Cookie: {0}; {0}\r\nX-Lobster-Proof: {1}\r\n", other.cookie, other.proof);
         for (i, head) in heads.iter().enumerate() {
             let answer = web.post(path, head, "{}").await;
             if OPEN.contains(&path) {

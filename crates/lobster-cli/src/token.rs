@@ -283,7 +283,7 @@ fn private() -> OpenOptions {
 
 /// Waits for the lock of a file. The system gives it back when the program ends, also after a crash.
 /// The empty file `.lock` stays: without it, two programs could lock two different files.
-fn lock(path: &Path) -> Result<fs::File> {
+pub fn lock(path: &Path) -> Result<fs::File> {
     let place = with_suffix(path, ".lock");
     let file = private().create(true).truncate(false).open(&place);
     let file = file.with_context(|| format!("cannot open {}", place.display()))?;

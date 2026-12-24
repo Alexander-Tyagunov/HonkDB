@@ -8,6 +8,8 @@ const RENEW = 13 * 60 * 1000;
 let proof = "";
 let proofStart = 0;
 let renewal = null;
+/** The key during a sign-out that the server did not confirm yet. */
+let leaving = null;
 let isLost = false;
 let isLeaving = false;
 addEventListener("pagehide", () => (isLeaving = true));
@@ -17,6 +19,7 @@ export class Failure extends Error {
   constructor(status, answer) {
     super(answer?.error?.message ?? "The web server does not answer. Is it running?");
     this.status = status;
+    this.code = answer?.error?.code;
     this.hint = answer?.error?.hint;
   }
 }
@@ -82,7 +85,7 @@ export function resume() {
 async function renew() {
   try {
     const { challenge } = await read("/api/challenge", {});
-    const key = await stored((keys) => keys.get("browser"), "readonly");
+    const key = leaving ?? (await stored((keys) => keys.get("browser"), "readonly"));
     if (!key) return false;
     const text = new TextEncoder().encode(`${PURPOSE}\n${location.origin}\n${challenge}`);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, text);
@@ -90,7 +93,9 @@ async function renew() {
     proofStart = performance.now();
     return true;
   } catch (error) {
-    if (error instanceof Failure && error.status !== 401) throw error;
+    // The person must know why the session ended when another program changed the cookies.
+    const isExpected = error.status === 401 && error.code !== "cookies_changed";
+    if (error instanceof Failure && !isExpected) throw error;
     return false;
   }
 }
@@ -111,14 +116,31 @@ export async function signIn(name, password) {
   return answer.name;
 }
 
+/**
+ * Ends the session on the server. Without its confirmation, this throws, and the page can call it
+ * again: the key leaves the storage at once, and stays in the memory of this page until then.
+ */
 export async function signOut() {
-  await call("/api/sign-out").catch(() => null);
-  await forget();
+  leaving ??= (await stored((keys) => keys.get("browser"), "readonly").catch(() => null)) ?? null;
+  await removeKey();
+  try {
+    await call("/api/sign-out");
+  } catch (error) {
+    // The server does not know this session any more, so it is over.
+    if (!(error instanceof Failure) || error.status !== 401) throw error;
+  }
+  proof = "";
+  leaving = null;
 }
 
 /** Removes the key and the proof of this browser. */
 export async function forget() {
   proof = "";
+  leaving = null;
+  await removeKey();
+}
+
+async function removeKey() {
   await new Promise((resolve) => {
     const request = indexedDB.deleteDatabase("lobster");
     request.onsuccess = request.onerror = request.onblocked = resolve;

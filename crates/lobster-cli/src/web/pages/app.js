@@ -85,11 +85,28 @@ function showSignIn(message = "") {
 async function showHome() {
   const { name } = await call("/api/me");
   const button = make("button", { id: "sign-out", textContent: "Sign out" });
-  button.addEventListener("click", async () => {
+  button.addEventListener("click", leave);
+  app.replaceChildren(make("p", { id: "who", textContent: `Signed in as ${name}` }), button);
+}
+
+/** Signs out. The data leaves the page at once, also when the server does not confirm. */
+async function leave() {
+  app.replaceChildren(make("p", { role: "status", textContent: "Signing out" }));
+  try {
     await signOut();
     showSignIn();
-  });
-  app.replaceChildren(make("p", { id: "who", textContent: `Signed in as ${name}` }), button);
+  } catch (failure) {
+    const again = make("button", { id: "again", textContent: "Try again" });
+    again.addEventListener("click", leave);
+    app.replaceChildren(
+      make("h1", { textContent: "You are not signed out yet" }),
+      make("p", { id: "error", role: "alert", textContent: failure.message }),
+      make("p", { textContent: "The server did not confirm the sign-out. Keep this page open and try "
+        + "again. Without this, the session ends after 30 minutes without a request." }),
+      again,
+    );
+    again.focus();
+  }
 }
 
 try {

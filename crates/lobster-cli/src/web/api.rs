@@ -173,11 +173,26 @@ impl App {
         }
     }
 
+    /// Finds the session with the cookie and the proof of a request.
+    fn of_page(&self, headers: &HeaderMap) -> Option<Signed> {
+        self.sessions.find(self.site.session(headers)?, proof(headers)?)
+    }
+
+    /// Ends the session of a browser that loses its cookies. The page can send no request with it any
+    /// more, also no sign-out, so the session must not stay here. The proof must be good: another
+    /// program must not end the session of a person.
+    fn end_all_of(&self, headers: &HeaderMap) {
+        let Some(proof) = proof(headers) else { return };
+        for cookie in self.site.all_sessions(headers) {
+            if let Some(signed) = self.sessions.find(cookie, proof) {
+                self.sessions.end(&signed.id);
+            }
+        }
+    }
+
     /// Finds the session of a request. The account and the token must still be good.
     async fn signed(&self, headers: &HeaderMap) -> Step<Signed> {
-        let secrets = self.site.session(headers).zip(proof(headers));
-        let signed = secrets.and_then(|(cookie, proof)| self.sessions.find(cookie, proof));
-        let signed = signed.ok_or_else(Reply::signed_out)?;
+        let signed = self.of_page(headers).ok_or_else(Reply::signed_out)?;
         let version = self.accounts.version(&signed.name).map_err(|error| defect(&error))?;
         if version.as_ref() != Some(&signed.version) {
             self.sessions.end(&signed.id);
@@ -199,9 +214,7 @@ impl App {
     /// removed account can come while the body arrives, while a connection opens, or while the
     /// database server works.
     fn is_still_signed(&self, headers: &HeaderMap, signed: &Signed) -> bool {
-        let secrets = self.site.session(headers).zip(proof(headers));
-        let found = secrets.and_then(|(cookie, proof)| self.sessions.find(cookie, proof));
-        found.is_some_and(|found| found.id == signed.id)
+        self.of_page(headers).is_some_and(|found| found.id == signed.id)
             && self.accounts.version(&signed.name).ok().flatten().as_ref() == Some(&signed.version)
     }
 
@@ -270,13 +283,6 @@ impl App {
         }
         match route {
             Route::Me => Ok(Reply::json(&json!({ "name": signed.name }))),
-            Route::SignOut => {
-                self.sessions.end(&signed.id);
-                let mut reply = Reply::json(&json!({ "signed_out": true }));
-                reply.clears = true;
-                reply.cookies.extend(self.site.no_session());
-                Ok(reply)
-            }
             Route::ChangePassword => self.change_password(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Query => {
@@ -292,8 +298,10 @@ impl App {
                 let changes = allowed(&body)?;
                 self.call(Call::Write, &from, changes.to_string().as_bytes()).await
             }
-            // They have no session, so they never come here.
-            Route::Page(_) | Route::SignIn | Route::Challenge | Route::Resume => Err(nothing()),
+            // They do not use the account, so they never come here.
+            Route::Page(_) | Route::SignIn | Route::Challenge | Route::Resume | Route::SignOut => {
+                Err(nothing())
+            }
         }
     }
 }
@@ -410,9 +418,19 @@ async fn check_and_run(
     // A query string can end in a history or a log, so there is none.
     let route = route.filter(|_| parts.uri.query().is_none()).ok_or_else(nothing)?;
     if !matches!(route, Route::Page(_)) {
-        app.site.check_cookies(&parts)?;
+        app.site.check_cookies(&parts).inspect_err(|_| app.end_all_of(&parts.headers))?;
     }
     match route {
+        // It asks neither the accounts nor the database server: a person can always sign out.
+        Route::SignOut => {
+            let signed = app.of_page(&parts.headers).ok_or_else(Reply::signed_out)?;
+            app.sessions.end(&signed.id);
+            *user = Some(signed.name);
+            let mut reply = Reply::json(&json!({ "signed_out": true }));
+            reply.clears = true;
+            reply.cookies.extend(app.site.no_session());
+            Ok(reply)
+        }
         Route::Page(page) => {
             if !body.is_end_stream() {
                 return Err(too_large(0));

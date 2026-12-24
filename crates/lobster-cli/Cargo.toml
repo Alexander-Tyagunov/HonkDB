@@ -40,5 +40,9 @@ rustix.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 rcgen.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+# A test types a password at a terminal.
+rustix = { workspace = true, features = ["pty"] }
+
 [lints]
 workspace = true

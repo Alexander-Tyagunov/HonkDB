@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lobster_core::{Database, History};
@@ -32,6 +32,7 @@ use crate::token::{self, hex};
 mod identity;
 mod requests;
 mod review;
+mod second_review;
 mod sign_in;
 
 const PASSWORD: &str = "correct horse battery";
@@ -45,6 +46,7 @@ struct Web {
     app_accounts: Accounts,
     /// The database server answers a new connection after this number of milliseconds.
     delay: Arc<AtomicU32>,
+    false_answer: Arc<FalseAnswer>,
     /// The servers stop with it.
     _tasks: JoinSet<()>,
 }
@@ -107,7 +109,9 @@ impl Web {
         let behind = behind.await.unwrap();
         let socket = dir.join("run");
         let delay = Arc::new(AtomicU32::new(0));
-        tasks.spawn(bridge(listen(&socket), behind, Arc::clone(&delay)));
+        let false_answer = Arc::new(FalseAnswer::default());
+        let (wait, other) = (Arc::clone(&delay), Arc::clone(&false_answer));
+        tasks.spawn(bridge(listen(&socket), behind, wait, other));
 
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
@@ -117,7 +121,8 @@ impl Web {
         tasks.spawn(async move {
             serve(ports, None, app, std::future::pending()).await.unwrap();
         });
-        Self { port, app_accounts: Accounts::of(&path), dir, db: path, delay, _tasks: tasks }
+        let app_accounts = Accounts::of(&path);
+        Self { port, app_accounts, dir, db: path, delay, false_answer, _tasks: tasks }
     }
 
     fn origin(&self) -> String {
@@ -217,14 +222,37 @@ fn listen(dir: &Path) -> UnixListener {
 }
 
 /// Gives the server a socket, until `lobster serve` has its own.
-async fn bridge(listener: UnixListener, to: std::net::SocketAddr, delay: Arc<AtomicU32>) {
+async fn bridge(
+    listener: UnixListener,
+    to: std::net::SocketAddr,
+    delay: Arc<AtomicU32>,
+    false_answer: Arc<FalseAnswer>,
+) {
     loop {
         let (mut from, _) = listener.accept().await.unwrap();
         let delay = Duration::from_millis(delay.load(Ordering::Relaxed).into());
+        let text = false_answer.text.lock().unwrap().clone();
+        if let Some(text) = text {
+            false_answer.count.fetch_add(1, Ordering::Relaxed);
+            let mut bytes = [0; 4096];
+            assert_ne!(from.read(&mut bytes).await.unwrap(), 0);
+            from.write_all(text.as_bytes()).await.unwrap();
+            // An end with bytes that nobody read could throw the answer away.
+            tokio::spawn(async move { from.read_to_end(&mut Vec::new()).await });
+            continue;
+        }
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             let mut to = TcpStream::connect(to).await.unwrap();
             let _ = copy_bidirectional(&mut from, &mut to).await;
         });
     }
+}
+
+/// What a new connection gets in place of the answer of the database server.
+#[derive(Default)]
+struct FalseAnswer {
+    text: Mutex<Option<String>>,
+    /// The number of connections that got it.
+    count: AtomicU32,
 }

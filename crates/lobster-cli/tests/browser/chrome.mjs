@@ -110,6 +110,7 @@ export async function chrome(extra = []) {
     let loaded = () => {};
     page.event = (method, params) => {
       if (method === "Page.loadEventFired") loaded();
+      if (method === "Fetch.requestPaused") page.paused(params);
       if (method === "Network.requestWillBeSent") page.requests.push(params.request.url);
       if (method === "Runtime.consoleAPICalled") {
         page.console.push(params.args.map((arg) => arg.value ?? arg.description).join(" "));

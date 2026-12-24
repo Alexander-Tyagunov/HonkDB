@@ -94,6 +94,11 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   second if `[::1]` is there, and stops when it cannot take the port. When it loses a port, it ends all sessions.
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
+- **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
+  answer that confirms the end, it says that the person is not signed out yet, and can try again. The sign-out needs
+  neither the accounts file nor the database server.
+- **A second cookie with the same name ends the session.** Only another program on this computer can set one. The browser
+  gets an order to remove all copies, and the page says why the person must sign in again.
 - **A new password also gives a new token of the server.** An old copy of `DB.web-accounts` is then useless. A stop in
   the middle leaves the old or the new password in use, and the next sign-in removes the token that is too much.
 
@@ -114,6 +119,10 @@ What it does not protect:
   browsers that signed in before, are not affected.
 - When a computer without IPv6 gets it while `lobster web` runs, another program can have the port on `[::1]` for up to
   one second.
+- A program on this computer can add a cookie again and again. A person then cannot stay signed in, but the program gets
+  no data and no session.
+- When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
+  minutes without a request. The browser has no key and no proof for it any more.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.
 - A program of the same user can read all of this, and the database file too.

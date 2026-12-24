@@ -7,9 +7,10 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 const LOBSTER: &str = env!("CARGO_BIN_EXE_lobster");
 const PASSWORD: &str = "marker password 1";
@@ -68,24 +69,26 @@ fn lobster(args: &[&str], input: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-fn post(server: &Running, path: &str, head: &str, body: &str) -> String {
-    let mut stream = TcpStream::connect(&server.address).unwrap();
-    let (host, length) = (&server.host, body.len());
-    let request = format!(
+fn request(host: &str, path: &str, head: &str, body: &str) -> String {
+    let length = body.len();
+    format!(
         "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
          Connection: close\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\
          {head}\r\n{body}"
-    );
-    stream.write_all(request.as_bytes()).unwrap();
+    )
+}
+
+fn post(server: &Running, path: &str, head: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(&server.address).unwrap();
+    stream.write_all(request(&server.host, path, head, body).as_bytes()).unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     answer
 }
 
-/// WEB-01, WEB-06, WEB-19, WEB-25
-#[test]
-fn a_person_signs_in_and_the_logs_have_no_secret() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("web");
+/// Makes a directory with a database, a certificate and its private part.
+fn shop(name: &str) -> (PathBuf, [String; 3]) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -96,8 +99,90 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
         fs::write(path, text).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
     }
-    assert!(lobster(&["demo", &db], "").status.success());
-    let add = ["web-account", "add", &db, "anna", "--role", "write", "--from", "-"];
+    (dir, [db, cert, private])
+}
+
+/// Starts `lobster serve` with TLS at a free port.
+fn serve([db, cert, private]: &[String; 3]) -> Running {
+    let free = "127.0.0.1:0";
+    Running::start(&["serve", db, "--listen", free, "--tls-cert", cert, "--tls-key", private])
+}
+
+fn sign_in(web: &Running, name: &str, password: &str) -> String {
+    let public = "04".repeat(65);
+    let body = format!(r#"{{"name": "{name}", "password": "{password}", "browser": "{public}"}}"#);
+    post(web, "/api/sign-in", "", &body)
+}
+
+/// The headers of the page after a sign-in.
+fn page_of(answer: &str) -> (&str, &str, String) {
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let cookie = answer.split("set-cookie: ").nth(1).unwrap().split(';').next().unwrap();
+    let proof = answer.split(r#""proof":""#).nth(1).unwrap().split('"').next().unwrap();
+    (cookie, proof, format!("Cookie: {cookie}\r\nX-Lobster-Proof: {proof}\r\n"))
+}
+
+/// WEB-09, WEB-18: a real end of the program, without a chance to clean up, at different moments of a
+/// change of the password.
+#[test]
+fn a_kill_during_a_new_password_leaves_exactly_one_password() {
+    let (dir, files) = shop("web-kill");
+    let [db, cert, _] = &files;
+    assert!(lobster(&["new", db], "").status.success());
+    let mut old = "a first long sentence".to_owned();
+    let add = ["web-account", "add", db, "anna", "--role", "write", "--from", "-"];
+    assert!(lobster(&add, &old).status.success());
+    let server = serve(&files);
+    let start = || {
+        let to = ["--server", &server.address, "--server-cert", cert];
+        Running::start(&[&["web", db, "--listen", "127.0.0.1:0"], &to[..]].concat())
+    };
+    let file = |end: &str| dir.join(format!("shop.lobster.{end}"));
+    let tokens = || fs::read_to_string(file("tokens")).unwrap().matches("\"anna\"").count();
+    let mut web = start();
+    // The first four stop at a step of the change, and the others after a time.
+    for i in 0..10_u64 {
+        let new = format!("another long sentence {i}");
+        let answer = sign_in(&web, "anna", &old);
+        let (_, _, head) = page_of(&answer);
+        let before = fs::read(file("web-accounts")).unwrap();
+        let mut stream = TcpStream::connect(&web.address).unwrap();
+        let body = format!(r#"{{"old": "{old}", "new": "{new}"}}"#);
+        stream.write_all(request(&web.host, "/api/password", &head, &body).as_bytes()).unwrap();
+        let (sent, limit) = (Instant::now(), Duration::from_secs(3));
+        let is_time = || match i {
+            0 => file("web-accounts.new").exists(),
+            1 => file("tokens.new").exists(),
+            2 => tokens() == 2,
+            3 => fs::read(file("web-accounts")).unwrap() != before,
+            _ => sent.elapsed() > Duration::from_millis(i * 40),
+        };
+        while !is_time() && sent.elapsed() < limit {}
+        web.stop();
+
+        web = start();
+        let [is_old, is_new] = [&old, &new].map(|password| {
+            let answer = sign_in(&web, "anna", password);
+            assert!(answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.1 401"));
+            answer.starts_with("HTTP/1.1 200")
+        });
+        assert!(is_old != is_new, "{i}: old {is_old}, new {is_new}");
+        assert_eq!(tokens(), 1, "{i}: the sign-in removes what the kill left");
+        if is_new {
+            old = new;
+        }
+    }
+    drop((web, server));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// WEB-01, WEB-06, WEB-19, WEB-25
+#[test]
+fn a_person_signs_in_and_the_logs_have_no_secret() {
+    let (dir, files) = shop("web");
+    let [db, cert, private] = &files;
+    assert!(lobster(&["demo", db], "").status.success());
+    let add = ["web-account", "add", db, "anna", "--role", "write", "--from", "-"];
     let output = lobster(&add, &format!("{PASSWORD}\n"));
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     for text in [&output.stdout, &output.stderr] {
@@ -106,43 +191,25 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     }
 
     let free = "127.0.0.1:0";
-    let server = Running::start(&[
-        "serve",
-        &db,
-        "--listen",
-        free,
-        "--tls-cert",
-        &cert,
-        "--tls-key",
-        &private,
-    ]);
-    let to = ["--server", &server.address, "--server-cert", &cert];
+    let server = serve(&files);
+    let to = ["--server", &server.address, "--server-cert", cert];
     let refused = |args: &[&str], reason: &str| {
-        let output = lobster(&[&["web", &db], args].concat(), "");
+        let output = lobster(&[&["web", db], args].concat(), "");
         let error = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(!output.status.success() && error.contains(reason), "{args:?}: {error}");
     };
-    let tls = ["--tls-cert", &cert, "--tls-key", &private];
+    let tls = ["--tls-cert", cert, "--tls-key", private];
     refused(&[&["--listen", "0.0.0.0:0"], &to[..]].concat(), "SRV-24");
     refused(&[&["--listen", "0.0.0.0:0"], &to[..], &tls[..]].concat(), "SRV-24");
     refused(&[], "--socket");
     refused(&["--server", &server.address], "--server-cert");
     refused(&["--socket", "x", "--server", &server.address], "--socket");
 
-    let web = Running::start(&[&["web", &db, "--listen", free], &to[..]].concat());
-    let public = "04".repeat(65);
-    let sign_in = |name: &str, password: &str| {
-        let body =
-            format!(r#"{{"name": "{name}", "password": "{password}", "browser": "{public}"}}"#);
-        post(&web, "/api/sign-in", "", &body)
-    };
-    assert!(sign_in("anna", "wrongmarker").starts_with("HTTP/1.1 401"));
-    assert!(sign_in("markername", "x").starts_with("HTTP/1.1 401"));
-    let answer = sign_in("anna", PASSWORD);
-    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    let cookie = answer.split("set-cookie: ").nth(1).unwrap().split(';').next().unwrap();
-    let proof = answer.split(r#""proof":""#).nth(1).unwrap().split('"').next().unwrap();
-    let head = format!("Cookie: {cookie}\r\nX-Lobster-Proof: {proof}\r\n");
+    let web = Running::start(&[&["web", db, "--listen", free], &to[..]].concat());
+    assert!(sign_in(&web, "anna", "wrongmarker").starts_with("HTTP/1.1 401"));
+    assert!(sign_in(&web, "markername", "x").starts_with("HTTP/1.1 401"));
+    let answer = sign_in(&web, "anna", PASSWORD);
+    let (cookie, proof, head) = page_of(&answer);
     let query = r#"{"query": "products | where name = \"Marker value\""}"#;
     let answer = post(&web, "/api/query", &head, query);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -151,7 +218,7 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     assert!(post(&web, "/api/markerpath", &head, "{}").starts_with("HTTP/1.1 404"));
 
     // WEB-27: each start has a new address, and no log has it.
-    let again = Running::start(&[&["web", &db, "--listen", free], &to[..]].concat());
+    let again = Running::start(&[&["web", db, "--listen", free], &to[..]].concat());
     let labels = [&web, &again].map(|web| web.host.split('.').next().unwrap().to_owned());
     assert!(labels[0].len() == 32 && labels[0] != labels[1]);
     let more = again.stop();
