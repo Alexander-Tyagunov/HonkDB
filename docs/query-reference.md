@@ -137,7 +137,7 @@ A `#` starts a comment, which ends with the line.
 | --- | --- |
 | `string` | text in UTF-8 |
 | `int` | a whole number of 64 bits |
-| `float` | a number of 64 bits, which is not exact |
+| `float` | a number of 64 bits. LobsterDB keeps it exactly, but no such number is exactly 0.1. For money and other exact values, use `money` or `decimal` |
 | `decimal` | an exact number with nine digits after the point |
 | `money EUR` | an exact amount of one currency |
 | `bool` | `true` or `false` |
