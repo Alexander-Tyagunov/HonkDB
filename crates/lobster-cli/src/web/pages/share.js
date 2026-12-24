@@ -102,6 +102,8 @@ export async function askChart(title, job, life, view, note = "") {
   let titled = null;
   const kinds = Object.keys(seen ? SOLID : KINDS).filter((name) => name !== "frame" || frame);
   let files = null;
+  /** A file that came with its picture, and its kind. */
+  let ready = null;
   let kind = "png";
   let numbers = "shown";
   const about = make("p", {});
@@ -162,13 +164,30 @@ export async function askChart(title, job, life, view, note = "") {
     extra.replaceChildren(...({ html: embedding, csv: precision, frame: () => [frame] }[kind]?.() ?? []));
   };
 
-  /** Reads what the person sees before the export. */
-  const read = async () => {
-    files = null;
+  /** The kind of file that the server makes for this choice. The page makes a picture and a frame itself. */
+  const wanted = () => (kind === "csv" ? numbers : kind in TYPES ? kind : null);
+
+  /** Says that the numbers are other ones now. The person sees the new ones after one click. */
+  const showChange = (error) => {
+    showError(problem, error);
+    problem.append(button({ text: "Show the new numbers" }, async () => {
+      await read(wanted());
+      if (!requests.signal.aborted) save.focus();
+    }));
+  };
+
+  /**
+   * Reads what the person sees before the export. With `file`, this file comes in the same answer, so
+   * that its numbers are those of the picture also when the data changes all the time.
+   */
+  const read = async (file = null) => {
+    showError(problem, null);
+    save.disabled = true;
     try {
-      const answer = await requests.call("/api/plot", job);
+      const { file: text, ...answer } = await requests.call("/api/plot", file ? { ...job, file, is_new: true } : job);
       requests.check();
       files = answer;
+      ready = file ? { kind: file, text } : null;
       // The person sees the numbers that the files have, also when the data changed a moment ago.
       if (seen) {
         if (titled) titled.width = 0;
@@ -178,12 +197,17 @@ export async function askChart(title, job, life, view, note = "") {
       fields.textContent = files.fields.join(", ");
       warning.textContent = files.warning ?? "";
       warning.hidden = !files.warning;
-      save.disabled = false;
       draw();
     } catch (error) {
       if (requests.signal.aborted) return;
-      fields.textContent = "";
-      showError(problem, error);
+      // The window still has the numbers from before.
+      if (files) showChange(error);
+      else {
+        fields.textContent = "";
+        showError(problem, error);
+      }
+    } finally {
+      save.disabled = !files;
     }
   };
 
@@ -199,10 +223,11 @@ export async function askChart(title, job, life, view, note = "") {
         requests.check();
         if (!content) throw new Error("The browser could not make the picture.");
       } else {
-        const wanted = { ...job, file: kind === "csv" ? numbers : kind, state: files.state };
-        const { file } = await requests.call("/api/plot", wanted);
+        const file = wanted();
+        const { file: text } = ready?.kind === file ? { file: ready.text }
+          : await requests.call("/api/plot", { ...job, file, state: files.state });
         requests.check();
-        content = new Blob([file], { type: TYPES[kind] });
+        content = new Blob([text], { type: TYPES[kind] });
       }
       download(content, files.names[kind], life);
       dialog.close();
@@ -211,8 +236,8 @@ export async function askChart(title, job, life, view, note = "") {
     } catch (error) {
       if (requests.signal.aborted) return;
       // The person must see the new numbers before they are in a file.
-      if (error.code === "plot_changed") await read();
-      if (!requests.signal.aborted && problem.hidden) showError(problem, error);
+      if (error.code === "plot_changed") showChange(error);
+      else showError(problem, error);
     } finally {
       save.disabled = !files;
     }
@@ -226,7 +251,7 @@ export async function askChart(title, job, life, view, note = "") {
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
     // The browser can hold a closed window until the next frame, and with it all that this function knows.
-    files = job = view = null;
+    files = ready = job = view = null;
     // A canvas without a size has no picture.
     for (const canvas of [seen, titled]) if (canvas) canvas.width = 0;
     dialog.replaceChildren();

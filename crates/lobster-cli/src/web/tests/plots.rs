@@ -226,8 +226,16 @@ async fn a_file_with_other_numbers_than_the_window_is_refused() {
     assert_eq!(written.status, 200, "{}", written.body);
     let answer = web.file(&anna, &body, "exact", &state).await;
     assert_eq!((answer.status, &answer.json()["error"]["code"]), (409, &"plot_changed".into()));
-    let state = web.call(&anna, "/api/plot", &body).await.json()["state"].clone();
-    assert_eq!(web.file(&anna, &body, "exact", &state).await.status, 200);
+    // The new picture and its file are of one reading, so no later change can come between them.
+    let mut newest = body.clone();
+    (newest["file"], newest["is_new"]) = ("exact".into(), true.into());
+    let answer = web.call(&anna, "/api/plot", &newest).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let answer = answer.json();
+    assert!(answer["file"].as_str().unwrap().contains("sent,9\n"), "{answer}");
+    assert!(answer["picture"].is_object() && answer["fields"].is_array(), "{answer}");
+    let file = web.file(&anna, &body, "exact", &answer["state"]).await.json();
+    assert_eq!(file["file"], answer["file"]);
 }
 
 /// 1,200 groups with 8 series, and names of 1,000 apostrophes that differ only in their last signs.
