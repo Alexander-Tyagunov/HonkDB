@@ -70,6 +70,7 @@ test("WEB-15: values of the database are only text", async () => {
   }, hostile);
   await filter(page, `id = ${id}`);
   await expect(page, () => document.querySelector("#count").textContent, "1 record");
+  await page.wait(".grid-row:not(.waiting)");
   await page.run(() => document.querySelector(".grid-row > div").click());
   await page.wait(".panel dl");
   for (const place of [".grid", ".panel"]) assert.ok((await page.text(place)).includes(hostile), place);
