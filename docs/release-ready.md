@@ -21,7 +21,7 @@ with it. The guides must say this.
 | D2 | T | After a cut at any write, the file opens and has the last or the previous commit, complete | simulation: a cut after each step, with lost, torn and reordered writes | done |
 | D3 | T | After a failed sync, no later commit reports success on the same open file. After a new start, the database continues without loss | fault injection on each sync, then a cut at each step | done |
 | D4 | T | No space, a read error or a short write gives an error, and the last commit stays readable | fault injection on each call | done |
-| D5 | T | On macOS, a commit uses `F_FULLFSYNC` | source of the pinned Rust version, and a check that a release build does not skip the sync | part: no check of the build |
+| D5 | T | On macOS, a commit uses `F_FULLFSYNC` | source of the pinned Rust version, and a check that a release build does not skip the sync | done: `scripts/check-sync.sh` counts the calls of a release program: 3 for an import, 0 for a query |
 | D6 | T | A damaged page gives an error and never a wrong answer | flipped bits in each of the five page kinds | done |
 | D7 | T | `lobster check` reads the complete file: pages, trees, freelist, records, indexes and links. Writers continue | test with damage in each part | done |
 | D8 | T | Open reports when one meta page is damaged and it uses the older commit | test | done |
@@ -170,7 +170,7 @@ The guides have the sources.
 | Q1 | T | All checks pass on Linux, macOS and Windows | part: local only, see below. Nothing ran on Windows |
 | Q2 | R | Guides: start, query language, file format, server, backup, security, limits | done: [start](start.md), [LobsterQuery](lobsterquery.md), [format](format.md), [server](server.md), [backup](backup.md), [security](../SECURITY.md), [limits](limits.md) |
 | Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | done: [limits.md](limits.md) names the test of each one |
-| Q4 | R | Examples in the documents run in a test | part: queries, triggers, schedules and the options of each `lobster` command. The requests to the server are not in it |
+| Q4 | R | Examples in the documents run in a test | done: queries, triggers, schedules, the options of each `lobster` command and the requests to the server |
 | Q5 | R | Version numbers follow semantic versioning, and a change log exists | done: [CHANGELOG.md](../CHANGELOG.md) |
 
 ### Where the checks ran

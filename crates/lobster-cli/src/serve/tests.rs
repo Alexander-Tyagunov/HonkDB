@@ -25,6 +25,8 @@ use super::tls::Tls;
 use super::{State, serve};
 use crate::token::{self, Role, Tokens};
 
+mod documents;
+
 struct Server {
     address: String,
     dir: PathBuf,

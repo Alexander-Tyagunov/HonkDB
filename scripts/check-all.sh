@@ -6,7 +6,7 @@
 #   scripts/check-all.sh linux windows   only these parts
 #
 # code      format, clippy, tests and the known vulnerabilities of the libraries
-# speed     the limits of speed in docs/release-ready.md. The computer must be quiet
+# speed     the limits of speed in docs/release-ready.md, on a quiet computer. On a Mac also the syncs
 # fuzz      each fuzz target, for FUZZ_SECONDS (60)
 # linux     clippy and all tests on Linux, for each platform in LINUX (ARM and x86-64)
 # windows   clippy for Windows. It runs nothing, so file locks and syncs there are not tested
@@ -34,6 +34,10 @@ code() {
 
 speed() {
     cargo test --release --locked -p lobster-import --test speed -- --ignored --nocapture
+    if test "$(uname)" = Darwin; then
+        cargo build --release --locked -p lobster-cli
+        scripts/check-sync.sh target/release/lobster
+    fi
 }
 
 fuzz() {
