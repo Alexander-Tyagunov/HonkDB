@@ -6,7 +6,7 @@ files, and shows the history. It uses only the standard library of Go.
 **There is no release yet**, so this page has no command to install it. The names in the client can change until then.
 
 The client has its own repository, [lobsterdb-go](https://github.com/Alexander-Tyagunov/lobsterdb-go). Its
-[guide](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/sdk/docs/guide.md) has the detailed documents, with
+[guide](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md) has the detailed documents, with
 examples. The repository is private until the release, so you need access to open these links.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
