@@ -29,6 +29,7 @@ struct Current {
 
 impl Tls {
     pub fn load(cert: &Path, key: &Path) -> Result<Self> {
+        warn_if_open(key);
         let stamp = stamp(cert, key);
         let current = Mutex::new(Current { config: config(cert, key)?, stamp });
         Ok(Self { cert: cert.into(), key: key.into(), current })
@@ -47,6 +48,7 @@ impl Tls {
         }
         match config(&self.cert, &self.key) {
             Ok(config) => {
+                warn_if_open(&self.key);
                 *self.lock() = Current { config, stamp };
                 log::line(&serde_json::json!({ "event": "new certificate" }));
             }
@@ -59,6 +61,23 @@ impl Tls {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
+
+/// Everyone who can read the key can answer in the name of this server.
+#[cfg(unix)]
+fn warn_if_open(key: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(file) = key.metadata() else { return };
+    if file.permissions().mode() & 0o077 != 0 {
+        let path = key.display();
+        log::line(&serde_json::json!({
+            "event": "warning",
+            "message": format!("other users can read {path}: chmod 600 {path}"),
+        }));
+    }
+}
+
+#[cfg(not(unix))]
+fn warn_if_open(_: &Path) {}
 
 fn stamp(cert: &Path, key: &Path) -> Stamp {
     [cert, key].map(|path| path.metadata().and_then(|m| Ok((m.modified()?, m.len()))).ok())

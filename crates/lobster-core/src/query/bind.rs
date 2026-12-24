@@ -1,7 +1,7 @@
 //! The type checker. It resolves names, checks types and folds constants.
 
 use super::action::Event;
-use super::ast::{self, BinaryOp, ExprKind, Name, Span};
+use super::ast::{self, BinaryOp, ExprKind, Literal, Name, Span};
 use super::expr::{Expr, Hop};
 use super::functions::{self, Step, move_date};
 use super::past::{self, Moment};
@@ -266,7 +266,13 @@ impl<'c> Binder<'c> {
     pub(super) fn expr(&mut self, expr: &ast::Expr) -> Result<Typed> {
         let span = &expr.span;
         match &expr.kind {
-            ExprKind::Literal(value) => Ok((Expr::Const(value.clone()), type_of(value))),
+            ExprKind::Literal(literal) => {
+                let Literal { value, ty } = &**literal;
+                if let Some(Type::Link(target)) = ty {
+                    self.catalog.collection(target).map_err(|error| error.at(span.clone()))?;
+                }
+                Ok((Expr::Const(value.clone()), ty.clone().or_else(|| type_of(value))))
+            }
             ExprKind::Path(path) => self.path(path),
             ExprKind::Not(inner) => {
                 Ok((Expr::Not(Box::new(self.condition(inner)?)), Some(Type::Bool)))

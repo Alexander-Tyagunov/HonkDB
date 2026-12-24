@@ -23,7 +23,7 @@ use crate::changes::{Author, Changes};
 use crate::files::Place;
 use crate::pool::Pool;
 use crate::serve::place::{Disk, full_disk};
-use crate::token::Role;
+use crate::token::{Role, Token};
 use crate::{describe, error_json, history, log};
 
 const DEFAULT_ROWS: usize = 100;
@@ -85,6 +85,7 @@ pub struct Server {
 pub struct Client {
     pub author: Author,
     pub role: Role,
+    pub token: Option<Arc<Token>>,
     /// The query of this client stops soon after this is `true`.
     pub cancel: Arc<AtomicBool>,
 }
@@ -155,7 +156,7 @@ impl Server {
         let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
         // An agent never is the owner, so it cannot hide what it did.
         let author = Author { name, is_owner: false, access };
-        Ok(Client { author, role, cancel: Arc::default() })
+        Ok(Client { author, role, token: None, cancel: Arc::default() })
     }
 
     fn tools(&self, client: &Client) -> Vec<Tool> {

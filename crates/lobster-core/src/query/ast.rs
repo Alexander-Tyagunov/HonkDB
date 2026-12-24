@@ -1,8 +1,9 @@
 //! The syntax tree of a query, before the type check.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use crate::Value;
+use crate::{Type, Value};
 
 pub(crate) type Span = Range<usize>;
 
@@ -56,7 +57,7 @@ pub(crate) struct Expr {
 }
 
 pub(crate) enum ExprKind {
-    Literal(Value<'static>),
+    Literal(Arc<Literal>),
     /// A field, or a path over links: `customer.country`.
     Path(Vec<Name>),
     Not(Box<Expr>),
@@ -64,6 +65,20 @@ pub(crate) enum ExprKind {
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     In(Box<Expr>, Vec<Expr>),
     Call(Name, Vec<Expr>),
+}
+
+/// A value in the text or in a parameter. All uses of a parameter share it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Literal {
+    pub(crate) value: Value<'static>,
+    /// Only when the value does not have all of its type: a currency or a link.
+    pub(crate) ty: Option<Type>,
+}
+
+impl From<Value<'static>> for Literal {
+    fn from(value: Value<'static>) -> Self {
+        Self { value, ty: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

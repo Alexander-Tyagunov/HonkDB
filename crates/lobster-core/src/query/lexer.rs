@@ -1,7 +1,8 @@
 //! Splits query text into tokens.
 
-use super::ast::Span;
-use crate::Value;
+use std::sync::Arc;
+
+use super::ast::{Literal, Span};
 use crate::error::InputError;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,8 +15,8 @@ pub(crate) enum Token {
     /// `$name`, a value that comes with the query.
     Param(String),
     /// The value of a parameter.
-    Value(Value<'static>),
-    List(Vec<Value<'static>>),
+    Value(Arc<Literal>),
+    List(Arc<[Arc<Literal>]>),
     End,
 }
 

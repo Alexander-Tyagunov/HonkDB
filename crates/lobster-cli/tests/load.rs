@@ -166,7 +166,7 @@ impl Client {
     fn connect(address: &str, token: &str) -> Self {
         let stream = TcpStream::connect(address).unwrap();
         stream.set_nodelay(true).unwrap();
-        let head = format!("HTTP/1.1\r\nHost: db\r\nAuthorization: Bearer {token}\r\n");
+        let head = format!("HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n");
         Self { stream: BufReader::new(stream), head }
     }
 

@@ -47,7 +47,7 @@ Each answer has these headers:
 
 | Header | Value |
 | --- | --- |
-| `Lobster-Request-Id` | 16 hexadecimal digits. The log of the server has the same ones |
+| `Lobster-Request-Id` | 32 random hexadecimal digits. The log of the server has the same ones |
 | `Lobster-Api-Version` | `1` |
 | `Cache-Control` | `no-store` |
 | `X-Content-Type-Options` | `nosniff` |
@@ -129,7 +129,7 @@ program asked for it.
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter |
+| 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter. `invalid_value`: a value does not fit its field or its type |
 | 401 | `unauthorized` |
 | 403 | `forbidden`: the role of the token does not permit this route, or the request has an `Origin`. `not_allowed`: the engine refuses this operation for this client |
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
@@ -138,7 +138,7 @@ program asked for it.
 | 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
-| 422 | `invalid_value`: a value does not fit its field. `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
+| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
 | 429 | `rate_limited`, with `Retry-After` |
 | 500 | `internal`. The log of the server has the reason under the request ID |
 | 503 | `busy`, with `Retry-After` |
@@ -159,7 +159,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `bool` | `true` | the same |
 | `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction |
 | `float` | `1.5`, a JSON number | a JSON number or a string |
-| `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `422 invalid_value` |
+| `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `400 invalid_value` |
 | `money EUR` | `"24.50"`, a string. The currency is in the type | only a string |
 | `string`, `choice` | `"text"` | a string |
 | `date` | `"2026-12-24"` | the same |
@@ -196,7 +196,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
   `{"type": T, "value": "..."}`. `T` is a name as in `types` of an answer: `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp`,
   `appointment`, `choice`, `money EUR` or `link customers`. So a client can send a value of an answer back with its type, unchanged.
 - An amount with a currency cannot be compared with one of another currency, and a link to `customers` cannot be compared with a link to
-  another collection. Both are `422 invalid_value`, and never an empty result. A link to a record that does not exist, or that the role hides, is not an error: it
+  another collection. Both are `400 invalid_value`, and never an empty result. A link to a record that does not exist, or that the role hides, is not an error: it
   finds nothing. `file` and `json` are not types of a parameter, because no query can compare them.
 - A list is for `in $name`. A name without a value and a value without a name are `400 unknown_name`.
 - A query can use one name at most 100 times. All its uses of lists have together at most 10,000 values, and all uses of
@@ -392,7 +392,7 @@ server at most two. More of them wait for 10 s and get `503 busy`.
 `GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 
 ```json
-{"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d65",
+{"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
  "idempotency": null,
  "limits": {"request_bytes": 4194304, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 134217728,
@@ -409,7 +409,7 @@ server at most two. More of them wait for 10 s and get `503 busy`.
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |
-| Wrong tokens from one network | 20 at once and 10 in a second. After that, a wait that doubles up to 60 s | 429 |
+| Wrong tokens from one network | 20 at once and 1 in a second. A valid token always works. After that, a wait that doubles up to 60 s | 429 |
 | An export | 10 minutes, and 30 s without progress | the last line is not there |
 | The depth of JSON | 128 | 400 |
 

@@ -39,15 +39,19 @@ export. The app has no web view, does not use the network and never executes the
 - It listens on `127.0.0.1`. Another address needs TLS, or a flag that says what is wrong with it.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
-  an answer tells nothing about a token. A removed token stops at its next request.
+  an answer tells nothing about a token. A removed token stops at its next request. An address that
+  sends many wrong tokens must wait, and the log has one line for many of them.
 - TLS 1.2 and 1.3 come from `rustls` with `aws-lc-rs`. A client that supports it gets a key exchange
   that a quantum computer cannot break (X25519MLKEM768).
 - HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an
-  `Origin`) get an error, which stops attacks through a browser.
+  `Origin`) get an error, and so do requests for a host that the server does not know. This stops
+  attacks through a browser, also when a page makes its own name point to this computer.
 - Time, size, connections, queries and memory have limits, so one client cannot stop the others.
-- One address can have at most half of the connections. Memory is reserved only for a client with a
+- Each token has only a share of the connections, the memory and the places for work, also while its
+  request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
-- An error does not show file names. The log has no token, query or value.
+- An error has the values of a request or a record only when the client asks for them with a header.
+  It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
 ### Roles
