@@ -2,6 +2,7 @@
 
 use lobster_store::{Direction, Error as StoreError, Tree};
 
+use crate::answers::check_answers;
 use crate::conditions::broken_check;
 use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
 use crate::file::check_files;
@@ -39,6 +40,7 @@ pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Re
     snapshot.schedules(Timestamp::now())?;
     check_history(snapshot)?;
     check_files(snapshot)?;
+    check_answers(snapshot)?;
     Ok(report)
 }
 

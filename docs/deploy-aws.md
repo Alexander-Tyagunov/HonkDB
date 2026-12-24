@@ -13,8 +13,19 @@ signed in, and an SSH key. Do all steps in one terminal, because they use these 
 unique in all of AWS, so choose your own:
 
 ```bash
-export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711 MY_IP=$(curl -s https://checkip.amazonaws.com)
+export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711
 ```
+
+The firewall needs the IPv4 address of your internet connection. This asks for it, and accepts only one IPv4 address:
+
+```bash
+unset MY_IP
+IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
+case "$IP" in 0.0.0.0 | *[^0-9.]*) IP= ;; esac
+if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
+```
+
+Look at the address before you go on. Without a correct one, the firewall commands below stop with an error, because of `:?`.
 
 ## 1. The bucket
 
@@ -95,7 +106,7 @@ SG=$(aws ec2 create-security-group --group-name lobster --description "LobsterDB
 ```
 
 ```bash
-aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22 --cidr $MY_IP/32
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22 --cidr "${MY_IP:?}/32"
 ```
 
 ```bash
@@ -111,14 +122,26 @@ Canonical publishes the newest image of Ubuntu as a parameter
 AMI=$(aws ssm get-parameters --names /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id --query 'Parameters[0].Value' --output text)
 ```
 
-`t4g.small` has 2 processors and 2 GiB. The data disk is encrypted, and it stays when the machine goes
-away: without `DeleteOnTermination=false`, a disk from this command is deleted too
+The system disk will hold the token for the backups and the key of the certificate, so it must be encrypted too. The
+next command needs the name that this disk has in the image
+([name](https://repost.aws/knowledge-center/cloudformation-root-volume-property)). With another name, AWS adds one
+more disk, and the system disk stays without encryption:
+
+```bash
+ROOT=$(aws ec2 describe-images --image-ids $AMI --query 'Images[0].RootDeviceName' --output text) && echo "$ROOT"
+```
+
+It must show a name such as `/dev/sda1`. If it shows nothing or `None`, stop here.
+
+`t4g.small` has 2 processors and 2 GiB. `Encrypted=true` without a key uses the default key of your account
+([encryption](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/AMIEncryption.html)). The data disk stays when the
+machine goes away: without `DeleteOnTermination=false`, a disk from this command is deleted too
 ([volumes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)).
 `HttpTokens=required` and a limit of 1 keep the role away from programs in containers
 ([metadata](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html)).
 
 ```bash
-VM=$(aws ec2 run-instances --image-id $AMI --instance-type t4g.small --key-name lobster --security-group-ids $SG --associate-public-ip-address --iam-instance-profile Name=lobster --metadata-options "HttpEndpoint=enabled,HttpTokens=required,HttpPutResponseHopLimit=1" --block-device-mappings '[{"DeviceName":"/dev/sdf","Ebs":{"VolumeSize":20,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":false}}]' --query 'Instances[0].InstanceId' --output text)
+VM=$(aws ec2 run-instances --image-id $AMI --instance-type t4g.small --key-name lobster --security-group-ids $SG --associate-public-ip-address --iam-instance-profile Name=lobster --metadata-options "HttpEndpoint=enabled,HttpTokens=required,HttpPutResponseHopLimit=1" --block-device-mappings "DeviceName=${ROOT:?},Ebs={Encrypted=true}" "DeviceName=/dev/sdf,Ebs={VolumeSize=20,VolumeType=gp3,Encrypted=true,DeleteOnTermination=false}" --query 'Instances[0].InstanceId' --output text)
 ```
 
 If the answer is `Invalid IAM Instance Profile`, wait some seconds and try again: the new role is not
@@ -129,6 +152,37 @@ aws ec2 wait instance-running --instance-ids $VM && aws ec2 describe-instances -
 ```
 
 The SSH name is `ubuntu@` and this address. The address changes when the machine stops and starts.
+
+Look at the disks before you put anything on the machine
+([describe-volumes](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-volumes.html)):
+
+```bash
+aws ec2 describe-volumes --filters Name=attachment.instance-id,Values=$VM --query 'Volumes[].[VolumeId,Size,Encrypted,Attachments[0].Device]' --output table
+```
+
+There must be **exactly two disks, and both must show `True`**: the system disk with the name from above, and the data
+disk `/dev/sdf` with 20 GiB. If so, continue with step 5.
+
+If not, do not use this machine. Delete only the machine and its data disk, and keep all others. This finds the data
+disk of this machine, and shows both ids:
+
+```bash
+DATA=$(aws ec2 describe-volumes --filters Name=attachment.instance-id,Values="${VM:?}" Name=attachment.device,Values=/dev/sdf --query 'Volumes[0].VolumeId' --output text) && echo "$VM $DATA"
+```
+
+The second id must be the one beside `/dev/sdf` in the table. Then delete the machine, and with it its system disk:
+
+```bash
+aws ec2 terminate-instances --instance-ids "${VM:?}" && aws ec2 wait instance-terminated --instance-ids "${VM:?}"
+```
+
+Delete the data disk, which is still empty. If the second id was `None`, there is no such disk, so leave this out:
+
+```bash
+aws ec2 wait volume-available --volume-ids "${DATA:?}" && aws ec2 delete-volume --volume-id "${DATA:?}"
+```
+
+Then start again at the top of step 4.
 
 ## 5. The data disk
 
@@ -154,18 +208,25 @@ Now do steps 1 to 3 of [deploy.md](deploy.md).
 
 ## 6. The upload
 
-Install the AWS CLI on the machine for all users
+Install the AWS CLI on the machine from the snap of AWS, which updates itself
 ([source](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)):
 
 ```bash
-sudo apt-get install -y unzip && curl -fsSL https://awscli.amazonaws.com/v2/install.sh | sudo bash -s -- --system
+sudo snap install aws-cli --classic
 ```
 
-Write `/etc/lobster/backup.conf` as root, with the name of your bucket:
+Make the folder for the settings, which only root can open:
+
+```bash
+sudo install -d -o root -g root -m 700 /etc/lobster
+```
+
+Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket:
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups
 export HOME=/root
+PATH=$PATH:/snap/bin
 upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
 ```
 
@@ -176,14 +237,18 @@ the machine: `aws s3 cp s3://$BUCKET/backups/NAME .`
 
 Only for step 6 of [deploy.md](deploy.md). An
 [Elastic IP](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html) is a fixed
-address. Use the addresses that need the server, and not `0.0.0.0/0`, for port 7600 if you can:
+address. Port 80 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For
+each other computer that needs the server, run the second command with its address. Do not open port 7600 with `0.0.0.0/0`:
 
 ```bash
 aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 80 --cidr 0.0.0.0/0
 ```
 
+Your address can have changed since the start of this page, so run the step that asks for it again just before you open
+port 7600.
+
 ```bash
-aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr 0.0.0.0/0
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr "${MY_IP:?}/32"
 ```
 
 ## Encrypt the database

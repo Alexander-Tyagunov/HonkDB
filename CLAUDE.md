@@ -12,6 +12,8 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 - `crates/lobster-cli`: the `lobster` command and the MCP server.
 - `fuzz`: fuzz targets for files, queries and imports. `SECURITY.md`: the threat model.
 - `docs/format.md`: the file format. `docs/lobsterquery.md`: the query language.
+- `docs/writing-guide.md`: the rules for documents, web pages and examples.
+- `scripts/docs.py`: makes the documents for agents from `docs/`, see `docs/agent-docs.md`.
 
 ## Commands
 

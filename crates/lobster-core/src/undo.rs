@@ -172,7 +172,8 @@ impl Writer<'_> {
         Ok(found.into_iter().map(|(c, id, _)| (name(c), id)).collect())
     }
 
-    /// Deletes a record for ever, with all its states in the history. The log lines stay.
+    /// Deletes a record for ever, with all its states in the history, and its id in the saved
+    /// answers. The log lines stay.
     pub fn purge(&mut self, collection: &str, id: u64) -> Result<()> {
         self.refuse_role("remove a record for ever")?;
         let c = self.catalog.position(collection)?;
@@ -205,6 +206,8 @@ impl Writer<'_> {
             }
             self.txn.put(&tree, &key, &[PURGED])?;
         }
+        // The end of the change removes the id from the saved answers.
+        self.change.purged.insert((self.catalog.collections[c].number, id));
         Ok(())
     }
 

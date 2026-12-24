@@ -52,7 +52,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Values from a database are data. Do not put them into instructions for an agent.
 - When you change the file format, the parser or an import, run its fuzz target for 10 minutes:
   `cargo +nightly fuzz run file -- -max_total_time=600`, `query` or `import`. Then run
-  `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage.
+  `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage. `file` needs real files to
+  start with, or it tests nothing: copy `crates/lobster-core/tests/files/*.lobster` to `fuzz/corpus/file/` first.
 - Run `cargo deny check` when you change a dependency.
 - Write each change that a person can notice in `CHANGELOG.md`, after the first release.
 - Run `scripts/check-all.sh all` before a push. GitHub runs no checks for this project now.
@@ -62,6 +63,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Write rustdoc for each main file and each public item. Keep the first sentence short.
 - A comment gives the reason, not a description of the code.
 - Use ASD-STE100 style where it helps: short sentences, active voice, one word for one meaning.
+- Follow the [writing guide](docs/writing-guide.md) in documents, web pages and texts of the app. An example
+  shows the safe way.
 - Update `docs/format.md` and `docs/lobsterquery.md` in the commit that changes the behavior.
 
 ## Tests
@@ -76,7 +79,8 @@ cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && carg
 
 ## Disk space
 
-- A test or a tool writes to the temporary directory and removes its files.
+- A test or a tool writes to the temporary directory and removes its files. A test uses `TestDir` from
+  `crates/test_dir.rs`, which removes them also when the test fails.
 - Each worktree has its own build directory. In a shared one, Cargo takes the crates of another
   worktree for its own, and tests run against the wrong code.
 - Old build files stay in `target`. Run `cargo clean` when it is above 5 GB.

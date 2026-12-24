@@ -2,12 +2,15 @@
 //! mean the same.
 #![no_main]
 
-use std::path::PathBuf;
+#[path = "../../crates/test_dir.rs"]
+mod test_dir;
+
 use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::Database;
 use lobster_import::{Export, FileKind, Recipe, Tab, read_tabs};
+use test_dir::TestDir;
 
 const TABLE: &str = "id,name,total,placed,note\n\
     1,Ann Lee,\"$1,234.50\",31.12.2026,=1+1\n\
@@ -15,16 +18,10 @@ const TABLE: &str = "id,name,total,placed,note\n\
     3,Cy,7,2026-02-03,\"a, b\"\n\
     3,,,,x\n";
 
-struct Input {
-    tabs: Vec<Tab>,
-    dir: PathBuf,
-}
-
-static INPUT: LazyLock<Input> = LazyLock::new(|| {
-    let dir = std::env::temp_dir().join(format!("lobster-fuzz-recipe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+static TABS: LazyLock<Vec<Tab>> = LazyLock::new(|| {
+    let dir = TestDir::new("fuzz-recipe");
     std::fs::write(dir.join("a.csv"), TABLE).unwrap();
-    Input { tabs: read_tabs(&dir.join("a.csv")).unwrap(), dir }
+    read_tabs(&dir.join("a.csv")).unwrap()
 });
 
 fuzz_target!(|text: &str| {
@@ -33,11 +30,11 @@ fuzz_target!(|text: &str| {
     let again = Recipe::read(&written).unwrap_or_else(|error| panic!("{error}: {written}"));
     assert_eq!(again, recipe, "{written}");
 
-    let path = INPUT.dir.join("db.lobster");
-    let _ = std::fs::remove_file(&path);
-    let db = Database::create(&path).unwrap();
+    // One folder for each input, because a static value never goes away.
+    let dir = TestDir::new("fuzz-recipe");
+    let db = Database::create(dir.join("db.lobster")).unwrap();
     let zone = db.read().unwrap().catalog().zone().unwrap();
-    let Ok(tables) = recipe.tables(&INPUT.tabs, zone) else { return };
+    let Ok(tables) = recipe.tables(&TABS, zone) else { return };
     if recipe.run(&db, tables, |_| true).is_err() {
         assert!(db.read().unwrap().catalog().collections.is_empty());
         return;

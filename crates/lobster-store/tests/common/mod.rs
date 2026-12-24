@@ -2,26 +2,23 @@
 
 use std::path::PathBuf;
 
+#[path = "../../../test_dir.rs"]
+mod test_dir;
+
+use test_dir::TestDir;
+
 /// A database path in a private directory. Drop removes the directory.
 pub struct TempDb {
-    dir: PathBuf,
+    dir: TestDir,
 }
 
 impl TempDb {
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("lobster-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self { dir }
+        Self { dir: TestDir::new(name) }
     }
 
     pub fn path(&self) -> PathBuf {
         self.dir.join("test.lobster")
-    }
-}
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

@@ -4,7 +4,6 @@
 
 mod common;
 
-use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -35,9 +34,7 @@ fn post(address: &str, token: &str, path: &str, body: &str) -> u16 {
 /// Another program has the port on the other address of this computer.
 #[test]
 fn the_server_does_not_share_its_port() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("port");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::directory("port");
     let db = dir.join("shop.lobster");
     assert!(lobster(&["new"], &db, &[]).status.success());
     let other = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
@@ -50,9 +47,7 @@ fn the_server_does_not_share_its_port() {
 
 #[test]
 fn the_program_keeps_its_file_its_secrets_and_the_good_writes() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("server");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::directory("server");
     let db = dir.join("shop.lobster");
     assert!(lobster(&["demo"], &db, &[]).status.success());
     let output = lobster(&["token", "add"], &db, &["test", "--role", "write"]);
@@ -64,13 +59,14 @@ fn the_program_keeps_its_file_its_secrets_and_the_good_writes() {
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--without-tls"));
 
-    let mut server = common::lobster()
+    let child = common::lobster()
         .arg("serve")
         .arg(&db)
         .args(["--listen", "127.0.0.1:0"])
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut server = common::Server(child);
     let mut log = BufReader::new(server.stderr.take().unwrap());
     let mut first = String::new();
     log.read_line(&mut first).unwrap();
@@ -127,5 +123,4 @@ fn the_program_keeps_its_file_its_secrets_and_the_good_writes() {
         assert!(String::from_utf8_lossy(&output.stdout).contains("Secretvalue"), "{writer}");
     }
     assert!(lobster(&["check"], &db, &[]).status.success());
-    fs::remove_dir_all(&dir).unwrap();
 }

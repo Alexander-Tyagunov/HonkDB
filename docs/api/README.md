@@ -18,7 +18,7 @@ server does now.
 | [Queries](#queries) | fixed, pages and `state` are drafts |
 | [Files](#files) | fixed |
 | [Writes](#writes) | fixed, [`expected`](#a-change-only-when-the-record-is-still-the-same) is a draft |
-| [When to send a request again](#when-to-send-a-request-again) | fixed, the [key](#the-key-for-a-safe-write) is a draft |
+| [When to send a request again](#when-to-send-a-request-again) | fixed, also the [key](#the-key-for-a-safe-write) |
 | [Schema, load and export](#schema-load-and-export) | the schema is fixed, load and export are drafts |
 | [Limits](#limits) | draft: the numbers |
 | [Versions](#versions) | fixed |
@@ -171,12 +171,12 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress`, `record_changed` (draft) |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`; `record_changed` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
 | 429 | `rate_limited`, with `Retry-After` |
-| 500 | `internal`. The log of the server has the reason under the request ID |
+| 500 | `internal`. The log of the server has the reason under the request ID. When a damaged file stops a `/v1/write` of an `admin`, `message` also has the reason, and starts with `nothing was changed or purged` |
 | 503 | `busy`, with `Retry-After` |
 | 507 | `disk_full`: reading and deleting still work |
 
@@ -193,8 +193,8 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | Type | In an answer | In a request |
 | --- | --- | --- |
 | `bool` | `true` | the same |
-| `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction. `"01"`, `"+1"` and `"-0"` are `400 invalid_value`, also for a `link` and an id |
-| `float` | `1.5`, a JSON number | a JSON number or a string |
+| `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction. `"01"`, `"+1"` and `"-0"` are `400 invalid_value`, also for a `link`. For an id, see [the id 0](#the-id-0) |
+| `float` | `1.5`, a JSON number | a JSON number or a string. A 64-bit float comes back as exactly the same float, perhaps in another form: `1.50` as `1.5`. A number with more digits becomes the nearest float. An answer has all digits and no exponent, so the largest float has 309 digits |
 | `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `400 invalid_value` |
 | `money EUR` | `"24.50"`, a string. The currency is in the type | only a string |
 | `string`, `choice` | `"text"` | a string |
@@ -203,7 +203,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `appointment` | `"2027-05-03T09:00:00[Europe/Paris]"`, always with seconds | the same, also without the seconds. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
 | `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
-| `json` | any JSON | any JSON. JavaScript and some other languages lose digits of a number above 2^53 in it: send such a number as a string |
+| `json` | any JSON | any JSON. The server keeps whole numbers from -2^63 to 2^64 - 1 exactly. It rounds each other number in it to a 64-bit float, without an error, and can write it in another form: `1.50` comes back as `1.5`. Some languages, such as JavaScript, already lose digits of a whole number above 2^53. Send a number that must keep all its digits as a string, or use a `decimal` field |
 
 - Each type can be `null`.
 - `types` is next to the values in each answer, so a client does not need the schema to read them. In a result it is a list with one type
@@ -216,6 +216,40 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 - Counts and numbers of the server itself are JSON numbers: `change`, `rows`, `records`, `more`, `size`. They are
   always smaller than 2^53.
 - `int` has 64 bits with a sign. `decimal` has at most 9 digits after the point and 29 before it, and a client MUST NOT read it as a float.
+
+### The id 0
+
+The id of a record is from 1 to 9223372036854775807. `0` is never the id of a record.
+
+**In an answer**, `"0"` as an id means "no id". It is only in `inserted_ids` of a [repeated answer](#the-key-for-a-safe-write), in these cases:
+
+- Somebody removed the record with `purge`. This is so for each token.
+- A token with a role of the database cannot read the record now, or the record is gone.
+
+**In each other place, `"0"` is a wrong answer**, and an SDK reports it as one with an unknown result:
+
+- **`defaults`:** neither the `id` nor a link in `record` is ever `"0"`. A repeated answer has no `defaults`. When the client cannot read the new record, or a trigger deleted
+  it, `defaults` does not have this record.
+- **The `id` of a record in a query:** never `"0"`. A query can calculate another column and give it a name, and such a number can be 0.
+- **A link of a record**, in a query, an export, `defaults`, a dry run or the history: `null` or the id of a record, and never `"0"`, also when the client cannot read the
+  target. The server refuses to save a link with the value 0: `400 invalid_value`. It also refuses a `purge` when a link to the record stays. Only a query that returns
+  its own parameter can show a 0 with the type of a link.
+- **`refs` of a load:** the label is missing.
+- **A dry run:** a new record has no `id` for a token with a role.
+- **The history:** it has the id also after a `purge`, with `"purged"` in place of the values.
+
+**In a request**, the server answers the id 0 like an id that no record has:
+
+| Request | Answer |
+| --- | --- |
+| `update`, `delete` and `purge`, and `GET` and `PUT /v1/file` | `404 record_not_found` |
+| `/v1/history` of a record | `200` without changes |
+| a parameter of a query | `200`, and it finds nothing |
+
+An `insert` with its own `id` is different, because it does not look for a record: 0 is `400 invalid_input`.
+
+An id has only one text. `"01"` and `"+1"` are `400 invalid_request`, as each other text that is not an id. In the `record` of an `insert` they are values, so the
+code there is `400 invalid_value`.
 
 ## Queries
 
@@ -339,16 +373,18 @@ Cache-Control: no-store
   `{"committed": false, "dry_run": true, "types": {...}, "records": [{"collection", "id", "before", "after"}], "more": 0}`. It has at most 100 records.
   For a token with a [role of the database](#what-a-client-cannot-see), a new record has no `id` there, no
   automatic number, and no computed field that uses one of them.
-- [server.md](../server.md#requests) describes all operations, also those that change the schema.
+- The field and schema docs describe all operations that change the schema, and [server.md](../server.md#requests) the others.
 
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
 1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above.
 
 ### A change only when the record is still the same
 
-**This part is a draft.** It works in `/v1/write`, and not in `/mcp` or in the `lobster` command.
+**This part is a draft.** It works in `/v1/write` and in the tool `write` of [the MCP server](../mcp.md#change-a-record-only-when-it-is-still-the-same).
+The tool has the same checks in the same order. Its error has the same `code`, but no HTTP status and no `position`: the message starts with the
+number of the change.
 
-An `update` or a `delete` in `/v1/write` can have `expected`: the values that the client read before.
+An `update` or a `delete` can have `expected`: the values that the client read before.
 
 ```json
 {"op": "update", "collection": "bills", "id": "7", "expected": {"status": "sent", "total": "24.50"}, "record": {"status": "paid"}}
@@ -399,41 +435,50 @@ This table is only for an answer that has the header `Lobster-Api-Version` **and
 | Answer | Did a write save something? |
 | --- | --- |
 | 200 | yes |
-| 409 `in_progress` (draft) | **unknown**: the first request with this key can still save |
-| each other 4xx, 507 | no |
+| each 4xx, 507 | no |
 | 503 | **no, never** |
 | 500 | perhaps |
 
 In all other cases, **the result of a write is unknown**: a `502`, `503`, `504` or `408` from a proxy, a broken connection, no answer in time, or an
-answer that is not complete. An SDK MUST report this, and also `in_progress`, as its own kind of error, so that the program can look at the data.
+answer that is not complete. An SDK MUST report this as its own kind of error, so that the program can look at the data.
 
 The server decides that it is busy before the commit. After a commit, it always sends the 200.
 
-- **Writes.** An SDK MUST NOT send a write again on its own, whatever the status. Writes are `/v1/write`, `/v1/load`, `PUT /v1/file`, `/v1/backup`, and `/mcp`
+- **Writes.** Without a [key](#the-key-for-a-safe-write), an SDK MUST NOT send a write again on its own, whatever the status. Writes are `/v1/write`, `/v1/load`, `PUT /v1/file`, `/v1/backup`, and `/mcp`
   with a tool that can write.
 - **Reads.** An SDK can repeat a read after `429` or `503` with `Retry-After`, or after a broken connection. It MUST have a small fixed number of tries, a
   maximum for `Retry-After`, and it MUST NOT go past the deadline of its caller. `x-read: true` in [openapi.yaml](openapi.yaml) marks the reads.
 
 ### The key for a safe write
 
-**This part is a draft, and no server has it.** `/v1/info` has `"idempotency": null` until it does. An SDK MUST NOT repeat a write until this part is
-fixed and the server gives a time there.
+A server that has this part gives a time in `/v1/info`: `"idempotency": {"seconds": 3600}`. With `null`, or without the member, an SDK MUST NOT repeat a
+write. It is `null` for a database that has the first file format.
 
 `Idempotency-Key: <random>` on `/v1/write` or `/v1/load` makes a second try safe. The SDK makes a random key of at least 128 bits for each call, as 22 to 64 of the characters
-`A-Z a-z 0-9 - _`, and uses it only to repeat this call.
+`A-Z a-z 0-9 - _`, and uses it only to repeat this call. A key with another form, two of them, or a key on another address is `400 invalid_request`.
 
 - The database saves the key in the same commit as the write, so there is never one without the other. A key also survives a new start.
-- A key belongs to a token, by the hash of the token and not by its name, and to the method, the address, the body and the headers of its request that matter. The same key with another request is `409 key_reused`. For
-  another token, the key does not exist, and nothing tells that somebody uses it.
+- A key belongs to a token, by the hash of the token and not by its name, and to the address and the bytes of the body. The second try MUST send the same
+  bytes, and not write the JSON again. The same key with another request is `409 key_reused`. For another token, the key does not exist, and nothing tells
+  that somebody uses it.
 - Only a write that was saved uses its key. An error does not, and a dry run does not look for the key and does not store it.
-- Of two requests with the same key at the same time, one writes. The other one waits for it, or gets `409 in_progress`.
-- Before the server repeats an answer, it checks the token and its rights again. A client whose rights are smaller now does not get the old answer. A repeated answer has
-  the header `Lobster-Replayed: yes`.
-- A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. `purge` of a record also
-  removes its id from the stored answers.
-- `"idempotency": {"seconds": N}` in `/v1/info` is the time that a key lives. An SDK MUST stop well before its end. The server never removes a key earlier. When a token has too
-  many keys, its next write with a key gets `503 busy`, and nothing is saved.
+- Of two requests with the same key at the same time, one writes. The other one waits for it and gets its answer.
+- Before the server repeats an answer, it checks the token and its right to each collection and field of the request again. When one of these rights is gone, the client gets the
+  error of a new write, and not the old answer. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
+  role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
+- `"0"` in `inserted_ids` means "no id": the answer does not tell it. An SDK MUST NOT give it to the program as an id. It gives "no id" at this position, for example
+  `null`, and the other ids keep their positions. See [the id 0](#the-id-0).
+- A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
+  has no `triggers`. `purge` of a record also removes its id from the stored answers: a repeated answer has `"0"` in its place, so the other ids keep their order.
+- `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server keeps it for 10 minutes more, and never removes it earlier to make place.
+  **Known limit:** the time comes from the clock of the computer. When that clock jumps forward by more than 10 minutes, a key can end before `seconds`.
+- When a token has 200,000 keys, its next write with a key gets `503 busy`, and nothing is saved. In 70 minutes, this is about 47 writes in a second.
 - A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
+
+**An error of a second try tells only about the second try.** The first one can be saved. For example, the token can end between the two, and then the second
+try gets a `401`. When the first try had no clear answer and no later one is a 200, the result is unknown, and an SDK MUST report that.
+
+After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, which is a defect in the program.
 
 ## Schema, load and export
 
@@ -471,13 +516,65 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
   time, and the server writes one load at a time. Others wait for 10 s, and then get `503 busy`.
 - Other writes wait while the server writes the load. On a laptop with an M-series processor, a small write waited at most 0.1 s for a load of 2 MiB, 0.4 s
   for 14 MiB and 3.4 s for 126 MiB. Send smaller loads when other writes must not wait.
-- An error has the number of its line in `position`, and never `detail`. One line that the token may not write refuses the complete load.
+- An error has the number of its line in `position`, and never `detail`. Some links are wrong only at the end of the load. Their error is `409 broken_link` with the line
+  that wrote the link or deleted its record, and it has no id, for each token. When a trigger or a default made the link and no line deleted its record, there is no
+  `position`. One line that the token may not write refuses the complete load.
 - The body is **only in memory**, in a part that the server keeps for this, and never in a file. A file would be a copy of the data without the
   encryption of the database, and it could stay after a crash. This is why `load_bytes` depends on the memory of the server.
 - The time for the body is 30 s, and 1 s more for each 512 KiB that arrived. After 10 s without a new byte it ends too, with `408`. The server checks each line when it
   arrives, and stops at the first line that is not correct.
 - The answer is `{"committed": true, "change": 41, "inserted": 1000, "updated": 0, "deleted": 0}`. It has no ids. If you need them, send your own `id`
-  in each record.
+  in each record, or use [labels](#a-new-collection-and-labels-in-a-load).
+
+### A new collection and labels in a load
+
+**This part is a draft:** its shape can still change. A server that has it says so with `"load_create": true` and `"load_refs": true` in
+`/v1/info`. Another server refuses these members with `400`, and saves nothing. In `limits`, `load_labels` is the most labels of a load, and
+`load_head_bytes` is the most bytes of its first line.
+
+**A new collection.** The first line can have `create`, with the members of the operation `create_collection`:
+
+```
+{"reason": "import of May", "create": {"collection": "customers", "fields": [{"name": "name", "type": "string"}, {"name": "referrer", "type": "link customers"}]}}
+```
+
+- The server makes the collection in the transaction of the load. When the load fails, or in a dry run, there is no new collection.
+- It needs the same right as `create_collection` in `/v1/write`: the role `write` or `admin`, and with `--can` the operation `schema`. The inserts need `insert` too.
+- A token with a role of the database, and one whose `--can` does not have `schema`, get `403 not_allowed`. The server looks at this right
+  before it looks at the name or the definition, so the answer does not tell if a collection with this name exists.
+- An unknown member of `create` is `400`. The check that a change of the schema shows a role nothing new is the same as in `/v1/write`.
+- A load can create one collection. The first line has at most 1 MiB, and its bytes and values count for the limits of the load.
+- The errors are those of `create_collection`, with the `position` 1. A name that is taken is an error, and the load does not change the old collection.
+
+**Labels.** An `insert` can have `ref` with a label. A link to this new record is `{"ref": "LABEL"}` in place of an id:
+
+```
+{"op": "insert", "collection": "customers", "ref": "t1", "record": {"name": "Ada"}}
+{"op": "insert", "collection": "customers", "ref": "t2", "record": {"name": "Bo", "referrer": {"ref": "t1"}}}
+```
+
+- The server chooses the id. An insert with `ref` and `id` is `400 invalid_input`.
+- A label has 1 to 64 of the characters `A-Z`, `a-z`, `0-9`, `_` and `-`. It is valid only in this load. A load has at most 100,000 labels.
+- The answer can have at most 16 MiB. Before the load waits for its turn to write, the server reserves the real size of the answer from the shared
+  memory for answers: for each label, its length and 25 bytes, and the rest of the answer. It keeps this memory until the client has the answer, and
+  reserves nothing after the commit. Without the memory, the answer is `413` or `503 busy`, and nothing is saved. So a `503` still means that nothing was saved.
+- The table of the labels, and 16 bytes for each line of the load, count for the memory of the load that writes. A load with too many lines or labels beside a
+  line with many values is `413 request_too_large`.
+- A label can be only in a field with the type `link`, in an `insert` or an `update`. The record of the label must be in an **earlier** line. In a field with
+  the type `json`, `{"ref": "t1"}` is a normal value.
+- These are `400 invalid_input` with only the `position` of the line: a label that is there two times, one that no earlier line has, and one of
+  another collection than the link. The error does not repeat the label, and no label goes to a log.
+- The server checks a label as it checks an id. When a trigger hides or deletes the record in between, also when the server sees this only at the end
+  of the change, the error has the same code and text as for a label that is not there, and only the `position` of the line. It never has the id, because
+  the client did not send one.
+- The answer to a saved load has `refs`, with the id of each label: `"refs": {"t1": "981", "t2": "982"}`. A label of a record that the token cannot
+  read is not in it. **Known limit:** `refs` gives a token with a role of the database the ids of its own saved records, as `inserted_ids` does.
+  Gaps between them can show how many records others add.
+- A dry run has no `refs`, for each token. For a token with a role of the database, no error and no answer of a load has the id of a record that was
+  not saved, and an id that the client guesses gives the same error as a record that does not exist.
+- With an `Idempotency-Key`, the server does not store the labels or `refs`. A repeated answer has `"refs_complete": false` in place of `refs`, also when
+  the load had only one label. The load was saved: the answer still has `committed: true` and the counts. After such an answer, a client can match its labels
+  to ids only through a field that has a different value for each record. The documentation of an SDK MUST say this.
 
 `POST /v1/export` takes `query`, `params` and `zone`, with the same rules and rights as `/v1/query`: `as of` needs the role `write`. It gives all rows as NDJSON from one snapshot:
 
@@ -496,10 +593,11 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 `GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 
 ```json
-{"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
+{"name": "lobsterdb", "version": "0.2.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": null, "request_check": true,
+ "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true,
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 14680064,
+            "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}
 ```
 

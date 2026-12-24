@@ -3,17 +3,25 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs;
 use std::path::Path;
 
 use lobster_core::{Database, QueryOptions};
+use test_dir::TestDir;
+
+fn directory(name: &str) -> TestDir {
+    TestDir::at(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+}
 
 /// The file has all page kinds: a long text needs overflow pages.
 #[test]
 fn a_file_of_format_1_opens_and_can_change() {
     let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files/version-1.lobster");
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("version-1.lobster");
-    let _ = fs::remove_file(&path);
+    let dir = directory("version-1");
+    let path = dir.join("version-1.lobster");
     fs::copy(old, &path).unwrap();
 
     let db = Database::open(&path).unwrap();
@@ -35,14 +43,11 @@ fn a_file_of_format_1_opens_and_can_change() {
     drop(db);
     let db = Database::open(&path).unwrap();
     assert_eq!(db.query("orders", &QueryOptions::default()).unwrap().rows.len(), 2);
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
 fn an_upgrade_keeps_the_old_file_and_all_content() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("upgrade");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir(&dir).unwrap();
+    let dir = directory("upgrade");
     let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files/version-1.lobster");
     let path = dir.join("shop.lobster");
     fs::copy(&original, &path).unwrap();
@@ -84,9 +89,7 @@ fn an_upgrade_keeps_the_old_file_and_all_content() {
 
 #[test]
 fn a_damaged_file_does_not_upgrade() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("upgrade-damaged");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir(&dir).unwrap();
+    let dir = directory("upgrade-damaged");
     let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files/version-1.lobster");
     let mut bytes = fs::read(original).unwrap();
     let place = bytes.windows(6).rposition(|part| part == b"Zagreb").unwrap();
