@@ -1,7 +1,7 @@
 //! Tests of the Plot view and of the export of each chart.
 
 use eframe::egui::{Color32, ColorImage};
-use lobster_plot::{Bars, Fields, Kind, Measure, Numbers, Plot, Source};
+use lobster_plot::{Bars, Fields, Kind, Measure, Numbers, Plot, Source, page, svg};
 
 use super::*;
 use crate::plot_controls::{columns, fit};
@@ -273,4 +273,55 @@ fn a_chart_waits_while_something_is_over_it() {
     shop.give_pixels();
     shop.settle();
     assert!(!path.with_extension("png.part").exists());
+}
+
+/// A text that is markup, a formula and right-to-left, and that is too long for its place.
+const HOSTILE: &str = "=1+1\"><script>alert(1)</script>\u{202e}&amp; a name that does not end soon";
+
+#[test]
+#[ignore = "it writes pictures and files to target/plots for a person to look at"]
+fn show_plots() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plots");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (look, theme) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
+        let mut shop = Shop::with_theme(&format!("show-{theme}"), look);
+        shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+        shop.click("Plot");
+        for (i, kind) in kinds().iter().enumerate() {
+            shop.draw(kind);
+            let name = format!("{i:02}-{theme}");
+            picture(&mut shop.ui, false, &folder.join(format!("{name}.png")));
+            let shape = shop.ui.state_mut().workspace().plot.as_ref().unwrap().shape().unwrap();
+            let web = page(shape, "2026-12-24".parse().unwrap());
+            std::fs::write(folder.join(format!("{name}.html")), web).unwrap();
+            std::fs::write(folder.join(format!("{name}.svg")), svg(shape, 960, 540)).unwrap();
+        }
+        shop.draw(&Kind::Bars(Bars::Stacked));
+        shop.export_chart();
+        for tab in ["Picture", "Drawing", "Web page", "Numbers"] {
+            shop.click(tab);
+            picture(&mut shop.ui, false, &folder.join(format!("export-{tab}-{theme}.png")));
+        }
+        shop.click("Cancel");
+        shop.ui.set_size(vec2(760.0, 480.0));
+        shop.settle();
+        picture(&mut shop.ui, false, &folder.join(format!("small-{theme}.png")));
+        shop.ui.set_size(vec2(1280.0, 820.0));
+
+        let db = shop.ui.state_mut().workspace().database().clone();
+        let mut w = db.write().unwrap();
+        w.create_collection("names", vec![Field::new("name", Type::String)]).unwrap();
+        for name in [HOSTILE, "", "+46 70 123"] {
+            w.insert("names", None, &[Value::Str(name.into())]).unwrap();
+        }
+        w.commit().unwrap();
+        shop.ui.state_mut().workspace().reload();
+        shop.go(Action::Browse { collection: "names".into(), filter: String::new() });
+        shop.click("Plot");
+        picture(&mut shop.ui, false, &folder.join(format!("names-{theme}.png")));
+        let shape = shop.ui.state_mut().workspace().plot.as_ref().unwrap().shape().unwrap();
+        let web = page(shape, "2026-12-24".parse().unwrap());
+        std::fs::write(folder.join(format!("names-{theme}.html")), web).unwrap();
+        std::fs::write(folder.join(format!("names-{theme}.svg")), svg(shape, 960, 540)).unwrap();
+    }
 }
