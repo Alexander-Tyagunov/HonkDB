@@ -126,6 +126,8 @@ People and agents copy an example as it is, so an unsafe example is a security f
 `docs/security/rules.md`, and BLD-01 to BLD-08 for builds and packages. A page follows them like this:
 
 - The name of a file, such as `shop.header`, stands for a token. To explain the form, write `lob_...`.
+- An address on the same computer is the literal one on which the server listens, `127.0.0.1` or `[::1]`. The literal address
+  is required, so do not write a name for it.
 - An example with `--without-tls`, `--no-end` or `--allow-network-disk` says in the same section why it is safe there.
 - An example that uses input from a person or a program sends it as a [parameter](lobsterquery.md#parameters), and never
   joins it to the text of a query.
