@@ -2,12 +2,15 @@
 
 use super::action::Event;
 use super::ast::{self, BinaryOp, ExprKind, Literal, Name, Span};
-use super::expr::{Expr, Hop};
+use super::expr::{Expr, Hop, matches};
 use super::functions::{self, Step, move_date};
 use super::past::{self, Moment};
 use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::InputError;
 use crate::{Catalog, Collection, Field, ID, Timestamp, Type, Value, Zone};
+
+/// The most patterns of a query or of an expression in the schema.
+const MAX_PATTERNS: usize = 20;
 
 pub(super) type Result<T> = std::result::Result<T, InputError>;
 
@@ -103,6 +106,8 @@ pub(super) struct Binder<'c> {
     pub(super) event: Option<Event<'c>>,
     /// The bytes of the computed fields that the query used until now.
     pub(super) expanded: usize,
+    /// The number of patterns until now, also in computed fields.
+    pub(super) patterns: usize,
 }
 
 impl<'c> Binder<'c> {
@@ -122,6 +127,7 @@ impl<'c> Binder<'c> {
             user: None,
             event: None,
             expanded: 0,
+            patterns: 0,
         }
     }
 
@@ -146,6 +152,7 @@ impl<'c> Binder<'c> {
                 user: None,
                 event,
                 expanded: 0,
+                patterns: 0,
             },
         }
     }
@@ -267,7 +274,7 @@ impl<'c> Binder<'c> {
         let span = &expr.span;
         match &expr.kind {
             ExprKind::Literal(literal) => {
-                let Literal { value, ty } = &**literal;
+                let Literal { value, ty, .. } = &**literal;
                 if let Some(Type::Link(target)) = ty {
                     self.catalog.collection(target).map_err(|error| error.at(span.clone()))?;
                 }
@@ -299,6 +306,7 @@ impl<'c> Binder<'c> {
                     BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
                         self.arithmetic(*op, left, right, span)
                     }
+                    BinaryOp::Matches => self.matches(left, r, span),
                     BinaryOp::Contains | BinaryOp::StartsWith => {
                         if !is_text(left.1.as_ref()) || !is_text(right.1.as_ref()) {
                             let error = InputError::new("contains and starts_with need text");
@@ -337,6 +345,40 @@ impl<'c> Binder<'c> {
             }
             ExprKind::Call(name, args) => self.call(name, args, span),
         }
+    }
+
+    /// Counts the patterns of the text, because each one needs memory and time to build.
+    pub(super) fn count_patterns(&mut self, more: usize) -> Result<()> {
+        self.patterns += more;
+        if self.patterns <= MAX_PATTERNS {
+            return Ok(());
+        }
+        Err(InputError::new(format!("a text can use at most {MAX_PATTERNS} patterns"))
+            .hint("join patterns with |, as in \"DE.*|FR.*\""))
+    }
+
+    fn matches(&mut self, left: Typed, right: &ast::Expr, span: &Span) -> Result<Typed> {
+        if !is_text(left.1.as_ref()) {
+            return Err(InputError::new("matches needs text on its left side").at(span.clone()));
+        }
+        let at = &right.span;
+        let ExprKind::Literal(literal) = &right.kind else { return Err(no_pattern(at)) };
+        let Value::Str(text) = &literal.value else { return Err(no_pattern(at)) };
+        self.count_patterns(1).map_err(|error| error.at(at.clone()))?;
+        let pattern = literal.pattern(text).map_err(|error| {
+            // A place in the pattern is a place in the query when the quotes are the only difference.
+            let is_same = at.len() == text.len() + 2;
+            let place = error.span.clone().filter(|_| is_same);
+            let place = place.map(|p| at.start + 1 + p.start..at.start + 1 + p.end);
+            InputError { span: Some(place.unwrap_or_else(|| at.clone())), ..error }
+        })?;
+        let expr = match left.0 {
+            Expr::Const(value) => Expr::Const(Value::Bool(
+                matches(&value, &pattern).map_err(|error| error.at(span.clone()))?,
+            )),
+            left => Expr::Matches(Box::new(left), pattern),
+        };
+        Ok((expr, Some(Type::Bool)))
     }
 
     /// Resolves a path. A column name can contain dots, so the longest match wins.
@@ -583,4 +625,10 @@ fn quote_hint(error: InputError, expr: &ast::Expr) -> InputError {
         }
         _ => error,
     }
+}
+
+fn no_pattern(at: &Span) -> InputError {
+    InputError::new("matches needs a pattern in quotes")
+        .hint("for example: code matches \"[A-Z]{2}\\d+\"")
+        .at(at.clone())
 }

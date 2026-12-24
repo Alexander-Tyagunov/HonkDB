@@ -36,11 +36,14 @@ mod history_read;
 mod keys;
 mod money;
 mod numbers;
+mod pattern;
+mod pattern_rules;
 mod query;
 mod record;
 mod repair;
 mod role_guard;
 mod roles;
+mod rule_time;
 mod rules;
 mod schedules;
 mod seen;
@@ -71,6 +74,7 @@ pub use file::{File, MAX_FILE, write_copy};
 pub use history::{ChangeInfo, History, RecordChange, State};
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
+pub use pattern::{Fit, Part, Pattern};
 pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
     write_columns,

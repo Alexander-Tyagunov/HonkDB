@@ -2,6 +2,7 @@
 
 use super::ast::{self, BinaryOp, Name};
 use super::bind::{Binder, Column, Result, Stage, Typed};
+use super::budget::Deadline;
 use super::expr::{Expr, Links, Row};
 use super::parser;
 use crate::error::InputError;
@@ -64,7 +65,7 @@ impl Formula {
         field: &Computed,
     ) -> Result<(Self, Type)> {
         let zone = catalog.zone()?;
-        let (expr, ty, _) = bind_computed(catalog, source, field, zone)?;
+        let (expr, ty, ..) = bind_computed(catalog, source, field, zone)?;
         Ok((Self(expr, zone), ty))
     }
 
@@ -111,12 +112,23 @@ impl Formula {
         found
     }
 
-    pub(crate) fn is_true(&self, id: u64, values: &[Value<'_>]) -> crate::Result<bool> {
-        self.0.is_true(&NewRecord { id, values }, &no_links(self.1))
+    /// Only a text of more than 1 KiB for a pattern looks at `end`: other work is short.
+    pub(crate) fn is_true(
+        &self,
+        id: u64,
+        values: &[Value<'_>],
+        end: Deadline,
+    ) -> crate::Result<bool> {
+        self.0.is_true(&NewRecord { id, values }, &no_links_until(self.1, end))
     }
 
-    pub(crate) fn value(&self, id: u64, values: &[Value<'_>]) -> crate::Result<Value<'static>> {
-        Ok(self.0.eval(&NewRecord { id, values }, &no_links(self.1))?.into_owned())
+    pub(crate) fn value(
+        &self,
+        id: u64,
+        values: &[Value<'_>],
+        end: Deadline,
+    ) -> crate::Result<Value<'static>> {
+        Ok(self.0.eval(&NewRecord { id, values }, &no_links_until(self.1, end))?.into_owned())
     }
 }
 
@@ -157,6 +169,12 @@ pub(super) fn no_links(zone: Zone) -> Links<'static> {
     Links::new(Vec::new(), Vec::new(), zone)
 }
 
+pub(super) fn no_links_until(zone: Zone, end: Deadline) -> Links<'static> {
+    let mut links = no_links(zone);
+    links.budget.get_mut().deadline = end;
+    links
+}
+
 pub(super) fn own_record(binder: &Binder<'_>) -> Result<()> {
     if binder.linked.is_empty() && binder.reverse.is_empty() {
         return Ok(());
@@ -165,13 +183,13 @@ pub(super) fn own_record(binder: &Binder<'_>) -> Result<()> {
         .hint("use only the fields of the record itself"))
 }
 
-/// Gives the expression, its type, and `true` when it uses the clock.
+/// Gives the expression, its type, `true` when it uses the clock, and the number of its patterns.
 fn bind_computed(
     catalog: &Catalog,
     source: &Collection,
     field: &Computed,
     zone: Zone,
-) -> Result<(Expr, Type, bool)> {
+) -> Result<(Expr, Type, bool, usize)> {
     let bind = || {
         let expr = parser::formula(&field.expression)?;
         let mut binder = Binder::new(catalog, source, zone);
@@ -181,7 +199,7 @@ fn bind_computed(
         match ty {
             None => Err(InputError::new("null has no type")),
             Some(Type::Link(_)) => Err(InputError::new("a computed field cannot be a link")),
-            Some(ty) => Ok((bound, ty, binder.uses_clock)),
+            Some(ty) => Ok((bound, ty, binder.uses_clock, binder.patterns)),
         }
     };
     bind().map_err(|error| error.in_rule(format!("the computed field '{}'", field.name)))
@@ -218,7 +236,9 @@ impl<'c> Binder<'c> {
         if self.expanded > MAX_EXPANDED {
             return Err(InputError::new("the query uses computed fields too many times"));
         }
-        let (expr, ty, uses_clock) = bind_computed(self.catalog, source, field, self.zone)?;
+        let (expr, ty, uses_clock, patterns) =
+            bind_computed(self.catalog, source, field, self.zone)?;
+        self.count_patterns(patterns)?;
         self.uses_clock |= uses_clock;
         Ok((expr, ty))
     }

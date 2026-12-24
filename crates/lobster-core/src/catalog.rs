@@ -214,6 +214,8 @@ impl Catalog {
             return Err(InputError::new("two collections are the same"));
         }
         self.zone()?;
+        // First, because each pattern needs time to build.
+        self.check_patterns()?;
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;
@@ -260,6 +262,7 @@ impl Catalog {
             triggers: Vec::new(),
         };
         collection.validate()?;
+        collection.check_patterns()?;
         self.default_formulas(&collection)?;
         self.collections.push(collection);
         let added = &self.collections[self.collections.len() - 1];

@@ -1,5 +1,6 @@
 //! Changes that run with all rules but are not saved, and complete records for a comparison.
 
+use crate::query::Deadline;
 use crate::record::Reader;
 use crate::{Access, Catalog, Choices, Collection, Database, Result, Snapshot, Value, Writer};
 
@@ -85,7 +86,7 @@ fn full_record(
     }
     let mut computed = Vec::new();
     for (formula, column) in catalog.computed(collection)? {
-        computed.push((column.name, formula.value(id, &values)?));
+        computed.push((column.name, formula.value(id, &values, Deadline::NONE)?));
     }
     let names = collection.fields.iter().map(|field| field.name.clone());
     Ok(names.zip(values).chain(computed).collect())

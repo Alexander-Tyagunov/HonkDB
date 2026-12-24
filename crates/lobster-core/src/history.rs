@@ -21,6 +21,7 @@ use crate::dry_run::FullRecord;
 use crate::error::InputError;
 use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
+use crate::rule_time::RuleTime;
 use crate::triggers::Triggers;
 use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
 
@@ -122,6 +123,7 @@ pub(crate) struct OpenChange {
     reason: Option<String>,
     pub(crate) undoes: Option<u64>,
     pub(crate) triggers: Triggers,
+    pub(crate) rule_time: RuleTime,
     /// The role of the client, and the links that it wrote.
     pub(crate) limits: Option<Arc<Limits>>,
     /// The schema before the change of a client that must not change what a role shows.

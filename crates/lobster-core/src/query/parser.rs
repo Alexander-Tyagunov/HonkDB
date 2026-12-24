@@ -311,6 +311,7 @@ impl Parser {
                 "and" => (BinaryOp::And, 2),
                 "contains" => (BinaryOp::Contains, 3),
                 "starts_with" => (BinaryOp::StartsWith, 3),
+                "matches" => (BinaryOp::Matches, 3),
                 _ => return None,
             },
             _ => return None,

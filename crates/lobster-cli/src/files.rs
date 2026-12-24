@@ -9,7 +9,7 @@ use hyper::header::CONTENT_TYPE;
 use lobster_core::{Database, File, InputError, Snapshot, Value, encode_base64, write_copy};
 use serde::Deserialize;
 
-use crate::changes::{Author, TRIGGER_TIME};
+use crate::changes::{Author, RULE_TIME, TRIGGER_TIME};
 use crate::{term, values, visible};
 
 /// The largest file that an agent can read. A larger one fills its context and helps nobody.
@@ -88,6 +88,7 @@ impl Place {
                 writer.limit_to(access)?;
             }
             writer.limit_triggers(TRIGGER_TIME);
+            writer.limit_rules(RULE_TIME);
             let field = writer.catalog().collection(&self.collection)?.field(&self.field)?;
             let value = Value::File(Box::new(file.clone()));
             writer.update(&self.collection, self.id, &[(field, value)])?;

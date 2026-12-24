@@ -141,6 +141,8 @@ fn on_target(filter: &Expr, column: usize, target: &mut Option<usize>) -> Option
             | Expr::Negate(_)
             | Expr::Binary(..)
             | Expr::Move(..)
+            // A text that is too long is an error.
+            | Expr::Matches(..)
             | Expr::Has(_)
             | Expr::InZone(..)
             | Expr::OrHidden(_) => return None,

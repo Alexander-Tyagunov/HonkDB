@@ -7,6 +7,7 @@ use crate::database::{SCHEMA_TREE, Snapshot, decode_u64};
 use crate::file::check_files;
 use crate::history_read::check_history;
 use crate::numbers::{Numbers, check_numbers};
+use crate::query::Deadline;
 use crate::record::Reader;
 use crate::writer::check_values;
 use crate::{Choices, Collection, Result, Timestamp, Type, Value, keys};
@@ -93,7 +94,7 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         if !check_numbers(snapshot, collection, &values, &mut numbers)? {
             return Err(wrong("its number is above the last one".into()));
         }
-        if let Some(check) = broken_check(collection, &conditions, id, &values)? {
+        if let Some(check) = broken_check(collection, &conditions, id, &values, Deadline::NONE)? {
             return Err(wrong(format!("it breaks the check '{}'", check.condition)));
         }
         if reader.position() != bytes.len() {

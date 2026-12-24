@@ -25,6 +25,7 @@ collection | stage | stage ...
   orders as of "2025-01-31" | ...  as of change 12    earlier data, if the client can write
 AGG: count() sum(x) avg(x) min(x) max(x); sum(x) gets the name sum_x; name = sum(x) sets a name
 CONDITION: = != < <= > >=  and or not  in [1, 2]  contains  starts_with  = null
+  code matches "[A-Z]{2}-\d+": the complete text fits this regex, .* on both sides finds a part
   has(orders)  not has(orders): whether a record of orders links to this one
 EXPR: + - * /  lower(x) upper(x) round(x, 2) today() now() date(t) year(d)
   quarter(d) "2025-Q1"  month(d) "2025-03"  week(d) "2025-W09"  weekday(d) 1 is Monday

@@ -326,6 +326,7 @@ impl<'s> Writer<'s> {
         }
         self.save_numbers()?;
         if self.schema_changed {
+            self.use_patterns()?;
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;

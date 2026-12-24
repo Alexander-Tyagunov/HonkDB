@@ -184,7 +184,7 @@ fn one(json: &Json, zone: Zone) -> Result<Arc<Literal>> {
             }
             let value = Value::from_json(value, &ty, zone)?.into_owned();
             let is_partial = matches!(ty, Type::Money(_) | Type::Link(_));
-            return Ok(Arc::new(Literal { value, ty: is_partial.then_some(ty) }));
+            return Ok(Arc::new(Literal::new(value, is_partial.then_some(ty))));
         }
     };
     value.map(|value| Arc::new(value.into()))

@@ -19,6 +19,8 @@ const MAX_SHOWN: usize = 100;
 const MAX_DEFAULTS: usize = 1 << 20;
 /// The triggers of one request can use this time. All other writers wait for it.
 pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
+/// The time for the checks and the other rules of one change. A new check reads all records.
+pub const RULE_TIME: Duration = Duration::from_secs(30);
 
 /// Who sends the changes. The history shows the name.
 #[derive(Clone)]
@@ -428,6 +430,7 @@ impl<'a> Run<'a> {
             writer.keep_roles();
         }
         writer.limit_triggers(TRIGGER_TIME);
+        writer.limit_rules(RULE_TIME);
         Ok(Self { author, form, is_dry: false, saved: Saved::default(), stale: None })
     }
 

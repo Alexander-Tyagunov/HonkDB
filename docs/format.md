@@ -53,6 +53,7 @@ would lose the last commit.
 | `triggers` | writes that follow a write |
 | `schedules` | writes at planned times |
 | `roles` | which records a client can read and write |
+| `patterns` | `matches` in a rule: a check, a default, a computed field, a trigger, a scheduled action or a role |
 
 ## Versions
 

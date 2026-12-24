@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::conditions::check_text;
 use crate::database::Snapshot;
 use crate::error::InputError;
-use crate::query::Formula;
+use crate::query::{Deadline, Formula};
 use crate::record::Reader;
 use crate::writer::Writer;
 use crate::{Catalog, Choices, Collection, Column, Result, Value};
@@ -67,7 +67,7 @@ impl Snapshot {
         let fields = collection.fields.iter();
         let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
         let values = values.collect::<Result<Vec<_>>>()?;
-        formulas.iter().map(|(formula, _)| formula.value(id, &values)).collect()
+        formulas.iter().map(|(formula, _)| formula.value(id, &values, Deadline::NONE)).collect()
     }
 }
 
@@ -78,6 +78,7 @@ impl Writer<'_> {
         let c = self.catalog.position(collection)?;
         let new = Collection { computed, ..self.catalog.collections[c].clone() };
         new.validate()?;
+        new.check_patterns()?;
         self.catalog.computed(&new)?;
         if new == self.catalog.collections[c] {
             return Ok(());

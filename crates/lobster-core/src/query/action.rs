@@ -5,10 +5,10 @@
 
 use super::ast::{BinaryOp, Expr as Ast, ExprKind, Name};
 use super::bind::{Binder, Bound, Result, Stage, Typed};
-use super::budget::Work;
+use super::budget::{Budget, Deadline, Work};
 use super::exec::matching_ids;
 use super::expr::{Expr, Links};
-use super::formula::{NewRecord, assignable, no_links, own_record};
+use super::formula::{NewRecord, assignable, no_links_until, own_record};
 use super::parser::{Parser, whole};
 use super::{QueryOptions, plan};
 use crate::database::View;
@@ -84,8 +84,9 @@ impl Set {
         id: u64,
         record: &[Value<'_>],
         fields: &[Field],
+        end: Deadline,
     ) -> crate::Result<Vec<(usize, Value<'static>)>> {
-        let (row, links) = (NewRecord { id, values: record }, no_links(self.zone));
+        let (row, links) = (NewRecord { id, values: record }, no_links_until(self.zone, end));
         let one = |(f, expr): &(usize, Expr)| {
             Ok((*f, fields[*f].take(expr.eval(&row, &links)?.into_owned(), self.zone)?))
         };
@@ -201,10 +202,15 @@ impl Rule {
     }
 
     /// Whether the rule has work for this record.
-    pub(crate) fn applies(&self, catalog: &Catalog, event: Event<'_>) -> crate::Result<bool> {
+    pub(crate) fn applies(
+        &self,
+        catalog: &Catalog,
+        event: Event<'_>,
+        end: Deadline,
+    ) -> crate::Result<bool> {
         let zone = catalog.zone()?;
         let condition = self.bind_condition(catalog, zone, event)?;
-        condition.is_true(&NewRecord { id: 0, values: &[] }, &no_links(zone))
+        condition.is_true(&NewRecord { id: 0, values: &[] }, &no_links_until(zone, end))
     }
 }
 
@@ -293,7 +299,8 @@ impl Action {
         let BoundAction { target, values, records } = self.bind(catalog, zone, event)?;
         let name = target.name.clone();
         let Some(mut records) = records else {
-            let (row, links) = (NewRecord { id: 0, values: &[] }, no_links(zone));
+            let end = Deadline::within(options.timeout);
+            let (row, links) = (NewRecord { id: 0, values: &[] }, no_links_until(zone, end));
             let one = |(f, expr): (usize, Expr)| {
                 let value = expr.eval(&row, &links)?.into_owned();
                 Ok((f, target.fields[f].take(value, zone)?))
@@ -304,7 +311,8 @@ impl Action {
         let trees = records.linked.iter().map(|c| Ok((*c, view.records(c)?)));
         let trees = trees.collect::<crate::Result<_>>()?;
         let reverse = records.reverse.iter().map(|(c, field)| view.tree(&c.index_tree(*field)));
-        let links = Links::new(trees, reverse.collect::<crate::Result<_>>()?, zone);
+        let mut links = Links::new(trees, reverse.collect::<crate::Result<_>>()?, zone);
+        *links.budget.get_mut() = Budget::new(options);
         let mut work = Work::new(options);
         let (access, _) = plan::plan(view, &mut records, &links, &mut work)?;
         let filters: Vec<Expr> = records

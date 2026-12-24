@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::validate_name;
 use crate::database::View;
 use crate::error::InputError;
-use crate::query::{Action, On, Rule, Write, rule};
+use crate::query::{Action, Deadline, On, Rule, Write, rule};
 use crate::writer::Writer;
 use crate::{Catalog, Collection, Error, QueryOptions, Result, Value, Zone};
 
@@ -147,6 +147,7 @@ impl Writer<'_> {
     pub fn set_triggers(&mut self, collection: &str, triggers: Vec<Trigger>) -> Result<()> {
         let c = self.catalog.position(collection)?;
         let new = Collection { triggers, ..self.catalog.collections[c].clone() };
+        new.check_patterns()?;
         self.catalog.triggers(&new)?;
         if new == self.catalog.collections[c] {
             return Ok(());
@@ -230,7 +231,8 @@ impl Writer<'_> {
     ) -> Result<()> {
         let (id, old, new) = written;
         let event = rule.event(&self.catalog.collections[c], id, old, new);
-        if !rule.applies(&self.catalog, event)? {
+        let end = Deadline::within(Some(self.time_left()?));
+        if !rule.applies(&self.catalog, event, end)? {
             return Ok(());
         }
         let state = &mut self.change.triggers;
@@ -338,7 +340,9 @@ impl Writer<'_> {
                     }
                     self.count_write()?;
                     let record = self.load(c, id)?;
-                    let new = set.of(id, &record, &self.catalog.collections[c].fields)?;
+                    let end = Deadline::within(Some(self.time_left()?));
+                    let fields = &self.catalog.collections[c].fields;
+                    let new = set.of(id, &record, fields, end)?;
                     self.update(&name, id, &new)?;
                     self.note_write(place, &name, id);
                 }

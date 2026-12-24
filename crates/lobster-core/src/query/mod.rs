@@ -32,10 +32,12 @@ use std::time::{Duration, Instant};
 
 pub(crate) use action::{Action, On, Rule, Write, rule};
 pub use bind::Column;
+pub(crate) use budget::Deadline;
 pub(crate) use every::{Plan, plan};
 pub use exec::RowSink;
 pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
+pub(crate) use lexer::count_patterns;
 pub(crate) use lexer::{Token, tokenize};
 pub use params::Params;
 pub(crate) use parser::TOO_DEEP;
@@ -147,8 +149,8 @@ pub(crate) fn run(
     if let Some(limits) = limits {
         let from = bound.reverse.iter().map(|(c, _)| Ok((*c, snapshot.records(c)?)));
         links.limits = Some((limits, from.collect::<Result<_>>()?));
-        *links.budget.get_mut() = budget::Budget::new(options);
     }
+    *links.budget.get_mut() = budget::Budget::new(options);
     let mut work = budget::Work::new(options);
     if let Some(moment) = &bound.moment {
         links.past = Some(past::Past::read(snapshot, &bound, moment, &mut work.budget)?);

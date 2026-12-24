@@ -13,7 +13,7 @@ use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
-use crate::query::{self, QueryOptions, QueryResult, RowSink};
+use crate::query::{self, Deadline, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
 use crate::repair::is_too_deep;
 use crate::roles::{Access, Limits};
@@ -306,7 +306,7 @@ impl Snapshot {
     pub(crate) fn stored(&self, collection: &Collection, id: u64) -> Result<Option<Bytes>> {
         let bytes = self.records(collection)?.get(&keys::record(id))?;
         if let (Some(limits), Some(bytes)) = (&self.limits, &bytes)
-            && !limits.shows(collection, id, bytes)?
+            && !limits.shows(collection, id, bytes, Deadline::NONE)?
         {
             return Ok(None);
         }

@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
-use crate::query::Formula;
+use crate::query::{Deadline, Formula};
 use crate::record::Reader;
+use crate::rule_time::RuleTime;
 use crate::rules::{SHOWN, broken};
 use crate::triggers::Ready;
 use crate::writer::Writer;
@@ -98,9 +99,10 @@ pub(crate) fn broken_check<'c>(
     conditions: &[Formula],
     id: u64,
     values: &[Value<'_>],
+    end: Deadline,
 ) -> Result<Option<&'c Check>> {
     for (check, condition) in collection.checks.iter().zip(conditions) {
-        if !condition.is_true(id, values)? {
+        if !condition.is_true(id, values, end)? {
             return Ok(Some(check));
         }
     }
@@ -112,6 +114,7 @@ impl Writer<'_> {
     pub fn set_checks(&mut self, collection: &str, checks: Vec<Check>) -> Result<()> {
         let c = self.catalog.position(collection)?;
         let new = Collection { checks, ..self.catalog.collections[c].clone() };
+        new.check_patterns()?;
         self.catalog.conditions(&new)?;
         if new == self.catalog.collections[c] {
             return Ok(());
@@ -143,11 +146,14 @@ impl Writer<'_> {
     }
 
     /// Makes sure that each query can compute the fields of the record.
-    fn compute(&self, c: usize, id: u64, values: &[Value<'_>]) -> Result<()> {
+    fn compute(&self, c: usize, id: u64, values: &[Value<'_>], end: Deadline) -> Result<()> {
         for (formula, column) in &self.formulas[&c].computed {
-            formula.value(id, values).map_err(|error| {
+            formula.value(id, values, end).map_err(|error| {
+                if RuleTime::is_over(&error) {
+                    return error;
+                }
                 let (record, name) = (self.name_of(c, id), &column.name);
-                InputError::new(format!("{record}, the computed field '{name}': {error}"))
+                InputError::new(format!("{record}, the computed field '{name}': {error}")).into()
             })?;
         }
         Ok(())
@@ -169,9 +175,12 @@ impl Writer<'_> {
             return Ok(());
         }
         self.load_formulas(c)?;
-        self.compute(c, id, values)?;
         let collection = &self.catalog.collections[c];
-        let Some(check) = broken_check(collection, &self.formulas[&c].checks, id, values)? else {
+        let broken = self.in_time(|end| {
+            self.compute(c, id, values, end)?;
+            broken_check(collection, &self.formulas[&c].checks, id, values, end)
+        })?;
+        let Some(check) = broken else {
             return Ok(());
         };
         let message = match &check.message {
@@ -201,31 +210,41 @@ impl Writer<'_> {
                 continue;
             }
             self.load_formulas(c)?;
-            let conditions = &self.formulas[&c].checks;
-            let collection = &self.catalog.collections[c];
-            let records = self.txn.tree(&collection.records_tree())?;
-            let mut range = records.range(&[], None, Direction::Forward)?;
-            let (mut count, mut ids, mut first) = (0, Vec::new(), None);
-            while let Some(entry) = range.next_entry()? {
-                let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
-                let bytes = entry.value()?;
-                let mut reader = Reader::new(&bytes, 0);
-                let fields = collection.fields.iter();
-                let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
-                let values = values.collect::<Result<Vec<_>>>()?;
-                self.compute(c, id, &values)?;
-                if let Some(check) = broken_check(collection, conditions, id, &values)? {
-                    count += 1;
-                    first = first.or(Some(check));
-                    if ids.len() < SHOWN {
-                        ids.push(id);
-                    }
+            self.in_time(|end| self.check_records(c, end))?;
+        }
+        Ok(())
+    }
+
+    /// Fails when a record of the collection breaks a check, or when a computed field has no value.
+    fn check_records(&self, c: usize, end: Deadline) -> Result<()> {
+        let conditions = &self.formulas[&c].checks;
+        let collection = &self.catalog.collections[c];
+        let records = self.txn.tree(&collection.records_tree())?;
+        let mut range = records.range(&[], None, Direction::Forward)?;
+        let (mut count, mut ids, mut first) = (0, Vec::new(), None);
+        for i in 0_u64.. {
+            let Some(entry) = range.next_entry()? else { break };
+            if i.is_multiple_of(256) {
+                end.look()?;
+            }
+            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
+            let bytes = entry.value()?;
+            let mut reader = Reader::new(&bytes, 0);
+            let fields = collection.fields.iter();
+            let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
+            let values = values.collect::<Result<Vec<_>>>()?;
+            self.compute(c, id, &values, end)?;
+            if let Some(check) = broken_check(collection, conditions, id, &values, end)? {
+                count += 1;
+                first = first.or(Some(check));
+                if ids.len() < SHOWN {
+                    ids.push(id);
                 }
             }
-            if let Some(check) = first {
-                let what = format!("of {} break the check '{}'", collection.name, check.condition);
-                broken(count, &ids, &what)?;
-            }
+        }
+        if let Some(check) = first {
+            let what = format!("of {} break the check '{}'", collection.name, check.condition);
+            broken(count, &ids, &what)?;
         }
         Ok(())
     }
