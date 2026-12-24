@@ -5,6 +5,7 @@
 
 mod answer;
 mod quota;
+mod split;
 mod tools;
 
 use std::path::PathBuf;
@@ -26,6 +27,8 @@ use serde_json::Value as Json;
 
 use self::answer::{MAX_ANSWER, short};
 pub use self::quota::Quota;
+use self::split::Arguments;
+pub use self::split::{MAX_MESSAGE, MAX_REST, split};
 
 use crate::changes::{Author, Changes};
 use crate::files::Place;
@@ -188,13 +191,16 @@ impl Server {
                 let view = view()?;
                 let zone =
                     args.zone.map(|name| Zone::find(&name)).transpose().map_err(Error::from)?;
+                let values = params(&args.params, zone, &view)?;
+                // The query can run for long, and it needs only the values.
+                drop(args.params);
                 let options = QueryOptions {
                     max_rows,
                     max_memory: self.max_memory,
                     timeout: Some(self.max_time),
                     can_read_history: author.is_some(),
                     zone,
-                    params: params(&args.params, zone, &view)?,
+                    params: values,
                     cancel: Some(client.cancel),
                 };
                 let result = view.query(&args.query, &options)?;
@@ -233,8 +239,10 @@ const FORM: history::Form = history::Form { max: MAX_ANSWER / 2, is_exact: true 
 fn read_ids(args: &mut JsonObject) {
     let read = |object: &mut JsonObject| {
         if let Some(id) = object.get_mut("id")
-            && let Some(text) = id.as_str().filter(|text| !text.starts_with('+'))
+            && let Some(text) = id.as_str()
             && let Ok(number) = text.parse::<u64>()
+            // Only the form of an answer: not "+1" and not "01".
+            && number.to_string() == text
         {
             *id = number.into();
         }
@@ -338,6 +346,9 @@ impl ServerHandler for Server {
             Ok(call) => call,
             Err(reason) => return Ok(Failure::tool(&reason).into_result().into()),
         };
+        let parts = context.extensions.get::<hyper::http::request::Parts>();
+        let arguments = parts.and_then(|parts| parts.extensions.get::<Arguments>()?.take());
+        let arguments = arguments.or(request.arguments).unwrap_or_default();
         let cancel = Arc::clone(&client.cancel);
         let stop = StopOnDrop(Arc::clone(&cancel));
         // A long query must not stop the protocol loop.
@@ -347,7 +358,7 @@ impl ServerHandler for Server {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Failure::tool("the client cancelled this call"));
             }
-            server.call(&request.name, request.arguments.unwrap_or_default(), client)
+            server.call(&request.name, arguments, client)
         };
         let call = self.pool.run(work);
         tokio::pin!(call);

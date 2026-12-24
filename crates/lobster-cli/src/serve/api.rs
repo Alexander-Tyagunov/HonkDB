@@ -17,9 +17,9 @@ use serde::Deserialize;
 use tokio::sync::watch;
 
 use super::State;
-use super::errors::{Code, Problem, parse};
+use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_REQUEST, MAX_RESPONSE};
+use super::limits::{Kind, Limits, MAX_RESPONSE};
 use super::metrics::Metrics;
 use super::place::{self, Disk};
 use super::request::{Ready, random_id};
@@ -81,7 +81,7 @@ impl App {
             .with_legacy_session_mode(false)
             .with_json_response(true)
             .with_sse_keep_alive(None)
-            .with_max_request_body_bytes(MAX_REQUEST)
+            .with_max_request_body_bytes(mcp::MAX_REST)
             .disable_allowed_hosts();
         let mcp = StreamableHttpService::new(move || Ok(server.clone()), Arc::default(), config);
         let metrics = Metrics::default();
@@ -273,8 +273,15 @@ impl App {
                 let bytes = body.len() + (2 << 20);
                 let memory = self.limits.take_bytes(&user, Kind::Responses, bytes).await;
                 let memory = memory.ok_or_else(Reply::busy)?;
-                let mut request = Request::from_parts(parts, Full::new(body));
+                let (rest, arguments) = mcp::split(body).map_err(|error| errors::wrong(&error))?;
+                if rest.len() > mcp::MAX_REST {
+                    let max = mcp::MAX_REST >> 10;
+                    let message = format!("a message without its arguments can have {max} KiB");
+                    return Err(Reply::error(Code::REQUEST_TOO_LARGE, &message));
+                }
+                let mut request = Request::from_parts(parts, Full::new(rest));
                 request.extensions_mut().insert(client);
+                request.extensions_mut().insert(arguments);
                 let reply = self.mcp(request).await;
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.

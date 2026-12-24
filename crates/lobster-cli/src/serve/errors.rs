@@ -149,7 +149,7 @@ pub fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
 
 /// The text of the library can repeat a value of the client, so an error has only the texts that
 /// name a part of the request.
-fn wrong(error: &serde_json::Error) -> Reply {
+pub fn wrong(error: &serde_json::Error) -> Reply {
     let text = error.to_string();
     let is_name = [
         names::REPEATED,

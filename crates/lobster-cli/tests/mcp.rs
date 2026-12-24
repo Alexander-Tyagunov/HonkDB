@@ -331,7 +331,18 @@ fn a_value_from_an_answer_goes_back_unchanged() {
         assert!(text.contains(&format!("\"{BIG}\"")), "{text}");
         assert!(text.contains(&format!("\"{PRICE}\"")), "{text}");
     }
-    for id in [json!("+1"), json!("1.0"), json!(""), json!("-1"), json!(1.5), json!(["1"])] {
+    for id in [
+        json!("+1"),
+        json!("01"),
+        json!("001"),
+        json!(" 1"),
+        json!("1 "),
+        json!("1.0"),
+        json!(""),
+        json!("-1"),
+        json!(1.5),
+        json!(["1"]),
+    ] {
         let change = json!({ "op": "delete", "collection": "things", "id": id });
         let (text, is_error) = client.call("write", &json!({ "changes": [change] }));
         assert!(is_error, "{id}: {text}");
@@ -499,6 +510,40 @@ fn wrong_and_large_messages_do_not_stop_it() {
     // More rows than the maximum are not an error.
     let page = client.json("query", &json!({ "query": "notes", "max_rows": 99_999 }));
     assert_eq!(page["count"], 1);
+    client.stop();
+}
+
+#[test]
+fn a_message_has_limits_before_the_library_reads_it() {
+    let mut client = Client::new("limits");
+    let list = |n: usize| format!("[{}1]", "1,".repeat(n - 1));
+    let nested = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+    let object = |n: usize| {
+        let fields: Vec<_> = (0..n).map(|i| format!(r#""k{i}":0"#)).collect();
+        format!("{{{}}}", fields.join(","))
+    };
+    let message = |value: &str| {
+        let args = format!(r#"{{"query":"notes","params":{{"a":{value}}}}}"#);
+        let params = format!(r#"{{"name":"query","arguments":{args}}}"#);
+        format!(r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{params}}}"#)
+    };
+    let text = |n: usize| format!(r#""{}""#, "x".repeat(n));
+    // The end of the line counts too.
+    let most = (1 << 20) - 1 - message(&text(0)).len();
+    // The message has 10 values and 4 levels around these.
+    for (name, below, above) in [
+        ("one message can have 50000", list(49_990), list(49_991)),
+        ("more than 64 lists or objects", nested(60), nested(61)),
+        ("one object can have 2000", object(2000), object(2001)),
+        ("at most 1 MiB", text(most), text(most + 1)),
+    ] {
+        client.send(&message(&below));
+        let answer = client.receive();
+        assert!(answer["id"] == 7 && answer["result"].is_object(), "{name}: {answer:.500}");
+        client.send(&message(&above));
+        let answer = client.receive().to_string();
+        assert!(answer.contains(name) && answer.contains(r#""error""#), "{name}: {answer:.500}");
+    }
     client.stop();
 }
 

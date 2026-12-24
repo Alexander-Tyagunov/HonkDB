@@ -12,8 +12,8 @@ use tokio::task::JoinHandle;
 
 use crate::names;
 
-/// The server has the same limit for a request.
-const MAX_LINE: usize = crate::serve::limits::MAX_REQUEST;
+/// `/mcp` has the same limits.
+const MAX_LINE: usize = crate::mcp::MAX_MESSAGE;
 const BUFFER: usize = 64 << 10;
 
 /// The two ends for the library, and the task that writes. Wait for it after the library stops, so
@@ -50,11 +50,23 @@ async fn read(
             return;
         }
         let refused = if is_too_long {
-            Some(refusal(&[], &format!("a message can have at most {} MiB", MAX_LINE >> 20)))
+            let why = format!(
+                "it can have at most {} MiB. Write fewer records in one call, and save a larger \
+                 file with `lobster file put`",
+                MAX_LINE >> 20
+            );
+            Some(refusal(&[], &why))
         } else if line.trim_ascii().is_empty() {
             None
         } else {
-            names::check(&line).err().map(|error| refusal(&line, &error.to_string()))
+            match names::check(&line) {
+                Ok(..=names::MAX_AGENT_VALUES) => None,
+                Ok(_) => {
+                    let max = names::MAX_AGENT_VALUES;
+                    Some(refusal(&line, &format!("too many values: one message can have {max}")))
+                }
+                Err(error) => Some(refusal(&line, &error.to_string())),
+            }
         };
         let is_open = match refused {
             Some(error) => errors.send(error).await.is_ok(),
@@ -176,7 +188,7 @@ mod tests {
         let errors: Vec<_> = lines.iter().filter(|line| line["error"]["code"] == -32600).collect();
         let ids: Vec<_> = errors.iter().map(|line| line["id"].clone()).collect();
         assert_eq!(ids, [json!(1), json!("two"), json!(3), Json::Null, Json::Null, Json::Null]);
-        for (error, why) in errors.iter().zip(["100000", "64", "", "", "", "4 MiB"]) {
+        for (error, why) in errors.iter().zip(["100000", "64", "", "", "", "1 MiB"]) {
             assert!(error["error"]["message"].as_str().unwrap().contains(why), "{error}");
         }
     }
