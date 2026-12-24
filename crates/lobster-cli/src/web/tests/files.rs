@@ -2,6 +2,10 @@
 //!
 //! They need the program `lobster`, which `cargo test` builds.
 
+use std::io::{Cursor, Write};
+
+use zip::write::{SimpleFileOptions, ZipWriter};
+
 use super::*;
 
 impl Web {
@@ -9,6 +13,29 @@ impl Web {
     async fn import(&self, person: &Person, act: &str, recipe: Option<&str>, file: &str) -> Answer {
         let job = json!({ "act": act, "name": "bills", "extension": "csv", "recipe": recipe });
         self.post("/api/import", &person.head(), &format!("{job}\n{file}")).await
+    }
+
+    /// Sends the parts of an Excel file.
+    async fn import_excel(&self, person: &Person, parts: &[(&str, &[u8])]) -> Answer {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in parts {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(content).unwrap();
+        }
+        let job = json!({ "act": "look", "name": "a", "extension": "xlsx", "recipe": null });
+        let mut body = format!("{job}\n").into_bytes();
+        body.extend(zip.finish().unwrap().into_inner());
+        let mut bytes = format!(
+            "POST /api/import HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nConnection: close\r\n\
+             Content-Type: application/octet-stream\r\nContent-Length: {}\r\n{}\r\n",
+            self.host(),
+            self.origin(),
+            body.len(),
+            person.head()
+        )
+        .into_bytes();
+        bytes.extend(body);
+        self.raw(bytes).await
     }
 
     async fn rows(&self, person: &Person, query: &str) -> Json {
@@ -95,6 +122,75 @@ async fn a_damaged_file_gives_an_error_and_the_server_continues() {
     assert!(web.is_signed_in(&anna).await);
 }
 
+/// The parts of an Excel file with one cell, which shows the first shared text.
+const LINKS: &str = r#"<Relationships>
+    <Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/a.xml"/>
+    <Relationship Id="r2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+    </Relationships>"#;
+const ROOT: &str = r#"<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+const BOOK: &str =
+    r#"<workbook xmlns:r="r"><sheets><sheet name="A" sheetId="1" r:id="r1"/></sheets></workbook>"#;
+const SHEET: &str = r#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row>
+    <row r="2"><c r="A2" t="s"><v>1</v></c></row></sheetData></worksheet>"#;
+
+async fn look_at_texts(web: &Web, person: &Person, texts: &[u8]) -> Answer {
+    let parts = [
+        ("_rels/.rels", ROOT.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", LINKS.as_bytes()),
+        ("xl/workbook.xml", BOOK.as_bytes()),
+        ("xl/sharedStrings.xml", texts),
+        ("xl/worksheets/a.xml", SHEET.as_bytes()),
+    ];
+    web.import_excel(person, &parts).await
+}
+
+/// WEB-21: a small file that unpacks to a large one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_excel_file_cannot_fill_the_memory() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    // The limit is 512 MiB, and spaces are the fastest content to pack.
+    let bomb = vec![b' '; 513 << 20];
+    let answer = look_at_texts(&web, &anna, &bomb).await;
+    assert_eq!(answer.status, 422, "{}", answer.body);
+    assert!(answer.body.contains("unpacks to too much data"), "{}", answer.body);
+    assert_eq!(web.import(&anna, "look", None, CSV).await.status, 200);
+}
+
+/// WEB-21: XML can name other files, and texts that grow with each use.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_xml_of_an_excel_file_reads_no_other_file_and_does_not_grow() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let texts = |head: &str, text: &str| {
+        format!("{head}<sst><si><t>name</t></si><si><t>{text}</t></si></sst>").into_bytes()
+    };
+    // Without an attack, the file is correct. So a later error comes from the attack.
+    let good = look_at_texts(&web, &anna, &texts("", "seen")).await;
+    assert_eq!(good.status, 200, "{}", good.body);
+    assert!(good.body.contains("seen"), "{}", good.body);
+
+    let dir = new_dir();
+    let secret = dir.join("secret");
+    fs::write(&secret, "do-not-show").unwrap();
+    let outside = format!(r#"<!DOCTYPE sst [<!ENTITY e SYSTEM "file://{}">]>"#, secret.display());
+    let answer = look_at_texts(&web, &anna, &texts(&outside, "&e;")).await;
+    assert!([200, 422].contains(&answer.status), "{}", answer.body);
+    assert!(!answer.body.contains("do-not-show"), "{}", answer.body);
+    fs::remove_dir_all(&dir).unwrap();
+
+    let mut growing = String::from("<!DOCTYPE sst [<!ENTITY a0 \"grow\">");
+    for i in 1..30 {
+        let last = format!("&a{};", i - 1).repeat(10);
+        growing.push_str(&format!("<!ENTITY a{i} \"{last}\">"));
+    }
+    growing.push_str("]>");
+    let answer = look_at_texts(&web, &anna, &texts(&growing, "&a29;")).await;
+    assert!([200, 422].contains(&answer.status), "{}", answer.body);
+    assert!(!answer.body.contains("growgrow"), "{}", answer.body);
+    assert!(web.is_signed_in(&anna).await);
+}
+
 /// WEB-18, WEB-21, BLD-11: the process gets no secret of this one.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_process_gets_no_environment_and_no_name_of_a_file() {
@@ -157,4 +253,22 @@ async fn an_export_is_a_download_and_needs_a_recent_password() {
     assert_eq!(web.call(&anna, "/api/export", &export).await.status, 403);
     assert_eq!(web.call(&anna, "/api/confirm", &confirm(PASSWORD)).await.status, 200);
     assert_eq!(web.call(&anna, "/api/export", &export).await.status, 200);
+}
+
+/// WEB-17, WEB-26: a file belongs to the person who asked, and the cookie alone gets none.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_needs_the_rights_and_the_proof_of_its_person() {
+    let web = Web::start().await;
+    let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
+    let export = json!({ "query": "items", "kind": "csv", "name": "items" });
+    assert_eq!(web.call(&bo, "/api/export", &export).await.status, 200);
+    let head = format!("Cookie: {}\r\n", anna.cookie);
+    let answer = web.post("/api/export", &head, &export.to_string()).await;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    // The session of one person does not work with the proof of another one.
+    let proof =
+        bo.head().lines().find(|line| line.starts_with("X-Lobster-Proof")).map(str::to_owned);
+    let mixed = format!("{head}{}\r\n", proof.unwrap());
+    let answer = web.post("/api/export", &mixed, &export.to_string()).await;
+    assert_eq!(answer.status, 401, "{}", answer.body);
 }

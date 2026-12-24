@@ -2368,6 +2368,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

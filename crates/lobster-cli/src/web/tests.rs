@@ -144,11 +144,11 @@ impl Web {
     }
 
     /// Sends exactly this text.
-    async fn raw(&self, request: &str) -> Answer {
+    async fn raw(&self, request: impl AsRef<[u8]>) -> Answer {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         let mut bytes = Vec::new();
         // The server can answer and close before it has the complete request.
-        let _ = stream.write_all(request.as_bytes()).await;
+        let _ = stream.write_all(request.as_ref()).await;
         let _ = stream.read_to_end(&mut bytes).await;
         read(&bytes)
     }

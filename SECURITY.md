@@ -97,6 +97,18 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   second if `[::1]` is there, and stops when it cannot take the port. When it loses a port, it ends all sessions.
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
+- **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
+  after the file. It cannot write a file or start a program. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
+  million cells and 60 seconds of processor time. The server counts the unpacked data while it reads.
+  Two of these processes can run at one time, and each person has one.
+- **An uploaded file has no name on the disk.** The program removes the name directly after it makes the file, so nothing
+  stays after an error or a stop. Nothing is saved in the database before the person confirms it.
+- **The server does not trust the process that read a file.** It permits only the changes that the import needs, for the
+  collections that the person selected. The database server checks the rights of the person again.
+- **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
+  text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
+- **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
+  the database server refuses it when one of them is different now.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
   answer that confirms the end, it says that the person is not signed out yet, and can try again. The sign-out needs
   neither the accounts file nor the database server.
@@ -126,6 +138,12 @@ What it does not protect:
   no data and no session.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
+- The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
+  could thus give an attacker the rights of this user. On macOS, its memory has no fixed limit: only the limits for the
+  file apply.
+- A large import with a new collection makes the collection first. When the records are then refused, the empty collection
+  stays, and the page says so.
+- An exported file has no protection. The browser puts it into its folder for downloads.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.
 - A program of the same user can read all of this, and the database file too.

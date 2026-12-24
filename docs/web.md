@@ -1,7 +1,7 @@
 # The web app
 
-`lobster web` lets people use a database of `lobster serve` in a browser on the same computer. For now it has only
-the sign-in, the sign-out and the requests for data. The screens for records, import and charts are not ready.
+`lobster web` lets people use a database of `lobster serve` in a browser on the same computer. They can look at
+records and change them, ask queries, see charts, import and export files, and take changes back.
 
 ## Start it
 
@@ -60,6 +60,40 @@ without WebCrypto gets no form for the sign-in.
 
 The role can be `read`, `write` or a role of the database, but not `admin`. An account ends after 365 days, or after
 the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner can read this file.
+
+## The screens
+
+| Screen | What it does |
+| --- | --- |
+| Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it |
+| Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side |
+| Ask a query | Runs a query. It never changes your data |
+| History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
+| Import a file | Reads Excel, CSV and JSON |
+
+**Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
+then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
+can set a `json` field only in a new record.
+
+### Import a file
+
+1. Select a file, or drop it on the page. It can have 64 MiB.
+2. Look at each tab. The page suggests a collection, the types and links to other records. Change them, or clear
+   **Import this tab**.
+3. Add steps when the data needs them, for example `rename "Order No" to number`. The preview shows the result.
+4. Select **Check the import**. The server checks the records and saves nothing.
+5. Save the import.
+
+A column with numbers as text stays text until you select **Change to a number**. Codes with a zero at the start, such as
+`0017`, always stay text unless you change the type yourself.
+
+With a new collection and more than about 4 MiB of data, the check covers only the structure. The records are checked
+during the save: when one is wrong, no record is saved, and the new collections stay empty.
+
+### Export
+
+Select the arrow next to the filter, or **Export** below a query. The formats are Excel, CSV and JSON. Steps can change the
+data in the file, and not your records. When your last password is older than 15 minutes, the page asks for it again.
 
 ## What a session can do
 
