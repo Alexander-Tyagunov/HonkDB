@@ -11,6 +11,7 @@ use serde_json::Value as Json;
 use super::ast::{Literal, Span};
 use super::lexer::Token;
 use crate::error::{ErrorCode, InputError};
+use crate::writer::inexact;
 use crate::{Type, Value, Zone};
 
 type Result<T> = std::result::Result<T, InputError>;
@@ -179,7 +180,7 @@ fn one(json: &Json, zone: Zone) -> Result<Arc<Literal>> {
             };
             let ty = type_named(name)?;
             if matches!(value, Json::Number(_)) && matches!(ty, Type::Decimal | Type::Money(_)) {
-                return Err(wrong("a decimal must be a text, so it keeps all its digits"));
+                return Err(inexact());
             }
             let value = Value::from_json(value, &ty, zone)?.into_owned();
             let is_partial = matches!(ty, Type::Money(_) | Type::Link(_));
