@@ -176,7 +176,7 @@ program asked for it.
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
 | 429 | `rate_limited`, with `Retry-After` |
-| 500 | `internal`. The log of the server has the reason under the request ID |
+| 500 | `internal`. The log of the server has the reason under the request ID. When a damaged file stops a `/v1/write` of an `admin`, `message` also has the reason, and starts with `nothing was changed or purged` |
 | 503 | `busy`, with `Retry-After` |
 | 507 | `disk_full`: reading and deleting still work |
 

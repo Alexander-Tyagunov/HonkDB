@@ -37,7 +37,7 @@ use crate::history;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
-use crate::{describe, log, mcp};
+use crate::{describe, log, mcp, owner};
 
 const DEFAULT_ROWS: usize = 1000;
 pub(super) const MAX_ROWS: usize = 100_000;
@@ -134,6 +134,16 @@ impl App {
                 }
                 Reply::error(Code::INTERNAL, "the server cannot use its file, see its log")
             }
+        }
+    }
+
+    /// As [`Self::failed`], but the owner also learns that a damaged file stopped the write.
+    fn failed_write(&self, error: Error, is_owner: bool) -> Reply {
+        let damage = owner::damaged(&error).filter(|_| is_owner);
+        let reply = self.failed(error);
+        match damage {
+            Some(text) => Reply::error(Code::INTERNAL, &text).hint(owner::DAMAGE_HELP),
+            None => reply,
         }
     }
 
@@ -239,12 +249,13 @@ impl App {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
                     let is_saved = !changes.is_dry_run();
+                    let is_owner = client.author.is_owner;
                     let (db, author, form) = (&app.db, client.author, Form::EXACT);
                     let saved = match key {
                         Some(key) => changes.save_once(db, author, form, key),
                         None => changes.save_as(db, author, form).map(Once::New),
                     };
-                    let saved = saved.map_err(|error| app.failed(error))?;
+                    let saved = saved.map_err(|error| app.failed_write(error, is_owner))?;
                     let reply = repeat::reply(saved, Reply::json)?;
                     Ok(match held {
                         Some(held) if is_saved => reply.memory(Memory::Saved(held)),

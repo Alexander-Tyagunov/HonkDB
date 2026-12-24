@@ -296,9 +296,23 @@ id of the record. A write with the same key fails too, because it could run a se
 
 - The time at the start of the answer is still the time in the other tree: the entry goes away as an old one. This happens in a write with a key after the 70 minutes,
   or in a later one when more than 8 entries are old. Then the purge works again.
-- The time is wrong too, or the entry in the other tree is missing: nothing removes the answer, and purges fail until you restore a good copy.
+- The time is wrong too, or the entry in the other tree is missing: nothing removes the answer, and purges fail in this file for ever.
 
-A page with a wrong checksum is another case: each read of it fails, so only a good copy helps. `lobster check` finds all of these.
+A page with a wrong checksum is another case: each read of it fails, and no write repairs it. `lobster check` finds all of these.
+
+While an answer is damaged, queries, `lobster export` and writes without a key work. `lobster backup` and `lobster upgrade` do not: they check the new copy
+and refuse it. There are two ways out:
+
+- Restore a good copy, and purge in it.
+- Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
+  and the roles.
+
+**When you must erase data, this is not enough.** The damaged file and its backups still have that data. After you purged in the good copy, or left the record
+out of the new database, also delete:
+
+- the damaged file, which `lobster restore --replace` keeps as `.before-restore`
+- the files `.before-upgrade` and `.before-repair` beside it
+- all backups that have the record, in each place where you keep them, also the copy that you restored, and the exported files.
 
 ### Index keys
 

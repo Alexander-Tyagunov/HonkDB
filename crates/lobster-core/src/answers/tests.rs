@@ -229,6 +229,62 @@ fn a_damaged_answer_is_an_error_and_takes_no_memory() {
     }
 }
 
+/// Puts these bytes in the place of the answer of `key(1, 1)`.
+fn damage(db: &Database, bytes: &[u8], removes_time: bool) {
+    let mut writer = db.write().unwrap();
+    writer.txn.put(ANSWERS_TREE, &key(1, 1).place(), bytes).unwrap();
+    if removes_time {
+        assert!(writer.txn.delete(TIMES_TREE, &key(1, 1).time(micros(at(0)))).unwrap());
+    }
+    writer.commit().unwrap();
+}
+
+/// A purge cannot know if a damaged answer has the id, so it fails. All else must go on.
+#[test]
+fn a_damaged_answer_stops_only_a_purge() {
+    let bytes = |time: u64| [&time.to_be_bytes()[..], b"private"].concat();
+    let time = micros(at(0));
+    // The last value says if a later write removes the answer as an old one.
+    for (time, removes_time, goes_away) in
+        [(time, false, true), (time + 1, false, false), (time, true, false)]
+    {
+        let db = database(&Disk::default());
+        save(&db, key(1, 1), at(0)).unwrap();
+        damage(&db, &bytes(time), removes_time);
+
+        let purge = || db.change(|writer| writer.purge("items", 1));
+        let error = purge().unwrap_err().to_string();
+        assert!(error.ends_with(": a saved answer is not valid"), "{error}");
+        assert!(db.check().is_err() && save(&db, key(1, 1), at(0)).is_err());
+        assert_eq!(count(&db), 1);
+
+        let new = json!({ "name": "new" });
+        db.change(move |writer| writer.insert_json("items", new.as_object().unwrap())).unwrap();
+        assert_eq!(save(&db, key(1, 2), at(1)).unwrap(), (Known::New, true));
+        assert_eq!(db.query("items", &QueryOptions::default()).unwrap().rows.len(), 3);
+
+        assert_eq!(save(&db, key(1, 3), at(100)).unwrap(), (Known::New, true));
+        assert_eq!((purge().is_ok(), db.check().is_ok()), (goes_away, goes_away));
+        assert_eq!(count(&db), if goes_away { 3 } else { 4 });
+    }
+}
+
+#[test]
+fn the_check_finds_an_answer_without_its_time() {
+    for removes_time in [false, true] {
+        let db = database(&Disk::default());
+        save(&db, key(1, 1), at(0)).unwrap();
+        assert!(db.check().is_ok());
+        let tree = db.read().unwrap().tree(ANSWERS_TREE).unwrap().get(&key(1, 1).place());
+        let mut bytes = tree.unwrap().unwrap().to_vec();
+        if !removes_time {
+            bytes[7] ^= 1;
+        }
+        damage(&db, &bytes, removes_time);
+        assert!(db.check().is_err(), "{removes_time}");
+    }
+}
+
 /// After a power cut at any moment, the client sends its write again. It must be there one time.
 #[test]
 fn a_power_cut_never_parts_a_write_from_its_key() {
