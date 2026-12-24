@@ -254,6 +254,17 @@ fn stable(mut answer: Answer) -> Answer {
     answer
 }
 
+/// The answer without the version of the schema, which is another one on each server.
+fn without_version(case: &Json, mut answer: Answer) -> Answer {
+    if case["path"].as_str().is_some_and(|path| path.starts_with("/v1/schema"))
+        && let Ok(body) = serde_json::from_str::<Json>(&answer.body)
+        && let Some(version) = body["version"].as_str()
+    {
+        answer.body = answer.body.replacen(version, "$version", 1);
+    }
+    answer
+}
+
 /// The answer with a mark in place of the id that the client sent. An error can repeat it.
 fn without_id(case: &Json, answer: &Answer) -> Answer {
     let in_body = case["json"].pointer("/changes/0/id").and_then(Json::as_str);
@@ -300,8 +311,8 @@ fn check_file(name: &str) {
             wrong.push(format!("not the same as '{same}': {:?}", earlier[same]));
         }
         if let Some(other) = &other {
-            let second = stable(other.send(case));
-            if second != got {
+            let second = without_version(case, stable(other.send(case)));
+            if second != without_version(case, got.clone()) {
                 wrong.push(format!("hidden data changes the answer: {second:?}"));
             }
         }

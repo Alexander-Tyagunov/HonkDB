@@ -160,9 +160,12 @@ async fn write_again(server: &Server, texts: &[String]) {
         )
     };
     let changes: Vec<_> = texts.iter().enumerate().map(update).collect();
-    let body = format!(r#"{{"changes":[{}]}}"#, changes.join(","));
-    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
-    assert_eq!(status, 200, "{answer:.500}");
+    // All of them are more than one request can have.
+    for part in changes.chunks(2000) {
+        let body = format!(r#"{{"changes":[{}]}}"#, part.join(","));
+        let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{answer:.500}");
+    }
 }
 
 /// Most of these are very large or very small. The start is fixed, so each run has the same ones.
@@ -312,8 +315,8 @@ async fn a_number_in_a_json_field_keeps_its_text() {
     };
     let read = async || -> Vec<String> {
         let answer = post("/v1/export", r#"{"query":"notes | sort id | select data"}"#).await;
-        let lines: Vec<_> = answer.lines().map(str::to_owned).collect();
-        lines[1..lines.len() - 1].to_vec()
+        // The other lines are the columns, the end, and the sizes of the pieces of the answer.
+        answer.lines().filter(|line| line.starts_with('[')).map(str::to_owned).collect()
     };
     let row = |n: &String| format!("[{}]", kept(n));
     // The names of the members are also in other values, and one is written with `\u`.
