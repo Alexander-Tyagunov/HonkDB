@@ -174,21 +174,29 @@ impl ShareView {
         caption(ui, "These fields leave the database");
         ui.label(self.fields.join(", "));
         ui.label(note("Everyone who gets the file can read them.", p));
+        // Now, and not after the choice of a file name.
+        let is_too_large = self.file == FileType::Png && !shot::fits(ui.ctx(), self.picture.id);
+        if is_too_large {
+            problem(ui, shot::TOO_LARGE);
+        }
         if let Some(error) = &self.error {
             problem(ui, error);
         }
         ui.add_space(12.0);
-        self.show_buttons(ui)
+        self.show_buttons(ui, !is_too_large)
     }
 
-    fn show_buttons(&mut self, ui: &mut Ui) -> Outcome {
+    fn show_buttons(&mut self, ui: &mut Ui, can_save: bool) -> Outcome {
         if self.saving.is_some() {
             ui.spinner();
             return Outcome::Open;
         }
         let mut outcome = Outcome::Open;
         ui.horizontal(|ui| {
-            if button(ui, icon::EXPORT, "Save the file", Look::Main).clicked()
+            let save = ui.add_enabled_ui(can_save, |ui| {
+                button(ui, icon::EXPORT, "Save the file", Look::Main).clicked()
+            });
+            if save.inner
                 && let Some(path) = self.ask_path()
             {
                 outcome = self.save(ui.ctx(), path);

@@ -236,6 +236,22 @@ fn a_picture_has_the_chart_and_nothing_around_it() {
 }
 
 #[test]
+fn a_chart_that_does_not_fit_says_so_before_a_picture() {
+    let mut shop = Shop::new("export-small");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Plot");
+    shop.export_chart();
+    assert!(!shop.has("does not fit in the window"));
+    shop.ui.set_size(vec2(900.0, 300.0));
+    shop.settle();
+    assert!(shop.has("does not fit in the window"));
+    // The other files do not need the window.
+    shop.ui.state_mut().workspace().share.as_mut().unwrap().file = FileType::Csv;
+    shop.settle();
+    assert!(!shop.has("does not fit in the window"));
+}
+
+#[test]
 fn a_chart_waits_while_something_is_over_it() {
     let mut shop = Shop::new("export-covered");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });

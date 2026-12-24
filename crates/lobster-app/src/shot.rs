@@ -18,10 +18,12 @@ use eframe::icon_data::IconDataExt;
 const CALM: u32 = 3;
 /// After this time, a picture with a little noise in its light is better than none. In seconds.
 const PATIENCE: f64 = 8.0;
-/// Then the chart cannot be in the window.
+/// Then something stays over the chart.
 const LIMIT: f64 = 12.0;
 /// The empty edge of the picture, in points.
 const EDGE: f32 = 16.0;
+pub const TOO_LARGE: &str = "The chart does not fit in the window, so there can be no picture of \
+                             it. Make the window larger, or save another kind of file.";
 
 type Pixels = Arc<Mutex<Option<Arc<ColorImage>>>>;
 
@@ -77,6 +79,11 @@ pub fn is_of(ctx: &Context, id: Id) -> bool {
     get(ctx).is_some_and(|shot| shot.id == id)
 }
 
+/// Returns `false` when the chart `id` is larger than its place in the window.
+pub fn fits(ctx: &Context, id: Id) -> bool {
+    ctx.data(|d| d.get_temp(id.with("fits"))).unwrap_or(true)
+}
+
 /// Something still moves, so the picture waits.
 pub fn wait(ctx: &Context) {
     if let Some(shot) = get(ctx) {
@@ -98,17 +105,23 @@ pub fn frame<R>(ui: &mut Ui, id: Id, content: impl FnOnce(&mut Ui) -> R) -> R {
         }
         content(ui)
     });
+    let (room, size) = (window(ui).size(), shown.response.rect.size());
+    ctx.data_mut(|d| d.insert_temp(id.with("fits"), size.x <= room.x && size.y <= room.y));
     if let Some(shot) = get(&ctx).filter(|shot| shot.id == id && shot.pixels.is_none()) {
         set(&ctx, Some(look(ui, shot, shown.response.rect)));
     }
     shown.inner
 }
 
+/// The part of the window where the chart can be. The place of a chart can have a small error.
+fn window(ui: &Ui) -> Rect {
+    ui.clip_rect().intersect(ui.ctx().content_rect()).expand(0.5)
+}
+
 /// Checks the frame, and asks the window for its pixels when it is good.
 fn look(ui: &Ui, mut shot: Shot, area: Rect) -> Shot {
     let ctx = ui.ctx();
-    let window = ui.clip_rect().intersect(ctx.content_rect());
-    let is_whole = window.expand(0.5).contains_rect(area);
+    let is_whole = window(ui).contains_rect(area);
     if !is_whole {
         ui.scroll_to_rect_animation(area, Some(Align::Center), ScrollAnimation::none());
     }
@@ -153,8 +166,10 @@ pub fn poll(ctx: &Context) -> Option<Result<Taken, String>> {
         (Some(image), Some(area)) => {
             Ok(Taken { path: shot.path, image, area, scale: ctx.pixels_per_point() })
         }
-        _ if is_late => Err("There is no picture, because the chart is not completely in the \
-                             window. Make the window larger, or save another kind of file."
+        // The window became smaller after the dialog.
+        (None, Some(_)) if !fits(ctx, shot.id) => Err(TOO_LARGE.to_owned()),
+        _ if is_late => Err("There is no picture, because something is over the chart. Close it \
+                             and export again."
             .to_owned()),
         _ => return None,
     };
