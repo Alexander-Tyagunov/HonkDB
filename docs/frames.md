@@ -49,8 +49,9 @@ else, export it as a web page or as a picture.
    lobster frames start
    ```
 
-An automatic chart has no **Live frame**. Make the same chart on the **Plot** page. A table of colors can also be shown
-as blocks in 3D. The 3D view of single records can be prepared only in the app.
+An automatic chart has no **Live frame**. Select **Open as a plot** first. The few charts without this button cannot
+become a live frame, and their export says so. A table of colors can also be shown as blocks in 3D. The 3D view of
+single records can be prepared only in the app.
 
 ## Commands
 

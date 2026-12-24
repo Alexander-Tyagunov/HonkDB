@@ -1,7 +1,7 @@
 // The first chart: a table of two things that split the records. The page shows it flat or in 3D, and
 // both use the same numbers.
 
-import { equals, isCategory, isDate, orEmpty, pathsOf, plain, quantiles, sentence, stepOf } from "./analysis.js";
+import { equals, isCategory, isDate, orEmpty, pathsOf, plain, plotOf, quantiles, sentence, stepOf } from "./analysis.js";
 import { isNumber } from "./schema.js";
 import { literal, monthName, monthShort, monthStep, monthText, parseMonth, roundStep, short } from "./numbers.js";
 
@@ -50,6 +50,8 @@ async function byMonth({ collection, measure, reader }, date, row) {
     name: (c) => monthName(first + c),
     filter: (c) => `month(${date}) = "${monthText(first + c)}"`,
     marks: (count) => monthMarks(first, last - first + 1, count),
+    // The Plot page has all months, and also the ones with a part of their days.
+    plot: plotOf("heatmap", date, measure, { bucket: "month", split: row }),
   });
 }
 
@@ -78,7 +80,7 @@ async function byStep(about, number, row) {
   });
 }
 
-function build(cells, count, { row, query, by, value, what, place, name, filter, marks }) {
+function build(cells, count, { row, query, by, value, what, place, name, filter, marks, plot }) {
   const rows = new Map();
   for (const [column, category, number] of cells ?? []) {
     if (number < 0) return null;
@@ -98,7 +100,7 @@ function build(cells, count, { row, query, by, value, what, place, name, filter,
   const [top, peak, where] = [orEmpty(names[0]), orEmpty(names[r]), place(highest[1])];
   const title = r === 0 ? `${top} leads, with its peak ${where}` : `${top} leads, but the peak is ${peak} ${where}`;
   return {
-    kind: "table", title: sentence(title), what, by, value, split: plain(row), query, names, values, max, highest, marks,
+    kind: "table", title: sentence(title), what, by, value, split: plain(row), query, names, values, max, highest, marks, plot,
     totals: values.map(sum), columnName: name,
     filter: (r, c) => `${filter(c)} and ${equals(row, sorted[r][0])}`,
   };

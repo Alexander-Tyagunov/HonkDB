@@ -42,6 +42,7 @@ mod solid;
 mod svg;
 mod table;
 mod tip;
+mod warning;
 
 pub use amount::Amount;
 pub use bins::Bins;
@@ -63,8 +64,9 @@ pub use solid::{
     view_script,
 };
 pub use svg::svg;
-pub use table::{Numbers, Table};
+pub use table::{Numbers, Table, sort_rows};
 pub use tip::{Tip, TipValue};
+pub use warning::NOT_PROTECTED;
 
 use lobster_core::InputError;
 

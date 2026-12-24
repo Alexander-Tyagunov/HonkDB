@@ -73,9 +73,9 @@ function choices(label, list, select) {
 /**
  * Exports a chart. `job` is the request for its files. A view in 3D gives `view()`, which returns a
  * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
- * and its pictures end with it.
+ * and its pictures end with it. `note` says what a person cannot do with this chart.
  */
-export async function askChart(title, job, life, view) {
+export async function askChart(title, job, life, view, note = "") {
   hideTip();
   const requests = new Requests();
   // The picture is the one that the person saw when the window opened.
@@ -91,8 +91,11 @@ export async function askChart(title, job, life, view) {
   const preview = make("div", { className: "preview" });
   const fields = make("p", { className: "fields", textContent: "Reading the numbers" });
   fields.setAttribute("role", "status");
-  const leaving = make("div", {}, make("h3", { textContent: "These fields leave the database" }), fields,
-    make("p", { className: "note", textContent: "Everyone who gets the file can read them." }));
+  // For a file with the values of single records.
+  const warning = make("p", { className: "warning", hidden: true });
+  const leaving = make("div", {}, make("h3", { textContent: "These fields leave the database" }), fields, warning,
+    make("p", { className: "note", textContent: "Everyone who gets the file can read them, and the rights of LobsterDB do not "
+      + "protect it. A group with only one record shows the value of this record." }));
   const problem = makeProblem();
   const save = button({ name: "export", text: "Save the file", look: "main" }, () => write());
   save.disabled = true;
@@ -168,7 +171,7 @@ export async function askChart(title, job, life, view) {
   const dialog = make("dialog", { className: "ask form share" },
     make("h2", { id: "share-title", textContent: "Export a chart" }),
     make("p", { className: "note", textContent: title }), tabs.element, about, preview, extra,
-    leaving, problem,
+    make("p", { className: "note", textContent: note, hidden: !note }), leaving, problem,
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
@@ -193,6 +196,8 @@ export async function askChart(title, job, life, view) {
     // The person sees the numbers that the files have, also when the data changed a moment ago.
     if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
     fields.textContent = files.fields.join(", ");
+    warning.textContent = files.warning ?? "";
+    warning.hidden = !files.warning;
     save.disabled = false;
     draw();
   } catch (error) {

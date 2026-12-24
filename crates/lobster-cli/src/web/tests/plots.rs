@@ -39,17 +39,14 @@ fn fill(writer: &mut Writer<'_>) -> lobster_core::Result<()> {
 
 fn settings(kind: &str) -> Json {
     let mut plot = json!({ "kind": kind, "x": "state", "y": null, "bucket": null, "split": null,
-        "measure": "count", "field": null, "order": "largest", "limit": null });
+        "measure": "count", "field": null, "order": "natural", "limit": null });
     match kind {
+        "bars" => plot["order"] = "largest".into(),
         "number" => plot["x"] = Json::Null,
-        "histogram" => (plot["x"], plot["order"]) = ("weight".into(), "natural".into()),
-        "points" => {
-            (plot["x"], plot["y"]) = ("weight".into(), "total".into());
-            plot["order"] = "natural".into();
-        }
+        "histogram" => plot["x"] = "weight".into(),
+        "points" => (plot["x"], plot["y"]) = ("weight".into(), "total".into()),
         "line" | "area" | "progression" | "heatmap" | "grouped" | "stacked" | "shares" => {
             (plot["x"], plot["bucket"]) = ("day".into(), "month".into());
-            plot["order"] = "natural".into();
             if kind != "progression" {
                 plot["split"] = "state".into();
             }
@@ -142,6 +139,8 @@ async fn the_files_of_a_plot_are_safe_to_share() {
         "plot": settings("bars") });
     let answer = web.call(&bo, "/api/plot", &body).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
+    // Not even the condition of the query is in a file.
+    assert!(!answer.body.contains("where total") && !answer.body.contains("sales"));
     // A browser never gets a file as a page of the app.
     assert_eq!(answer.header("content-type"), Some("application/json"));
     let files = answer.json();
@@ -191,4 +190,54 @@ async fn a_chart_of_the_page_gets_the_same_files() {
         wrong[name] = value;
         assert_eq!(web.call(&bo, "/api/plot", &wrong).await.status, 400, "{name}");
     }
+}
+
+/// The files come from a new query, so they need the same session as each other request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_signed_out_gets_no_files() {
+    let web = Web::start_of(program(), fill).await;
+    let bo = web.sign_in("bo").await;
+    // The connections of the sign-in end.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let body =
+        json!({ "act": "files", "of": { "collection": "sales" }, "plot": settings("points") });
+    web.delay.store(500, Ordering::Relaxed);
+    let sign_out = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        web.call(&bo, "/api/sign-out", &json!({})).await.status
+    };
+    let (answer, status) = tokio::join!(web.call(&bo, "/api/plot", &body), sign_out);
+    assert_eq!((status, answer.status), (200, 401), "{}", answer.body);
+    web.delay.store(0, Ordering::Relaxed);
+    assert_eq!(web.call(&bo, "/api/plot", &body).await.status, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_for_files_cannot_get_more_than_a_chart_has() {
+    let web = Web::start_of(program(), fill).await;
+    let bo = web.sign_in("bo").await;
+    let files =
+        json!({ "act": "files", "of": { "collection": "sales" }, "plot": settings("points") });
+    for (kind, limit) in [("points", 5_001), ("bars", 1_201), ("pie", 7)] {
+        let mut wrong = files.clone();
+        wrong["plot"] = settings(kind);
+        wrong["plot"]["limit"] = limit.into();
+        assert_eq!(web.call(&bo, "/api/plot", &wrong).await.status, 422, "{kind}");
+    }
+    for name in ["max_rows", "limit", "skip"] {
+        let mut wrong = files.clone();
+        wrong[name] = 100_000.into();
+        assert_eq!(web.call(&bo, "/api/plot", &wrong).await.status, 400, "{name}");
+    }
+    let mut part = files.clone();
+    part["plot"]["limit"] = 2.into();
+    let answer = web.call(&bo, "/api/plot", &part).await.json();
+    let text = "The file contains the values of 2 single records: weight, total.";
+    assert_eq!(answer["warning"], text, "{answer}");
+    for numbers in ["shown", "exact"] {
+        let csv = answer["csv"][numbers].as_str().unwrap();
+        assert_eq!(csv.lines().count(), 3, "{csv}");
+        assert!(!csv.contains("state") && !csv.contains("day"), "{csv}");
+    }
+    assert_eq!(answer["fields"], json!(["weight", "total"]));
 }

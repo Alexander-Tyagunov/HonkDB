@@ -4,7 +4,7 @@
 //! are not there.
 
 use lobster_core::{Column, Date, Type, Value};
-use lobster_plot::{Amount, Axis, Bars, Kind as PlotKind, Shape, Table, cloud};
+use lobster_plot::{Amount, Axis, Bars, Kind as PlotKind, Shape, Table, cloud, sort_rows};
 
 use crate::charts::{Chart, Kind, or_empty, percent};
 use crate::relief;
@@ -102,7 +102,9 @@ pub fn of_points(
         }
         row
     };
-    Table { columns, rows: points.map(row).collect() }
+    let mut rows: Vec<_> = points.map(row).collect();
+    sort_rows(&mut rows);
+    Table { columns, rows }
 }
 
 #[cfg(test)]
@@ -116,7 +118,8 @@ mod tests {
 
     fn chart(kind: Kind) -> Chart {
         let axes = ("status".to_owned(), "Sum of total".to_owned());
-        Chart { title: "A title".into(), what: String::new(), query: String::new(), axes, kind }
+        let (title, what, query) = ("A title".into(), String::new(), String::new());
+        Chart { title, what, query, axes, kind, plot: None }
     }
 
     #[test]
@@ -157,5 +160,10 @@ mod tests {
         assert_eq!(names, ["placed", "total", "status"]);
         let day = Value::Date(Date::from_days(1).unwrap());
         assert_eq!(table.rows, [vec![day, Value::Float(6.5), Value::Str("paid".into())]]);
+
+        // The highest total is the first record, and the last row.
+        let data = cloud::Data { values: vec![[0.0, 9.5, 0.0], [0.0, 6.5, 0.0]], ..data };
+        let rows = of_points(&data, &[(1, &total)], None, None).rows;
+        assert_eq!(rows, [[Value::Float(6.5)], [Value::Float(9.5)]]);
     }
 }

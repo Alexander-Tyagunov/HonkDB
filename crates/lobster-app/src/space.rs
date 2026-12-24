@@ -357,7 +357,7 @@ impl Space {
             layout: self.layout,
         };
         let data = share::Data::Points { table, cloud };
-        Picture { id: self.picture_id(), title, data, shows: Some(shows) }
+        Picture { id: self.picture_id(), title, data, note: None, shows: Some(shows) }
     }
 
     /// Returns two answers: the layout changed, and the data must load again.

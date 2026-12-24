@@ -8,6 +8,7 @@ use eframe::egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
 use lobster_core::{Collection, Snapshot, Type, Value, Zone};
+use lobster_plot::{Bucket, Kind, Plot, Source};
 
 use crate::app::Action;
 use crate::charts::{Measure, agg, categories, full_months, or_empty, plain, run, sentence};
@@ -46,6 +47,8 @@ pub struct Table {
     pub query: String,
     /// What the values are.
     pub measure: String,
+    /// The same table for the Plot page. A plot has no steps of a number with a second group.
+    pub plot: Option<Plot>,
     collection: String,
     row_path: String,
     columns: Columns,
@@ -122,7 +125,15 @@ fn months(
         format!("{} by {} and {}. Whole months only", measure.name(), plain(date), plain(row));
     let count = (to - first + 1) as usize;
     let table = build(name, row, columns, count, cells.collect(), what, query)?;
-    Some(Table { measure: measure.name(), ..table })
+    // The Plot page has all months, and also the ones with a part of their days.
+    let plot = Plot {
+        x: Some(date.to_owned()),
+        bucket: Some(Bucket::Month),
+        split: Some(row.to_owned()),
+        measure: measure.clone(),
+        ..Plot::new(Source::Collection(name.clone()), Kind::Heatmap)
+    };
+    Some(Table { measure: measure.name(), plot: Some(plot), ..table })
 }
 
 fn steps(
@@ -208,6 +219,7 @@ fn build(
         what,
         query,
         measure: String::new(),
+        plot: None,
         collection: collection.to_owned(),
         row_path: row_path.to_owned(),
         columns,

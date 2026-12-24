@@ -87,7 +87,7 @@ pub fn causes(
     );
     let axes = (plain(path), change);
     let what = format!("{}, by {}", axes.1, axes.0);
-    Some(Chart { title, what, query, axes, kind: Kind::Changes { bars, net } })
+    Some(Chart { title, what, query, axes, kind: Kind::Changes { bars, net }, plot: None })
 }
 
 fn split(snapshot: &Snapshot, query: &str, last: i64) -> Option<Split> {
@@ -152,6 +152,7 @@ pub fn share(
             format!("part of {} in percent", lower(measure)),
         ),
         kind: Kind::Share { points, of: target },
+        plot: None,
     })
 }
 
@@ -224,6 +225,7 @@ pub fn weekdays(
         query,
         axes,
         kind: Kind::Columns { bars: bars.to_vec(), answer },
+        plot: None,
     })
 }
 

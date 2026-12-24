@@ -1,5 +1,6 @@
 //! The numbers of a plot as rows, for a table on the screen and for a CSV file.
 
+use std::cmp::Ordering;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -63,6 +64,10 @@ impl Shape {
         let value = |amount: Option<Amount>| amount.map_or(Value::Null, |a| numbers.value(a));
         let point = |(x, y): &(Amount, Amount)| vec![numbers.value(*x), numbers.value(*y)];
         let mut rows: Vec<_> = self.points.iter().map(point).collect();
+        // The exact points have their order already.
+        if numbers == Numbers::Shown {
+            sort_rows(&mut rows);
+        }
         for series in &self.series {
             let split = series.group.as_ref().map(name);
             for (i, amount) in series.values.iter().enumerate() {
@@ -104,6 +109,21 @@ fn name(group: &Group) -> Value<'static> {
         (Some(number), GroupKind::Value) => number.value(),
         _ => Value::Str(group.label.clone().into()),
     }
+}
+
+/// Sorts the rows of single records by their numbers, dates and names. So the order does not tell the
+/// order of the records, and rounded rows do not tell the order of the exact numbers.
+pub fn sort_rows(rows: &mut [Vec<Value<'static>>]) {
+    let compare = |a: &Value<'_>, b: &Value<'_>| match (a, b) {
+        (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+        (Value::Date(a), Value::Date(b)) => a.cmp(b),
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        _ => Ordering::Equal,
+    };
+    rows.sort_by(|a, b| {
+        let values = a.iter().zip(b).map(|(a, b)| compare(a, b));
+        values.fold(Ordering::Equal, Ordering::then)
+    });
 }
 
 impl Table {

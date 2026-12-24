@@ -27,6 +27,8 @@ pub struct Chart {
     /// The names of the two axes, for a file.
     pub axes: (String, String),
     pub kind: Kind,
+    /// The same chart for the Plot page, or `None` when no kind of plot can show it.
+    pub plot: Option<Plot>,
 }
 
 pub enum Kind {
@@ -104,6 +106,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             query,
             axes: (format!("month of {}", plain(&field.name)), what.clone()),
             kind: Kind::Time(time),
+            plot: Some(months),
         });
         charts.extend(causes);
         charts.extend(weekdays);
@@ -111,13 +114,14 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
     let total = run(snapshot, &format!("{name} | {agg}"))
         .and_then(|r| r.rows.first()?.first()?.as_f64())
         .unwrap_or_default();
+    let largest = |x: &str| Plot {
+        measure: measure.clone(),
+        order: Order::Largest,
+        ..plot(lobster_plot::Kind::Bars(Bars::Plain), x)
+    };
     for path in paths {
-        let bars = Plot {
-            measure: measure.clone(),
-            order: Order::Largest,
-            ..plot(lobster_plot::Kind::Bars(Bars::Plain), &path)
-        };
-        let Some((query, shape)) = read(&bars) else { continue };
+        let all = largest(&path);
+        let Some((query, shape)) = read(&all) else { continue };
         let mut bars = bars_of(&shape);
         if bars.len() <= MAX_GROUPS
             && bars.iter().filter(|(label, _)| !label.is_empty()).count() > 1
@@ -128,7 +132,8 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             let axes = (plain(&path), what.clone());
             let what = format!("{what} by {}", axes.0);
             let query = format!("{query} | sort -n");
-            charts.push(Chart { title, what, query, axes, kind: Kind::Bars { bars, total } });
+            let plot = Some(Plot { limit: Some(TOP), ..all });
+            charts.push(Chart { title, what, query, axes, kind: Kind::Bars { bars, total }, plot });
         }
     }
     for field in &schema.fields {
@@ -141,7 +146,8 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             let title = lead(&bars, total);
             let axes = (plain(&field.name), what.clone());
             let what = format!("{what} by {}, top {TOP}", axes.0);
-            charts.push(Chart { title, what, query, axes, kind: Kind::Bars { bars, total } });
+            let plot = Some(Plot { limit: Some(TOP), ..largest(&field.name) });
+            charts.push(Chart { title, what, query, axes, kind: Kind::Bars { bars, total }, plot });
         }
     }
     for field in &schema.fields {
@@ -150,9 +156,8 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         }
     }
     for field in schema.fields.iter().filter(|f| grid::is_number(&f.ty)) {
-        let Some((query, shape)) = read(&plot(lobster_plot::Kind::Histogram, &field.name)) else {
-            continue;
-        };
+        let steps = plot(lobster_plot::Kind::Histogram, &field.name);
+        let Some((query, shape)) = read(&steps) else { continue };
         let middle = middle(snapshot, name, &field.name);
         if let Some((low, high)) = middle
             && let Some(kind) = histogram(&shape, (low, high))
@@ -160,7 +165,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             let title = format!("Half are between {} and {}", short(low), short(high));
             let what = format!("Records by {}", field.name);
             let axes = (plain(&field.name), Measure::Count.name());
-            charts.push(Chart { title, what, query, axes, kind });
+            charts.push(Chart { title, what, query, axes, kind, plot: Some(steps) });
         }
     }
     let table = relief::select(snapshot, schema, measure);

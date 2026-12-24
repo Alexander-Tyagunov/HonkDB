@@ -131,6 +131,10 @@ impl Workspace {
                 self.query.run(ctx, &self.db, text);
                 self.view = View::Query;
             }
+            Action::Plot(plot) => {
+                self.plot = Some(PlotView::with(*plot));
+                self.view = View::Plot;
+            }
             Action::Export(query) => self.export = Some(ExportView::new(query)),
             Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
             // The app handles these.
