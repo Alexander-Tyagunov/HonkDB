@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lobster_core::{Column, Type, Value};
-use lobster_import::{FileKind, TableWriter};
+use lobster_import::{FileKind, TableWriter, starts_like_formula};
 
 use crate::{Amount, Axis, Group, GroupKind, Kind, Shape, scale};
 
@@ -147,16 +147,9 @@ impl Write for Shared {
 
 /// [`TableWriter`] leaves a text such as `+46 70 123` or `-5` as it is. A plot is for sharing, so
 /// here each text with such a start gets the quote. The writer does not add a second one.
-///
-/// A program can skip the spaces before a sign, and read the wide forms of the signs as the signs.
 fn safe<'a>(value: &'a Value<'static>) -> Value<'a> {
     match value {
-        Value::Str(text)
-            if text.starts_with(['\t', '\r', '\n'])
-                || text.trim_start().starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) =>
-        {
-            Value::Str(format!("'{text}").into())
-        }
+        Value::Str(text) if starts_like_formula(text) => Value::Str(format!("'{text}").into()),
         other => other.clone(),
     }
 }
