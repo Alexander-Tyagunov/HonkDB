@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use eframe::egui::{Align, Layout, Ui, UiBuilder};
+use eframe::egui::{Align, Layout, ScrollArea, Ui, UiBuilder};
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Column, Database, Error, InputError, QueryOptions, Snapshot};
 use lobster_plot::{Fields, MAX_ROWS, Numbers, Plot, Shape, Source, Table};
@@ -17,6 +17,9 @@ use crate::shot;
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{icon_button, problem};
+
+/// The least height of a plot, in points.
+const LEAST_HEIGHT: f32 = 220.0;
 
 /// A plot of a collection or of the result of a query.
 pub struct PlotView {
@@ -52,7 +55,9 @@ impl PlotView {
 
     /// A plot of a collection with settings that are there already.
     pub fn with(plot: Plot) -> Self {
-        Self { plot: Some(plot.clone()), ..Self::new(plot.source, Vec::new()) }
+        let mut view = Self::new(plot.source.clone(), Vec::new());
+        view.plot = Some(plot);
+        view
     }
 
     /// A plot of the rows of a query. `columns` are the columns of its result.
@@ -136,17 +141,29 @@ impl PlotView {
             ui.spinner();
             return None;
         };
-        shot::frame(ui, picture_id(&drawn.shape.title, &drawn.query), |ui| {
-            let action = show_head(ui, drawn, &mut self.is_table, self.loading.is_some());
-            ui.add_space(8.0);
-            if self.is_table {
+        let id = picture_id(&drawn.shape.title, &drawn.query);
+        let is_loading = self.loading.is_some();
+        if self.is_table {
+            return shot::frame(ui, id, |ui| {
+                let action = show_head(ui, drawn, &mut self.is_table, is_loading);
+                ui.add_space(8.0);
                 show_table(ui, snapshot, &drawn.table);
-            } else {
-                let height = ui.available_height().max(220.0);
+                action
+            });
+        }
+        // A low window scrolls, or a part of the plot could never be on the screen.
+        let room = ui.available_height();
+        let scroll = ScrollArea::vertical().id_salt("plot").auto_shrink([false, false]);
+        let shown = scroll.show(ui, |ui| {
+            shot::frame(ui, id, |ui| {
+                let action = show_head(ui, drawn, &mut self.is_table, is_loading);
+                ui.add_space(8.0);
+                let height = (room - ui.min_rect().height() - 1.0).max(LEAST_HEIGHT);
                 paint::show(ui, &drawn.shape, &drawn.query, height);
-            }
-            action
-        })
+                action
+            })
+        });
+        shown.inner
     }
 
     fn start(&mut self, ui: &Ui, db: &Database, plot: Plot, checked: Result<(), InputError>) {
