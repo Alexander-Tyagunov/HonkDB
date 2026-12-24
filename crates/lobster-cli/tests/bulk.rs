@@ -129,6 +129,35 @@ fn memory(id: u32) -> u64 {
     String::from_utf8(ps.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
 }
 
+/// Shows the memory after each 100 queries that the server refuses. Their JSON has 49,900 values, and
+/// `BULK_REFUSED` is their number.
+#[test]
+#[ignore = "it is a measurement"]
+fn refused_queries_do_not_fill_the_memory() {
+    let number = env::var("BULK_REFUSED").map_or(1000, |text| text.parse::<usize>().unwrap());
+    let (dir, db, token) = new_db("refused");
+    let (mut server, address) = start(&db, &["--memory", "256"]);
+    add_collection(&address, &token);
+    let values = "1,".repeat(49_900 - 1) + "1";
+    let twice = format!(r#"{{"query":"items","params":{{"a":[{values}]}},"query":"items"}}"#);
+    let unknown = format!(r#"{{"query":"items","params":{{"a":[{values}]}},"more":1}}"#);
+    let wrong = format!(r#"{{"query":"none","params":{{"a":[{values}]}}}}"#);
+    for (name, body) in [("a repeated name", twice), ("a member", unknown), ("a query", wrong)] {
+        let mut all = vec![memory(server.id())];
+        for i in 1..=number {
+            let answer = send(&address, &token, "POST", "/v1/query", &body).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+            if i % 100 == 0 {
+                all.push(memory(server.id()));
+            }
+        }
+        println!("{name}: {all:?} MiB");
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Shows the memory and the time of the largest load. `BULK_TOKENS` tokens send one each. While it
 /// runs, another client measures the longest wait of a small write.
 #[test]
