@@ -312,12 +312,50 @@ itself, so there is no port and no token. It only reads, unless you add `--allow
 role of the database.
 
 When the server runs, an agent uses the address `/mcp` with a token. An agent with a `read` token does not see the
-tools `write` and `history`. The address belongs in your own configuration of the agent, and not in a file of a project that
-other people can change.
+tools `write` and `history`.
 
-- Give the agent a role with only the collections that it needs. A token with `--role read` reads the complete database.
-- An agent that can read your files can also read a token in them. So the role is the limit of what it can do.
-- If your computer uses a proxy, exclude `127.0.0.1` from it, or the agent sends the token to the proxy in clear text.
+### Claude Code with a server
+
+These steps are for Claude Code on the same computer as the server.
+
+**1. Make a role** with only the collections that the agent needs, see [Tokens](#tokens). This example uses the role
+`sales`. A token with `--role read` reads the complete database, so use it only for an agent that needs everything.
+
+**2. Write the token to a file** that only you can read, in the folder `~/.lobster` from [Tokens](#tokens):
+
+```bash
+(umask 077 && set -C && f=~/.lobster/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster token add shop.lobster claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
+```
+
+**3. Exclude the server from your proxy**, if your computer uses one. Without this step, Claude Code sends the token
+to the proxy in clear text. Do it in the terminal before you start Claude Code:
+
+```bash
+export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
+```
+
+To keep it, add `{"env": {"NO_PROXY": "127.0.0.1,localhost"}}` to the `settings.json` of Claude Code. This can replace
+the names that `NO_PROXY` has now, so write them there too.
+
+**4. Add the server** to your own configuration:
+
+```bash
+claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7600/mcp","headersHelper":"cat ~/.lobster/shop.json"}'
+```
+
+- Do not put the server in the `.mcp.json` of a project. Each person who can change that file can send your token to
+  another server.
+- Read the `.mcp.json` of a project before you trust the project or approve its servers. A server there can run
+  commands on your computer, and such a command can read your token.
+- An agent that can read your files can also read the token. So the role is the limit of what it can do.
+- The token stops after 90 days, or after `--days N`. To stop it at once, use `lobster token remove shop.lobster
+  claude`, and then delete the file.
+- Use `http://` only for `127.0.0.1`. Another address needs [TLS](#open-it-to-other-computers).
+
+**What was tested:** these steps ran by hand, and not in an automated test, on macOS 27.2 with Claude Code 2.1.356.
+Claude Code connected and showed the tools. A complete run with queries used the same settings through `--mcp-config`,
+and not through `--scope local`. For the line with `NO_PROXY`, only its value was checked, and a proxy only with
+`127.0.0.1,localhost` alone. Nobody tried the steps on Linux, on Windows or with other agents.
 
 ## Open it to other computers
 
