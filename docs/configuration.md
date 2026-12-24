@@ -29,7 +29,7 @@ Without options, `lobster serve shop.lobster` listens only on this computer, at 
 | `--tls-cert FILE`, `--tls-key FILE` | no TLS | for other computers. Always give both. The server takes a new certificate without a new start |
 | `--backup-dir DIR` | the server makes no backups | for a folder that exists, best on another disk |
 | `--memory MIB` | the limit of the container or service, or 1024 | for more or less memory, from 256. More than 70% of the computer leaves too little for other programs |
-| `--without-tls` | the server refuses an address for other computers without TLS | only behind a proxy that adds TLS, on the same computer or in the same private network. Without this proxy, others can read the tokens and the data |
+| `--without-tls` | the server refuses an address for other computers without TLS | **Sends tokens and data unencrypted.** Use it only when a proxy on the same computer handles TLS, and nothing else can reach this address. Do not use it to skip the setup of a certificate. See [Open it to other computers](server.md#open-it-to-other-computers) |
 | `--allow-network-disk` | the server refuses a network disk that it finds | not for data that you need: a lock or a sync can fail there without an error, and damage the file |
 
 A changed option is valid after a new start.
