@@ -4,8 +4,7 @@
 
 use std::fs::{self, File};
 use std::io;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +24,7 @@ use super::limits::Limits;
 use super::listen::Listeners;
 use super::tls::Tls;
 use super::{State, serve};
+use crate::test_dir::TestDir;
 use crate::token::{self, Role, Tokens};
 
 mod contract;
@@ -41,11 +41,12 @@ mod values;
 
 struct Server {
     address: String,
-    dir: PathBuf,
     db: Database,
     tokens: [String; 3],
     stop: Mutex<Option<oneshot::Sender<()>>>,
     task: JoinHandle<State>,
+    /// The last one, because Windows removes no open file.
+    dir: TestDir,
 }
 
 impl Server {
@@ -55,18 +56,18 @@ impl Server {
         Self::start_with(dir, db, None).await
     }
 
-    async fn start_with(dir: PathBuf, db: Database, tls: Option<Tls>) -> Self {
+    async fn start_with(dir: TestDir, db: Database, tls: Option<Tls>) -> Self {
         Self::start_within(dir, db, tls, Limits::new(256 << 20)).await
     }
 
-    async fn start_within(dir: PathBuf, db: Database, tls: Option<Tls>, limits: Limits) -> Self {
+    async fn start_within(dir: TestDir, db: Database, tls: Option<Tls>, limits: Limits) -> Self {
         let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
         Self::start_on(listeners, dir, db, tls, limits)
     }
 
     fn start_on(
         listeners: Listeners,
-        dir: PathBuf,
+        dir: TestDir,
         db: Database,
         tls: Option<Tls>,
         limits: Limits,
@@ -79,7 +80,8 @@ impl Server {
         let path = dir.join("shop.lobster");
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
-        let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
+        let backups = Some(dir.to_path_buf());
+        let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups);
         let address = listeners.addresses().unwrap().first().map(ToString::to_string);
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
@@ -87,11 +89,11 @@ impl Server {
         });
         Self {
             address: address.unwrap_or_default(),
-            dir,
             db,
             tokens,
             stop: Mutex::new(Some(stop)),
             task,
+            dir,
         }
     }
 
@@ -125,7 +127,6 @@ impl Server {
     async fn stop(self) {
         self.signal_stop();
         assert_eq!(self.task.await.unwrap(), State::Stopping);
-        fs::remove_dir_all(&self.dir).unwrap();
     }
 }
 
@@ -148,12 +149,8 @@ fn rpc(method: &str, params: &Json) -> String {
     json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
 }
 
-fn new_dir() -> PathBuf {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("lobster-serve-{}-{next}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn new_dir() -> TestDir {
+    TestDir::new("serve")
 }
 
 /// A new file has the name `a.txt` when the head has no other one.
@@ -1007,7 +1004,6 @@ async fn a_failed_sync_stops_the_server() {
         // It stops without a signal.
         let state = timeout(Duration::from_secs(10), server.task).await;
         assert_eq!(state.unwrap().unwrap(), State::Failed, "{path}");
-        fs::remove_dir_all(&server.dir).unwrap();
     }
 }
 

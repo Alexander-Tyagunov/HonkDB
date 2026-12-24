@@ -2,14 +2,17 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use test_dir::TestDir;
 
 const LOBSTER: &str = env!("CARGO_BIN_EXE_lobster");
 const LEGACY: &str = "2025-11-25";
@@ -17,16 +20,16 @@ const LEGACY: &str = "2025-11-25";
 const MAX_ANSWER: usize = 40_000;
 
 struct Client {
-    dir: PathBuf,
     child: Child,
     input: Option<ChildStdin>,
     lines: Receiver<String>,
     id: u64,
+    /// The last one, because Windows removes no open file.
+    dir: TestDir,
 }
 
-fn new_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lobster-mcp-{}-{name}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+fn new_dir(name: &str) -> TestDir {
+    let dir = TestDir::new(&format!("mcp-{name}"));
     let made = Command::new(LOBSTER).current_dir(&dir).args(["new", "a.lobster"]).output().unwrap();
     assert!(made.status.success(), "{made:?}");
     dir
@@ -40,7 +43,7 @@ fn initialize() -> Value {
 }
 
 impl Client {
-    fn start(dir: PathBuf, flags: &[&str]) -> Self {
+    fn start(dir: TestDir, flags: &[&str]) -> Self {
         let mut child = Command::new(LOBSTER)
             .current_dir(&dir)
             .args(["mcp", "a.lobster"])
@@ -59,7 +62,7 @@ impl Client {
                 let _ = send.send(line);
             }
         });
-        let mut client = Self { dir, child, input, lines, id: 0 };
+        let mut client = Self { child, input, lines, id: 0, dir };
         let answer = client.request("initialize", &initialize());
         assert_eq!(answer["result"]["protocolVersion"], LEGACY);
         let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
@@ -132,9 +135,7 @@ impl Client {
         for _ in 0..200 {
             if let Some(status) = self.child.try_wait().unwrap() {
                 assert!(status.success(), "{status}");
-                let log = fs::read_to_string(self.dir.join("log")).unwrap();
-                fs::remove_dir_all(&self.dir).unwrap();
-                return log;
+                return fs::read_to_string(self.dir.join("log")).unwrap();
             }
             std::thread::sleep(Duration::from_millis(50));
         }

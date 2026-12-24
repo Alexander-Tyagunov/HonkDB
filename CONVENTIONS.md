@@ -76,7 +76,8 @@ cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && carg
 
 ## Disk space
 
-- A test or a tool writes to the temporary directory and removes its files.
+- A test or a tool writes to the temporary directory and removes its files. A test uses `TestDir` from
+  `crates/test_dir.rs`, which removes them also when the test fails.
 - Each worktree has its own build directory. In a shared one, Cargo takes the crates of another
   worktree for its own, and tests run against the wrong code.
 - Old build files stay in `target`. Run `cargo clean` when it is above 5 GB.

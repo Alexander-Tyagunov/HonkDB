@@ -1,23 +1,21 @@
 //! Files that try to use all of the memory.
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
 
 use lobster_import::{Source, read_tabs};
+use test_dir::TestDir;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 fn read(name: &str, content: &str) -> Result<usize, String> {
-    let path = path(name);
+    let dir = TestDir::new("import");
+    let path = dir.join(name);
     fs::write(&path, content).unwrap();
-    let result = Source::read(&path);
-    fs::remove_file(&path).unwrap();
-    result.map(|source| source.rows.len()).map_err(|e| e.to_string())
-}
-
-fn path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("lobster-import-{}-{name}", std::process::id()))
+    Source::read(&path).map(|source| source.rows.len()).map_err(|e| e.to_string())
 }
 
 #[test]
@@ -37,26 +35,26 @@ fn deep_json_gives_an_error() {
 
 #[test]
 fn a_large_file_or_a_device_is_refused() {
-    let large = path("large.csv");
+    let dir = TestDir::new("import");
+    let large = dir.join("large.csv");
     // Windows reserves the space, so the file is only a little larger than the limit.
     File::create(&large).unwrap().set_len(257 << 20).unwrap();
     let error = Source::read(&large).unwrap_err().to_string();
-    fs::remove_file(&large).unwrap();
     assert!(error.contains("larger than"), "{error}");
 
     #[cfg(unix)]
     {
-        let link = path("zero.csv");
+        let link = dir.join("zero.csv");
         std::os::unix::fs::symlink("/dev/zero", &link).unwrap();
         let error = Source::read(&link).unwrap_err().to_string();
-        fs::remove_file(&link).unwrap();
         assert!(error.contains("not a normal file"), "{error}");
     }
 }
 
 #[test]
 fn a_small_excel_file_cannot_unpack_to_a_large_one() {
-    let path = path("bomb.xlsx");
+    let dir = TestDir::new("import");
+    let path = dir.join("bomb.xlsx");
     let mut zip = ZipWriter::new(File::create(&path).unwrap());
     zip.start_file("xl/sharedStrings.xml", SimpleFileOptions::default()).unwrap();
     let part = vec![b' '; 1 << 20];
@@ -66,13 +64,13 @@ fn a_small_excel_file_cannot_unpack_to_a_large_one() {
     zip.finish().unwrap();
     assert!(fs::metadata(&path).unwrap().len() < 1 << 20);
     let error = read_tabs(&path).unwrap_err().to_string();
-    fs::remove_file(&path).unwrap();
     assert!(error.contains("unpacks to too much data"), "{error}");
 }
 
 #[test]
 fn a_cell_that_covers_the_sheet_does_not_fill_the_memory() {
-    let path = path("merged.xlsx");
+    let dir = TestDir::new("import");
+    let path = dir.join("merged.xlsx");
     let mut zip = ZipWriter::new(File::create(&path).unwrap());
     let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
     let links = format!(
@@ -95,6 +93,5 @@ fn a_cell_that_covers_the_sheet_does_not_fill_the_memory() {
     }
     zip.finish().unwrap();
     let error = read_tabs(&path).unwrap_err().to_string();
-    fs::remove_file(&path).unwrap();
     assert!(error.contains("too many cells"), "{error}");
 }

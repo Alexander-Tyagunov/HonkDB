@@ -9,10 +9,11 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
+use common::TestDir;
 use serde_json::{Value as Json, json};
 
 const MEMBERS: [&str; 10] =
@@ -49,39 +50,31 @@ struct Answer {
 }
 
 struct Server {
-    child: Child,
-    dir: PathBuf,
     address: String,
     tokens: HashMap<String, String>,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.dir);
-    }
+    /// These two go away at the end in this order.
+    _program: common::Server,
+    _dir: TestDir,
 }
 
 impl Server {
     /// Starts a server with the data of `setup.json`, and with `more` changes.
     fn start(name: &str, options: &[Json], more: &[Json]) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("conformance-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = common::directory(&format!("conformance-{name}"));
         let path = dir.join("shop.lobster");
         let db = path.to_str().unwrap();
         run(&["new", db]);
         let setup = read_json("setup.json");
         let owner = run(&["token", "add", db, "owner", "--role", "admin"]);
         let options = list(&setup["options"]).iter().chain(options);
-        let mut child = common::lobster()
+        let child = common::lobster()
             .args(["serve", db, "--listen", "127.0.0.1:0"])
             .args(options.map(|option| option.as_str().unwrap()))
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut program = common::Server(child);
+        let mut log = BufReader::new(program.stderr.take().unwrap()).lines();
         let address = loop {
             let line = log.next().expect("the server did not start").unwrap();
             if let Some((_, rest)) = line.split_once("http://") {
@@ -90,7 +83,7 @@ impl Server {
         };
         std::thread::spawn(move || log.for_each(drop));
         let tokens = HashMap::from([("owner".to_owned(), owner)]);
-        let mut server = Self { child, dir: dir.clone(), address, tokens };
+        let mut server = Self { address, tokens, _program: program, _dir: dir };
         let changes: Vec<_> = list(&setup["changes"]).iter().chain(more).collect();
         let body = json!({ "changes": changes });
         let answer = server.send(&json!({ "path": "/v1/write", "token": "owner", "json": body }));

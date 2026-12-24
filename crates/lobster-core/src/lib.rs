@@ -16,6 +16,8 @@
 //! # }
 //! ```
 
+#![cfg_attr(test, allow(clippy::duplicate_mod, reason = "tests share the helpers of the store"))]
+
 mod answers;
 mod appointment;
 mod base64;
@@ -48,6 +50,9 @@ mod schedules;
 mod seen;
 mod sha256;
 mod shared;
+#[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
 mod time;
 mod together;
 mod triggers;

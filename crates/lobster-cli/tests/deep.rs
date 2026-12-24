@@ -4,23 +4,13 @@
 
 mod common;
 
-use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 
+use common::Server;
 use serde_json::{Value as Json, json};
-
-/// Stops the server also when the test fails.
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 fn post(address: &str, token: &str, path: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(address).unwrap();
@@ -62,9 +52,7 @@ fn call(tool: &str, arguments: &Json) -> String {
 
 #[test]
 fn deep_input_never_stops_the_server() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("deep");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::directory("deep");
     let db = dir.join("shop.lobster");
     let run = |command: &[&str], args: &[&str]| {
         let output = common::lobster().args(command).arg(&db).args(args).output().unwrap();
@@ -183,9 +171,7 @@ fn deep_input_never_stops_the_server() {
 #[cfg(unix)]
 #[test]
 fn a_message_needs_no_more_memory_than_the_server_reserves() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("memory");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::directory("memory");
     let db = dir.join("shop.lobster");
     let made = common::lobster().arg("new").arg(&db).output().unwrap();
     assert!(made.status.success());

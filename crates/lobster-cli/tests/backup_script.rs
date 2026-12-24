@@ -26,8 +26,7 @@ fn files(dir: &Path) -> Vec<String> {
 
 #[test]
 fn the_backup_script_uploads_and_keeps_three_copies() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("backup-script");
-    let _ = fs::remove_dir_all(&dir);
+    let dir = common::directory("backup-script");
     let [conf, local, cloud] = ["conf", "local", "cloud"].map(|name| dir.join(name));
     for dir in [&conf, &local, &cloud] {
         fs::create_dir_all(dir).unwrap();
@@ -36,7 +35,7 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     lobster(&["new"], &db, &[]);
     let token = lobster(&["token", "add"], &db, &["backup", "--role", "admin"]);
 
-    let mut server = common::lobster()
+    let child = common::lobster()
         .arg("serve")
         .arg(&db)
         .args(["--listen", "127.0.0.1:0", "--backup-dir"])
@@ -44,6 +43,7 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut server = common::Server(child);
     let mut log = BufReader::new(server.stderr.take().unwrap());
     let mut line = String::new();
     log.read_line(&mut line).unwrap();
@@ -101,14 +101,12 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
 
     server.kill().unwrap();
     server.wait().unwrap();
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn the_backup_script_uses_http_only_on_this_computer() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("backup-address");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("bin")).unwrap();
+    let dir = common::directory("backup-address");
+    fs::create_dir(dir.join("bin")).unwrap();
     fs::write(dir.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
     // `false` stands in for curl, so no address gets a connection.
     std::os::unix::fs::symlink(common::find("false"), dir.join("bin/curl")).unwrap();
@@ -147,14 +145,11 @@ fn the_backup_script_uses_http_only_on_this_computer() {
         let answer = run(bad);
         assert!(answer.starts_with("LOBSTER_URL must start with"), "{bad}: {answer}");
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn the_key_script_keeps_only_a_complete_key() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("key-script");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::directory("key-script");
     let run = |load: &str| {
         fs::write(dir.join("key.conf"), format!("load() {{ {load}; }}\n")).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-key.sh");
