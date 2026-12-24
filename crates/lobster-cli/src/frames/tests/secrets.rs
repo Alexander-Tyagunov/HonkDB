@@ -166,6 +166,47 @@ async fn the_key_works_only_from_a_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_key_is_only_good_at_the_private_socket() {
+    let frames = Frames::start().await;
+    let frame = frames.publish("door", &prepared("Orders", &bars())).await;
+    let body = json!({ "frame": frame.id.to_string() }).to_string();
+    let head = format!("Authorization: Bearer {}\r\n", frame.key);
+    let page = format!("Origin: http://{}\r\n{head}", frames.host());
+    for head in [&head, &page] {
+        let answer = frames.raw(&request("POST", "/pass", &frames.host(), head, &body)).await;
+        assert_eq!(answer.status, 404);
+        assert!(!answer.body.contains("lfp_"));
+    }
+
+    let path = frames.folder.path().join(SOCKET);
+    assert_eq!(fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let good = frames.raw_socket(&request("POST", "/pass", SOCKET, &head, &body)).await;
+    assert_eq!(good.status, 200, "{}", good.body);
+    assert_eq!(good.header("cache-control"), Some("no-store"));
+    for (method, path, host, status) in [
+        ("POST", "/pass", frames.host(), 421),
+        ("POST", "/pass?a=1", SOCKET.to_owned(), 404),
+        ("GET", "/pass", SOCKET.to_owned(), 404),
+        ("POST", "/data", SOCKET.to_owned(), 404),
+        ("POST", "/session", SOCKET.to_owned(), 404),
+        ("GET", "/frame.js", SOCKET.to_owned(), 404),
+    ] {
+        let answer = frames.raw_socket(&request(method, path, &host, &head, &body)).await;
+        assert_eq!(answer.status, status, "{method} {path} {host}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_program_uses_a_folder_that_others_cannot_open() {
+    let frames = Frames::start().await;
+    assert!(Socket::new(frames.folder.path()).await.is_err(), "a program runs already");
+    let open = frames.dir.join("open");
+    fs::create_dir(&open).unwrap();
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Socket::new(&open).await.is_err(), "others can open the folder");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_key_ends_the_old_one_at_once() {
     let frames = Frames::start().await;
     let frame = frames.publish("key", &prepared("Orders", &bars())).await;

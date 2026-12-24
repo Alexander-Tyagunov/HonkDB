@@ -1,4 +1,5 @@
-//! The requests of the program for frames. There is no address for administration.
+//! The requests at the port of the program for frames, which come from the pages of frames. There is no
+//! address for administration, and none for a key: see [`super::door`].
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,9 +14,9 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::clock::Moment;
-use super::definition::{Definition, Folder, Id, KEY_START, hash_of};
+use super::definition::{Definition, Folder, Id};
 use super::page;
-use super::passes::{PASS_TIME, Passes, SESSION_TIME, Swap, Use};
+use super::passes::{Passes, SESSION_TIME, Swap, Use};
 use super::results::{Nothing, Results};
 use super::watch::Watch;
 use crate::log;
@@ -32,7 +33,7 @@ use crate::web::route::{Reply, Step};
 /// No other program of LobsterDB uses this name. A browser shares cookies between the ports of one
 /// name, so the web app and the frames need different ones.
 const NAME: &str = "frames.localhost";
-const MOST_BYTES: usize = 4 << 10;
+pub const MOST_BYTES: usize = 4 << 10;
 /// Requests without a session, from all together.
 const BURST: f64 = 100.0;
 const PER_SECOND: f64 = 50.0;
@@ -40,15 +41,12 @@ const PER_SECOND: f64 = 50.0;
 const REFUSED: &str = "This chart is not available.";
 
 const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
-const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+pub const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
-#[derive(Clone, Copy, PartialEq)]
 enum Route<'a> {
     Page(&'a str),
     Script,
     Style,
-    /// The server of the website swaps its key for a pass.
-    Pass,
     /// The page swaps a pass for a session.
     Session,
     Data,
@@ -62,7 +60,6 @@ impl<'a> Route<'a> {
             (&Method::GET, "/frame.js") => Some(Self::Script),
             (&Method::GET, "/frame.css") => Some(Self::Style),
             (&Method::GET, path) => path.strip_prefix("/frame/").map(Self::Page),
-            (&Method::POST, "/pass") => Some(Self::Pass),
             (&Method::POST, "/session") => Some(Self::Session),
             (&Method::POST, "/data") => Some(Self::Data),
             (&Method::POST, "/check") => Some(Self::Check),
@@ -77,12 +74,12 @@ pub struct App {
     host: String,
     pub passes: Passes,
     pub results: Arc<Results>,
-    memory: Arc<Memory>,
+    pub memory: Arc<Memory>,
     strangers: Mutex<Bucket>,
     pub watch: Watch,
 }
 
-fn refused() -> Reply {
+pub fn refused() -> Reply {
     Reply::error(StatusCode::FORBIDDEN, REFUSED)
 }
 
@@ -100,24 +97,26 @@ fn one<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     values.next().is_none().then_some(value)
 }
 
-fn secret(headers: &HeaderMap) -> Option<&str> {
+pub fn secret(headers: &HeaderMap) -> Option<&str> {
     one(headers, &header::AUTHORIZATION)?.strip_prefix("Bearer ")
 }
 
-fn read<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
+pub fn check_type(headers: &HeaderMap) -> Step<()> {
+    if one(headers, &header::CONTENT_TYPE) == Some(JSON) {
+        return Ok(());
+    }
+    let message = "Send the type application/json.";
+    Err(Reply::error(StatusCode::UNSUPPORTED_MEDIA_TYPE, message))
+}
+
+pub fn read<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
     let wrong = || Reply::error(StatusCode::BAD_REQUEST, "The request has a wrong form.");
     names::check(body).map_err(|_| wrong())?;
     serde_json::from_slice(body).map_err(|_| wrong())
 }
 
-fn read_id(text: &str) -> Step<Id> {
+pub fn read_id(text: &str) -> Step<Id> {
     Id::read(text).ok_or_else(refused)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ForFrame {
-    frame: String,
 }
 
 #[derive(Deserialize)]
@@ -175,7 +174,7 @@ impl App {
 
     /// Reads the definition, which each request does. A frame that is stopped, ended or not readable
     /// loses all that is in the memory.
-    fn definition(&self, id: &Id) -> Option<Definition> {
+    pub fn definition(&self, id: &Id) -> Option<Definition> {
         let found = self.folder.live(id).unwrap_or_else(|error| {
             self.watch.cannot_read(&error);
             None
@@ -194,31 +193,18 @@ impl App {
         }
     }
 
-    /// Refuses a request that does not come from where it must come.
-    fn check(&self, parts: &Parts, route: Route<'_>) -> Step<()> {
+    /// Refuses a request that does not come from a page of a frame.
+    fn check(&self, parts: &Parts) -> Step<()> {
         if parts.method == Method::GET {
             return Ok(());
         }
         let headers = &parts.headers;
         let has_site = headers.contains_key(FETCH_SITE);
-        if route == Route::Pass {
-            if headers.contains_key(header::ORIGIN) || has_site {
-                let message = "This request comes from a browser. The key of a frame belongs only on \
-                               the server of the website. Replace this key now: lobster frames \
-                               replace-key";
-                return Err(Reply::error(StatusCode::FORBIDDEN, message));
-            }
-        } else {
-            let is_ours = one(headers, &header::ORIGIN) == Some(self.origin().as_str());
-            if !is_ours || (has_site && one(headers, &FETCH_SITE) != Some("same-origin")) {
-                return Err(refused());
-            }
+        let is_ours = one(headers, &header::ORIGIN) == Some(self.origin().as_str());
+        if !is_ours || (has_site && one(headers, &FETCH_SITE) != Some("same-origin")) {
+            return Err(refused());
         }
-        if one(headers, &header::CONTENT_TYPE) != Some(JSON) {
-            let message = "Send the type application/json.";
-            return Err(Reply::error(StatusCode::UNSUPPORTED_MEDIA_TYPE, message));
-        }
-        Ok(())
+        check_type(headers)
     }
 
     async fn run(&self, place: &Arc<Place>, request: Request<Incoming>) -> Step<Full> {
@@ -236,7 +222,7 @@ impl App {
         let Some(route) = route.filter(|_| !has_query && !has_worker) else {
             return Ok(page::nothing().into());
         };
-        self.check(&parts, route)?;
+        self.check(&parts)?;
         let file = |kind, content: &'static str| Reply::new(StatusCode::OK, kind, content);
         let body = body_of(&self.memory, MOST_BYTES, body);
         match route {
@@ -249,10 +235,6 @@ impl App {
                     || page::nothing().into(),
                     |found| Full { reply: page::frame(), website: Some(found.website) },
                 ))
-            }
-            Route::Pass => {
-                self.take()?;
-                Ok(self.pass(&parts.headers, &body.await?)?.into())
             }
             Route::Session => {
                 self.take()?;
@@ -278,25 +260,9 @@ impl App {
     }
 
     /// Requests without a session share one limit.
-    fn take(&self) -> Step<()> {
+    pub fn take(&self) -> Step<()> {
         let mut bucket = self.strangers.lock().unwrap_or_else(PoisonError::into_inner);
         bucket.take(BURST, PER_SECOND, Moment::now().steady).map_err(|_| Reply::busy())
-    }
-
-    fn pass(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
-        let job: ForFrame = read(body)?;
-        let id = read_id(&job.frame)?;
-        let definition = self.definition(&id).ok_or_else(refused)?;
-        let key = secret(headers).and_then(|key| hash_of(KEY_START, key)).ok_or_else(refused)?;
-        // Both are hashes of 256 random bits, so the time of this comparison tells nothing.
-        if key != definition.key_sha256 {
-            return Err(refused());
-        }
-        let pass = self.passes.issue(&id, &definition, Moment::now()).map_err(|_| Reply::busy())?;
-        let pass = pass.ok_or_else(Reply::busy)?;
-        self.watch.count_pass(&id);
-        let address = format!("{}/frame/{id}#{}", self.origin(), *pass);
-        Ok(Reply::json(&json!({ "address": address, "seconds": PASS_TIME.as_secs() })))
     }
 
     fn session(&self, body: &[u8]) -> Step<Reply> {
@@ -359,16 +325,7 @@ impl Service for App {
         request: Request<Incoming>,
     ) -> Response<Content> {
         let full = self.run(&place, request).await.unwrap_or_else(Full::from);
-        let Full { reply, website } = full;
-        let mut response = Response::new(Content::Held(Held::new(reply.body, reply.held)));
-        *response.status_mut() = reply.status;
-        let headers = response.headers_mut();
-        protect(headers, website.as_deref());
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(reply.kind));
-        if let Some(seconds) = reply.wait {
-            headers.insert(header::RETRY_AFTER, seconds.into());
-        }
-        response
+        response(full.reply, full.website.as_deref())
     }
 
     fn end_all(&self) {
@@ -376,6 +333,19 @@ impl Service for App {
         self.results.end_all();
         log::line(&json!({ "event": "all_sessions_ended" }));
     }
+}
+
+/// The answer to a request. Only a page of a frame has a website.
+pub fn response(reply: Reply, website: Option<&str>) -> Response<Content> {
+    let mut response = Response::new(Content::Held(Held::new(reply.body, reply.held)));
+    *response.status_mut() = reply.status;
+    let headers = response.headers_mut();
+    protect(headers, website);
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(reply.kind));
+    if let Some(seconds) = reply.wait {
+        headers.insert(header::RETRY_AFTER, seconds.into());
+    }
+    response
 }
 
 /// Says what a browser may do with an answer. Only a page of a frame has a website, and no other

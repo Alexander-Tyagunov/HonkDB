@@ -161,6 +161,7 @@ fn only_the_reader_can_reach_the_database_server() {
         ("api", include_str!("../api.rs")),
         ("commands", include_str!("../commands.rs")),
         ("definition", include_str!("../definition.rs")),
+        ("door", include_str!("../door.rs")),
         ("drawn", include_str!("../drawn.rs")),
         ("mod", include_str!("../mod.rs")),
         ("page", include_str!("../page.rs")),

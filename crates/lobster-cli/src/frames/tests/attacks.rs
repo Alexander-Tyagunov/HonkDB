@@ -153,7 +153,7 @@ async fn a_stop_works_without_the_program_and_after_a_restart() {
     let frame = frames.publish("stop", &prepared("Orders", &bars())).await;
     let session = frames.open(&kept).await;
     frames.folder.stop(&frame.id).unwrap();
-    frames.restart();
+    frames.restart().await;
     assert_eq!(frames.page(&frame.id).await.status, 404);
     assert_eq!(frames.ask_pass(&frame.id, &frame.key, "").await.status, 403);
     // Sessions are only in the memory.

@@ -72,38 +72,59 @@ After a stop, remove the token too, with `lobster token remove`.
 
 ## What the website must do
 
-The server of the website swaps its key for a pass, and puts the address with the pass into the page. A pass works one
-time and for 5 minutes. The page of the frame swaps it for a session of at most one hour. After this hour, the reader
+The server of the website swaps its key for a pass, and puts the address with the pass into the page. It gets the pass
+from the private socket `lobster.sock` in the folder of the frames, and never from the port. **So the server of the
+website must run as the same user of this computer as `lobster frames start`.** A pass works one time and for 5 minutes. The page of the frame swaps it for a session of at most one hour. After this hour, the reader
 must load the page of the website again.
 
 1. **Keep the key on the server.** Never put it into a page, a script or an app. The program refuses a key that comes
    from a browser. If this happens, replace the key.
-2. **Ask for a new pass for each reader, and only after you know that this reader may see the chart.**
-3. **Send the page with `Cache-Control: no-store`.** It has the pass in it.
-4. **Trust each script on this page.** A script of the page can read the pass before the frame uses it.
-5. **Use the sandbox of the example.** The frame needs its scripts and its own address, and nothing else.
+2. **Send the key only to the socket.** Another program can take the port while `lobster frames` does not run, and it
+   would then get the key. Only your user can open the folder with the socket.
+3. **Ask for a new pass for each reader, and only after you know that this reader may see the chart.**
+4. **Check the address before you put it into the page**, and escape it, as the example does.
+5. **Send the page with `Cache-Control: no-store`.** It has the pass in it.
+6. **Trust each script on this page.** A script of the page can read the pass before the frame uses it.
+7. **Use the sandbox of the example.** The frame needs its scripts and its own address, and nothing else.
 
-This example for Node.js has no dependency. It uses `http.request`, because a server often does not know the name
-`frames.localhost`, and because `fetch` cannot send another `Host`:
+This example for Node.js has no dependency. Each request at the socket has the name `lobster.sock` as its `Host`:
 
 ```js
 import http from "node:http";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const FRAME = "the name of the frame";
+const SOCKET = join(homedir(), ".lobster", "frames", "lobster.sock");
 const key = readFileSync("frame.key", "utf8").trim();
+// The only form of an address that goes into the page.
+const FORM = new RegExp(`^http://frames\\.localhost:7710/frame/${FRAME}#lfp_[0-9a-f]{64}$`);
+const escaped = (text) => text.replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+
+function read(text) {
+  const { address } = JSON.parse(text);
+  if (typeof address !== "string" || !FORM.test(address)) throw new Error("the address has a wrong form");
+  return address;
+}
 
 function getAddress() {
   return new Promise((resolve, reject) => {
     const request = http.request({
-      host: "127.0.0.1", port: 7710, path: "/pass", method: "POST", timeout: 5000,
-      headers: { Host: "frames.localhost:7710", Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      socketPath: SOCKET, path: "/pass", method: "POST", timeout: 5000,
+      headers: { Host: "lobster.sock", Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     }, (answer) => {
       let text = "";
       answer.setEncoding("utf8");
       answer.on("data", (part) => { text += part; });
-      answer.on("end", () => (answer.statusCode === 200 ? resolve(JSON.parse(text).address)
-        : reject(new Error(`no pass: ${answer.statusCode}`))));
+      answer.on("end", () => {
+        try {
+          if (answer.statusCode !== 200) throw new Error(`no pass: ${answer.statusCode}`);
+          resolve(read(text));
+        } catch (error) {
+          reject(error);
+        }
+      });
     });
     request.on("timeout", () => request.destroy(new Error("no answer")));
     request.on("error", reject);
@@ -117,11 +138,13 @@ http.createServer(async (request, response) => {
   response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
   response.end(address
     ? `<!DOCTYPE html><title>Orders</title>
-<iframe src="${address}" title="Orders" width="960" height="540" style="border:0"
+<iframe src="${escaped(address)}" title="Orders" width="960" height="540" style="border:0"
   sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"></iframe>`
     : "<!DOCTYPE html><title>Orders</title>The chart is not available.");
 }).listen(3000, "127.0.0.1");
 ```
+
+With `--port` or `--folder`, change the port or the folder in the example too.
 
 Open the website with exactly the address that you published, here `http://localhost:3000`. No other website can show
 the frame.
@@ -152,6 +175,7 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 - The frame or its token ended, or its role changed. A role that can write anything stops the frame at once.
 - `lobster serve` does not run, or has another version than `lobster frames`.
 - The website has another address than the published one. The port is a part of it.
+- The server of the website runs as another user, or looks for the socket in another folder. Then it gets no pass.
 - The page of the website is older than 5 minutes and loaded again without a new pass.
 
 ## Limits

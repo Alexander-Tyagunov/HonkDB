@@ -198,7 +198,11 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
   are an error, and the frame then shows nothing. The program reads the definition again for each request.
 - **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a
-  private file and never on the screen. The program refuses a key that comes from a browser.
+  private file and never on the screen.
+- **A key works only at a private Unix socket**, and the port has no address for it. Another program can take the port while
+  this one does not run, but it cannot get into the folder of the socket. The program checks the folder and asks the system
+  which user is at the other end, with the same code as `lobster serve`. So the server of the website must run as the same
+  user. A key that comes with the headers of a browser is refused.
 - **A pass works one time and for 5 minutes**, for one frame and one version of it. It is after the hash sign of the
   address, so the browser does not send it with the address, and the page removes it first. A session has at most one hour
   and cannot get more. Passes, sessions and numbers are only in the memory.

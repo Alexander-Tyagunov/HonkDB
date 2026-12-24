@@ -112,7 +112,7 @@ fn is_missing(error: &io::Error) -> bool {
 }
 
 /// Tells if an error of `accept` is about one connection or about a lack that can end.
-fn is_short(error: &io::Error) -> bool {
+pub(super) fn is_short(error: &io::Error) -> bool {
     #[cfg(unix)]
     {
         use rustix::io::Errno;

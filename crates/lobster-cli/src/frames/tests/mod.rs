@@ -18,6 +18,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use super::api::App;
 use super::commands::{self, Origin};
 use super::definition::{Folder, Id};
+use crate::serve::socket::Socket;
 use crate::token;
 use crate::web::identity::SOCKET;
 use crate::web::memory::Memory;
@@ -47,6 +48,7 @@ struct Frames {
     path: PathBuf,
     folder: Folder,
     app: Arc<App>,
+    program: AbortHandle,
     seen: Seen,
     proxy: AbortHandle,
     tasks: JoinSet<()>,
@@ -133,13 +135,16 @@ impl Frames {
         let proxy = tasks.spawn(proxy(listen(&dir.join("run")), dir.join("server"), seen.clone()));
         let folder = Folder::open(&dir.join("frames")).unwrap();
         fs::create_dir(dir.join("downloads")).unwrap();
-        let (port, app) = start_program(&folder, &mut tasks);
-        Self { port, dir, db, path, folder, app, seen, proxy, tasks }
+        let (port, app, program) = start_program(&folder, &mut tasks).await;
+        Self { port, dir, db, path, folder, app, program, seen, proxy, tasks }
     }
 
     /// The program for frames ends and starts again, with nothing in its memory.
-    fn restart(&mut self) {
-        (self.port, self.app) = start_program(&self.folder, &mut self.tasks);
+    async fn restart(&mut self) {
+        self.program.abort();
+        // Only one program can have the socket.
+        until("the program does not end", async || self.program.is_finished()).await;
+        (self.port, self.app, self.program) = start_program(&self.folder, &mut self.tasks).await;
     }
 
     fn stop_server(&self) {
@@ -229,6 +234,15 @@ impl Frames {
         read(&bytes)
     }
 
+    /// Sends a request to the socket for the server of the website.
+    async fn raw_socket(&self, request: &str) -> Answer {
+        let mut stream = UnixStream::connect(self.folder.path().join(SOCKET)).await.unwrap();
+        let mut bytes = Vec::new();
+        let _ = stream.write_all(request.as_bytes()).await;
+        let _ = stream.read_to_end(&mut bytes).await;
+        read(&bytes)
+    }
+
     async fn page(&self, id: &Id) -> Answer {
         self.raw(&request("GET", &format!("/frame/{id}"), &self.host(), "", "")).await
     }
@@ -237,7 +251,7 @@ impl Frames {
     async fn ask_pass(&self, id: &Id, key: &str, head: &str) -> Answer {
         let head = format!("Authorization: Bearer {key}\r\n{head}");
         let body = json!({ "frame": id.to_string() }).to_string();
-        self.raw(&request("POST", "/pass", &self.host(), &head, &body)).await
+        self.raw_socket(&request("POST", "/pass", SOCKET, &head, &body)).await
     }
 
     async fn pass(&self, frame: &Published) -> String {
@@ -309,15 +323,15 @@ impl Frames {
     }
 }
 
-fn start_program(folder: &Folder, tasks: &mut JoinSet<()>) -> (u16, Arc<App>) {
-    let ports = Ports::open(0).unwrap();
+async fn start_program(folder: &Folder, tasks: &mut JoinSet<()>) -> (u16, Arc<App>, AbortHandle) {
+    let (socket, ports) = (Socket::new(folder.path()).await.unwrap(), Ports::open(0).unwrap());
     let port = ports.port();
     let app = Arc::new(App::new(folder.clone(), port, Memory::new(64 << 20)));
     let (own, folder) = (Arc::clone(&app), folder.clone());
-    tasks.spawn(async move {
-        super::serve(ports, &own, folder, std::future::pending()).await.unwrap();
+    let program = tasks.spawn(async move {
+        super::serve(ports, socket, &own, folder, std::future::pending()).await.unwrap();
     });
-    (port, app)
+    (port, app, program)
 }
 
 /// Passes each connection on to the database server and keeps what the client sent. All connections

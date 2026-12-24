@@ -153,7 +153,11 @@ impl Folder {
         check_owner(&self.0, &data, &[rustix::process::geteuid().as_raw()], 0o077)
     }
 
-    fn path(&self, id: &Id, end: &str) -> PathBuf {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn file(&self, id: &Id, end: &str) -> PathBuf {
         self.0.join(format!("{id}.{end}"))
     }
 
@@ -179,7 +183,7 @@ impl Folder {
     /// knows what the owner wants, so the frame must show nothing.
     pub fn find(&self, id: &Id) -> Result<Option<Definition>> {
         self.check()?;
-        let path = self.path(id, FRAME);
+        let path = self.file(id, FRAME);
         let Some(text) = read_own(&path)? else { return Ok(None) };
         let definition: Definition = serde_json::from_str(&text)
             .with_context(|| format!("{} has a wrong content", path.display()))?;
@@ -195,13 +199,13 @@ impl Folder {
 
     /// The file with the token, for a change that keeps it.
     pub fn token_path(&self, id: &Id) -> PathBuf {
-        self.path(id, TOKEN)
+        self.file(id, TOKEN)
     }
 
     /// The token of a frame for the database server.
     pub fn token(&self, id: &Id) -> Result<ServerToken> {
         self.check()?;
-        let text = token_text(&self.path(id, TOKEN))?;
+        let text = token_text(&self.file(id, TOKEN))?;
         ServerToken::new(text).context("the file has no token")
     }
 
@@ -212,12 +216,12 @@ impl Folder {
         ensure!(self.all()?.len() < MOST_FRAMES, "there are {MOST_FRAMES} frames. Stop one first");
         let (id, secret) = (Id::new()?, new_secret(KEY_START)?);
         definition.key_sha256 = hash(&secret);
-        let key = self.path(&id, KEY);
+        let key = self.file(&id, KEY);
         let write = || {
-            write_new(&self.path(&id, TOKEN), token)?;
+            write_new(&self.file(&id, TOKEN), token)?;
             write_new(&key, &secret)?;
             // The frame works from this moment, so its definition is the last file.
-            replace_with(&self.path(&id, FRAME), |_| Ok(definition), |_| Ok(()))
+            replace_with(&self.file(&id, FRAME), |_| Ok(definition), |_| Ok(()))
         };
         match write() {
             Ok(()) => Ok((id, key)),
@@ -231,7 +235,7 @@ impl Folder {
     /// Changes a definition in one step. The caller has the lock.
     fn edit(&self, id: &Id, change: impl FnOnce(&mut Definition)) -> Result<()> {
         let read = |_: &Path| self.find(id)?.with_context(|| format!("there is no frame {id}"));
-        replace_with(&self.path(id, FRAME), read, |definition| {
+        replace_with(&self.file(id, FRAME), read, |definition| {
             change(definition);
             Ok(())
         })
@@ -244,7 +248,7 @@ impl Folder {
         ensure!(self.find(id)?.is_some(), "there is no frame {id}");
         // Between the two steps, the token and the definition can have different roles or last days.
         // Then the frame shows nothing.
-        let (path, next) = (self.path(id, TOKEN), self.path(id, NEXT_TOKEN));
+        let (path, next) = (self.file(id, TOKEN), self.file(id, NEXT_TOKEN));
         remove_if_there(&next)?;
         write_new(&next, token)?;
         fs::rename(&next, &path)?;
@@ -260,7 +264,7 @@ impl Folder {
         self.check()?;
         let _lock = self.lock()?;
         ensure!(self.find(id)?.is_some(), "there is no frame {id}");
-        let (path, secret) = (self.path(id, KEY), new_secret(KEY_START)?);
+        let (path, secret) = (self.file(id, KEY), new_secret(KEY_START)?);
         // It has the old key, if the owner did not move it.
         remove_if_there(&path)?;
         write_new(&path, &secret)?;
@@ -280,12 +284,12 @@ impl Folder {
 
     /// Removes all files of a frame, and tells if there was one.
     fn remove(&self, id: &Id) -> Result<bool> {
-        let definition = self.path(id, FRAME);
+        let definition = self.file(id, FRAME);
         // Without its definition, the frame is stopped, also when a later step fails.
         let mut was_there = remove_if_there(&definition)?;
         sync_parent(&definition)?;
         for end in [TOKEN, KEY, NEXT_TOKEN, "frame.new", "frame.lock"] {
-            was_there |= remove_if_there(&self.path(id, end))?;
+            was_there |= remove_if_there(&self.file(id, end))?;
         }
         sync_parent(&definition)?;
         Ok(was_there)

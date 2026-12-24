@@ -1,11 +1,12 @@
-//! The connections of a server for browsers on this computer. The web app and the frames use it.
+//! The connections of a server on this computer. The web app and the frames use it.
 
 use std::convert::Infallible;
+use std::future::poll_fn;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Error, Result};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -17,13 +18,16 @@ use tokio::task::JoinSet;
 
 use super::content::Content;
 use super::places::{Place, Places};
-use super::ports::Ports;
+use super::ports::{Ports, is_short};
 use crate::log;
 use crate::serve::io::Timed;
+use crate::serve::socket::Socket;
 use crate::serve::tls::Tls;
 
 const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 const STOP_TIME: Duration = Duration::from_secs(10);
+/// The time until the next try when the system has no room for a connection.
+const ROOM_TIME: Duration = Duration::from_millis(100);
 const MAX_HEAD: usize = 16 << 10;
 
 /// What a server does with its requests.
@@ -67,16 +71,17 @@ pub async fn run<S: Service>(
         let from = from.ip();
         let Some(place) = places.enter() else { continue };
         let _ = stream.set_nodelay(true);
-        let (app, acceptor) = (Arc::clone(app), tls.as_ref().map(|tls| tls.acceptor()));
-        let stops = stopping.subscribe();
+        let (app, own) = (Arc::clone(app), Arc::clone(&place));
+        let answer = move |request| Arc::clone(&app).answer(from, Arc::clone(&own), request);
+        let (acceptor, stops) = (tls.as_ref().map(|tls| tls.acceptor()), stopping.subscribe());
         connections.spawn(async move {
             let work = async {
                 match acceptor {
-                    None => connection(stream, from, app, &place, stops).await,
+                    None => connection(stream, answer, stops).await,
                     Some(acceptor) => {
                         let handshake = tokio::time::timeout(HEAD_TIME, acceptor.accept(stream));
                         if let Ok(Ok(stream)) = handshake.await {
-                            connection(stream, from, app, &place, stops).await;
+                            connection(stream, answer, stops).await;
                         }
                     }
                 }
@@ -102,19 +107,51 @@ pub async fn run<S: Service>(
     Ok(())
 }
 
-async fn connection<S, T>(
-    stream: T,
-    from: IpAddr,
-    app: Arc<S>,
-    place: &Arc<Place>,
-    mut stops: watch::Receiver<bool>,
-) where
-    S: Service,
+/// Answers the requests at a private socket. It returns only an error, after which the socket is gone.
+/// All connections end together with this future.
+pub async fn run_socket<A, F>(socket: Socket, answer: A) -> Error
+where
+    A: Fn(Request<Incoming>) -> F + Clone + Send + Sync + 'static,
+    F: Future<Output = Response<Content>> + Send + 'static,
+{
+    let (_running, stops) = watch::channel(false);
+    let places = Arc::<Places>::default();
+    let mut connections = JoinSet::new();
+    loop {
+        let accepted = tokio::select! {
+            accepted = poll_fn(|context| socket.poll_accept(context)) => accepted,
+            Some(_) = connections.join_next() => continue,
+        };
+        let stream = match accepted {
+            Ok(stream) => stream,
+            Err(error) if is_short(&error) => {
+                tokio::time::sleep(ROOM_TIME).await;
+                continue;
+            }
+            Err(error) => {
+                return Error::new(error).context("cannot listen at the socket any more");
+            }
+        };
+        let Some(place) = places.enter() else { continue };
+        let (answer, stops) = (answer.clone(), stops.clone());
+        connections.spawn(async move {
+            tokio::select! {
+                () = connection(stream, answer, stops) => {}
+                () = place.taken() => {}
+            }
+        });
+    }
+}
+
+async fn connection<T, A, F>(stream: T, answer: A, mut stops: watch::Receiver<bool>)
+where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    A: Fn(Request<Incoming>) -> F,
+    F: Future<Output = Response<Content>>,
 {
     let service = service_fn(move |request| {
-        let (app, place) = (Arc::clone(&app), Arc::clone(place));
-        async move { Ok::<_, Infallible>(app.answer(from, place, request).await) }
+        let answer = answer(request);
+        async move { Ok::<_, Infallible>(answer.await) }
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())

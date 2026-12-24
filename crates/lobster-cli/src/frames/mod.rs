@@ -6,14 +6,15 @@
 //!
 //! 1. An app writes a [`prepared`] file. It publishes nothing.
 //! 2. `lobster frames publish` checks it, shows it, asks, and saves a [`definition`].
-//! 3. The server of the website swaps its key for a pass, and the page of the frame swaps the pass
-//!    for a session: see [`passes`].
+//! 3. The server of the website swaps its key for a pass at a private socket, see [`door`]. The page
+//!    of the frame swaps the pass for a session, see [`passes`].
 //! 4. The [`page`] draws the [`results`], asks again, and clears itself when the frame stops.
 
 mod api;
 mod clock;
 mod commands;
 mod definition;
+mod door;
 mod drawn;
 mod page;
 mod passes;
@@ -33,6 +34,7 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 
 use crate::log;
+use crate::serve::socket::Socket;
 use crate::serve::stop_signal;
 use crate::term::line;
 use crate::web::listen;
@@ -147,10 +149,16 @@ fn start(port: u16, folder: Folder) -> Result<()> {
         .max_blocking_threads(16)
         .build()?;
     let result = runtime.block_on(async {
+        // It also keeps a second program away from this folder.
+        let socket = Socket::new(folder.path()).await?;
         let ports = Ports::open(port)?;
         let app = Arc::new(App::new(folder.clone(), ports.port(), Memory::new(MEMORY)));
         line(format_args!("the frames are at {}, only on this computer", app.origin()))?;
-        serve(ports, &app, folder, stop_signal()).await
+        line(format_args!(
+            "the server of your website gets its passes at {}",
+            socket.path().display()
+        ))?;
+        serve(ports, socket, &app, folder, stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();
@@ -159,14 +167,25 @@ fn start(port: u16, folder: Folder) -> Result<()> {
 
 async fn serve(
     ports: Ports,
+    socket: Socket,
     app: &Arc<App>,
     folder: Folder,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let look = tokio::spawn(look(Arc::clone(app), folder));
+    let own = Arc::clone(app);
+    let passes = listen::run_socket(socket, move |request| door::answer(Arc::clone(&own), request));
+    let mut failure = None;
+    // Without its socket, the program is of no use, so it stops.
+    let stop = async {
+        tokio::select! {
+            () = stop => {}
+            error = passes => failure = Some(error),
+        }
+    };
     let result = listen::run(ports, None, app, stop).await;
     look.abort();
-    result
+    failure.map_or(result, Err)
 }
 
 /// Removes what is over, and checks the tokens of stored results.
