@@ -3,7 +3,7 @@
 The [threat model](threat-model.md) gives the reasons. Each rule has an ID that never changes and is never used
 again. A change that breaks a rule needs the approval of the owner.
 
-**MUST** and **MUST NOT** have no exceptions in a release. The column "State" is about the commit `366fd6b` of
+**MUST** and **MUST NOT** have no exceptions in a release. The column "State" is about the commit `74d095e` of
 the branch `m2-links`:
 
 - **now**: the code does it, and a test or a reading of the code shows it.
@@ -33,7 +33,7 @@ weakness that is not fixed as [SECURITY.md](../../SECURITY.md#report-a-problem) 
 | SRV-13 | The server MUST refuse each request with an `Origin`, and MUST NOT send a header that permits another origin | Attack test, also with `Origin: null` and a preflight | now |
 | SRV-14 | The server MUST refuse each request with data whose `Host` is not one of these: a loopback address, such as `127.0.0.1` or `[::1]`, with any port or none; the address that the connection used; `localhost` with the exact port, only when the server listens on loopback; a name that the owner gave with `--host`; and a whole name or address in its certificate. A name that fits only a `*` of the certificate is not one of them. A missing `Host`, two of them, and an absolute address with another name MUST be an error | Attack test | now |
 | SRV-15 | Head, body, answer, rows, nesting, memory, time and connections MUST have limits. A client without a token MUST NOT reserve memory for a body | Attack test: large, slow, cut and wrong requests | now |
-| SRV-16 | One token MUST NOT be able to take all places for queries, bodies or files. The documented limit: with less than 512 MiB of `--memory`, there is one place for queries and one for files, so one client can delay the others | Attack test: slow uploads with one token, and a query with another | now |
+| SRV-16 | One token MUST NOT be able to take all places for queries, bodies or files. The documented limit: with less than 512 MiB of `--memory`, there is one place for queries and one for files, so one client can delay the others. Several tokens together can delay requests of others by up to 10 seconds, but not those of an `admin` token | Attack test: slow uploads with one token, and a query with another | now |
 | SRV-17 | Many failed tokens from one address MUST become slower or get 429, and MUST NOT fill the log | Attack test | now |
 | SRV-18 | TLS MUST be 1.2 or later, with a maintained library. The private key MUST NOT be in a log or an error, and the server MUST warn when other users can read its file | Test of the warning; reading of the versions of TLS | now |
 | SRV-19 | Data, tokens, keys, backups and exports MUST have the mode `0600` from the moment they exist. A client MUST NOT choose a path on the disk of the server | Test of the modes; attack test with `../` in each name | now |

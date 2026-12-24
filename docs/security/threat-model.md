@@ -70,7 +70,7 @@ agent over standard input  ----------------5---->  engine and file
 
 ## What exists today
 
-These statements are about the commit `5d45493` of the branch `m2-links`. The [rules](rules.md) have the state of
+These statements are about the commit `74d095e` of the branch `m2-links`. The [rules](rules.md) have the state of
 each requirement.
 
 | Part | State |
