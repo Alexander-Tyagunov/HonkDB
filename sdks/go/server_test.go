@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -153,7 +154,7 @@ func TestServer_AllCalls(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
 	record := Record{
 		"name": markValue + "\"' | $x \u00fc\n", "price": price, "n": int64(9223372036854775807), "day": Date{2026, 1, 31},
-		"at": at, "meet": Appointment{"2027-05-03T09:00", "Europe/Paris"}, "more": json.RawMessage(`{"a":[1,null]}`),
+		"at": at, "meet": Appointment{"2027-05-03T09:00:00", "Europe/Paris"}, "more": json.RawMessage(`{"a":[1,null]}`),
 		"weight": 0.1, "ok": true,
 	}
 	dry, err := client.DryRun(ctx, []Change{Insert("products", record)}, nil)
@@ -335,6 +336,99 @@ func TestServer_SDK10_Params(t *testing.T) {
 	}
 }
 
+// changed returns the address of a relay to the server that replaces a text in each request.
+func (s *realServer) changed(t *testing.T, from, to string) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	relay := func(client net.Conn) {
+		defer client.Close()
+		server, err := net.Dial("tcp", s.address)
+		if err != nil {
+			return
+		}
+		defer server.Close()
+		go func() {
+			buffer := make([]byte, 1<<16)
+			for {
+				n, err := client.Read(buffer)
+				if _, wrong := server.Write(bytes.ReplaceAll(buffer[:n], []byte(from), []byte(to))); err != nil || wrong != nil {
+					return
+				}
+			}
+		}()
+		_, _ = io.Copy(client, server)
+	}
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go relay(client)
+		}
+	}()
+	return "http://" + listener.Addr().String()
+}
+
+func TestServer_Errors(t *testing.T) {
+	t.Parallel()
+	server := startServer(t)
+	token := server.token(t, "admin")
+	direct := newClientWith(t, "http://"+server.address, token)
+	otherHost := newClientWith(t, server.changed(t, "Host: 127.0.0.1", "Host: example.com"), token)
+	// The client never sends a name twice, so the relay makes one.
+	nameTwice := newClientWith(t, server.changed(t, `"weight"`, `"number"`), token)
+	if _, err := direct.Write(t.Context(), []Change{newProducts(), Insert("products", Record{"n": 1})}, nil); err != nil {
+		t.Fatal(err)
+	}
+	many := map[string]any{}
+	for i := range 2001 {
+		many[strconv.Itoa(i)] = i
+	}
+	query := func(client *Client, text string) func() error {
+		return func() error {
+			_, err := client.Query(t.Context(), Query{Text: text})
+			return err
+		}
+	}
+	write := func(client *Client, change Change) func() error {
+		return func() error {
+			_, err := client.Write(t.Context(), []Change{change}, nil)
+			return err
+		}
+	}
+	one := Insert("products", Record{"n": 1})
+	for name, test := range map[string]struct {
+		call   func() error
+		status int
+		code   string
+	}{
+		"query":       {query(direct, "products | where"), 400, "invalid_query"},
+		"collection":  {query(direct, "nothing"), 400, "unknown_name"},
+		"record":      {write(direct, Update("products", 99, Record{"n": 1})), 404, "record_not_found"},
+		"value":       {write(direct, Insert("products", Record{"n": "x"})), 400, "invalid_value"},
+		"large write": {write(direct, Insert("products", Record{"more": many})), 413, "request_too_large"},
+		"host":        {query(otherHost, "products"), 421, "wrong_host"},
+		"host write":  {write(otherHost, one), 421, "wrong_host"},
+		"name twice":  {write(nameTwice, Insert("products", Record{"number": 1, "weight": 1})), 400, "invalid_request"},
+	} {
+		err := test.call()
+		checkError(t, name, err, ErrRequest)
+		failed, ok := err.(*Error)
+		if !ok || failed.Status != test.status || failed.Code != test.code || len(failed.RequestID) != 32 {
+			t.Errorf("%s: %#v", name, err)
+		}
+	}
+	result, err := direct.Query(t.Context(), Query{Text: "products | select id"})
+	if err != nil || len(result.Rows) != 1 {
+		t.Errorf("a refused write was saved: %v, %v", result, err)
+	}
+}
+
 func newClientWith(t *testing.T, address, token string) *Client {
 	t.Helper()
 	client, err := New(address, token)
@@ -437,7 +531,7 @@ func runExamples(t *testing.T, address, token, content string) {
 	// BLD-11: nothing of the person who runs the test, such as a sign-in or a token, goes to the example.
 	command.Env = []string{"LOBSTER_TOKEN=" + token}
 	out, err := command.CombinedOutput()
-	if want := "3\n1\nLamp 24.5\nPen 24.5\n"; err != nil || string(out) != want {
+	if want := "3\n1\nPen 24.5\nLamp 24.5\n"; err != nil || string(out) != want {
 		t.Errorf("got %s, %v", out, err)
 	}
 	if text, err := os.ReadFile(filepath.Join(folder, "manual.txt")); err != nil || string(text) != content {

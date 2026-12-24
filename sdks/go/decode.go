@@ -68,7 +68,7 @@ func decodeResult(body []byte) (*Result, error) {
 	if !hasRows || int64(len(rows)) != stats.Rows {
 		return nil, protocolError("query", "the rows do not fit the columns")
 	}
-	return &Result{columns, types, rows, Stats{
+	return &Result{Columns: columns, Types: types, Rows: rows, Stats: Stats{
 		stats.Plan, stats.Rows, stats.Scanned, *stats.Truncated,
 		time.Duration(stats.Elapsed) * time.Microsecond,
 	}}, nil

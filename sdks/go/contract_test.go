@@ -268,7 +268,7 @@ func TestExamples(t *testing.T) {
 		switch r.Method + " " + r.URL.String() {
 		case "POST /v1/query":
 			want = `{"params":{"least":{"type":"decimal","value":"5"}},"query":"products | where price \u003e $least | sort -price | select name, price"}`
-			answerJSON(w, `{"columns":["name","price"],"types":["string","decimal"],"rows":[["Lamp","24.50"],["Pen","24.50"]],"stats":{"rows":2,"truncated":false}}`)
+			answerJSON(w, `{"columns":["name","price"],"types":["string","decimal"],"rows":[["Pen","24.50"],["Lamp","24.50"]],"stats":{"rows":2,"truncated":false}}`)
 		case "POST /v1/write":
 			want = `{"changes":[{"collection":"products","op":"insert","record":{"name":"Lamp","price":"24.5"}},` +
 				`{"collection":"products","id":1,"op":"update","record":{"price":"24.5"}},` +
