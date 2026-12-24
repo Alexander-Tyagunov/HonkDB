@@ -66,8 +66,8 @@ Nobody has checked these four statements against the code of the SDK yet. Check 
 
 ## Examples
 
-- A test compiles and runs each example against a real server with a temporary database. If one does not run, the page
-  says so and gives the reason.
+- The page says which examples a test of the SDK runs. For the others, it gives the reason. The tests of these documents
+  read no page about an SDK.
 - All SDKs use the same small tables and the same questions, so their answers can be compared.
 - An example handles its error. It does not hide it to be shorter.
 - Copy the text of an error or an answer from a run.

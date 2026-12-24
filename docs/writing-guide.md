@@ -137,9 +137,23 @@ this:
 
 `scripts/docs.py check` finds a part of these mistakes. It cannot see whether a role is too large.
 
-## Examples that run
+## Check the examples
 
-- A test runs each example and compares the answer. When a test cannot run one, the page says why.
+Six tests read the documents. They cover only these examples:
+
+| Test | What it checks |
+|---|---|
+| `the_queries_in_the_documents_work` | runs each query of the demo shop in a code block, and expects rows |
+| `the_triggers_and_schedules_in_the_documents_work` | saves each rule in a code block in a temporary database |
+| `the_steps_and_the_recipe_in_the_guide_work` | reads the steps and the recipe in [Import and export](import.md) |
+| `the_requests_in_the_document_work` | sends the JSON requests in [The server](server.md) to a test server |
+| `the_requests_for_files_in_the_document_work` | sends the paths of the two file requests there to a test server |
+| `the_commands_in_the_documents_exist` | reads the options of each `lobster` command, and does not run it |
+
+They do not read the folders in `docs/`, such as `docs/sdk`. They compare no answer with the text of a page.
+
+- **Check all other examples by hand:** shell commands, answers, programs and the steps for a cloud. Use a temporary
+  database. When nobody ran an example, the page says so and gives the reason.
 - One command for each block, without `$` before it. The answer has its own block.
 - Use the demo shop or a small file that the page makes, so the reader gets the same answer.
 - Copy an error text from the output of the program. Do not write it from memory.
@@ -150,6 +164,8 @@ this:
 2. Delete the first sentence of each section. If nothing is lost, leave it out.
 3. Look for the words in the table above and for the rules in [Safe examples](#safe-examples).
 4. Run `scripts/docs.py build` and `scripts/docs.py check`, see [Documents for agents](agent-docs.md).
-5. Run the tests: `cargo test -p lobster-cli documents` and `cargo test -p lobster-import --test documents`.
+5. Run the [six tests](#check-the-examples): `cargo test -p lobster-cli --bin lobster documents::` and
+   `cargo test -p lobster-import --test documents`.
+6. Check by hand what they do not cover.
 
 The signs do not prove who wrote a text. People use these words too. Judge the sentence and not its author.
