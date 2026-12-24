@@ -1,6 +1,7 @@
 //! Takes the arguments of a call out of a message over HTTP. The library makes several copies of all
 //! that it reads, so it gets only the rest, which is small.
 
+use std::any::Any;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::body::Bytes;
@@ -14,11 +15,29 @@ pub const MAX_REST: usize = 64 << 10;
 
 /// The arguments on their way to the tool, next to the request.
 #[derive(Clone)]
-pub struct Arguments(Arc<Mutex<Option<JsonObject>>>);
+pub struct Arguments {
+    values: Arc<Mutex<Option<JsonObject>>>,
+    /// The call can wait for another writer, so it must not use a thread for queries.
+    pub is_write: bool,
+}
 
 impl Arguments {
     /// Only the first call gets them.
     pub fn take(&self) -> Option<JsonObject> {
+        self.values.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+/// The places of a call. They go with its work, which can take longer than the client waits.
+#[derive(Clone)]
+pub struct Held(Arc<Mutex<Option<Box<dyn Any + Send>>>>);
+
+impl Held {
+    pub fn new(places: impl Send + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Some(Box::new(places)))))
+    }
+
+    pub fn take(&self) -> Option<Box<dyn Any + Send>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }
@@ -30,12 +49,14 @@ pub fn split(body: Bytes) -> serde_json::Result<(Bytes, Arguments)> {
     drop(body);
     let is_call = message.get("method").is_some_and(|method| method == "tools/call");
     let params = message.get_mut("params").and_then(Json::as_object_mut).filter(|_| is_call);
+    let is_write =
+        params.as_ref().and_then(|params| params.get("name")).is_some_and(|name| name == "write");
     let arguments = params.and_then(|params| match params.get_mut("arguments") {
         Some(Json::Object(arguments)) => Some(std::mem::take(arguments)),
         _ => None,
     });
     let rest = serde_json::to_vec(&message)?.into();
-    Ok((rest, Arguments(Arc::new(Mutex::new(arguments)))))
+    Ok((rest, Arguments { values: Arc::new(Mutex::new(arguments)), is_write }))
 }
 
 #[cfg(test)]
@@ -54,7 +75,10 @@ mod tests {
         let (rest, arguments) = split(call("tools/call", args).into()).unwrap();
         assert_eq!(rest, call("tools/call", "{}"));
         assert_eq!(serde_json::to_string(&arguments.take().unwrap()).unwrap(), args);
-        assert!(arguments.take().is_none());
+        assert!(arguments.take().is_none() && !arguments.is_write);
+        let write = call("tools/call", args).replace("query\",\"arg", "write\",\"arg");
+        assert!(split(write.clone().into()).unwrap().1.is_write);
+        assert!(!split(write.replace("tools/call", "tools/list").into()).unwrap().1.is_write);
         for same in [
             call("tools/list", args),
             call("tools/call", "[1]"),

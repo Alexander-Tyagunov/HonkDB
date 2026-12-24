@@ -306,7 +306,8 @@ impl App {
                 .await
             }
             Route::PutFile => {
-                let places = (file, take(Kind::Files).await?, take(Kind::Queries).await?);
+                // It can wait for another writer, so it takes no place from the reads.
+                let places = (file, take(Kind::Files).await?, take(Kind::Writes).await?);
                 self.blocking(places, move |app| {
                     let place = address(&parts)?;
                     let file = files::from_request(&parts.headers, &body);
@@ -327,13 +328,15 @@ impl App {
                 .await
             }
             Route::Mcp => {
-                let _places = (held, take(Kind::Queries).await?);
+                let length = body.len();
+                let (rest, arguments) = mcp::split(body).map_err(|error| errors::wrong(&error))?;
+                let kind = if arguments.is_write { Kind::Writes } else { Kind::Queries };
+                let places = mcp::Held::new((held, take(kind).await?));
                 // A tool can write, so the answer has its memory before the tool runs. It has at
                 // most the ids for this body, and one text of 1 MiB with each quote as `\"`.
-                let bytes = body.len() + (2 << 20);
+                let bytes = length + (2 << 20);
                 let memory = self.limits.take_bytes(&user, Kind::Responses, bytes).await;
                 let memory = memory.ok_or_else(Reply::busy)?;
-                let (rest, arguments) = mcp::split(body).map_err(|error| errors::wrong(&error))?;
                 if rest.len() > mcp::MAX_REST {
                     let max = mcp::MAX_REST >> 10;
                     let message = format!("a message without its arguments can have {max} KiB");
@@ -342,6 +345,7 @@ impl App {
                 let mut request = Request::from_parts(parts, Full::new(rest));
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
+                request.extensions_mut().insert(places);
                 let reply = self.mcp(request).await;
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.

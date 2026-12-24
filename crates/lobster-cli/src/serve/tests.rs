@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lobster_core::{Database, MAX_FILE, QueryOptions, Storage, Value};
+use lobster_core::{Database, MAX_FILE, QueryOptions, Schedule, Storage, Value};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value as Json, json};
@@ -960,10 +960,8 @@ async fn a_stop_finishes_the_running_request_and_takes_no_new_one() {
     server.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-async fn reads_do_not_wait_for_a_writer() {
-    let server = Server::start().await;
-    let writer = server.db.write().unwrap();
+/// The server of these tests has one thread, so one call that waits on it stops all others.
+async fn assert_reads_work(server: &Server) {
     let query = json!({ "query": "items | agg n = count()" }).to_string();
     let call = rpc("tools/call", &json!({ "name": "describe", "arguments": {} }));
     for (method, path, body) in [
@@ -976,7 +974,67 @@ async fn reads_do_not_wait_for_a_writer() {
         let answer = timeout(Duration::from_secs(20), answer).await;
         assert_eq!(answer.map(|(status, _)| status), Ok(200), "{path}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reads_do_not_wait_for_a_writer() {
+    let server = Server::start().await;
+    let writer = server.db.write().unwrap();
+    assert_reads_work(&server).await;
     drop(writer);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reads_do_not_wait_for_a_write_that_waits() {
+    let server = Server::start().await;
+    add_paper(&server.db);
+    let call = rpc("tools/call", &json!({ "name": "write", "arguments": insert("late") }));
+    let file = "/v1/file?collection=papers&id=1&field=scan";
+    for (method, path, body) in [("POST", "/mcp", call.as_str()), ("PUT", file, "two")] {
+        let writer = server.db.write().unwrap();
+        let count = server.count();
+        let write = server.send(Role::Write, method, path, body);
+        let reads = async {
+            sleep(Duration::from_millis(300)).await;
+            assert_reads_work(&server).await;
+            assert_eq!(server.count(), count);
+            drop(writer);
+        };
+        let ((status, answer), ()) = tokio::join!(write, reads);
+        assert!(status == 200 && answer.contains("committed"), "{path}: {answer}");
+    }
+    assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reads_do_not_wait_for_a_scheduled_action() {
+    let server = Server::start().await;
+    let rule = "every minute do insert items { name: \"tick\" }";
+    let mut tries = 0;
+    // The action can run before the test has the writer. Then a new one is due.
+    let (writer, old) = loop {
+        tries += 1;
+        assert!(tries < 50, "the action always ran first");
+        let schedule = Schedule { name: format!("tick_{tries}"), rule: rule.into() };
+        server.db.change(move |w| w.set_schedules(vec![schedule.clone()])).unwrap();
+        let count = server.count();
+        let writer = server.db.write().unwrap();
+        if server.count() == count {
+            break (writer, count);
+        }
+    };
+    // Many looks at the clock later, the action waits for the writer.
+    sleep(Duration::from_millis(300)).await;
+    assert_reads_work(&server).await;
+    assert_eq!(server.count(), old);
+    drop(writer);
+    let start = Instant::now();
+    while server.count() == old {
+        assert!(start.elapsed() < Duration::from_secs(30), "the action did not run");
+        sleep(Duration::from_millis(20)).await;
+    }
     server.stop().await;
 }
 
