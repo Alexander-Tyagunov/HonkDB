@@ -97,14 +97,18 @@ impl Docs {
         let sections: Vec<_> = self
             .sections
             .iter()
-            .map(|it| (it, it.title.to_ascii_lowercase(), it.text.to_ascii_lowercase()))
+            .map(|it| {
+                // The address can have a word that the title does not, such as "backup".
+                let name = format!("{} {}", it.title, it.address).to_ascii_lowercase();
+                (it, name, it.text.to_ascii_lowercase())
+            })
             .collect();
         let mut points = vec![0.0; sections.len()];
         for word in &words {
             let counts: Vec<_> = sections
                 .iter()
-                .map(|(_, title, text)| {
-                    6 * title.matches(word).count().min(1) + text.matches(word).count().min(4)
+                .map(|(_, name, text)| {
+                    6 * name.matches(word).count().min(1) + text.matches(word).count().min(4)
                 })
                 .collect();
             let having = counts.iter().filter(|count| **count > 0).count();
@@ -195,6 +199,7 @@ mod tests {
         for (words, address) in [
             ("largest file in a record", "limits"),
             ("how do I make a backup", "backup"),
+            ("restore a backup", "backup"),
             ("undo a change", "server#history-and-undo"),
             ("tokens", "server#tokens"),
             ("does LobsterQuery have joins", "lobsterquery"),
