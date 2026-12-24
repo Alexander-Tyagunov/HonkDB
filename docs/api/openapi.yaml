@@ -785,7 +785,12 @@ components:
           description: The id of each label. Never in a dry run.
           x-state: draft
           type: object
+          maxProperties: 100000
           additionalProperties: { $ref: "#/components/schemas/AnswerId" }
+        refs_complete:
+          description: In place of refs, in a repeated answer to a load that had labels
+          x-state: draft
+          const: false
     HistoryRequest:
       type: object
       additionalProperties: false
@@ -863,11 +868,20 @@ components:
         request_check:
           description: Missing in a server that ignores the header Lobster-Request-Check
           type: boolean
+        load_create:
+          description: The first line of a load can have create. Missing in a server that refuses it.
+          x-state: draft
+          type: boolean
+        load_refs:
+          description: A load can have labels. Missing in a server that refuses them.
+          x-state: draft
+          type: boolean
         limits:
           type: object
           description: >-
             load_bytes and mcp_request_bytes are missing in a version that does not have these limits. A client MUST NOT
-            guess them.
+            guess them. Draft: a server with load_create or load_refs also has load_labels, the most labels of a load (100000),
+            and load_head_bytes, the most bytes of its first line (1048576).
           required: [request_bytes, response_bytes, file_bytes, rows, requests_per_second]
           additionalProperties: { $ref: "#/components/schemas/Count" }
     Schema:

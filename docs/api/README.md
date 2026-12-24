@@ -507,19 +507,24 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 
 - The server chooses the id. An insert with `ref` and `id` is `400 invalid_input`.
 - A label has 1 to 64 of the characters `A-Z`, `a-z`, `0-9`, `_` and `-`. It is valid only in this load. A load has at most 100,000 labels.
-  Before the write starts, the server reserves memory for the labels and for `refs`, which can have at most 16 MiB with the rest of the answer. Without
-  the memory, the answer is `413` or `503 busy`, and nothing is saved.
+- The answer can have at most 16 MiB. Before the load waits for its turn to write, the server reserves the real size of the answer from the shared
+  memory for answers: for each label, its length and 25 bytes, and the rest of the answer. It keeps this memory until the client has the answer, and
+  reserves nothing after the commit. Without the memory, the answer is `413` or `503 busy`, and nothing is saved. So a `503` still means that nothing was saved.
+- The table of the labels counts for the memory of the load that writes.
 - A label can be only in a field with the type `link`, in an `insert` or an `update`. The record of the label must be in an **earlier** line. In a field with
   the type `json`, `{"ref": "t1"}` is a normal value.
 - These are `400 invalid_input` with only the `position` of the line: a label that is there two times, one that no earlier line has, and one of
   another collection than the link. The error does not repeat the label, and no label goes to a log.
-- The server checks a label as it checks an id. When a trigger hides or deletes the record in between, the error is the same as for a label that is
-  not there.
+- The server checks a label as it checks an id. When a trigger hides or deletes the record in between, also when the server sees this only at the end
+  of the change, the error has the same code and text as for a label that is not there, and only the `position` of the line. It never has the id, because
+  the client did not send one.
 - The answer to a saved load has `refs`, with the id of each label: `"refs": {"t1": "981", "t2": "982"}`. A label of a record that the token cannot
   read is not in it. **Known limit:** `refs` gives a token with a role of the database the ids of its own saved records, as `inserted_ids` does.
   Gaps between them can show how many records others add.
 - A dry run has no `refs`, for each token. For a token with a role of the database, no error and no answer of a load has the id of a record that was
   not saved, and an id that the client guesses gives the same error as a record that does not exist.
+- With an `Idempotency-Key`, the server does not store the labels or `refs`. A repeated answer has `"refs_complete": false` in place of `refs`, also when
+  the load had only one label. The client finds its records with a query, for example with a field that has its own number for each record.
 
 `POST /v1/export` takes `query`, `params` and `zone`, with the same rules and rights as `/v1/query`: `as of` needs the role `write`. It gives all rows as NDJSON from one snapshot:
 
