@@ -325,6 +325,20 @@ fn an_old_excel_file_can_be_read() {
 }
 
 #[test]
+fn a_damaged_old_excel_file_is_an_error_and_not_a_panic() {
+    let dir = Dir::new("old-damaged");
+    let mut content = Vec::new();
+    record(&mut content, 0x0809, &[&[0, 6, 5, 0], &[0; 12]]);
+    // The list of texts has one text with extra data, and ends before it.
+    record(&mut content, 0x00fc, &[&[0; 8], &[1, 0, 0x04]]);
+    let mut file = cfb::CompoundFile::create(File::create(dir.0.join("a.xls")).unwrap()).unwrap();
+    file.create_stream("/Workbook").unwrap().write_all(&content).unwrap();
+    file.flush().unwrap();
+    let error = read_tabs(&dir.0.join("a.xls")).unwrap_err().to_string();
+    assert_eq!(error, "the Excel file cannot be read: it is damaged");
+}
+
+#[test]
 fn a_column_with_two_index_lines_has_one_index() {
     let recipe = Recipe::read("index a\nindex b, a\ninto c").unwrap();
     assert_eq!(recipe.to_string(), "index a, b\ninto c\n");

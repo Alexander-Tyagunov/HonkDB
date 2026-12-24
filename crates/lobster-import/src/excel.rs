@@ -5,6 +5,7 @@
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use calamine::{
     Data, DataRef, Dimensions, ExcelDateTime, Reader, SheetType, SheetVisible, Xls, XlsOptions,
@@ -31,7 +32,22 @@ const MAX_COLUMNS: u32 = 16_384;
 type Input = BufReader<File>;
 
 /// Reads the visible sheets that have content.
-pub fn read_xlsx(mut file: Input) -> Result<Vec<Tab>> {
+pub fn read_xlsx(file: Input) -> Result<Vec<Tab>> {
+    guard(|| read_new(file))
+}
+
+/// Reads a file of Excel 97 to 2003.
+pub fn read_xls(file: Input) -> Result<Vec<Tab>> {
+    guard(|| read_old(file))
+}
+
+/// The library can panic at a damaged file, above all at an old one. That must not end the program.
+/// All data of the reader goes away with the panic, so nothing stays half done.
+fn guard(read: impl FnOnce() -> Result<Vec<Tab>>) -> Result<Vec<Tab>> {
+    catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| Err(failed("it is damaged")))
+}
+
+fn read_new(mut file: Input) -> Result<Vec<Tab>> {
     // A file with a password is not a ZIP file, and the reader has a clear error for it.
     if let Ok(mut archive) = ZipArchive::new(&mut file) {
         measure(&mut archive)?;
@@ -60,8 +76,7 @@ pub fn read_xlsx(mut file: Input) -> Result<Vec<Tab>> {
     Ok(tabs)
 }
 
-/// Reads a file of Excel 97 to 2003.
-pub fn read_xls(file: Input) -> Result<Vec<Tab>> {
+fn read_old(file: Input) -> Result<Vec<Tab>> {
     if file.get_ref().metadata()?.len() > MAX_XLS {
         let limit = MAX_XLS >> 20;
         let error = format!("an .xls file can have at most {limit} MiB, save it as .xlsx");

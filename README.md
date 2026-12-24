@@ -48,6 +48,10 @@ Drop an Excel, CSV or JSON file on the window. LobsterDB finds the tabs, the nam
 which tab goes to which collection. It cleans dates, money and names on the way, and keeps the steps as a
 recipe for the next file. See [docs/import.md](docs/import.md).
 
+**Export** writes a collection or the result of a query to Excel, CSV or JSON, with the same steps.
+
+![The import of a workbook with three tabs](docs/screenshots/import.png)
+
 **Charts** draws the charts of a collection without any setup. The same page can show the first chart
 as blocks in 3D, and each record as a point. `Cmd+K` (`Ctrl+K`) goes to any place.
 

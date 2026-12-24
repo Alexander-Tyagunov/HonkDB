@@ -6,7 +6,7 @@
 
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Once};
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::Database;
@@ -32,7 +32,19 @@ const WORKBOOK: &str =
 const START: &str = r#"<Relationships><Relationship Id="b" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
 const LINKS: &str = r#"<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
 
+/// The import catches a panic of the library that reads Excel files. The usual hook of a fuzz target
+/// ends the process before that.
+static HOOK: Once = Once::new();
+
 fuzz_target!(|bytes: &[u8]| {
+    HOOK.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            if !info.location().is_some_and(|place| place.file().contains("/calamine-")) {
+                eprintln!("{info}");
+                std::process::abort();
+            }
+        }));
+    });
     std::fs::create_dir_all(&*DIR).unwrap();
     import(bytes);
     let _ = std::fs::remove_dir_all(&*DIR);
