@@ -1,7 +1,6 @@
 // Selects the charts that say something about a collection. Each chart is the answer to a query that
 // a person can open, and its title is this answer in words. The rules are those of the desktop app.
 
-import { call } from "./session.js";
 import { separated } from "./ui.js";
 import { isNumber, linkTarget } from "./schema.js";
 import * as table from "./table.js";
@@ -64,9 +63,9 @@ export class Reader {
   /** The first error. The other charts stay on the page. */
   failure = null;
 
-  /** `columns` are those of `collection`. */
-  constructor(collection, columns, signal) {
-    Object.assign(this, { collection, signal });
+  /** `columns` are those of `collection`, and `requests` end with the reading of the charts. */
+  constructor(collection, columns, requests) {
+    Object.assign(this, { collection, requests });
     // One query reads the ranges of all fields, because all of them need the same records.
     const isOfUse = ({ name, type }) => name !== "id" && (isDate(type) || isNumber(type));
     this.ranged = columns.filter(isOfUse).map(({ name }) => name);
@@ -83,10 +82,10 @@ export class Reader {
     if (this.#running >= AT_ONCE) await new Promise((next) => this.#waiting.push(next));
     this.#running++;
     try {
-      const { rows, stats } = await call("/api/query", { query, max_rows: MAX_ROWS }, this.signal);
+      const { rows, stats } = await this.requests.call("/api/query", { query, max_rows: MAX_ROWS });
       return stats.truncated ? null : rows;
     } catch (error) {
-      if (this.signal.aborted) throw error;
+      if (this.requests.signal.aborted) throw error;
       this.failure ??= error;
       return null;
     } finally {
@@ -120,14 +119,14 @@ function rangeOf(path, isTime, i) {
 }
 
 /** The fields of a kind, in the collection and in the records that it links to. */
-export async function pathsOf(schema, collection, isKind, signal) {
+export async function pathsOf(schema, collection, isKind, requests) {
   const columns = await schema.columns(collection);
   const paths = columns.filter(({ name, type }) => name !== "id" && isKind(type)).map(({ name }) => name);
   for (const { name, type } of columns) {
     const target = linkTarget(type);
     if (!target || !schema.has(target)) continue;
     // The schema keeps its answers for all screens, so its requests do not end with this one.
-    signal.throwIfAborted();
+    requests.check();
     const linked = await schema.columns(target);
     paths.push(...linked.filter((other) => other.name !== "id" && isKind(other.type))
       .map((other) => `${name}.${other.name}`));
@@ -142,17 +141,17 @@ export const isDate = (type) => type === "date" || type === "timestamp";
  * The charts of a collection. `main` comes first, because it is the first on the page. Each of the
  * `parts` reads its numbers when somebody calls `load()`, and gives a chart or `null`.
  */
-export async function analyse(schema, collection, measure, split, signal) {
+export async function analyse(schema, collection, measure, split, requests) {
   const columns = await schema.columns(collection);
-  signal.throwIfAborted();
-  const reader = new Reader(collection, columns, signal);
+  requests.check();
+  const reader = new Reader(collection, columns, requests);
   const about = { schema, collection, columns, measure, split, reader };
   // One query for the total of all charts and for the numbers at the top.
   const { field } = measure;
   about.totals = async () => (await reader.rows(
     `${collection} | agg n = count()${field ? `, s = sum(${field}), a = avg(${field})` : ""}`))?.[0] ?? null;
   const main = table.select(about);
-  const categories = await pathsOf(schema, collection, isCategory, signal);
+  const categories = await pathsOf(schema, collection, isCategory, requests);
   const links = columns.filter(({ type }) => schema.has(linkTarget(type)));
   const numbers = columns.filter(({ name, type }) => name !== "id" && isNumber(type));
   const times = columns.filter(({ type }) => isDate(type)).map(({ name }) => (
@@ -215,7 +214,7 @@ async function byCategory(about, path) {
 
 async function byLink(about, { name, type }) {
   const { schema, collection, measure, reader } = about;
-  reader.signal.throwIfAborted();
+  reader.requests.check();
   const field = await schema.nameField(linkTarget(type));
   const group = field ? `${name}, ${name}.${field}` : name;
   const query = `${collection} | group ${group} | ${measure.agg} | sort -n | take ${TOP}`;

@@ -18,7 +18,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the levels of an expression (100), the operators (1000), the stages (100), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
-| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
+| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | An exported chart | Numbers that a person did not want to share, a file that runs code | The dialog lists the fields that leave the database. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces are before the sign, or when the sign has its wide form. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id, no hidden axis and nothing in the order of the records, and the dialog says before the export how many single records and which fields it has. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
@@ -69,7 +69,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 [docs/web.md](docs/web.md) shows how to start it.
 
 - **It works only on the same computer.** It refuses another address, also with TLS. Access from other
-  computers needs its own security review first.
+  computers needs its own security review first, the open rules of `lobster serve`, and a sandbox of the system for the
+  process that reads uploaded files.
 - **Each person has an account with an own token.** The engine thus applies the role, and the history has the
   name. An account cannot be `admin`. `DB.web-accounts` has the token encrypted with AES-256-GCM. The key
   comes from the password with Argon2id: 64 MiB of memory, 3 passes and an own salt. There is no default
@@ -81,6 +82,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   request, after 12 hours, at the sign-out, at a new password, and when the account or its token is gone.
   The proof ends after 15 minutes, and the page then needs a new one. The server looks at the session again directly
   before a request goes to the database and before data goes out, so a slow request does not outlive its session.
+- **The end of a session clears all its tabs.** A sign-out, a new password and the end of a session reach the other tabs of
+  the browser at once. A page that nobody touches asks the server each minute if its session is over, which does not make
+  the session longer. An answer that arrives after the end, such as a preview or an export, goes to no screen and no file.
 - **A page that loads again signs a random text** with a private key that no script can read. The browser made
   it at the sign-in, and it belongs to this address and port. Without the key, the person signs in again.
 - **Requests from other pages get an error.** `Origin` and `Host` must be exact, with the port. All requests
@@ -105,7 +109,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
-  after the file. It cannot write a file or start a program. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
+  after the file. It cannot write a file, and it cannot make a copy of itself. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
   million cells, 60 seconds of processor time and 4 GiB of memory. When the system does not set or follow these limits,
   the process ends before it reads the file. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
@@ -156,7 +160,8 @@ What it does not protect:
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
-  could thus give an attacker the rights of this user.
+  could thus give an attacker the rights of this user. The limit for new processes stops copies of the process, but not a
+  change into another program. This is acceptable only while no other computer can connect.
 - A large import with a new collection makes the collection first. When the records are then refused, the empty collection
   stays, and the page says so.
 - An exported file has no protection. The browser puts it into its folder for downloads.

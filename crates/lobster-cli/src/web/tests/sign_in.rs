@@ -288,5 +288,4 @@ fn the_accounts_file_has_no_secret_that_somebody_can_use() {
 
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(Accounts::of(&db).check().unwrap_err().to_string().contains("chmod 600"));
-    fs::remove_dir_all(&dir).unwrap();
 }

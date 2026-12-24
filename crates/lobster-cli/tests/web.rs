@@ -9,10 +9,12 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Output, Stdio};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+use common::dir::Dir;
 
 const PASSWORD: &str = "marker password 1";
 
@@ -26,11 +28,7 @@ struct Running {
 }
 
 impl Running {
-    fn start(args: &[&str]) -> Self {
-        Self::start_in(Path::new("."), args)
-    }
-
-    fn start_in(dir: &Path, args: &[&str]) -> Self {
+    fn start(dir: &Dir, args: &[&str]) -> Self {
         let mut command = common::lobster();
         let mut child = command
             .current_dir(dir)
@@ -39,6 +37,7 @@ impl Running {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        dir.guard(&child);
         let mut log = BufReader::new(child.stderr.take().unwrap());
         let mut first = String::new();
         log.read_line(&mut first).unwrap();
@@ -104,11 +103,8 @@ fn post(server: &Running, path: &str, head: &str, body: &str) -> String {
 }
 
 /// Makes a directory with a database, a certificate and its private part.
-fn shop(name: &str) -> (PathBuf, [String; 3]) {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+fn shop(name: &str) -> (Dir, [String; 3]) {
+    let dir = Dir::new(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name));
     let [db, cert, private] = ["shop.lobster", "server-cert", "server-private"]
         .map(|name| dir.join(name).to_str().unwrap().to_owned());
     let made = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
@@ -120,9 +116,9 @@ fn shop(name: &str) -> (PathBuf, [String; 3]) {
 }
 
 /// Starts `lobster serve` with TLS at a free port.
-fn serve([db, cert, private]: &[String; 3]) -> Running {
+fn serve(dir: &Dir, [db, cert, private]: &[String; 3]) -> Running {
     let free = "127.0.0.1:0";
-    Running::start(&["serve", db, "--listen", free, "--tls-cert", cert, "--tls-key", private])
+    Running::start(dir, &["serve", db, "--listen", free, "--tls-cert", cert, "--tls-key", private])
 }
 
 fn sign_in(web: &Running, name: &str, password: &str) -> String {
@@ -149,10 +145,10 @@ fn a_kill_during_a_new_password_leaves_exactly_one_password() {
     let mut old = "a first long sentence".to_owned();
     let add = ["web-account", "add", db, "anna", "--role", "write", "--from", "-"];
     assert!(lobster(&add, &old).status.success());
-    let server = serve(&files);
+    let server = serve(&dir, &files);
     let start = || {
         let to = ["--server", &server.address, "--server-cert", cert];
-        Running::start(&[&["web", db, "--listen", "127.0.0.1:0"], &to[..]].concat())
+        Running::start(&dir, &[&["web", db, "--listen", "127.0.0.1:0"], &to[..]].concat())
     };
     let file = |end: &str| dir.join(format!("shop.lobster.{end}"));
     let tokens = || fs::read_to_string(file("tokens")).unwrap().matches("\"anna\"").count();
@@ -190,7 +186,6 @@ fn a_kill_during_a_new_password_leaves_exactly_one_password() {
         }
     }
     drop((web, server));
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-01, WEB-06, WEB-19, WEB-25
@@ -208,7 +203,7 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     }
 
     let free = "127.0.0.1:0";
-    let server = serve(&files);
+    let server = serve(&dir, &files);
     let to = ["--server", &server.address, "--server-cert", cert];
     let refused = |args: &[&str], reason: &str| {
         let output = lobster(&[&["web", db], args].concat(), "");
@@ -222,7 +217,7 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     refused(&["--server", &server.address], "--server-cert");
     refused(&["--socket", "x", "--server", &server.address], "--socket");
 
-    let web = Running::start(&[&["web", db, "--listen", free], &to[..]].concat());
+    let web = Running::start(&dir, &[&["web", db, "--listen", free], &to[..]].concat());
     assert!(sign_in(&web, "anna", "wrongmarker").starts_with("HTTP/1.1 401"));
     assert!(sign_in(&web, "markername", "x").starts_with("HTTP/1.1 401"));
     let answer = sign_in(&web, "anna", PASSWORD);
@@ -247,7 +242,7 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     }
 
     // WEB-27: each start has a new address, and no log has it.
-    let again = Running::start(&[&["web", db, "--listen", free], &to[..]].concat());
+    let again = Running::start(&dir, &[&["web", db, "--listen", free], &to[..]].concat());
     let labels = [&web, &again].map(|web| web.host.split('.').next().unwrap().to_owned());
     assert!(labels[0].len() == 32 && labels[0] != labels[1]);
     let more = again.stop();
@@ -260,7 +255,6 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
         assert!(!log.contains(secret), "a log has {secret}");
     }
     assert!(TcpStream::connect(address).is_err());
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-09, SRV-24: the start commands of docs/web.md, and a sign-out while the database server is gone.
@@ -270,9 +264,9 @@ fn a_person_signs_out_when_the_server_at_the_socket_is_gone() {
     assert!(lobster(&["demo", &db], "").status.success());
     let add = ["web-account", "add", &db, "anna", "--role", "write", "--from", "-"];
     assert!(lobster(&add, PASSWORD).status.success());
-    let server = Running::start_in(&dir, &["serve", "shop.lobster", "--socket", "run"]);
+    let server = Running::start(&dir, &["serve", "shop.lobster", "--socket", "run"]);
     let args = ["web", "shop.lobster", "--socket", "run", "--listen", "127.0.0.1:0"];
-    let web = Running::start_in(&dir, &args);
+    let web = Running::start(&dir, &args);
     let answer = sign_in(&web, "anna", PASSWORD);
     let (_, _, head) = page_of(&answer);
     let query = r#"{"query": "customers | agg count()"}"#;
@@ -285,9 +279,8 @@ fn a_person_signs_out_when_the_server_at_the_socket_is_gone() {
     assert!(answer.starts_with("HTTP/1.1 2"), "{answer}");
     // The same cookie and proof are worth nothing now, before and after a new start of the server.
     assert!(post(&web, "/api/me", &head, "{}").starts_with("HTTP/1.1 401"));
-    let _server = Running::start_in(&dir, &["serve", "shop.lobster", "--socket", "run"]);
+    let _server = Running::start(&dir, &["serve", "shop.lobster", "--socket", "run"]);
     assert!(post(&web, "/api/query", &head, query).starts_with("HTTP/1.1 401"));
     assert!(sign_in(&web, "anna", PASSWORD).starts_with("HTTP/1.1 200"));
     drop(web);
-    fs::remove_dir_all(&dir).unwrap();
 }

@@ -238,5 +238,4 @@ fn a_change_of_the_password_does_not_use_an_exchanged_file() {
     let changed = Accounts::of(&db).change_password("anna", PASSWORD, NEW).unwrap();
     assert!(matches!(changed, Change::Done), "{changed:?}");
     assert!(Accounts::of(&db).open("anna", NEW).unwrap().is_some());
-    fs::remove_dir_all(&dir).unwrap();
 }

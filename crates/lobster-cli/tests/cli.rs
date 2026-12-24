@@ -535,3 +535,21 @@ fn an_agent_can_cancel_a_query() {
     drop(input);
     server.wait().unwrap();
 }
+
+/// The commit says which source made a program. A copy of the source without git has none.
+#[test]
+fn the_version_has_the_commit() {
+    let dir = directory("version");
+    let text = lobster(&dir, &["--version"]);
+    let rest = text.trim().strip_prefix(concat!("lobster ", env!("CARGO_PKG_VERSION"))).unwrap();
+    let commit = rest.trim_start_matches(" (").trim_end_matches(')').trim_end_matches(", changed");
+    let git = std::process::Command::new("git")
+        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "HEAD"])
+        .output();
+    match git {
+        Ok(output) if output.status.success() => {
+            assert_eq!(commit, String::from_utf8(output.stdout).unwrap().trim(), "{text}");
+        }
+        _ => assert!(rest.is_empty(), "{text}"),
+    }
+}

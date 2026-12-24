@@ -95,7 +95,9 @@ test("codes keep their zeros, and a wrong step stops the import", async () => {
   const page = await signIn("anna");
   await bring(page, "parcels.csv", "code,weight\n0017,3\n0018,4\n");
   await expect(page, isReady, true);
-  const cell = () => document.querySelector(".sheet-table td")?.textContent;
+  // The row with the names is not a record.
+  assert.match(await page.text("#sheet-0"), /2 rows/);
+  const cell =() => document.querySelector(".sheet-table td")?.textContent;
   await expect(page, cell, "0017");
   assert.equal(await page.run(() => document.querySelector("#type-code").value), "string");
   await press(page, "As in the file");

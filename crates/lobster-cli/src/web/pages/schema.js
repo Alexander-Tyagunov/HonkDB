@@ -1,17 +1,21 @@
 // What the page knows about the collections, and how it shows a value.
 
-import { call } from "./session.js";
+import { Requests } from "./session.js";
 
 /** Reads the collections, their numbers of records and the time zone. */
 export async function readSchema() {
-  const { collections, zone, caller } = await call("/api/schema");
-  return new Schema(collections, zone, caller);
+  const requests = new Requests();
+  const { collections, zone, caller } = await requests.call("/api/schema");
+  return new Schema(collections, zone, caller, requests);
 }
 
 class Schema {
   #columns = new Map();
+  /** All screens of one session share these. */
+  #requests;
 
-  constructor(collections, zone, caller) {
+  constructor(collections, zone, caller, requests) {
+    this.#requests = requests;
     this.collections = collections;
     this.zone = zone;
     this.caller = caller;
@@ -33,10 +37,11 @@ class Schema {
   }
 
   /** The columns of a collection, with the computed ones: a list of names and types. */
-  columns(collection) {
+  async columns(collection) {
+    this.#requests.check();
     let columns = this.#columns.get(collection);
     if (!columns) {
-      columns = call("/api/query", { query: `${collection} | take 0` }).then(columnsOf);
+      columns = this.#requests.call("/api/query", { query: `${collection} | take 0` }).then(columnsOf);
       this.#columns.set(collection, columns);
       columns.catch(() => this.#columns.delete(collection));
     }

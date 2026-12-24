@@ -76,13 +76,15 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 
 | Screen | What it does |
 | --- | --- |
-| Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it |
+| Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it. **Linked from** counts the records that link to it |
+| Choices and currency | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. You see the result before it is saved |
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side |
 | Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
 | Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn |
-| Ask a query | Runs a query. It never changes your data |
+| Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words: select one with the arrow keys and Enter, or press Escape |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON |
+| New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
@@ -112,13 +114,22 @@ during the save: when one is wrong, no record is saved, and the new collections 
 Select the arrow next to the filter, or **Export** below a query. The formats are Excel, CSV and JSON. Steps can change the
 data in the file, and not your records. When your last password is older than 15 minutes, the page asks for it again.
 
+For a spreadsheet, use the Excel format: it marks each text as text. In a CSV file, only the start of a text is protected
+from running as a formula. When you open a CSV file in a spreadsheet, make sure that the separator is the comma. With
+another separator, such as the semicolon, a part in the middle of a text can become a cell of its own.
+
 ## What a session can do
 
 A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person
 and replaces the token for the server.
-After a session ends, the data leaves the page. When the same person signs in again on this page, it opens the same
-collection with the same filter, or the same query text. When the page says that another program changed
-the cookies of the app, the app removed them and ended the session: sign in again. Select **Change password** at the side to change the password.
+After a session ends, the data leaves the page, in all tabs. For a session that ends without a click in this browser, this
+takes about one minute, or longer in a tab that you do not see. When the same person signs in again on this page, it
+opens the same collection with the same filter, or the same query text. When the page says that another program changed
+the cookies of the app, the app removed them and ended the session: sign in again. Select **Change password** at the side
+to change the password.
+
+A sign-out does not stop a save that has reached the database. The database completes it, and the page does not show the
+answer any more. When you signed out during a save, look at the record after the next sign-in.
 
 The web app refuses operations that remove data for ever, and those that change roles, triggers, schedules, the
 history or the time zone. Use the command `lobster` for them.
@@ -149,7 +160,8 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test crates/lobster-cli/tests/browser/*.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,records,edit,files,collection,helpers}.mjs
 ```
 
-The tests use a new profile of Chrome, example data and no library.
+The tests use a new profile of Chrome, example data and no library. When a run ends, also after an
+error, Ctrl-C or a kill, its programs stop and its files go away.

@@ -183,7 +183,6 @@ async fn the_xml_of_an_excel_file_reads_no_other_file_and_does_not_grow() {
     let answer = look_at_texts(&web, &anna, &texts(&outside, "&e;")).await;
     assert!([200, 422].contains(&answer.status), "{}", answer.body);
     assert!(!answer.body.contains("do-not-show"), "{}", answer.body);
-    fs::remove_dir_all(&dir).unwrap();
 
     let mut growing = String::from("<!DOCTYPE sst [<!ENTITY a0 \"grow\">");
     for i in 1..30 {
@@ -218,7 +217,6 @@ async fn the_file_process_gets_no_environment_and_no_name_of_a_file() {
         let own = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
         assert!(own.contains(&name), "{name}");
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-21
@@ -290,6 +288,32 @@ fn the_file_process_has_a_limit_for_its_memory() {
     assert!(output.status.success() && text.contains("limited"), "{text}");
 }
 
+/// WEB-21: neither process can start another one. The limit is for a whole process, see above.
+#[test]
+fn the_file_process_starts_no_other_process() {
+    use crate::web::files::Work;
+    use crate::web::limits::limit;
+    const NAME: &str = "web::tests::files::the_file_process_starts_no_other_process";
+    let start = || std::process::Command::new("/usr/bin/true").status();
+    if let Some(work) = std::env::var_os("LOBSTER_TEST_WORK") {
+        assert!(start().unwrap().success(), "without the limit, it works");
+        limit(if work == "read" { Work::Read } else { Work::Write }).unwrap();
+        assert!(start().is_err());
+        println!("refused");
+        return;
+    }
+    for work in ["read", "write"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--nocapture"])
+            .env_clear()
+            .env("LOBSTER_TEST_WORK", work)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && text.contains("refused"), "{work}: {text}");
+    }
+}
+
 /// WEB-21: a process without its limits must not read a file.
 #[test]
 fn a_missing_limit_stops_the_file_process() {
@@ -329,7 +353,6 @@ async fn a_file_process_without_limits_saves_nothing() {
         assert_eq!(answer.status, 500, "{act}: {}", answer.body);
     }
     assert_eq!(web.rows(&anna, "items").await, json!([]));
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-17, WEB-26: a file belongs to the person who asked, and the cookie alone gets none.
