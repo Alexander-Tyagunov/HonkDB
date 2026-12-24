@@ -177,14 +177,15 @@ the machine: `aws s3 cp s3://$BUCKET/backups/NAME .`
 
 Only for step 6 of [deploy.md](deploy.md). An
 [Elastic IP](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html) is a fixed
-address. Use the addresses that need the server, and not `0.0.0.0/0`, for port 7600 if you can:
+address. Port 80 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For
+each other computer that needs the server, run the second command with its address. Do not open port 7600 with `0.0.0.0/0`:
 
 ```bash
 aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 80 --cidr 0.0.0.0/0
 ```
 
 ```bash
-aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr 0.0.0.0/0
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr $MY_IP/32
 ```
 
 ## Encrypt the database

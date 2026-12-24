@@ -58,6 +58,11 @@ az vm create --resource-group $RG --name lobster --location $LOCATION --image Ca
 ([vm create](https://learn.microsoft.com/en-us/cli/azure/vm)). The answer has `publicIpAddress`. The SSH name is
 `ubuntu@` and this address.
 
+**A limit of this guide:** each program on the machine can use the identity of the machine, also a program in a container.
+So someone who takes over a container can read and replace the backups, and read the key of step 8. Microsoft names
+[rules of a local firewall](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) against
+this, but this guide has no rule that was tested. Run no other containers on this machine.
+
 ## 3. The data disk
 
 On the machine. A name such as `sdc` can change at each start, but this link always goes to the data disk
@@ -143,6 +148,16 @@ identity of the machine
 sudo install -d -m 755 /etc/apt/keyrings && sudo curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o /etc/apt/keyrings/microsoft.asc
 ```
 
+Compare the fingerprint of the key before you go on:
+
+```bash
+gpg --show-keys --with-fingerprint /etc/apt/keyrings/microsoft.asc
+```
+
+It must be `BC52 8686 B50D 79E3 39D3 721C EB3E 94AD BE12 29CF`, as on
+[the page of Microsoft](https://learn.microsoft.com/en-us/linux/packages), which was read on 2026-12-24. Look there again: Microsoft
+can change the key. If they differ, delete the file and stop.
+
 ```bash
 printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\nSuites: noble\nComponents: main\nSigned-By: /etc/apt/keyrings/microsoft.asc\n' | sudo tee /etc/apt/sources.list.d/azure-cli.sources
 ```
@@ -151,7 +166,8 @@ printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\nSuite
 sudo apt-get update && sudo apt-get install -y azure-cli
 ```
 
-`noble` is Ubuntu 24.04. `apt` refuses a package that is not in a list with a signature of this key.
+`noble` is Ubuntu 24.04. With `Signed-By`, `apt` accepts from this source only lists that this key signed, and it compares
+each package with the checksum in the list. This does not protect you from a wrong key, so compare the fingerprint.
 
 Write `/etc/lobster/backup.conf` as root, with the name of your account:
 
@@ -175,14 +191,15 @@ Continue with step 4 of [deploy.md](deploy.md). To restore, copy a backup with y
 
 Only for step 6 of [deploy.md](deploy.md). The address of the machine is fixed, because it is of the type
 Standard ([addresses](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses)).
-Use the addresses that need the server, and not `'*'`, for port 7600 if you can:
+Port 80 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For more
+computers, write their addresses after it, with a space between them. Do not open port 7600 with `'*'`:
 
 ```bash
 az network nsg rule create --resource-group $RG --nsg-name lobster --name certificate --priority 110 --source-address-prefixes '*' --destination-port-ranges 80 --protocol Tcp --access Allow
 ```
 
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes '*' --destination-port-ranges 7600 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes $MY_IP/32 --destination-port-ranges 7600 --protocol Tcp --access Allow
 ```
 
 ## Encrypt the database

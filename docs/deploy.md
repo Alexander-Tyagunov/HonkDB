@@ -76,7 +76,7 @@ sudo docker version --format '{{.Server.Version}}'
 ```
 
 ```bash
-curl http://127.0.0.1:7600/readyz
+curl --noproxy 127.0.0.1 http://127.0.0.1:7600/readyz
 ```
 
 ## 3. Make a token and connect
@@ -164,7 +164,7 @@ You need a name in DNS that points to the machine. Give the machine a fixed addr
 is wrong after a stop. The guide of your cloud has the commands for the firewall. Port 80 must be open to
 all addresses, because Let's Encrypt looks at it from several places before it gives a free certificate
 ([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Open port 7600 only for the addresses that need
-it, if you know them.
+it, and never for all addresses.
 
 Certbot asks for an e-mail address and shows its terms:
 
