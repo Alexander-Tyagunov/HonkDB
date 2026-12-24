@@ -1,24 +1,32 @@
 //! Builds the syntax tree. It accepts common SQL spellings when their meaning is clear.
 
+use std::sync::Arc;
+
 use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Span, Stage};
 use super::lexer::{Token, tokenize};
+use super::params::Params;
 use crate::Value;
 use crate::error::InputError;
 
 type Result<T> = std::result::Result<T, InputError>;
 
 const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
+pub(crate) const TOO_DEEP: &str = "the expression is too deep";
 /// Deeper nesting could use all of the stack.
 const MAX_DEPTH: usize = 64;
-/// A chain such as `1 + 1 + 1` makes a tree with one level for each operator.
+/// A chain such as `1 + 1 + 1` makes a tree with one level for each operator. The type check, the
+/// plan, the calculation and the drop of a tree call themselves for each level.
+const MAX_HEIGHT: usize = 100;
 const MAX_OPERATORS: usize = 1000;
+/// A row goes from one stage to the next one in a call inside the earlier call.
+const MAX_STAGES: usize = 100;
 /// A hint for the time of a query.
 pub(super) const AS_OF: &str =
     "for example: orders as of \"2026-12-01\", as of today() - 7, or as of change 12";
 const MAX_LEN: usize = 64 * 1024;
 
-pub(crate) fn parse(text: &str) -> Result<Query> {
-    whole(text, Parser::query, "'|' and the next stage")
+pub(crate) fn parse(text: &str, params: &Params) -> Result<Query> {
+    read_all(text, Parser::query, "'|' and the next stage", Some(params))
 }
 
 /// Reads only an expression, as after `where`.
@@ -27,10 +35,23 @@ pub(crate) fn formula(text: &str) -> Result<Expr> {
 }
 
 pub(super) fn whole<T>(text: &str, read: fn(&mut Parser) -> Result<T>, next: &str) -> Result<T> {
+    read_all(text, read, next, None)
+}
+
+fn read_all<T>(
+    text: &str,
+    read: fn(&mut Parser) -> Result<T>,
+    next: &str,
+    params: Option<&Params>,
+) -> Result<T> {
     if text.len() > MAX_LEN {
         return Err(InputError::new(format!("the query is longer than {MAX_LEN} bytes")));
     }
-    let mut parser = Parser { tokens: tokenize(text)?, at: 0, depth: 0, operators: 0 };
+    let mut tokens = tokenize(text)?;
+    if let Some(params) = params {
+        params.fill(&mut tokens)?;
+    }
+    let mut parser = Parser { tokens, at: 0, depth: 0, operators: 0 };
     let whole = read(&mut parser)?;
     parser.eat(";");
     match parser.peek() {
@@ -81,6 +102,12 @@ impl Parser {
         let as_of = if self.is_word(0, "as") { Some(self.as_of()?) } else { None };
         let mut stages = Vec::new();
         while self.eat("|") {
+            if stages.len() == MAX_STAGES {
+                return Err(InputError::new(format!(
+                    "a query can have at most {MAX_STAGES} stages"
+                ))
+                .at(self.span()));
+            }
             stages.push(self.stage()?);
         }
         Ok(Query { source, as_of, stages })
@@ -94,6 +121,14 @@ impl Parser {
         if self.is_word(0, "change")
             && let Some((Token::Number(digits), _)) = self.tokens.get(self.at + 1)
             && let Ok(change) = digits.parse()
+        {
+            self.at += 2;
+            return Ok(AsOf::Change(change));
+        }
+        if self.is_word(0, "change")
+            && let Some((Token::Value(literal), _)) = self.tokens.get(self.at + 1)
+            && let Value::Int(change) = literal.value
+            && let Ok(change) = u64::try_from(change)
         {
             self.at += 2;
             return Ok(AsOf::Change(change));
@@ -178,6 +213,13 @@ impl Parser {
             self.at += 1;
             return Ok(n);
         }
+        if let Token::Value(literal) = self.peek()
+            && let Value::Int(n) = literal.value
+            && let Ok(n) = u64::try_from(n)
+        {
+            self.at += 1;
+            return Ok(n);
+        }
         Err(self.unexpected("a number of rows"))
     }
 
@@ -189,13 +231,14 @@ impl Parser {
     fn binary(&mut self, min_level: u8) -> Result<Expr> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err(InputError::new("the expression is too deep").at(self.span()));
+            return Err(self.too_deep());
         }
         let mut left = self.unary()?;
         loop {
             if min_level <= 3 && self.at_in() {
                 self.count_operator()?;
                 left = self.in_list(left)?;
+                self.check_height(&left)?;
                 continue;
             }
             let Some((op, level)) = self.operator().filter(|(_, level)| *level >= min_level) else {
@@ -204,14 +247,36 @@ impl Parser {
             self.count_operator()?;
             self.at += 1;
             let right = self.binary(level + 1)?;
+            if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                let mut all = vec![left, right];
+                while self.operator().is_some_and(|(next, _)| next == op) {
+                    self.count_operator()?;
+                    self.at += 1;
+                    all.push(self.binary(level + 1)?);
+                }
+                left = balanced(op, all);
+                self.check_height(&left)?;
+                continue;
+            }
             if level == 3 && self.operator().is_some_and(|(_, next)| next == 3) {
                 return Err(self.unexpected("'and' or 'or' between two comparisons"));
             }
             let span = left.span.start..right.span.end;
-            left = Expr { kind: ExprKind::Binary(op, Box::new(left), Box::new(right)), span };
+            left = Expr::new(ExprKind::Binary(op, Box::new(left), Box::new(right)), span);
+            self.check_height(&left)?;
         }
         self.depth -= 1;
+        // `not`, `-` and the parts of a call also make a level.
+        self.check_height(&left)?;
         Ok(left)
+    }
+
+    fn check_height(&self, expr: &Expr) -> Result<()> {
+        if expr.height > MAX_HEIGHT { Err(self.too_deep()) } else { Ok(()) }
+    }
+
+    fn too_deep(&self) -> InputError {
+        InputError::new(TOO_DEEP).at(self.span())
     }
 
     fn count_operator(&mut self) -> Result<()> {
@@ -259,6 +324,14 @@ impl Parser {
     fn in_list(&mut self, left: Expr) -> Result<Expr> {
         let negated = self.eat_word("not");
         self.at += 1;
+        if let Token::List(values) = self.peek() {
+            let (values, span) = (Arc::clone(values), self.span());
+            self.at += 1;
+            let item =
+                |literal: &Arc<_>| Expr::new(ExprKind::Literal(Arc::clone(literal)), span.clone());
+            let items = values.iter().map(item).collect();
+            return Ok(is_in(left, items, negated, span.end));
+        }
         let close = if self.eat("[") {
             "]"
         } else if self.eat("(") {
@@ -268,10 +341,7 @@ impl Parser {
         };
         let items = self.list(Self::expr)?;
         self.expect(close)?;
-        let span = left.span.start..self.previous_end();
-        let kind = ExprKind::In(Box::new(left), items);
-        let inside = Expr { kind, span: span.clone() };
-        Ok(if negated { Expr { kind: ExprKind::Not(Box::new(inside)), span } } else { inside })
+        Ok(is_in(left, items, negated, self.previous_end()))
     }
 
     fn unary(&mut self) -> Result<Expr> {
@@ -280,22 +350,23 @@ impl Parser {
             // `not a = b` is `not (a = b)`.
             let inner = self.binary(3)?;
             let span = start..inner.span.end;
-            return Ok(Expr { kind: ExprKind::Not(Box::new(inner)), span });
+            return Ok(Expr::new(ExprKind::Not(Box::new(inner)), span));
         }
         if self.eat("-") {
             let inner = self.binary(6)?;
             let span = start..inner.span.end;
-            return Ok(Expr { kind: ExprKind::Negate(Box::new(inner)), span });
+            return Ok(Expr::new(ExprKind::Negate(Box::new(inner)), span));
         }
         self.primary()
     }
 
     fn primary(&mut self) -> Result<Expr> {
         let span = self.span();
-        let literal = |value| ExprKind::Literal(value);
+        let literal = |value: Value<'static>| ExprKind::Literal(Arc::new(value.into()));
         let kind = match self.peek().clone() {
             Token::Text(text) => literal(Value::Str(text.into())),
             Token::Number(digits) => literal(number(&digits, &span)?),
+            Token::Value(literal) => ExprKind::Literal(literal),
             Token::Word(word) => match word.to_lowercase().as_str() {
                 "true" => literal(Value::Bool(true)),
                 "false" => literal(Value::Bool(false)),
@@ -312,7 +383,7 @@ impl Parser {
             _ => return Err(self.unexpected("a field or a value")),
         };
         self.at += 1;
-        Ok(Expr { kind, span })
+        Ok(Expr::new(kind, span))
     }
 
     fn path_or_call(&mut self) -> Result<Expr> {
@@ -334,7 +405,7 @@ impl Parser {
             }
             ExprKind::Path(path)
         };
-        Ok(Expr { kind, span: start..self.previous_end() })
+        Ok(Expr::new(kind, start..self.previous_end()))
     }
 
     pub(super) fn name(&mut self) -> Result<Name> {
@@ -390,13 +461,51 @@ impl Parser {
 
     pub(super) fn unexpected(&self, expected: &str) -> InputError {
         let found = match self.peek() {
+            Token::Param(name) => {
+                let error = InputError::new(format!("${name} works only as a value in a query"));
+                return error.at(self.span());
+            }
+            Token::Value(..) => "a parameter".to_owned(),
+            Token::List(_) => "a parameter with a list".to_owned(),
             Token::Word(w) | Token::Number(w) => format!("'{w}'"),
             Token::Text(t) => format!("text '{t}'"),
             Token::Symbol(s) => format!("'{s}'"),
             Token::End => "the end of the query".to_owned(),
         };
-        InputError::new(format!("expected {expected}, found {found}")).at(self.span())
+        let error = InputError::new(format!("expected {expected}, found {found}"));
+        match self.peek() {
+            Token::Text(_) => error.public(format!("expected {expected}, found a text")),
+            Token::Number(_) => error.public(format!("expected {expected}, found a number")),
+            _ => error,
+        }
+        .at(self.span())
     }
+}
+
+fn is_in(left: Expr, items: Vec<Expr>, negated: bool, end: usize) -> Expr {
+    let span = left.span.start..end;
+    let inside = Expr::new(ExprKind::In(Box::new(left), items), span.clone());
+    if negated { Expr::new(ExprKind::Not(Box::new(inside)), span) } else { inside }
+}
+
+/// Joins a chain of `and`, or one of `or`, in the same order and with few levels. A program can
+/// make a long chain.
+fn balanced(op: BinaryOp, mut all: Vec<Expr>) -> Expr {
+    while all.len() > 1 {
+        let mut parts = all.into_iter();
+        let mut joined = Vec::with_capacity(parts.len().div_ceil(2));
+        while let Some(left) = parts.next() {
+            joined.push(match parts.next() {
+                Some(right) => {
+                    let span = left.span.start..right.span.end;
+                    Expr::new(ExprKind::Binary(op, Box::new(left), Box::new(right)), span)
+                }
+                None => left,
+            });
+        }
+        all = joined;
+    }
+    all.remove(0)
 }
 
 fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
@@ -408,7 +517,8 @@ fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
         digits.parse().ok().map(Value::Int)
     };
     value.ok_or_else(|| {
-        InputError::new(format!("the number {digits} is too large")).at(span.clone())
+        let error = InputError::new(format!("the number {digits} is too large"));
+        error.public("a number is too large").at(span.clone())
     })
 }
 

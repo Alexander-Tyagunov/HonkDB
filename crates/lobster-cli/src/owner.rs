@@ -1,6 +1,6 @@
 //! The commands with which the owner of a database reads and changes its history.
 
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -10,6 +10,7 @@ use lobster_core::{
 };
 
 use crate::history::{DEFAULT_LINES, Request, setting};
+use crate::term;
 
 /// The arguments of `lobster history`.
 #[derive(Args)]
@@ -45,7 +46,7 @@ impl HistoryArgs {
                 writer.sign(BY, None);
                 writer.set_history(history)
             })?;
-            writeln!(io::stdout(), "{}", setting(history))?;
+            term::line(format_args!("{}", setting(history)))?;
             return Ok(());
         }
         let request = Request {
@@ -55,7 +56,7 @@ impl HistoryArgs {
             before: None,
             limit: Some(self.limit),
         };
-        writeln!(io::stdout(), "{}", request.answer(&db.read()?)?)?;
+        term::line(format_args!("{}", request.answer(&db.read()?)?))?;
         Ok(())
     }
 }
@@ -103,7 +104,7 @@ impl TriggerArgs {
         }
         for collection in &db.read()?.catalog().collections {
             for Trigger { name, rule } in &collection.triggers {
-                writeln!(io::stdout(), "{} {name}: {rule}", collection.name)?;
+                term::line(format_args!("{} {name}: {rule}", collection.name))?;
             }
         }
         Ok(())
@@ -135,7 +136,7 @@ impl ScheduleArgs {
                     writer.sign(BY, Some(&format!("schedule {action}")));
                     writer.try_schedule(&action)
                 })?;
-                writeln!(io::stdout(), "{name}: {writes} writes")?;
+                term::line(format_args!("{name}: {writes} writes"))?;
                 return Ok(());
             }
             anyhow::ensure!(self.remove || self.rule.is_some(), "give a rule, --run or --remove");
@@ -161,9 +162,10 @@ impl ScheduleArgs {
         for state in db.read()?.schedules(Timestamp::now())? {
             let next = state.next.map_or("never".into(), |next| next.to_string());
             let Schedule { name, rule } = state.schedule;
-            writeln!(io::stdout(), "{name}: {rule}\n  next run: {next}")?;
+            term::line(format_args!("{name}: {rule}"))?;
+            term::line(format_args!("  next run: {next}"))?;
             if let Some(error) = state.error {
-                writeln!(io::stdout(), "  the last run failed: {error}")?;
+                term::line(format_args!("  the last run failed: {error}"))?;
             }
         }
         Ok(())
@@ -205,7 +207,7 @@ impl RoleArgs {
             })?;
         }
         for Role { name, rule } in &db.read()?.catalog().roles {
-            writeln!(io::stdout(), "{name}: {rule}")?;
+            term::line(format_args!("{name}: {rule}"))?;
         }
         Ok(())
     }
@@ -237,7 +239,7 @@ pub fn zone(db: &Database, name: Option<&str>) -> Result<()> {
             writer.set_zone(zone)
         })?;
     }
-    writeln!(io::stdout(), "{}", db.read()?.catalog().zone()?.name())?;
+    term::line(format_args!("{}", db.read()?.catalog().zone()?.name()))?;
     Ok(())
 }
 
@@ -246,7 +248,7 @@ pub fn undo(db: &Database, change: u64) -> Result<()> {
         writer.sign(BY, None);
         writer.undo(change)
     })?;
-    writeln!(io::stdout(), "took back change {change}: {} records", records.len())?;
+    term::line(format_args!("took back change {change}: {} records", records.len()))?;
     Ok(())
 }
 
@@ -257,7 +259,7 @@ pub fn purge(db: &Database, collection: String, id: u64) -> Result<()> {
         writer.purge(&collection, id)
     })?;
     writeln!(
-        io::stdout(),
+        term::out(),
         "removed {name} {id} and its history. Backups and free space in the file can still have \
          its data: lobster upgrade writes a file without free space."
     )?;

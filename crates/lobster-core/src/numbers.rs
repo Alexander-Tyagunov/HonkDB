@@ -317,6 +317,7 @@ pub(crate) fn check_delete(collection: &Collection, id: u64, values: &[Value<'_>
     };
     let name = &collection.name;
     Err(InputError::new(format!("{name} {id} has the number {number}, so it cannot be deleted"))
+        .public(format!("{name} {id} has an automatic number, so it cannot be deleted"))
         .hint("the numbers would have a gap: mark the record instead, for example with a status 'void'"))
 }
 

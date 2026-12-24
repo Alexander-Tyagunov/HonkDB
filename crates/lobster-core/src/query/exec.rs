@@ -5,7 +5,7 @@
 
 use lobster_store::Direction;
 
-use super::bind::{Bound, Stage};
+use super::bind::{Bound, Column, Stage};
 use super::budget::{Budget, Work};
 use super::count;
 use super::expr::{Expr, Links, Row};
@@ -17,9 +17,22 @@ use crate::{Appointment, Choices, Collection, Field, File, Result, Value, keys};
 
 pub(super) type Values = Vec<Value<'static>>;
 
+/// Gets the rows of a query one after the other, so the result needs no memory.
+pub trait RowSink {
+    /// The columns, before the first row.
+    fn columns(&mut self, columns: &[Column]) -> Result<()>;
+
+    /// One row. An error stops the query.
+    fn row(&mut self, row: Vec<Value<'static>>) -> Result<()>;
+}
+
 /// The rows of a result.
 pub(crate) struct Output<'w> {
     pub(crate) rows: Vec<Values>,
+    /// Gets the rows in place of `rows`.
+    sink: Option<&'w mut dyn RowSink>,
+    /// The number of rows.
+    pub(crate) count: usize,
     /// `true` when the row limit stopped the query.
     pub(crate) truncated: bool,
     max_rows: usize,
@@ -57,10 +70,11 @@ pub(crate) fn execute<'w>(
     links: &Links<'_>,
     work: &'w mut Work,
     max_rows: usize,
+    sink: Option<&'w mut dyn RowSink>,
 ) -> Result<Output<'w>> {
     let mut operators = operators(&bound.stages);
     let Work { scanned, budget } = work;
-    let mut out = Output { rows: Vec::new(), truncated: false, max_rows, budget };
+    let mut out = Output { rows: Vec::new(), sink, count: 0, truncated: false, max_rows, budget };
     if access.count != Count::No {
         // The keys give the rows of the first stage, so the next stages get them directly.
         let rest = operators.get_mut(1..).unwrap_or_default();
@@ -282,11 +296,16 @@ pub(super) fn push(
     out: &mut Output<'_>,
 ) -> Result<bool> {
     let Some((first, rest)) = operators.split_first_mut() else {
-        if out.rows.len() >= out.max_rows {
+        if out.count >= out.max_rows {
             out.truncated = true;
             return Ok(false);
         }
         let row = row.to_values()?;
+        out.count += 1;
+        if let Some(sink) = &mut out.sink {
+            sink.row(row)?;
+            return Ok(true);
+        }
         out.budget.take(size_of_row(&[], &row))?;
         out.rows.push(row);
         return Ok(true);

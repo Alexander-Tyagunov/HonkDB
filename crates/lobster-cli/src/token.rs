@@ -19,6 +19,8 @@ use clap::{Subcommand, ValueEnum};
 use lobster_core::{Access, Date, sync_parent};
 use serde::{Deserialize, Serialize};
 
+use crate::term;
+
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
 const PREFIX: &str = "lob_";
 const MAX_NAME: usize = 64;
@@ -43,10 +45,10 @@ pub struct Token {
     /// A role of the database, which permits only some records. Then `role` is `write`, and a
     /// program that does not know this field refuses the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    only: Option<String>,
-    sha256: String,
+    pub only: Option<String>,
+    pub sha256: String,
     /// The last day, in UTC and as days after 1970-01-01.
-    last_day: Option<i32>,
+    pub last_day: Option<i32>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -79,7 +81,7 @@ pub enum Command {
 }
 
 pub fn run(command: Command) -> Result<()> {
-    let mut out = io::stdout();
+    let mut out = term::out();
     match command {
         Command::Add { db, name, role, days, no_end } => {
             let days = (!no_end).then_some(days);

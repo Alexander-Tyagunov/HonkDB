@@ -4,7 +4,7 @@ use crate::conditions::check_text;
 use crate::error::InputError;
 use crate::query::Formula;
 use crate::writer::Writer;
-use crate::{Catalog, Collection, Field, Result, Value, Zone};
+use crate::{Catalog, Collection, Error, Field, Result, Value, Zone};
 
 impl Catalog {
     /// Checks the types in the calculated defaults, and gives their fields and expressions.
@@ -17,14 +17,8 @@ impl Catalog {
             let Some(text) = &field.default_expression else { continue };
             let what = || format!("the default of '{}'", field.name);
             check_text(text, what)?;
-            let formula = Formula::default(self, collection, f, text).map_err(|error| {
-                // The place is in the expression and not in a query.
-                InputError {
-                    message: format!("{}: {}", what(), error.message),
-                    span: None,
-                    ..error
-                }
-            })?;
+            let formula = Formula::default(self, collection, f, text)
+                .map_err(|error| error.in_rule(what()))?;
             all.push((f, formula));
         }
         Ok(all)
@@ -98,13 +92,18 @@ impl Writer<'_> {
                 continue;
             }
             let field = &self.catalog.collections[c].fields[*f];
-            let wrong = |error: String| {
-                InputError::new(format!("the default of '{}': {error}", field.name))
-                    .hint(format!("correct the record, or give '{}' a value", field.name))
+            let wrong = |error: Error| match error {
+                Error::Input(error) => {
+                    let hint = format!("correct the record, or give '{}' a value", field.name);
+                    Error::from(
+                        error.in_rule(format!("the default of '{}'", field.name)).hint(hint),
+                    )
+                }
+                other => other,
             };
             // The expression cannot use the id.
-            let value = formula.value(0, values).map_err(|error| wrong(error.to_string()))?;
-            values[*f] = field.take(value, zone).map_err(|error| wrong(error.to_string()))?;
+            let value = formula.value(0, values).map_err(wrong)?;
+            values[*f] = field.take(value, zone).map_err(|error| wrong(error.into()))?;
         }
         Ok(())
     }

@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::{Date, Timestamp, Zone};
 
 /// A local time and its time zone.
@@ -49,6 +49,8 @@ impl Appointment {
         let wrong = || {
             let short: String = text.chars().take(100).collect();
             InputError::new(format!("'{short}' is not a valid appointment"))
+                .public("a value is not a valid appointment")
+                .code(ErrorCode::InvalidValue)
                 .hint("write an appointment as 2027-05-03T09:00[Europe/Paris]")
         };
         let (time, zone) = match text.strip_suffix(']') {
@@ -75,6 +77,7 @@ impl Appointment {
             let offset_fits = Timestamp::read(Timestamp::without_offset(time), Zone::UTC);
             if offset_fits != Some(local) {
                 return Err(InputError::new(format!("the offset is not that of {}", zone.name()))
+                    .code(ErrorCode::InvalidValue)
                     .hint("leave the offset out: 2027-05-03T09:00[Europe/Paris]"));
             }
             return Ok(Self { local, zone });

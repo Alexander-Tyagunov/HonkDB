@@ -11,9 +11,10 @@ use lobster_store::{
 use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::crypt::{self, Secret};
-use crate::error::InputError;
-use crate::query::{self, QueryOptions, QueryResult};
+use crate::error::{ErrorCode, InputError};
+use crate::query::{self, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
+use crate::repair::is_too_deep;
 use crate::roles::{Access, Limits};
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
@@ -39,7 +40,7 @@ pub(crate) enum Protect<'a> {
 /// An open database. A clone shares the same file.
 #[derive(Clone)]
 pub struct Database {
-    store: Store,
+    pub(crate) store: Store,
     /// The last decoded schema. A snapshot uses it only when the versions agree.
     catalog: Arc<Mutex<Arc<Catalog>>>,
     pub(crate) queue: Arc<Queue>,
@@ -210,7 +211,16 @@ impl Database {
         }
         let bytes = schema.get(CATALOG_KEY)?.ok_or_else(damaged_schema)?;
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
-        if catalog.validate().is_err() || catalog.version != version {
+        let valid = catalog.validate();
+        if let Err(error) = &valid
+            && is_too_deep(error)
+        {
+            // An earlier version had a higher limit. The file is good.
+            let hint =
+                "this version permits fewer levels. To see and remove it: lobster repair FILE";
+            return Err(InputError::new(&error.message).hint(hint).into());
+        }
+        if valid.is_err() || catalog.version != version {
             return Err(damaged_schema());
         }
         let catalog = Arc::new(catalog);
@@ -290,14 +300,26 @@ impl Snapshot {
     /// Fails for a client with a role.
     pub(crate) fn refuse_role(&self) -> Result<()> {
         match self.limits {
-            Some(_) => Err(InputError::new("a client with a role cannot read this").into()),
+            Some(_) => Err(InputError::new("a client with a role cannot read this")
+                .code(ErrorCode::NotAllowed)
+                .into()),
             None => Ok(()),
         }
     }
 
     /// Runs a LobsterQuery.
     pub fn query(&self, text: &str, options: &QueryOptions) -> Result<QueryResult> {
-        query::run(self, text, options)
+        query::run(self, text, options, None)
+    }
+
+    /// Runs a LobsterQuery and gives each row to `sink`. The result has no rows.
+    pub fn query_into(
+        &self,
+        text: &str,
+        options: &QueryOptions,
+        sink: &mut dyn RowSink,
+    ) -> Result<QueryResult> {
+        query::run(self, text, options, Some(sink))
     }
 
     pub(crate) fn tree(&self, name: &str) -> Result<Tree<'_>> {

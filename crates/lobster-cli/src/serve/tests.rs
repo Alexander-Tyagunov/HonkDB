@@ -14,18 +14,22 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
+use tokio_rustls::client::TlsStream;
 
 use super::api::App;
 use super::limits::Limits;
+use super::listen::Listeners;
 use super::tls::Tls;
 use super::{State, serve};
 use crate::token::{self, Role, Tokens};
 
+mod contract;
 mod documents;
+mod queries;
 
 struct Server {
     address: String,
@@ -48,6 +52,17 @@ impl Server {
     }
 
     async fn start_within(dir: PathBuf, db: Database, tls: Option<Tls>, limits: Limits) -> Self {
+        let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        Self::start_on(listeners, dir, db, tls, limits)
+    }
+
+    fn start_on(
+        listeners: Listeners,
+        dir: PathBuf,
+        db: Database,
+        tls: Option<Tls>,
+        limits: Limits,
+    ) -> Self {
         db.change(|writer| {
             let fields = json!([{ "name": "name", "type": "string", "required": true }]);
             writer.create_collection("items", serde_json::from_value(fields).unwrap())
@@ -57,11 +72,10 @@ impl Server {
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
         let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
+        let address = listeners.addresses().unwrap()[0].to_string();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
-            serve(listener, tls, app, async { drop(stopped.await) }).await.unwrap()
+            serve(listeners, tls, app, async { drop(stopped.await) }).await.unwrap()
         });
         Self { address, dir, db, tokens, stop: Mutex::new(Some(stop)), task }
     }
@@ -127,10 +141,16 @@ fn new_dir() -> PathBuf {
     dir
 }
 
+/// A new file has the name `a.txt` when the head has no other one.
 fn request(method: &str, path: &str, head: &str, body: &str) -> String {
+    let kind = match method {
+        "PUT" if head.contains("Lobster-File-Name") => "",
+        "PUT" => "Lobster-File-Name: a.txt\r\n",
+        _ => "Content-Type: application/json\r\n",
+    };
     format!(
-        "{method} {path} HTTP/1.1\r\nHost: db\r\nConnection: close\r\n\
-         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         {kind}Accept: application/json, text/event-stream\r\n\
          Content-Length: {}\r\n{head}\r\n{body}",
         body.len()
     )
@@ -160,7 +180,7 @@ async fn each_role_can_do_only_its_part() {
         ("POST", "/v1/write", r#"{"changes": []}"#, Role::Write),
         ("POST", "/v1/backup", "", Role::Admin),
         ("GET", "/v1/file?collection=papers&id=1&field=scan", "", Role::Read),
-        ("PUT", "/v1/file?collection=papers&id=1&field=scan&name=b.pdf", "two", Role::Write),
+        ("PUT", "/v1/file?collection=papers&id=1&field=scan", "two", Role::Write),
     ];
     for (method, path, body, needed) in cases {
         for role in [Role::Read, Role::Write, Role::Admin] {
@@ -170,14 +190,15 @@ async fn each_role_can_do_only_its_part() {
         }
         for head in ["", "Authorization: Bearer lob_0\r\n", "Authorization: Basic YTpi\r\n"] {
             let answer = exchange(server.connect().await, request(method, path, head, body));
-            assert_eq!(answer.await.0, 401, "{path} {head}");
+            // After 20 tries, a client with a wrong token must wait.
+            assert!([401, 429].contains(&answer.await.0), "{path} {head}");
         }
     }
     // Earlier data can have values that somebody deleted, so it needs the role of the history.
     let history = r#"{"changes": [{"op": "keep_history", "days": 30}]}"#;
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", history).await.0, 200);
     let earlier = r#"{"query": "items as of today()"}"#;
-    for (role, expected) in [(Role::Read, 400), (Role::Write, 200)] {
+    for (role, expected) in [(Role::Read, 403), (Role::Write, 200)] {
         let (status, answer) = server.send(role, "POST", "/v1/query", earlier).await;
         assert_eq!(status, expected, "{answer}");
         assert_eq!(answer.contains("cannot read earlier data"), role == Role::Read);
@@ -220,14 +241,28 @@ async fn a_file_is_only_a_download() {
     let put = async |path: &str, size: usize| {
         server.send(Role::Write, "PUT", path, &"x".repeat(size)).await
     };
-    let new = format!("{path}&name=big.txt");
-    assert_eq!(put(&new, 5 << 20).await.0, 200);
+    assert_eq!(put(path, 5 << 20).await.0, 200);
     assert_eq!(server.send(Role::Read, "GET", path, "").await.1.len(), 5 << 20);
-    assert_eq!(put(&new, MAX_FILE + 1).await.0, 413);
-    for wrong in [path.to_owned(), format!("{path}&name=..%2Fa"), format!("{path}9&name=a")] {
-        let (status, answer) = put(&wrong, 3).await;
-        assert_eq!(status, 400, "{wrong}: {answer}");
+    assert_eq!(put(path, MAX_FILE + 1).await.0, 413);
+    for (wrong, status) in [
+        (format!("{path}&name=secret.txt"), 400),
+        (format!("{path}&type=text"), 400),
+        (format!("{path}9"), 400),
+        (path.replace("id=1", "id=9"), 404),
+    ] {
+        let answer = put(&wrong, 3).await;
+        assert_eq!(answer.0, status, "{wrong}: {answer:?}");
+        assert!(!answer.1.contains("secret"));
     }
+    for name in ["..%2Fa", "a%0D%0ASet-Cookie:%20b", "%00", "%GG", "%FF", "%2E%2E", "a%5Cb", ""] {
+        let head = format!("{}Lobster-File-Name: {name}\r\n", server.login(Role::Write));
+        let answer = exchange(server.connect().await, request("PUT", path, &head, "x")).await;
+        assert_eq!(answer.0, 400, "{name}: {answer:?}");
+        assert!(answer.1.contains("invalid_request"), "{answer:?}");
+    }
+    let twice = format!("{}{}", server.login(Role::Write), "Lobster-File-Name: a\r\n".repeat(2));
+    let answer = exchange(server.connect().await, request("PUT", path, &twice, "x")).await;
+    assert_eq!(answer.0, 400);
     assert_eq!(server.send(Role::Read, "GET", "/v1/file?id=1", "").await.0, 400);
     // There is one place for files, and it comes back after each request.
     for _ in 0..10 {
@@ -239,11 +274,11 @@ async fn a_file_is_only_a_download() {
     let read = rpc("tools/call", &json!({ "name": "read_file", "arguments": place }));
     let answer = server.send(Role::Read, "POST", "/mcp", &read).await.1;
     assert!(answer.contains("is larger than"), "{answer}");
-    assert_eq!(put(&format!("{path}&name=a.txt"), 3).await.0, 200);
+    assert_eq!(put(path, 3).await.0, 200);
     let answer = server.send(Role::Read, "POST", "/mcp", &read).await.1;
     assert!(answer.contains(r#"\"text\":\"xxx\""#), "{answer}");
     // As text, each of these bytes would need six in JSON.
-    let answer = server.send(Role::Write, "PUT", &format!("{path}&name=a.txt"), "\u{1}").await;
+    let answer = server.send(Role::Write, "PUT", path, "\u{1}").await;
     assert_eq!(answer.0, 200);
     let answer = server.send(Role::Read, "POST", "/mcp", &read).await.1;
     assert!(answer.contains(r#"\"content\":\"AQ==\""#), "{answer}");
@@ -308,7 +343,7 @@ async fn a_long_query_stops_and_the_others_continue() {
     for _ in 0..20 {
         let long = r#"{"query": "items | where name != \"b\" | sort name | take 1"}"#;
         let (status, answer) = server.send(Role::Read, "POST", "/v1/query", long).await;
-        assert_eq!(status, 400, "{answer}");
+        assert_eq!(status, 422, "{answer}");
         assert!(answer.contains("the query took more than"), "{answer}");
         let short = r#"{"query": "items | take 1"}"#;
         assert_eq!(server.send(Role::Read, "POST", "/v1/query", short).await.0, 200);
@@ -366,7 +401,7 @@ async fn a_write_follows_the_rules_and_shows_the_defaults() {
         { "op": "insert", "collection": "users", "record": { "email": "a@x", "plan": "pro" } }
     ]))
     .await;
-    assert_eq!(status, 400);
+    assert_eq!(status, 409);
     assert!(body.contains("users 1 and users 3 have the same 'email'"), "{body}");
     let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
     assert!(text.contains("email: string, unique\n  plan: string = \"free\"\n"), "{text}");
@@ -414,7 +449,7 @@ async fn a_dry_run_shows_the_records_and_saves_nothing() {
     let (_, body) = write(Role::Write, true, many.into()).await;
     assert!(body.ends_with(r#""more":50}"#), "{body}");
     let wrong = json!([{ "op": "delete", "collection": "goods", "id": 9 }]);
-    assert_eq!(write(Role::Write, true, wrong).await.0, 400);
+    assert_eq!(write(Role::Write, true, wrong).await.0, 404);
     let query = r#"{"query": "goods | agg count(), sum(price)"}"#;
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", query).await;
     assert!(body.contains(r#""rows":[[2,99.9]]"#), "{body}");
@@ -432,7 +467,7 @@ async fn the_history_shows_the_token_and_only_the_owner_can_change_it() {
     let purge = one(json!({ "op": "purge", "collection": "items", "id": 1 }));
     for change in [&keep, &remove, &purge] {
         let (status, body) = write(Role::Write, change.clone()).await;
-        assert_eq!(status, 400);
+        assert_eq!(status, 403);
         assert!(body.contains("only the owner"), "{body}");
     }
     assert_eq!(write(Role::Admin, keep).await.0, 200);
@@ -534,7 +569,7 @@ async fn a_client_can_try_a_trigger_and_only_an_admin_can_save_it() {
     assert!(body.contains(ran), "{body}");
     assert!(body.contains(r#""id":2"#), "{body}");
     let (status, body) = write(Role::Write, json!([set]), false).await;
-    assert_eq!(status, 400);
+    assert_eq!(status, 403);
     assert!(body.contains("only the owner can save triggers"), "{body}");
     assert_eq!(write(Role::Admin, json!([set]), false).await.0, 200);
     let (_, body) = write(Role::Write, json!([lamp]), false).await;
@@ -556,7 +591,7 @@ async fn the_server_runs_a_scheduled_action_one_time() {
     let (status, body) = write(Role::Write, set.clone(), true).await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains(r#"{"schedule":"tick","writes":1,"changed":{"items":[1]}}"#), "{body}");
-    assert_eq!(write(Role::Write, set.clone(), false).await.0, 400);
+    assert_eq!(write(Role::Write, set.clone(), false).await.0, 403);
     assert_eq!(write(Role::Admin, set, false).await.0, 200);
     let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
     assert!(text.contains(&format!("schedule tick: {rule}\n  next run: ")), "{text}");
@@ -638,7 +673,7 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     };
     let rule = role("write items where name = me()");
     let (status, body) = server.send(Role::Write, "POST", "/v1/write", &rule).await;
-    assert!(status == 400 && body.contains("only the owner can set roles"), "{body}");
+    assert!(status == 403 && body.contains("only the owner can set roles"), "{body}");
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &rule).await.0, 200);
     assert_eq!(server.insert(Role::Admin, "unseen").await.0, 200);
 
@@ -651,7 +686,7 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     let write = async |body: Json| send("POST", "/v1/write", &body.to_string()).await;
     assert_eq!(write(insert("anna")).await.0, 200);
     let (status, body) = write(insert("bob")).await;
-    assert!(status == 400 && body.contains("cannot write this record"), "{body}");
+    assert!(status == 403 && body.contains("cannot write this record"), "{body}");
     let undo = json!({ "changes": [{ "op": "undo", "change": 1 }] });
     assert!(write(undo).await.1.contains("only insert, update and delete"));
 
@@ -661,13 +696,50 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     assert!(text.contains("items (only the records that your role shows)"), "{text}");
     assert!(!text.contains("papers") && !text.contains("role sales"), "{text}");
     assert_eq!(send("GET", "/v1/file?collection=papers&id=1&field=scan", "").await.0, 400);
-    let new = "/v1/file?collection=papers&id=1&field=scan&name=a";
+    let new = "/v1/file?collection=papers&id=1&field=scan";
     let (status, body) = send("PUT", new, "x").await;
     assert_eq!(status, 400);
     assert!(body.contains("unknown collection 'papers'") && !body.contains("scan"), "{body}");
-    assert_eq!(send("POST", "/v1/history", "{}").await.0, 400);
+    assert_eq!(send("POST", "/v1/history", "{}").await.0, 403);
+    // The database has a history and a trigger on another collection. No answer tells it.
+    let watch = json!({ "changes": [
+        { "op": "keep_history", "days": 30 },
+        { "op": "create_collection", "collection": "secret_log",
+          "fields": [{ "name": "name", "type": "string" }] },
+        { "op": "set_triggers", "collection": "items", "triggers": [
+            { "name": "watch", "rule": "on insert, update, delete do insert secret_log { name: \"x\" }" }] },
+    ] });
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &watch.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = server.insert(Role::Admin, "unseen").await;
+    assert!(body.contains(r#""change":"#) && body.contains("secret_log"), "{body}");
+    let own = |op: Json, dry_run: bool| json!({ "changes": [op], "dry_run": dry_run });
+    let record = json!({ "op": "insert", "collection": "items", "record": { "name": "anna" } });
+    // Record 4 is the one that the first insert saves.
+    for (path, id) in [("/v1/write", 2), ("/mcp", 4)] {
+        let update = json!({ "op": "update", "collection": "items", "id": id,
+            "record": { "name": "anna" } });
+        let delete = json!({ "op": "delete", "collection": "items", "id": id });
+        for (op, dry_run) in
+            [&record, &update, &delete].into_iter().flat_map(|op| [(op, true), (op, false)])
+        {
+            let mut body = own(op.clone(), dry_run).to_string();
+            if path == "/mcp" {
+                let arguments = own(op.clone(), dry_run);
+                body = rpc("tools/call", &json!({ "name": "write", "arguments": arguments }));
+            }
+            let (status, text) = send("POST", path, &body).await;
+            assert_eq!(status, 200, "{text}");
+            let text = text.replace('\\', "");
+            assert!(text.contains(&format!("\"committed\":{}", !dry_run)), "{path}: {text}");
+            for hidden in ["\"change\"", "trigger", "watch", "secret_log"] {
+                assert!(!text.contains(hidden), "{path}, {hidden}: {text}");
+            }
+        }
+    }
+    assert_eq!(write(insert("anna")).await.0, 200);
     let earlier = r#"{"query": "items as of today()"}"#;
-    assert_eq!(send("POST", "/v1/query", earlier).await.0, 400);
+    assert_eq!(send("POST", "/v1/query", earlier).await.0, 403);
     assert_eq!(send("GET", "/metrics", "").await.0, 403);
     assert_eq!(send("POST", "/v1/backup", "").await.0, 403);
 
@@ -687,15 +759,23 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
         assert!(!body.contains(wrong), "{tool}: {body}");
     }
 
+    // The answer to a file has no number of a change either. The owner gets it.
+    let papers = role("write papers");
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &papers).await.0, 200);
+    let (status, body) = send("PUT", new, "x").await;
+    assert!(status == 200 && body.ends_with(r#"{"committed":true}"#), "{body}");
+    let (_, body) = server.send(Role::Admin, "PUT", new, "y").await;
+    assert!(body.contains(r#""change":"#), "{body}");
+
     // A role that can only read has no write tool, and a role that is gone can do nothing.
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &role("read items")).await.0, 200);
     assert!(!send("POST", "/mcp", &list).await.1.contains(r#""name":"write""#));
-    assert_eq!(write(insert("anna")).await.0, 400);
+    assert_eq!(write(insert("anna")).await.0, 403);
     let none = json!({ "changes": [{ "op": "set_roles", "roles": [] }] }).to_string();
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &none).await.0, 200);
     let (status, body) = send("POST", "/v1/query", count).await;
-    assert!(status == 400 && body.contains("has no role 'sales'"), "{body}");
-    assert_eq!(write(insert("anna")).await.0, 400);
+    assert!(status == 403 && body.contains("has no role 'sales'"), "{body}");
+    assert_eq!(write(insert("anna")).await.0, 403);
     server.stop().await;
 }
 
@@ -714,7 +794,8 @@ async fn a_removed_token_stops_at_once() {
 async fn slow_and_large_requests_end() {
     let server = Server::start().await;
     let start = Instant::now();
-    let half = format!("POST /v1/query HTTP/1.1\r\nHost: a\r\n{}", server.login(Role::Read));
+    let half =
+        format!("POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\n{}", server.login(Role::Read));
     // A head that never ends, a body that never comes, and a connection without a request.
     let (head, body, idle) = tokio::join!(
         exchange(server.connect().await, &half),
@@ -745,7 +826,8 @@ async fn a_request_without_a_body_cannot_announce_one() {
     let mut open = Vec::new();
     for path in ["/healthz", "/readyz"].repeat(8) {
         let mut stream = server.connect().await;
-        let head = format!("GET {path} HTTP/1.1\r\nHost: a\r\nContent-Length: 4194304\r\n\r\n");
+        let head =
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4194304\r\n\r\n");
         stream.write_all(head.as_bytes()).await.unwrap();
         let mut status = [0; 12];
         stream.read_exact(&mut status).await.unwrap();
@@ -774,7 +856,7 @@ async fn a_query_that_needs_too_much_memory_fails_alone() {
     let send = |body| server.send(Role::Read, "POST", "/v1/query", body);
     let (first, second, other) = tokio::join!(send(&large), send(&large), send(&small));
     for (status, answer) in [first, second] {
-        assert_eq!(status, 400, "{answer}");
+        assert_eq!(status, 422, "{answer}");
         assert!(answer.contains("memory"), "{answer}");
     }
     assert_eq!(other.0, 200);
@@ -805,7 +887,7 @@ async fn a_file_keeps_its_place_until_the_client_has_it() {
     add_paper(&server.db);
     let path = "/v1/file?collection=papers&id=1&field=scan";
     let large = "x".repeat(MAX_FILE);
-    let put = server.send(Role::Write, "PUT", &format!("{path}&name=a"), &large).await;
+    let put = server.send(Role::Write, "PUT", path, &large).await;
     assert_eq!(put.0, 200);
     // There is one place. This client does not read, so the next one must wait until it is gone.
     let mut slow = server.connect().await;
@@ -923,6 +1005,13 @@ async fn tls_works_and_takes_a_new_certificate() {
     let db = Database::create(dir.join("shop.lobster")).unwrap();
     let server = Server::start_with(dir, db, Some(tls)).await;
     assert_eq!(tls_health(&server, &first).await, Some(200));
+    // The name in the certificate is a name of the server.
+    let head = server.login(Role::Read);
+    for (host, status) in [("db.example", 200), ("DB.example:7600", 200), ("a.example", 421)] {
+        let text = request("GET", "/v1/info", &head, "").replace("127.0.0.1", host);
+        let stream = tls_connect(&server, &first).await.unwrap();
+        assert_eq!(exchange(stream, text).await.0, status, "{host}");
+    }
     // Without TLS, there is no answer in HTTP.
     let mut plain = server.connect().await;
     plain.write_all(request("GET", "/healthz", "", "").as_bytes()).await.unwrap();
@@ -942,8 +1031,17 @@ async fn tls_works_and_takes_a_new_certificate() {
     server.stop().await;
 }
 
-/// Trusts only this certificate. Returns the status, or `None` when the handshake fails.
+/// Returns the status, or `None` when the handshake fails.
 async fn tls_health(server: &Server, certificate: &CertificateDer<'static>) -> Option<u16> {
+    let stream = tls_connect(server, certificate).await?;
+    Some(exchange(stream, request("GET", "/healthz", "", "")).await.0)
+}
+
+/// Trusts only this certificate.
+async fn tls_connect(
+    server: &Server,
+    certificate: &CertificateDer<'static>,
+) -> Option<TlsStream<TcpStream>> {
     let mut roots = RootCertStore::empty();
     roots.add(certificate.clone()).unwrap();
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -954,6 +1052,5 @@ async fn tls_health(server: &Server, certificate: &CertificateDer<'static>) -> O
         .with_no_client_auth();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let name = ServerName::try_from("db.example").unwrap();
-    let stream = connector.connect(name, server.connect().await).await.ok()?;
-    Some(exchange(stream, request("GET", "/healthz", "", "")).await.0)
+    connector.connect(name, server.connect().await).await.ok()
 }

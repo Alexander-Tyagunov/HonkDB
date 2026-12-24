@@ -173,12 +173,7 @@ fn bind_computed(
             Some(ty) => Ok((bound, ty, binder.uses_clock)),
         }
     };
-    bind().map_err(|error| InputError {
-        message: format!("the computed field '{}': {}", field.name, error.message),
-        // The place is in the text of the field and not in a query.
-        span: None,
-        ..error
-    })
+    bind().map_err(|error| error.in_rule(format!("the computed field '{}'", field.name)))
 }
 
 impl<'c> Binder<'c> {

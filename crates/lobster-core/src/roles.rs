@@ -12,7 +12,7 @@ use lobster_store::Feature;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::validate_name;
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::query::{Formula, grants};
 use crate::record::Reader;
 use crate::triggers::MAX_RULE;
@@ -88,7 +88,8 @@ impl Limits {
         if self.grants.get(name).is_some_and(|granted| granted.write.is_some()) {
             return Ok(());
         }
-        Err(InputError::new(format!("the role '{}' cannot write {name}", self.role)))
+        Err(InputError::new(format!("the role '{}' cannot write {name}", self.role))
+            .code(ErrorCode::NotAllowed))
     }
 
     /// Returns `true` when the client can write a record with these values.
@@ -130,6 +131,7 @@ impl Catalog {
         let role = role.ok_or_else(|| {
             // The other names are not for this client.
             InputError::new(format!("the database has no role '{}'", access.role))
+                .code(ErrorCode::NotAllowed)
         })?;
         let mut found: BTreeMap<String, [Option<Option<Formula>>; 2]> = BTreeMap::new();
         for grant in grants(&role.rule).map_err(|error| role.wrong(error))? {
@@ -178,8 +180,7 @@ impl Catalog {
 
 impl Role {
     fn wrong(&self, error: InputError) -> InputError {
-        let message = format!("the role '{}': {}", self.name, error.message);
-        InputError { message, span: None, ..error }
+        error.in_rule(format!("the role '{}'", self.name))
     }
 }
 
@@ -236,7 +237,8 @@ impl Writer<'_> {
         if self.limits_now().is_none() {
             return Ok(());
         }
-        let error = InputError::new("a client with a role cannot choose the id of a new record");
+        let error = InputError::new("a client with a role cannot choose the id of a new record")
+            .code(ErrorCode::NotAllowed);
         Err(error.hint("leave the id out: the answer has it").into())
     }
 
@@ -281,7 +283,7 @@ impl Writer<'_> {
             if limits.catalog.collection(target).is_err() {
                 let error = format!("the role '{}' cannot set '{}'", limits.role, field.name);
                 let hint = format!("it is a link to {target}, which the role cannot read");
-                return Err(InputError::new(error).hint(hint).into());
+                return Err(InputError::new(error).code(ErrorCode::NotAllowed).hint(hint).into());
             }
             self.change.links.push((c, id, f, *to as u64));
         }
@@ -294,13 +296,18 @@ impl Writer<'_> {
             return Ok(());
         }
         let error = format!("the role '{}' cannot write this record of {name}", limits.role);
-        Err(InputError::new(error).hint("lobster describe shows the owner its rule").into())
+        Err(InputError::new(error)
+            .code(ErrorCode::NotAllowed)
+            .hint("lobster describe shows the owner its rule")
+            .into())
     }
 
     /// Refuses what only a client without a role can do.
     pub(crate) fn refuse_role(&self, what: &str) -> Result<()> {
         match self.change.limits {
-            Some(_) => Err(InputError::new(format!("a client with a role cannot {what}")).into()),
+            Some(_) => Err(InputError::new(format!("a client with a role cannot {what}"))
+                .code(ErrorCode::NotAllowed)
+                .into()),
             None => Ok(()),
         }
     }

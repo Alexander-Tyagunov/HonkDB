@@ -81,7 +81,7 @@ struct Done {
     error: Option<String>,
 }
 
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     format!("schedule/{name}")
 }
 
@@ -131,8 +131,7 @@ impl Catalog {
 
 impl Schedule {
     fn wrong(&self, error: InputError) -> InputError {
-        let message = format!("the scheduled action '{}': {}", self.name, error.message);
-        InputError { message, span: None, ..error }
+        error.in_rule(format!("the scheduled action '{}'", self.name))
     }
 }
 

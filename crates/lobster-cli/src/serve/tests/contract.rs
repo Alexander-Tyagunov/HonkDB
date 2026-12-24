@@ -1,0 +1,327 @@
+//! What the contract in `docs/api` promises: names, limits for each client, and answers.
+
+use std::net::{Ipv6Addr, SocketAddr};
+
+use tokio::net::TcpListener;
+
+use super::*;
+
+/// Returns the head in small letters, and the body.
+async fn whole(server: &Server, request: String) -> (String, String) {
+    let mut stream = server.connect().await;
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut bytes = Vec::new();
+    let _ = stream.read_to_end(&mut bytes).await;
+    let text = String::from_utf8(bytes).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    (head.to_lowercase(), body.to_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_known_host_gets_an_answer() {
+    let server = Server::start().await;
+    let login = server.login(Role::Admin);
+    let ask = async |hosts: &str, path: &str| {
+        let text = format!("GET {path} HTTP/1.1\r\n{hosts}Connection: close\r\n{login}\r\n");
+        exchange(server.connect().await, text).await
+    };
+    let address = format!("Host: {}\r\n", server.address);
+    let port = server.address.rsplit(':').next().unwrap();
+    let name = format!("Host: LocalHost:{port}\r\n");
+    for host in ["Host: 127.0.0.1:1\r\n", "Host: [::1]\r\n", &address, &name] {
+        assert_eq!(ask(host, "/v1/info").await.0, 200, "{host}");
+    }
+    let two = "Host: 127.0.0.1\r\nHost: 127.0.0.1\r\n";
+    let dot = format!("Host: localhost.:{port}\r\n");
+    let below = format!("Host: a.localhost:{port}\r\n");
+    let others = ["Host: a.example\r\n", "Host: 127.0.0.1.a.example\r\n", "Host: \r\n", "", two];
+    let local = ["Host: localhost\r\n", "Host: localhost:1\r\n", &dot, &below];
+    for host in others.into_iter().chain(local) {
+        let (status, body) = ask(host, "/v1/info").await;
+        assert_eq!(status, 421, "{host}");
+        assert!(body.contains("wrong_host") && !body.contains("a.example"), "{body}");
+        // A program that looks at the health of a server uses each name.
+        assert_eq!(ask(host, "/healthz").await.0, 200, "{host}");
+    }
+    assert_eq!(ask("Host: 127.0.0.1\r\n", "http://a.example/v1/info").await.0, 421);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_answer_has_an_id_and_each_error_a_code() {
+    let server = Server::start().await;
+    let login = server.login(Role::Write);
+    let ask = async |method: &str, path: &str, head: &str, body: &str| {
+        whole(&server, request(method, path, head, body)).await
+    };
+    let mut ids = std::collections::HashSet::new();
+    let secret = r#"{"query": "items | where name = nmae"}"#;
+    let twice = format!("{login}{login}");
+    let page = format!("{login}Origin: null\r\n");
+    for (method, path, head, body, status, code) in [
+        ("GET", "/v1/info", &login, "", 200, ""),
+        ("GET", "/v2/info", &login, "", 404, "not_found"),
+        ("GET", "/v1/query", &login, "", 405, "method_not_allowed"),
+        ("GET", "/v1/info", &page, "", 403, "forbidden"),
+        ("GET", "/v1/info", &twice, "", 401, "unauthorized"),
+        ("GET", "/metrics", &login, "", 403, "forbidden"),
+        ("GET", "/v1/info?token=lob_1", &login, "", 400, "invalid_request"),
+        ("GET", "/v1/info?token=lob_1", &String::new(), "", 401, "unauthorized"),
+        ("POST", "/v1/query", &login, "{", 400, "invalid_request"),
+        ("POST", "/v1/query", &login, r#"{"query": "items", "x": 1}"#, 400, "invalid_request"),
+        ("POST", "/v1/query", &login, r#"{"query": "items |"}"#, 400, "invalid_query"),
+        ("POST", "/v1/query", &login, secret, 400, "unknown_name"),
+    ] {
+        let (head, body) = ask(method, path, head, body).await;
+        assert!(head.starts_with(&format!("http/1.1 {status} ")), "{path}: {head}");
+        for line in ["lobster-api-version: 1", "x-content-type-options: nosniff"] {
+            assert!(head.lines().any(|l| l == line), "{path}: {head}");
+        }
+        let id = head.lines().find_map(|line| line.strip_prefix("lobster-request-id: ")).unwrap();
+        assert!(id.len() == 32 && ids.insert(id.to_owned()), "{head}");
+        let body: Json = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["error"]["code"].as_str().unwrap_or_default(), code, "{body}");
+        assert!(!body.to_string().contains("lob_1"), "{body}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_has_values_only_on_request() {
+    let server = Server::start().await;
+    let changes = json!({ "changes": [
+        { "op": "create_collection", "collection": "bills", "fields": [
+            { "name": "code", "type": "string", "unique": true }, { "name": "day", "type": "date" }
+        ] },
+        { "op": "insert", "collection": "bills", "record": { "code": "SECRET" } },
+    ] });
+    let send = async |path: &str, extra: &str, body: &Json| {
+        let head = format!("{}{extra}", server.login(Role::Write));
+        exchange(server.connect().await, request("POST", path, &head, &body.to_string())).await
+    };
+    assert_eq!(send("/v1/write", "", &changes).await.0, 200);
+    let again = |record: Json| {
+        json!({ "changes": [
+            { "op": "delete", "collection": "bills", "id": 1 },
+            { "op": "insert", "collection": "bills", "record": { "code": "SECRET" } },
+            { "op": "insert", "collection": "bills", "record": record },
+        ] })
+    };
+    let param =
+        |value: Json| json!({ "query": "bills | where day = $day", "params": { "day": value } });
+    for (path, body, status, code, position) in [
+        ("/v1/write", again(json!({ "code": "SECRET" })), 409, "not_unique", None),
+        ("/v1/write", again(json!({ "day": "SECRET" })), 400, "invalid_value", Some(3)),
+        (
+            "/v1/query",
+            param(json!({ "type": "date", "value": "SECRET" })),
+            400,
+            "invalid_value",
+            None,
+        ),
+        ("/v1/query", param(json!("SECRET")), 400, "invalid_value", None),
+        ("/v1/query", param(json!({ "type": "SECRET", "value": 1 })), 400, "unknown_name", None),
+        (
+            "/v1/query",
+            param(json!({ "type": "money SECRET", "value": 1 })),
+            400,
+            "unknown_name",
+            None,
+        ),
+    ] {
+        let answer = send(path, "", &body).await;
+        assert_eq!(answer.0, status, "{answer:?}");
+        assert!(!answer.1.contains("SECRET"), "{answer:?}");
+        let error: Json = serde_json::from_str(&answer.1).unwrap();
+        assert_eq!(error["error"]["code"], code, "{answer:?}");
+        assert_eq!(error["error"]["position"].as_u64(), position, "{answer:?}");
+        let answer = send(path, "Lobster-Error-Values: yes\r\n", &body).await;
+        let error: Json = serde_json::from_str(&answer.1).unwrap();
+        assert!(error["error"]["detail"].as_str().unwrap().contains("SECRET"), "{answer:?}");
+    }
+    server.stop().await;
+}
+
+/// A client that uploads slowly has only its own share of the memory.
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_uploads_of_one_token_do_not_stop_the_others() {
+    let server = Server::start().await;
+    let mut open = Vec::new();
+    for _ in 0..40 {
+        let mut stream = server.connect().await;
+        let head = format!(
+            "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Content-Length: 4194304\r\n\r\n{{",
+            server.login(Role::Read)
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        open.push(stream);
+    }
+    sleep(Duration::from_millis(100)).await;
+    let query = r#"{"query": "items"}"#;
+    for role in [Role::Write, Role::Admin] {
+        let start = Instant::now();
+        assert_eq!(server.send(role, "POST", "/v1/query", query).await.0, 200);
+        assert!(start.elapsed() < Duration::from_millis(500), "{role:?}");
+    }
+    drop(open);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_has_a_rate_and_a_wrong_one_must_wait() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let mut limits = Limits::new(256 << 20);
+    limits.rate = 5;
+    let server = Server::start_within(dir, db, None, limits).await;
+    let mut limited = 0;
+    for _ in 0..30 {
+        let answer = whole(&server, request("GET", "/v1/info", &server.login(Role::Read), ""));
+        let (head, body) = answer.await;
+        if head.starts_with("http/1.1 429") {
+            assert!(head.contains("retry-after: 1") && body.contains("rate_limited"), "{head}");
+            limited += 1;
+        }
+    }
+    assert!(limited >= 10, "{limited}");
+    let wrong = request("GET", "/v1/info", "Authorization: Bearer lob_0\r\n", "");
+    let mut refused = 0;
+    for _ in 0..60 {
+        let status = exchange(server.connect().await, &wrong).await.0;
+        assert!([401, 429].contains(&status));
+        refused += u32::from(status == 429);
+    }
+    assert!(refused >= 20, "{refused}");
+    // Others behind the same proxy have a valid token.
+    assert_eq!(server.send(Role::Admin, "GET", "/v1/info", "").await.0, 200);
+    server.stop().await;
+}
+
+/// All clients behind one proxy have the same address.
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_tokens_never_stop_a_valid_one() {
+    let server = Server::start().await;
+    let routes = [("GET", "/v1/info"), ("GET", "/v1/describe"), ("POST", "/v1/query")];
+    for i in 0..1000 {
+        let (method, path) = routes[i % routes.len()];
+        let wrong = request(method, path, &format!("Authorization: Bearer lob_{i}\r\n"), "");
+        let status = exchange(server.connect().await, &wrong).await.0;
+        match i {
+            0..20 => assert_eq!(status, 401, "try {i}"),
+            20..25 => assert_eq!(status, 429, "try {i}"),
+            _ => assert!([401, 429].contains(&status), "try {i}: {status}"),
+        }
+        if i % 10 == 0 {
+            assert_eq!(server.send(Role::Read, "GET", "/v1/info", "").await.0, 200, "try {i}");
+        }
+    }
+    server.stop().await;
+}
+
+/// The memory for answers is full, so the server has no place for a large one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_write_never_answers_busy() {
+    let server = Server::start().await;
+    let text = "x".repeat(4000);
+    for _ in 0..4 {
+        let changes = vec![insert(&text)["changes"][0].clone(); 1000];
+        let body = json!({ "changes": changes }).to_string();
+        assert_eq!(server.send(Role::Write, "POST", "/v1/write", &body).await.0, 200);
+    }
+    // These clients of the writer do not read their answers.
+    let mut slow = Vec::new();
+    for role in [Role::Read, Role::Write, Role::Admin] {
+        for _ in 0..2 {
+            let mut stream = server.connect().await;
+            let query = r#"{"query": "items", "max_rows": 4000}"#;
+            let query = request("POST", "/v1/query", &server.login(role), query);
+            stream.write_all(query.as_bytes()).await.unwrap();
+            slow.push(stream);
+        }
+    }
+    sleep(Duration::from_millis(700)).await;
+    let changes = vec![insert("a")["changes"][0].clone(); 5000];
+    let body = json!({ "changes": changes }).to_string();
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+    assert_eq!(status, 200, "{answer}");
+    let answer: Json = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["inserted_ids"].as_array().unwrap().len(), 5000);
+    assert_eq!(server.count(), "9000");
+    drop(slow);
+    server.stop().await;
+}
+
+/// The client sends all of its body before it reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_can_read_why_its_large_request_failed() {
+    let server = Server::start().await;
+    let large = "a".repeat(20 << 20);
+    let login = server.login(Role::Write);
+    let chunked = format!(
+        "POST /v1/write HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{login}\
+         Transfer-Encoding: chunked\r\n\r\n{:x}\r\n{large}\r\n0\r\n\r\n",
+        large.len()
+    );
+    for (text, status) in [
+        (request("POST", "/v1/write", &login, &large), 413),
+        (chunked, 413),
+        (request("POST", "/v1/write", "", &large), 401),
+        (request("POST", "/v1/describe", &login, &large), 405),
+    ] {
+        let mut stream = server.connect().await;
+        stream.write_all(text.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        assert_eq!(answer.get(9..12), Some(status.to_string().as_str()), "{answer}");
+        assert!(answer.ends_with("}}"), "{answer}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_tells_only_its_name() {
+    let server = Server::start().await;
+    let answer = server.send(Role::Admin, "POST", "/v1/backup", "").await.1;
+    let answer: Json = serde_json::from_str(&answer).unwrap();
+    let name = answer["file"].as_str().unwrap();
+    assert!(name.starts_with("shop-") && !name.contains(['/', '\\']), "{name}");
+    server.stop().await;
+}
+
+/// IPv6 comes after the start, and nobody or another program has the port there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_takes_the_address_of_ipv6_later_or_stops() {
+    let start = async || {
+        let without = |address: SocketAddr| async move {
+            match address.ip().is_ipv6() {
+                true => Err(io::ErrorKind::AddrNotAvailable.into()),
+                false => TcpListener::bind(address).await,
+            }
+        };
+        let listeners = Listeners::with("127.0.0.1:0".parse().unwrap(), without).await.unwrap();
+        assert!(listeners.is_without_ipv6);
+        let port = listeners.addresses().unwrap()[0].port();
+        let dir = new_dir();
+        let db = Database::create(dir.join("shop.lobster")).unwrap();
+        (port, listeners, dir, db)
+    };
+    let (port, listeners, dir, db) = start().await;
+    let server = Server::start_on(listeners, dir, db, None, Limits::new(256 << 20));
+    let mut answer = None;
+    for _ in 0..100 {
+        sleep(Duration::from_millis(20)).await;
+        if let Ok(stream) = TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await {
+            answer = Some(exchange(stream, request("GET", "/healthz", "", "")).await.0);
+            break;
+        }
+    }
+    assert_eq!(answer, Some(200));
+    server.stop().await;
+
+    let (port, listeners, dir, db) = start().await;
+    let _other = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await.unwrap();
+    let server = Server::start_on(listeners, dir, db, None, Limits::new(256 << 20));
+    let state = timeout(Duration::from_secs(10), server.task).await.unwrap();
+    assert_eq!(state.unwrap(), State::Taken);
+    fs::remove_dir_all(&server.dir).unwrap();
+}

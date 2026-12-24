@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::ops::Range;
 
 /// The result type of this crate.
@@ -15,6 +16,61 @@ pub enum Error {
     Input(#[from] InputError),
 }
 
+/// The kind of an [`InputError`], for a program that must decide what to do next. The message is
+/// for people and agents, and it can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ErrorCode {
+    /// Another problem in the input.
+    #[default]
+    InvalidInput,
+    /// A collection, a field, a function or another name does not exist, or the client cannot see it.
+    UnknownName,
+    /// A value does not fit the type of its field.
+    InvalidValue,
+    /// The record does not exist, or the client cannot see it.
+    RecordNotFound,
+    /// A record has this id already.
+    IdExists,
+    /// Another record has a value that only one can have.
+    NotUnique,
+    /// A required field has no value.
+    Required,
+    /// A link points to a record that does not exist.
+    BrokenLink,
+    /// A record breaks a check of its collection.
+    CheckFailed,
+    /// The client has no right to do this.
+    NotAllowed,
+    /// The query needs too much memory.
+    QueryTooLarge,
+    /// The query needs too much time.
+    QueryTimeout,
+    /// The caller stopped the query.
+    Canceled,
+}
+
+impl ErrorCode {
+    /// The name in JSON, for example `not_unique`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::InvalidInput => "invalid_input",
+            Self::UnknownName => "unknown_name",
+            Self::InvalidValue => "invalid_value",
+            Self::RecordNotFound => "record_not_found",
+            Self::IdExists => "id_exists",
+            Self::NotUnique => "not_unique",
+            Self::Required => "required",
+            Self::BrokenLink => "broken_link",
+            Self::CheckFailed => "check_failed",
+            Self::NotAllowed => "not_allowed",
+            Self::QueryTooLarge => "query_too_large",
+            Self::QueryTimeout => "query_timeout",
+            Self::Canceled => "canceled",
+        }
+    }
+}
+
 /// A problem in a query, a record or a name, with a hint that tells how to correct it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}{}", hint.as_ref().map(|h| format!(" ({h})")).unwrap_or_default())]
@@ -25,12 +81,32 @@ pub struct InputError {
     pub hint: Option<String>,
     /// The byte range in the query text.
     pub span: Option<Range<usize>>,
+    /// The kind of the problem.
+    pub code: ErrorCode,
+    /// The number of the change with the problem in a list of changes, starting with 1.
+    pub position: Option<NonZeroU32>,
+    /// The message without the values of records, when the message has some.
+    pub(crate) public: Option<Box<str>>,
 }
 
 impl InputError {
     /// Makes an error with a message.
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into(), hint: None, span: None }
+        Self {
+            message: message.into(),
+            hint: None,
+            span: None,
+            code: ErrorCode::default(),
+            position: None,
+            public: None,
+        }
+    }
+
+    /// Sets the kind of the problem.
+    #[must_use]
+    pub fn code(mut self, code: ErrorCode) -> Self {
+        self.code = code;
+        self
     }
 
     /// Adds what the person or the agent can do.
@@ -40,12 +116,46 @@ impl InputError {
         self
     }
 
+    /// Gives the same message without the values of records and without text from a query.
+    #[must_use]
+    pub(crate) fn public(mut self, message: impl Into<String>) -> Self {
+        self.public = Some(message.into().into_boxed_str());
+        self
+    }
+
+    /// The message for a log or a program that must not get the values of records.
+    pub fn public_message(&self) -> &str {
+        self.public.as_deref().unwrap_or(&self.message)
+    }
+
+    /// Tells where the problem is: `place: message`.
+    #[must_use]
+    pub fn context(mut self, place: impl std::fmt::Display) -> Self {
+        self.message = format!("{place}: {}", self.message);
+        self.public = self.public.map(|message| format!("{place}: {message}").into());
+        self
+    }
+
+    /// Adds the number of the change with the problem, and that no change was saved.
+    #[must_use]
+    pub fn in_change(self, position: u32) -> Self {
+        let mut error = self.context(format_args!("change {position}"));
+        error.message.push_str("; nothing was saved");
+        error.public = error.public.map(|message| format!("{message}; nothing was saved").into());
+        error.position = NonZeroU32::new(position);
+        error
+    }
+
+    /// The same as [`Self::context`] for a problem in the text of a rule. The span is not a place in a query.
+    pub(crate) fn in_rule(self, place: impl std::fmt::Display) -> Self {
+        Self { span: None, ..self.context(place) }
+    }
+
     pub(crate) fn at(mut self, span: Range<usize>) -> Self {
         self.span.get_or_insert(span);
         self
     }
 
-    /// Reports a name that does not exist. The hint gives the nearest name or all names.
     /// An error for a name that is not there, with the most similar known name.
     pub fn unknown<'a>(what: &str, name: &str, known: impl IntoIterator<Item = &'a str>) -> Self {
         let known: Vec<&str> = known.into_iter().collect();
@@ -54,7 +164,7 @@ impl InputError {
             .map(|k| (edit_distance(name, k), *k))
             .filter(|(distance, k)| *distance <= k.len().max(name.len()) / 3 + 1)
             .min();
-        let error = Self::new(format!("unknown {what} '{name}'"));
+        let error = Self::new(format!("unknown {what} '{name}'")).code(ErrorCode::UnknownName);
         match nearest {
             Some((_, near)) => error.hint(format!("did you mean '{near}'?")),
             None if known.is_empty() => error.hint(format!("there is no {what} yet")),
