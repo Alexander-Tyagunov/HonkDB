@@ -53,6 +53,7 @@ Give an agent the smallest right that is sufficient:
 | `describe` | `collection` | collections, fields, links, rules and counts as text. A schema of more than 40,000 bytes comes as a list of names. Then ask for one collection |
 | `query` | `query`, `params`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
 | `read_file` | `collection`, `id`, `field`, `from` | a file of a record, as text or base64. `next` is the `from` of the next part, or null |
+| `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source` |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
 | `history` | `limit`, `before`, or `collection` and `id`, or `change` | who changed what |
 
