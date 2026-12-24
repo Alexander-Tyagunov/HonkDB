@@ -100,14 +100,15 @@ func TestSDK13_StoppedBeforeARepetition(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	server := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		got.Add(1)
+		w.Header().Set("Retry-After", "1") // The client waits at least this long.
 		w.WriteHeader(http.StatusServiceUnavailable)
 		time.AfterFunc(20*time.Millisecond, stop)
 	})
+	start := time.Now()
 	_, err := newClient(t, server.URL).Describe(ctx)
-	if err == nil {
-		t.Error("there is no error")
+	if took := time.Since(start); err == nil || took > 900*time.Millisecond {
+		t.Errorf("got %v after %v", err, took)
 	}
-	time.Sleep(time.Second)
 	if got.Load() != 1 {
 		t.Errorf("the server got %d requests", got.Load())
 	}
