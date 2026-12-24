@@ -77,6 +77,11 @@ export function showError(place, failure) {
   if (failure.hint) place.append(make("span", { className: "hint", textContent: failure.hint }));
 }
 
+/** Says that the server refused a change. After any other error it can have saved it, so nothing may send it again. */
+export const isRefused = ({ status }) => status !== 0 && status < 500;
+
+export const MAYBE_SAVED = "Look at the data before you try again: the change can be saved.";
+
 /** A place for an error, which a screen reader reads at once. */
 export function makeProblem() {
   const place = make("p", { className: "problem", hidden: true });

@@ -81,6 +81,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Ask a query | Runs a query. It never changes your data |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON |
+| New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
@@ -147,7 +148,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,records,edit,files}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,records,edit,files,collection}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an
