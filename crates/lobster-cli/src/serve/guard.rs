@@ -61,15 +61,16 @@ impl Hosts {
         {
             return true;
         }
+        // Only a name can end with a dot, and what follows the name must be the number of a port.
         let has_dot = name.host().ends_with('.');
+        let has_wrong_port = name.as_str() != name.host() && name.port_u16().is_none();
         let name = plain(name.host());
         let bare = name.trim_start_matches('[').trim_end_matches(']');
         let is_address = bare.parse::<IpAddr>().is_ok_and(|address| {
             let address = address.to_canonical();
             address.is_loopback() || local.is_some_and(|local| local.to_canonical() == address)
         });
-        // Only a name can end with a dot. An address with one is not an address.
-        if has_dot && bare.parse::<IpAddr>().is_ok() {
+        if has_wrong_port || has_dot && bare.parse::<IpAddr>().is_ok() {
             return false;
         }
         is_address
@@ -215,6 +216,8 @@ mod tests {
             "localhost.a.example",
             "127.0.0.1.",
             "127.0.0.1.:7600",
+            "127.0.0.1:x",
+            "127.0.0.1:99999",
             "127.0.0.1.a.example",
             "db.example.org",
             "10.0.0.8",
