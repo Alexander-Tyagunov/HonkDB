@@ -1,0 +1,183 @@
+//! Compares, saves and deletes the record of the panel, and writes its files on the disk.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::{fs, io};
+
+use lobster_core::{Collection, Database, File, Type, Value, write_copy};
+
+use crate::history;
+
+/// The text and the value of each field that the user saw before an edit. The text tells what the user
+/// changed. The value tells what somebody else changed, also a file with the same name and size.
+pub(super) type Start = Vec<(String, Value<'static>)>;
+
+/// The result of [`save`].
+#[derive(Debug, PartialEq)]
+pub(super) enum Saved {
+    Done(u64),
+    /// The record is not as the form knows it, and nothing is saved. These are its values now.
+    Changed(Vec<Value<'static>>),
+    /// Somebody deleted the record.
+    Gone,
+}
+
+/// Returns `true` when the user changed the field. In a new record, that is each field.
+pub(super) fn is_edited(
+    f: usize,
+    text: &str,
+    start: &Start,
+    files: &HashMap<usize, Option<File>>,
+) -> bool {
+    files.contains_key(&f) || start.get(f).is_none_or(|(old, _)| old != text)
+}
+
+/// Saves the fields that the user changed. An empty text is null.
+///
+/// The comparison with `start` is in the write transaction, so nobody can change the record between
+/// the comparison and the commit.
+pub(super) fn save(
+    db: &Database,
+    schema: &Collection,
+    id: Option<u64>,
+    draft: &[String],
+    start: &Start,
+    files: &HashMap<usize, Option<File>>,
+) -> lobster_core::Result<Saved> {
+    let zone = db.read()?.catalog().zone()?;
+    let mut changes = Vec::with_capacity(draft.len());
+    for (f, (field, text)) in schema.fields.iter().zip(draft).enumerate() {
+        if !is_edited(f, text, start, files) {
+            continue;
+        }
+        let value = if field.ty == Type::File {
+            let file = files.get(&f).cloned().flatten();
+            file.map_or(Value::Null, |file| Value::File(Box::new(file)))
+        } else if text.is_empty() {
+            Value::Null
+        } else {
+            Value::from_text(text, &field.ty, zone)?
+        };
+        changes.push((f, value));
+    }
+    let mut writer = db.write()?;
+    writer.sign(history::BY, None);
+    let id = match id {
+        Some(id) => {
+            let Some(record) = writer.full_record(&schema.name, id)? else {
+                return Ok(Saved::Gone);
+            };
+            // The computed fields come after the stored ones.
+            let now = record.into_iter().take(schema.fields.len()).map(|(_, value)| value);
+            let now: Vec<_> = now.collect();
+            if !now.iter().eq(start.iter().map(|(_, value)| value)) {
+                return Ok(Saved::Changed(now));
+            }
+            writer.update(&schema.name, id, &changes)?;
+            id
+        }
+        None => {
+            let mut values: Vec<_> = changes.into_iter().map(|(_, value)| value).collect();
+            writer.calculate_defaults(&schema.name, &mut values, |f| !draft[f].is_empty())?;
+            writer.insert(&schema.name, None, &values)?
+        }
+    };
+    writer.commit()?;
+    Ok(Saved::Done(id))
+}
+
+pub(super) fn delete(
+    db: &Database,
+    collection: &str,
+    id: u64,
+    is_purge: bool,
+) -> lobster_core::Result<()> {
+    let mut writer = db.write()?;
+    writer.sign(history::BY, None);
+    if is_purge {
+        writer.purge(collection, id)?;
+    } else {
+        writer.delete(collection, id)?;
+    }
+    writer.commit()
+}
+
+/// The dialog asked before it gave the name of a file that exists. That file stays until all of the
+/// new one is on the disk.
+pub(super) fn replace_with(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".part");
+    let part = path.with_file_name(name);
+    let result = write_copy(&part, content).and_then(|()| fs::rename(&part, path));
+    // A file of this name that was there before is not ours.
+    if result.as_ref().is_err_and(|error| error.kind() != io::ErrorKind::AlreadyExists) {
+        let _ = fs::remove_file(&part);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure must stop the test")]
+
+    use lobster_core::{Field, Zone};
+
+    use super::super::RecordPanel;
+    use super::*;
+
+    /// The form after a click on "Edit".
+    fn open(db: &Database, collection: &str, id: u64) -> RecordPanel {
+        let snapshot = db.read().unwrap();
+        let record = snapshot.get(collection, id).unwrap().unwrap();
+        let schema = snapshot.catalog().collection(collection).unwrap();
+        let values: Vec<_> =
+            schema.fields.iter().map(|field| record.value(&field.name).unwrap()).collect();
+        let mut panel = RecordPanel::new(collection.into(), id);
+        panel.edit(&values, Zone::UTC);
+        panel
+    }
+
+    #[test]
+    fn a_file_stays_until_the_user_changes_it() {
+        let dir =
+            std::env::temp_dir().join(format!("lobster-app-save-file-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.pdf"), "one").unwrap();
+        let db = Database::create(dir.join("a.lobster")).unwrap();
+        let fields = vec![Field::new("name", Type::String), Field::new("scan", Type::File)];
+        db.change(move |writer| writer.create_collection("bills", fields.clone())).unwrap();
+        let schema = db.read().unwrap().catalog().collection("bills").unwrap().clone();
+        let scan = |id| {
+            let snapshot = db.read().unwrap();
+            let file = snapshot.file("bills", id, "scan").ok()?;
+            Some((file.to_string(), snapshot.content(&file).unwrap()))
+        };
+        let one = File::from_disk(&dir.join("a.pdf"), None, None).unwrap();
+        let shown = one.to_string();
+        let draft = |name: &str| [name.to_owned(), shown.clone()];
+        let new = HashMap::from([(1, Some(one.clone()))]);
+        let saved = save(&db, &schema, None, &draft("a"), &Start::new(), &new).unwrap();
+        let Saved::Done(id) = saved else { panic!("{saved:?}") };
+        let change = |name: &str, files: &HashMap<usize, Option<File>>| {
+            let start = open(&db, "bills", id).start;
+            save(&db, &schema, Some(id), &draft(name), &start, files).unwrap()
+        };
+        assert_eq!(change("b", &HashMap::new()), Saved::Done(id));
+        assert_eq!(scan(id), Some(("a.pdf (3 bytes)".into(), b"one".to_vec())));
+        assert_eq!(change("b", &HashMap::from([(1, None)])), Saved::Done(id));
+        assert_eq!(scan(id), None);
+        db.check().unwrap();
+
+        // A copy on the disk is only for this user, also in place of an earlier file.
+        let copy = dir.join("a.pdf");
+        replace_with(&copy, b"two").unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"two");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert!(!dir.join("a.pdf.part").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
