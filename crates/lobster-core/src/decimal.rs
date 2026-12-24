@@ -24,7 +24,14 @@ impl Decimal {
 
     /// Converts to the nearest float.
     pub fn to_f64(self) -> f64 {
-        self.0 as f64 / ONE as f64
+        /// A float holds each whole number up to this one, so only the division rounds.
+        const MAX_EXACT: u128 = 1 << 53;
+        let quotient = self.0 as f64 / ONE as f64;
+        if self.0.unsigned_abs() <= MAX_EXACT {
+            return quotient;
+        }
+        // To round two times can give a neighbour of the nearest float.
+        self.to_string().parse().unwrap_or(quotient)
     }
 
     /// Returns the integer when there is nothing after the point.

@@ -134,12 +134,78 @@ async fn each_type_has_the_same_form_in_all_answers() {
     server.stop().await;
 }
 
+/// The field `part` of all records in `things`, as the text in the answer.
+async fn parts(server: &Server) -> Vec<String> {
+    let query = json!({ "query": "things | sort id | select part", "max_rows": 10_000 });
+    let query = query.to_string();
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/query", &query).await;
+    assert_eq!(status, 200, "{answer}");
+    let (_, rows) = answer.split_once(r#""rows":[["#).unwrap();
+    let (rows, _) = rows.split_once("]]").unwrap();
+    rows.split("],[").map(str::to_owned).collect()
+}
+
+fn bits(text: &str) -> u64 {
+    text.parse::<f64>().unwrap().to_bits()
+}
+
+/// Writes each value to its record again, on the condition that the record still has it.
+async fn write_again(server: &Server, texts: &[String]) {
+    let update = |(i, text): (usize, &String)| {
+        format!(
+            r#"{{"op":"update","collection":"things","id":"{}","expected":{{"part":{text}}},"record":{{"part":{text}}}}}"#,
+            i + 1
+        )
+    };
+    let changes: Vec<_> = texts.iter().enumerate().map(update).collect();
+    let body = format!(r#"{{"changes":[{}]}}"#, changes.join(","));
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+    assert_eq!(status, 200, "{answer:.500}");
+}
+
+/// Most of these are very large or very small. The start is fixed, so each run has the same ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn random_floats_come_back_and_are_the_expected_values() {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let random = std::iter::repeat_with(move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        f64::from_bits(state)
+    });
+    let values: Vec<f64> = random.filter(|v| v.is_finite()).take(5000).collect();
+    let (server, _) = server().await;
+    let line = |v: &f64| {
+        format!(r#"{{"op":"insert","collection":"things","record":{{"part":{v:e}}}}}"#) + "\n"
+    };
+    let body = "{}\n".to_owned() + &values.iter().map(line).collect::<String>();
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/load", &body).await;
+    assert_eq!(status, 200, "{answer:.500}");
+    let texts = parts(&server).await;
+    assert_eq!(texts.len(), values.len());
+    for (v, text) in values.iter().zip(&texts) {
+        assert_eq!(v.to_bits(), bits(text), "{v:e} came back as {text}");
+    }
+    write_again(&server, &texts).await;
+    assert_eq!(parts(&server).await, texts);
+
+    let list: Vec<_> =
+        texts[..500].iter().map(|t| format!(r#"{{"type":"float","value":{t}}}"#)).collect();
+    let query = "things | where part in $all | agg count()";
+    let body = format!(r#"{{"query":"{query}","params":{{"all":[{}]}}}}"#, list.join(","));
+    let (_, answer) = server.send(Role::Write, "POST", "/v1/query", &body).await;
+    assert!(answer.contains(r#""rows":[["500"]]"#), "{answer:.500}");
+    server.stop().await;
+}
+
 /// Without its feature `float_roundtrip`, `serde_json` can change the last digit of a float. The test
 /// reads the texts itself, because the library would make the same error two times.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_float_comes_back_with_the_same_bits() {
-    const TEXTS: [&str; 12] = [
+    const TEXTS: [&str; 14] = [
         "0.9452706955539223",
+        "0.19688968915087834",
+        "1.7e308",
         "0.38120423768821243",
         "968.7302436888135",
         "952.2914367995107",
@@ -161,17 +227,15 @@ async fn a_float_comes_back_with_the_same_bits() {
     let body = format!(r#"{{"changes":[{changes}]}}"#);
     let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
     assert_eq!(status, 200, "{answer}");
-    let query = json!({ "query": "things | select part" }).to_string();
-    let (status, answer) = server.send(Role::Write, "POST", "/v1/query", &query).await;
-    assert_eq!(status, 200, "{answer}");
-    let (_, rows) = answer.split_once(r#""rows":[["#).unwrap();
-    let (rows, _) = rows.split_once("]]").unwrap();
-    let rows: Vec<_> = rows.split("],[").collect();
-    assert_eq!(rows.len(), TEXTS.len(), "{answer}");
-    let bits = |text: &str| text.parse::<f64>().unwrap().to_bits();
-    for (sent, got) in TEXTS.into_iter().zip(rows) {
+    let texts = parts(&server).await;
+    assert_eq!(texts.len(), TEXTS.len());
+    for (sent, got) in TEXTS.into_iter().zip(&texts) {
         assert_eq!(bits(sent), bits(got), "{sent} came back as {got}");
     }
+    // The server writes the largest float with 309 digits, and must accept that too.
+    assert!(texts.iter().any(|text| text.len() == 309));
+    write_again(&server, &texts).await;
+    assert_eq!(parts(&server).await, texts);
     server.stop().await;
 }
 

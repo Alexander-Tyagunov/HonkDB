@@ -287,6 +287,7 @@ fn an_answer_has_a_limit_and_says_how_to_get_the_rest() {
 fn a_value_from_an_answer_goes_back_unchanged() {
     const BIG: &str = "9007199254740993";
     const PRICE: &str = "1234567890123.123456789";
+    const PART: f64 = 0.945_270_695_553_922_3;
     let mut client = Client::with_writes("values");
     let fields = json!([
         { "name": "n", "type": "int", "default": 9_007_199_254_740_993_u64 },
@@ -295,7 +296,7 @@ fn a_value_from_an_answer_goes_back_unchanged() {
         { "name": "other", "type": "link things" },
         { "name": "part", "type": "float" },
     ]);
-    let record = json!({ "price": PRICE, "cost": "24.50", "part": 1.5 });
+    let record = json!({ "price": PRICE, "cost": "24.50", "part": PART });
     let new = json!({ "op": "create_collection", "collection": "things", "fields": fields });
     client.write(&json!([new]));
     let saved =
@@ -308,7 +309,7 @@ fn a_value_from_an_answer_goes_back_unchanged() {
 
     let read = json!({ "query": "things | where id = 1 | select n, price, cost, part" });
     let row = client.json("query", &read)["rows"][0].clone();
-    assert_eq!(row, json!([BIG, PRICE, "24.50", 1.5]));
+    assert_eq!(row, json!([BIG, PRICE, "24.50", PART]));
     // The id and each value go into a new record and into a query as they came.
     let copy =
         json!({ "n": row[0], "price": row[1], "cost": row[2], "part": row[3], "other": "1" });
@@ -334,8 +335,10 @@ fn a_value_from_an_answer_goes_back_unchanged() {
     }
     let params = json!({ "n": BIG, "price": { "type": "decimal", "value": row[1] },
         "cost": { "type": "money EUR", "value": row[2] },
-        "other": { "type": "link things", "value": "1" }, "n": { "type": "int", "value": BIG } });
-    let same = "things | where n = $n and price = $price and cost = $cost and other = $other";
+        "other": { "type": "link things", "value": "1" }, "n": { "type": "int", "value": BIG },
+        "part": { "type": "float", "value": row[3] } });
+    let same = "things | where n = $n and price = $price and cost = $cost and other = $other \
+                and part = $part";
     let found = client.json("query", &json!({ "query": same, "params": params }));
     assert_eq!((&found["count"], &found["rows"][0][0]), (&json!(1), &json!("2")), "{found}");
 

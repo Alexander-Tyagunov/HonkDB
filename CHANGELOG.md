@@ -19,7 +19,10 @@ New in the server, see [the API](docs/api/README.md):
 
 Corrected:
 
-- A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change.
+- A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
+  could refuse an unchanged value, and the server refused the largest float in the form of its own answers.
+- A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
+  neighbour of it, and find nothing.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.
