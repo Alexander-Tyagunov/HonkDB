@@ -14,6 +14,8 @@ use serde_json::{Value as Json, json};
 const TEXT: &str = include_str!("../../../../docs/agent/docs.json");
 /// The most characters of a search. A question is shorter, and each word costs time.
 const MAX_SEARCH: usize = 200;
+/// The most characters of an address. A test checks that each address is shorter.
+const MAX_ADDRESS: usize = 200;
 const MAX_WORDS: usize = 20;
 const MAX_FOUND: usize = 5;
 /// The most bytes that a search shows of a section, in complete lines.
@@ -69,6 +71,10 @@ impl Request {
 
 impl Docs {
     fn read(&self, address: &str) -> Result<Json, InputError> {
+        if is_longer(address, MAX_ADDRESS) {
+            let error = InputError::new(format!("an address has at most {MAX_ADDRESS} characters"));
+            return Err(error.hint("use search to find the address of a section"));
+        }
         let find = |address: &str| self.sections.iter().find(|it| it.address == address);
         let section =
             find(address).or_else(|| find(self.moved.get(address)?)).ok_or_else(|| {
@@ -84,7 +90,7 @@ impl Docs {
     }
 
     fn search(&self, text: &str) -> Result<Json, InputError> {
-        if text.chars().count() > MAX_SEARCH {
+        if is_longer(text, MAX_SEARCH) {
             let error = InputError::new(format!("a search has at most {MAX_SEARCH} characters"));
             return Err(error.hint("use only the important words"));
         }
@@ -135,6 +141,11 @@ impl Docs {
             .collect();
         Ok(json!({ "version": self.version, "found": found }))
     }
+}
+
+/// Reads no more than `max` characters and one, however long the text is.
+fn is_longer(text: &str, max: usize) -> bool {
+    text.chars().nth(max).is_some()
 }
 
 /// The lines of the section that have the most of the words. `small` is the text in small letters.
@@ -225,6 +236,23 @@ mod tests {
         ] {
             let error = ask(json!({ "read": address })).unwrap_err();
             assert!(error.message.starts_with("unknown section"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_address_has_a_limit() {
+        let moved = DOCS.moved.iter().flat_map(|(old, new)| [old, new]);
+        for address in DOCS.sections.iter().map(|section| &section.address).chain(moved) {
+            assert!(!is_longer(address, MAX_ADDRESS / 2), "{address}");
+        }
+        for (address, is_known_length) in [
+            ("é".repeat(MAX_ADDRESS), true),
+            ("é".repeat(MAX_ADDRESS + 1), false),
+            ("a".repeat(1_000_000), false),
+        ] {
+            let error = ask(json!({ "read": address })).unwrap_err();
+            assert_eq!(error.message.starts_with("unknown section"), is_known_length);
+            assert!(is_known_length || !error.to_string().contains(&address[..10]), "{error}");
         }
     }
 
