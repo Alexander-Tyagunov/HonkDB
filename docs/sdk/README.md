@@ -6,6 +6,8 @@ Rust. It names no class or function, because the names belong to the code. Copy 
 The [API contract](../api/README.md) says what an SDK must do. The rules SDK-01 to SDK-18 in `docs/security/rules.md`
 say how it protects a token and the data. This page says only what the reader needs to find.
 
+The first page is written: [Go](go.md).
+
 ## One page for each language
 
 The folders are planned: `sdks/java`, `sdks/python`, `sdks/javascript` (also for TypeScript) and `sdks/go`. The folder
