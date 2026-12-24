@@ -43,11 +43,15 @@ python3 scripts/site.py check target/release/lobster
 
 It runs the queries of the page and compares each number. It compares the policy, the headers, the links to other
 sites and the files in `site/` with fixed lists in the script. So a new file needs a new line there. The page can
-use only the elements and attributes on a list. A change of a script, an SVG picture or a font needs a new SHA-256 in
-the script: read the change first, because the content policy does not stop a script that sends a visitor to another
-site. The check also looks for tokens, keys and home folders in each file, and the first view must stay below 400 kB.
-The times in the table come from
-[docs/release-ready.md](../docs/release-ready.md).
+use only the elements and attributes on a list, and no comments, because Python and a browser can disagree on where a
+comment ends.
+
+A change of any file that a visitor loads needs a new SHA-256 in the script, and the check prints it. Read the change
+first: the content policy does not stop a script that sends a visitor to another site. The check compares `orders.bin`
+with the demo shop instead. It also looks for tokens, keys, home folders and downloads that go into a shell, and the
+first view must stay below 400 kB.
+
+The times in the table come from [docs/release-ready.md](../docs/release-ready.md).
 
 The still pictures `img/step-*.webp` are photos of the scene without its text. Take them again when the scene changes.
 
