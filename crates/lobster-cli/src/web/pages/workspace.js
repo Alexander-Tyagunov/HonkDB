@@ -8,6 +8,7 @@ import { History } from "./history.js";
 import { Charts } from "./charts.js";
 import { PlotScreen } from "./plot.js";
 import { Import } from "./import.js";
+import { askCollection, canMake } from "./collection.js";
 import { askNewPassword } from "./password.js";
 import { Scene } from "./scene.js";
 
@@ -38,12 +39,15 @@ export class Workspace {
       () => this.#leave(() => this.#history()));
     this.bring = button({ name: "import", text: "Import a file", title: "Reads Excel, CSV and JSON. You see everything before it is saved." },
       () => this.#leave(() => this.#import()));
+    this.fresh = button({ name: "plus", text: "New collection", title: "Makes a place for records, with the fields that you choose.", id: "new-collection" },
+      () => this.#leave(() => this.#make()));
+    this.fresh.hidden = true;
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
     const out = button({ name: "out", text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
-      go, this.ask, this.past, this.bring, make("h2", { textContent: "Collections" }), this.list,
+      go, this.ask, this.past, this.bring, this.fresh, make("h2", { textContent: "Collections" }), this.list,
       make("div", { className: "foot" }, this.zone,
         make("p", { id: "who", textContent: `Signed in as ${name}` }),
         button({ name: "key", text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out));
@@ -73,6 +77,7 @@ export class Workspace {
     try {
       this.#schema = await readSchema();
     } catch (error) {
+      if (this.#abort.signal.aborted) return;
       const problem = make("p", { className: "problem" });
       problem.setAttribute("role", "alert");
       showError(problem, error);
@@ -80,6 +85,8 @@ export class Workspace {
         button({ name: "reload", text: "Try again", look: "quiet" }, () => this.load(place)));
       return;
     }
+    // Another page is there now, so no screen starts here any more.
+    if (this.#abort.signal.aborted) return;
     this.#drawSide();
     const [first] = this.#schema.collections;
     if (place && await this.#return(place)) return;
@@ -116,6 +123,7 @@ export class Workspace {
 
   #drawSide() {
     const current = this.list.querySelector("[aria-current]")?.dataset.collection;
+    this.fresh.hidden = !canMake(this.#schema);
     this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
     this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
       const entry = button({ name: "layers", text: name }, () => this.#leave(() => this.#open(name)));
@@ -131,6 +139,7 @@ export class Workspace {
     const screen = this.#screen;
     // The numbers at the side are old after an error, and the screen shows its own error.
     this.#schema = await readSchema().catch(() => this.#schema);
+    if (this.#abort.signal.aborted) return;
     this.#drawSide();
     if (this.#screen !== screen) return;
     screen.schema = this.#schema;
@@ -147,6 +156,14 @@ export class Workspace {
   #import() {
     if (!this.#schema) return;
     this.#put(new Import(this.#schema, this.#go), "Import a file", this.bring);
+  }
+
+  /** Asks for a new collection, and opens it when it is there. */
+  #make() {
+    askCollection(this.#schema, async (name) => {
+      await this.#changed();
+      await this.#open(name);
+    });
   }
 
   /** Stops all requests, before another page replaces this one. */

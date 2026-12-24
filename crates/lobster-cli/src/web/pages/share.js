@@ -6,7 +6,7 @@ import { hideTip } from "./draw.js";
 import { download } from "./export.js";
 import { percent, short } from "./numbers.js";
 import { onCanvas, paint } from "./paint.js";
-import { call } from "./session.js";
+import { Requests } from "./session.js";
 import { button, make, makeProblem, showError } from "./ui.js";
 
 const KINDS = {
@@ -75,7 +75,7 @@ function choices(label, list, select) {
  */
 export async function askChart(title, job, life, view) {
   hideTip();
-  const request = new AbortController();
+  const requests = new Requests();
   // The picture is the one that the person saw when the window opened.
   const seen = view?.();
   const kinds = Object.keys(seen ? SOLID : KINDS);
@@ -141,7 +141,7 @@ export async function askChart(title, job, life, view) {
         const canvas = seen ?? onCanvas(files.picture);
         content = await new Promise((done) => canvas.toBlob(done, "image/png"));
         if (canvas !== seen) canvas.width = 0;
-        if (request.signal.aborted) return;
+        requests.check();
         if (!content) throw new Error("The browser could not make the picture.");
       } else {
         const text = kind === "csv" ? files.csv[numbers] : files[kind];
@@ -150,7 +150,7 @@ export async function askChart(title, job, life, view) {
       download(content, files.names[kind], life);
       dialog.close();
     } catch (error) {
-      showError(problem, error);
+      if (!requests.signal.aborted) showError(problem, error);
     } finally {
       save.disabled = false;
     }
@@ -164,7 +164,6 @@ export async function askChart(title, job, life, view) {
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
-    request.abort();
     files = null;
     // A canvas without a size has no picture.
     if (seen) seen.width = 0;
@@ -172,16 +171,16 @@ export async function askChart(title, job, life, view) {
     dialog.remove();
     hideTip();
   };
-  dialog.addEventListener("close", end, { signal: request.signal });
-  life.addEventListener("abort", end, { signal: request.signal });
+  // The window ends when somebody closes it, with its screen or with the session.
+  requests.signal.addEventListener("abort", end, { once: true });
+  dialog.addEventListener("close", () => requests.stop());
+  life.addEventListener("abort", () => requests.stop(), { once: true, signal: requests.signal });
   draw();
   if (seen) preview.append(seen);
   document.body.append(dialog);
   dialog.showModal();
   try {
-    const answer = await call("/api/plot", job, request.signal);
-    if (request.signal.aborted) return;
-    files = answer;
+    files = await requests.call("/api/plot", job);
     if (seen) Object.assign(files, files.solid);
     // The person sees the numbers that the files have, also when the data changed a moment ago.
     if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
@@ -189,7 +188,7 @@ export async function askChart(title, job, life, view) {
     save.disabled = false;
     draw();
   } catch (error) {
-    if (request.signal.aborted) return;
+    if (requests.signal.aborted) return;
     fields.textContent = "";
     showError(problem, error);
   }

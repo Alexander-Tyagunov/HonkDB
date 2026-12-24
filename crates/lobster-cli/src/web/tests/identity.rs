@@ -76,7 +76,6 @@ async fn a_socket_of_another_user_gets_nothing() {
     assert_eq!(fs::read_to_string(old.join(SOCKET)).unwrap(), "text");
     let long = Server::socket(dir.join("x".repeat(100))).err().unwrap().to_string();
     assert!(long.contains("shorter directory"), "{long}");
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-19, SRV-24: the directory is correct, and only the kernel knows about the other user.
@@ -90,7 +89,6 @@ async fn the_user_at_the_other_end_decides() {
     let error = check_peer(&stream, user + 1).unwrap_err().to_string();
     assert!(error.contains("another user"), "{error}");
     assert!(got.lock().unwrap().is_empty());
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Starts a TLS server that answers with this text. Returns its address and what it gets.
@@ -190,7 +188,6 @@ async fn only_the_server_with_the_certificate_and_its_key_gets_a_token() {
     assert!(Server::pinned(first, &dir).is_err());
     fs::write(&pin, "nothing").unwrap();
     assert!(Server::pinned(first, &pin).is_err());
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-01
@@ -201,6 +198,7 @@ fn only_this_computer_can_connect() {
     assert!(check("[::1]:7700").is_ok());
     assert!(check("127.0.0.2:7700").is_err());
     for address in ["0.0.0.0:7700", "[::]:7700", "192.0.2.1:443", "[::ffff:192.0.2.1]:1"] {
-        assert!(check(address).unwrap_err().to_string().contains("SRV-24"), "{address}");
+        let error = check(address).unwrap_err().to_string();
+        assert!(error.contains("SRV-24") && error.contains("sandbox"), "{address}");
     }
 }

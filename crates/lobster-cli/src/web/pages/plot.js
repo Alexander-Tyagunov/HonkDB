@@ -3,7 +3,7 @@
 
 import { hideTip } from "./draw.js";
 import { paint } from "./paint.js";
-import { call } from "./session.js";
+import { Requests } from "./session.js";
 import { askChart } from "./share.js";
 import { button, make, makeProblem, showError } from "./ui.js";
 
@@ -21,7 +21,7 @@ export function tableOf({ columns, rows }) {
 }
 
 export class PlotScreen {
-  #abort = new AbortController();
+  #requests = new Requests();
   /** The choices go to the server one after the other, so that none gets lost. */
   #queue = Promise.resolve();
   #waiting = 0;
@@ -44,7 +44,7 @@ export class PlotScreen {
       this.#draw();
     });
     this.save = button({ name: "export", title: "Export this chart" }, () => (
-      askChart(this.#shown.title, { act: "files", of: this.of, plot: this.settings }, this.#abort.signal)));
+      askChart(this.#shown.title, { act: "files", of: this.of, plot: this.settings }, this.#requests.signal)));
     this.title = make("h2", {});
     this.error = makeProblem();
     this.stage = make("div", { className: "plot-stage" });
@@ -84,20 +84,16 @@ export class PlotScreen {
   }
 
   async #read(change) {
-    const { signal } = this.#abort;
-    if (signal.aborted) return;
     this.#size = this.#measure();
     const job = { act: "draw", of: this.of, plot: this.settings, change, size: this.#size };
     try {
-      const answer = await call("/api/plot", job, signal);
-      if (signal.aborted) return;
-      this.#shown = answer;
+      this.#shown = await this.#requests.call("/api/plot", job);
       this.settings = this.#shown.plot;
       showError(this.error, null);
       this.#drawControls(this.#shown.controls);
       this.#draw();
     } catch (error) {
-      if (signal.aborted) return;
+      if (this.#requests.signal.aborted) return;
       showError(this.error, error);
       // The boxes must say what the picture shows.
       if (this.#shown) this.#drawControls(this.#shown.controls);
@@ -156,7 +152,7 @@ export class PlotScreen {
 
   stop() {
     clearTimeout(this.#timer);
-    this.#abort.abort();
+    this.#requests.stop();
     this.watch.disconnect();
     this.#shown = null;
     this.element.replaceChildren();

@@ -38,7 +38,7 @@ use lobster_core::{
 
 /// A small, fast database in one file.
 #[derive(Parser)]
-#[command(name = "lobster", version, about)]
+#[command(name = "lobster", version = env!("LOBSTER_VERSION"), about)]
 struct Args {
     #[command(flatten)]
     key: key::KeyArgs,

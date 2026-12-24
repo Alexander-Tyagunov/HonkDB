@@ -52,7 +52,8 @@ linux() {
     case $1 in arm64) from=$arm64 ;; amd64) from=$amd64 ;; *) fail "unknown platform $1" ;; esac
     mkdir -p "$out/$1"
     git archive "$commit" | docker run --rm -i --platform "linux/$1" -v "$PWD/$out/$1:/out" \
-        -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 "$from" \
+        -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 \
+        -e LOBSTER_COMMIT="$commit" "$from" \
         sh -euc 'mkdir /src && cd /src && tar -x
             cargo build --release --locked -p lobster-cli && cp target/release/lobster /out/'
     pack "linux-$1" "$out/$1/lobster"

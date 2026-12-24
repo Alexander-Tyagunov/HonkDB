@@ -75,6 +75,8 @@ async function takeBack(number, zone, place, done) {
     showError(place, error);
     return;
   }
+  // The person went to another screen in the meantime.
+  if (!place.isConnected) return;
   const { records, more, types } = preview;
   const dialog = make("dialog", { className: "ask" });
   const problem = make("p", { className: "problem", hidden: true });
@@ -215,10 +217,10 @@ export class History {
 }
 
 /** The last changes of one record, for the panel. Returns null when this person cannot read them. */
-export async function changesOf(collection, id, schema, open, done) {
+export async function changesOf(collection, id, schema, open, done, requests) {
   let answer;
   try {
-    answer = await call("/api/history", { collection, id, limit: LAST });
+    answer = await requests.call("/api/history", { collection, id, limit: LAST });
   } catch (error) {
     if (error.status === 401) throw error;
     return null;

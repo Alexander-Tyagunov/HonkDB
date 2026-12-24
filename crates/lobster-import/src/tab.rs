@@ -185,7 +185,10 @@ impl Tab {
         };
         let data = &rows[header..];
         let data = &data[..data.len().min(most)];
-        let width = if text_only {
+        // An empty column on the left or on the right of a table has no name and no data. This looks
+        // at each cell one time: a file with one far cell has many columns and many rows.
+        let mut is_used = Vec::new();
+        if text_only {
             let numbers = data.iter().enumerate().map(|(i, row)| (header + i + 1, row));
             for (number, row) in numbers {
                 if row.len() != first.len() {
@@ -195,17 +198,18 @@ impl Tab {
                     return Err(Error::Content(error));
                 }
             }
-            first.len()
+            is_used.resize(first.len(), true);
         } else {
-            let used = |row: &Vec<Json>| row.iter().rposition(|cell| !cell.is_null());
-            data.iter().chain([first]).filter_map(used).max().map_or(0, |last| last + 1)
-        };
-        // An empty column on the left or on the right of a table has no name and no data.
-        let is_used = |column: &usize| {
-            let has_value = |row: &Vec<Json>| row.get(*column).is_some_and(|cell| !cell.is_null());
-            text_only || has_value(first) || data.iter().any(has_value)
-        };
-        let columns: Vec<usize> = (0..width).filter(is_used).collect();
+            for row in data.iter().chain([first]) {
+                if is_used.len() < row.len() {
+                    is_used.resize(row.len(), false);
+                }
+                for (is_used, cell) in is_used.iter_mut().zip(row) {
+                    *is_used |= !cell.is_null();
+                }
+            }
+        }
+        let columns: Vec<usize> = (0..is_used.len()).filter(|column| is_used[*column]).collect();
         check_size(columns.len(), data.len())?;
         let cell = |row: &Vec<Json>, column: &usize| row.get(*column).cloned().unwrap_or_default();
         let titles = columns.iter().map(|column| match cell(first, column) {

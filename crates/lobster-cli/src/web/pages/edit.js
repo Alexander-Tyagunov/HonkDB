@@ -38,7 +38,7 @@ function choose(values) {
 }
 
 /** An input for a link. It finds records by their names, and its value is the id. */
-function linkInput(schema, target) {
+function linkInput(schema, target, requests) {
   const list = make("datalist", { id: `link-${crypto.randomUUID()}` });
   const input = make("input", { type: "text", autocomplete: "off", placeholder: `Name or id in ${target}` });
   input.setAttribute("list", list.id);
@@ -50,7 +50,7 @@ function linkInput(schema, target) {
     const name = await schema.nameField(target).catch(() => null);
     if (!text || /^\d+$/.test(text) || !name || signal.aborted) return;
     const query = `${target} | where lower(${name}) contains lower($text) | take 20 | select id, ${name}`;
-    const answer = await call("/api/query", { query, params: { text } }, signal).catch(() => null);
+    const answer = await requests.call("/api/query", { query, params: { text } }, signal).catch(() => null);
     if (answer) list.replaceChildren(...answer.rows.map(([value, label]) => make("option", { value, label })));
   });
   return [input, list];
@@ -61,7 +61,7 @@ class Field {
   /** What another person saved in the meantime. The person must choose while it is there. */
   other = null;
 
-  constructor(schema, field, isNew, value, onChange) {
+  constructor(schema, field, isNew, value, onChange, requests) {
     Object.assign(this, { name: field.name, type: field.type, value });
     const target = linkTarget(field.type);
     let list = null;
@@ -73,7 +73,7 @@ class Field {
     } else if (kind === "bool") {
       this.input = choose([["", ""], ["true", "yes"], ["false", "no"]]);
     } else if (target) {
-      [this.input, list] = linkInput(schema, target);
+      [this.input, list] = linkInput(schema, target, requests);
     } else if (kind === "string" || kind === "json") {
       this.input = make("textarea", { rows: 1, spellcheck: kind === "string" });
     } else {
@@ -145,9 +145,9 @@ class Field {
 }
 
 /** Reads the fields of one record. Returns null when it is not there any more. */
-async function read(collection, id, names) {
+async function read(collection, id, names, requests) {
   const query = `${collection} | where id = $id | select ${["id", ...names].join(", ")}`;
-  const { rows: [row] } = await call("/api/query", { query, params: { id: idOf(id) } });
+  const { rows: [row] } = await requests.call("/api/query", { query, params: { id: idOf(id) } });
   return row ? Object.fromEntries(names.map((name, i) => [name, row[i + 1]])) : null;
 }
 
@@ -156,18 +156,20 @@ export class Editor {
   /** The answer to a save did not come, so the same save must not go out again. */
   #isUnknown = false;
 
-  /** Makes a form. Without an `id`, it is for a new record. `done(id)` follows a save, a deletion and Cancel. */
-  static async open(schema, collection, id, done) {
+  /** Makes a form. Without an `id`, it is for a new record. `done(id)` follows a save, a deletion and Cancel.
+   * `requests` belong to the screen, and stop with it. */
+  static async open(schema, collection, id, done, requests) {
     const known = schema.fields(collection).filter(({ type }) => id === null ? type !== "file" : !FIXED.includes(type));
-    const record = id === null ? {} : await read(collection, id, known.map(({ name }) => name));
-    return record && new Editor(schema, collection, id, known, record, done);
+    const record = id === null ? {} : await read(collection, id, known.map(({ name }) => name), requests);
+    return record && new Editor(schema, collection, id, known, record, done, requests);
   }
 
-  constructor(schema, collection, id, known, record, done) {
-    Object.assign(this, { collection, id, done });
+  constructor(schema, collection, id, known, record, done, requests) {
+    Object.assign(this, { collection, id, done, requests });
     this.name = id === null ? `A new record in ${collection}` : `${collection} ${id}`;
     this.problem = makeProblem();
-    this.fields = known.map((field) => new Field(schema, field, id === null, record[field.name] ?? null, () => this.#update()));
+    this.fields = known.map((field) => (
+      new Field(schema, field, id === null, record[field.name] ?? null, () => this.#update(), requests)));
     this.save = make("button", { className: "main", id: "save", textContent: id === null ? "Add" : "Save" });
     const tools = make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => this.#end(id)), this.save);
     const parts = [...this.fields.map(({ element }) => element)];
@@ -247,7 +249,7 @@ export class Editor {
   async #meet(place) {
     let now;
     try {
-      now = await read(this.collection, this.id, this.fields.map(({ name }) => name));
+      now = await read(this.collection, this.id, this.fields.map(({ name }) => name), this.requests);
     } catch (error) {
       showError(place, error);
       return;

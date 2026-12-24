@@ -2,6 +2,9 @@
 
 #![allow(dead_code, reason = "each test uses a part")]
 
+#[cfg(unix)]
+pub mod dir;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};

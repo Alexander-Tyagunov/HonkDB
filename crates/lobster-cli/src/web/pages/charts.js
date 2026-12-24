@@ -4,6 +4,7 @@ import { analyse, firstMeasure, isCategory, Measure, pathsOf, plain } from "./an
 import { draw, hideTip, numbersOf } from "./draw.js";
 import { tableOf } from "./plot.js";
 import { isNumber } from "./schema.js";
+import { Requests } from "./session.js";
 import { askChart, shownNumbers } from "./share.js";
 import { Stage } from "./stage.js";
 import { button, make, showError } from "./ui.js";
@@ -22,9 +23,9 @@ function numbers(chart) {
 }
 
 export class Charts {
-  /** Ends with the screen. Each reading of the charts has its own signal. */
-  #life = new AbortController();
-  #abort = new AbortController();
+  #requests = new Requests();
+  /** The requests of one reading. Another measure starts a new one. */
+  #reading = null;
   #stage = null;
   #is3d = false;
 
@@ -54,28 +55,28 @@ export class Charts {
 
   async load() {
     try {
-      const { signal } = this.#life;
       const columns = await this.schema.columns(this.collection);
-      signal.throwIfAborted();
+      this.#requests.check();
       this.measure ??= firstMeasure(columns);
       const fields = columns.filter(({ name, type }) => name !== "id" && isNumber(type));
       this.choice.replaceChildren(...[new Measure(), ...fields.map(({ name }) => new Measure(name))].map(({ field, name }) => (
         make("option", { value: field ?? "", textContent: name, selected: field === this.measure.field }))));
-      const paths = await pathsOf(this.schema, this.collection, isCategory, signal);
-      signal.throwIfAborted();
+      const paths = await pathsOf(this.schema, this.collection, isCategory, this.#requests);
+      this.#requests.check();
       this.parts.replaceChildren(make("option", { value: "", textContent: "the best field" }),
         ...paths.map((path) => make("option", { value: path, textContent: plain(path), selected: path === this.split })));
     } catch (error) {
-      if (!this.#life.signal.aborted) showError(this.error, error);
+      if (!this.#requests.signal.aborted) showError(this.error, error);
       return;
     }
     await this.#read();
   }
 
   async #read() {
-    this.#abort.abort();
-    if (this.#life.signal.aborted) return;
-    const { signal } = (this.#abort = new AbortController());
+    this.#reading?.stop();
+    if (this.#requests.signal.aborted) return;
+    const requests = (this.#reading = new Requests());
+    const { signal } = requests;
     let running = 1;
     const isDone = () => {
       running--;
@@ -84,16 +85,20 @@ export class Charts {
     this.element.setAttribute("aria-busy", "true");
     showError(this.error, null);
     try {
-      const { main, parts, reader, facts } = await analyse(this.schema, this.collection, this.measure, this.split, signal);
+      const { main, parts, reader, facts } = await analyse(this.schema, this.collection, this.measure, this.split, requests);
       const table = await main;
-      if (signal.aborted) return;
+      requests.check();
       this.#showMain(table);
       const start = (work) => {
         running++;
         return work().catch((error) => signal.aborted || showError(this.error, error)).finally(isDone);
       };
-      start(async () => this.#showFacts(await facts(), signal));
-      this.#showParts(parts, start, signal, reader, Boolean(table));
+      start(async () => {
+        const list = await facts();
+        requests.check();
+        this.#showFacts(list);
+      });
+      this.#showParts(parts, start, requests, reader, Boolean(table));
       // The charts that work stay, and the person must know that some are missing.
       if (reader.failure) showError(this.error, reader.failure);
     } catch (error) {
@@ -103,15 +108,14 @@ export class Charts {
     }
   }
 
-  #showFacts(facts, signal) {
-    if (signal.aborted) return;
+  #showFacts(facts) {
     this.facts.replaceChildren(...facts.map(({ name, value, note }) => make("div", {},
       make("dt", { textContent: name }), make("dd", { className: "fact", textContent: value }),
       make("dd", { className: "note", textContent: note }))));
   }
 
   /** Each chart has a place. It reads its numbers when the place comes near the view. */
-  #showParts(parts, start, signal, reader, hasMain) {
+  #showParts(parts, start, requests, reader, hasMain) {
     let left = parts.length;
     let hasChart = hasMain;
     const isLast = () => {
@@ -126,7 +130,7 @@ export class Charts {
         const { load, isWide } = places.get(target);
         start(async () => {
           const chart = await load();
-          if (signal.aborted) return;
+          requests.check();
           left--;
           if (reader.failure) showError(this.error, reader.failure);
           if (chart) {
@@ -139,7 +143,7 @@ export class Charts {
         });
       }
     }, { root: this.element, rootMargin: "400px 0px" });
-    signal.addEventListener("abort", () => watch.disconnect());
+    requests.signal.addEventListener("abort", () => watch.disconnect());
     this.rest.replaceChildren(...places.keys());
     for (const place of places.keys()) watch.observe(place);
     isLast();
@@ -164,7 +168,7 @@ export class Charts {
     });
     const save = button({ name: "export", title: "Export this chart" }, () => {
       const view = chart.kind === "table" && this.#stage?.works ? () => this.#stage.picture() : null;
-      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#life.signal, view);
+      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#requests.signal, view);
     });
     return make("article", { className: look }, make("header", {},
       make("div", {}, make("h2", { textContent: chart.title }), make("p", { className: "note", textContent: chart.what })),
@@ -228,8 +232,8 @@ export class Charts {
   }
 
   stop() {
-    this.#life.abort();
-    this.#abort.abort();
+    this.#requests.stop();
+    this.#reading?.stop();
     this.#stage?.stop();
     this.#stage = null;
     this.element.replaceChildren();

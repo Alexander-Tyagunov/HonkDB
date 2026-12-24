@@ -328,3 +328,24 @@ async fn a_file_has_and_changes_only_the_records_of_the_role() {
     let count = web.call(&anna, "/api/query", &query).await.json();
     assert_eq!(count["rows"], json!([["3"]]));
 }
+
+/// WEB-17: a role never changes the structure, also when a person sends the request without
+/// the page. The check of a dry run is not weaker.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_cannot_change_the_structure() {
+    let two = Two::start().await;
+    for change in [
+        json!({ "op": "create_collection", "collection": "mine",
+            "fields": [{ "name": "a", "type": "string" }] }),
+        json!({ "op": "set_choices", "collection": "orders", "field": "title", "choices": ["one"] }),
+        json!({ "op": "set_currency", "collection": "orders", "field": "total", "currency": "EUR" }),
+        json!({ "op": "create_index", "collection": "orders", "field": "title" }),
+        json!({ "op": "set_rules", "collection": "orders", "field": "title", "required": true }),
+    ] {
+        for dry_run in [true, false] {
+            let body = json!({ "changes": [change], "dry_run": dry_run });
+            let answer = two.ask("/api/write", &body).await;
+            assert_eq!(answer.status, 403, "{body}: {}", answer.body);
+        }
+    }
+}

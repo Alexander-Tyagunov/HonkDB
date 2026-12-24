@@ -289,11 +289,24 @@ fn csv_text(value: &Value<'_>) -> String {
 /// A program for tables runs a CSV text such as `=HYPERLINK(...)` as a formula. A quote before
 /// it makes it text.
 ///
-/// A phone number such as `+46 70 123` stays as it is, because it has nothing to run.
+/// A program can skip spaces and signs that nobody sees, and read a sign of full width as the usual
+/// one. A phone number such as `+46 70 123` stays as it is, because it has nothing to run.
 fn guarded(text: String) -> String {
-    let Some(rest) = text.strip_prefix(['=', '+', '-', '@', '\t', '\r', '\n']) else { return text };
-    let is_harmless = text.starts_with(['+', '-'])
-        && rest.bytes().all(|b| b.is_ascii_digit() || matches!(b, b' ' | b'.'));
+    let is_skipped = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let start = text.trim_start_matches(is_skipped);
+    let is_formula = start.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']);
+    if !is_formula && !text.starts_with(['\t', '\r', '\n']) {
+        return text;
+    }
+    let is_harmless = text
+        .trim_start_matches(' ')
+        .strip_prefix(['+', '-'])
+        .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit() || matches!(b, b' ' | b'.')));
     if is_harmless { text } else { format!("'{text}") }
 }
 
@@ -493,3 +506,6 @@ impl From<XlsxError> for Error {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -284,6 +284,62 @@ test("an answer after a sign-out is not drawn and not saved", async () => {
   }
 });
 
+/** The requests for data. A new page also loads its pictures. */
+const asked = (page) => page.requests.filter((url) => url.includes("/api/")).length;
+
+test("charts and a plot that are gone send no later request", async () => {
+  const tab = (page, i) => page.click(`.stage > header .tabs button:nth-of-type(${i})`);
+  // The next request of each step waits for the answer to the first one.
+  const steps = [
+    // The records and the charts wait for the same columns, which no screen has read yet.
+    ["*/api/query", async (page, isHeld) => {
+      await page.click('[data-collection="orders"]');
+      await isHeld();
+      await tab(page, 2);
+      await page.wait(".analysis");
+    }],
+    ["*/api/plot", async (page, isHeld) => {
+      await tab(page, 3);
+      await isHeld();
+      // A new size of the window asks for another layout, which waits behind the first one.
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 700, height: 600, deviceScaleFactor: 1, mobile: false });
+      await sleep(500);
+    }],
+  ];
+  const ends = [
+    async (page) => {
+      await page.run(() => [...document.querySelectorAll(".side button")].find((one) => one.textContent === "History").click());
+      await page.wait("[data-change]");
+    },
+    async (page) => {
+      await page.run(() => document.querySelector("#sign-out").click());
+      await page.wait("#name");
+    },
+  ];
+  for (const [path, step] of steps) {
+    for (const leave of ends) {
+      const page = await signIn("anna");
+      const held = [];
+      page.paused = ({ requestId }) => held.push(requestId);
+      await page.send("Fetch.enable", { patterns: [{ urlPattern: path, requestStage: "Response" }] });
+      await step(page, async () => {
+        for (let i = 0; i < 400 && !held.length; i++) await sleep(25);
+      });
+      assert.equal(held.length, 1, `${path}: the next requests wait for the first one`);
+      await leave(page);
+      const before = asked(page);
+      await page.send("Fetch.continueRequest", { requestId: held[0] }).catch(() => {});
+      await sleep(500);
+      assert.equal(held.length, 1, path);
+      assert.equal(asked(page), before, path);
+      assert.equal(await page.run(() => document.querySelectorAll(".analysis, .plot, .stage3d, dialog").length), 0);
+      assert.deepEqual(page.console, []);
+      await page.close();
+      pages.delete(page);
+    }
+  }
+});
+
 test("a picture that is ready after a sign-out is not saved", async () => {
   const page = await plot("orders");
   await watchAddresses(page);

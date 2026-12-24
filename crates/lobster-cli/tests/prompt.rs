@@ -9,13 +9,14 @@ use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::process::{Child, ChildStderr, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::dir::Dir;
 use rustix::fs::OFlags;
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
@@ -34,7 +35,7 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn start(db: &Path) -> Self {
+    fn start(dir: &Dir) -> Self {
         let keyboard = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         grantpt(&keyboard).unwrap();
         unlockpt(&keyboard).unwrap();
@@ -43,9 +44,10 @@ impl Terminal {
         options.read(true).write(true).custom_flags(OFlags::NOCTTY.bits().cast_signed());
         let screen = options.open(OsStr::from_bytes(name.as_bytes())).unwrap();
         let mut command = common::lobster();
-        command.arg("web-account").arg("add").arg(db).arg("anna");
+        command.arg("web-account").arg("add").arg(dir.join("a")).arg("anna");
         command.stdin(screen.try_clone().unwrap()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
+        dir.guard(&child);
         let errors = BufReader::new(child.stderr.take().unwrap());
         let keyboard = File::from(keyboard);
         let (mut output, shown) = (keyboard.try_clone().unwrap(), Arc::<Mutex<Vec<u8>>>::default());
@@ -95,11 +97,8 @@ impl Drop for Terminal {
     }
 }
 
-fn new_dir(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+fn new_dir(name: &str) -> Dir {
+    let dir = Dir::new(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name));
     let made = common::lobster().arg("new").arg(dir.join("a")).status();
     assert!(made.unwrap().success());
     dir
@@ -110,7 +109,7 @@ fn new_dir(name: &str) -> PathBuf {
 fn a_signal_gives_back_the_usual_terminal_and_makes_no_account() {
     let dir = new_dir("prompt-signal");
     for signal in [Signal::INT, Signal::TERM, Signal::QUIT, Signal::HUP] {
-        let mut terminal = Terminal::start(&dir.join("a"));
+        let mut terminal = Terminal::start(&dir);
         assert!(!terminal.shows_typed_text(), "{signal:?}");
         terminal.keyboard.write_all(b"half of a marker").unwrap();
         terminal.send(signal);
@@ -123,14 +122,13 @@ fn a_signal_gives_back_the_usual_terminal_and_makes_no_account() {
             assert!(!dir.join(file).exists(), "{signal:?} {file}");
         }
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// WEB-06: Ctrl-Z would leave the shell with a terminal that shows no typed text.
 #[test]
 fn a_pause_does_nothing_and_the_password_is_never_visible() {
     let dir = new_dir("prompt-pause");
-    let mut terminal = Terminal::start(&dir.join("a"));
+    let mut terminal = Terminal::start(&dir);
     terminal.send(Signal::TSTP);
     thread::sleep(Duration::from_millis(200));
     assert!(!terminal.shows_typed_text());
@@ -145,5 +143,4 @@ fn a_pause_does_nothing_and_the_password_is_never_visible() {
     let shown = terminal.shown.lock().unwrap().clone();
     assert!(!String::from_utf8_lossy(&shown).contains("marker"), "the screen shows it");
     assert!(fs::read_to_string(dir.join("a.web-accounts")).unwrap().contains("\"anna\""));
-    fs::remove_dir_all(&dir).unwrap();
 }

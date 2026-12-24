@@ -209,9 +209,11 @@ export class Import {
     const active = document.activeElement?.id;
     const sheet = this.#sheets[this.#open];
     const list = make("ul", { className: "sheets" }, ...this.#sheets.map((one, i) => {
+      // Before the first preview, only the place of the names is known.
+      const count = one.table?.count ?? Math.max(0, one.rows - (one.header ?? one.found ?? 0));
       const goal = one.isUsed ? `to ${one.into}` : "not imported";
       const entry = make("button", { type: "button", id: `sheet-${i}` }, make("strong", { textContent: one.name }),
-        make("span", { className: "note", textContent: `${plural(one.rows, "row")}, ${goal}` }));
+        make("span", { className: "note", textContent: `${plural(count, "row")}, ${goal}` }));
       if (i === this.#open) entry.setAttribute("aria-current", "true");
       if (one.isUsed && (one.table?.error || one.limits.some(({ stops }) => stops))) entry.append(make("span", { className: "problem", textContent: "Needs a change" }));
       entry.addEventListener("click", () => {

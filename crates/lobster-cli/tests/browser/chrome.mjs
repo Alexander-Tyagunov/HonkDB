@@ -15,20 +15,32 @@ export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 // The environment of a developer can have secrets. The programs get only what they need.
 const env = Object.fromEntries(["PATH", "HOME", "TMPDIR"].map((name) => [name, process.env[name] ?? ""]));
 
-const running = new Set();
-const dirs = [];
 const sockets = [];
+
+let cleaner;
+
+/** Tells the cleaner about a program or a directory of this run. */
+function tell(message) {
+  // `detached`: Ctrl-C in a terminal does not end it together with the test.
+  cleaner ??= spawn(process.execPath, [path.join(import.meta.dirname, "parts/cleaner.mjs")], {
+    stdio: ["pipe", "ignore", "inherit"],
+    detached: true,
+    env,
+  });
+  cleaner.stdin.write(`${JSON.stringify(message)}\n`);
+}
 
 export function newDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lobster-browser-"));
-  dirs.push(dir);
+  tell({ dir });
   return dir;
 }
 
 /** Starts a program, and waits until `find` finds something in its output. */
 async function start(command, args, find, options = {}) {
   const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env, ...options });
-  running.add(child);
+  tell({ start: child.pid });
+  child.once("exit", () => cleaner.stdin.writable && tell({ stop: child.pid }));
   const program = { child, out: "", log: "" };
   child.stdout.on("data", (data) => (program.out += data));
   child.stderr.on("data", (data) => (program.log += data));
@@ -47,12 +59,13 @@ async function start(command, args, find, options = {}) {
   throw new Error(`${command} is not ready: ${program.log}`);
 }
 
-/** Makes a database with example data and two people, and starts `lobster serve`. */
+/** Makes a database with example data and three people, one of them with a role of the database, and starts `lobster serve`. */
 export async function shop() {
   const dir = newDir();
   const run = (args, input = "") => execFileSync(LOBSTER, args, { cwd: dir, env, input, stdio: "pipe" });
   run(["demo", "shop.lobster"]);
-  for (const [name, role] of [["anna", "write"], ["bo", "read"]]) {
+  run(["role", "shop.lobster", "sales", "write customers; read orders"]);
+  for (const [name, role] of [["anna", "write"], ["bo", "read"], ["cleo", "sales"]]) {
     run(["web-account", "add", "shop.lobster", name, "--role", role, "--from", "-"], PASSWORD);
   }
   const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"];
@@ -190,7 +203,8 @@ export async function allCharts(page) {
 /** Stops all that this module started, and removes its directories. */
 export async function end() {
   for (const socket of sockets) socket.close();
-  for (const child of running) child.kill();
-  await sleep(500);
-  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  if (!cleaner) return;
+  const done = new Promise((ready) => cleaner.once("exit", ready));
+  cleaner.stdin.end();
+  if ((await done) !== 0) throw new Error("the test run could not remove its files");
 }

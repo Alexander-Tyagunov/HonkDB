@@ -1,6 +1,6 @@
 // The rows of a large result. The page asks only for the parts that a person looks at.
 
-import { call } from "./session.js";
+import { Requests } from "./session.js";
 
 const PAGE = 200;
 /** 12,000 rows. The memory of the tab does not grow with the collection. */
@@ -20,8 +20,9 @@ export class Rows {
   #isUnchecked = false;
   /** The pages, the one that was used last at the end. */
   #pages = new Map();
+  /** The request for each page that is on its way. */
   #requests = new Map();
-  #isStopped = false;
+  #all = new Requests();
 
   /** `query` has the filter and the order, and `select` the columns. */
   constructor(query, select) {
@@ -31,7 +32,7 @@ export class Rows {
 
   /** Reads the number of rows and the first ones. */
   async start() {
-    const count = call("/api/query", { query: `${this.query} | agg n = count()` });
+    const count = this.#all.call("/api/query", { query: `${this.query} | agg n = count()` });
     const [{ rows }] = await Promise.all([count, this.#load(0)]);
     this.length = Number(rows[0][0]);
   }
@@ -66,13 +67,12 @@ export class Rows {
   }
 
   stop() {
-    this.#isStopped = true;
-    for (const request of this.#requests.values()) request.abort();
+    this.#all.stop();
   }
 
   #read(page, signal) {
     const query = `${this.query} | skip ${page * PAGE} | take ${PAGE} | select ${this.select}`;
-    return call("/api/query", { query }, signal);
+    return this.#all.call("/api/query", { query }, signal);
   }
 
   async #load(page) {
@@ -80,7 +80,6 @@ export class Rows {
     this.#requests.set(page, request);
     try {
       const { rows, state } = await this.#read(page, request.signal);
-      if (this.#isStopped) return;
       this.#pages.set(page, rows);
       if (this.#pages.size > MAX_PAGES) this.#pages.delete(this.#pages.keys().next().value);
       if (page === 0) this.#compare(state);
@@ -97,7 +96,7 @@ export class Rows {
     if (this.#isChecking) return;
     this.#isChecking = true;
     try {
-      while (this.#isUnchecked && this.#state && !this.#isStopped) {
+      while (this.#isUnchecked && this.#state) {
         this.#isUnchecked = false;
         this.#compare((await this.#read(0)).state);
       }
@@ -111,7 +110,7 @@ export class Rows {
   /** A person with a role of the database gets no sign. */
   #compare(state) {
     this.#state ??= state;
-    if (state === this.#state || this.#isStopped) return;
+    if (state === this.#state) return;
     this.#state = null;
     this.onStale();
   }

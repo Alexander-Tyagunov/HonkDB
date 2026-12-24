@@ -51,6 +51,7 @@ async function openNew(page, record) {
     document.querySelector("#filter").form.requestSubmit();
   }, id);
   await expect(page, () => document.querySelector("#count").textContent, "1 record");
+  await page.wait(".grid-row:not(.waiting)");
   await page.run(() => document.querySelector(".grid-row > div").click());
   await page.wait("#edit");
   await page.click("#edit");
