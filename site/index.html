@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LobsterDB, a database in one file</title>
 <meta name="description" content="LobsterDB is a small, fast database for people, small businesses and AI agents. It keeps your data in one file and needs no server.">
@@ -141,7 +142,7 @@
       <div class="words">
         <h2>Agents ask the same way you do</h2>
         <p>One command connects Claude Code or another agent that supports MCP. The agent sees the collections, their links and the query language. It can only read until you allow it to write.</p>
-        <pre class="command"><code>claude mcp add shop -- lobster mcp /home/me/my.lobster</code></pre>
+        <pre class="command"><code>claude mcp add shop -- lobster mcp /path/to/my.lobster</code></pre>
         <p>An agent that makes a typing error gets a hint it can act on. This is a real answer from the demo shop.</p>
       </div>
       <dl class="talk">
@@ -187,13 +188,27 @@
       <div class="words">
         <h2>What is missing today</h2>
         <p>LobsterDB is at version 0.1.0 and has no release yet. Try it with test data.</p>
-        <p>The <a href="https://github.com/Alexander-Tyagunov/LobsterDB/blob/m2-links/SECURITY.md">security page</a> says what LobsterDB protects and what it does not.</p>
+        <p>Before you store real data, read <a href="#security">what LobsterDB does not protect</a>.</p>
       </div>
       <ul>
         <li>There is no download. You build it with Rust, on a Mac or on Linux. Nobody has run the current version on Windows.</li>
         <li>One program at a time can open a file. To share it, use the server.</li>
         <li>One machine holds the data. If its disk is lost, so is everything since your last backup.</li>
-        <li>Encryption of the file is experimental, because no cryptography specialist has reviewed it.</li>
+      </ul>
+    </section>
+
+    <section class="limits" id="security">
+      <div class="words">
+        <h2>What LobsterDB does not protect</h2>
+        <p>These are the main limits. The file <code>SECURITY.md</code> in the source code has the full list.</p>
+      </div>
+      <ul>
+        <li>The file is not encrypted unless you choose it. The encryption is experimental, because no cryptography specialist has reviewed it. Use the disk encryption of your computer too.</li>
+        <li>Tokens and roles work only through the server. A person who has the file itself can read all of it if it is not encrypted, and can change it.</li>
+        <li>A file from another person can have triggers and scheduled actions that change your records. <code>lobster describe</code> shows them.</li>
+        <li>An agent can obey text that somebody wrote into a record. Let it write only when you trust the data.</li>
+        <li>LobsterDB does not look for viruses in the files that you store.</li>
+        <li>A deleted record stays in the history for a time. <code>lobster purge</code> removes it from the history, but not from your backups.</li>
       </ul>
     </section>
 
@@ -201,9 +216,8 @@
       <img src="img/lobster.svg" width="280" height="280" loading="lazy" alt="">
       <div class="words">
         <h2>Try the demo shop</h2>
-        <p>You need <a href="https://rustup.rs">Rust</a> and Git. The first build takes a few minutes.</p>
+        <p>The source code is not public yet. If you have a copy, install <a href="https://rustup.rs">Rust</a> and open a terminal in the folder of the code. The first build takes a few minutes.</p>
         <ol>
-          <li><p>Get the code.</p><pre class="command"><code>git clone --branch m2-links https://github.com/Alexander-Tyagunov/LobsterDB.git &amp;&amp; cd LobsterDB</code></pre></li>
           <li><p>Start the app, then select <strong>Create a demo shop</strong>.</p><pre class="command"><code>cargo run --release -p lobster-app</code></pre></li>
           <li><p>Select <strong>Ask a query</strong> and paste the question from this page.</p><pre class="command"><code>orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue</code></pre></li>
         </ol>
@@ -212,7 +226,7 @@
   </div>
 </main>
 <footer>
-  <p>LobsterDB has the Apache 2.0 licence. This page sets no cookies and loads nothing from other sites.</p>
+  <p>LobsterDB has the Apache 2.0 licence. This page sets no cookies and loads nothing from other sites. If you select the button, your browser stores your choice.</p>
   <button class="motion" type="button">Show still pictures</button>
 </footer>
 </body>

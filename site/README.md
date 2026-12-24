@@ -16,7 +16,24 @@ python3 scripts/site.py serve
   `assets/mascot/night-rider.svg`.
 - `orders.bin` has the total, the status and the country of the 31,500 orders of `lobster demo`. So each block is
   a real order of the demo shop, and the volume of a tower is its revenue.
-- `_headers` has the security headers. A host that does not read this file needs them in its own settings.
+- `_headers` has the security headers.
+
+## The host must send the headers
+
+Do not publish the page on a host that cannot send all of the headers in `_headers`. The page has its content policy
+and its referrer policy in `meta` elements too, but a browser ignores `frame-ancestors` there, and the other three
+headers have no `meta` form. Without them, another site can show the page in a frame.
+
+Cloudflare Pages and Netlify read `_headers`. We found no support for it on GitHub Pages. On another host, put the
+same headers in its settings. After the page is online, compare the answer of the host with `_headers`:
+
+```bash
+curl -sI https://YOUR-HOST/
+```
+
+`README.md` and `_headers` are for the people who work on the page. The host does not need to serve them.
+
+## Check the page
 
 Before a commit that changes the page, the demo shop or a query of the page:
 
@@ -24,8 +41,9 @@ Before a commit that changes the page, the demo shop or a query of the page:
 python3 scripts/site.py check target/release/lobster
 ```
 
-It runs the queries of the page and compares each number. It also makes sure that the page loads nothing from other
-sites, has its content policy, no form and no cookie, and that the first view stays below 400 kB. The times in the table come from
+It runs the queries of the page and compares each number. It compares the policy, the headers, the links to other
+sites and the files in `site/` with fixed lists in the script. So a new file needs a new line there. It looks for
+tokens, keys and home folders in each file, and the first view must stay below 400 kB. The times in the table come from
 [docs/release-ready.md](../docs/release-ready.md).
 
 The still pictures `img/step-*.webp` are photos of the scene without its text. Take them again when the scene changes.
