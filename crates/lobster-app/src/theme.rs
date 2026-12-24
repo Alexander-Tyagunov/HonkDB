@@ -37,7 +37,7 @@ pub struct Palette {
     /// is always with it.
     pub cooked: Color32,
     /// The groups of a chart, in a fixed order.
-    pub series: [Color32; 6],
+    pub series: [Color32; 8],
     /// The answer of a chart. One thing on each chart has it.
     pub hot: Color32,
     /// All other marks of a chart.
@@ -76,6 +76,8 @@ static LIGHT: Palette = Palette {
         rgb(0xE0523A),
         rgb(0x8A55E0),
         rgb(0xC9417F),
+        rgb(0x5F7F1E),
+        rgb(0x0F86A8),
     ],
     scale: [rgb(0xF3DFB8), rgb(0xB9853F)],
 };
@@ -103,6 +105,8 @@ static DARK: Palette = Palette {
         rgb(0xE8684F),
         rgb(0xA070F0),
         rgb(0xD65A9A),
+        rgb(0x7E9F2E),
+        rgb(0x2A9DBF),
     ],
     scale: [rgb(0x4B3A7C), rgb(0xF3DFB8)],
 };

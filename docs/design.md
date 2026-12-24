@@ -77,8 +77,8 @@ The sidebar is night (`#1F1730`) on both themes.
   text are always with them. So nobody must see the difference between two reds.
 - **Contrast** (WCAG 2.2, AA): text needs 4.5 to 1, and marks need 3 to 1. The lowest text is above
   4.5 on `base`, `raised`, `overlay` and `quiet`, and `mark` is above 3 on `base` and `raised`.
-- **Groups** use six colors in a fixed order: blue, amber, green, coral, violet, pink. A script
-  checked the order for color blindness on both themes.
+- **Groups** use eight colors in a fixed order: blue, amber, green, coral, violet, pink, olive, teal.
+  A script checked the order for color blindness on both themes.
 - **Points in 3D** cross each other, so each pair of colors must differ. Only the first three do.
   The 3D view gives them to the three largest groups, and gray to the others. A click on a name
   shows that group alone.
