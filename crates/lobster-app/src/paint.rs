@@ -8,8 +8,8 @@ use eframe::egui::{
 };
 use lobster_core::Type;
 use lobster_plot::{
-    Align, Amount, Area, Bars, Kind, Mark, Paint, Place, Point, Shape as Plot, Slice, Spot,
-    picture, scale,
+    Align, Amount, Area, Kind, Mark, Paint, Place, Point, Shape as Plot, Slice, Spot, picture,
+    scale,
 };
 
 use crate::theme::{Palette, appear, display, note, palette, title};
@@ -190,17 +190,8 @@ fn tip(response: &Response, plot: &Plot, spot: &Spot) {
         ui.label(note(group, p));
         let value = |i: usize| plot.series[i].values.get(spot.group).copied().flatten();
         let part = |i: usize| {
-            let number = |amount: Option<Amount>| amount.map_or(0.0, Amount::to_f64);
-            let whole: f64 = match plot.kind {
-                Kind::Pie { .. } => plot.series[i].values.iter().map(|v| number(*v)).sum(),
-                Kind::Bars(Bars::Share) => (0..plot.series.len()).map(|i| number(value(i))).sum(),
-                _ => return String::new(),
-            };
-            if whole > 0.0 {
-                format!(" ({:.1}%)", number(value(i)) / whole * 100.0)
-            } else {
-                String::new()
-            }
+            let part = plot.part(spot.group, i);
+            part.map(|part| format!(" ({:.1}%)", part * 100.0)).unwrap_or_default()
         };
         let name = |i: usize| plot.series[i].group.as_ref().map(|group| group.label.as_str());
         if let Some(i) = spot.series.or((plot.series.len() == 1).then_some(0)) {

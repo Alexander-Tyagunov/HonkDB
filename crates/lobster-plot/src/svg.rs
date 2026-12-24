@@ -38,21 +38,26 @@ pub fn svg(shape: &Shape, width: u32, height: u32) -> String {
         ),
     );
     let page = Area { left: 0.0, top: 0.0, right: width, bottom: height };
-    write(&mut out, &Mark::Rect(page, Paint::Surface));
-    for mark in &picture(shape, (width, height), true).marks {
-        write(&mut out, mark);
-    }
+    write(&mut out, &Mark::Rect(page, Paint::Surface), color);
+    write_marks(&mut out, &picture(shape, (width, height), true).marks, color);
     out.push_str("</svg>\n");
     out
 }
 
-fn add(out: &mut String, element: std::fmt::Arguments<'_>) {
+/// Writes the shapes of a drawing. A web page has other names for the colors than a file.
+pub(crate) fn write_marks(out: &mut String, marks: &[Mark], color: fn(Paint) -> String) {
+    for mark in marks {
+        write(out, mark, color);
+    }
+}
+
+pub(crate) fn add(out: &mut String, element: std::fmt::Arguments<'_>) {
     // A write to a string cannot fail.
     let _ = out.write_fmt(element);
     out.push('\n');
 }
 
-fn write(out: &mut String, mark: &Mark) {
+fn write(out: &mut String, mark: &Mark, color: fn(Paint) -> String) {
     match mark {
         Mark::Rect(area, paint) => add(
             out,
@@ -97,15 +102,18 @@ fn write(out: &mut String, mark: &Mark) {
                 ),
             );
         }
-        Mark::Slice(slice, paint) => write_slice(out, slice, &color(*paint)),
+        Mark::Slice(slice, paint) => {
+            add(out, format_args!("{} fill=\"{}\"/>", slice_start(slice), color(*paint)));
+        }
         Mark::Dot(at, radius, paint) => add(
             out,
             format_args!(
                 "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{radius:.2}\" fill=\"{}\" \
-                 stroke=\"{SURFACE}\"/>",
+                 stroke=\"{}\"/>",
                 at.0,
                 at.1,
-                color(*paint)
+                color(*paint),
+                color(Paint::Surface)
             ),
         ),
         Mark::Text { at, size, paint, align, text } => {
@@ -127,26 +135,25 @@ fn write(out: &mut String, mark: &Mark) {
     }
 }
 
-fn write_slice(out: &mut String, slice: &Slice, color: &str) {
+/// The start of the element of a slice, without its color and its end.
+pub(crate) fn slice_start(slice: &Slice) -> String {
     let ((x, y), radius) = (slice.middle, slice.radius);
     let part = slice.turn.1 - slice.turn.0;
-    // An arc that ends where it starts is empty.
+    // An arc that ends where it starts is empty, so a full circle has two halves.
     if part > 0.999_999 {
-        let circle = format_args!(
-            "<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"{radius:.2}\" fill=\"{color}\"/>"
+        let (top, bottom) = (y - radius, y + radius);
+        return format!(
+            "<path d=\"M{x:.2} {top:.2}A{radius:.2} {radius:.2} 0 1 1 {x:.2} {bottom:.2}\
+             A{radius:.2} {radius:.2} 0 1 1 {x:.2} {top:.2}Z\""
         );
-        return add(out, circle);
     }
     let (from, to) = (slice.edge(slice.turn.0), slice.edge(slice.turn.1));
     let is_large = u8::from(part > 0.5);
-    add(
-        out,
-        format_args!(
-            "<path d=\"M{x:.2} {y:.2}L{:.2} {:.2}A{radius:.2} {radius:.2} 0 {is_large} 1 \
-             {:.2} {:.2}Z\" fill=\"{color}\"/>",
-            from.0, from.1, to.0, to.1
-        ),
-    );
+    format!(
+        "<path d=\"M{x:.2} {y:.2}L{:.2} {:.2}A{radius:.2} {radius:.2} 0 {is_large} 1 \
+         {:.2} {:.2}Z\"",
+        from.0, from.1, to.0, to.1
+    )
 }
 
 /// The path through points.
@@ -158,7 +165,7 @@ fn path(points: impl Iterator<Item = Point>) -> String {
     path
 }
 
-fn color(paint: Paint) -> String {
+pub(crate) fn color(paint: Paint) -> String {
     match paint {
         Paint::Series(i) => COLORS[i % MAX_SERIES].to_owned(),
         Paint::Ink => "#191919".to_owned(),
@@ -179,7 +186,7 @@ fn mix(from: [f64; 3], to: [f64; 3], part: f64) -> String {
 
 /// Text that cannot end its element or its attribute. XML has no control characters, and a sign
 /// that changes the direction of text could make a label look like another one.
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

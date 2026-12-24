@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use lobster_core::{Database, Field, InputError, QueryOptions, Type};
 use lobster_plot::{
     Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Measure, Numbers, Order, Plot, Shape, Source,
-    check, file_name, first_query, query, shape, suggest, svg,
+    check, embed_code, file_name, first_query, page, query, shape, suggest, svg,
 };
 use serde_json::json;
 
@@ -286,6 +286,27 @@ fn a_file_has_no_formula_no_markup_and_only_the_digits_of_the_picture() {
     for wrong in ["<script", "href", "foreignObject", "12345", "style"] {
         assert!(!picture.contains(wrong), "{wrong}");
     }
+
+    let web = page(&shape, "2026-12-24".parse().unwrap());
+    let policy = "<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" \
+                  content=\"default-src 'none'; style-src 'sha256-";
+    assert!(web.contains(policy), "{web}");
+    assert!(web.contains("&quot;&#39;\nSum of total: 12,300</title>"), "{web}");
+    assert!(web.contains("<td class=\"n\">12,300</td>") && web.contains("2026-12-24"));
+    // No script, no address and no digits that the picture does not show.
+    for wrong in ["<script", "href", "src=", "http:", "https:", "url(", "style=", "12345", "12,345"]
+    {
+        assert!(!web.contains(wrong), "{wrong}");
+    }
+}
+
+#[test]
+fn the_code_for_a_frame_gives_no_rights_and_stays_in_its_attribute() {
+    let list = [(None, None, "1", None)];
+    let mut shape = shop("frame", &list).draw(&sales(Kind::Number));
+    shape.title = "\"><script>".into();
+    let code = embed_code(&shape);
+    assert!(code.contains("title=\"&quot;&gt;&lt;script&gt;\" sandbox=\"\""), "{code}");
 }
 
 #[test]
@@ -329,9 +350,13 @@ fn each_kind_has_a_query_that_runs_and_a_picture() {
     ];
     for plot in plots {
         for shop in [&full, &empty] {
-            let picture = svg(&shop.draw(&plot), 640, 400);
+            let shape = shop.draw(&plot);
+            let picture = svg(&shape, 640, 400);
             assert!(picture.ends_with("</svg>\n"), "{plot:?}");
-            assert!(!picture.contains("NaN") && !picture.contains("inf"), "{plot:?}: {picture}");
+            let web = page(&shape, "2026-12-24".parse().unwrap());
+            for text in [picture, web] {
+                assert!(!text.contains("NaN") && !text.contains("inf"), "{plot:?}: {text}");
+            }
         }
     }
     let snapshot = full.db.read().unwrap();

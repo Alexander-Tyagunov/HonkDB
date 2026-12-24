@@ -6,7 +6,7 @@ mod axes;
 mod heatmap;
 mod round;
 
-use crate::{Amount, GroupKind, Kind, Shape, scale};
+use crate::{Amount, Bars, GroupKind, Kind, Series, Shape, scale};
 
 const PAD: f64 = 16.0;
 pub(crate) const TEXT: f64 = 12.0;
@@ -255,6 +255,19 @@ fn notes(shape: &Shape) -> String {
 }
 
 impl Shape {
+    /// The part of a slice in its pie, or of a series in its bar when each bar is 100%. Other kinds
+    /// show no parts.
+    pub fn part(&self, group: usize, series: usize) -> Option<f64> {
+        let value = |series: &Series| number(series.values.get(group).copied().flatten());
+        let own = self.series.get(series)?;
+        let whole: f64 = match self.kind {
+            Kind::Pie { .. } => own.values.iter().map(|value| number(*value)).sum(),
+            Kind::Bars(Bars::Share) => self.series.iter().map(value).sum(),
+            _ => return None,
+        };
+        (whole > 0.0).then(|| value(own) / whole)
+    }
+
     /// Returns `true` when one group has all the smaller ones in it.
     pub fn has_other(&self) -> bool {
         let series = self.series.iter().filter_map(|series| series.group.as_ref());
