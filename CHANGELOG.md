@@ -6,6 +6,19 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `lobster upgrade` keeps the earlier file.
 
+## Not released: 0.2.0
+
+New in the server, see [the API](docs/api/README.md):
+
+- `Idempotency-Key`: a client that got no answer to `/v1/write` or `/v1/load` can send it again, and it runs only once.
+- `/v1/load` can create a collection with `create` in its first line, and `ref` gives a new record a label for links in the same load. Both are drafts.
+- An error of `/v1/load` about a broken link has the `position` of its line, and never an id.
+- `Lobster-Request-Check`, with `"request_check": true` in `/v1/info`. Some builds with the number 0.1.0 have it too, so look at `/v1/info` and not
+  at the number.
+
+**What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
+perhaps need 0.1.0 again.
+
 ## Not released: 0.1.0
 
 The first version. It has:

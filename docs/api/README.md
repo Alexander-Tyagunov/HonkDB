@@ -550,7 +550,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 `GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 
 ```json
-{"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
+{"name": "lobsterdb", "version": "0.2.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
  "idempotency": {"seconds": 3600}, "request_check": true,
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 14680064,
