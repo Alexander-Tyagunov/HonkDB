@@ -9,7 +9,8 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::error::{ErrorCode, InputError};
+use crate::catalog::MAX_NAME;
+use crate::error::{ErrorCode, InputError, cut};
 use crate::{Appointment, Choices, Currency, Date, Decimal, File, Timestamp, Zone};
 
 /// The type of a field.
@@ -138,9 +139,10 @@ impl FromStr for Type {
             "appointment" => Self::Appointment,
             _ if text.starts_with("choice") => Self::Choice(text["choice".len()..].parse()?),
             _ if text.starts_with("money ") => Self::Money(text["money ".len()..].trim().parse()?),
-            _ => match text.strip_prefix("link ") {
-                Some(target) => Self::Link(target.trim().to_owned()),
-                None => return Err(InputError::unknown("type", text, NAMES)),
+            _ => match text.strip_prefix("link ").map(str::trim) {
+                // Many errors show the type, so its name cannot have any length.
+                Some(target) if target.len() <= MAX_NAME => Self::Link(target.to_owned()),
+                _ => return Err(InputError::unknown("type", text, NAMES)),
             },
         })
     }
@@ -294,7 +296,7 @@ impl<'a> Value<'a> {
             }
             Type::File => return File::from_json(&Json::from(text)).map(Box::new).map(Self::File),
         };
-        value.ok_or_else(|| mismatch(&format!("'{text}'"), ty))
+        value.ok_or_else(|| mismatch(&format!("'{}'", cut(text)), ty))
     }
 
     /// Converts a JSON value to type `ty`, see [`Value::from_text`].
@@ -322,10 +324,10 @@ impl<'a> Value<'a> {
             (Json::String(s), Type::Int | Type::Link(_))
                 if s.parse::<i64>().is_ok_and(|v| v.to_string() != *s) =>
             {
-                Err(mismatch(&json.to_string(), ty))
+                Err(mismatch(&cut(&json.to_string()), ty))
             }
             (Json::String(s), _) => Self::from_text(s, ty, zone),
-            _ => Err(mismatch(&json.to_string(), ty)),
+            _ => Err(mismatch(&cut(&json.to_string()), ty)),
         }
     }
 
@@ -409,8 +411,11 @@ fn is_exact(number: f64) -> bool {
 }
 
 fn mismatch(found: &str, ty: &Type) -> InputError {
-    let error = InputError::new(format!("{found} is not a valid {ty}"))
-        .public(format!("a value is not a valid {ty}"))
+    // A list of choices can be long.
+    let name = ty.to_string();
+    let name = cut(&name);
+    let error = InputError::new(format!("{found} is not a valid {name}"))
+        .public(format!("a value is not a valid {name}"))
         .code(ErrorCode::InvalidValue);
     match ty {
         Type::Date => error.hint("write a date as 2025-01-31"),

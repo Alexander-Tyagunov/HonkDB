@@ -196,8 +196,9 @@ const MAX_NAME: usize = 200;
 /// The most known names that one error compares.
 const MAX_COMPARED: usize = 1000;
 
-/// The start of a long name.
-fn cut(name: &str) -> Cow<'_, str> {
+/// The start of a long text: at most 200 bytes and `…`. An error that repeats a name or a value of the
+/// caller must use it, because the caller chooses the length.
+pub fn cut(name: &str) -> Cow<'_, str> {
     if name.len() <= MAX_NAME {
         return name.into();
     }
@@ -285,5 +286,7 @@ mod tests {
         let error = InputError::unknown("field", &format!("a{long}"), [long.as_str()]);
         // The limit is in the middle of a character.
         assert_eq!(error.message, format!("unknown field 'a{}…'", "é".repeat(99)));
+        assert_eq!(cut(&longest), longest);
+        assert_eq!(cut(&(longest.clone() + "b")), longest + "…");
     }
 }

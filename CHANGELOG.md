@@ -31,6 +31,7 @@ Corrected:
   neighbour of it, and find nothing.
 - The `version` of `/v1/schema` for a token with a role of the database also changes when the rule of this role changes. It is another one after each
   start of the server.
+- An error that repeats a name or a value of the client has at most the first 200 bytes of it, and `…`.
 - A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you

@@ -74,7 +74,7 @@ pub use crypt::Secret;
 pub use database::{DEFAULT_CACHE, Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use dry_run::FullRecord;
-pub use error::{Error, ErrorCode, InputError, Result};
+pub use error::{Error, ErrorCode, InputError, Result, cut};
 pub use file::{File, MAX_FILE, write_copy};
 pub use history::{ChangeInfo, History, RecordChange, State};
 pub use links::BrokenLink;

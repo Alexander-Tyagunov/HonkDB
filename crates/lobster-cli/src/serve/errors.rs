@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 
 use hyper::StatusCode;
 use hyper::header::HeaderValue;
-use lobster_core::{ErrorCode, InputError, write_json_text};
+use lobster_core::{ErrorCode, InputError, cut, write_json_text};
 use serde::de::DeserializeOwned;
 
 use super::route::{Reply, Step};
@@ -15,6 +15,8 @@ use crate::names;
 
 /// A client that sends this header with `yes` gets the values of an error in `detail`.
 pub const WITH_VALUES: &str = "lobster-error-values";
+/// The most bytes of the part of an error text that says what the library expected.
+const MAX_TEXT: usize = 4096;
 
 /// The name of an error and its status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +160,7 @@ pub fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
 /// The text of the library can repeat a value of the client, so an error has only the texts that
 /// name a part of the request.
 pub fn wrong(error: &serde_json::Error) -> Reply {
-    let text = error.to_string();
+    let text = short(&error.to_string());
     let is_name = [
         names::REPEATED,
         "more than",
@@ -180,6 +182,19 @@ pub fn wrong(error: &serde_json::Error) -> Reply {
     let mut problem = Problem::new(Code::INVALID_REQUEST, &message);
     problem.detail = (!is_name).then_some(text);
     Reply::problem(problem)
+}
+
+/// Cuts a long name or value in a text of the library, and keeps what the library expected.
+fn short(text: &str) -> String {
+    const EXPECTED: &str = ", expected ";
+    match text.rsplit_once(EXPECTED) {
+        // A name of the client can have the same word, so this part has a limit too.
+        Some((found, expected)) if expected.len() <= MAX_TEXT => {
+            format!("{}{EXPECTED}{expected}", cut(found))
+        }
+        _ if text.len() <= MAX_TEXT => text.to_owned(),
+        _ => cut(text).into_owned(),
+    }
 }
 
 /// Some errors have no place.

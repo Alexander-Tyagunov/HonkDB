@@ -143,6 +143,79 @@ async fn an_error_has_values_only_on_request() {
     server.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_has_only_the_start_of_a_long_name() {
+    let server = Server::start().await;
+    let fields = json!([
+        { "name": "code", "type": "string" }, { "name": "day", "type": "date" },
+        { "name": "state", "type": "choice [new, paid]" }, { "name": "data", "type": "json" }
+    ]);
+    let create = |collection: &str, fields: Json| {
+        let op = "create_collection";
+        json!({ "op": op, "collection": collection, "fields": fields })
+    };
+    let send = async |path: &str, body: &str| {
+        let head = format!("{}Lobster-Error-Values: yes\r\n", server.login(Role::Admin));
+        exchange(server.connect().await, request("POST", path, &head, body)).await
+    };
+    let write = |change: Json| ("/v1/write", json!({ "changes": [change] }).to_string());
+    let (path, body) = write(create("bills", fields));
+    let (status, answer) = send(path, &body).await;
+    assert_eq!(status, 200, "{answer}");
+    let line = |collection: &str, record: Json| json!({ "op": "insert", "collection": collection, "record": record });
+    let insert = |collection: &str, record: Json| write(line(collection, record));
+    let query = |text: String, params: Json| {
+        ("/v1/query", json!({ "query": text, "params": params }).to_string())
+    };
+    // Each second byte is in the middle of a character. The other one looks like a text of the library.
+    let expected = format!("a, expected {}", "b".repeat(1 << 20));
+    for long in ["é".repeat(1 << 19) + "a", expected] {
+        // The text of a query has a lower limit than the request.
+        let word = "é".repeat(20_000);
+        let requests = [
+            insert(&long, json!({})),
+            insert("bills", json!({ &long: 1 })),
+            insert("bills", json!({ "day": &long })),
+            insert("bills", json!({ "day": [&long] })),
+            insert("bills", json!({ "state": &long })),
+            write(json!({ "op": &long })),
+            write(json!({ "op": "delete", "collection": "bills", "id": &long })),
+            write(json!({ "op": "delete", "collection": "bills", "id": "1", &long: 1 })),
+            write(create(&long, json!([]))),
+            write(create("b", json!([{ "name": &long, "type": "int" }]))),
+            write(create("b", json!([{ "name": "n", "type": &long }]))),
+            write(create("b", json!([{ "name": "n", "type": format!("link {long}") }]))),
+            write(create("b", json!([{ "name": "n", "type": format!("choice [{long}]") }]))),
+            write(create("b", json!([{ "name": "n", "type": format!("choice {long}") }]))),
+            write(create("b", json!([{ "name": "n", "type": "string", &long: 1 }]))),
+            ("/v1/load", format!("{{}}\n{}\n", line(&long, json!({})))),
+            ("/v1/load", format!("{{}}\n{}\n", line("bills", json!({ "day": &long })))),
+            ("/v1/query", json!({ "query": "bills", &long: 1 }).to_string()),
+            query("bills".into(), json!({ &long: 1 })),
+            query("bills | where day = $d".into(), json!({ "d": &long })),
+            query("bills | where day = $d".into(), json!({ "d": { "type": &long, "value": 1 } })),
+            query(format!("bills | {word}"), json!({})),
+            query(format!("bills | where {word} = 1"), json!({})),
+            query(format!("bills | where code = ${word}"), json!({})),
+            query(format!("bills | where day = \"{word}\""), json!({})),
+            query(format!("bills | take \"{word}\""), json!({})),
+            query(format!("bills | where id = {}", "9".repeat(20_000)), json!({})),
+            query(format!("bills | select code as {word}, day as {word}"), json!({})),
+            query(format!("bills | select code as {word} | where {word}.a = 1"), json!({})),
+        ];
+        for (n, (path, body)) in requests.iter().enumerate() {
+            let (status, answer) = send(path, body).await;
+            assert!((400..500).contains(&status), "{n}: {status} {answer:.500}");
+            let error: Json = serde_json::from_str(&answer).unwrap();
+            for part in ["message", "detail", "hint"] {
+                let text = error["error"][part].as_str().unwrap_or_default();
+                assert!(text.len() < 1500, "{n}: {part} has {} bytes: {text:.300}", text.len());
+            }
+        }
+    }
+    server.stop().await;
+}
+
 /// A client that uploads slowly has only its own share of the memory.
 /// Several tokens promise large bodies and send almost nothing. Another token must not notice it.
 #[tokio::test(flavor = "multi_thread")]

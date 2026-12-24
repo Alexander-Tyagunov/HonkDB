@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 use crate::catalog::check_indexable;
 use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
-use crate::error::{ErrorCode, InputError};
+use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
@@ -102,7 +102,7 @@ impl<'s> Writer<'s> {
         for field in &fields {
             if let Some(default) = &field.default {
                 let exact = self.check_exact(&field.ty, default);
-                exact.map_err(|error| error.context(format!("field '{}'", field.name)))?;
+                exact.map_err(|error| error.context(format!("field '{}'", cut(&field.name))))?;
             }
         }
         self.catalog.add(name, fields)?;
@@ -484,8 +484,10 @@ pub(crate) fn check_values(collection: &Collection, values: &[Value<'_>]) -> Res
     for (field, value) in collection.fields.iter().zip(values) {
         if !value.fits(&field.ty) {
             return Err(InputError::new(format!(
-                "{value} is not a valid {} for field '{}'",
-                field.ty, field.name
+                "{} is not a valid {} for field '{}'",
+                cut(&value.to_string()),
+                field.ty,
+                field.name
             ))
             .public(format!("a value is not a valid {} for field '{}'", field.ty, field.name))
             .code(ErrorCode::InvalidValue)
@@ -513,7 +515,7 @@ fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {
         None | Some(Json::Null) => Ok(None),
         Some(id) => {
             Ok(Some(id.as_u64().or_else(|| id_from_text(id.as_str()?)).ok_or_else(|| {
-                InputError::new(format!("{id} is not a valid id"))
+                InputError::new(format!("{} is not a valid id", cut(&id.to_string())))
                     .public("this is not a valid id")
                     .code(ErrorCode::InvalidValue)
                     .hint("use a positive integer")
