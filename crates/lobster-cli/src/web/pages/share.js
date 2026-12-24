@@ -1,0 +1,178 @@
+// The window that writes a chart to a file. The server makes the files from the numbers of the chart,
+// and the browser only downloads them: nothing here opens a file or shows it as a page.
+
+import { orEmpty } from "./analysis.js";
+import { hideTip } from "./draw.js";
+import { download } from "./export.js";
+import { percent, short } from "./numbers.js";
+import { onCanvas, paint } from "./paint.js";
+import { call } from "./session.js";
+import { button, make, makeProblem, showError } from "./ui.js";
+
+const KINDS = {
+  png: ["Picture", "A PNG file with the colors of this window."],
+  svg: ["Drawing", "An SVG file. It stays sharp at each size."],
+  html: ["Web page", "A web page with the chart, its rounded numbers at the pointer and a table of them. It has no script, "
+    + "and it loads nothing from the internet."],
+  csv: ["Numbers", "A CSV file with one row for each number of the chart."],
+};
+const TYPES = { svg: "image/svg+xml", html: "text/html", csv: "text/csv" };
+const FROM_ITS_ANGLE = "A PNG file with the view from its angle in the window now.";
+
+/** The numbers that one of the automatic charts shows, for `/api/plot`. */
+export function shownNumbers(chart, zone) {
+  const { kind, title, by, value } = chart;
+  const about = { act: "shown", title, x_name: by, value_name: value, zone };
+  const one = (values) => [{ name: null, values }];
+  switch (kind) {
+    case "table":
+      return { ...about, kind: "heatmap", split_name: chart.split, groups: chart.values[0].map((_, c) => chart.columnName(c)),
+        series: chart.names.map((name, r) => ({ name: orEmpty(name), values: chart.values[r] })) };
+    case "time": {
+      const last = chart.values.length - 1;
+      const isPart = (i) => (i === 0 && chart.partial[0]) || (i === last && chart.partial[1]);
+      return { ...about, kind: "line", series: one(chart.values),
+        groups: chart.values.map((_, i) => chart.columnName(i) + (isPart(i) ? " (a part)" : "")) };
+    }
+    case "days":
+      return { ...about, kind: "bars", groups: chart.names, series: one(chart.values) };
+    case "steps":
+      return { ...about, kind: "bars", series: one(chart.values), groups: chart.values.map((_, i) => (
+        `${short(chart.start + chart.step * i)} to ${short(chart.start + chart.step * (i + 1))}`)) };
+    case "share":
+      return { ...about, kind: "line", groups: chart.points.map(([x]) => percent(x)), places: chart.points.map(([x]) => x * 100),
+        series: one(chart.points.map(([, y]) => y * 100)) };
+    default:
+      return { ...about, kind: "bars", groups: chart.bars.map(({ name }) => orEmpty(name)),
+        series: one(chart.bars.map((bar) => bar.value)) };
+  }
+}
+
+/** A choice between a few things, with one of them pressed. */
+function choices(label, list, select) {
+  const buttons = Object.entries(list).map(([name, text]) => {
+    const one = button({ text }, () => select(name));
+    one.dataset.name = name;
+    return one;
+  });
+  const element = make("div", { className: "tabs" }, ...buttons);
+  element.setAttribute("role", "group");
+  element.setAttribute("aria-label", label);
+  const press = (name) => buttons.forEach((one) => one.setAttribute("aria-pressed", String(one.dataset.name === name)));
+  return { element, press };
+}
+
+/**
+ * Exports a chart. `job` is the request for its files. A view in 3D gives `view()`, which returns a
+ * canvas with the picture of this moment.
+ */
+export async function askChart(title, job, view) {
+  hideTip();
+  const request = new AbortController();
+  // The picture is the one that the person saw when the window opened.
+  const seen = view?.();
+  const kinds = seen ? ["png", "csv"] : Object.keys(KINDS);
+  let files = null;
+  let kind = "png";
+  let numbers = "shown";
+  const about = make("p", {});
+  const extra = make("div", {});
+  const preview = make("div", { className: "preview" });
+  const fields = make("p", { className: "fields", textContent: "Reading the numbers" });
+  fields.setAttribute("role", "status");
+  const problem = makeProblem();
+  const save = button({ name: "export", text: "Save the file", look: "main" }, () => write());
+  save.disabled = true;
+
+  const tabs = choices("Kind of file", Object.fromEntries(kinds.map((name) => [name, KINDS[name][0]])), (name) => {
+    kind = name;
+    draw();
+  });
+
+  /** How to put the page into another one. */
+  const embedding = () => {
+    const code = make("pre", { className: "code", textContent: files.embed });
+    const status = make("span", { className: "note" });
+    status.setAttribute("role", "status");
+    const copy = button({ text: "Copy the code", look: "quiet" }, async () => {
+      const isCopied = await navigator.clipboard.writeText(files.embed).then(() => true, () => false);
+      status.textContent = isCopied ? "Copied" : "The browser did not permit it. Select the code and copy it.";
+    });
+    return [make("p", { textContent: "You cannot take back a page that you shared. Its numbers stay as they are now." }),
+      make("p", { className: "note", textContent: "To show it in your own website, put the file there and use this code" }),
+      code, make("div", { className: "filter" }, copy, status)];
+  };
+
+  const precision = () => {
+    const option = (name, text) => {
+      const input = make("input", { type: "radio", name: "numbers", value: name, checked: numbers === name });
+      input.addEventListener("change", () => {
+        numbers = name;
+        draw();
+      });
+      return make("label", { className: "choice" }, input, text);
+    };
+    const list = [option("shown", "Rounded numbers, as the chart shows them"), option("exact", "Exact numbers")];
+    if (numbers === "exact" && files.note) list.push(make("p", { className: "note", textContent: `${files.note}.` }));
+    return list;
+  };
+
+  const draw = () => {
+    tabs.press(kind);
+    about.textContent = kind === "png" && seen ? FROM_ITS_ANGLE : KINDS[kind][1];
+    preview.hidden = kind === "csv";
+    if (!files) return;
+    extra.replaceChildren(...(kind === "html" ? embedding() : kind === "csv" ? precision() : []));
+  };
+
+  const write = async () => {
+    showError(problem, null);
+    save.disabled = true;
+    try {
+      let content;
+      if (kind === "png") {
+        const canvas = seen ?? onCanvas(files.picture);
+        content = await new Promise((done) => canvas.toBlob(done, "image/png"));
+        if (!content) throw new Error("The browser could not make the picture.");
+      } else {
+        const text = kind === "csv" ? files.csv[numbers] : files[kind];
+        content = new Blob([text], { type: TYPES[kind] });
+      }
+      download(content, files.names[kind]);
+      dialog.close();
+    } catch (error) {
+      showError(problem, error);
+    } finally {
+      save.disabled = false;
+    }
+  };
+
+  const dialog = make("dialog", { className: "ask form share" },
+    make("h2", { id: "share-title", textContent: "Export a chart" }),
+    make("p", { className: "note", textContent: title }), tabs.element, about, preview, extra,
+    make("h3", { textContent: "These fields leave the database" }), fields,
+    make("p", { className: "note", textContent: "Everyone who gets the file can read them." }), problem,
+    make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
+  dialog.setAttribute("aria-labelledby", "share-title");
+  dialog.addEventListener("close", () => {
+    request.abort();
+    hideTip();
+    dialog.remove();
+  });
+  draw();
+  if (seen) preview.append(seen);
+  document.body.append(dialog);
+  dialog.showModal();
+  try {
+    files = await call("/api/plot", job, request.signal);
+    // The person sees the numbers that the files have, also when the data changed a moment ago.
+    if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
+    fields.textContent = files.fields.join(", ");
+    save.disabled = false;
+    draw();
+  } catch (error) {
+    if (request.signal.aborted) return;
+    fields.textContent = "";
+    showError(problem, error);
+  }
+}
