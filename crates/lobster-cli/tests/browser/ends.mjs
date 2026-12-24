@@ -7,9 +7,11 @@ import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+import {
+  CLOCKS, covered, edit, hasEdit, hidesAll, hold, isCovered, isEmpty, move, ROWS, shown, until,
+} from "./parts/covers.mjs";
 
 const NEXT = "another shop sentence 8";
-const ROWS = '[aria-label="Records of customers"] .grid-row:not(.waiting)';
 const HOUR = 60 * 60 * 1000;
 
 let data;
@@ -27,15 +29,6 @@ afterEach(async () => {
   pages.clear();
 });
 
-/** The page has two clocks that a test can move, and looks at its session often. */
-const CLOCKS = `
-  window.moved = { steady: 0, day: 0 };
-  const [steady, day, every, limit] = [performance.now.bind(performance), Date.now, setInterval, AbortSignal.timeout.bind(AbortSignal)];
-  performance.now = () => steady() + moved.steady;
-  Date.now = () => day() + moved.day;
-  window.setInterval = (work, time) => every(work, time === 5000 ? 100 : time);
-  AbortSignal.timeout = (time) => limit(time === 5000 ? 400 : time);`;
-
 async function tab(context) {
   const page = await browser.open("about:blank", context);
   pages.add(page);
@@ -52,59 +45,8 @@ async function signIn(name = "anna", password = PASSWORD) {
   return Object.assign(page, { context });
 }
 
-const move = (page, by) => page.run((by) => void Object.assign(window.moved, by), by);
-
-async function until(work, what) {
-  for (let i = 0; i < 300; i++) {
-    if (await work()) return;
-    await sleep(25);
-  }
-  throw new Error(`this does not come: ${what}`);
-}
-
-/** Holds the questions of the page about its session. */
-async function hold(page) {
-  const held = [];
-  page.paused = ({ requestId }) => held.push(requestId);
-  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/challenge", requestStage: "Response" }] });
-  return held;
-}
 /** Lets a request go on. The page can have given up on it. */
 const release = (page, requestId) => page.send("Fetch.continueRequest", { requestId }).catch(() => {});
-
-const isCovered = (page) => page.run(() => Boolean(document.querySelector("#cover[open]")));
-const covered = (page) => until(() => isCovered(page), "the cover");
-const shown = (page) => until(async () => !(await isCovered(page)), "the page without its cover");
-
-/** Nobody can see, hear, find or reach the data, which is still behind the cover. */
-async function hidesAll(page) {
-  assert.ok(await page.run((rows) => document.querySelectorAll(rows).length, ROWS), "the data is behind the cover");
-  const seen = await page.run(() => ({
-    text: document.body.innerText,
-    found: ["customers", "Signed in", "Lia"].filter((text) => window.find(text, false, false, true)),
-    title: document.title,
-    visible: [...document.querySelectorAll("body *")].filter((one) => !one.closest("#cover")
-      && getComputedStyle(one).visibility !== "hidden").length,
-    focus: document.activeElement === document.body || Boolean(document.activeElement.closest("#cover")),
-  }));
-  assert.match(seen.text.trim(), /^(Checking your session|The server does not confirm your session\. This page asks again\.)$/);
-  assert.deepEqual({ ...seen, text: "" }, { text: "", found: [], title: "LobsterDB", visible: 0, focus: true });
-  const { nodes } = await page.send("Accessibility.getFullAXTree");
-  const texts = nodes.filter(({ ignored }) => !ignored).map(({ name }) => name?.value).join(" ");
-  assert.ok(!/customers|anna|Lia|email/.test(texts), texts);
-}
-
-/** The page has no data, and says why. */
-async function isEmpty(page, message) {
-  await page.wait("#name, #again");
-  const seen = await page.run(() => ({
-    data: document.querySelectorAll(".workspace, .grid-row, table, dialog, #who, .tip").length,
-    text: document.querySelector("#error").textContent,
-    isCovered: document.documentElement.classList.contains("covered"),
-  }));
-  assert.deepEqual([seen.data, seen.isCovered], [0, false]);
-  assert.match(seen.text, message);
-}
 
 /** Puts another tab before the page. Without the emulation, Chrome hides the page as for a person. */
 async function hide(page) {
@@ -113,23 +55,6 @@ async function hide(page) {
   pages.add(other);
   await other.send("Page.bringToFront");
   await until(() => page.run(() => document.visibilityState === "hidden"), "a hidden page");
-}
-
-/** Writes something that is not saved. */
-async function edit(page) {
-  await page.run(() => (document.querySelector(".grid").scrollTop = 3000));
-  await page.click("#add");
-  await page.wait("#field-name");
-  await page.type("#field-name", "Lia");
-}
-
-async function hasEdit(page) {
-  const kept = await page.run(() => ({
-    text: document.querySelector("#field-name").value,
-    focus: document.activeElement.id,
-    scroll: document.querySelector(".grid").scrollTop,
-  }));
-  assert.deepEqual(kept, { text: "Lia", focus: "field-name", scroll: 3000 });
 }
 
 test("a hidden page covers its data, and a return waits for the server", async () => {
@@ -165,31 +90,6 @@ test("a frozen page covers its data and asks when it goes on", async () => {
   await page.send("Page.bringToFront");
   await shown(page);
   await hasEdit(page);
-});
-
-test("a page asks also when the browser does not tell that it is visible again", async () => {
-  for (const event of ["focus", "pointerdown", "keydown", "pageshow", "resume"]) {
-    const page = await signIn();
-    const held = await hold(page);
-    // The browser still says hidden. The page then does not ask on its own.
-    await page.run(() => {
-      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-      document.hasFocus = () => false;
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await sleep(300);
-    assert.deepEqual([await isCovered(page), held.length], [true, 0], event);
-    await page.run((event) => {
-      document.hasFocus = () => true;
-      const target = event === "resume" ? document : window;
-      target.dispatchEvent(event === "pageshow" ? new PageTransitionEvent(event, { persisted: true }) : new Event(event));
-    }, event);
-    await until(() => held.length, `a question after ${event}`);
-    await hidesAll(page);
-    await page.send("Fetch.disable");
-    await shown(page);
-    await page.close();
-  }
 });
 
 test("a jump of one clock covers a page that somebody looks at", async () => {

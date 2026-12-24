@@ -94,11 +94,18 @@ struct Person {
     cookie: String,
     known: String,
     proof: String,
+    /// The value that names the session.
+    session: String,
 }
 
 impl Person {
     fn head(&self) -> String {
-        format!("Cookie: {}\r\nX-Lobster-Proof: {}\r\n", self.cookie, self.proof)
+        format!("{}X-Lobster-Proof: {}\r\n", self.named(), self.proof)
+    }
+
+    /// The cookie and the name of its session, without a proof.
+    fn named(&self) -> String {
+        format!("Cookie: {}\r\nX-Lobster-Session: {}\r\n", self.cookie, self.session)
     }
 }
 
@@ -209,6 +216,7 @@ impl Web {
             cookie: answer.cookie(&self.port.to_string()).unwrap(),
             known: answer.cookie("-browser").unwrap(),
             proof: answer.json()["proof"].as_str().unwrap().to_owned(),
+            session: answer.json()["session"].as_str().unwrap().to_owned(),
         }
     }
 

@@ -90,8 +90,11 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   the browser at once. A page that somebody sees asks the server each minute about its session, account, role and token,
   which does not make the session longer. An answer that arrives after the end, such as a preview or an export, goes to no
   screen and no file.
-- **A page out of sight covers its data**, and shows it again only after the server confirms the session. An error or no
-  answer is not a confirmation.
+- **A page works only for the session that its data comes from.** Each request names this session, and the server refuses it
+  when the cookie belongs to another one. So after another person signs in at the same browser, an old tab reads and
+  saves nothing in the name of this person.
+- **A page out of sight covers its data**, and shows it again only after the server confirms the same session. An error, no
+  answer or an incomplete answer is not a confirmation.
 - **The time during sleep counts.** Two clocks measure each time limit of a session, and the earlier end wins. The wait
   after wrong passwords uses only the clock that nobody can set.
 - **A page that loads again signs a random text** with a private key that no script can read. The browser made
@@ -152,7 +155,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   slow and expensive. Use a long password.
 - While `lobster web` is stopped, another program on this computer can take its port. A tab that is still open then
   shows what that program sends after a reload, for example a false page that asks for the password. Without TLS, the
-  browser cannot see the difference. On a shared computer, use `--tls-cert` with a certificate that the browser trusts.
+  browser cannot see the difference. An open tab checks the form of the answers, which stops only a program that is there
+  by accident. One that imitates LobsterDB can get what a person types in this tab. On a shared computer, use `--tls-cert`
+  with a certificate that the browser trusts.
 - The new address is tested only in Chrome 159. Safari and Firefox are not tested.
 - A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait. After each
   new start without TLS, all browsers are new.
@@ -176,8 +181,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
   could thus give an attacker the rights of this user. The limit for new processes stops copies of the process, but not a
   change into another program. This is acceptable only while no other computer can connect.
-- A large import with a new collection makes the collection first. When the records are then refused, the empty collection
-  stays, and the page says so.
+- A large import with a new collection makes the collection first. When the records are then refused, or the session ends
+  before they go out, the empty collection stays. The page says so and does not send the file again.
 - An exported file has no protection. The browser puts it into its folder for downloads.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.

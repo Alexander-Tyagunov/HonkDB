@@ -67,6 +67,16 @@ pub struct Issued {
     pub proof: String,
 }
 
+/// The value that names the session of a cookie to its pages. All tabs of a browser share the cookie,
+/// so another person can sign in while a page still has the data of the last one. The page compares
+/// this value, and each of its requests repeats it.
+///
+/// It gives no access. It comes from the hash of the cookie, with a text that nothing else uses, so
+/// that nobody can get the cookie or the name in the list of sessions from it. No log has it.
+pub fn session_value(cookie: &str) -> String {
+    hash(&format!("lobster web session id v1\0{}", hash(cookie)))
+}
+
 /// It has only hashes of the secrets.
 #[derive(Default)]
 pub struct Sessions {

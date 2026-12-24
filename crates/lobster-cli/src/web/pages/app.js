@@ -14,22 +14,45 @@ let scene = null;
 /** Who was here and where, when the time of a session was over. The text of a query can have data, so
  * no page shows it. Only the same account comes back to this place, and each other end deletes it. */
 let earlier = null;
-const keepPlace = () => (earlier = { account, place: workspace.place, time: clocks() });
 const isOld = () => elapsed(earlier.time) >= LONGEST;
 setInterval(() => earlier && isOld() && (earlier = null), 60_000);
 
-/** Replaces everything on the page. */
-function put(element) {
-  workspace?.stop();
-  workspace = null;
-  scene?.stop();
-  scene = null;
+/** Runs a step that can fail. Its error goes to the console, and the next steps still run. */
+function attempt(work) {
+  try {
+    return work();
+  } catch (error) {
+    reportError(error);
+    return null;
+  }
+}
+
+function keepPlace() {
+  const place = attempt(() => workspace.place);
+  earlier = place ? { account, place, time: clocks() } : null;
+}
+
+/** Takes all data out of the page. This comes before each step that runs the code of a screen: when such
+ * a step fails, nobody can read the data any more. */
+function clear() {
+  app.replaceChildren();
   document.querySelectorAll("dialog:not(#lost, #cover)").forEach((dialog) => dialog.remove());
   // A chart hides its last value, and leaves it in the page.
   document.querySelectorAll(".tip").forEach((tip) => {
     tip.replaceChildren();
     tip.remove();
   });
+}
+
+/** Replaces everything on the page. */
+function put(element) {
+  clear();
+  const [last, picture] = [workspace, scene];
+  workspace = scene = null;
+  attempt(() => last?.stop());
+  attempt(() => picture?.stop());
+  // A screen that failed to stop can leave the name of its edit here.
+  unsaved.clear();
   dispatchEvent(new CustomEvent("lobster-cleared"));
   app.replaceChildren(element);
 }
@@ -64,10 +87,11 @@ addEventListener("lobster-cover", ({ detail }) => {
     curtain.remove();
     return;
   }
+  // The style sheet hides the data also when the window does not open.
+  classList.add("covered");
   if (coverText.textContent !== detail) coverText.textContent = detail;
   if (!curtain.isConnected) document.body.append(curtain);
   if (!curtain.open) curtain.showModal();
-  classList.add("covered");
 });
 
 export { unsaved };
@@ -109,6 +133,7 @@ addEventListener("lobster-lost", showLost);
 addEventListener("lobster-unconfirmed", ({ detail }) => {
   if (!workspace) return uncover();
   const lost = notSaved();
+  clear();
   if (document.querySelector("#lost")) {
     // This page never goes on, so nobody comes back to a place.
     document.querySelectorAll("#lost .behind").forEach((part) => part.remove());
@@ -138,10 +163,11 @@ function askAgain(message) {
 addEventListener("lobster-signed-out", ({ detail }) => {
   if (!workspace) return uncover();
   const { error, isByTime } = detail;
-  if (isByTime) keepPlace();
-  else earlier = null;
   // The data leaves the page now, so the person must know what is gone.
   const lost = notSaved();
+  clear();
+  if (isByTime) keepPlace();
+  else earlier = null;
   endAll(isByTime);
   const isPlanted = error.code === "cookies_changed";
   showSignIn((isPlanted ? error.message : "Your session ended. Sign in again.") + lost);
@@ -152,8 +178,9 @@ addEventListener("lobster-other-tab", ({ detail }) => {
   // After a sign-out, the next person must not see where the last one was.
   if (detail !== "expired") earlier = null;
   if (!workspace) return uncover();
-  if (detail === "expired") keepPlace();
   const lost = notSaved();
+  clear();
+  if (detail === "expired") keepPlace();
   if (detail === "started") {
     putEmpty(gate(make("p", { role: "status", textContent: `Another tab signed in.${lost}` })));
     start();
@@ -220,7 +247,7 @@ async function showHome() {
   put(next.element);
   workspace = next;
   account = person.account;
-  // A tab in the background gets no event that covers it.
+  // A tab in the background gets no event that covers it. No data is here before the next line.
   if (!isSeen()) cover();
   next.load(place);
 }
@@ -228,6 +255,7 @@ async function showHome() {
 /** A new password ends all sessions of the person, also this one. */
 async function startAgain(message) {
   earlier = null;
+  clear();
   await endAll();
   showSignIn(message);
 }

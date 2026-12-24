@@ -9,6 +9,8 @@ use super::route::Reply;
 
 /// The header with the proof of the page, see [`super::proofs`].
 const PROOF: HeaderName = HeaderName::from_static("x-lobster-proof");
+/// The session that the data of the page comes from, see [`super::sessions::session_value`].
+const SESSION: HeaderName = HeaderName::from_static("x-lobster-session");
 const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 /// Six months.
@@ -200,6 +202,17 @@ pub fn origin(headers: &HeaderMap) -> &str {
 
 pub fn proof(headers: &HeaderMap) -> Option<&str> {
     one(headers, &PROOF)
+}
+
+/// The page says that its data comes from this session.
+pub fn is_from(headers: &HeaderMap, session: &str) -> bool {
+    one(headers, &SESSION) == Some(session)
+}
+
+/// The page has data already, and says that it comes from another session. A page that starts has no
+/// data and names no session.
+pub fn is_from_other(headers: &HeaderMap, session: &str) -> bool {
+    headers.contains_key(&SESSION) && !is_from(headers, session)
 }
 
 /// The value of a header that must be there exactly one time.

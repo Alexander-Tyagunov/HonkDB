@@ -10,12 +10,12 @@ use serde_json::{Value as Json, json};
 use super::accounts::{self, Change, unhex};
 use super::api::{App, broken, defect, no_server, not_valid, parse};
 use super::errors;
-use super::guard::origin;
+use super::guard::{is_from_other, origin};
 use super::password;
 use super::proofs::Signature;
 use super::route::{Reply, Step};
 use super::secret::{Password, ServerToken};
-use super::sessions::Signed;
+use super::sessions::{Signed, session_value};
 use super::throttle::{Who, browser_of, known_browser};
 use super::upstream::Call;
 use crate::log;
@@ -65,7 +65,9 @@ impl App {
         let issued = self.sessions.start(&name, version, rights, token, public);
         let issued = issued.map_err(|error| defect(&error))?;
         let id = random::<16>().map_err(|error| defect(&error))?;
-        let mut reply = Reply::json(&json!({ "name": name, "proof": issued.proof }));
+        let session = session_value(&issued.cookie);
+        let body = json!({ "name": name, "proof": issued.proof, "session": session });
+        let mut reply = Reply::json(&body);
         reply.cookies.extend(self.site.session_cookie(&issued.cookie));
         reply.cookies.extend(self.site.browser_cookie(&known_browser(&key, &name, &id)));
         Ok(reply)
@@ -73,6 +75,9 @@ impl App {
 
     /// A page starts with this request, and an open page asks with it if its session is over. Each
     /// reason for the end has the same answer.
+    ///
+    /// The answer names the session of the cookie. A page with the data of another one must see that,
+    /// so this is no error, and the page decides.
     ///
     /// Without a session, the browser removes old keys, and workers from another program that had
     /// this port. Another page with a session is not concerned: it has the same cookie, so there is a
@@ -86,7 +91,8 @@ impl App {
         }
         // The session can end during the look at the database server.
         let text = self.sessions.challenge(cookie).map_err(|error| defect(&error))?;
-        Ok(Reply::json(&json!({ "challenge": text.ok_or_else(over)? })))
+        let session = session_value(cookie);
+        Ok(Reply::json(&json!({ "challenge": text.ok_or_else(over)?, "session": session })))
     }
 
     /// Ends a session when its account, its token or the rights of the token changed after the
@@ -125,6 +131,8 @@ impl App {
         Reply::json(&json!({ "name": signed.name, "account": account, "age": age }))
     }
 
+    /// Gives a new proof to a page that signed the challenge. A page that names another session gets
+    /// none: its data is from another person, or from an earlier sign-in.
     pub fn resume(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -135,13 +143,17 @@ impl App {
         let Args { challenge, signature } = parse(body)?;
         let signature = unhex(&signature).ok_or_else(not_valid)?;
         let cookie = self.site.session(headers).ok_or_else(Reply::signed_out)?;
+        let session = session_value(cookie);
+        if is_from_other(headers, &session) {
+            return Err(Reply::signed_out());
+        }
         let proof = {
             let origin = origin(headers);
             let signed = Signature { origin, challenge: &challenge, signature: &signature };
             self.sessions.resume(cookie, &signed)
         };
         let proof = proof.map_err(|error| defect(&error))?.ok_or_else(Reply::signed_out)?;
-        Ok(Reply::json(&json!({ "proof": proof })))
+        Ok(Reply::json(&json!({ "proof": proof, "session": session })))
     }
 
     /// Asks the server if a token is good, and returns what the server says about its rights. Refuses

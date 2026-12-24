@@ -22,6 +22,9 @@ const IDLE = 30 * 60 * 1000;
 // It ends a session after this time in all cases.
 export const LONGEST = 12 * 60 * 60 * 1000;
 let proof = "";
+/** Names the session that the data of this page comes from. It gives no access. All tabs share one
+ * cookie, so another person can sign in while this page still has the data of the last one. */
+let own = "";
 let proofStart = null;
 let renewal = null;
 /** The key during a sign-out that the server did not confirm yet. */
@@ -38,6 +41,8 @@ let used = null;
 let started = null;
 let checking = null;
 let isCovered = false;
+/** When a person last pressed a key or a button in this page. */
+let touched = null;
 /** All tabs of this address. They share one session, so its end must reach each of them. */
 const tabs = new BroadcastChannel("lobster-session");
 let isLost = false;
@@ -75,17 +80,25 @@ function isOver() {
   return Boolean(used && elapsed(used) >= IDLE) || Boolean(started && elapsed(started) >= LONGEST);
 }
 
+/** The style sheet hides all data at once. Each end of a session starts with this, because the steps
+ * after it can fail. */
+function hide() {
+  document.documentElement.classList.add("covered");
+}
+
 /**
  * The server is gone. The page sends nothing more: another program can have the port now. The data
  * stays readable only after a refused connection. After all else, something can be there that answers.
  */
 function lose(wasWrite, isRefused) {
   if (!isLost && !isLeaving) {
+    // Behind a cover, nobody reads the data any more, and nothing can confirm the session now.
+    const isOut = !isRefused || isCovered;
+    if (isOut) hide();
     isLost = true;
     proof = "";
     dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
-    // Behind a cover, nobody reads the data any more, and nothing can confirm the session now.
-    if (!isRefused || isCovered) drop();
+    if (isOut) drop();
   }
   return new Failure(0);
 }
@@ -103,6 +116,8 @@ async function send(path, body, signal, session) {
       headers: {
         "Content-Type": isFile ? "application/octet-stream" : "application/json",
         "X-Lobster-Proof": proof,
+        // The server refuses a request with the data of one person and the cookie of another one.
+        ...(own && { "X-Lobster-Session": own }),
       },
       body: isFile ? body : JSON.stringify(body),
       cache: "no-store",
@@ -142,6 +157,25 @@ function checkOpen(session) {
   if (session.aborted) throw new Failure(401, { error: { message: "This session is over." } });
 }
 
+/** 256 bits, as the server writes them. */
+const isValue = (text) => typeof text === "string" && /^[0-9a-f]{64}$/.test(text);
+
+/**
+ * Reads an answer that confirms a session: the value `name`, and the name of the session. A program
+ * that took the port can answer 200 to everything, so an answer in another form is not from the server.
+ */
+async function readNamed(path, body, name, signal, session = current.signal) {
+  const text = await read(path, body, signal, "text", session);
+  let answer = null;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    // It is no JSON, so it has no value.
+  }
+  if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false, false);
+  return answer;
+}
+
 /** Sends a request of a person who is signed in. Returns the answer: "json", "text" or "blob". */
 export function call(path, body = {}, signal, kind) {
   return ask(path, body, signal, kind, current.signal);
@@ -177,6 +211,7 @@ export class Requests {
 async function ask(path, body, signal, kind, session) {
   if (age(proofStart) > RENEW) await resume();
   let content;
+  // The answer has no fixed form, so it is only a use, and `look` still asks each minute.
   let asked = clocks();
   try {
     checkOpen(session);
@@ -195,13 +230,13 @@ async function ask(path, body, signal, kind, session) {
     content = await read(path, body, signal, kind, session);
   }
   if (known) used = asked;
-  confirm(asked);
-  tabs.postMessage({ alive: asked[1], isUse: true });
+  tabs.postMessage({ alive: asked[1], isUse: true, session: own });
   return content;
 }
 
 /** The server gives no reason for the end. Only the page can know that the time was over, and not the account. */
 function tellEnd(error) {
+  hide();
   dispatchEvent(new CustomEvent("lobster-signed-out", { detail: { error, isByTime: isOver() } }));
 }
 
@@ -229,21 +264,32 @@ tabs.onmessage = ({ data }) => {
   if (data.alive) {
     const late = Date.now() - data.alive;
     if (!known || late < 0) return;
+    // One of the two tabs has an old session. Only the server knows which one.
+    if (data.session !== own) return check();
     const asked = [performance.now() - late, data.alive];
     if (data.isUse && asked[1] > used[1]) used = asked;
     // A tab that was frozen gets old messages, and they confirm nothing.
-    if (late < ANSWER_TIME) confirm(asked);
+    if (!data.isUse && late < ANSWER_TIME) confirm(asked);
     return;
   }
-  if (isEnding) return;
-  stopSession();
-  proof = "";
-  dispatchEvent(new CustomEvent("lobster-other-tab", { detail: data }));
+  makeWay(data);
 };
+
+/** The session of this page is over, or the browser has another one now. The data goes at once. `kind`
+ * is "started", "left", "ended" or "expired". */
+function makeWay(kind) {
+  // During a sign-out, the page has no data, and still needs its key and the name of its session.
+  if (isEnding) return;
+  hide();
+  stopSession();
+  proof = own = "";
+  dispatchEvent(new CustomEvent("lobster-other-tab", { detail: kind }));
+}
 
 /** Hides the data until the server confirms the session. The data and unsaved edits stay behind it. */
 export function cover(text = "Checking your session") {
   if (!known) return;
+  hide();
   isCovered = true;
   dispatchEvent(new CustomEvent("lobster-cover", { detail: text }));
 }
@@ -256,9 +302,10 @@ export function uncover() {
 
 /** Nobody confirms the session, so its data must leave the page. The key stays for a new try. */
 function drop() {
+  hide();
   const isByTime = isOver();
   stopSession();
-  proof = "";
+  proof = own = "";
   dispatchEvent(new CustomEvent("lobster-unconfirmed", { detail: { isByTime } }));
 }
 
@@ -283,7 +330,10 @@ async function look({ asked, stop }) {
   // The last chance of an edit behind the cover.
   const isLast = isCovered && age(known) > GIVE_UP;
   try {
-    await read("/api/challenge", {}, AbortSignal.any([stop.signal, AbortSignal.timeout(ANSWER_TIME)]));
+    const limit = AbortSignal.any([stop.signal, AbortSignal.timeout(ANSWER_TIME)]);
+    const { session: named } = await readNamed("/api/challenge", {}, "challenge", limit);
+    // The yes is for another session, for example of a person who signed in at another tab.
+    if (named !== own) return makeWay("started");
     // After a sleep of the computer, the answer says nothing about now.
     if (age(asked) > ANSWER_TIME) throw new Failure(0);
   } catch (error) {
@@ -294,13 +344,17 @@ async function look({ asked, stop }) {
     return;
   }
   confirm(asked);
-  tabs.postMessage({ alive: asked[1] });
+  tabs.postMessage({ alive: asked[1], session: own });
   if (isCovered && isSeen()) uncover();
 }
 
-/** A page with the focus is in use, also when the browser still calls it hidden. */
+/**
+ * Somebody can look at the page, so the cover can go. The browser can still call a page hidden after
+ * the return of a person. Then only a real key or button counts, and only for the time of one answer.
+ * The focus does not count: a hidden page can have it.
+ */
 export function isSeen() {
-  return document.visibilityState === "visible" || document.hasFocus();
+  return document.visibilityState === "visible" || age(touched) < ANSWER_TIME;
 }
 
 /** Somebody comes back to the page. */
@@ -322,16 +376,25 @@ setInterval(() => {
 }, TICK);
 
 // The cover comes when the page goes out of sight, so the first picture after a return has no data.
-document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? comeBack() : cover()));
-document.addEventListener("freeze", () => cover());
-addEventListener("pagehide", () => cover());
+const goAway = () => {
+  touched = null;
+  cover();
+};
+document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? comeBack() : goAway()));
+document.addEventListener("freeze", goAway);
+addEventListener("pagehide", goAway);
 document.addEventListener("resume", comeBack);
 addEventListener("pageshow", ({ persisted }) => persisted && comeBack());
-// The browser can miss the event of a return, or send it late.
-const notice = () => known && (isCovered || age(known) > LOOK_AGAIN) && comeBack();
+// The browser can miss the event of a return, or send it late. Before `MOST`, the timer asks without a
+// cover, so that nobody loses a key.
+const notice = () => known && (isCovered || age(known) > MOST) && comeBack();
+const touch = ({ isTrusted }) => {
+  if (isTrusted) touched = clocks();
+  notice();
+};
 addEventListener("focus", notice);
-addEventListener("pointerdown", notice, true);
-addEventListener("keydown", notice, true);
+addEventListener("pointerdown", touch, true);
+addEventListener("keydown", touch, true);
 
 /** Gets a new proof for the session. Returns false when the person must sign in. */
 export function resume() {
@@ -345,13 +408,23 @@ export function resume() {
 async function renew() {
   const session = current.signal;
   try {
-    const { challenge } = await read("/api/challenge", {});
+    const { challenge, session: named } = await readNamed("/api/challenge", {}, "challenge");
+    // The key in the storage can be from another person now. A request of this page must not go out again
+    // with a proof of that person.
+    if (own && named !== own) {
+      makeWay("started");
+      return false;
+    }
     const key = leaving ?? (await stored((keys) => keys.get("browser"), "readonly"));
     if (!key) return false;
     const text = new TextEncoder().encode(`${PURPOSE}\n${location.origin}\n${challenge}`);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, text);
     const asked = clocks();
-    ({ proof } = await read("/api/resume", { challenge, signature: hex(signature) }, undefined, "json", session));
+    const answer = await readNamed("/api/resume", { challenge, signature: hex(signature) }, "proof", undefined, session);
+    // A challenge is good for one session only.
+    if (answer.session !== named) throw lose(false, false);
+    proof = answer.proof;
+    own = named;
     proofStart = asked;
     // During a sign-out, there is no data on the page.
     if (!isEnding) known ??= used ??= asked;
@@ -373,12 +446,14 @@ export function canSignIn() {
 /** Makes a new key and signs in. Without a place for the key, there is no sign-in. */
 export async function signIn(name, password) {
   stopSession();
+  own = "";
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
   await stored((keys) => keys.put(pair.privateKey, "browser"), "readwrite");
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const asked = clocks();
-  const answer = await read("/api/sign-in", { name, password, browser });
+  const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof");
   proof = answer.proof;
+  own = answer.session;
   known = used = started = proofStart = asked;
   // The cookie of another person can be new now, so no tab may go on with the data of the last one.
   tabs.postMessage("started");
@@ -404,7 +479,7 @@ export async function signOut() {
     // The server does not know this session any more, so it is over.
     if (!(error instanceof Failure) || error.status !== 401) throw error;
   }
-  proof = "";
+  proof = own = "";
   leaving = null;
   isEnding = false;
 }
@@ -412,7 +487,7 @@ export async function signOut() {
 /** Removes the key and the proof of this browser. */
 export async function forget() {
   stopSession();
-  proof = "";
+  proof = own = "";
   leaving = null;
   isEnding = false;
   await removeKey();

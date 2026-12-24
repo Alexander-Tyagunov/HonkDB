@@ -65,6 +65,17 @@ The session is a random cookie as in the OWASP Session Management Cheat Sheet. T
 The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
 time, for 30 seconds, in one session.
 
+**A request names the session that its page belongs to.** All tabs of a browser send the same cookie, so another person can
+sign in at one tab while a second one still has the data of the last person. The answers of `/api/sign-in`, `/api/challenge`
+and `/api/resume` have the value `session`: the SHA-256 of `lobster web session id v1`, a zero byte and the stored SHA-256
+of the cookie. It is not a secret and gives no access. The page sends it back in the header `X-Lobster-Session`.
+
+- The server answers 401 to a request for data, a write or a sign-out without this header, or with the value of another
+  session, also when the cookie and the proof are good. The session of the cookie goes on.
+- `/api/resume` gives no new proof to a page that names another session. A page that starts has no data and names none.
+- `/api/challenge` answers with the value of the cookie. When this is another one, the page removes its data at once and
+  starts again. It does not repeat its last request.
+
 | DPoP, RFC 9449 | Here | Reason |
 | --- | --- | --- |
 | The browser signs each request | It signs once for each load of the page and at least every 15 minutes, and then sends the proof | A script in the page could use the key in both designs. The proof is never in the storage. It can be stolen only from the memory of the page, or from the connection, which stays on this computer or has TLS |
@@ -105,7 +116,13 @@ token, and gives the same answer for each reason. The question does not count as
 
 - The page covers its data when it goes out of sight, before the browser stops it. The cover is a modal window, and
   `visibility: hidden` removes all the rest from the picture, the keyboard, the search and screen readers.
-- Only a clear yes removes the cover. An error, or no answer within 5 seconds, is not a yes.
+- Only a yes removes the cover: a status 200 with a complete challenge and the value of the session of this page, within 5
+  seconds. An error or no answer is not a yes. Another answer with status 200 is from another program, and the data goes at
+  once. Answers to other requests confirm nothing, so the page asks each minute also while somebody works.
+- The cover goes only from a page that the browser calls visible, or within 5 seconds after a real key or mouse button. The
+  focus is not sufficient, because a hidden page can have it.
+- At each end, the style sheet hides the data first. Then the data leaves the page, and only then does the code of a screen
+  run. When a later step fails, nobody can read the data.
 - An error is also not a no, because a short failure of the database server must not destroy an edit. The page asks
   again every 5 seconds. When the last yes is more than 5 minutes old, the next failed question removes the data. After a
   sleep, the page thus asks one time before it removes an edit.
@@ -136,9 +153,15 @@ After the first request without an answer, or with 421, the page sends nothing m
 says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. The data leaves the page when
 the person leaves the tab or the time of the session is over. It leaves at once when another program answers, or when the
 connection breaks after more than one second. A browser does not tell a page why a connection failed, so the page takes a
-failure within one second as a port without a program. One request can still go to
-another program: the first one after it took the port. It has the cookie and the proof of a session that ended with
-`lobster web`, and the content of the request.
+failure within one second as a port without a program.
+
+Requests can still go to another program that took the port. They have the cookie and the proof of a session that ended with
+`lobster web`, and their content, for example what a person types:
+
+- When the program gives no answer, 421 or a redirect, it gets one request.
+- When it answers 200 to all requests, it gets them until the next check of the session, which is up to about 70 seconds.
+- **The check stops a program that is there by accident, and not one that imitates LobsterDB.** Such a program can answer
+  the check too. Only TLS shows a browser which program answers.
 
 ## The database server
 

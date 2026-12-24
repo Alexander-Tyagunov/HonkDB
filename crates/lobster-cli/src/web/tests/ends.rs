@@ -12,6 +12,16 @@ impl Web {
         self.post("/api/challenge", &format!("Cookie: {}\r\n", person.cookie), "{}").await
     }
 
+    /// Asks for a new proof with the key of the person. `head` goes out in addition to the cookie.
+    async fn resume(&self, person: &Person, head: &str) -> Answer {
+        let answer = self.check(person).await.json();
+        let challenge = answer["challenge"].as_str().unwrap();
+        let signature = hex(&person.browser.sign(&self.origin(), challenge));
+        let body = json!({ "challenge": challenge, "signature": signature }).to_string();
+        let head = format!("Cookie: {}\r\n{head}", person.cookie);
+        self.post("/api/resume", &head, &body).await
+    }
+
     /// Changes the file of the tokens, as the owner could do it by hand.
     fn change_tokens(&self, from: &str, to: &str) {
         let file = self.dir.join("shop.lobster.tokens");
@@ -117,6 +127,51 @@ async fn a_new_account_with_an_old_name_is_another_one() {
     let second = me(&web.sign_in("anna").await).await;
     assert_eq!(second["name"], first["name"]);
     assert_ne!(second["account"], first["account"]);
+}
+
+/// A page has the data of Anna, and Cleo signs in at the same browser. The page then sends the cookie
+/// of Cleo. The server refuses it also when the page has all secrets of Cleo.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_reads_and_writes_nothing_for_another_person() {
+    let web = Web::start().await;
+    accounts::add(&web.db, "cleo", "write", 1, PASSWORD).unwrap();
+    let (anna, cleo) = (web.sign_in("anna").await, web.sign_in("cleo").await);
+    let named = async |person: &Person| web.check(person).await.json()["session"].clone();
+    assert_eq!(anna.session.len(), 64);
+    for _ in 0..2 {
+        assert_eq!(named(&anna).await, anna.session, "the value stays for the whole session");
+    }
+    assert_eq!(named(&cleo).await, cleo.session);
+    let again = web.sign_in("anna").await;
+    assert!(anna.session != cleo.session && anna.session != again.session);
+    // The value must not tell the cookie, or the hash with which the server finds it.
+    let (_, cookie) = anna.cookie.split_once('=').unwrap();
+    assert!(anna.session != cookie && anna.session != token::hash(cookie));
+
+    let mixed = cleo.head().replace(&cleo.session, &anna.session);
+    let record = json!({ "name": "from the page of Anna" });
+    let insert = json!({ "op": "insert", "collection": "items", "record": record });
+    for (path, body) in [
+        ("/api/me", json!({})),
+        ("/api/query", json!({ "query": "items" })),
+        ("/api/write", json!({ "changes": [insert] })),
+        ("/api/sign-out", json!({})),
+    ] {
+        let answer = web.post(path, &mixed, &body.to_string()).await;
+        assert_eq!(answer.status, 401, "{path}: {}", answer.body);
+        assert_eq!(answer.header("clear-site-data"), None, "{path}: Cleo keeps the key");
+    }
+    assert!(web.is_signed_in(&cleo).await, "the old page does not end the new session");
+    assert_eq!(web.rows(&cleo, "items").await, json!([]));
+
+    // The page gets no new proof for Cleo either. A page that starts has no data and names nobody.
+    for (session, expected) in [(&anna.session, 401), (&String::new(), 401), (&cleo.session, 200)] {
+        let answer = web.resume(&cleo, &format!("X-Lobster-Session: {session}\r\n")).await;
+        assert_eq!(answer.status, expected, "{session}: {}", answer.body);
+    }
+    let answer = web.resume(&cleo, "").await.json();
+    assert_eq!(answer["session"], cleo.session);
+    assert_eq!(answer["proof"].as_str().unwrap().len(), 64);
 }
 
 /// A database server that is busy or gone says nothing about the account.

@@ -16,12 +16,12 @@ use super::accounts::Accounts;
 use super::clock::Clock;
 use super::content::Content;
 use super::errors;
-use super::guard::{Site, proof};
+use super::guard::{Site, is_from, proof};
 use super::lane::Lane;
 use super::memory::Memory;
 use super::places::Place;
 use super::route::{Reply, Route, Step};
-use super::sessions::{Sessions, Signed};
+use super::sessions::{Sessions, Signed, session_value};
 use super::throttle::Throttle;
 use super::upload::{Files, receive};
 use super::upstream::{Call, Upstream};
@@ -84,9 +84,14 @@ impl App {
         }
     }
 
-    /// Finds the session with the cookie and the proof of a request.
+    /// Finds the session with the cookie and the proof of a request. The page must also name this
+    /// session: a page with the data of one person must not read or write for another one.
     fn of_page(&self, headers: &HeaderMap) -> Option<Signed> {
-        self.sessions.find(self.site.session(headers)?, proof(headers)?)
+        let cookie = self.site.session(headers)?;
+        if !is_from(headers, &session_value(cookie)) {
+            return None;
+        }
+        self.sessions.find(cookie, proof(headers)?)
     }
 
     /// Ends the session of a browser that loses its cookies. The page can send no request with it any

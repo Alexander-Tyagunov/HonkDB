@@ -106,7 +106,9 @@ the file cannot link to another new record of the same file, and the import cann
 this before anything is sent. Leave out the column, or ask a person whose account has the role `write`.
 
 With a new collection and more than about 4 MiB of data, the check covers only the structure. The records are checked
-during the save: when one is wrong, no record is saved, and the new collections stay empty.
+during the save: when one is wrong, no record is saved, and the new collections stay empty. The same can happen when your
+session ends during the save. The page then says what is saved, and does not send the file again. Look at the new
+collections before you import the file another time.
 
 ### Export
 
@@ -131,6 +133,7 @@ the server confirms your session. Unsaved text stays behind the cover during thi
 | What happened | What the page does |
 | --- | --- |
 | The session ended, or somebody removed the account or its token, or gave it another role | The data leaves the page, in all tabs. A page that you see asks each minute. It covers the data when it has no confirmation for about 70 seconds |
+| Another person signed in at another tab of this browser | The data of the first person leaves the page, and nothing is saved in the name of the second one |
 | The time of the session is over | The data leaves the page at once, also before an answer of the server |
 | The server gives an error or no answer to this question | The data stays covered, and the page asks again. When the last confirmation is more than 5 minutes old, the data and unsaved text leave the page |
 | `lobster web` stopped, and the computer refuses the connection | A page that you look at can stay readable for up to 30 minutes after your last request, as long as nobody leaves the tab. The 12 hours of the session also end it. A covered page loses its data at once |
@@ -163,6 +166,7 @@ Without TLS, a browser cannot know which program answers. While `lobster web` is
 computer can take the port. It can then:
 
 - show a false page for the sign-in in a tab that is still open, and get the password,
+- get what you type in a tab that is still open, when it imitates LobsterDB,
 - use what the browser stores for the old address, such as the key for the session. The session itself ended with the
   program.
 
@@ -180,7 +184,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,owners,records,edit,files,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an
