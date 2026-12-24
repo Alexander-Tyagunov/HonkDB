@@ -203,7 +203,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `appointment` | `"2027-05-03T09:00:00[Europe/Paris]"`, always with seconds | the same, also without the seconds. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
 | `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
-| `json` | any JSON | any JSON. JavaScript and some other languages lose digits of a number above 2^53 in it: send such a number as a string |
+| `json` | any JSON | any JSON. The server keeps whole numbers from -2^63 to 2^64 - 1 exactly. It rounds each other number in it to a 64-bit float, without an error, and can write it in another form: `1.50` comes back as `1.5`. Some languages, such as JavaScript, already lose digits of a whole number above 2^53. Send a number that must keep all its digits as a string, or use a `decimal` field |
 
 - Each type can be `null`.
 - `types` is next to the values in each answer, so a client does not need the schema to read them. In a result it is a list with one type
