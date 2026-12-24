@@ -4,7 +4,7 @@ use super::ast::{BinaryOp, Span};
 use super::bind::Typed;
 use super::expr::{Expr, binary};
 use super::functions::{Func, call};
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::{Decimal, Type, Value, Zone};
 
 type Result<T> = std::result::Result<T, InputError>;
@@ -26,6 +26,18 @@ pub(super) fn fold(op: BinaryOp, l: Expr, r: Expr, ty: Option<Type>, span: &Span
 
 /// Makes both sides of a comparison comparable. A constant takes the type of the other side.
 pub(super) fn unify(left: Typed, right: Typed, span: &Span, zone: Zone) -> Result<(Expr, Expr)> {
+    let has_const = matches!(left.0, Expr::Const(_)) || matches!(right.0, Expr::Const(_));
+    if has_const
+        && let (Some(a), Some(b)) = (&left.1, &right.1)
+        && a != b
+        && matches!((a, b), (Type::Money(_), Type::Money(_)) | (Type::Link(_), Type::Link(_)))
+    {
+        // This never tells if a record exists, only that the two types are not the same.
+        return Err(InputError::new(format!("cannot compare {a} with {b}"))
+            .code(ErrorCode::InvalidValue)
+            .hint("the value needs the same type as the field")
+            .at(span.clone()));
+    }
     let (l, r) = match (left, right) {
         // The value of a trigger is a constant with the type of its field.
         ((Expr::Const(value), from), (r, Some(to)))

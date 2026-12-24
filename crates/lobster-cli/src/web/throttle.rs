@@ -8,7 +8,7 @@
 //! could stop everybody. The places in `api::Lane` limit the checks of all names together.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::hmac::{HMAC_SHA256, Key, sign, verify};
@@ -43,59 +43,54 @@ pub struct Throttle(Mutex<HashMap<Who, Count>>);
 impl Throttle {
     /// Counts a try before the password is checked, so that many tries at the same time do not all
     /// pass. Returns the time to wait when it is too early.
-    pub fn enter(&self, who: &[Who]) -> Result<(), Duration> {
+    pub fn enter(&self, who: &Who) -> Result<(), Duration> {
         self.enter_at(who, Instant::now())
     }
 
-    fn enter_at(&self, who: &[Who], now: Instant) -> Result<(), Duration> {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let wait = |one: &Who| all.get(one).map(|count| count.next.saturating_duration_since(now));
-        let longest = who.iter().filter_map(wait).max().unwrap_or_default();
-        if !longest.is_zero() {
-            return Err(longest);
+    fn enter_at(&self, who: &Who, now: Instant) -> Result<(), Duration> {
+        let mut all = self.lock();
+        let next = all.get(who).map(|count| count.next.saturating_duration_since(now));
+        if let Some(wait) = next.filter(|wait| !wait.is_zero()) {
+            return Err(wait);
         }
-        if all.len() + who.len() > MOST {
+        if all.len() >= MOST {
             all.retain(|_, count| now.saturating_duration_since(count.last) < FORGET);
         }
-        if all.len() + who.len() > MOST {
+        if all.len() >= MOST {
             // Many invented names must not push out the ones that somebody guesses at.
             all.retain(|_, count| count.wrong > 1);
         }
-        for one in who {
-            if all.len() >= MOST && !all.contains_key(one) {
-                continue;
-            }
-            let count = all.entry(one.clone()).or_insert(Count { wrong: 0, next: now, last: now });
-            if now.saturating_duration_since(count.last) >= FORGET {
-                count.wrong = 0;
-            }
-            count.wrong = count.wrong.saturating_add(1);
-            count.last = now;
-            if count.wrong >= FREE {
-                let seconds = 1_u64 << (count.wrong - FREE).min(6);
-                count.next = now + Duration::from_secs(seconds).min(LONGEST);
-            }
+        if all.len() >= MOST && !all.contains_key(who) {
+            return Ok(());
+        }
+        let count = all.entry(who.clone()).or_insert(Count { wrong: 0, next: now, last: now });
+        if now.saturating_duration_since(count.last) >= FORGET {
+            count.wrong = 0;
+        }
+        count.wrong = count.wrong.saturating_add(1);
+        count.last = now;
+        if count.wrong >= FREE {
+            let seconds = 1_u64 << (count.wrong - FREE).min(6);
+            count.next = now + Duration::from_secs(seconds).min(LONGEST);
         }
         Ok(())
     }
 
     /// The password was correct.
-    pub fn succeed(&self, who: &[Who]) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for one in who {
-            all.remove(one);
-        }
+    pub fn succeed(&self, who: &Who) {
+        self.lock().remove(who);
     }
 
     /// The server was too busy to look at the password, so this was not a try.
-    pub fn cancel(&self, who: &[Who]) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for one in who {
-            if let Some(count) = all.get_mut(one) {
-                count.wrong = count.wrong.saturating_sub(1);
-                count.next = count.last;
-            }
+    pub fn cancel(&self, who: &Who) {
+        if let Some(count) = self.lock().get_mut(who) {
+            count.wrong = count.wrong.saturating_sub(1);
+            count.next = count.last;
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<Who, Count>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -128,7 +123,7 @@ mod tests {
     #[test]
     fn guesses_get_slow_but_a_known_browser_does_not_wait_for_them() {
         let (throttle, mut now) = (Throttle::default(), Instant::now());
-        let stranger = [Who::Name("anna".into())];
+        let stranger = Who::Name("anna".into());
         let mut tries = 0;
         let end = now + Duration::from_secs(24 * 60 * 60);
         while now < end {
@@ -143,13 +138,13 @@ mod tests {
         assert!(tries < 1500, "{tries} guesses in a day");
         let _ = throttle.enter_at(&stranger, now);
         assert!(throttle.enter_at(&stranger, now).is_err());
-        assert!(throttle.enter_at(&[Who::Browser("b".into())], now).is_ok());
+        assert!(throttle.enter_at(&Who::Browser("b".into()), now).is_ok());
     }
 
     #[test]
     fn a_busy_server_does_not_count_as_a_wrong_password() {
         let (throttle, now) = (Throttle::default(), Instant::now());
-        let anna = [Who::Name("anna".into())];
+        let anna = Who::Name("anna".into());
         for _ in 0..100 {
             throttle.enter_at(&anna, now).unwrap();
             throttle.cancel(&anna);
@@ -163,12 +158,12 @@ mod tests {
     #[test]
     fn invented_names_do_not_fill_the_memory_or_free_a_name() {
         let (throttle, now) = (Throttle::default(), Instant::now());
-        let anna = [Who::Name("anna".into())];
+        let anna = Who::Name("anna".into());
         for _ in 0..FREE {
             throttle.enter_at(&anna, now).unwrap();
         }
         for i in 0..MOST + 100 {
-            let _ = throttle.enter_at(&[Who::Name(format!("n{i}"))], now);
+            let _ = throttle.enter_at(&Who::Name(format!("n{i}")), now);
         }
         assert!(throttle.0.lock().unwrap().len() <= MOST);
         assert!(throttle.enter_at(&anna, now).is_err());

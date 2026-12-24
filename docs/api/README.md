@@ -18,7 +18,7 @@ server does now; until they exist, some fixed rules are not in the program yet.
 | [Queries](#queries) | fixed, pages are a draft |
 | [Files](#files) | fixed |
 | [Writes](#writes) | fixed |
-| [When to send a request again](#when-to-send-a-request-again) | fixed, the key is a draft |
+| [When to send a request again](#when-to-send-a-request-again) | fixed, the [key](#the-key-for-a-safe-write) is a draft |
 | [Schema, load and export](#schema-load-and-export) | draft |
 | [Limits](#limits) | draft: the numbers |
 | [Versions](#versions) | fixed |
@@ -27,13 +27,15 @@ MUST and MUST NOT are requirements.
 
 ## Connection and host
 
-- The server speaks HTTP/1.1. By default it listens on `127.0.0.1:7600`. For another address, it needs TLS
+- The server speaks HTTP/1.1. By default it listens on `127.0.0.1:7600`. On a loopback address, it always has the same
+  port on `127.0.0.1` and on `[::1]`, or it does not start. Only a computer without IPv6 has the first one alone, and
+  the log says so. A client MUST use the address, such as `http://127.0.0.1:7600`, and not a name for it. For another address, it needs TLS
   1.2 or 1.3, or the option `--without-tls` for a proxy in front of it. A client MUST refuse `http://` for
   an address that is not a loopback address.
 - `lobster serve DB --socket DIR` listens on the Unix socket `DIR/lobster.sock` and on no port. A client
   MUST check the user of the other side before it sends a byte.
-  The security rules (SRV-24) have the details. The `Host` is `localhost`. (Draft)
-- **`Host` has a list of permitted names.** They are `localhost`, each loopback address, the address on which the
+  The security rules (SRV-24) have the details. The `Host` is `lobster.sock`. (Draft)
+- **`Host` has a list of permitted names.** They are each loopback address (`127.0.0.1`, `[::1]`), the address on which the
   connection arrived, and each name from `--host NAME`. The port does not matter, and neither do capital letters.
   Another name, a missing `Host` or two of them get `421 wrong_host`. An absolute address in the request line
   (`GET http://name/v1/info`) needs a permitted name too. The server does not repeat the name in the answer.
@@ -47,10 +49,14 @@ Each answer has these headers:
 
 | Header | Value |
 | --- | --- |
-| `Lobster-Request-Id` | 16 hexadecimal digits. The log of the server has the same ones |
+| `Lobster-Request-Id` | 32 random hexadecimal digits. The log of the server has the same ones |
 | `Lobster-Api-Version` | `1` |
 | `Cache-Control` | `no-store` |
 | `X-Content-Type-Options` | `nosniff` |
+
+**Two kinds of answers do not have them.** When the head of a request is not HTTP or is too large, the HTTP library answers
+before the API sees the request: `400`, `414` or `431` without a body and without these headers. And a proxy has its own errors.
+So an answer without `Lobster-Api-Version` does not come from the API, and this text does not describe it.
 
 ## Tokens
 
@@ -74,6 +80,11 @@ Each answer has these headers:
 - `lobster token add DB NAME --role write --can insert,update` permits only these operations. The names are
   `insert`, `update`, `delete` and `schema`. Without `--can`, the role permits all of its operations.
   `PUT /v1/file` is an `update`. (Draft)
+  - `schema` is for collections, indexes, rules, checks, computed fields, choices, numbers, currencies and the time zone. `set_choices` with `replace` changes
+    records, so it also needs `update`.
+  - `undo` can insert, change and delete records, so it needs all three: `insert`, `update` and `delete`.
+  - `--can` is only for the role `write`. So `purge` and all other operations of `admin` are never possible with it.
+  - The server refuses each operation that this list does not name, also a new one of a later version, with `403 not_allowed`.
 - Without `admin`, a client cannot change what a role of the database shows: a computed field, a list of
   choices, a type or the time zone that a condition of a role uses. It gets `403 not_allowed`.
 
@@ -84,15 +95,18 @@ These rules are for tokens with a role of the database, on each route, in MCP an
 - A record that the role hides and a record that does not exist give the same status, the same body and the same
   headers, apart from `Lobster-Request-Id` and `Date`. The status is `404 record_not_found`.
 - A collection or a field that the role hides gives the same answer as a name that does not exist:
-  `400 unknown_name`. The hint names only what the role shows.
+  `400 unknown_name`. The hint names only what the role shows. This is also so for the type `link NAME` of a parameter.
 - A `403` names only what the role shows, or nothing.
 - The answer to a query has no `plan`, no `scanned` and no `elapsed_us`. They depend on hidden records and on the
   use of indexes. The members are missing, not empty. `rows` and `truncated` stay, because they
   describe the answer. This makes a measurement of time less exact. It does not prevent one, because a
   client can measure the time of a request itself.
+- The answer to a write or an upload has no `change` and no `triggers`. The number of a change tells how much others write, and a trigger can
+  touch hidden records. Both members are missing, also when the database keeps a history and has triggers. The answer does not say why.
 - `inserted_ids` can have gaps, and a value of a unique field can be taken by a hidden record (`409 not_unique`).
   [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
-- A cursor works only with the token that got it.
+- A cursor works only with the token that got it, and it has no information in it.
+- The `version` of `/v1/schema` does not change when only hidden parts of the schema change.
 
 ## Errors
 
@@ -112,24 +126,27 @@ An error is JSON, also for a file:
 
 `message` and `hint` have no values of records. They can have names of collections, fields and choices, because
 these are in the schema, and names from the request. `detail` can have values, but only those that the client
-sent or can read. Do not write `detail` to a log.
+sent or can read. An SDK MUST NOT put `detail` into the text of its error or into a log. It can give it to the program as a separate member, when the
+program asked for it.
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter |
+| 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter. `invalid_value`: a value does not fit its field or its type |
 | 401 | `unauthorized` |
 | 403 | `forbidden`: the role of the token does not permit this route, or the request has an `Origin`. `not_allowed`: the engine refuses this operation for this client |
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress`, `instance_changed`, `answer_lost` |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
-| 422 | `invalid_value`: a value does not fit its field. `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
+| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
 | 429 | `rate_limited`, with `Retry-After` |
 | 500 | `internal`. The log of the server has the reason under the request ID |
 | 503 | `busy`, with `Retry-After` |
 | 507 | `disk_full`: reading and deleting still work |
+
+When a value in `params` or in a record is wrong, `message` names its place, and only `detail` has the value.
 
 A client MUST accept a code that it does not know, and use the status. The server sends a `413` before it reads a
 body whose `Content-Length` is too large, and takes the rest of the body for a short time, so that the client can read
@@ -144,7 +161,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `bool` | `true` | the same |
 | `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction |
 | `float` | `1.5`, a JSON number | a JSON number or a string |
-| `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `422 invalid_value` |
+| `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `400 invalid_value` |
 | `money EUR` | `"24.50"`, a string. The currency is in the type | only a string |
 | `string`, `choice` | `"text"` | a string |
 | `date` | `"2026-12-24"` | the same |
@@ -152,9 +169,14 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `appointment` | `"2027-05-03T09:00[Europe/Paris]"` | the same. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
 | `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
-| `json` | any JSON | any JSON |
+| `json` | any JSON | any JSON. JavaScript and some other languages lose digits of a number above 2^53 in it: send such a number as a string |
 
 - Each type can be `null`.
+- `types` is next to the values in each answer, so a client does not need the schema to read them. In a result it is a list with one type
+  for each column. In the history, a dry run and `defaults`, it is an object with the collections and the fields of this answer:
+  `"types": {"orders": {"total": "money EUR", "customer": "link customers"}}`. A field never changes from one kind of value to another,
+  and amounts never get another currency. Nobody can remove a field or a collection. So these types are also right for old values. A `decimal` field can become `money`, and then its old values are shown as
+  `money` too.
 - An `id` of a record is a string in each answer: in `rows`, `inserted_ids`, `defaults` and the history. A request can
   use a string or a number.
 - Counts and numbers of the server itself are JSON numbers: `change`, `rows`, `records`, `more`, `size`. They are
@@ -173,10 +195,17 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 - A client MUST send values in `params` and MUST NOT put them into the text. The server puts each one in the place of its
   `$name` after it has read the text, so a value cannot become a name, an operator or a stage.
 - In `params`, a string, a number without a fraction, `true`, `false` and `null` need no type. Others are
-  `{"type": T, "value": "..."}`, where `T` is `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp` or `appointment`.
-  A list is for `in $name`, and has at most 10,000 values. A name without a value and a value without a name are
-  `400 unknown_name`.
+  `{"type": T, "value": "..."}`. `T` is a name as in `types` of an answer: `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp`,
+  `appointment`, `choice`, `money EUR` or `link customers`. So a client can send a value of an answer back with its type, unchanged.
+- An amount with a currency cannot be compared with one of another currency, and a link to `customers` cannot be compared with a link to
+  another collection. Both are `400 invalid_value`, and never an empty result. A link to a record that does not exist, or that the role hides, is not an error: it
+  finds nothing. `file` and `json` are not types of a parameter, because no query can compare them.
+- A list is for `in $name`. A name without a value and a value without a name are `400 unknown_name`.
+- A query can use one name at most 100 times. All its uses of lists have together at most 10,000 values, and all uses of
+  values at most 4 MiB. The server counts this before it does anything with the query: more is `400 invalid_input`.
 - `max_rows` is 1000 without a value, and at most 100,000.
+- **A name can be in a JSON object only once**, in each request and at each depth: `{"v": 1, "v": 2}` is `400 invalid_request`. Two programs could read
+  such an object in two ways.
 
 ```json
 {"columns": ["id", "total"], "types": ["int", "decimal"], "rows": [["981", "1874.35"]],
@@ -188,10 +217,13 @@ database](#what-a-client-cannot-see) do not get `plan`, `scanned` and `elapsed_u
 stops.
 
 **Pages (draft).** With `"pages": true`, an answer that is not complete has `"next": "..."`. Send
-`{"cursor": "..."}` alone to `/v1/query` for the next page. All pages show the database at the time of the first
-one. The text of a cursor has no meaning for a client. It is signed, and works only with the same token. The same cursor
-gives the same page again. It ends after 60 s without a request and after 5 minutes in total; then it gets
-`409 cursor_expired`, like a wrong cursor and one of another token. A token can have 2 open results.
+`{"cursor": "..."}` alone to `/v1/query` for the next page. All pages show the database at the time of the first one.
+
+- A cursor is 256 random bits. The server keeps the place in the result, so a client cannot read or change it. The cursor works only with the token that got it.
+- The two newest cursors of a result work. So a client can ask for the last page again after a broken connection.
+- A result ends after 60 s without a request, after 5 minutes in total, and at once when the token, its role or the schema changes. A token can have 2
+  open results, and the server has at most 16, fewer with little memory. More of them get `503 busy`.
+- A cursor that ended, a wrong one and one of another token all get the same `409 cursor_expired`.
 
 ## Files
 
@@ -213,8 +245,8 @@ Content-Type: application/pdf
   changes the direction of the text, and more than 255 bytes. The server decodes one time, so `%252F` is the name `%2F`.
 - **`Content-Type`** is the media type of the file. Without it, or with `application/octet-stream` or
   `application/x-www-form-urlencoded`, the ending of the name decides. The server does not check that the type fits the content.
-- The body is the content, at most 25 MiB. The answer is `{"committed": true, "change": 12}`. `change` is missing
-  when the database keeps no history.
+- The body is the content, at most 25 MiB. The answer is `{"committed": true, "change": 12}`, with the
+  rules for `change` of a [write](#writes).
 
 A download never has a type or a name that a browser could use to show it:
 
@@ -248,41 +280,63 @@ Cache-Control: no-store
 ```
 
 ```json
-{"committed": true, "inserted_ids": ["10"], "change": 41, "defaults": [{"id": "10", "status": "new"}]}
+{"committed": true, "inserted_ids": ["10"], "change": 41, "types": {"products": {"status": "choice"}},
+ "defaults": [{"collection": "products", "id": "10", "record": {"status": "new"}}]}
 ```
 
 - `inserted_ids` has one id for each `insert`, in their order. `defaults` has the values that the server added, up to
-  1 MiB. After that, `"defaults_complete": false` tells that some are missing. `triggers` has what the triggers did.
-- `change` is the number in the history. It is missing when the database keeps no history.
+  1 MiB. After that, `"defaults_complete": false` tells that some are missing. `triggers` has what the triggers did, when there are any.
+- `change` is the number in the history. It is missing when the database keeps no history, and always for a token with a
+  [role of the database](#what-a-client-cannot-see). `triggers` is missing for it too.
 - An answer with the status 200 comes after the data is on the disk.
 - With `"dry_run": true`, the server checks everything and saves nothing. The answer is
-  `{"committed": false, "dry_run": true, "records": [{"collection", "id", "before", "after"}], "more": 0}`. It has at most 100 records.
+  `{"committed": false, "dry_run": true, "types": {...}, "records": [{"collection", "id", "before", "after"}], "more": 0}`. It has at most 100 records.
 - [server.md](../server.md#requests) describes all operations, also those that change the schema.
 
-`POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. Its answer has
-`before` and `after` with the same values as above.
+`POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
+1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above.
 
 ## When to send a request again
 
-| Answer | Was something saved? | Again? |
-| --- | --- | --- |
-| 200 | yes | no |
-| 4xx, 507 | no | not without a change. After 408 and 429, yes |
-| 503 | **no, never** | yes, after `Retry-After` |
-| 500, or no answer | perhaps | a read: yes. A write: only with a key, or after a look |
+This table is only for an answer that has the header `Lobster-Api-Version` **and** an error with a `code`:
 
-The server decides that it is busy before the commit. After a commit, it always sends the 200. An SDK MUST
-NOT send a write again on its own after a 500 or a broken connection, if it has no key.
+| Answer | Did a write save something? |
+| --- | --- |
+| 200 | yes |
+| 409 `in_progress` (draft) | **unknown**: the first request with this key can still save |
+| each other 4xx, 507 | no |
+| 503 | **no, never** |
+| 500 | perhaps |
 
-**The key (draft).** `Idempotency-Key: <instance>.<random>` makes a second try of `/v1/write` or `/v1/load` safe.
-`instance` comes from `/v1/info`. `random` has 16 to 64 of the characters `A-Z a-z 0-9 - _`.
+In all other cases, **the result of a write is unknown**: a `502`, `503`, `504` or `408` from a proxy, a broken connection, no answer in time, or an
+answer that is not complete. An SDK MUST report this, and also `in_progress`, as its own kind of error, so that the program can look at the data.
 
-- The same token, key and body give the first answer again, with the header `Lobster-Replayed: yes`. The server does not save it twice.
-- The same key with another body is `409 key_reused`. A key whose first request still runs is `409 in_progress`.
-- The server keeps a key for 2 minutes and only in its memory. After a new start, `instance` is another one, and the server refuses
-  the old keys with `409 instance_changed`. Then the client must look at the data.
-- Only a saved write uses up its key. An error does not. When the first answer was larger than 256 KiB, the second is `409 answer_lost`: the
-  data is saved, but the server does not have the answer any more.
+The server decides that it is busy before the commit. After a commit, it always sends the 200.
+
+- **Writes.** An SDK MUST NOT send a write again on its own, whatever the status. Writes are `/v1/write`, `/v1/load`, `PUT /v1/file`, `/v1/backup`, and `/mcp`
+  with a tool that can write.
+- **Reads.** An SDK can repeat a read after `429` or `503` with `Retry-After`, or after a broken connection. It MUST have a small fixed number of tries, a
+  maximum for `Retry-After`, and it MUST NOT go past the deadline of its caller. `x-read: true` in [openapi.yaml](openapi.yaml) marks the reads.
+
+### The key for a safe write
+
+**This part is a draft, and no server has it.** `/v1/info` has `"idempotency": null` until it does. An SDK MUST NOT repeat a write until this part is
+fixed and the server gives a time there.
+
+`Idempotency-Key: <random>` on `/v1/write` or `/v1/load` makes a second try safe. The SDK makes a random key of at least 128 bits for each call, as 22 to 64 of the characters
+`A-Z a-z 0-9 - _`, and uses it only to repeat this call.
+
+- The database saves the key in the same commit as the write, so there is never one without the other. A key also survives a new start.
+- A key belongs to a token, by the hash of the token and not by its name, and to the method, the address, the body and the headers of its request that matter. The same key with another request is `409 key_reused`. For
+  another token, the key does not exist, and nothing tells that somebody uses it.
+- Of two requests with the same key at the same time, one writes. The other one waits for it, or gets `409 in_progress`.
+- Before the server repeats an answer, it checks the token and its rights again. A client whose rights are smaller now does not get the old answer. A repeated answer has
+  the header `Lobster-Replayed: yes`.
+- A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. `purge` of a record also
+  removes its id from the stored answers.
+- `"idempotency": {"seconds": N}` in `/v1/info` is the time that a key lives. An SDK MUST stop well before its end. The server never removes a key earlier. When a token has too
+  many keys, its next write with a key gets `503 busy`, and nothing is saved.
+- A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
 
 ## Schema, load and export
 
@@ -291,7 +345,7 @@ All of this section is a draft.
 `GET /v1/schema` is the structure as JSON:
 
 ```json
-{"version": 12, "zone": "Europe/Berlin", "history": {"days": 90},
+{"version": "5f2c9a0e1b7d4c38", "zone": "Europe/Berlin", "history": {"days": 90},
  "caller": {"name": "website", "role": "write", "database_role": null},
  "collections": [
   {"name": "bills", "access": "write", "is_filtered": false, "count": 1200,
@@ -305,6 +359,7 @@ All of this section is a draft.
 ```
 
 - It has only the collections that the token can see. `is_filtered` is `true` when a role shows only some records. Then `count` is `null`.
+- `version` is a text that changes when something in this answer changes, apart from `count`. The server makes it only from the parts that the token can see.
 - `history` is `null` when the database keeps none. `days` is `null` when it keeps it forever. A token with a role of the database does not get the member
   `history`.
 - A field can also have `default`, `default_expression` and `auto`.
@@ -315,10 +370,14 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 - The checks, roles and limits are those of `/v1/write`. A line has at most 4 MiB, and the body at most `load_bytes` of `/v1/info`, which is up to 256 MiB.
 - The server takes the complete body before it starts to write, so a slow client does not stop other writers. It runs one load at a time; a second one waits, and
   then gets `503 busy`.
+- The body is **only in memory**, in a part that the server keeps for this, and never in a file. A file would be a copy of the data without the
+  encryption of the database, and it could stay after a crash. This is why `load_bytes` depends on the memory of the server.
+- The time for the body is 30 s, and 1 s more for each 512 KiB that arrived. After 10 s without a new byte it ends too, with `408`. The server checks each line when it
+  arrives, and stops at the first line that is not correct.
 - The answer is `{"committed": true, "change": 41, "inserted": 1000, "updated": 0, "deleted": 0}`. It has no ids. If you need them, send your own `id`
   in each record.
 
-`POST /v1/export` takes `query`, `params` and `zone`, and gives all rows as NDJSON from one snapshot:
+`POST /v1/export` takes `query`, `params` and `zone`, with the same rules and rights as `/v1/query`: `as of` needs the role `write`. It gives all rows as NDJSON from one snapshot:
 
 ```
 {"columns":["id","total"],"types":["int","decimal"]}
@@ -329,28 +388,45 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 
 The status is sent before the last row, so a client MUST look for the last line. Without `{"end":true,…}`, the result is not
 complete. After a failure, the last line is `{"error":{…}}` with the members of an [error](#errors). The server waits for
-a slow client, but ends the export when the client takes nothing for 2 minutes.
+a slow client, but ends the export when the client takes nothing for 30 s, and always after 10 minutes. A token can have one export at a time, and the
+server at most two. More of them wait for 10 s and get `503 busy`.
 
-`GET /v1/info` tells about the server and the token:
+`GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 
 ```json
-{"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d65",
+{"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
+ "idempotency": null,
  "limits": {"request_bytes": 4194304, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 134217728,
             "rows": 100000, "requests_per_second": 1000}}
 ```
 
+
+## Agents: `/mcp`
+
+`POST /mcp` speaks the Model Context Protocol. The tools have the same rights, checks and value formats as `/v1`.
+These parts differ, because the reader of an answer is a model:
+
+| | `/mcp` | `/v1` |
+| --- | --- | --- |
+| Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
+| Bytes of an answer | at most 40,000 (draft) | see [the limits](#limits) |
+| Calls of one client | 10 in a second, and 60 at once (draft) | see [the limits](#limits) |
+
+A version that does not have a part with "draft" uses the limit of `/v1` for it. Until the value formats are the same,
+the tools write `int`, `decimal`, `money` and `link` as JSON numbers.
 ## Limits
 
 | Limit | Value | Error |
 | --- | --- | --- |
 | A body | 4 MiB; a file 25 MiB; a load up to 256 MiB | 413 |
-| The time for a body | 30 s, and 120 s for a file. 10 s without a new byte | 408 |
+| The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). 10 s without a new byte | 408 |
 | An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |
-| Wrong tokens from one network | 20 at once and 10 in a second. After that, a wait that doubles up to 60 s | 429 |
+| Wrong tokens from one network | 20 at once and 1 in a second. A valid token always works. After that, a wait that doubles up to 60 s | 429 |
+| An export | 10 minutes, and 30 s without progress | the last line is not there |
 | The depth of JSON | 128 | 400 |
 
 - One token can take only a part of the places for requests, bodies, queries, files and answers, and some places are only for

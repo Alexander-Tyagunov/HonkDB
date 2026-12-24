@@ -13,8 +13,9 @@ use tokio::sync::OwnedSemaphorePermit;
 use zeroize::Zeroizing;
 
 use super::identity::{Server, Stream};
+use super::memory::Memory;
 use super::secret::ServerToken;
-use crate::serve::limits::{Limits, MAX_RESPONSE};
+use crate::serve::limits::MAX_RESPONSE;
 
 const MAX_HEAD: usize = 16 << 10;
 /// The answer of the server can have a little more than the rows.
@@ -53,6 +54,8 @@ impl Call {
 pub struct Answer {
     pub status: StatusCode,
     pub body: Bytes,
+    /// The seconds until the next try, from an answer 429.
+    pub wait: Option<u32>,
     /// The place of the body in the memory.
     pub held: OwnedSemaphorePermit,
 }
@@ -82,20 +85,20 @@ impl Upstream {
         call: Call,
         token: &ServerToken,
         body: &[u8],
-        limits: &Limits,
+        memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         // The server can close an old connection at each moment. Then nobody knows if it did a
         // write, so a write gets a new connection and is never sent two times.
         let old = if call == Call::Write { None } else { self.idle() };
         if let Some(stream) = old
-            && let Ok(answer) = self.exchange(stream, call, token, body, limits, may_go).await
+            && let Ok(answer) = self.exchange(stream, call, token, body, memory, may_go).await
         {
             return Ok(answer);
         }
         let stream = tokio::time::timeout(CONNECT_TIME, self.server.connect());
         let stream = stream.await.context("the database server does not answer")??;
-        self.exchange(stream, call, token, body, limits, may_go).await
+        self.exchange(stream, call, token, body, memory, may_go).await
     }
 
     async fn exchange(
@@ -104,7 +107,7 @@ impl Upstream {
         call: Call,
         token: &ServerToken,
         body: &[u8],
-        limits: &Limits,
+        memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         if !may_go() {
@@ -113,7 +116,7 @@ impl Upstream {
         let work = async {
             let (method, path) = call.address();
             let head = Zeroizing::new(format!(
-                "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\n\
                  Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
                 token.expose(),
                 body.len()
@@ -121,7 +124,7 @@ impl Upstream {
             stream.write_all(head.as_bytes()).await?;
             stream.write_all(body).await?;
             stream.flush().await?;
-            read(&mut stream, limits).await
+            read(&mut stream, memory).await
         };
         let work = tokio::time::timeout(ANSWER_TIME, work).await;
         let (answer, stays_open) = work.context("the database server is too slow")??;
@@ -134,7 +137,7 @@ impl Upstream {
 }
 
 /// Reads one answer. It accepts only the form that `lobster serve` sends.
-async fn read(stream: &mut Stream, limits: &Limits) -> Result<(Answer, bool)> {
+async fn read(stream: &mut Stream, memory: &Memory) -> Result<(Answer, bool)> {
     let mut bytes = Vec::with_capacity(4096);
     let end = loop {
         if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
@@ -145,12 +148,12 @@ async fn read(stream: &mut Stream, limits: &Limits) -> Result<(Answer, bool)> {
         }
     };
     let head = std::str::from_utf8(&bytes[..end]).context("the answer is not HTTP")?;
-    let (status, size, stays_open) = parse(head)?;
+    let Head { status, size, stays_open, wait } = parse(head)?;
     let mut body = bytes.split_off(end + 4);
     if body.len() > size {
         bail!("the answer is longer than its length");
     }
-    let held = limits.response(size).await.context("the web server is busy")?;
+    let held = memory.answer(size).await.context("the web server is busy")?;
     body.reserve_exact(size - body.len());
     let mut rest = stream.take((size - body.len()) as u64);
     while body.len() < size {
@@ -158,18 +161,26 @@ async fn read(stream: &mut Stream, limits: &Limits) -> Result<(Answer, bool)> {
             bail!("the answer is shorter than its length");
         }
     }
-    Ok((Answer { status, body: body.into(), held }, stays_open))
+    Ok((Answer { status, body: body.into(), wait, held }, stays_open))
 }
 
-/// Returns the status, the length of the body, and if the connection stays open.
-fn parse(head: &str) -> Result<(StatusCode, usize, bool)> {
+#[derive(Debug, PartialEq)]
+struct Head {
+    status: StatusCode,
+    /// The length of the body.
+    size: usize,
+    stays_open: bool,
+    wait: Option<u32>,
+}
+
+fn parse(head: &str) -> Result<Head> {
     let mut lines = head.split("\r\n");
     let status = lines.next().and_then(|line| line.strip_prefix("HTTP/1.1 ")?.get(..3));
     let status = StatusCode::from_bytes(status.context("the answer is not HTTP/1.1")?.as_bytes())?;
     if status.is_informational() || status.is_redirection() {
         bail!("the database server answered {status}, which it never does");
     }
-    let (mut size, mut stays_open) = (None, true);
+    let (mut size, mut stays_open, mut wait) = (None, true, None);
     for line in lines {
         let (name, value) = line.split_once(':').context("a header has no value")?;
         let value = value.trim();
@@ -183,10 +194,12 @@ fn parse(head: &str) -> Result<(StatusCode, usize, bool)> {
             bail!("the answer has no length");
         } else if name.eq_ignore_ascii_case("connection") {
             stays_open = !value.eq_ignore_ascii_case("close");
+        } else if name.eq_ignore_ascii_case("retry-after") {
+            wait = value.parse().ok();
         }
     }
     let size = size.context("the answer has no length")?.context("the answer is too large")?;
-    Ok((status, size, stays_open))
+    Ok(Head { status, size, stays_open, wait })
 }
 
 #[cfg(test)]
@@ -199,7 +212,8 @@ mod tests {
     #[test]
     fn only_a_plain_answer_with_one_length_is_good() {
         let good = parse("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nX: y").unwrap();
-        assert_eq!(good, (StatusCode::OK, 7, true));
+        let expected = Head { status: StatusCode::OK, size: 7, stays_open: true, wait: None };
+        assert_eq!(good, expected);
         let large = format!("HTTP/1.1 200 OK\r\ncontent-length: {}", MOST + 1);
         for wrong in [
             "",

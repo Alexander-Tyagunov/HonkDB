@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -22,13 +22,29 @@ fn post(address: &str, token: &str, path: &str, body: &str) -> u16 {
     let mut stream = TcpStream::connect(address).unwrap();
     let length = body.len();
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
          Authorization: Bearer {token}\r\nContent-Length: {length}\r\n\r\n{body}"
     );
     stream.write_all(request.as_bytes()).unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     answer.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+/// Another program has the port on the other address of this computer.
+#[test]
+fn the_server_does_not_share_its_port() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("port");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("shop.lobster");
+    assert!(lobster(&["new"], &db, &[]).status.success());
+    let other = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
+    let port = other.local_addr().unwrap().port();
+    let refused = lobster(&["serve"], &db, &["--listen", &format!("127.0.0.1:{port}")]);
+    assert!(!refused.status.success());
+    let error = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(error.contains(&format!("cannot listen on [::1]:{port}")), "{error}");
 }
 
 #[test]
@@ -58,6 +74,10 @@ fn the_program_keeps_its_file_its_secrets_and_the_good_writes() {
     let mut first = String::new();
     log.read_line(&mut first).unwrap();
     let address = first.split("http://").nth(1).unwrap().split('"').next().unwrap().to_owned();
+    // A client can use what the log shows. It is an address and not a name.
+    let local: SocketAddr = address.parse().unwrap();
+    assert!(local.ip().is_loopback() && !first.contains("localhost"), "{first}");
+    assert!(first.contains(&format!("http://[::1]:{}", local.port())), "{first}");
     let log = thread::spawn(move || {
         let mut text = String::new();
         log.read_to_string(&mut text).unwrap();

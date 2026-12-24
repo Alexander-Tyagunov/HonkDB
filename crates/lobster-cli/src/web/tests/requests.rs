@@ -24,7 +24,7 @@ async fn each_route_with_data_needs_a_cookie_and_a_proof() {
     ];
     let mut open = Vec::new();
     for (path, _) in API {
-        for head in &heads {
+        for (i, head) in heads.iter().enumerate() {
             let answer = web.post(path, head, "{}").await;
             if OPEN.contains(&path) {
                 open.push(path);
@@ -34,7 +34,10 @@ async fn each_route_with_data_needs_a_cookie_and_a_proof() {
                 assert!(answer.status != 200 || is_random, "{path} {head}: {}", answer.body);
             } else {
                 assert_eq!(answer.status, 401, "{path} {head}");
-                assert_eq!(answer.json()["error"]["message"], "Sign in to continue.");
+                let is_doubled = [4, 5].contains(&i);
+                let expected = if is_doubled { "Another program" } else { "Sign in to continue." };
+                let message = answer.json()["error"]["message"].to_string();
+                assert!(message[1..].starts_with(expected), "{path} {head}: {message}");
             }
         }
     }

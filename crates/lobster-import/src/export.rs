@@ -153,7 +153,7 @@ impl TableWriter {
                     line.push(if i == 0 { '{' } else { ',' });
                     write_json_text(&column.name, &mut line);
                     line.push(':');
-                    value.write_json(&mut line);
+                    value.write_exact_json(&mut line);
                 }
                 line.push('}');
                 if *is_lines {

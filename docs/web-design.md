@@ -9,7 +9,7 @@ The design is password-based encryption as PBES2 in RFC 8018, with the authentic
 
 | Part | Choice | Source |
 | --- | --- | --- |
-| Key from the password | PBKDF2-HMAC-SHA-512, 1,000,000 passes, a random salt of 128 bits | RFC 8018, NIST SP 800-132. The OWASP Password Storage Cheat Sheet asks for at least 210,000 passes |
+| Key from the password | Argon2id, 64 MiB, 3 passes, 1 lane, a random salt of 128 bits | RFC 9106. Its second recommended option has the same memory and passes, with 4 lanes |
 | Encryption of the token | AES-256-GCM, a random nonce of 96 bits | NIST SP 800-38D |
 | Bound to the data | A fixed text, the format, the name and the version of the account | Associated data of RFC 5116 |
 | Random numbers | `SystemRandom` of `aws-lc-rs` | |
@@ -19,8 +19,12 @@ Differences:
 - **AES-GCM in place of AES-CBC**, which PBES2 names. GCM also finds changes in the file.
 - **No separate hash of the password.** A successful decryption is the check. So there is only one value to attack, and the web
   server cannot get a token without the password.
-- **PBKDF2 and not Argon2id.** The rule WEB-03 is not met. `Work` in `password.rs` has a kind, and the file has a format number, so
-  an account can change its algorithm at a sign-in. This change is not built.
+- **Argon2id in place of PBKDF2**, which PBES2 names. It needs memory for each try, so special hardware helps an attacker
+  less. The crate `argon2` computes it, because `aws-lc-rs` does not have it.
+- **1 lane in place of 4.** The crate would compute 4 lanes one after another here, so they would help only an attacker.
+
+Each account stores its algorithm, memory, passes and lanes. The program refuses an account that asks for more than
+128 MiB, 10 passes or 4 lanes, so a changed file cannot use up the memory.
 
 Each password makes a new salt and thus a new key, so a key encrypts only one value. A nonce cannot repeat under it.
 

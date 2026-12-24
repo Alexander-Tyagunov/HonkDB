@@ -42,6 +42,9 @@ The second command prints an address such as `http://3f0c…9a.localhost:7700/`.
 new address, so a bookmark does not work. `127.0.0.1:7700` and an old address show only an error. With `--tls-cert`,
 use `https://localhost:7700/`, which does not change.
 
+The program needs its port on `127.0.0.1` and on `[::1]`. If another program uses one of them, stop that program, or
+select another port with `--listen 127.0.0.1:PORT`. With port 0, `lobster web` finds a free one.
+
 Google Chrome is the only supported browser. The tests ran in Chrome 159. Safari and Firefox are not tested. A browser
 without WebCrypto gets no form for the sign-in.
 
@@ -66,6 +69,9 @@ The web app refuses operations that remove data for ever, and those that change 
 history or the time zone. Use the command `lobster` for them.
 
 ## Before you use it on a shared computer
+
+Do not use `lobster web` without `--tls-cert` on a computer that other people use. The security review of the
+protection against other programs on the same computer is not complete.
 
 Without TLS, a browser cannot know which program answers. While `lobster web` is stopped, another program on this
 computer can take the port. It can then:

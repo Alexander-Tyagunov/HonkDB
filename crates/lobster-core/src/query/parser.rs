@@ -1,5 +1,7 @@
 //! Builds the syntax tree. It accepts common SQL spellings when their meaning is clear.
 
+use std::sync::Arc;
+
 use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Span, Stage};
 use super::lexer::{Token, tokenize};
 use super::params::Params;
@@ -113,8 +115,9 @@ impl Parser {
             return Ok(AsOf::Change(change));
         }
         if self.is_word(0, "change")
-            && let Some((Token::Value(Value::Int(change)), _)) = self.tokens.get(self.at + 1)
-            && let Ok(change) = u64::try_from(*change)
+            && let Some((Token::Value(literal), _)) = self.tokens.get(self.at + 1)
+            && let Value::Int(change) = literal.value
+            && let Ok(change) = u64::try_from(change)
         {
             self.at += 2;
             return Ok(AsOf::Change(change));
@@ -199,8 +202,9 @@ impl Parser {
             self.at += 1;
             return Ok(n);
         }
-        if let Token::Value(Value::Int(n)) = self.peek()
-            && let Ok(n) = u64::try_from(*n)
+        if let Token::Value(literal) = self.peek()
+            && let Value::Int(n) = literal.value
+            && let Ok(n) = u64::try_from(n)
         {
             self.at += 1;
             return Ok(n);
@@ -287,10 +291,13 @@ impl Parser {
         let negated = self.eat_word("not");
         self.at += 1;
         if let Token::List(values) = self.peek() {
-            let (values, span) = (values.clone(), self.span());
+            let (values, span) = (Arc::clone(values), self.span());
             self.at += 1;
-            let item = |value| Expr { kind: ExprKind::Literal(value), span: span.clone() };
-            let items = values.into_iter().map(item).collect();
+            let item = |literal: &Arc<_>| Expr {
+                kind: ExprKind::Literal(Arc::clone(literal)),
+                span: span.clone(),
+            };
+            let items = values.iter().map(item).collect();
             return Ok(is_in(left, items, negated, span.end));
         }
         let close = if self.eat("[") {
@@ -323,11 +330,11 @@ impl Parser {
 
     fn primary(&mut self) -> Result<Expr> {
         let span = self.span();
-        let literal = |value| ExprKind::Literal(value);
+        let literal = |value: Value<'static>| ExprKind::Literal(Arc::new(value.into()));
         let kind = match self.peek().clone() {
             Token::Text(text) => literal(Value::Str(text.into())),
             Token::Number(digits) => literal(number(&digits, &span)?),
-            Token::Value(value) => literal(value),
+            Token::Value(literal) => ExprKind::Literal(literal),
             Token::Word(word) => match word.to_lowercase().as_str() {
                 "true" => literal(Value::Bool(true)),
                 "false" => literal(Value::Bool(false)),
@@ -426,7 +433,7 @@ impl Parser {
                 let error = InputError::new(format!("${name} works only as a value in a query"));
                 return error.at(self.span());
             }
-            Token::Value(_) => "a parameter".to_owned(),
+            Token::Value(..) => "a parameter".to_owned(),
             Token::List(_) => "a parameter with a list".to_owned(),
             Token::Word(w) | Token::Number(w) => format!("'{w}'"),
             Token::Text(t) => format!("text '{t}'"),

@@ -73,28 +73,18 @@ pub fn run(command: Command) -> Result<()> {
         Command::Add { db, name, role, days, from } => {
             let password = match from {
                 Some(file) => read_password(&file)?,
-                None => ask()?,
+                None => super::prompt::new_password()?,
             };
             add(&db, &name, &role, days, &password)?;
             writeln!(out, "{name} can sign in now")?;
         }
         Command::List { db } => {
-            for account in token::read::<AccountFile>(&path(&db))?.accounts {
+            for account in read(&path(&db))?.accounts {
                 writeln!(out, "{}", account.name)?;
             }
         }
         Command::Remove { db, name } => {
-            let name = plain(&name);
-            token::replace(&path(&db), |file: &mut AccountFile| {
-                let before = file.accounts.len();
-                file.accounts.retain(|account| account.name != name);
-                if file.accounts.len() == before {
-                    bail!("there is no account '{name}'");
-                }
-                Ok(())
-            })?;
-            // Without the account, nobody can open the token. This also stops it at the server.
-            token::remove(&db, &name)?;
+            let name = remove(&db, &name)?;
             writeln!(out, "removed {name}")?;
         }
     }
@@ -114,12 +104,12 @@ pub fn add(db: &Path, name: &str, role: &str, days: u16, password: &str) -> Resu
         other => (Role::Write, Some(other)),
     };
     let path = path(db);
-    if token::read::<AccountFile>(&path)?.accounts.iter().any(|account| account.name == name) {
+    if read(&path)?.accounts.iter().any(|account| account.name == name) {
         bail!("there is an account '{name}' already. Remove it first");
     }
     let secret = Zeroizing::new(token::add(db, &name, role, only, Some(days))?);
     let saved = Account::seal(&name, &secret, password).and_then(|account| {
-        token::replace(&path, |file: &mut AccountFile| {
+        token::replace_with(&path, read, |file| {
             if file.browser_key.is_empty() {
                 file.browser_key = hex(&random::<32>()?);
             }
@@ -133,6 +123,24 @@ pub fn add(db: &Path, name: &str, role: &str, days: u16, password: &str) -> Resu
         let _ = token::remove(db, &name);
     }
     saved
+}
+
+/// Removes an account and its token. The token goes first, because only a token gives data. When the
+/// second step fails, the account is still in the list, and the same command does the rest.
+pub fn remove(db: &Path, name: &str) -> Result<String> {
+    let name = plain(name);
+    // The lock of the file holds during both steps, so no change of the password makes a new token
+    // between them.
+    token::replace_with(&path(db), read, |file| {
+        let before = file.accounts.len();
+        file.accounts.retain(|account| account.name != name);
+        if file.accounts.len() == before {
+            bail!("there is no account '{name}'");
+        }
+        token::remove_if_there(db, &name)?;
+        Ok(())
+    })?;
+    Ok(name)
 }
 
 /// Two names that differ only in upper and lower case would confuse people.
@@ -153,57 +161,6 @@ fn read_password(file: &Path) -> Result<Zeroizing<String>> {
     };
     read.with_context(|| format!("cannot read the password from {}", file.display()))?;
     Ok(Zeroizing::new(text.trim_end_matches(['\r', '\n']).to_owned()))
-}
-
-/// Asks two times on the terminal, and does not show the password.
-#[cfg(unix)]
-fn ask() -> Result<Zeroizing<String>> {
-    use rustix::termios::{LocalModes, OptionalActions, isatty, tcgetattr, tcsetattr};
-    let input = io::stdin();
-    if !isatty(&input) {
-        bail!("there is no terminal. Use --from FILE, or --from - for the standard input");
-    }
-    let usual = tcgetattr(&input)?;
-    let mut hidden = usual.clone();
-    hidden.local_modes.remove(LocalModes::ECHO);
-    hidden.local_modes.insert(LocalModes::ECHONL);
-    tcsetattr(&input, OptionalActions::Flush, &hidden)?;
-    let read = |text: &str| {
-        eprint!("{text}: ");
-        let mut line = Zeroizing::new(String::with_capacity(4096));
-        input.lock().take(4096).read_to_string_until_line(&mut line)?;
-        anyhow::Ok(line)
-    };
-    let first = read("Password");
-    let second = read("The same password again");
-    tcsetattr(&input, OptionalActions::Flush, &usual)?;
-    let (first, second) = (first?, second?);
-    if *first != *second {
-        bail!("the two passwords are different");
-    }
-    Ok(first)
-}
-
-#[cfg(not(unix))]
-fn ask() -> Result<Zeroizing<String>> {
-    bail!("use --from FILE, or --from - for the standard input")
-}
-
-/// Reads one line without its end.
-#[cfg(unix)]
-trait ReadLine {
-    fn read_to_string_until_line(self, line: &mut Zeroizing<String>) -> io::Result<()>;
-}
-
-#[cfg(unix)]
-impl<R: io::BufRead> ReadLine for R {
-    fn read_to_string_until_line(mut self, line: &mut Zeroizing<String>) -> io::Result<()> {
-        self.read_line(line)?;
-        while line.ends_with(['\r', '\n']) {
-            line.pop();
-        }
-        Ok(())
-    }
 }
 
 impl Account {
@@ -273,6 +230,18 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
     pairs.map(|pair| u8::from_str_radix(pair?, 16).ok()).collect()
 }
 
+fn read(path: &Path) -> Result<AccountFile> {
+    parse(path, open_own(path)?)
+}
+
+/// A file that is not there has no accounts.
+fn parse(path: &Path, file: Option<fs::File>) -> Result<AccountFile> {
+    let Some(mut file) = file else { return Ok(AccountFile::default()) };
+    let mut text = Vec::new();
+    file.read_to_end(&mut text).with_context(|| format!("cannot read {}", path.display()))?;
+    serde_json::from_slice(&text).with_context(|| format!("{} has a wrong content", path.display()))
+}
+
 /// Opens the accounts file, or returns `None` when there is none. It must be a usual file that only
 /// this user can use. The look is at the open file, so nobody can exchange it after the look.
 fn open_own(path: &Path) -> Result<Option<fs::File>> {
@@ -340,15 +309,7 @@ impl Accounts {
         if stamp.is_none() || stamp != loaded.stamp {
             // An error in the file refuses all accounts.
             *loaded = Loaded::default();
-            let mut text = Vec::new();
-            let file = match opened? {
-                Some(mut file) => {
-                    file.read_to_end(&mut text)?;
-                    serde_json::from_slice(&text)
-                        .with_context(|| format!("{} has a wrong content", self.path.display()))?
-                }
-                None => AccountFile::default(),
-            };
+            let file = parse(&self.path, opened?)?;
             if file.format > FORMAT {
                 bail!("{} is from a newer version", self.path.display());
             }
@@ -390,7 +351,7 @@ impl Accounts {
         let Some((version, token)) = self.open(name, old)? else { return Ok(Change::Wrong) };
         let secret = Zeroizing::new(token::new_secret()?);
         let account = Account::seal(name, &secret, new)?;
-        token::replace(&self.path, |file: &mut AccountFile| {
+        token::replace_with(&self.path, read, |file| {
             let place = file.accounts.iter_mut().find(|a| a.name == name && a.version == version);
             // Another command changed or removed the account in the meantime.
             let place = place.context("the account changed, try again")?;
@@ -409,7 +370,7 @@ impl Accounts {
         if !token::has_others(&self.db, name, token.expose())? {
             return Ok(());
         }
-        token::replace(&self.path, |file: &mut AccountFile| {
+        token::replace_with(&self.path, read, |file| {
             let is_current = |account: &Account| account.name == name && account.version == version;
             if !file.accounts.iter().any(is_current) {
                 bail!("the account changed");

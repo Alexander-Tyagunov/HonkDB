@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use lobster_core::{
-    Access, Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Role,
-    Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
+    Access, Check, Computed, Database, Error, ErrorCode, Field, History, InputError, Replace,
+    Result, Role, Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
@@ -14,6 +14,8 @@ use super::history::{Lines, difference};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
+/// The most bytes of the defaults in an answer.
+const MAX_DEFAULTS: usize = 1 << 20;
 /// The triggers of one request can use this time. All other writers wait for it.
 pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 
@@ -222,16 +224,32 @@ impl Changes {
     }
 
     /// Saves all changes, or none of them. Returns the answer as JSON.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn is_dry_run(&self) -> bool {
+        self.dry_run
+    }
+
     pub fn save(self, db: &Database, author: Author) -> Result<String> {
         if self.dry_run {
             return self.show(db, &author);
         }
-        let saved = db.change(move |writer| self.apply(writer, &author))?;
+        let mut saved = db.change(move |writer| self.apply(writer, &author))?;
         let mut answer = serde_json::json!({ "committed": true, "inserted_ids": saved.ids });
         if let Some(change) = saved.change {
             answer["change"] = change.into();
         }
         // The caller did not write these values, so it must see them.
+        let mut left = MAX_DEFAULTS;
+        let count = saved.defaults.iter().take_while(|record| {
+            let size = record.to_string().len();
+            left = left.saturating_sub(size);
+            left > 0
+        });
+        let count = count.count();
+        if count < saved.defaults.len() {
+            answer["defaults_complete"] = false.into();
+            saved.defaults.truncate(count);
+        }
         if !saved.defaults.is_empty() {
             answer["defaults"] = saved.defaults.into();
         }
@@ -288,7 +306,7 @@ impl Changes {
                 // The writer refuses these too, but only at the end, after errors with data.
                 _ if author.access.is_some() && !change.is_for_records() => {
                     let error = "a client with a role can only insert, update and delete records";
-                    Err(InputError::new(error).into())
+                    Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
                 }
                 Change::CreateCollection {
                     collection,
@@ -312,7 +330,8 @@ impl Changes {
                 }
                 // They run later without this client, so a client can only try them.
                 Change::SetRoles { .. } if !author.is_owner => {
-                    let error = InputError::new("only the owner can set roles");
+                    let error =
+                        InputError::new("only the owner can set roles").code(ErrorCode::NotAllowed);
                     Err(error.hint("use lobster role, or a token with the role admin").into())
                 }
                 Change::SetRoles { roles } => writer.set_roles(roles.clone()),
@@ -320,6 +339,7 @@ impl Changes {
                     if !(author.is_owner || self.dry_run) =>
                 {
                     Err(InputError::new("only the owner can save triggers and scheduled actions")
+                        .code(ErrorCode::NotAllowed)
                         .hint(
                             "try it with dry_run, then give the owner the rule for: lobster \
                              trigger, or lobster schedule",
@@ -379,6 +399,7 @@ impl Changes {
                     if !author.is_owner =>
                 {
                     Err(InputError::new("only the owner can remove a part of the history")
+                        .code(ErrorCode::NotAllowed)
                         .hint("use the lobster command, or a token with the role admin")
                         .into())
                 }
@@ -393,11 +414,7 @@ impl Changes {
                 }
             };
             result.map_err(|error| match error {
-                Error::Input(mut input) => {
-                    input.message =
-                        format!("change {}: {}; nothing was saved", i + 1, input.message);
-                    Error::Input(input)
-                }
+                Error::Input(input) => input.in_change(i as u32 + 1).into(),
                 other => other,
             })?;
         }

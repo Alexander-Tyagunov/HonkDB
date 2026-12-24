@@ -105,6 +105,13 @@ impl Reply {
         Self::new(status, "application/json", body)
     }
 
+    /// The person can try again after some seconds.
+    pub fn wait(seconds: u32, reason: &str) -> Self {
+        let message = format!("{reason} Wait {seconds} seconds.");
+        let reply = Self::error(StatusCode::TOO_MANY_REQUESTS, &message);
+        Self { wait: Some(seconds), ..reply }
+    }
+
     pub fn busy() -> Self {
         let message = "The server is busy. Try again in a few seconds.";
         Self { wait: Some(5), ..Self::error(StatusCode::SERVICE_UNAVAILABLE, message) }

@@ -108,7 +108,9 @@ query does, whatever it contains.
 - A text, a whole number, `true`, `false` and `null` need no type. For the others, send
   `{"type": T, "value": "..."}`. `T` is `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp` or
   `appointment`.
-- `in $list` takes a list, which can be empty. A list has at most 10,000 values.
+- `in $list` takes a list, which can be empty.
+- A query can use one name at most 100 times. All its uses of lists have together at most 10,000 values, and
+  all uses of values at most 4 MiB.
 - `take`, `skip` and `as of change` also take a whole number: `take $n`.
 - A parameter cannot be the name of a collection, a field or a function, and not a stage.
 - A name without a value is an error, and also a value that the query does not use.

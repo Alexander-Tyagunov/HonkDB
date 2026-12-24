@@ -85,6 +85,46 @@ impl Site {
         Ok(())
     }
 
+    /// Refuses two cookies with one of our names. Another local program can set one for a longer path,
+    /// and the browser would send both for months. So the answer removes all of them, and the person
+    /// signs in again.
+    pub fn check_cookies(&self, parts: &Parts) -> Result<(), Reply> {
+        let names = [&self.session, &self.browser];
+        let doubled =
+            names.into_iter().filter(|name| cookies(&parts.headers, name).nth(1).is_some());
+        let mut reply = Reply::signed_out();
+        for name in doubled {
+            // The browser sent a cookie, so its path is a start of the path of the request.
+            let path = parts.uri.path();
+            let ends = path.match_indices('/').flat_map(|(at, _)| [at, at + 1]);
+            let mut paths: Vec<_> = ends.map(|end| &path[..end]).chain([path]).collect();
+            paths.retain(|path| !path.is_empty());
+            for path in paths {
+                for domain in self.domains() {
+                    let secure = if self.is_tls { "; Secure" } else { "" };
+                    let text = format!("{name}=; Path={path}{domain}; Max-Age=0{secure}");
+                    reply.cookies.extend(HeaderValue::from_str(&text).ok());
+                }
+            }
+        }
+        if reply.cookies.is_empty() {
+            return Ok(());
+        }
+        let message = "Another program on this computer changed the cookies of this app. They are \
+                       removed now. Sign in again.";
+        Err(Reply { body: Reply::error(reply.status, message).body, ..reply })
+    }
+
+    /// The parts of a cookie that select its host: only this one, and each one that contains it.
+    fn domains(&self) -> Vec<String> {
+        let host = self.hosts.first().and_then(|host| host.split(':').next()).unwrap_or_default();
+        let mut all = vec![String::new()];
+        if host.ends_with(".localhost") {
+            all.extend([format!("; Domain={host}"), "; Domain=localhost".into()]);
+        }
+        all
+    }
+
     /// The cookie of the session.
     pub fn session<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
         cookie(headers, &self.session)
@@ -118,10 +158,8 @@ impl Site {
         for (name, value) in PROTECTION {
             headers.insert(HeaderName::from_static(name), HeaderValue::from_static(value));
         }
-        if self.is_tls {
-            let year = HeaderValue::from_static("max-age=31536000");
-            headers.insert(header::STRICT_TRANSPORT_SECURITY, year);
-        }
+        // There is no `Strict-Transport-Security`: all names are of this computer, and the browser
+        // would refuse the other local programs without TLS. A name of a network needs it.
     }
 }
 
@@ -163,11 +201,14 @@ fn one<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
 
 /// Returns `None` for two cookies with the name: one of them can come from another program.
 fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    let all = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok());
-    let mut ours = all
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .filter_map(|(found, value)| (found == name).then_some(value));
+    let mut ours = cookies(headers, name);
     let value = ours.next()?;
     ours.next().is_none().then_some(value)
+}
+
+fn cookies<'a>(headers: &'a HeaderMap, name: &str) -> impl Iterator<Item = &'a str> {
+    let all = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok());
+    all.flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter_map(move |(found, value)| (found == name).then_some(value))
 }

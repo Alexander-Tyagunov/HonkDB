@@ -48,10 +48,10 @@ pub struct Token {
     /// A role of the database, which permits only some records. Then `role` is `write`, and a
     /// program that does not know this field refuses the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    only: Option<String>,
-    sha256: String,
+    pub only: Option<String>,
+    pub sha256: String,
     /// The last day, in UTC and as days after 1970-01-01.
-    last_day: Option<i32>,
+    pub last_day: Option<i32>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -187,14 +187,22 @@ pub fn keep_only(db: &Path, name: &str, secret: &str) -> Result<()> {
 
 /// Removes a token. A server refuses it from the next request.
 pub fn remove(db: &Path, name: &str) -> Result<()> {
+    if !remove_if_there(db, name)? {
+        bail!("there is no token '{name}'");
+    }
+    Ok(())
+}
+
+/// Removes a token, or returns `false` when there is none.
+pub fn remove_if_there(db: &Path, name: &str) -> Result<bool> {
+    let mut is_there = false;
     change(db, |file| {
         let before = file.tokens.len();
         file.tokens.retain(|token| token.name != name);
-        if file.tokens.len() == before {
-            bail!("there is no token '{name}'");
-        }
+        is_there = file.tokens.len() < before;
         Ok(())
-    })
+    })?;
+    Ok(is_there)
 }
 
 fn path(db: &Path) -> PathBuf {
@@ -225,6 +233,15 @@ fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Resul
 /// read the new file.
 pub fn replace<T: Default + Serialize + DeserializeOwned>(
     path: &Path,
+    change: impl FnOnce(&mut T) -> Result<()>,
+) -> Result<()> {
+    replace_with(path, read, change)
+}
+
+/// As [`replace`], with another way to read the old file.
+pub fn replace_with<T: Serialize>(
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<T>,
     change: impl FnOnce(&mut T) -> Result<()>,
 ) -> Result<()> {
     // Two commands at the same time would lose one change.

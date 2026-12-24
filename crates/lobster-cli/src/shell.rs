@@ -16,7 +16,7 @@ Stages: where  select  sort  take  skip  group ... | agg ...
 .schema  show the collections    .help  show this text    .quit  leave";
 
 pub fn run(db: &Database) -> Result<()> {
-    writeln!(term::out(), "LobsterDB shell. Write .help for help.")?;
+    term::line(format_args!("LobsterDB shell. Write .help for help."))?;
     let mut editor = DefaultEditor::new()?;
     loop {
         let line = match editor.readline("lobster> ") {
@@ -50,7 +50,8 @@ fn print_error(query: &str, error: &InputError) -> io::Result<()> {
     if let Some(span) = &error.span {
         let before = query[..span.start].chars().count();
         let len = query[span.clone()].chars().count().max(1);
-        writeln!(term::out(), "  {query}\n  {}{}", " ".repeat(before), "^".repeat(len))?;
+        term::line(format_args!("  {query}"))?;
+        term::line(format_args!("  {}{}", " ".repeat(before), "^".repeat(len)))?;
     }
-    writeln!(term::out(), "error: {error}")
+    term::line(format_args!("error: {error}"))
 }

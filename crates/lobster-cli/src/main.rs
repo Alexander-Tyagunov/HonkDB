@@ -12,6 +12,7 @@ mod import;
 mod key;
 mod log;
 mod mcp;
+mod names;
 mod owner;
 mod pool;
 mod serve;
@@ -171,7 +172,7 @@ fn main() -> ExitCode {
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
         Err(error) => {
             // The text can have parts of a file, which must not control the terminal.
-            eprintln!("error: {}", term::clean(&format!("{error:#}")));
+            eprintln!("error: {}", term::one_line(&format!("{error:#}")));
             ExitCode::FAILURE
         }
     }
@@ -185,7 +186,7 @@ fn run(command: Command) -> Result<ExitCode> {
     match command {
         Command::New { db } => {
             create(&db)?;
-            writeln!(term::out(), "created {}", db.display())?;
+            term::line(format_args!("created {}", db.display()))?;
         }
         Command::Demo { db } => create_demo(&db)?,
         Command::Import(args) => import::run(&args)?,
@@ -281,26 +282,25 @@ fn open_with_cache(path: &Path, cache: usize) -> Result<Database> {
 fn check(path: &Path) -> Result<()> {
     let start = Instant::now();
     let report = open(path)?.check()?;
-    writeln!(
-        term::out(),
+    term::line(format_args!(
         "no damage: {} records, {} index entries, {} pages in use and {} free, in {:.2} s",
         report.records,
         report.index_entries,
         report.live_pages,
         report.free_pages,
         start.elapsed().as_secs_f64()
-    )?;
+    ))?;
     Ok(())
 }
 
 fn print_query(view: &Snapshot, query: &str, options: &QueryOptions) -> Result<ExitCode> {
     match view.query(query, options) {
         Ok(result) => {
-            writeln!(term::out(), "{}", result.into_json())?;
+            term::line(format_args!("{}", result.into_json()))?;
             Ok(ExitCode::SUCCESS)
         }
         Err(Error::Input(error)) => {
-            writeln!(term::out(), "{}", error_json(&error))?;
+            term::line(format_args!("{}", error_json(&error)))?;
             Ok(ExitCode::FAILURE)
         }
         Err(error) => Err(error.into()),

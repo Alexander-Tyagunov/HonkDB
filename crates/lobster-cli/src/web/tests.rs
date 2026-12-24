@@ -22,11 +22,11 @@ use super::accounts::{self, Accounts};
 use super::api::App;
 use super::guard::Site;
 use super::identity::{SOCKET, Server};
+use super::memory::Memory;
 use super::ports::Ports;
 use super::proofs::Browser;
 use super::serve;
 use super::upstream::Upstream;
-use crate::serve::limits::Limits;
 use crate::token::{self, hex};
 
 mod identity;
@@ -102,9 +102,9 @@ impl Web {
             accounts::add(&path, name, role, 1, PASSWORD).unwrap();
         }
         let mut tasks = JoinSet::new();
-        let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let behind = inner.local_addr().unwrap();
-        tasks.spawn(crate::serve::run_for_test(inner, None, db, path.clone()));
+        let (send, behind) = tokio::sync::oneshot::channel();
+        tasks.spawn(crate::serve::run_for_test(db, path.clone(), send));
+        let behind = behind.await.unwrap();
         let socket = dir.join("run");
         let delay = Arc::new(AtomicU32::new(0));
         tasks.spawn(bridge(listen(&socket), behind, Arc::clone(&delay)));
@@ -112,8 +112,8 @@ impl Web {
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
         let upstream = Upstream::new(Server::socket(socket).unwrap());
-        let (site, limits) = (Site::new(port, Some(LABEL)), Limits::new(256 << 20));
-        let app = App::new(site, Accounts::of(&path), upstream, limits);
+        let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(256 << 20));
+        let app = App::new(site, Accounts::of(&path), upstream, memory);
         tasks.spawn(async move {
             serve(ports, None, app, std::future::pending()).await.unwrap();
         });

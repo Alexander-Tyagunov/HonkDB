@@ -36,18 +36,22 @@ export. The app has no web view, does not use the network and never executes the
 
 Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/server.md) has all limits.
 
-- It listens on `127.0.0.1`. Another address needs TLS, or a flag that says what is wrong with it.
+- It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. Another address needs TLS, or a flag that says what is wrong with it.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
-  an answer tells nothing about a token. A removed token stops at its next request.
+  an answer tells nothing about a token. A removed token stops at its next request. An address that
+  sends many wrong tokens must wait, and the log has one line for many of them.
 - TLS 1.2 and 1.3 come from `rustls` with `aws-lc-rs`. A client that supports it gets a key exchange
   that a quantum computer cannot break (X25519MLKEM768).
 - HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an
-  `Origin`) get an error, which stops attacks through a browser.
+  `Origin`) get an error, and so do requests for a host that the server does not know. This stops
+  attacks through a browser, also when a page makes its own name point to this computer.
 - Time, size, connections, queries and memory have limits, so one client cannot stop the others.
-- One address can have at most half of the connections. Memory is reserved only for a client with a
+- Each token has only a share of the connections, the memory and the places for work, also while its
+  request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
-- An error does not show file names. The log has no token, query or value.
+- An error has the values of a request or a record only when the client asks for them with a header.
+  It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
 ### The web app
@@ -55,22 +59,27 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 `lobster web` is a second program between a browser and `lobster serve`. It never opens the database.
 [docs/web.md](docs/web.md) shows how to start it.
 
-- **It works only on the same computer.** It refuses another address, also with TLS, until `lobster serve`
-  has a limit for each token, a list of permitted hosts and a limit for wrong tokens.
+- **It works only on the same computer.** It refuses another address, also with TLS. Access from other
+  computers needs its own security review first.
 - **Each person has an account with an own token.** The engine thus applies the role, and the history has the
   name. An account cannot be `admin`. `DB.web-accounts` has the token encrypted with AES-256-GCM. The key
-  comes from the password with PBKDF2-HMAC-SHA-512, 1,000,000 passes and an own salt. There is no default
+  comes from the password with Argon2id: 64 MiB of memory, 3 passes and an own salt. There is no default
   account and no page that makes the first one.
+- **Only the owner can have access to the accounts file.** If it is a link, or if others can read or write it, all
+  sign-ins and all open sessions get an error until the owner corrects it.
 - **The browser never gets the token.** It gets a cookie that scripts cannot read, and a proof that is only in
   the memory of the page. Each request with data needs both. A session ends after 30 minutes without a
   request, after 12 hours, at the sign-out, at a new password, and when the account or its token is gone.
+  The proof ends after 15 minutes, and the page then needs a new one. The server looks at the session again directly
+  before a request goes to the database and before data goes out, so a slow request does not outlive its session.
 - **A page that loads again signs a random text** with a private key that no script can read. The browser made
   it at the sign-in, and it belongs to this address and port. Without the key, the person signs in again.
 - **Requests from other pages get an error.** `Origin` and `Host` must be exact, with the port. All requests
   with data are `POST` with JSON, so no value is in an address.
-- **Wrong passwords make the next try slower**, up to 60 seconds, for the name and for the address. A browser
-  that signed in before has its own count, so a stranger cannot make it wait. At most 2 checks run at one time
-  for strangers, and 2 for known browsers.
+- **Wrong passwords make the next try slower**, up to 60 seconds for one name. A browser that signed in before has its
+  own count, so a stranger cannot make it wait. At most 2 checks run at one time for strangers, and 2 for known
+  browsers. 64 more can wait in each of the two queues, in the order in which they came.
+- **Connections without a session have their own places.** They cannot take the ones of people who are signed in.
 - **The page loads nothing from another host**, and its policy permits no script in the text of a page.
 - **It checks the database server before it sends a token.** With a Unix socket, the system must say that the
   same user runs the server. With TLS, the server must have one exact certificate and its private key. There is
@@ -80,19 +89,31 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   program with this port left in the browser (a service worker, a cookie, an open tab) belongs to another address.
   Each other name gets 421, and the answer does not tell the label. The label is on the terminal, and in no log.
   With `--tls-cert`, the names do not change, because the certificate shows who answers.
+- **It holds its port on both addresses of this computer**, `127.0.0.1` and `[::1]`, because a browser can use each of
+  them for the same name. If another program has one of them, it does not start. On a computer without IPv6, it looks each
+  second if `[::1]` is there, and stops when it cannot take the port. When it loses a port, it ends all sessions.
+- **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
+  can have the port.
 - **A new password also gives a new token of the server.** An old copy of `DB.web-accounts` is then useless. A stop in
   the middle leaves the old or the new password in use, and the next sign-in removes the token that is too much.
 
 What it does not protect:
 
-- **The passwords do not use Argon2id yet**, which the rule WEB-03 needs. PBKDF2 needs little memory, so somebody with
-  a copy of `DB.web-accounts` can try more passwords in the same time. Use a long password.
+- **Do not use `lobster web` without `--tls-cert` on a computer that other people use.** The protection against other
+  programs on the same computer changed, and the security review of the change is not complete.
+- Somebody with a copy of `DB.web-accounts` can try passwords without a limit of the server. Argon2id makes each try
+  slow and expensive. Use a long password.
 - While `lobster web` is stopped, another program on this computer can take its port. A tab that is still open then
   shows what that program sends after a reload, for example a false page that asks for the password. Without TLS, the
   browser cannot see the difference. On a shared computer, use `--tls-cert` with a certificate that the browser trusts.
 - The new address is tested only in Chrome 159. Safari and Firefox are not tested.
 - A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait. After each
   new start without TLS, all browsers are new.
+- A program on this computer that sends very many sign-ins at the same time can fill the queue for strangers. It can also
+  replace connections that have no session yet. A new browser can then wait or get "busy". People who are signed in, and
+  browsers that signed in before, are not affected.
+- When a computer without IPv6 gets it while `lobster web` runs, another program can have the port on `[::1]` for up to
+  one second.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.
 - A program of the same user can read all of this, and the database file too.

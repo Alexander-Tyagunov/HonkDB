@@ -12,10 +12,13 @@ use lobster_core::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
-use tokio::sync::Semaphore;
+use tokio::sync::OwnedSemaphorePermit;
 
 use super::accounts::{self, Accounts, Change, unhex};
+use super::errors;
 use super::guard::{Site, origin, proof};
+use super::lane::Lane;
+use super::memory::Memory;
 use super::password;
 use super::places::Place;
 use super::proofs::Signature;
@@ -23,20 +26,13 @@ use super::route::{Reply, Route, Step};
 use super::secret::{Password, ServerToken};
 use super::sessions::{Sessions, Signed};
 use super::throttle::{Throttle, Who, browser_of, known_browser};
-use super::upstream::{Answer, Call, Upstream};
+use super::upstream::{Call, Upstream};
 use crate::log;
 use crate::serve::held::Held;
-use crate::serve::limits::Limits;
 use crate::token::random;
 
 const JSON: &str = "application/json";
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
-/// The most checks of a password at the same time. Each one uses a processor for some time.
-pub const CHECKS: usize = 2;
-/// The most requests that wait for a check, in the order in which they came. More of them get "busy"
-/// at once.
-pub const WAITING: usize = 64;
-const CHECK_TIME: Duration = Duration::from_secs(20);
 const MOST_ROWS: u64 = 10_000;
 /// What a person can change from the page. The owner does the rest with the `lobster` command, so a
 /// stolen session cannot remove the history or change who sees what.
@@ -56,41 +52,12 @@ const CHANGES: [&str; 12] = [
 ];
 const WRONG: &str = "The name or the password is not correct.";
 
-/// The places for password checks.
-struct Lane {
-    waiting: Arc<Semaphore>,
-    running: Arc<Semaphore>,
-}
-
-impl Lane {
-    fn new() -> Self {
-        Self {
-            waiting: Arc::new(Semaphore::new(WAITING)),
-            running: Arc::new(Semaphore::new(CHECKS)),
-        }
-    }
-
-    /// Runs a check on a thread that can wait. The place stays taken until the check ends, also when
-    /// the client goes away.
-    async fn run<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Step<T> {
-        let waits = Arc::clone(&self.waiting).try_acquire_owned().map_err(|_| Reply::busy())?;
-        let place = tokio::time::timeout(CHECK_TIME, Arc::clone(&self.running).acquire_owned());
-        let place = place.await.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
-        drop(waits);
-        let task = tokio::task::spawn_blocking(move || {
-            let _place = place;
-            work()
-        });
-        task.await.map_err(|_| broken("a password check stopped"))
-    }
-}
-
 pub struct App {
     pub site: Site,
     accounts: Arc<Accounts>,
     pub sessions: Sessions,
     upstream: Upstream,
-    pub limits: Limits,
+    memory: Memory,
     throttle: Throttle,
     /// Strangers cannot take the places of browsers that signed in before.
     strangers: Lane,
@@ -98,13 +65,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(site: Site, accounts: Accounts, upstream: Upstream, limits: Limits) -> Self {
+    pub fn new(site: Site, accounts: Accounts, upstream: Upstream, memory: Memory) -> Self {
         Self {
             site,
             accounts: Arc::new(accounts),
             sessions: Sessions::default(),
             upstream,
-            limits,
+            memory,
             throttle: Throttle::default(),
             strangers: Lane::new(),
             known: Lane::new(),
@@ -130,10 +97,9 @@ impl App {
         let key = self.accounts.browser_key().map_err(|error| defect(&error))?;
         let cookie = self.site.browser(headers).filter(|_| !key.is_empty());
         let (who, lane) = match cookie.and_then(|cookie| browser_of(&key, &name, cookie)) {
-            Some(id) => ([Who::Browser(id)], &self.known),
-            None => ([Who::Name(name.clone())], &self.strangers),
+            Some(id) => (Who::Browser(id), &self.known),
+            None => (Who::Name(name.clone()), &self.strangers),
         };
-        self.throttle.enter(&who).map_err(too_early)?;
         let (accounts, asked) = (Arc::clone(&self.accounts), name.clone());
         let work = move || {
             let opened = accounts.open(&asked, &password)?;
@@ -144,7 +110,7 @@ impl App {
             }
             anyhow::Ok(opened)
         };
-        let opened = lane.run(work).await.inspect_err(|_| self.throttle.cancel(&who))?;
+        let opened = lane.check(&self.throttle, &who, work).await?;
         let Some((version, token)) = opened.map_err(|error| defect(&error))? else {
             return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
         };
@@ -192,7 +158,7 @@ impl App {
 
     /// Asks the server if a token is good, and refuses a token of an admin.
     async fn look(&self, token: &ServerToken) -> Step<()> {
-        let answer = self.upstream.send(Call::Look, token, b"", &self.limits, &|| true).await;
+        let answer = self.upstream.send(Call::Look, token, b"", &self.memory, &|| true).await;
         let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
         let refuse = |message| Err(Reply::error(StatusCode::UNAUTHORIZED, message));
         match answer.status {
@@ -203,8 +169,7 @@ impl App {
             StatusCode::UNAUTHORIZED => {
                 refuse("The database server does not accept this account any more.")
             }
-            StatusCode::SERVICE_UNAVAILABLE => Err(Reply::busy()),
-            status => Err(broken(&format!("the database server answered {status} to a look"))),
+            _ => Err(errors::of_server(&answer)),
         }
     }
 
@@ -251,11 +216,10 @@ impl App {
         password::check(&signed.name, &new)
             .map_err(|error| Reply::error(StatusCode::BAD_REQUEST, &error.to_string()))?;
         // A stolen session must not find the password by guessing.
-        let who = [Who::Browser(signed.id.clone())];
-        self.throttle.enter(&who).map_err(too_early)?;
+        let who = Who::Browser(signed.id.clone());
         let (accounts, name) = (Arc::clone(&self.accounts), signed.name.clone());
         let work = move || accounts.change_password(&name, &old, &new);
-        let changed = self.known.run(work).await.inspect_err(|_| self.throttle.cancel(&who))?;
+        let changed = self.known.check(&self.throttle, &who, work).await?;
         let is_complete = match changed.map_err(|error| defect(&error))? {
             Change::Wrong => {
                 let message = "The old password is not correct.";
@@ -282,31 +246,21 @@ impl App {
     async fn call(&self, call: Call, from: &From, body: &[u8]) -> Step<Reply> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.send(call, &signed.token, body, &self.limits, &may_go).await;
+        let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
         let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
         // A write is done, so the page must get its result. Data must not go to an old session.
         if call != Call::Write && !may_go() {
             return Err(Reply::signed_out());
         }
-        let Answer { status, body, held } = answer;
-        let kind = if call == Call::Describe { "text/plain; charset=utf-8" } else { JSON };
-        match status {
-            StatusCode::OK => Ok(Reply { held: Some(held), ..Reply::new(status, kind, body) }),
-            // These explain an error in the request or a missing right.
-            StatusCode::BAD_REQUEST
-            | StatusCode::FORBIDDEN
-            | StatusCode::CONFLICT
-            | StatusCode::PAYLOAD_TOO_LARGE
-            | StatusCode::INSUFFICIENT_STORAGE => {
-                Err(Reply { held: Some(held), ..Reply::new(status, JSON, body) })
-            }
-            StatusCode::UNAUTHORIZED => {
-                self.sessions.end(&signed.id);
-                Err(Reply::signed_out())
-            }
-            StatusCode::SERVICE_UNAVAILABLE => Err(Reply::busy()),
-            status => Err(broken(&format!("the database server answered {status}"))),
+        if answer.status == StatusCode::OK {
+            let kind = if call == Call::Describe { "text/plain; charset=utf-8" } else { JSON };
+            let reply = Reply::new(answer.status, kind, answer.body);
+            return Ok(Reply { held: Some(answer.held), ..reply });
         }
+        if answer.status == StatusCode::UNAUTHORIZED {
+            self.sessions.end(&signed.id);
+        }
+        Err(errors::of_server(&answer))
     }
 
     async fn run(self: Arc<Self>, route: Route, from: From, body: Bytes) -> Step<Reply> {
@@ -382,7 +336,7 @@ fn nothing() -> Reply {
 }
 
 /// The reason goes to the log of the owner, and not to the browser.
-fn broken(reason: &str) -> Reply {
+pub fn broken(reason: &str) -> Reply {
     log::error(reason);
     let message = "The web server cannot do this now. Its log has the reason.";
     Reply::error(StatusCode::INTERNAL_SERVER_ERROR, message)
@@ -398,19 +352,13 @@ fn no_server(error: &anyhow::Error) -> Reply {
     Reply::error(StatusCode::BAD_GATEWAY, message)
 }
 
-fn too_early(wait: Duration) -> Reply {
-    let seconds = wait.as_secs() as u32 + 1;
-    let message = format!("There were too many tries. Wait {seconds} seconds.");
-    Reply { wait: Some(seconds), ..Reply::error(StatusCode::TOO_MANY_REQUESTS, &message) }
-}
-
 /// Checks and runs one request, and writes one line to the log.
 pub async fn answer(
     app: Arc<App>,
     from: IpAddr,
     place: Arc<Place>,
     request: Request<Incoming>,
-) -> Response<Held> {
+) -> Response<Held<OwnedSemaphorePermit>> {
     let start = Instant::now();
     let route = Route::find(request.method(), request.uri().path());
     let mut user = None;
@@ -461,6 +409,9 @@ async fn check_and_run(
     app.site.check(&parts)?;
     // A query string can end in a history or a log, so there is none.
     let route = route.filter(|_| parts.uri.query().is_none()).ok_or_else(nothing)?;
+    if !matches!(route, Route::Page(_)) {
+        app.site.check_cookies(&parts)?;
+    }
     match route {
         Route::Page(page) => {
             if !body.is_end_stream() {
@@ -510,7 +461,7 @@ async fn read(app: &App, route: Route, body: Incoming) -> Step<Bytes> {
         return Err(too_large(most));
     }
     let reserve = size.upper().map_or(most, |upper| upper.min(most as u64) as usize);
-    let _held = app.limits.request(reserve).await.ok_or_else(Reply::busy)?;
+    let _held = app.memory.request(reserve).await.ok_or_else(Reply::busy)?;
     let read = tokio::time::timeout(BODY_TIME, Limited::new(body, most).collect()).await;
     let read = read.map_err(|_| {
         Reply::error(StatusCode::REQUEST_TIMEOUT, "The request did not arrive in time.")
@@ -521,39 +472,4 @@ async fn read(app: &App, route: Route, body: Incoming) -> Step<Bytes> {
 fn too_large(most: usize) -> Reply {
     let message = format!("This request can have at most {} KiB.", most >> 10);
     Reply::error(StatusCode::PAYLOAD_TOO_LARGE, &message)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use super::*;
-
-    /// WEB-03
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_lane_has_a_limited_number_of_checks_and_of_waiting_requests() {
-        let lane = Arc::new(Lane::new());
-        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let mut all = tokio::task::JoinSet::new();
-        for _ in 0..500 {
-            let (lane, now, most) = (Arc::clone(&lane), Arc::clone(&now), Arc::clone(&most));
-            all.spawn(async move {
-                let check = lane.run(move || {
-                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(10));
-                    now.fetch_sub(1, Ordering::SeqCst);
-                });
-                check.await.map_err(|reply| reply.status)
-            });
-        }
-        let all = all.join_all().await;
-        assert_eq!(most.load(Ordering::SeqCst), CHECKS);
-        let done = all.iter().filter(|result| result.is_ok()).count();
-        assert!((WAITING..200).contains(&done), "{done}");
-        let is_busy = |result: &Result<(), StatusCode>| {
-            result.is_ok() || *result == Err(StatusCode::SERVICE_UNAVAILABLE)
-        };
-        assert!(all.iter().all(is_busy));
-        assert!(lane.run(|| ()).await.is_ok(), "the places are free again");
-    }
 }

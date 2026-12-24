@@ -5,12 +5,16 @@
 
 pub mod accounts;
 mod api;
+mod errors;
 mod guard;
 mod identity;
+mod lane;
+mod memory;
 mod pages;
 mod password;
 mod places;
 mod ports;
+mod prompt;
 mod proofs;
 mod route;
 mod secret;
@@ -36,7 +40,6 @@ use tokio::task::JoinSet;
 
 use crate::log;
 use crate::serve::io::Timed;
-use crate::serve::limits::Limits;
 use crate::serve::stop_signal;
 use crate::serve::tls::Tls;
 use crate::token::{hex, random};
@@ -44,6 +47,7 @@ use accounts::Accounts;
 use api::App;
 use guard::Site;
 use identity::Server;
+use memory::Memory;
 use places::{Place, Places};
 use ports::Ports;
 use upstream::Upstream;
@@ -54,7 +58,7 @@ const MAX_HEAD: usize = 16 << 10;
 /// The time between two looks at the certificate files and at old sessions.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
 /// For requests and answers that are in the memory at one time.
-const MEMORY: u64 = 1 << 30;
+const MEMORY: usize = 1 << 30;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -106,7 +110,7 @@ pub fn run(args: Args) -> Result<()> {
         let site = Site::new(ports.port(), tls.is_none().then_some(&label));
         // Not in the log: a log can go to other people and programs.
         writeln!(io::stdout(), "Open this address in a browser: {}", site.address())?;
-        let app = App::new(site, accounts, Upstream::new(server), Limits::new(MEMORY));
+        let app = App::new(site, accounts, Upstream::new(server), Memory::new(MEMORY));
         serve(ports, tls, app, stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));

@@ -148,7 +148,7 @@ impl Database {
                 changes = std::mem::take(&mut later);
                 start = Instant::now();
             }
-            match self.try_all(&mut changes) {
+            match self.try_all(&mut changes).map_err(|failure| *failure) {
                 Ok(()) => changes.drain(..).for_each(|change| change.finish(Ok(()))),
                 Err((Some(failed), error)) => {
                     if start.elapsed() > REPEAT_TIME {
@@ -169,12 +169,12 @@ impl Database {
     fn try_all(
         &self,
         changes: &mut [Box<dyn Change>],
-    ) -> std::result::Result<(), (Option<usize>, Error)> {
-        let mut writer = self.write().map_err(|error| (None, error))?;
+    ) -> std::result::Result<(), Box<(Option<usize>, Error)>> {
+        let mut writer = self.write().map_err(|error| Box::new((None, error)))?;
         for (i, change) in changes.iter_mut().enumerate() {
-            change.run(&mut writer).map_err(|error| (Some(i), error))?;
+            change.run(&mut writer).map_err(|error| Box::new((Some(i), error)))?;
         }
-        writer.commit().map_err(|error| (None, error))
+        writer.commit().map_err(|error| Box::new((None, error)))
     }
 }
 
