@@ -24,6 +24,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
 - [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
+- [Live frames](frames.md): show a plot with its newest numbers in a website on the same computer.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
 - [Install in a cloud](deploy.md): the steps that are the same for AWS, Google Cloud and Azure.
 - [AWS](deploy-aws.md): the machine, disk, firewall and bucket on AWS.

@@ -215,7 +215,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   address, so the browser does not send it with the address, and the page removes it first. A session has at most one hour
   and cannot get more. It ends earlier when its page asks nothing for 90 seconds, so closed pages do not fill a frame. Passes, sessions and numbers are only in the memory.
 - **One website can show a frame.** The program reads its address and writes it again, and puts only this result into
-  `frame-ancestors`. It must have `https`, or be `http://localhost` with a port. The page permits only scripts, styles and
+  `frame-ancestors`. It must have `https`, or be `localhost` over HTTP with a port. The page permits only scripts, styles and
   requests of its own address, and has no cookie, no link and no message to other pages. `Origin` must be exact.
 - **A refusal tells nothing.** An unknown, a stopped and an ended frame and a wrong pass get the same answer.
 - **Groups with fewer than 5 records are not shown**, also not through a total or through an "Other" of one group. The numbers

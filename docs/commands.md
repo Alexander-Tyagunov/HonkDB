@@ -121,6 +121,8 @@ it.
 | `lobster token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
 | `lobster token list DB` | shows the names, roles and last days, and not the tokens |
 | `lobster token remove DB NAME` | stops a token at the next request |
+| `lobster frames start` | shows the published plots to the pages of a website on this computer |
+| `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.

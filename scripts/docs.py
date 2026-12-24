@@ -203,9 +203,11 @@ UNSAFE = [(re.compile(pattern, re.I), wrong) for pattern, wrong in [
     (r"[?&](token|key|password|secret)=", "a secret is in an address"),
     (r"--(token|password|oauth2-bearer)[ =]", "a secret is in the arguments of a program"),
     (r"(?-i:AKIA[0-9A-Z]{12,})|BEGIN [A-Z ]*PRIVATE KEY", "this looks like a real key"),
-    (r"http://(?!127\.0\.0\.1(:(\d+|\$\w+|\$?\{\w+\}))?(?![\w@:-]|\.\w))[\w$\[{<]",
+    # Live frames work only on this computer: `lobster frames` has a name of its own, and the example of
+    # a website in docs/frames.md has the port 3000.
+    (r"http://(?!frames\\{0,2}\.localhost:7710(?!\d)|localhost:3000(?!\d))(?!127\.0\.0\.1(:(\d+|\$\w+|\$?\{\w+\}))?(?![\w@:-]|\.\w))[\w$\[{<]",
      "http:// goes only to 127.0.0.1. Use https://"),
-    (r"https?://localhost(?![\w.-])", "use the address of the server, 127.0.0.1"),
+    (r"(?!http://localhost:3000(?!\d))https?://localhost(?![\w.-])", "use the address of the server, 127.0.0.1"),
     # JSON, TOML, YAML and code. The file outside of a project gets its token from printf, with %s.
     (r"(\bAuthorization\s*[=:]\s*[\"']|[\"']Authorization[\"']\s*[=:])(?!\s*[\"']?Bearer %s)"
      r"|^\s*(-\s+)?Authorization\s*:\s*\S",

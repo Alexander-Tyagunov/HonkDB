@@ -153,7 +153,7 @@ Open the website with exactly the address that you published, here `http://local
 the frame.
 
 A website with `https` that shows an address of this computer can be blocked by the browser, or the browser asks the
-reader first. `http://localhost` with a port does not have this problem.
+reader first. A website at `localhost` with a port does not have this problem.
 
 ## What the reader sees
 
