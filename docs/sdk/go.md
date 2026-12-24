@@ -4,9 +4,14 @@ The Go client lets a Go program use a database through `lobster serve`. It sends
 files, and shows the history. It uses only the standard library of Go.
 
 **There is no release yet**, so this page has no command to install it. The names in the client can change until then.
-The detailed documents, with examples, come with the client.
 
-The client needs a server that has version 1 of the [API](../api/README.md). An answer of an older server is an error.
+The client has its own repository, [lobsterdb-go](https://github.com/Alexander-Tyagunov/lobsterdb-go). Its
+[guide](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/sdk/docs/guide.md) has the detailed documents, with
+examples. The repository is private until the release, so you need access to open these links.
+
+The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
+`Lobster-Request-Check` back. A server from an older commit can have the same version number, `0.1.0`, without this
+header. The client refuses its answers. In a server that fits, `GET /v1/info` has `"request_check": true`.
 
 ## Go version
 

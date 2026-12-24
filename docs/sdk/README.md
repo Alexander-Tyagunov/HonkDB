@@ -3,20 +3,21 @@
 No SDK has a release yet. The languages are Java, Python, JavaScript with TypeScript, Go and Rust.
 
 These documents have one short page for each language. The detailed documents, with all examples, come with each SDK, so
-that they always fit its version. The first short page is written: [Go](go.md).
+that they always fit its version. Two short pages are written: [Go](go.md) and [Java](java.md).
 
 ## The short page here
 
 It says only what stays true when the SDK changes:
 
-- what the client does, and that it needs a server with version 1 of the [API](../api/README.md);
+- what the client does, and that it needs a server with version 1 of the [API](../api/README.md) that sends the header
+  `Lobster-Request-Check` back;
 - which versions of the language work;
 - if there is a release, and where the detailed documents are;
 - how a program keeps its token safe and uses TLS.
 
 ## What the documents of each SDK must cover
 
-The [API contract](../api/README.md) says what an SDK must do, and the rules SDK-01 to SDK-18 in
+The [API contract](../api/README.md) says what an SDK must do, and the SDK rules in
 `docs/security/rules.md` say how it protects a token and the data. The documents of each SDK follow this list:
 
 1. **Sections.** All SDKs have the same ones in the same order: first lines, version of the language, install, query,

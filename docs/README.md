@@ -44,6 +44,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [API contract](api/README.md): what `lobster serve` must do, for the authors of SDKs. The server does not do all of it yet.
 - [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover. None has a release yet.
 - [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe. It has no release yet.
+- [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe. It has no release yet.
 - [File format](format.md): each byte of the file.
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.
