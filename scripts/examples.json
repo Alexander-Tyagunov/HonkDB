@@ -1,0 +1,15 @@
+[
+  {"page": "docs/tasks.md", "command": "lobster demo shop.lobster"},
+  {"page": "docs/tasks.md", "command": "lobster query shop.lobster 'orders | where placed >= today() - 30 | group status | agg count(), sum(total)'"},
+  {"page": "docs/tasks.md", "command": "lobster query shop.lobster 'orders | group month = month(placed) | agg revenue = sum(total) | sort -month | take 3'"},
+  {"page": "docs/tasks.md", "command": "lobster query shop.lobster 'items | group product.name | agg sold = sum(quantity) | sort -sold | take 3'"},
+  {"page": "docs/tasks.md", "command": "lobster query shop.lobster 'customers | where not has(orders) | select name, email'"},
+  {"page": "docs/tasks.md", "command": "lobster export shop.lobster 'orders | where status = \"paid\" | select id, customer.name, total' --output paid.xlsx"},
+  {"page": "docs/tasks.md", "command": "lobster export shop.lobster customers --output customers.xlsx"},
+  {"page": "docs/tasks.md", "command": "lobster backup shop.lobster before-change.lobster"},
+  {"page": "docs/tasks.md", "command": "lobster import shop.lobster customers.xlsx --into customers --update-by id"},
+  {"page": "docs/tasks.md", "command": "lobster history shop.lobster customers 1"},
+  {"page": "docs/tasks.md", "command": "lobster query shop.lobster 'customers as of change 2 | where id = 1'"},
+  {"page": "docs/tasks.md", "command": "lobster history shop.lobster --limit 5"},
+  {"page": "docs/tasks.md", "command": "lobster check shop.lobster"}
+]
