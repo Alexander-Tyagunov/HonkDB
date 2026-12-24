@@ -10,6 +10,7 @@ mod files;
 mod history;
 mod import;
 mod key;
+mod lines;
 mod log;
 mod mcp;
 mod names;
