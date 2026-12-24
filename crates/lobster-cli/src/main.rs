@@ -7,6 +7,8 @@ mod describe;
 mod documents;
 mod export;
 mod files;
+#[cfg(unix)]
+mod frames;
 mod history;
 mod import;
 mod key;
@@ -163,6 +165,16 @@ enum Command {
     /// Make, show and remove the accounts for `lobster web`
     #[command(subcommand)]
     WebAccount(web::accounts::Command),
+    /// Show live charts in the pages of other websites, only on this computer
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Frames(frames::Command),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Frames {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
@@ -182,6 +194,7 @@ fn main() -> ExitCode {
             | Command::Web(_)
             | Command::WebAccount(_)
             | Command::WebFile { .. }
+            | Command::Frames { .. }
     );
     let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
     match loaded.and_then(|()| run(command)) {
@@ -259,6 +272,10 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Token(command) => token::run(command)?,
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
+        #[cfg(unix)]
+        Command::Frames(command) => frames::run(command)?,
+        #[cfg(not(unix))]
+        Command::Frames { .. } => anyhow::bail!("lobster frames works only on macOS and Linux"),
         Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)

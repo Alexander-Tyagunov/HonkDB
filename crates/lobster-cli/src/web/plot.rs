@@ -14,13 +14,10 @@ use serde_json::{Value as Json, json};
 use super::api::{App, From, JSON, broken, defect, not_valid, object};
 use super::files::Schema;
 use super::plot_data::{self, Ask, Failed, Known, Rows, Viewer};
-use super::plot_form::{self as form, Settings, Shown};
+use super::plot_form::{self as form, Of, Settings, Shown};
 use super::route::{Reply, Step};
 use super::upstream::Call;
 
-/// The sizes of a picture on a screen, in pixels.
-const WIDTH: (f64, f64) = (240.0, 4_000.0);
-const HEIGHT: (f64, f64) = (160.0, 2_000.0);
 /// The size of an SVG file. A program can show it larger without a loss.
 const SVG: (u32, u32) = (960, 540);
 
@@ -50,14 +47,6 @@ struct Draw {
 struct Whole {
     of: Of,
     plot: Settings,
-}
-
-/// Where the rows come from.
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Of {
-    Collection(String),
-    Query(String),
 }
 
 #[derive(Deserialize)]
@@ -140,11 +129,9 @@ impl App {
         match self.shape(from, &plot, &known).await? {
             Err(error) => answer["refusal"] = form::refusal(&error),
             Ok((query, shape)) => {
-                let size =
-                    (job.size.0.clamp(WIDTH.0, WIDTH.1), job.size.1.clamp(HEIGHT.0, HEIGHT.1));
                 answer["title"] = shape.title.as_str().into();
                 answer["query"] = query.into();
-                answer["picture"] = form::drawing(&shape, size, false);
+                answer["picture"] = form::drawing(&shape, form::fit(job.size), false);
                 answer["table"] = form::table(&shape);
             }
         }
@@ -176,15 +163,6 @@ impl App {
         let reply = self.call(call, from, body).await?;
         serde_json::from_slice(&reply.body)
             .map_err(|_| broken("the database server answered in another form"))
-    }
-}
-
-impl std::convert::From<Of> for Source {
-    fn from(of: Of) -> Self {
-        match of {
-            Of::Collection(name) => Self::Collection(name),
-            Of::Query(text) => Self::Query(text),
-        }
     }
 }
 

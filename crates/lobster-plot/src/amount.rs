@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use lobster_core::{Decimal, InputError, Type, Value};
 
-use crate::Result;
+use crate::{Result, scale};
 
 /// A decimal has nine digits after the point.
 const ONE: i128 = 1_000_000_000;
@@ -79,6 +79,19 @@ impl Amount {
                 // The unit of a very small number is 0.
                 Self(Number::Float(if rounded.is_finite() { rounded } else { v }))
             }
+        }
+    }
+
+    /// The number that a picture shows, without its other digits.
+    pub(crate) fn shown(self) -> Self {
+        let value = scale::rounded(self.to_f64());
+        // The float of a whole number is exact, and its product with a large number would not be.
+        if value.fract() == 0.0 && value.abs() < 1e18 {
+            Self(Number::Exact(value as i128 * ONE))
+        } else if value.abs() < 1e6 {
+            Self(Number::Exact((value * ONE as f64).round() as i128))
+        } else {
+            Self(Number::Float(value))
         }
     }
 

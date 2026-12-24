@@ -30,7 +30,7 @@ pub(crate) mod route;
 pub(crate) mod secret;
 mod sessions;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 mod throttle;
 mod transfer;
 mod upload;

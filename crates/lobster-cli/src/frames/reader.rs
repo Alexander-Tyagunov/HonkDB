@@ -1,0 +1,376 @@
+//! The only way from the frames to the database server.
+//!
+//! A role can get a right to write between two checks of its token. So this module has no function
+//! that sends a write: [`Read`] names the three requests that exist, and no other file of the frames
+//! uses [`Upstream`].
+
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow, bail, ensure};
+use hyper::StatusCode;
+use hyper::body::Bytes;
+use lobster_core::{Date, QueryResult, Zone};
+use lobster_plot::MAX_ROWS;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use serde_json::Value as Json;
+
+use crate::names;
+use crate::web::files::Schema;
+use crate::web::identity::Server;
+use crate::web::memory::Memory;
+use crate::web::plot_data::{self, Ask, Rows};
+use crate::web::secret::ServerToken;
+use crate::web::upstream::{Call, Upstream};
+
+/// The requests of the frames.
+#[derive(Clone, Copy)]
+enum Read {
+    Info,
+    Schema,
+    Query,
+}
+
+impl Read {
+    fn call(self) -> Call {
+        match self {
+            Self::Info => Call::Info,
+            Self::Schema => Call::Schema,
+            Self::Query => Call::Query,
+        }
+    }
+}
+
+/// Why there is no answer. The texts are for the owner, and never for a page.
+#[derive(Debug)]
+pub enum Trouble {
+    /// The frame must show nothing: the token or the query is refused, or the answer is not whole.
+    Refused(anyhow::Error),
+    /// Nobody answered, or the server is busy. A later try can work.
+    Later(anyhow::Error),
+}
+
+/// What the token of a frame can do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rights {
+    pub database_role: String,
+    /// In UTC, as days after 1970-01-01.
+    pub last_day: i32,
+}
+
+type MayGo = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// Reads the database with the token of one frame.
+pub struct Reader {
+    to: Upstream,
+    token: ServerToken,
+    memory: Arc<Memory>,
+    may_go: MayGo,
+}
+
+impl Reader {
+    /// `may_go` runs directly before each request. When it returns `false`, nothing goes out.
+    pub fn new(
+        socket: &Path,
+        token: ServerToken,
+        memory: Arc<Memory>,
+        may_go: MayGo,
+    ) -> Result<Self> {
+        let to = Upstream::new(Server::socket(socket.to_owned())?);
+        Ok(Self { to, token, memory, may_go })
+    }
+
+    async fn send(&self, read: Read, body: &[u8]) -> Result<Bytes, Trouble> {
+        let sent = self.to.send(read.call(), &self.token, body, &self.memory, &*self.may_go).await;
+        let answer = match sent {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return Err(Trouble::Refused(anyhow!("the frame changed or stopped"))),
+            Err(error) if is_silence(&error) => return Err(Trouble::Later(error)),
+            Err(error) => return Err(Trouble::Refused(error)),
+        };
+        match answer.status {
+            StatusCode::OK => Ok(answer.body),
+            status @ (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE) => {
+                Err(Trouble::Later(anyhow!("the database server is busy ({status})")))
+            }
+            status => {
+                let reason = reason(&answer.body);
+                Err(Trouble::Refused(anyhow!("the database server refused it ({status}){reason}")))
+            }
+        }
+    }
+
+    /// Asks the server what the token can do. It is an error when the token can write, or when the
+    /// answer does not say clearly that it cannot.
+    pub async fn rights(&self) -> Result<(Rights, Schema), Trouble> {
+        let info = self.send(Read::Info, b"").await?;
+        let schema = self.send(Read::Schema, b"").await?;
+        rights(&info, &schema).map_err(Trouble::Refused)
+    }
+
+    /// Runs a query. An answer that is cut off has `truncated` in its numbers.
+    pub async fn rows(&self, query: &str, zone: Zone, most: usize) -> Result<QueryResult, Trouble> {
+        let body = plot_data::body(query, most);
+        let answer = self.send(Read::Query, body.as_bytes()).await?;
+        let rows = serde_json::from_slice::<Rows>(&answer).map_err(anyhow::Error::from);
+        rows.and_then(|rows| rows.result(zone)).map_err(Trouble::Refused)
+    }
+}
+
+impl Ask for Reader {
+    type Error = Trouble;
+
+    async fn ask(&self, query: &str, zone: Zone) -> Result<QueryResult, Trouble> {
+        self.rows(query, zone, MAX_ROWS).await
+    }
+}
+
+/// Returns `true` when nobody answered. A part of an answer is not silence.
+fn is_silence(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<tokio::time::error::Elapsed>().is_some()
+        || error.downcast_ref::<io::Error>().is_some_and(|error| {
+            matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+        })
+}
+
+/// The text of an error, for the owner at the terminal.
+fn reason(body: &[u8]) -> String {
+    let body: Option<Json> = serde_json::from_slice(body).ok();
+    let text = body.as_ref().and_then(|body| body["error"]["message"].as_str());
+    text.map(|text| format!(": {text}")).unwrap_or_default()
+}
+
+/// `/v1/info`. A name that this program does not know could be a new right, so it is an error.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "each part must be there, also when nothing reads it")]
+struct Info {
+    name: String,
+    version: String,
+    api: String,
+    instance: IgnoredAny,
+    token: Token,
+    idempotency: IgnoredAny,
+    request_check: IgnoredAny,
+    limits: IgnoredAny,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "each part must be there, also when nothing reads it")]
+struct Token {
+    name: String,
+    role: String,
+    database_role: Json,
+    can: Json,
+    last_day: Json,
+}
+
+/// `/v1/schema` with the same rule.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "each part must be there, also when nothing reads it")]
+struct Structure {
+    version: String,
+    zone: String,
+    caller: Caller,
+    collections: Vec<Part>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Caller {
+    name: String,
+    role: String,
+    database_role: Json,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "each part must be there, also when nothing reads it")]
+struct Part {
+    name: String,
+    access: String,
+    is_filtered: bool,
+    count: IgnoredAny,
+    fields: Vec<Field>,
+    computed: Vec<Computed>,
+    checks: IgnoredAny,
+    unique_together: IgnoredAny,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "each part must be there, also when nothing reads it")]
+struct Field {
+    name: String,
+    #[serde(rename = "type")]
+    ty: String,
+    indexed: bool,
+    required: bool,
+    unique: bool,
+    #[serde(default)]
+    choices: IgnoredAny,
+    #[serde(default)]
+    default: IgnoredAny,
+    #[serde(default)]
+    default_expression: IgnoredAny,
+    #[serde(default)]
+    auto: IgnoredAny,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "each part must be there, also when nothing reads it")]
+struct Computed {
+    name: String,
+    #[serde(rename = "type")]
+    ty: String,
+    expression: String,
+}
+
+/// Decides from two answers of the server if the token can only read.
+///
+/// `/v1/schema` has each collection that the role can write, with `write` as its access. A client
+/// with a role of the database cannot change the structure, the triggers or the roles. The server
+/// tells this only in its known version, so another version is an error too.
+fn rights(info: &[u8], schema: &[u8]) -> Result<(Rights, Schema)> {
+    names::check(info)?;
+    names::check(schema)?;
+    let Info { name, version, api, token, .. } = serde_json::from_slice(info)?;
+    ensure!(name == "lobsterdb" && api == "1", "this is not a server of LobsterDB");
+    ensure!(
+        version == env!("CARGO_PKG_VERSION"),
+        "the server has the version {version}, and this program {}. Use the same version for both",
+        env!("CARGO_PKG_VERSION")
+    );
+    ensure!(token.can.is_null(), "the token has rights that this program does not know");
+    // A token with a role of the database has the role `write`, and the other role limits it.
+    ensure!(
+        ["read", "write"].contains(&token.role.as_str()),
+        "a frame cannot use a token with the role {}",
+        token.role
+    );
+    let Some(role) = token.database_role.as_str() else {
+        bail!(
+            "the token has no role of the database. Make one that can only read what the frame shows"
+        );
+    };
+    let Some(last_day) = token.last_day.as_str() else {
+        bail!("the token has no last day. Make one that ends");
+    };
+    let last_day: Date =
+        last_day.parse().map_err(|()| anyhow!("the token has an unknown last day"))?;
+
+    let Structure { caller, collections, .. } = serde_json::from_slice(schema)?;
+    ensure!(
+        caller.name == token.name
+            && caller.role == token.role
+            && caller.database_role == token.database_role,
+        "the server gave two different answers about the token"
+    );
+    if let Some(part) = collections.iter().find(|part| part.access != "read") {
+        bail!(
+            "the role {role} can write to {}. A frame needs a role that can only read",
+            part.name
+        );
+    }
+    let rights = Rights { database_role: role.to_owned(), last_day: last_day.days() };
+    Ok((rights, serde_json::from_slice(schema)?))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use serde_json::json;
+
+    use super::*;
+
+    fn info() -> Json {
+        json!({
+            "name": "lobsterdb", "version": env!("CARGO_PKG_VERSION"), "api": "1", "instance": "a",
+            "token": {
+                "name": "shop", "role": "write", "database_role": "sales", "can": null,
+                "last_day": "2999-01-02",
+            },
+            "idempotency": null, "request_check": true, "limits": {},
+        })
+    }
+
+    fn schema() -> Json {
+        json!({
+            "version": "1", "zone": "UTC",
+            "caller": { "name": "shop", "role": "write", "database_role": "sales" },
+            "collections": [{
+                "name": "orders", "access": "read", "is_filtered": false, "count": 3,
+                "fields": [{
+                    "name": "total", "type": "decimal", "indexed": false, "required": false,
+                    "unique": false,
+                }],
+                "computed": [], "checks": [], "unique_together": [],
+            }],
+        })
+    }
+
+    fn ask(info: &Json, schema: &Json) -> Result<(Rights, Schema)> {
+        rights(info.to_string().as_bytes(), schema.to_string().as_bytes())
+    }
+
+    #[test]
+    fn only_a_clear_answer_shows_a_token_that_can_only_read() {
+        let (rights, _) = ask(&info(), &schema()).unwrap();
+        assert_eq!(rights.database_role, "sales");
+        assert_eq!(rights.last_day, "2999-01-02".parse::<Date>().unwrap().days());
+
+        type Change = fn(&mut Json, &mut Json);
+        let changes: [(&str, Change); 16] = [
+            ("admin", |info, _| info["token"]["role"] = "admin".into()),
+            ("a new role", |info, _| info["token"]["role"] = "owner".into()),
+            ("no role of the database", |info, _| info["token"]["database_role"] = Json::Null),
+            ("no last day", |info, _| info["token"]["last_day"] = Json::Null),
+            ("a list of rights", |info, _| info["token"]["can"] = json!(["purge"])),
+            ("a new right", |info, _| info["token"]["uploads"] = true.into()),
+            ("a new part", |info, _| info["rights"] = json!([])),
+            ("another version", |info, _| info["version"] = "99.0.0".into()),
+            ("another name", |info, _| info["name"] = "other".into()),
+            ("another role", |_, schema| schema["caller"]["database_role"] = "all".into()),
+            ("write", |_, schema| schema["collections"][0]["access"] = "write".into()),
+            ("a new access", |_, schema| schema["collections"][0]["access"] = "append".into()),
+            ("no access", |_, schema| {
+                schema["collections"][0].as_object_mut().unwrap().remove("access");
+            }),
+            ("a right on a field", |_, schema| {
+                schema["collections"][0]["fields"][0]["access"] = "write".into();
+            }),
+            ("a right on a table", |_, schema| schema["collections"][0]["can"] = json!(["files"])),
+            ("the history of the owner", |_, schema| schema["history"] = Json::Null),
+        ];
+        for (name, change) in changes {
+            let (mut info, mut schema) = (info(), schema());
+            change(&mut info, &mut schema);
+            assert!(ask(&info, &schema).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_missing_part_and_a_cut_answer_are_errors() {
+        for name in ["name", "role", "database_role", "can", "last_day"] {
+            let mut info = info();
+            info["token"].as_object_mut().unwrap().remove(name);
+            assert!(ask(&info, &schema()).is_err(), "{name}");
+        }
+        let (info, schema) = (info().to_string(), schema().to_string());
+        for end in 0..info.len() {
+            assert!(rights(&info.as_bytes()[..end], schema.as_bytes()).is_err());
+        }
+        for end in 0..schema.len() {
+            assert!(rights(info.as_bytes(), &schema.as_bytes()[..end]).is_err());
+        }
+        // The second value could hide the first one.
+        let doubled = schema.replace("\"access\":", "\"access\":\"write\",\"access\":");
+        assert!(rights(info.as_bytes(), doubled.as_bytes()).is_err());
+    }
+}

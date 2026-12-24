@@ -46,6 +46,18 @@ fn small_groups_are_together_in_other() {
     assert_eq!(labels(&average), ["a", "c"]);
 }
 
+#[test]
+fn an_answer_has_no_more_digits_than_the_picture() {
+    let list = [(Some(DAY), Some("a"), "12345.678", None); 5];
+    let mut shape =
+        shop("small-digits", &list).draw_large(&by_status(Kind::Bars(Bars::Plain), total()));
+    assert_eq!(numbers(&shape, 0), ["61728.39"]);
+    shape.keep_shown_digits();
+    assert_eq!(numbers(&shape, 0), ["61700"]);
+    shape.round(false);
+    assert_eq!(numbers(&shape, 0), ["62000"]);
+}
+
 /// The reader knows that `other` is one group when only one name is not there.
 #[test]
 fn other_never_has_one_member() {

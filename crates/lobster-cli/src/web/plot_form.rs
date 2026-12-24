@@ -18,6 +18,26 @@ use super::route::Step;
 
 /// The rows of a table of colors. The first chart has at most 7.
 const MOST_SERIES: usize = 12;
+/// The sizes of a picture on a screen, in pixels.
+const WIDTH: (f64, f64) = (240.0, 4_000.0);
+const HEIGHT: (f64, f64) = (160.0, 2_000.0);
+
+/// Where the rows come from.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Of {
+    Collection(String),
+    Query(String),
+}
+
+impl From<Of> for Source {
+    fn from(of: Of) -> Self {
+        match of {
+            Of::Collection(name) => Self::Collection(name),
+            Of::Query(text) => Self::Query(text),
+        }
+    }
+}
 
 /// The settings of a plot. Without them, the server suggests some.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -158,6 +178,11 @@ pub fn controls(all: &[Control]) -> Json {
         json!({ "name": control.name, "choices": choices, "selected": control.selected })
     };
     all.iter().map(control).collect()
+}
+
+/// A size of a picture that is good to read and quick to make.
+pub fn fit((width, height): (f64, f64)) -> (f64, f64) {
+    (width.clamp(WIDTH.0, WIDTH.1), height.clamp(HEIGHT.0, HEIGHT.1))
 }
 
 /// The marks in their order, and the places with numbers for the pointer. A file needs the title in

@@ -127,7 +127,16 @@ impl Shape {
     /// more record rarely changes a number, and the change does not tell its value.
     pub fn round(&mut self, is_count: bool) {
         let step = if is_count { LEAST } else { 0 };
-        let round = |value: &mut Amount| *value = value.rounded(DIGITS, step);
+        self.each(|value| value.rounded(DIGITS, step));
+    }
+
+    /// Keeps only the digits that the picture shows, so that no other part of an answer has more.
+    pub fn keep_shown_digits(&mut self) {
+        self.each(Amount::shown);
+    }
+
+    fn each(&mut self, change: impl Fn(Amount) -> Amount) {
+        let round = |value: &mut Amount| *value = change(*value);
         for series in &mut self.series {
             series.values.iter_mut().flatten().for_each(round);
         }

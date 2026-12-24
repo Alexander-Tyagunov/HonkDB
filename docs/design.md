@@ -159,3 +159,10 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
   of each point and no id, and its points are in the order of their values. The dialog says how many records it has.
 - The web page of a flat chart has no script. It has the drawing with its rounded numbers at the pointer, a table, and
   the date, because its numbers never change. It follows the light or dark mode of the reader.
+- A live frame is a program of its own and not a part of the web app. It has another risk: its readers
+  have no account. It uses the same layout and the same drawing, so a chart looks the same in all places.
+- An app prepares a live frame and cannot publish it. The owner sees the real numbers at the terminal
+  before anybody else does.
+- The server has no mark for a token that can only read. `lobster frames` decides it from
+  `/v1/info` and `/v1/schema`, and takes each answer that is not clear as a right to write.
+- `lobster frames` needs the socket of `lobster serve`, so it does not run on Windows.

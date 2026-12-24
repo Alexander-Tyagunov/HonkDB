@@ -212,6 +212,21 @@ impl Picture {
         axes.chain(self.color.as_deref()).collect()
     }
 
+    /// The texts of the first points, for a person who decides about them.
+    pub fn sample(&self, most: usize) -> Vec<String> {
+        let points = self.data.values.iter().zip(&self.data.groups).take(most);
+        let line = |(values, group): (&[f64; 3], &u8)| {
+            let axes = self.shown_axes();
+            let mut texts: Vec<String> =
+                axes.map(|(i, axis)| value_text(axis, values[i])).collect();
+            if self.color.is_some() {
+                texts.extend(self.data.names.get(usize::from(*group)).cloned());
+            }
+            texts.join("  ")
+        };
+        points.map(line).collect()
+    }
+
     /// The axes of the layout, with their positions in the values.
     fn shown_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
         self.axes.iter().enumerate().filter(|(i, _)| self.layout.has_axis(*i, &self.axes))

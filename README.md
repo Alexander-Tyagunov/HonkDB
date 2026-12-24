@@ -68,7 +68,8 @@ until you add `--allow-writes`. See [docs/mcp.md](docs/mcp.md) for the tools, ri
 
 `lobster serve shop.lobster` gives the database to many programs and agents over HTTP and MCP, with
 tokens, roles and TLS. See [docs/server.md](docs/server.md). `lobster web` shows a sign-in page in a browser. Its
-screens for data are not ready. See [docs/web.md](docs/web.md).
+screens for data are not ready. See [docs/web.md](docs/web.md). `lobster frames` shows a live chart in
+the page of a website on the same computer. See [docs/frames.md](docs/frames.md).
 
 ## Keep your data safe
 

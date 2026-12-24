@@ -1,0 +1,240 @@
+//! The commands of the owner. Only they can publish, change or stop a frame.
+
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail, ensure};
+use lobster_core::Date;
+use lobster_plot::REFRESH;
+use zeroize::Zeroizing;
+
+use super::definition::{Access, Definition, Folder, Id, token_text};
+use super::drawn::Finished;
+use super::prepared::{Prepared, Shows};
+use super::reader::{Reader, Rights, Trouble};
+use crate::term::line;
+use crate::web::memory::Memory;
+use crate::web::plot_form::Of;
+use crate::web::secret::ServerToken;
+
+/// For the answers of the database server to one command.
+const MEMORY: usize = 256 << 20;
+
+/// Asks the owner, and returns the line that the owner typed.
+pub type Ask<'a> = &'a mut dyn FnMut(&str) -> Result<String>;
+
+/// Where the numbers of a frame come from.
+#[derive(clap::Args, Default)]
+pub struct Origin {
+    /// The directory with the socket of `lobster serve`, from its option --socket
+    #[arg(long)]
+    pub socket: Option<PathBuf>,
+    /// A private file with the token for this frame. The token never stands in the command
+    #[arg(long)]
+    pub token_file: Option<PathBuf>,
+}
+
+/// Reads one line from a real terminal. Another program can thus not confirm by accident.
+pub fn ask_terminal(text: &str) -> Result<String> {
+    ensure!(io::stdin().is_terminal(), "this command asks questions, so it needs a terminal");
+    write!(crate::term::out(), "{text}: ")?;
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    ensure!(io::stdin().read_line(&mut answer)? > 0, "stopped, nothing changed");
+    Ok(answer.trim().to_owned())
+}
+
+pub fn publish(
+    folder: &Folder,
+    name: &str,
+    downloads: Option<&Path>,
+    from: Origin,
+    ask: Ask<'_>,
+) -> Result<Id> {
+    let prepared = find(name, downloads)?;
+    let (new, token) = look(prepared, from, ask)?;
+    confirm("Publish this frame?", ask)?;
+    let (id, key) = folder.add(new, &token)?;
+    line(format_args!("published frame {id}"))?;
+    say_key(&key)?;
+    line(format_args!("docs/frames.md shows what the server of the website must do"))?;
+    Ok(id)
+}
+
+pub fn change(
+    folder: &Folder,
+    id: &str,
+    name: &str,
+    downloads: Option<&Path>,
+    from: Origin,
+    ask: Ask<'_>,
+) -> Result<()> {
+    let id = read_id(id)?;
+    let old = folder.find(&id)?.with_context(|| format!("there is no frame {id}"))?;
+    let prepared = find(name, downloads)?;
+    let from = Origin {
+        socket: from.socket.or(Some(old.socket)),
+        token_file: from.token_file.or_else(|| Some(folder.token_path(&id))),
+    };
+    let (new, token) = look(prepared, from, ask)?;
+    line(format_args!("all open pages of the frame end, and each reader needs a new pass"))?;
+    confirm("Change this frame?", ask)?;
+    folder.change(&id, new, &token)?;
+    line(format_args!("changed frame {id}. Its key stays the same"))?;
+    Ok(())
+}
+
+pub fn list(folder: &Folder) -> Result<()> {
+    let ids = folder.all()?;
+    if ids.is_empty() {
+        line(format_args!("there are no frames"))?;
+    }
+    for id in ids {
+        match folder.find(&id) {
+            Ok(Some(frame)) => {
+                let end = day(frame.last_day);
+                let ended = if frame.last_day < Date::today().days() { ", ended" } else { "" };
+                line(format_args!("{id}  {end}{ended}  {}  {}", frame.website, frame.title))?;
+            }
+            Ok(None) => {}
+            Err(error) => line(format_args!("{id}  shows nothing: {error:#}"))?,
+        }
+    }
+    Ok(())
+}
+
+/// Reads the numbers in the same way as the program for frames, and says why there are none.
+pub fn test(folder: &Folder, id: &str) -> Result<()> {
+    let id = read_id(id)?;
+    let frame = folder.find(&id)?.with_context(|| format!("there is no frame {id}"))?;
+    let token = folder.token(&id)?;
+    let own = Rights { database_role: frame.database_role.clone(), last_day: frame.last_day };
+    let (rights, finished) =
+        read(&frame.socket, token, &frame.title, &frame.shows, frame.is_rounded)?;
+    ensure!(rights == own, "the role or the last day of the token changed");
+    show_numbers(&finished)
+}
+
+pub fn stop(folder: &Folder, id: &str) -> Result<()> {
+    let id = read_id(id)?;
+    folder.stop(&id)?;
+    line(format_args!("stopped frame {id}. Open pages clear themselves within a minute"))?;
+    line(format_args!(
+        "its token still works at the database server. Remove it: lobster token remove DB NAME"
+    ))?;
+    Ok(())
+}
+
+pub fn replace_key(folder: &Folder, id: &str, ask: Ask<'_>) -> Result<()> {
+    let id = read_id(id)?;
+    ensure!(folder.find(&id)?.is_some(), "there is no frame {id}");
+    line(format_args!("the old key and all passes that nobody used end now"))?;
+    let answer = ask("Also end all open pages? Type yes or no")?;
+    let ends_sessions = match answer.as_str() {
+        "yes" => true,
+        "no" => false,
+        _ => bail!("the answer is not yes or no. Nothing changed"),
+    };
+    say_key(&folder.replace_key(&id, ends_sessions)?)
+}
+
+fn read_id(id: &str) -> Result<Id> {
+    Id::read(id).context("this is not the name of a frame. lobster frames list shows them")
+}
+
+/// Shows only where the key is, because a terminal keeps what it showed.
+fn say_key(path: &Path) -> Result<()> {
+    line(format_args!("the new key is in {}", path.display()))?;
+    line(format_args!("move it to the server of the website, and never into a page or a script"))?;
+    Ok(())
+}
+
+fn find(name: &str, downloads: Option<&Path>) -> Result<Prepared> {
+    let (path, prepared) = Prepared::find(name, downloads)?;
+    line(format_args!("file: {}", path.display()))?;
+    Ok(prepared)
+}
+
+fn day(days: i32) -> String {
+    Date::from_days(days.into()).map(|day| day.to_string()).unwrap_or_default()
+}
+
+/// Asks the database server and shows the owner all that other people will see.
+fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Zeroizing<String>)> {
+    let mut path = |own: Option<PathBuf>, text: &str| match own {
+        Some(path) => Ok(path),
+        None => ask(text).map(PathBuf::from),
+    };
+    let socket = path(from.socket, "The directory with the socket of lobster serve")?;
+    let token_file = path(from.token_file, "The private file with the token for this frame")?;
+    let socket = std::path::absolute(socket)?;
+    let text = token_text(&token_file)?;
+    let token = ServerToken::new(text.clone()).context("the file has no token")?;
+    let Prepared { title, shows, website, refresh_minutes, is_rounded } = &prepared;
+    let (rights, finished) = read(&socket, token, title, shows, *is_rounded)?;
+    ensure!(rights.last_day >= Date::today().days(), "the token ended");
+
+    line(format_args!("title: {title}"))?;
+    match shows {
+        Shows::Plot { of: Of::Collection(name), .. } => line(format_args!("collection: {name}"))?,
+        Shows::Plot { of: Of::Query(query), .. } => line(format_args!("query: {query}"))?,
+        Shows::Records { collection, .. } => {
+            line(format_args!("single records of the collection: {collection}"))?;
+        }
+    }
+    show_numbers(&finished)?;
+    line(format_args!("role of the token: {}", rights.database_role))?;
+    line(format_args!("website: {website}"))?;
+    let refresh = REFRESH.iter().find(|(minutes, _)| minutes == refresh_minutes);
+    line(format_args!("new numbers: {}", refresh.map_or("", |(_, text)| *text)))?;
+    let numbers = if *is_rounded { "two digits" } else { "the digits that the chart shows" };
+    line(format_args!("numbers: {numbers}"))?;
+    line(format_args!("last day: {} (UTC)", day(rights.last_day)))?;
+    line(format_args!("everybody with a pass from this website can see and copy these numbers"))?;
+    if shows.has_single_records()? {
+        line(format_args!("warning: each point is one record, so readers see single records"))?;
+    }
+    line(format_args!(
+        "warning: who compares two readings of the data can see what a new record added"
+    ))?;
+    let Rights { database_role, last_day } = rights;
+    Ok((Definition::new(prepared, Access { socket, database_role, last_day }), text))
+}
+
+fn show_numbers(finished: &Finished) -> Result<()> {
+    line(format_args!("fields: {}", finished.fields().join(", ")))?;
+    let (rows, count) = finished.sample();
+    line(format_args!("the first {} of {count} rows:", rows.len()))?;
+    for row in rows {
+        line(format_args!("  {row}"))?;
+    }
+    Ok(())
+}
+
+fn confirm(question: &str, ask: Ask<'_>) -> Result<()> {
+    let answer = ask(&format!("{question} Type yes"))?;
+    ensure!(answer == "yes", "stopped, nothing changed");
+    Ok(())
+}
+
+fn read(
+    socket: &Path,
+    token: ServerToken,
+    title: &str,
+    shows: &Shows,
+    is_rounded: bool,
+) -> Result<(Rights, Finished)> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let memory = Arc::new(Memory::new(MEMORY));
+    let reader = Reader::new(socket, token, memory, Box::new(|| true))?;
+    let work = async {
+        let (rights, schema) = reader.rights().await?;
+        let finished = Finished::read(&reader, &schema, title, shows, is_rounded).await?;
+        Ok((rights, finished))
+    };
+    runtime.block_on(work).map_err(|trouble| match trouble {
+        Trouble::Refused(error) => error,
+        Trouble::Later(error) => error.context("cannot reach the database server"),
+    })
+}

@@ -35,7 +35,7 @@ export. The app has no web view, does not use the network and never executes the
 
 ## The server
 
-Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/server.md) has all limits.
+Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
@@ -170,6 +170,52 @@ What it does not protect:
 - A program of the same user can read all of this, and the database file too.
 
 [docs/web-design.md](docs/web-design.md) names the published design behind each part, and each difference from it.
+
+### Live frames
+
+`lobster frames` shows published charts in the pages of other websites. It is a program of its own and off until the owner
+starts it. [docs/frames.md](docs/frames.md) shows how to use it.
+
+- **It works only on the same computer.** It listens on `127.0.0.1` and `[::1]` and has no option for another address. It
+  uses the name `frames.localhost`, which no other program of LobsterDB uses, because browsers share cookies between the
+  ports of one name. `Host` must be exactly this name and the port. It does not start on Windows.
+- **Only a command on this computer publishes, changes or stops a frame.** There is no address for administration. The
+  apps only write a file with the settings. The command does not trust this file: it checks each value, refuses a title
+  with hidden characters, shows what other people will see, and asks at a real terminal. The file and the command have no
+  token and no key, and the name of the file has nothing from the database.
+- **It can only read.** A frame has its own token with a role of the database and a last day. The program asks the server
+  what the token can do before the first query, again within each minute, and after each change. A right that is unknown, a
+  part that is missing, an answer that is cut off and another version of the server count as a right to write, and the
+  frame then loses its numbers at once. The program has only three requests to the server: information, structure
+  and query.
+- **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
+  are an error, and the frame then shows nothing. The program reads the definition again for each request.
+- **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a
+  private file and never on the screen. The program refuses a key that comes from a browser.
+- **A pass works one time and for 5 minutes**, for one frame and one version of it. It is after the hash sign of the
+  address, so the browser does not send it with the address, and the page removes it first. A session has at most one hour
+  and cannot get more. Passes, sessions and numbers are only in the memory.
+- **One website can show a frame.** The program reads its address and writes it again, and puts only this result into
+  `frame-ancestors`. It must have `https`, or be `http://localhost` with a port. The page permits only scripts, styles and
+  requests of its own address, and has no cookie, no link and no message to other pages. `Origin` must be exact.
+- **A refusal tells nothing.** An unknown, a stopped and an ended frame and a wrong pass get the same answer.
+- **Groups with fewer than 5 records are not shown**, also not through a total or through an "Other" of one group. The numbers
+  that leave the program have only the digits that the chart shows.
+- **A stop is valid for the next request**, also when it came while the program was off. An open page clears itself after
+  a refusal, or after 60 seconds without an answer. When the program cannot reach the database server for 60 seconds, it
+  removes the numbers and refuses them.
+
+What it does not protect:
+
+- Everybody with a pass can see, copy and share the numbers. The website decides who gets one.
+- A script on the page of the website can take the pass before the frame uses it.
+- Between two checks of a token, its role can get a right to write. The program sends no write in this time, but another
+  program with the same token could.
+- Who compares two readings of the data can see what a new record added. The steps of a histogram tell something about the
+  smallest and the largest value. A plot of points and the 3D view of single records show single records.
+- While the program is stopped, another program on this computer can take its port and show a false chart.
+- The name `frames.localhost` is tested only in Chrome.
+- A program of the same user can read the token of each frame.
 
 ### Roles
 
