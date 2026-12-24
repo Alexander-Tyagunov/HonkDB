@@ -1,11 +1,14 @@
-//! Each request in `docs/server.md` works.
+//! Each request in `docs/server.md` and `docs/fields.md` works.
 
 use serde_json::{Value as Json, json};
 
 use super::{Server, exchange, request};
 use crate::token::Role;
 
-const DOCUMENT: &str = include_str!("../../../../../docs/server.md");
+const DOCUMENT: &str = concat!(
+    include_str!("../../../../../docs/server.md"),
+    include_str!("../../../../../docs/fields.md"),
+);
 
 /// The complete JSON objects in the text, but not the ones inside of another one.
 fn objects(mut text: &str) -> Vec<Json> {
