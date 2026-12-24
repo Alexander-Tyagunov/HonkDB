@@ -21,8 +21,8 @@ use serde_json::{Value as Json, json};
 const ROUNDS: usize = 40;
 const CLIENTS: usize = 4;
 const ADDITIONS: usize = 20;
-/// A comparison fails only when another addition was saved after the read. So a client needs fewer tries
-/// than there are additions.
+/// A comparison fails only when another addition was saved after the read. So a client needs no more
+/// tries than there are additions.
 const TRIES: usize = CLIENTS * ADDITIONS;
 
 #[derive(Debug, PartialEq)]
@@ -124,14 +124,16 @@ impl Shop {
     /// Sends one write for each body. All connections are open before the first request goes out.
     fn write_together(&self, key: Option<&str>, bodies: [&Json; 2]) -> [Answer; 2] {
         let barrier = Barrier::new(bodies.len());
-        let one = |body: &Json| {
-            let mut stream = self.connect();
+        // A thread that fails before the barrier would leave the other one there for ever.
+        let requests = bodies.map(|body| (self.connect(), body));
+        let one = |(mut stream, body): (TcpStream, &Json)| {
             barrier.wait();
             self.send(&mut stream, "/v1/write", key, body);
             read(stream)
         };
         thread::scope(|scope| {
-            let threads = bodies.map(|body| scope.spawn(move || one(body)));
+            let one = &one;
+            let threads = requests.map(|request| scope.spawn(move || one(request)));
             threads.map(|thread| thread.join().unwrap())
         })
     }
@@ -210,25 +212,32 @@ fn of_two_clients_with_the_same_old_value_one_wins() {
     }
 }
 
+/// In each round, all clients start with the same old value. So they always disturb each other, also on a
+/// computer that runs them one after the other.
 #[test]
 fn additions_of_many_clients_are_all_in_the_sum() {
     let shop = Shop::start("sum");
-    let add = || {
-        for _ in 0..TRIES {
-            let old = shop.n();
+    // Returns the number of refused tries.
+    let add = |mut old: i64| {
+        for refused in 0..CLIENTS {
             let answer = shop.write(&set(Some(old), old + 1));
             if answer.is_saved() {
-                return;
+                return refused;
             }
             assert!(answer.is_changed(), "{answer:?}");
+            old = shop.n();
         }
-        panic!("more tries than additions");
+        panic!("more tries than additions in this round");
     };
-    thread::scope(|scope| {
-        for _ in 0..CLIENTS {
-            scope.spawn(|| (0..ADDITIONS).for_each(|_| add()));
-        }
-    });
+    for round in 0..ADDITIONS {
+        let old = shop.n();
+        assert_eq!(old, i64::try_from(round * CLIENTS).unwrap());
+        let refused: usize = thread::scope(|scope| {
+            let threads = [(); CLIENTS].map(|()| scope.spawn(|| add(old)));
+            threads.into_iter().map(|thread| thread.join().unwrap()).sum()
+        });
+        assert!(refused >= CLIENTS - 1, "only one client can win with the first value: {refused}");
+    }
     assert_eq!(shop.n(), i64::try_from(CLIENTS * ADDITIONS).unwrap());
 }
 
