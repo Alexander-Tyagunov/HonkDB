@@ -416,11 +416,11 @@ These parts differ, because the reader of an answer is a model:
 | | `/mcp` | `/v1` |
 | --- | --- | --- |
 | Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
-| Bytes of an answer | at most 40,000 (draft) | see [the limits](#limits) |
-| Calls of one client | 10 in a second, and 60 at once (draft) | see [the limits](#limits) |
+| Bytes of an answer | at most 40,000 | see [the limits](#limits) |
+| Calls of one client | 10 in a second, and 60 at once | see [the limits](#limits) |
 
-A version that does not have a part with "draft" uses the limit of `/v1` for it. Until the value formats are the same,
-the tools write `int`, `decimal`, `money` and `link` as JSON numbers.
+A call over this limit gets an answer with `isError`, and nothing runs. [The MCP server](../mcp.md) describes the tools.
+
 ## Limits
 
 | Limit | Value | Error |

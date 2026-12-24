@@ -191,6 +191,7 @@ one index is sufficient for all filters. The plan then starts with `count`.
 
 The column names occur once. This keeps large results short for an agent. `truncated` is true
 when the caller's row limit removed rows. Decimals are JSON numbers with all their digits.
+An agent gets [a shorter form](mcp.md#the-answer-of-a-query).
 
 An error gives the message, a hint and the position:
 

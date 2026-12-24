@@ -280,11 +280,7 @@ A purge does not change your backups. Free pages of the file can also have the v
 ## Connect an agent
 
 Give the agent the address `/mcp` and a token. An agent with a `read` token does not see the tools
-`write` and `history`. For Claude Code:
-
-```bash
-claude mcp add --transport http shop http://127.0.0.1:7600/mcp --header "Authorization: Bearer $LOBSTER_TOKEN"
-```
+`write` and `history`.
 
 ## Open it to other computers
 
@@ -365,12 +361,12 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
 | Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
-| Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
+| Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
 | Wrong tokens of one address | 20, and then 1 in a second. After that, the address waits for 1 s, and up to 60 s. A valid token always works |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
-| Rows for an agent | 100 without `max_rows`, and at most 1,000 |
+| An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is

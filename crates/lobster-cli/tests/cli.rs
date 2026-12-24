@@ -389,7 +389,7 @@ fn an_agent_writes_only_with_permission_and_only_whole_batches() {
     assert_eq!(results[1]["result"]["isError"], true, "{results:?}");
     let text = results[2]["result"]["content"][0]["text"].as_str().unwrap();
     let rows = &serde_json::from_str::<Value>(text).unwrap()["rows"];
-    assert_eq!(*rows, json!([[1]]));
+    assert_eq!(*rows, json!([["1"]]));
 }
 
 #[test]
@@ -494,12 +494,10 @@ fn an_agent_can_cancel_a_query() {
     let create = json!({ "op": "create_collection", "collection": "notes",
         "fields": [{ "name": "text", "type": "string" }] });
     let insert = json!({ "op": "insert", "collection": "notes", "record": { "text": "Some" } });
-    let many = ("write", json!({ "changes": vec![insert; 25_000] }));
-    let answers = mcp(
-        &dir,
-        &["--allow-writes"],
-        &[("write", json!({ "changes": [create] })), many.clone(), many],
-    );
+    // One message can have 50,000 values.
+    let mut calls = vec![("write", json!({ "changes": vec![insert; 5000] })); 11];
+    calls[0].1 = json!({ "changes": [create] });
+    let answers = mcp(&dir, &["--allow-writes"], &calls);
     assert!(answers.iter().all(|answer| answer["result"]["isError"] == false));
 
     let mut server = common::lobster()

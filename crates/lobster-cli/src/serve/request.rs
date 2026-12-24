@@ -20,7 +20,7 @@ use super::limits::{self, Kind, MAX_REQUEST, Place, SMALL_RESPONSE, User, networ
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
-use crate::mcp::{Client, StopOnDrop};
+use crate::mcp::{self, Client, StopOnDrop};
 use crate::token::{Role, Token};
 
 /// The time for the body of a request.
@@ -273,10 +273,21 @@ async fn read_body(
         return Err(Reply::error(Code::REQUEST_TOO_LARGE, "this request has no body"));
     };
     let is_file = route == Route::PutFile;
-    let (max, time) = if is_file { (MAX_FILE, FILE_TIME) } else { (MAX_REQUEST, BODY_TIME) };
+    let (max, time) = match route {
+        Route::PutFile => (MAX_FILE, FILE_TIME),
+        Route::Mcp => (mcp::MAX_MESSAGE, BODY_TIME),
+        _ => (MAX_REQUEST, BODY_TIME),
+    };
     let too_large = || {
         let message = format!("a request can have {} MiB", max >> 20);
-        Reply::error(Code::REQUEST_TOO_LARGE, &message)
+        let reply = Reply::error(Code::REQUEST_TOO_LARGE, &message);
+        if route != Route::Mcp {
+            return reply;
+        }
+        reply.hint(
+            "write fewer records in one call. A larger file or many records go through /v1/file \
+             and /v1/write",
+        )
     };
     let size = body.size_hint();
     if size.lower() > max as u64 {
