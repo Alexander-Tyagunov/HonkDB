@@ -55,6 +55,9 @@ struct Whole {
     file: Option<FileKind>,
     /// The state of the numbers that the person saw.
     state: Option<String>,
+    /// The person asks for the newest numbers. The answer has the picture and the file of one reading.
+    #[serde(default)]
+    is_new: bool,
 }
 
 /// Where the rows come from.
@@ -122,13 +125,16 @@ impl App {
                 let drawing = self.draw(from, job).await?;
                 self.build(from, None, move || Ok(drawing.answer())).await
             }
-            Job::Files(Whole { of, plot, file, state }) => {
+            Job::Files(Whole { of, plot, file, state, is_new }) => {
                 let export = self.builds.enter(&from.signed.name)?;
                 let plot = plot.plot(of.into())?;
                 let known = self.known(from, &plot.source).await?;
                 let (_, shape) = self.shape(from, &plot, &known).await?.map_err(|e| refused(&e))?;
                 let chart = Chart { shape, zone: known.zone, is_solid: false };
-                let work = move || chart.answer(file, state.as_deref());
+                let work = move || match file {
+                    Some(file) if is_new => chart.renewed(file),
+                    _ => chart.answer(file, state.as_deref()),
+                };
                 self.build(from, Some(export), work).await
             }
             Job::Shown(mut shown) => {

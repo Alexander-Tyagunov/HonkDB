@@ -42,8 +42,7 @@ impl Chart {
         let now = self.state();
         let Some(file) = file else { return Ok(self.about(&now)) };
         if state.is_some_and(|state| state != now) {
-            let message =
-                "The numbers changed a moment ago. Look at the chart again, and save it then.";
+            let message = "The numbers changed after you opened this window. Look at the new ones, then save.";
             let error = json!({ "error": { "message": message, "code": "plot_changed" } });
             return Err(Reply {
                 body: error.to_string().into(),
@@ -52,6 +51,15 @@ impl Chart {
         }
         let text = self.file(file).map_err(|error| refused(&error))?;
         Ok(json!({ "file": text }))
+    }
+
+    /// What the window shows, and the file with the same numbers. So a person can save what they see
+    /// also when the data changes all the time.
+    pub fn renewed(&self, file: FileKind) -> Step<Json> {
+        let text = self.file(file).map_err(|error| refused(&error))?;
+        let mut answer = self.about(&self.state());
+        answer["file"] = text.into();
+        Ok(answer)
     }
 
     fn about(&self, state: &str) -> Json {

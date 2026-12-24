@@ -338,29 +338,34 @@ async function exporting(collection) {
   return page;
 }
 
-test("a file has the numbers that the person saw", async () => {
+test("a file has the numbers that the person saw, also when they change all the time", async () => {
   const page = await exporting("orders");
+  await page.click('.share [data-name="csv"]');
+  await page.click('.share input[value="exact"]');
   await catchFiles(page);
-  // The first answer to the save says that the numbers are other ones now.
-  let isFirst = true;
+  // Each file for the numbers of an earlier answer comes too late.
   const sent = [];
   page.paused = ({ requestId, request }) => {
-    sent.push(JSON.parse(request.postData));
+    const job = JSON.parse(request.postData);
+    sent.push(job);
     const body = btoa(JSON.stringify({ error: { message: "The numbers changed.", code: "plot_changed" } }));
     const headers = [{ name: "Content-Type", value: "application/json" }];
-    if (isFirst) page.send("Fetch.fulfillRequest", { requestId, responseCode: 409, responseHeaders: headers, body });
+    if (job.state) page.send("Fetch.fulfillRequest", { requestId, responseCode: 409, responseHeaders: headers, body });
     else page.send("Fetch.continueRequest", { requestId });
-    isFirst = false;
   };
   await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/plot", requestStage: "Request" }] });
   await page.click(".share footer .main");
-  await expect(page, () => document.querySelector(".share .problem").textContent, "The numbers changed.");
-  await page.wait(".share footer .main:not([disabled])");
+  await expect(page, () => document.querySelector(".share .problem span")?.textContent, "The numbers changed.");
   assert.equal(await page.run(() => window.files.length), 0);
-  assert.match((await saved(page, "svg")).text, /^<svg /);
-  // The save, the new numbers for the window, and the save after the person saw them.
-  assert.deepEqual(sent.map(({ file }) => file), ["svg", undefined, "svg"]);
-  assert.ok(sent[2].state);
+  await page.click(".share .problem button");
+  await expect(page, () => document.querySelector(".share .problem").hidden, true);
+  await page.wait(".share footer .main:not([disabled])");
+  // The choices of the person are still there.
+  assert.equal(await page.run(() => document.querySelector('.share [aria-pressed="true"]').dataset.name), "csv");
+  assert.equal(await page.run(() => document.querySelector(".share input:checked").value), "exact");
+  assert.equal((await saved(page, "csv")).type, "text/csv");
+  // The file came with the new picture, so the save asks for nothing.
+  assert.deepEqual(sent.map(({ file, is_new }) => [file, is_new]), [["exact", undefined], ["exact", true]]);
 });
 
 test("an answer after a sign-out is not drawn and not saved", async () => {

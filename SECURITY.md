@@ -143,8 +143,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   JSON adds. The server makes at most two of them at one time, on threads of their own, and first takes 32 MiB of its
   memory for answers for each one. Without this memory, the request gets "busy". It does not wait when the server never
   has so much. An answer has each long name one time, and a request makes only the one file that the person saves. One
-  account can have two exports at one time. When the numbers changed after the window opened, the server makes no file,
-  and the page shows the new numbers first.
+  account can have two exports at one time. When the numbers changed after the window opened, the server makes no file.
+  The page says so, and one click shows the new numbers. Their file comes in the same answer, with the same rights,
+  limits and check of the session, so a person can also save data that changes all the time.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
