@@ -27,6 +27,10 @@ pub struct RecordPanel {
     trail: Vec<(String, u64)>,
     /// One text for each field while the user edits.
     draft: Option<Vec<String>>,
+    /// The record as the form knows it. A new record has nothing here.
+    start: Start,
+    /// The record changed while the user edited, so the form also shows what is saved now.
+    is_changed: bool,
     /// The new files of the draft by the position of the field. `None` removes the file.
     files: HashMap<usize, Option<File>>,
     /// The file that the user wants to save on the disk.
@@ -35,6 +39,20 @@ pub struct RecordPanel {
     error: Option<String>,
     /// The change that could not be taken back, and why.
     undo_error: Option<(u64, String)>,
+}
+
+/// The text and the value of each field that the user saw before an edit. The text tells what the user
+/// changed. The value tells what somebody else changed, also a file with the same name and size.
+type Start = Vec<(String, Value<'static>)>;
+
+/// The result of [`save`].
+#[derive(Debug, PartialEq)]
+enum Saved {
+    Done(u64),
+    /// The record is not as the form knows it, and nothing is saved. These are its values now.
+    Changed(Vec<Value<'static>>),
+    /// Somebody deleted the record.
+    Gone,
 }
 
 /// What the panel asks for.
@@ -51,6 +69,8 @@ impl RecordPanel {
             id: Some(id),
             trail: Vec::new(),
             draft: None,
+            start: Start::new(),
+            is_changed: false,
             files: HashMap::new(),
             wanted: None,
             asks_delete: false,
@@ -87,6 +107,29 @@ impl RecordPanel {
     /// Returns `true` while there are changes that are not saved.
     pub fn is_editing(&self) -> bool {
         self.draft.is_some()
+    }
+
+    /// Starts an edit with the values that the user sees.
+    fn edit(&mut self, values: &[Value<'_>], zone: Zone) {
+        let field = |value: &Value<'_>| (grid::text(value, zone), value.clone().into_owned());
+        self.start = values.iter().map(field).collect();
+        self.draft = Some(self.start.iter().map(|(text, _)| text.clone()).collect());
+        self.is_changed = false;
+        self.files.clear();
+        self.error = None;
+    }
+
+    /// Goes on with the values that are saved now. What the user edited stays in the form.
+    fn take_values(&mut self, now: Vec<Value<'static>>, zone: Zone) {
+        let Some(draft) = &mut self.draft else { return };
+        let now: Start = now.into_iter().map(|value| (grid::text(&value, zone), value)).collect();
+        for (f, (text, (new, _))) in draft.iter_mut().zip(&now).enumerate() {
+            if !is_edited(f, text, &self.start, &self.files) {
+                text.clone_from(new);
+            }
+        }
+        self.start = now;
+        self.is_changed = true;
     }
 
     /// Tells the user why another record does not open.
@@ -276,14 +319,7 @@ impl RecordPanel {
                 });
             } else {
                 if button(ui, icon::PENCIL_SIMPLE, "Edit", Look::Quiet).clicked() {
-                    self.draft = Some(
-                        values
-                            .iter()
-                            .map(|value| grid::text(value, grid::zone(snapshot)))
-                            .collect(),
-                    );
-                    self.files.clear();
-                    self.error = None;
+                    self.edit(values, grid::zone(snapshot));
                 }
                 self.asks_delete = button(ui, icon::TRASH, "Delete", Look::Ghost).clicked();
             }
@@ -329,6 +365,13 @@ impl RecordPanel {
             let label =
                 format!("{}  ({}{needed})", field.name, type_name(&field.ty).to_lowercase());
             let label = ui.label(RichText::new(label).small().color(p.muted));
+            if self.is_changed
+                && is_edited(f, text, &self.start, &self.files)
+                && let Some((now, _)) = self.start.get(f)
+            {
+                let now = if now.is_empty() { "nothing" } else { now.as_str() };
+                ui.colored_label(p.muted, format!("Saved now: {now}"));
+            }
             if field.auto.is_some() {
                 let number = if text.is_empty() { "Gets the next number" } else { text.as_str() };
                 ui.label(number).labelled_by(label.id);
@@ -379,8 +422,8 @@ impl RecordPanel {
             // Red: these changes are not saved yet.
             let text = if self.id.is_some() { "Save changes" } else { "Add record" };
             if button(ui, icon::CHECK, text, Look::Danger).clicked() {
-                match save(db, schema, self.id, &draft, &self.files) {
-                    Ok(id) => {
+                match save(db, schema, self.id, &draft, &self.start, &self.files) {
+                    Ok(Saved::Done(id)) => {
                         let message = format!("Saved record {id} in {}", schema.name);
                         answer.actions.push(Action::Changed(message));
                         self.id = Some(id);
@@ -388,6 +431,11 @@ impl RecordPanel {
                         self.files.clear();
                         self.error = None;
                     }
+                    Ok(Saved::Changed(now)) => {
+                        self.take_values(now, grid::zone(snapshot));
+                        self.error = Some(CHANGED.into());
+                    }
+                    Ok(Saved::Gone) => self.error = Some(GONE.into()),
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }
@@ -444,42 +492,67 @@ fn choice_picker(ui: &mut Ui, name: &str, choices: &Choices, text: &mut String) 
     picker.selected_text(shown).show_ui(ui, options).response
 }
 
-/// Saves the texts of the form. An empty text is null. A file that is not in `files` stays.
+const CHANGED: &str = "Nothing was saved: this record changed while you edited it. The form shows \
+    what is saved now. Save again to replace it with your edits, or discard them.";
+const GONE: &str = "Nothing was saved: this record was deleted while you edited it.";
+
+/// Returns `true` when the user changed the field. In a new record, that is each field.
+fn is_edited(f: usize, text: &str, start: &Start, files: &HashMap<usize, Option<File>>) -> bool {
+    files.contains_key(&f) || start.get(f).is_none_or(|(old, _)| old != text)
+}
+
+/// Saves the fields that the user changed. An empty text is null.
+///
+/// The comparison with `start` is in the write transaction, so nobody can change the record between
+/// the comparison and the commit.
 fn save(
     db: &Database,
     schema: &Collection,
     id: Option<u64>,
     draft: &[String],
+    start: &Start,
     files: &HashMap<usize, Option<File>>,
-) -> lobster_core::Result<u64> {
+) -> lobster_core::Result<Saved> {
     let zone = db.read()?.catalog().zone()?;
-    let mut values = Vec::with_capacity(draft.len());
+    let mut changes = Vec::with_capacity(draft.len());
     for (f, (field, text)) in schema.fields.iter().zip(draft).enumerate() {
-        if field.ty == Type::File {
-            let file = files.get(&f).cloned().flatten();
-            values.push(file.map_or(Value::Null, |file| Value::File(Box::new(file))));
+        if !is_edited(f, text, start, files) {
             continue;
         }
-        let value = Value::from_text(text, &field.ty, zone)?;
-        values.push(if text.is_empty() { Value::Null } else { value });
+        let value = if field.ty == Type::File {
+            let file = files.get(&f).cloned().flatten();
+            file.map_or(Value::Null, |file| Value::File(Box::new(file)))
+        } else if text.is_empty() {
+            Value::Null
+        } else {
+            Value::from_text(text, &field.ty, zone)?
+        };
+        changes.push((f, value));
     }
     let mut writer = db.write()?;
     writer.sign(history::BY, None);
     let id = match id {
         Some(id) => {
-            let is_change = |f: &usize| schema.fields[*f].ty != Type::File || files.contains_key(f);
-            let changes: Vec<_> =
-                values.into_iter().enumerate().filter(|(f, _)| is_change(f)).collect();
+            let Some(record) = writer.full_record(&schema.name, id)? else {
+                return Ok(Saved::Gone);
+            };
+            // The computed fields come after the stored ones.
+            let now = record.into_iter().take(schema.fields.len()).map(|(_, value)| value);
+            let now: Vec<_> = now.collect();
+            if !now.iter().eq(start.iter().map(|(_, value)| value)) {
+                return Ok(Saved::Changed(now));
+            }
             writer.update(&schema.name, id, &changes)?;
             id
         }
         None => {
+            let mut values: Vec<_> = changes.into_iter().map(|(_, value)| value).collect();
             writer.calculate_defaults(&schema.name, &mut values, |f| !draft[f].is_empty())?;
             writer.insert(&schema.name, None, &values)?
         }
     };
     writer.commit()?;
-    Ok(id)
+    Ok(Saved::Done(id))
 }
 
 fn delete(db: &Database, collection: &str, id: u64, is_purge: bool) -> lobster_core::Result<()> {
@@ -509,9 +582,21 @@ fn replace_with(path: &Path, content: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+    #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure must stop the test")]
 
     use super::*;
+
+    /// The form after a click on "Edit".
+    fn open(db: &Database, collection: &str, id: u64) -> RecordPanel {
+        let snapshot = db.read().unwrap();
+        let record = snapshot.get(collection, id).unwrap().unwrap();
+        let schema = snapshot.catalog().collection(collection).unwrap();
+        let values: Vec<_> =
+            schema.fields.iter().map(|field| record.value(&field.name).unwrap()).collect();
+        let mut panel = RecordPanel::new(collection.into(), id);
+        panel.edit(&values, Zone::UTC);
+        panel
+    }
 
     #[test]
     fn a_file_stays_until_the_user_changes_it() {
@@ -532,10 +617,15 @@ mod tests {
         let shown = one.to_string();
         let draft = |name: &str| [name.to_owned(), shown.clone()];
         let new = HashMap::from([(1, Some(one.clone()))]);
-        let id = save(&db, &schema, None, &draft("a"), &new).unwrap();
-        save(&db, &schema, Some(id), &draft("b"), &HashMap::new()).unwrap();
+        let saved = save(&db, &schema, None, &draft("a"), &Start::new(), &new).unwrap();
+        let Saved::Done(id) = saved else { panic!("{saved:?}") };
+        let change = |name: &str, files: &HashMap<usize, Option<File>>| {
+            let start = open(&db, "bills", id).start;
+            save(&db, &schema, Some(id), &draft(name), &start, files).unwrap()
+        };
+        assert_eq!(change("b", &HashMap::new()), Saved::Done(id));
         assert_eq!(scan(id), Some(("a.pdf (3 bytes)".into(), b"one".to_vec())));
-        save(&db, &schema, Some(id), &draft("b"), &HashMap::from([(1, None)])).unwrap();
+        assert_eq!(change("b", &HashMap::from([(1, None)])), Saved::Done(id));
         assert_eq!(scan(id), None);
         db.check().unwrap();
 

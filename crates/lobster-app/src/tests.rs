@@ -268,6 +268,59 @@ fn an_edit_is_saved_only_after_the_button() {
     assert!(shop.has("Saved record 3 in customers"));
 }
 
+/// Each save compares again, so also a change after the first message is not lost.
+#[test]
+fn an_edit_does_not_replace_a_change_that_the_user_did_not_see() {
+    let mut shop = Shop::new("changed");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let customers = db.read().unwrap().catalog().collection("customers").unwrap().clone();
+    let position = |name: &str| customers.field(name).unwrap();
+    let (name, email, country) = (position("name"), position("email"), position("country"));
+    let text = |text: &'static str| Value::Str(text.into());
+    let mut values = vec![Value::Null; customers.fields.len()];
+    values[name] = text("Ada");
+    values[email] = text("ada@example.com");
+    let id = db.change(move |w| w.insert("customers", None, &values)).unwrap();
+    let change = |changes: Vec<(usize, Value<'static>)>| {
+        db.change(move |w| w.update("customers", id, &changes)).unwrap();
+    };
+    let saved = |shop: &mut Shop| {
+        ["name", "email", "country"]
+            .map(|field| shop.value(&format!("customers | where id = {id} | select {field}")))
+    };
+
+    shop.show("customers", id);
+    shop.click("Edit");
+    shop.ui.get_by_label_contains("name  (").focus();
+    shop.settle();
+    shop.ui.key_press(Key::End);
+    shop.ui.get_by_label_contains("name  (").type_text("X");
+    shop.settle();
+
+    // Somebody changes the same field and another one.
+    change(vec![(name, text("Bo")), (country, text("FR"))]);
+    shop.click("Save changes");
+    assert!(shop.has("Nothing was saved: this record changed while you edited it."));
+    assert_eq!(saved(&mut shop), ["Bo", "ada@example.com", "FR"]);
+    // The edit stays, with the saved value beside it. The other fields have the new values.
+    assert!(shop.has_input("AdaX") && shop.has("Saved now: Bo"));
+    assert!(shop.has_input("FR") && !shop.has("Saved now: FR"));
+
+    change(vec![(email, text("bo@example.com"))]);
+    shop.click("Save changes");
+    assert_eq!(saved(&mut shop), ["Bo", "bo@example.com", "FR"]);
+    assert!(shop.has_input("AdaX") && shop.has_input("bo@example.com"));
+
+    shop.click("Save changes");
+    assert_eq!(saved(&mut shop), ["AdaX", "bo@example.com", "FR"]);
+    assert!(shop.has(&format!("Saved record {id} in customers")));
+
+    shop.click("Edit");
+    db.change(move |w| w.delete("customers", id)).unwrap();
+    shop.click("Save changes");
+    assert!(shop.has("Nothing was saved: this record was deleted while you edited it."));
+}
+
 #[test]
 fn a_collection_with_choices_gets_a_record_from_the_menu() {
     let mut shop = Shop::new("choices");

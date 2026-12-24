@@ -52,6 +52,11 @@ New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.
 
+New in the desktop app:
+
+- When a record changed while a person edited it, the form saves nothing and shows the value that is saved now beside each edited field. The person can
+  save again or discard the edits. A save writes only the fields that the person changed.
+
 Corrected:
 
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
