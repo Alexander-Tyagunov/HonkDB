@@ -41,6 +41,10 @@ impl<'a> Fields<'a> {
         &self.columns
     }
 
+    pub(crate) fn catalog(&self) -> &'a Catalog {
+        self.catalog
+    }
+
     /// The type of a field, for example `total` or `customer.country`. It follows one link.
     pub fn find(&self, path: &str) -> Result<Type> {
         if path.len() > MAX_PATH {

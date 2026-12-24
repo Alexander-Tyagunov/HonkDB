@@ -1,6 +1,7 @@
 //! Plots for the desktop app and the web app: one place for their rules, so both show the same.
 //!
 //! 1. [`check()`] says whether a [`Plot`] fits its [`Fields`]. [`suggest`] gives a first plot.
+//!    [`controls`] has what a person can select, in the words of both apps.
 //! 2. [`first_query`] is `None` for most kinds. A scatter plot and a histogram need its answer.
 //! 3. [`query()`] gives the text to run with at most [`MAX_ROWS`] rows. The database does the sums.
 //! 4. [`shape()`] makes the finished series, or an error. It never makes a part of a plot.
@@ -13,6 +14,7 @@ mod amount;
 mod bins;
 mod buckets;
 mod check;
+mod controls;
 mod fields;
 mod finished;
 mod grid;
@@ -25,21 +27,24 @@ pub mod scale;
 mod shape;
 mod svg;
 mod table;
+mod tip;
 
 pub use amount::Amount;
 pub use bins::Bins;
 pub use buckets::Bucket;
 pub use check::{check, suggest};
+pub use controls::{Change, Choice, Control, columns, controls, fit};
 pub use fields::Fields;
 pub use grid::{Group, GroupKind, Series};
 pub use name::file_name;
 pub use page::{embed_code, page};
 pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, picture};
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
-pub use query::{first_query, query};
+pub use query::{columns_query, first_query, query};
 pub use shape::{Axis, Shape, shape};
 pub use svg::svg;
 pub use table::{Numbers, Table};
+pub use tip::{Tip, TipValue};
 
 use lobster_core::InputError;
 

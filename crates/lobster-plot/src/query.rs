@@ -10,6 +10,11 @@ pub(crate) const X: &str = "x";
 pub(crate) const SPLIT: &str = "s";
 pub(crate) const VALUE: &str = "n";
 
+/// A query with the columns of a source and no rows, for a program that does not know them yet.
+pub fn columns_query(from: &Source) -> Result<String> {
+    Ok(format!("{}| take 0", source(from)?))
+}
+
 /// The query to run before the one of the plot, or `None` when the plot does not need it.
 ///
 /// A histogram needs the range of its numbers, and a scatter plot tells the number of all points.
@@ -70,7 +75,7 @@ fn in_bucket(bucket: Bucket, path: &str) -> String {
 /// The text before the stages of the plot. A line break ends a comment, which could hide them.
 fn source(source: &Source) -> Result<String> {
     let text = match source {
-        // `check` found the name in the schema.
+        // The caller found the name in the schema, see `Fields::check_collection`.
         Source::Collection(name) => return Ok(format!("{name} ")),
         Source::Query(text) => text,
     };

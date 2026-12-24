@@ -110,7 +110,7 @@ impl PlotView {
         let source = &self.source;
         let plot = self.plot.get_or_insert_with(|| lobster_plot::suggest(source.clone(), &fields));
         let before = plot.clone();
-        controls::show(ui, plot, &controls::columns(&fields, catalog));
+        controls::show(ui, plot, &lobster_plot::columns(&fields));
         if self.is_stale || *plot != before {
             let plot = plot.clone();
             let checked = lobster_plot::check(&plot, &fields);

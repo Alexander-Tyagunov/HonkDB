@@ -6,10 +6,8 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
-use lobster_core::Type;
 use lobster_plot::{
-    Align, Amount, Area, Kind, Mark, Paint, Place, Point, Shape as Plot, Slice, Spot, picture,
-    scale,
+    Align, Area, Kind, Mark, Paint, Place, Point, Shape as Plot, Slice, Spot, TipValue, picture,
 };
 
 use crate::theme::{Palette, appear, display, note, palette, title};
@@ -165,48 +163,26 @@ fn point_out(painter: &Painter, area: Rect, plot: &Plot, spot: &Spot, p: &Palett
     }
 }
 
-/// All digits of a number.
-fn digits(amount: Option<Amount>, ty: &Type) -> String {
-    match (amount, ty) {
-        (None, _) => "No value".into(),
-        (Some(amount), Type::Float) => scale::exact(amount.to_f64()),
-        (Some(amount), ty) => scale::with_separators(&amount.show(ty)),
-    }
-}
-
 fn tip(response: &Response, plot: &Plot, spot: &Spot) {
     response.clone().on_hover_ui_at_pointer(|ui| {
         let p = palette(ui);
-        if let Some((x, y)) = plot.points.get(spot.group) {
-            for (name, amount, ty) in
-                [(&plot.x_name, x, &plot.x_type), (&plot.value_name, y, &plot.value_type)]
-            {
-                ui.label(note(name, p));
-                ui.label(title(digits(Some(*amount), ty), 16.0));
-            }
-            return;
+        let tip = plot.tip(spot);
+        if let Some(group) = &tip.group {
+            ui.label(note(group, p));
         }
-        let group = plot.groups.get(spot.group).map_or(&plot.value_name, |group| &group.label);
-        ui.label(note(group, p));
-        let value = |i: usize| plot.series[i].values.get(spot.group).copied().flatten();
-        let part = |i: usize| {
-            let part = plot.part(spot.group, i);
-            part.map(|part| format!(" ({:.1}%)", part * 100.0)).unwrap_or_default()
-        };
-        let name = |i: usize| plot.series[i].group.as_ref().map(|group| group.label.as_str());
-        if let Some(i) = spot.series.or((plot.series.len() == 1).then_some(0)) {
-            ui.label(title(digits(value(i), &plot.value_type) + &part(i), 16.0));
-            if let Some(name) = name(i) {
-                ui.label(note(name, p));
-            }
-            return;
-        }
-        for i in 0..plot.series.len() {
+        for TipValue { text, name, series } in &tip.values {
+            let Some(series) = series else {
+                ui.label(title(text, 16.0));
+                if let Some(name) = name {
+                    ui.label(note(name, p));
+                }
+                continue;
+            };
             ui.horizontal(|ui| {
                 let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, p.series[i % p.series.len()]);
-                ui.label(note(name(i).unwrap_or_default(), p));
-                ui.label(title(digits(value(i), &plot.value_type) + &part(i), 14.0));
+                ui.painter().circle_filled(dot.center(), 4.0, p.series[series % p.series.len()]);
+                ui.label(note(name.as_deref().unwrap_or_default(), p));
+                ui.label(title(text, 14.0));
             });
         }
     });

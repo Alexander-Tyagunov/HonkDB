@@ -1,10 +1,9 @@
 //! Tests of the Plot view and of the export of each chart.
 
 use eframe::egui::{Color32, ColorImage};
-use lobster_plot::{Bars, Fields, Kind, Measure, Numbers, Plot, Source, page, svg};
+use lobster_plot::{Bars, Fields, Kind, Measure, Numbers, Plot, Source, columns, fit, page, svg};
 
 use super::*;
-use crate::plot_controls::{columns, fit};
 use crate::share::FileType;
 use crate::shot;
 
@@ -52,7 +51,7 @@ impl Shop {
         let snapshot = workspace.database().read().unwrap();
         let fields = Fields::of_collection(snapshot.catalog(), "orders").unwrap();
         let plot = Plot::new(Source::Collection("orders".into()), kind.clone());
-        let plot = fit(&plot, &columns(&fields, snapshot.catalog()));
+        let plot = fit(&plot, &columns(&fields));
         let view = workspace.plot.as_mut().unwrap();
         view.plot = Some(plot);
         view.reload();

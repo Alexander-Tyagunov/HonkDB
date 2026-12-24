@@ -1,6 +1,7 @@
 //! The numbers of a plot as rows, for a table on the screen and for a CSV file.
 
-use std::io::Write;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lobster_core::{Column, Type, Value};
 use lobster_import::{FileKind, TableWriter};
@@ -117,6 +118,30 @@ impl Table {
             file.row(&row)?;
         }
         file.finish()
+    }
+
+    /// The same file as a text.
+    pub fn csv(&self) -> lobster_import::Result<String> {
+        let text = Shared::default();
+        self.write_csv(text.clone())?;
+        let bytes = std::mem::take(&mut *text.0.lock().unwrap_or_else(PoisonError::into_inner));
+        // The writer makes only UTF-8.
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// The writer of a table keeps its output, so this shares the bytes with it.
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Shared {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
