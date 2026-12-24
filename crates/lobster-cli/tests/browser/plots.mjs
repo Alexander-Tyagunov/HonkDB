@@ -205,3 +205,102 @@ test("all visuals have an export, and the page never opens a file", async () => 
   await worksAlone((await saved(page, "html")).text);
   assert.deepEqual(page.console, []);
 });
+
+/** What a page can still show or give away: pictures, windows, numbers at the pointer and files. */
+const remains = () => ({
+  data: document.querySelectorAll(".analysis, .plot, .stage3d, .labels, .share, dialog").length,
+  tip: document.querySelector(".tip")?.textContent ?? "",
+  files: window.files.length,
+  addresses: window.addresses.size,
+});
+const nothing = { data: 0, tip: "", files: 0, addresses: 0 };
+
+/** Counts the addresses of files that the page did not remove yet. */
+const watchAddresses = (page) => page.run(() => {
+  window.addresses = new Set();
+  const [make, remove] = [URL.createObjectURL, URL.revokeObjectURL];
+  URL.createObjectURL = (content) => {
+    const address = make.call(URL, content);
+    window.addresses.add(address);
+    return address;
+  };
+  URL.revokeObjectURL = (address) => {
+    window.addresses.delete(address);
+    remove.call(URL, address);
+  };
+});
+
+test("a sign-out in one tab removes the charts, the export and its files in another tab", async () => {
+  const context = await browser.newContext();
+  const [first, second] = [await browser.open(app.found, context), await browser.open(undefined, context)];
+  pages.add(first).add(second);
+  await first.signIn("anna");
+  await first.wait("#sign-out");
+  await second.goto(app.found);
+  await second.send("Page.bringToFront");
+  await second.wait(".grid-row:not(.waiting)");
+  await show(second, "orders");
+  await second.click(".stage > header .tabs button:nth-of-type(2)");
+  await second.wait(".analysis:not([aria-busy]) .charts article");
+  await watchAddresses(second);
+  await catchFiles(second);
+  await in3d(second);
+  await expect(second, isOpen, true);
+  await second.click('.first [title="Export this chart"]');
+  assert.ok((await saved(second, "csv")).size > 0);
+  assert.equal(await second.run(() => window.addresses.size), 1);
+  await second.click('.first [title="Export this chart"]');
+  await second.wait(".share footer .main:not([disabled])");
+  await first.click("#sign-out");
+  await second.wait("#name");
+  assert.deepEqual(await second.run(remains), { ...nothing, files: 1 });
+});
+
+test("an answer after a sign-out is not drawn and not saved", async () => {
+  // A plot, the files of the export and a chart: the server answers each one after the sign-out.
+  const tab = (i) => `.stage > header .tabs button:nth-of-type(${i})`;
+  const cases = [
+    [() => open("orders"), "*/api/plot", tab(3)],
+    [() => plot("orders"), "*/api/plot", '.plotting [title="Export this chart"]'],
+    [() => open("orders"), "*/api/query", tab(2)],
+  ];
+  for (const [start, path, button] of cases) {
+    const page = await start();
+    await watchAddresses(page);
+    await catchFiles(page);
+    const held = [];
+    page.paused = ({ requestId }) => held.push(requestId);
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: path, requestStage: "Response" }] });
+    await page.click(button);
+    for (let i = 0; i < 200 && !held.length; i++) await sleep(25);
+    assert.ok(held.length, button);
+    await page.click("#sign-out");
+    await page.wait("#name");
+    // The page can have stopped the request, and then there is nothing to continue.
+    for (const requestId of held) await page.send("Fetch.continueRequest", { requestId }).catch(() => {});
+    await sleep(300);
+    assert.deepEqual(await page.run(remains), nothing, button);
+    assert.deepEqual(page.console, []);
+  }
+});
+
+test("a picture that is ready after a sign-out is not saved", async () => {
+  const page = await plot("orders");
+  await watchAddresses(page);
+  await catchFiles(page);
+  await page.run(() => {
+    const make = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, ...rest) {
+      make.call(this, (content) => (window.finish = () => done(content)), ...rest);
+    };
+  });
+  await page.click('.plotting [title="Export this chart"]');
+  await page.wait(".share footer .main:not([disabled])");
+  await page.click(".share footer .main");
+  await expect(page, () => typeof window.finish, "function");
+  await page.click("#sign-out");
+  await page.wait("#name");
+  await page.run(() => window.finish());
+  await sleep(200);
+  assert.deepEqual(await page.run(remains), nothing);
+});

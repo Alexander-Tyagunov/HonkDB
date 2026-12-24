@@ -6,12 +6,18 @@ import { STEPS } from "./steps.js";
 
 const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
 
-/** Gives a file to the browser. The browser never opens it as a page. */
-export function download(content, name) {
+/**
+ * Gives a file to the browser. The browser never opens it as a page. After `life` ends, there is no
+ * file any more.
+ */
+export function download(content, name, life) {
+  if (life?.aborted) return;
   const address = URL.createObjectURL(content);
   make("a", { href: address, download: name }).click();
   // The browser reads the address after this function ends.
-  setTimeout(() => URL.revokeObjectURL(address), 60_000);
+  const remove = () => URL.revokeObjectURL(address);
+  setTimeout(remove, 60_000);
+  life?.addEventListener("abort", remove, { once: true });
 }
 
 /** Exports all rows of a query. `name` is a start for the name of the file. */

@@ -359,5 +359,8 @@ export class Stage {
     this.watch?.disconnect();
     this.works = false;
     this.light?.free();
+    this.labels.replaceChildren();
+    // A canvas without a size has no picture.
+    this.canvas.width = 0;
   }
 }

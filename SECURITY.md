@@ -122,7 +122,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   the schema that this person can see. No text of a setting goes into a query. A hidden collection is the same as a
   missing one. The queries go to the database server with the token of the person, and at most 10,000 rows come back.
 - **The files of a chart are only downloads.** The server makes them from the numbers that the chart shows, and the page
-  never opens one. They need no new password, because the page already has these numbers. The dialog lists the fields.
+  never opens one. A plot, a 3D view, the export dialog and a file that is not ready yet go away with the session, and an
+  answer that comes later is not drawn or saved. The files need no new password, because the page already has these numbers. The dialog lists the fields.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an

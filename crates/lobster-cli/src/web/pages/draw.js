@@ -21,6 +21,8 @@ const tip = make("div", { className: "tip", hidden: true });
 
 export function hideTip() {
   tip.hidden = true;
+  // The numbers must not stay on a page without a session.
+  tip.replaceChildren();
 }
 
 export function showTip(x, y, value, ...lines) {

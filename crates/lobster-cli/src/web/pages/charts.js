@@ -22,6 +22,8 @@ function numbers(chart) {
 }
 
 export class Charts {
+  /** Ends with the screen. Each reading of the charts has its own signal. */
+  #life = new AbortController();
   #abort = new AbortController();
   #stage = null;
   #is3d = false;
@@ -52,16 +54,19 @@ export class Charts {
 
   async load() {
     try {
+      const { signal } = this.#life;
       const columns = await this.schema.columns(this.collection);
+      signal.throwIfAborted();
       this.measure ??= firstMeasure(columns);
       const fields = columns.filter(({ name, type }) => name !== "id" && isNumber(type));
       this.choice.replaceChildren(...[new Measure(), ...fields.map(({ name }) => new Measure(name))].map(({ field, name }) => (
         make("option", { value: field ?? "", textContent: name, selected: field === this.measure.field }))));
-      const paths = await pathsOf(this.schema, this.collection, isCategory);
+      const paths = await pathsOf(this.schema, this.collection, isCategory, signal);
+      signal.throwIfAborted();
       this.parts.replaceChildren(make("option", { value: "", textContent: "the best field" }),
         ...paths.map((path) => make("option", { value: path, textContent: plain(path), selected: path === this.split })));
     } catch (error) {
-      showError(this.error, error);
+      if (!this.#life.signal.aborted) showError(this.error, error);
       return;
     }
     await this.#read();
@@ -69,6 +74,7 @@ export class Charts {
 
   async #read() {
     this.#abort.abort();
+    if (this.#life.signal.aborted) return;
     const { signal } = (this.#abort = new AbortController());
     let running = 1;
     const isDone = () => {
@@ -158,7 +164,7 @@ export class Charts {
     });
     const save = button({ name: "export", title: "Export this chart" }, () => {
       const view = chart.kind === "table" && this.#stage?.works ? () => this.#stage.picture() : null;
-      askChart(chart.title, shownNumbers(chart, this.schema.zone), view);
+      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#life.signal, view);
     });
     return make("article", { className: look }, make("header", {},
       make("div", {}, make("h2", { textContent: chart.title }), make("p", { className: "note", textContent: chart.what })),
@@ -222,8 +228,11 @@ export class Charts {
   }
 
   stop() {
+    this.#life.abort();
     this.#abort.abort();
     this.#stage?.stop();
+    this.#stage = null;
+    this.element.replaceChildren();
     hideTip();
   }
 }

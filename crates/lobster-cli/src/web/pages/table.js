@@ -17,9 +17,9 @@ const STEPS = 18;
  * `about.split`, the person selected the field for the rows.
  */
 export async function select(about) {
-  const { schema, collection } = about;
+  const { schema, collection, reader } = about;
   const [all, dates, numbers] = await Promise.all(
-    [isCategory, isDate, isNumber].map((isKind) => pathsOf(schema, collection, isKind)));
+    [isCategory, isDate, isNumber].map((isKind) => pathsOf(schema, collection, isKind, reader.signal)));
   const rows = about.split ? all.filter((path) => path === about.split) : all;
   for (const date of dates.slice(0, 2)) {
     const tables = await Promise.all(rows.slice(0, 4).map((row) => byMonth(about, date, row)));

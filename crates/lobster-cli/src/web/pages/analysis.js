@@ -120,12 +120,14 @@ function rangeOf(path, isTime, i) {
 }
 
 /** The fields of a kind, in the collection and in the records that it links to. */
-export async function pathsOf(schema, collection, isKind) {
+export async function pathsOf(schema, collection, isKind, signal) {
   const columns = await schema.columns(collection);
   const paths = columns.filter(({ name, type }) => name !== "id" && isKind(type)).map(({ name }) => name);
   for (const { name, type } of columns) {
     const target = linkTarget(type);
     if (!target || !schema.has(target)) continue;
+    // The schema keeps its answers for all screens, so its requests do not end with this one.
+    signal.throwIfAborted();
     const linked = await schema.columns(target);
     paths.push(...linked.filter((other) => other.name !== "id" && isKind(other.type))
       .map((other) => `${name}.${other.name}`));
@@ -142,6 +144,7 @@ export const isDate = (type) => type === "date" || type === "timestamp";
  */
 export async function analyse(schema, collection, measure, split, signal) {
   const columns = await schema.columns(collection);
+  signal.throwIfAborted();
   const reader = new Reader(collection, columns, signal);
   const about = { schema, collection, columns, measure, split, reader };
   // One query for the total of all charts and for the numbers at the top.
@@ -149,7 +152,7 @@ export async function analyse(schema, collection, measure, split, signal) {
   about.totals = async () => (await reader.rows(
     `${collection} | agg n = count()${field ? `, s = sum(${field}), a = avg(${field})` : ""}`))?.[0] ?? null;
   const main = table.select(about);
-  const categories = await pathsOf(schema, collection, isCategory);
+  const categories = await pathsOf(schema, collection, isCategory, signal);
   const links = columns.filter(({ type }) => schema.has(linkTarget(type)));
   const numbers = columns.filter(({ name, type }) => name !== "id" && isNumber(type));
   const times = columns.filter(({ type }) => isDate(type)).map(({ name }) => (
@@ -212,6 +215,7 @@ async function byCategory(about, path) {
 
 async function byLink(about, { name, type }) {
   const { schema, collection, measure, reader } = about;
+  reader.signal.throwIfAborted();
   const field = await schema.nameField(linkTarget(type));
   const group = field ? `${name}, ${name}.${field}` : name;
   const query = `${collection} | group ${group} | ${measure.agg} | sort -n | take ${TOP}`;

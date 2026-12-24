@@ -70,9 +70,10 @@ function choices(label, list, select) {
 
 /**
  * Exports a chart. `job` is the request for its files. A view in 3D gives `view()`, which returns a
- * canvas with the picture of this moment.
+ * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
+ * and its pictures end with it.
  */
-export async function askChart(title, job, view) {
+export async function askChart(title, job, life, view) {
   hideTip();
   const request = new AbortController();
   // The picture is the one that the person saw when the window opened.
@@ -139,12 +140,14 @@ export async function askChart(title, job, view) {
       if (kind === "png") {
         const canvas = seen ?? onCanvas(files.picture);
         content = await new Promise((done) => canvas.toBlob(done, "image/png"));
+        if (canvas !== seen) canvas.width = 0;
+        if (request.signal.aborted) return;
         if (!content) throw new Error("The browser could not make the picture.");
       } else {
         const text = kind === "csv" ? files.csv[numbers] : files[kind];
         content = new Blob([text], { type: TYPES[kind] });
       }
-      download(content, files.names[kind]);
+      download(content, files.names[kind], life);
       dialog.close();
     } catch (error) {
       showError(problem, error);
@@ -160,17 +163,25 @@ export async function askChart(title, job, view) {
     make("p", { className: "note", textContent: "Everyone who gets the file can read them." }), problem,
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
   dialog.setAttribute("aria-labelledby", "share-title");
-  dialog.addEventListener("close", () => {
+  const end = () => {
     request.abort();
-    hideTip();
+    files = null;
+    // A canvas without a size has no picture.
+    if (seen) seen.width = 0;
+    dialog.replaceChildren();
     dialog.remove();
-  });
+    hideTip();
+  };
+  dialog.addEventListener("close", end, { signal: request.signal });
+  life.addEventListener("abort", end, { signal: request.signal });
   draw();
   if (seen) preview.append(seen);
   document.body.append(dialog);
   dialog.showModal();
   try {
-    files = await call("/api/plot", job, request.signal);
+    const answer = await call("/api/plot", job, request.signal);
+    if (request.signal.aborted) return;
+    files = answer;
     if (seen) Object.assign(files, files.solid);
     // The person sees the numbers that the files have, also when the data changed a moment ago.
     if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));

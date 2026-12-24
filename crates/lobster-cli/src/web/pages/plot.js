@@ -44,7 +44,7 @@ export class PlotScreen {
       this.#draw();
     });
     this.save = button({ name: "export", title: "Export this chart" }, () => (
-      askChart(this.#shown.title, { act: "files", of: this.of, plot: this.settings })));
+      askChart(this.#shown.title, { act: "files", of: this.of, plot: this.settings }, this.#abort.signal)));
     this.title = make("h2", {});
     this.error = makeProblem();
     this.stage = make("div", { className: "plot-stage" });
@@ -89,7 +89,9 @@ export class PlotScreen {
     this.#size = this.#measure();
     const job = { act: "draw", of: this.of, plot: this.settings, change, size: this.#size };
     try {
-      this.#shown = await call("/api/plot", job, signal);
+      const answer = await call("/api/plot", job, signal);
+      if (signal.aborted) return;
+      this.#shown = answer;
       this.settings = this.#shown.plot;
       showError(this.error, null);
       this.#drawControls(this.#shown.controls);
@@ -156,6 +158,8 @@ export class PlotScreen {
     clearTimeout(this.#timer);
     this.#abort.abort();
     this.watch.disconnect();
+    this.#shown = null;
+    this.element.replaceChildren();
     hideTip();
   }
 }
