@@ -383,11 +383,22 @@ fn write_body(is_dry: bool, changes: &str) -> String {
     format!(r#"{{"dry_run":{is_dry},"reason":"{REASON}","changes":[{changes}]}}"#)
 }
 
-/// The new collections are saved, and the records are not.
+/// Adds that the new collections are saved. Only some answers tell that the records are not.
 fn half(reply: &Reply) -> Reply {
     let mut body: Json = serde_json::from_slice(&reply.body).unwrap_or_default();
     let reason = body["error"]["message"].as_str().unwrap_or_default();
-    let message = format!("{reason} The new collections are there, but without the records.");
+    // The server tells only about its last transaction, and the collections were in an earlier one.
+    let reason = reason.strip_suffix("; nothing was saved").unwrap_or(reason);
+    let end = if reason.ends_with('.') { "" } else { "." };
+    let is_refused =
+        reply.status.is_client_error() || reply.status == StatusCode::SERVICE_UNAVAILABLE;
+    let records = if is_refused {
+        "The new collections are saved, but without the records."
+    } else {
+        "The new collections are saved, and the records can be saved too. Look at them before you try \
+         again."
+    };
+    let message = format!("{reason}{end} {records}");
     body["error"]["message"] = message.into();
     Reply { wait: reply.wait, ..Reply::new(reply.status, reply.kind, body.to_string()) }
 }
@@ -496,6 +507,35 @@ mod tests {
         ] {
             let end = END.replace("[],\"inserted\"", &format!("[{schema}],\"inserted\""));
             assert!(read(&format!("{good}\n{end}\n")).is_err(), "{schema}");
+        }
+    }
+
+    /// After no answer or a defect, nobody knows if the server saved the records.
+    #[test]
+    fn a_half_import_tells_only_what_is_known() {
+        for (status, message, expected) in [
+            (
+                409,
+                "change 2: a record 3; nothing was saved",
+                "change 2: a record 3. The new collections are saved, but without",
+            ),
+            (503, "Too many.", "Too many. The new collections are saved, but without"),
+            (
+                500,
+                "The log has the reason.",
+                "reason. The new collections are saved, and the records can be saved",
+            ),
+            (
+                502,
+                "No server.",
+                "No server. The new collections are saved, and the records can be saved",
+            ),
+        ] {
+            let status = StatusCode::from_u16(status).unwrap();
+            let reply = half(&Reply::error(status, message));
+            let body: Json = serde_json::from_slice(&reply.body).unwrap();
+            let text = body["error"]["message"].as_str().unwrap();
+            assert!(text.contains(expected), "{status}: {text}");
         }
     }
 
