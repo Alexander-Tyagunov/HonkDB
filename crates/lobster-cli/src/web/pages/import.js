@@ -56,6 +56,8 @@ class Sheet {
 
 export class Import {
   #file = null;
+  /** What a save did, for the label. It is empty when nothing is saved. */
+  #state = "";
   #sheets = [];
   #open = 0;
   #isRunning = false;
@@ -98,7 +100,14 @@ export class Import {
   }
 
   get #label() {
-    return `The import of ${this.#file.name}`;
+    return `The import of ${this.#file.name}${this.#state}`;
+  }
+
+  /** The page after the end of a session shows the label, and gets no answer to a save any more. */
+  #mark(state) {
+    unsaved.delete(this.#label);
+    this.#state = state;
+    unsaved.add(this.#label);
   }
 
   #drawStart() {
@@ -226,8 +235,7 @@ export class Import {
     const next = button({ text: "Check the import", look: "main", id: "import-check" }, () => this.#check(next));
     next.disabled = !used.length || this.#isRunning || this.#isWrong || this.#added !== null || used.some(({ table, limits }) => !table || table.error || limits.some(({ stops }) => stops));
     const other = button({ text: "Another file", look: "quiet" }, () => {
-      unsaved.delete(this.#label);
-      this.#file = null;
+      this.#forget();
       showError(this.problem, null);
       this.#drawStart();
     });
@@ -440,14 +448,24 @@ export class Import {
     const save = button({ text: `Save ${plural(inserted + updated, "record")}`, look: "main", id: "import-save" }, async () => {
       save.disabled = cancel.disabled = true;
       problem.hidden = true;
+      this.#mark(" (its save had no answer yet, so all or a part of it can be saved)");
       try {
         await this.#send("save", recipe);
       } catch (error) {
+        // The session is over, and the next page showed the label already.
+        if (this.#isStopped) return;
+        if (error.code === "half_saved") {
+          dialog.close();
+          this.#stopHalf(error, summary);
+          return;
+        }
         cancel.disabled = false;
         showError(problem, error);
         // The server can have saved it before the error, so the button must not send it again.
-        if (error.status !== 0 && error.status < 500) save.disabled = false;
-        else problem.append(make("span", { textContent: "Look at the records before you try again: they can be saved." }));
+        if (error.status !== 0 && error.status < 500) {
+          save.disabled = false;
+          this.#mark("");
+        } else problem.append(make("span", { textContent: "Look at the records before you try again: they can be saved." }));
         return;
       }
       dialog.close();
@@ -472,10 +490,32 @@ export class Import {
     cancel.focus();
   }
 
-  #finish({ inserted, updated, tabs }) {
+  /** The server saved the new collections, and not the records, or nobody knows. The same save must not
+   * go out again, so the person starts with a new look at the file and at what is there now. */
+  #stopHalf(error, summary) {
+    const isKnown = error.status < 500 || error.status === 503;
+    this.#mark(` (its new collections are saved, ${isKnown ? "without" : "and perhaps"} its records)`);
+    const problem = makeProblem();
+    this.area.replaceChildren(make("div", { className: "examples", id: "import-half" },
+      make("h2", { textContent: "The import stopped after its first step" }), problem,
+      ...summary.new.map((name) => button({ name: "layers", text: `Open ${name}`, look: "quiet" }, () => this.go.browse(name))),
+      button({ name: "import", text: "Start again" }, () => {
+        this.#forget();
+        this.#drawStart();
+      })));
+    showError(problem, error);
+    this.go.changed();
+  }
+
+  #forget() {
     unsaved.delete(this.#label);
     this.#file = null;
+    this.#state = "";
     this.#sheets = [];
+  }
+
+  #finish({ inserted, updated, tabs }) {
+    this.#forget();
     const names = [...new Set(tabs.map(({ into }) => into))];
     this.area.replaceChildren(make("div", { className: "examples", id: "import-done" },
       make("h2", { textContent: `Saved ${separated(inserted)} new and ${separated(updated)} changed records` }),

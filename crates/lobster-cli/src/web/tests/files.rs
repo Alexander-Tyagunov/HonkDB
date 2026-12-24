@@ -73,6 +73,60 @@ async fn a_file_is_saved_only_after_the_last_step() {
     assert_eq!(rows, json!([["0017"], ["0018"]]));
 }
 
+/// WEB-09, WEB-21: a large import saves its new collections first. The session ends during this step,
+/// so the records never go out. The answer must say so, and must not look like a request that did
+/// nothing: the page sends such a request again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_that_stops_after_its_first_step_says_what_is_saved() {
+    let web = Web::start().await;
+    let bo = web.sign_in("bo").await;
+    // More records than one request to `/v1/write` can have.
+    let file = format!("name\n{}", "a\n".repeat(50_001));
+    let recipe = "into bills";
+    // The time until the first step is not known. Before it, the answer is 401 and nothing is saved.
+    // The step waits for at most three seconds, so a longer try cannot miss it.
+    for time in (500..60_000).step_by(1000) {
+        let anna = web.sign_in("anna").await;
+        let is_held = Arc::new(AtomicU32::new(1));
+        let (held, database) = (Arc::clone(&is_held), web.database.clone());
+        // While this change runs, the one of the import waits.
+        let other = std::thread::spawn(move || {
+            database.change(move |_| {
+                while held.load(Ordering::Relaxed) == 1 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            })
+        });
+        let end = async {
+            tokio::time::sleep(Duration::from_millis(time)).await;
+            let answer = web.call(&anna, "/api/sign-out", &json!({})).await;
+            is_held.store(0, Ordering::Relaxed);
+            answer.status
+        };
+        let (answer, signed_out) =
+            tokio::join!(web.import(&anna, "save", Some(recipe), &file), end);
+        other.join().unwrap().unwrap();
+        assert_eq!(signed_out, 200);
+        let count = json!({ "query": "bills | agg count()" });
+        let saved = web.call(&bo, "/api/query", &count).await;
+        if answer.status == 401 {
+            assert_eq!(saved.status, 400, "after 401, nothing is saved: {}", saved.body);
+            continue;
+        }
+        assert_eq!(answer.status, 409, "{}", answer.body);
+        let body = answer.json();
+        let error = &body["error"];
+        assert_eq!(error["code"], "half_saved");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("collections are saved, but without the records"), "{message}");
+        let count = saved.json()["rows"][0][0].to_string();
+        assert_eq!(count.trim_matches('"'), "0", "{}", saved.body);
+        return;
+    }
+    panic!("the first step never ran");
+}
+
 /// WEB-17, WEB-21
 #[tokio::test(flavor = "multi_thread")]
 async fn a_person_who_can_only_read_cannot_import() {
@@ -362,7 +416,7 @@ async fn an_export_needs_the_rights_and_the_proof_of_its_person() {
     let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
     let export = json!({ "query": "items", "kind": "csv", "name": "items" });
     assert_eq!(web.call(&bo, "/api/export", &export).await.status, 200);
-    let head = format!("Cookie: {}\r\n", anna.cookie);
+    let head = anna.named();
     let answer = web.post("/api/export", &head, &export.to_string()).await;
     assert_eq!(answer.status, 401, "{}", answer.body);
     // The session of one person does not work with the proof of another one.

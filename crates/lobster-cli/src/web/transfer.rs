@@ -384,8 +384,14 @@ fn write_body(is_dry: bool, changes: &str) -> String {
 }
 
 /// Adds that the new collections are saved. Only some answers tell that the records are not.
+///
+/// The status is never 401. The page takes 401 for a request that did nothing, gets a new proof and
+/// sends the same file again. The code tells the page that it must not offer the same save again.
 fn half(reply: &Reply) -> Reply {
+    let over = Reply::error(StatusCode::CONFLICT, "Your session ended during the import.");
+    let reply = if reply.status == StatusCode::UNAUTHORIZED { &over } else { reply };
     let mut body: Json = serde_json::from_slice(&reply.body).unwrap_or_default();
+    body["error"]["code"] = "half_saved".into();
     let reason = body["error"]["message"].as_str().unwrap_or_default();
     // The server tells only about its last transaction, and the collections were in an earlier one.
     let reason = reason.strip_suffix("; nothing was saved").unwrap_or(reason);
@@ -531,12 +537,19 @@ mod tests {
                 "No server.",
                 "No server. The new collections are saved, and the records can be saved",
             ),
+            (
+                401,
+                "Sign in to continue.",
+                "Your session ended during the import. The new collections are saved, but without",
+            ),
         ] {
             let status = StatusCode::from_u16(status).unwrap();
             let reply = half(&Reply::error(status, message));
             let body: Json = serde_json::from_slice(&reply.body).unwrap();
             let text = body["error"]["message"].as_str().unwrap();
             assert!(text.contains(expected), "{status}: {text}");
+            assert_eq!(body["error"]["code"], "half_saved");
+            assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "the page would send it again");
         }
     }
 
