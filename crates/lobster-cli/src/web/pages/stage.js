@@ -41,7 +41,7 @@ export class Stage {
   #last = 0;
   #pointed = null;
 
-  /** `browse(filter)` opens the records of a block. */
+  /** `browse(filter)` opens the records of a block. An exported page has no records, so it gives `null`. */
   constructor(table, browse) {
     this.table = table;
     this.browse = browse;
@@ -50,7 +50,7 @@ export class Stage {
     this.labels = make("div", { className: "labels" });
     this.labels.setAttribute("aria-hidden", "true");
     this.element = make("div", { className: "stage3d" }, this.canvas, this.labels,
-      make("p", { className: "note hint", textContent: "Drag to turn it. Click a block to see its records." }));
+      make("p", { className: "note hint", textContent: `Drag to turn it.${browse ? " Click a block to see its records." : ""}` }));
     try {
       this.light = new Light(this.canvas);
       this.works = true;
@@ -92,7 +92,7 @@ export class Stage {
     on("pointerup", (event) => {
       const place = drag && drag.moved < 4 ? this.#find(event) : null;
       drag = null;
-      if (place) this.browse(this.table.filter(...place));
+      if (place && this.browse) this.browse(this.table.filter(...place));
     });
     on("pointercancel", () => (drag = null));
     on("pointerleave", () => {
@@ -337,7 +337,7 @@ export class Stage {
 
   #point(event) {
     const place = this.#find(event);
-    this.canvas.style.cursor = place ? "pointer" : "grab";
+    this.canvas.style.cursor = place && this.browse ? "pointer" : "grab";
     if (String(place) !== String(this.#pointed)) {
       this.#pointed = place;
       this.#wake();
@@ -348,7 +348,8 @@ export class Stage {
     }
     const [r, c] = place;
     const { names, values, columnName } = this.table;
-    const lines = [`${orEmpty(names[r])}, ${columnName(c)}`, "Click to see these records"];
+    const lines = [`${orEmpty(names[r])}, ${columnName(c)}`];
+    if (this.browse) lines.push("Click to see these records");
     showTip(event.clientX, event.clientY, exact(values[r][c]), ...lines);
   }
 

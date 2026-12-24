@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{Context, Id, Label, RichText, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::Value;
-use lobster_plot::{Numbers, Shape, Table, embed_code, file_name, page, scale, svg};
+use lobster_plot::{
+    Numbers, Shape, Table, embed_code, file_name, page, scale, solid_embed_code, solid_page, svg,
+};
 
 use crate::export::save_as;
 use crate::task::{Task, finished};
@@ -48,7 +50,7 @@ pub fn picture_id(title: &str, query: &str) -> Id {
 pub enum FileType {
     Png,
     Svg,
-    /// A web page without a script.
+    /// A web page. That of a 3D view has a script, so that a reader can turn it.
     Html,
     Csv,
 }
@@ -148,6 +150,8 @@ impl ShareView {
         let mut files = vec![(FileType::Png, icon::FILE_PNG, "Picture")];
         if let Data::Flat(_) = self.picture.data {
             files.push((FileType::Svg, icon::FILE_SVG, "Drawing"));
+        }
+        if let Data::Flat(_) | Data::Solid(_) = self.picture.data {
             files.push((FileType::Html, icon::FILE_HTML, "Web page"));
         }
         files.push((FileType::Csv, icon::FILE_CSV, "Numbers"));
@@ -165,6 +169,7 @@ impl ShareView {
                 paint::show(ui, shape, "share", 240.0);
             }
             (FileType::Html, Data::Flat(shape)) => show_page(ui, shape),
+            (FileType::Html, Data::Solid(shape)) => show_solid_page(ui, shape),
             _ => {
                 ui.label("A CSV file with one row for each number of the chart.");
                 let rounded = "Rounded numbers, as the chart shows them";
@@ -236,6 +241,13 @@ impl ShareView {
                 let text = page(shape, zones::local().today());
                 self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
             }
+            (FileType::Html, Data::Solid(shape)) => {
+                let Some(text) = solid_page(shape, zones::local().today()) else {
+                    self.error = Some("a page can turn only numbers from zero up".to_owned());
+                    return Outcome::Open;
+                };
+                self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
+            }
             _ => {
                 let table = self.picture.table(self.numbers);
                 self.saving = Some(Task::start(ctx, move || {
@@ -251,16 +263,28 @@ impl ShareView {
 
 /// What the web page is, and how to put it into another page.
 fn show_page(ui: &mut Ui, shape: &Shape) {
-    let p = palette(ui);
     ui.label(
         "A web page with the chart, its rounded numbers at the pointer and a table of them. It has \
          no script, and it loads nothing from the internet.",
     );
     paint::show(ui, shape, "share", 200.0);
+    show_embedding(ui, embed_code(shape));
+}
+
+/// The same for the page of a 3D view.
+fn show_solid_page(ui: &mut Ui, shape: &Shape) {
+    ui.label(
+        "A web page with the 3D view, which a reader can turn, and a table of its rounded numbers. \
+         It has a script of its own, and it loads nothing from the internet.",
+    );
+    show_embedding(ui, solid_embed_code(shape));
+}
+
+fn show_embedding(ui: &mut Ui, code: String) {
+    let p = palette(ui);
     ui.label("You cannot take back a page that you shared. Its numbers stay as they are now.");
     ui.add_space(6.0);
     caption(ui, "To show it in your own website, put the file there and use this code");
-    let code = embed_code(shape);
     ui.add(Label::new(RichText::new(&code).monospace().color(p.muted)).wrap());
     if button(ui, icon::COPY, "Copy the code", Look::Quiet).clicked() {
         ui.ctx().copy_text(code);

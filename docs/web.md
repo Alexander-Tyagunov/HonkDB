@@ -79,7 +79,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it |
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side |
 | Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
-| Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG and CSV |
+| Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn |
 | Ask a query | Runs a query. It never changes your data |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON |

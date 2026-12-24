@@ -168,6 +168,18 @@ async fn a_chart_of_the_page_gets_the_same_files() {
     let files = answer.json();
     assert_eq!(files["names"]["png"], "x.png");
     assert!(!files["html"].as_str().unwrap().contains("<i>"));
+    // A view in 3D needs all numbers.
+    assert_eq!(files["solid"], Json::Null);
+    let mut whole = chart.clone();
+    whole["series"][0]["values"] = json!([1.5, 4]);
+    let files = web.call(&bo, "/api/plot", &whole).await.json();
+    let solid = files["solid"]["html"].as_str().unwrap();
+    assert!(solid.contains("script-src 'sha256-") && !solid.contains("<i>"));
+    for part in ["bo\"", web.dir.to_str().unwrap(), &web.host()] {
+        assert!(!solid.contains(part), "{part}");
+    }
+    let embed = files["solid"]["embed"].as_str().unwrap();
+    assert!(embed.contains("sandbox=\"allow-scripts\"") && !embed.contains("same-origin"));
     for (name, value) in [
         ("groups", json!(["May"])),
         ("groups", json!([])),

@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use lobster_core::{Database, Field, InputError, QueryOptions, Type};
 use lobster_plot::{
     Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Measure, Numbers, Order, Plot, Shape, Source,
-    check, embed_code, file_name, first_query, page, query, shape, suggest, svg,
+    check, embed_code, file_name, first_query, page, query, shape, solid_embed_code, solid_page,
+    suggest, svg,
 };
 use serde_json::json;
 
@@ -307,6 +308,40 @@ fn the_code_for_a_frame_gives_no_rights_and_stays_in_its_attribute() {
     shape.title = "\"><script>".into();
     let code = embed_code(&shape);
     assert!(code.contains("title=\"&quot;&gt;&lt;script&gt;\" sandbox=\"\""), "{code}");
+}
+
+#[test]
+fn a_page_that_turns_has_rounded_numbers_and_one_script() {
+    let title = "</script><script>alert(1)</script>";
+    let table = |values: Vec<f64>| {
+        let series =
+            vec![(Some("<b>paid".to_owned()), values), (Some(String::new()), vec![2.5, 0.0])];
+        let months = vec!["May".to_owned(), "June".to_owned()];
+        Shape::of_numbers(Kind::Heatmap, title, ("month", "Sum of total"), months, series)
+    };
+    let day = "2026-12-24".parse().unwrap();
+    let shape = table(vec![12_345.678, 1.0]);
+    let web = solid_page(&shape, day).unwrap();
+    let policy = "<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" \
+                  content=\"default-src 'none'; script-src 'sha256-";
+    assert!(web.contains(policy) && web.contains("2026-12-24"));
+    let (_, data) = web.split_once("id=\"data\">").unwrap();
+    let (data, _) = data.split_once("</script>").unwrap();
+    assert!(!data.contains('<'), "{data}");
+    let data: serde_json::Value = serde_json::from_str(data).unwrap();
+    assert_eq!(data["title"], title);
+    assert_eq!(data["names"], json!(["<b>paid", ""]));
+    assert_eq!(data["values"], json!([[12_300, 1], [2.5, 0]]));
+    // The block of data and the script of the page.
+    assert_eq!(web.matches("<script").count(), 2);
+    for wrong in ["12345", "12,345", "http:", "https:", "unsafe-inline", "src=", "<b>"] {
+        assert!(!web.contains(wrong), "{wrong}");
+    }
+    assert!(solid_embed_code(&shape).contains("sandbox=\"allow-scripts\""));
+    // A block cannot show these numbers.
+    for values in [vec![-1.0, 2.0], vec![f64::NAN, 2.0], vec![1.0]] {
+        assert_eq!(solid_page(&table(values), day), None);
+    }
 }
 
 #[test]

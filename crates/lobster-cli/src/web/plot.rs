@@ -94,7 +94,14 @@ impl App {
             }
             Job::Shown(shown) => {
                 let zone = Zone::find(&shown.zone).map_err(|_| not_valid())?;
-                files(&shown.shape()?, zone)?
+                let shape = shown.shape()?;
+                let mut files = files(&shape, zone)?;
+                // The page asks for this one from the 3D view.
+                if let Some(html) = lobster_plot::solid_page(&shape, zone.today()) {
+                    let embed = lobster_plot::solid_embed_code(&shape);
+                    files["solid"] = json!({ "html": html, "embed": embed });
+                }
+                files
             }
         };
         let text = answer.to_string();

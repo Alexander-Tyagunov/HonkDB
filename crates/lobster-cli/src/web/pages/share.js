@@ -17,7 +17,13 @@ const KINDS = {
   csv: ["Numbers", "A CSV file with one row for each number of the chart."],
 };
 const TYPES = { svg: "image/svg+xml", html: "text/html", csv: "text/csv" };
-const FROM_ITS_ANGLE = "A PNG file with the view from its angle in the window now.";
+/** The same files of a 3D view. It has no drawing without its angle. */
+const SOLID = {
+  png: "A PNG file with the view from its angle in the window now.",
+  html: "A web page with the 3D view, which a reader can turn, and a table of its rounded numbers. It has a script of its own, "
+    + "and it loads nothing from the internet.",
+  csv: KINDS.csv[1],
+};
 
 /** The numbers that one of the automatic charts shows, for `/api/plot`. */
 export function shownNumbers(chart, zone) {
@@ -71,7 +77,7 @@ export async function askChart(title, job, view) {
   const request = new AbortController();
   // The picture is the one that the person saw when the window opened.
   const seen = view?.();
-  const kinds = seen ? ["png", "csv"] : Object.keys(KINDS);
+  const kinds = Object.keys(seen ? SOLID : KINDS);
   let files = null;
   let kind = "png";
   let numbers = "shown";
@@ -119,7 +125,7 @@ export async function askChart(title, job, view) {
 
   const draw = () => {
     tabs.press(kind);
-    about.textContent = kind === "png" && seen ? FROM_ITS_ANGLE : KINDS[kind][1];
+    about.textContent = seen ? SOLID[kind] : KINDS[kind][1];
     preview.hidden = kind === "csv";
     if (!files) return;
     extra.replaceChildren(...(kind === "html" ? embedding() : kind === "csv" ? precision() : []));
@@ -165,6 +171,7 @@ export async function askChart(title, job, view) {
   dialog.showModal();
   try {
     files = await call("/api/plot", job, request.signal);
+    if (seen) Object.assign(files, files.solid);
     // The person sees the numbers that the files have, also when the data changed a moment ago.
     if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
     fields.textContent = files.fields.join(", ");

@@ -5,8 +5,8 @@
 //! 2. [`first_query`] is `None` for most kinds. A scatter plot and a histogram need its answer.
 //! 3. [`query()`] gives the text to run with at most [`MAX_ROWS`] rows. The database does the sums.
 //! 4. [`shape()`] makes the finished series, or an error. It never makes a part of a plot.
-//! 5. [`picture()`] gives each mark its place, for a program that paints it. [`svg()`], [`page()`]
-//!    and [`Table::write_csv`] export what the plot shows.
+//! 5. [`picture()`] gives each mark its place, for a program that paints it. [`svg()`], [`page()`],
+//!    [`solid_page`] and [`Table::write_csv`] export what the plot shows.
 //!
 //! Run both queries on one snapshot. The crate does not read, write or draw by itself.
 
@@ -25,6 +25,7 @@ mod plot;
 mod query;
 pub mod scale;
 mod shape;
+mod solid;
 mod svg;
 mod table;
 mod tip;
@@ -42,6 +43,7 @@ pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, 
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
 pub use query::{columns_query, first_query, query};
 pub use shape::{Axis, Shape, shape};
+pub use solid::{solid_embed_code, solid_page};
 pub use svg::svg;
 pub use table::{Numbers, Table};
 pub use tip::{Tip, TipValue};

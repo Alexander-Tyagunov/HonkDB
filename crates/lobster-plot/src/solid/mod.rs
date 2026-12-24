@@ -1,0 +1,167 @@
+//! Writes a table of numbers as one web page with a 3D view that a reader can turn.
+//!
+//! The view is the one of the web app, from the same source files. The page has one script and one
+//! style sheet, and its policy permits only these two. The numbers are in a block of data that the
+//! script reads, and nothing comes from the internet.
+
+use std::fmt::Write as _;
+
+use lobster_core::{Date, File, encode_base64};
+
+use crate::{Amount, Kind, Series, Shape, scale, svg::escaped};
+
+const STYLE: &str = include_str!("solid.css");
+
+/// The parts of the script. A later part uses the names of the parts before it.
+const PARTS: [&str; 6] = [
+    include_str!("tools.js"),
+    include_str!("../../../lobster-cli/src/web/pages/numbers.js"),
+    include_str!("../../../lobster-cli/src/web/pages/camera.js"),
+    include_str!("../../../lobster-cli/src/web/pages/light.js"),
+    include_str!("../../../lobster-cli/src/web/pages/stage.js"),
+    include_str!("start.js"),
+];
+
+/// Makes a web page with the blocks of a table, or `None` when blocks cannot show its numbers.
+///
+/// Blocks need a number from zero up for each group of each series. The page has only the rounded
+/// numbers of [`crate::Numbers::Shown`]. `day` is the date of the export.
+pub fn solid_page(shape: &Shape, day: Date) -> Option<String> {
+    let data = data(shape)?;
+    let (script, style) = (script(), lines(STYLE));
+    let (script_hash, style_hash) = (hash(&script)?, hash(&style)?);
+    let title = escaped(&shape.title);
+    // The policy must be before everything that it is about.
+    Some(format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
+         script-src 'sha256-{script_hash}'; style-src 'sha256-{style_hash}'; base-uri 'none'; \
+         form-action 'none'\">\n\
+         <meta name=\"viewport\" content=\"width=device-width\">\n\
+         <title>{title}</title>\n<style>{style}</style>\n</head>\n<body>\n<main>\n\
+         <h1>{title}</h1>\n<p>Exported on {day}. The numbers here do not change.</p>\n\
+         <noscript><p>This page shows its numbers only when scripts are on.</p></noscript>\n\
+         <div id=\"view\"></div>\n\
+         <details id=\"numbers\" open><summary>Show the numbers</summary></details>\n</main>\n\
+         <script type=\"application/json\" id=\"data\">{data}</script>\n\
+         <script>{script}</script>\n</body>\n</html>\n"
+    ))
+}
+
+/// The code that shows the page in another page. The frame can run its script, and it has no
+/// access to the page around it.
+pub fn solid_embed_code(shape: &Shape) -> String {
+    format!(
+        "<iframe src=\"ADDRESS-OF-THE-FILE\" title=\"{}\" sandbox=\"allow-scripts\" \
+         width=\"100%\" height=\"720\"></iframe>",
+        escaped(&shape.title)
+    )
+}
+
+/// The numbers and the names that the view shows, as JSON.
+fn data(shape: &Shape) -> Option<String> {
+    if shape.kind != Kind::Heatmap || shape.groups.is_empty() || shape.series.is_empty() {
+        return None;
+    }
+    let number = |amount: &Option<Amount>| {
+        let value = scale::rounded((*amount)?.to_f64());
+        (value.is_finite() && value >= 0.0).then_some(value)
+    };
+    let row = |series: &Series| series.values.iter().map(number).collect::<Option<Vec<f64>>>();
+    let values = shape.series.iter().map(row).collect::<Option<Vec<_>>>()?;
+    let mut all = values.iter().flatten();
+    if !all.any(|value| *value > 0.0) {
+        return None;
+    }
+    let names = shape.series.iter().map(|series| series.group.as_ref().map(|g| g.label.as_str()));
+    let names = names.collect::<Option<Vec<&str>>>()?;
+    let numbers = values.iter().map(|row| {
+        let row: Vec<String> = row.iter().map(f64::to_string).collect();
+        format!("[{}]", row.join(","))
+    });
+    Some(format!(
+        "{{\"title\":{},\"split\":{},\"value\":{},\"columns\":{},\"names\":{},\"values\":[{}]}}",
+        json(&shape.title),
+        json(shape.split_name.as_deref().unwrap_or_default()),
+        json(&shape.value_name),
+        list(shape.groups.iter().map(|group| group.label.as_str())),
+        list(names),
+        numbers.collect::<Vec<_>>().join(",")
+    ))
+}
+
+fn list<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
+    format!("[{}]", texts.into_iter().map(json).collect::<Vec<_>>().join(","))
+}
+
+/// A text of JSON. Without a less-than sign, no text can end the block of data or start a script.
+fn json(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' | '\0'..='\u{1f}' => {
+                // Writing to a string cannot fail.
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// One script from the files. They are modules in the web app, and a page has no other file to
+/// load, so the lines that connect them are not here.
+fn script() -> String {
+    let mut out = String::from("(() => {\n\"use strict\";\n");
+    for line in PARTS.iter().flat_map(|part| part.lines()) {
+        if !line.starts_with("import ") {
+            out.push_str(line.strip_prefix("export ").unwrap_or(line));
+            out.push('\n');
+        }
+    }
+    out.push_str("})();\n");
+    out
+}
+
+/// A browser reads each end of a line as `\n` before it makes the hash.
+fn lines(text: &str) -> String {
+    text.lines().flat_map(|line| [line, "\n"]).collect()
+}
+
+/// The SHA-256 of a text, for the policy.
+fn hash(text: &str) -> Option<String> {
+    let file = File::new("part.txt", None, text.as_bytes()).ok()?;
+    Some(encode_base64(&file.sha256()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_script_is_whole_and_cannot_end_early() {
+        let script = script();
+        for wrong in
+            ["</script", "<!--", "http:", "https:", "innerHTML", "fetch(", "\nimport", "\nexport"]
+        {
+            assert!(!script.contains(wrong), "{wrong}");
+        }
+        // A later line of an import would stay in the script.
+        for part in PARTS {
+            let imports = part.lines().filter(|line| line.starts_with("import "));
+            assert!(imports.clone().all(|line| line.ends_with("\";")), "{part}");
+        }
+        assert!(!STYLE.contains("</style") && !STYLE.contains("url("));
+    }
+
+    #[test]
+    fn a_text_in_the_data_has_no_sign_of_markup() {
+        let text = "</script><!-- \"\\ \n\u{2028}&";
+        let written = json(text);
+        assert!(!written.contains(['<', '>', '&', '\n', '\u{2028}']), "{written}");
+        assert_eq!(serde_json::from_str::<String>(&written).ok().as_deref(), Some(text));
+    }
+}

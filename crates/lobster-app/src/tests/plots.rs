@@ -208,6 +208,20 @@ fn an_export_lists_its_fields_and_writes_the_files() {
 }
 
 #[test]
+fn the_page_of_a_3d_view_has_one_script_and_a_frame_that_permits_only_scripts() {
+    let mut shop = Shop::new("export-solid");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    shop.ui.state_mut().workspace().analysis.as_mut().unwrap().mode = Mode::Blocks;
+    shop.settle();
+    shop.export_chart();
+    shop.click("Web page");
+    assert!(shop.has("sandbox=\"allow-scripts\""));
+    let web = std::fs::read_to_string(shop.save_chart(FileType::Html, "solid.html")).unwrap();
+    assert!(web.contains("script-src 'sha256-") && web.contains("id=\"data\""));
+}
+
+#[test]
 fn a_picture_has_the_chart_and_nothing_around_it() {
     let mut shop = Shop::new("export-picture");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });

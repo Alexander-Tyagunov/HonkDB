@@ -158,6 +158,20 @@ test("a query result can become a plot", async () => {
   assert.equal(await page.text("#title"), "Plot of a query");
 });
 
+/** The page of a 3D view works alone, and loads nothing. */
+async function worksAlone(html) {
+  const page = await browser.open();
+  pages.add(page);
+  await page.send("Page.bringToFront");
+  const { frameTree } = await page.send("Page.getFrameTree");
+  await page.send("Page.setDocumentContent", { frameId: frameTree.frame.id, html });
+  await expect(page, isOpen, true);
+  assert.equal(await page.run(() => document.querySelector("#numbers").open), false);
+  assert.ok(await page.run(() => document.querySelectorAll("#numbers td").length) > 3);
+  assert.deepEqual(page.requests, []);
+  assert.deepEqual(page.console, []);
+}
+
 test("all visuals have an export, and the page never opens a file", async () => {
   const page = await charts("orders");
   await catchFiles(page);
@@ -183,9 +197,11 @@ test("all visuals have an export, and the page never opens a file", async () => 
   await expect(page, isOpen, true);
   await ask();
   const kinds = () => [...document.querySelectorAll(".share .tabs button")].map((one) => one.dataset.name);
-  assert.deepEqual(await page.run(kinds), ["png", "csv"]);
+  assert.deepEqual(await page.run(kinds), ["png", "html", "csv"]);
   const png = await saved(page, "png");
   assert.ok(png.type === "image/png" && png.size > 10_000, `${png.type} ${png.size}`);
   assert.equal(await page.run(() => document.querySelectorAll("iframe, object, embed").length), 0);
+  await ask();
+  await worksAlone((await saved(page, "html")).text);
   assert.deepEqual(page.console, []);
 });
