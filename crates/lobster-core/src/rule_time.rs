@@ -27,7 +27,8 @@ impl RuleTime {
 
 impl Writer<'_> {
     /// Lets the checks, computed fields, defaults and roles of this change together use at most this
-    /// time. A new check reads all records of its collection, and that time counts too.
+    /// time. A new check reads all records of its collection, and that time counts too. The default
+    /// is no limit, so a program that takes changes from others must set one.
     pub fn limit_rules(&mut self, time: Duration) {
         self.change.rule_time.limit = Some(time);
     }

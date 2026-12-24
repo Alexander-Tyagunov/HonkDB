@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::validate_name;
 use crate::database::{SCHEMA_TREE, Snapshot, damaged_schema};
 use crate::error::InputError;
-use crate::query::{Plan, plan};
+use crate::query::{Plan, count_patterns, plan};
 use crate::triggers::MAX_RULE;
 use crate::writer::Writer;
 use crate::{Catalog, Error, Result, Timestamp};
@@ -163,6 +163,7 @@ impl Writer<'_> {
     /// time.
     pub fn set_schedules(&mut self, schedules: Vec<Schedule>) -> Result<()> {
         let new = Catalog { schedules, ..self.catalog.clone() };
+        new.check_patterns()?;
         new.plans()?;
         if new.schedules == self.catalog.schedules {
             return Ok(());
@@ -226,6 +227,7 @@ impl Writer<'_> {
     fn run_plan(&mut self, schedule: &Schedule, plan: &Plan) -> Result<u64> {
         self.refuse_role("run a scheduled action")?;
         let zone = plan.zone(&self.catalog)?;
+        let _held = self.hold_patterns(count_patterns(&schedule.rule))?;
         self.run_planned(&schedule.name, &plan.actions, zone).map_err(|error| match error {
             Error::Input(error) => schedule.wrong(error).into(),
             other => other,

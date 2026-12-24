@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
+use crate::pattern_rules::Held;
 use crate::query::{Deadline, Formula};
 use crate::record::Reader;
 use crate::rule_time::RuleTime;
@@ -54,7 +55,20 @@ pub(crate) struct Formulas {
     computed: Vec<(Formula, Column)>,
     /// The defaults that need the other fields of the record.
     pub(crate) defaults: Vec<(usize, Formula)>,
-    pub(crate) triggers: Arc<Vec<Ready>>,
+    pub(crate) triggers: Arc<ReadyTriggers>,
+    held: Held,
+}
+
+/// They stay in memory while one of them runs, also when the other rules go away.
+pub(crate) struct ReadyTriggers {
+    pub(crate) all: Vec<Ready>,
+    held: Held,
+}
+
+impl Formulas {
+    pub(crate) fn has_patterns(&self) -> bool {
+        !(self.held.is_empty() && self.triggers.held.is_empty())
+    }
 }
 
 /// The schema has one line for each check and each computed field, and agents read it.
@@ -136,11 +150,22 @@ impl Writer<'_> {
     pub(crate) fn load_formulas(&mut self, c: usize) -> Result<()> {
         if !self.formulas.contains_key(&c) {
             let collection = &self.catalog.collections[c];
-            let computed = self.catalog.computed(collection)?;
-            let checks = self.catalog.conditions(collection)?;
-            let defaults = self.catalog.default_formulas(collection)?;
-            let triggers = Arc::new(self.catalog.triggers(collection)?);
-            self.formulas.insert(c, Formulas { checks, computed, defaults, triggers });
+            let of_triggers = collection.patterns_of_triggers();
+            let held = self.hold_patterns(collection.patterns_of_values())?;
+            let held_by_triggers = self.hold_patterns(of_triggers)?;
+            // A change can build the same rules many times, so this needs a limit too.
+            let formulas = self.in_time(|_| {
+                let collection = &self.catalog.collections[c];
+                let all = self.catalog.triggers(collection)?;
+                Ok(Formulas {
+                    checks: self.catalog.conditions(collection)?,
+                    computed: self.catalog.computed(collection)?,
+                    defaults: self.catalog.default_formulas(collection)?,
+                    triggers: Arc::new(ReadyTriggers { all, held: held_by_triggers }),
+                    held,
+                })
+            })?;
+            self.formulas.insert(c, formulas);
         }
         Ok(())
     }
@@ -204,8 +229,11 @@ impl Writer<'_> {
         self.catalog.check_roles()?;
         for c in 0..self.catalog.collections.len() {
             // A field can have another type now.
-            self.catalog.default_formulas(&self.catalog.collections[c])?;
-            self.catalog.triggers(&self.catalog.collections[c])?;
+            self.in_time(|_| {
+                self.catalog.default_formulas(&self.catalog.collections[c])?;
+                self.catalog.triggers(&self.catalog.collections[c])?;
+                Ok(())
+            })?;
             if !self.has_formulas(c) {
                 continue;
             }

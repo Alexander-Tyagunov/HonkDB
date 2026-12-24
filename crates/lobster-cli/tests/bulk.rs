@@ -197,6 +197,59 @@ fn memory(id: u32) -> u64 {
     String::from_utf8(ps.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
 }
 
+/// One change can use many collections, and each one has 20 patterns.
+#[test]
+fn the_patterns_of_many_collections_stay_in_the_memory() {
+    const COLLECTIONS: usize = 12;
+    let (dir, db, token) = new_db("patterns");
+    let (mut server, address) = start(&db, &["--memory", "256"]);
+    let write = |changes: Vec<serde_json::Value>| {
+        let body = serde_json::json!({ "changes": changes }).to_string();
+        let answer = send(&address, &token, "POST", "/v1/write", &body).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    };
+    // Each pattern is slow and keeps much memory.
+    let one = |i: usize| format!(r"not text matches '(.*[a-m].{{12,{}}}){{3}}\d'", 40 + i);
+    let checks: Vec<_> = (0..20).map(|i| serde_json::json!({ "condition": one(i) })).collect();
+    let fields = serde_json::json!([{ "name": "text", "type": "string" }]);
+    for i in 0..COLLECTIONS {
+        let name = format!("c{i}");
+        write(vec![
+            serde_json::json!({ "op": "create_collection", "collection": name, "fields": fields }),
+            serde_json::json!({ "op": "set_checks", "collection": name, "checks": checks }),
+        ]);
+    }
+    let mut random = 1_u32;
+    let mut letter = || {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        char::from(b'a' + (random >> 24) as u8 % 26)
+    };
+    let text: String = (0..1000).map(|_| letter()).collect();
+    let insert = |i: usize| {
+        let record = serde_json::json!({ "text": text });
+        serde_json::json!({ "op": "insert", "collection": format!("c{i}"), "record": record })
+    };
+    let before = memory(server.id());
+    let is_done = AtomicBool::new(false);
+    let peak = thread::scope(|scope| {
+        let peak = scope.spawn(|| {
+            let mut peak = 0;
+            while !is_done.load(Ordering::Relaxed) {
+                peak = peak.max(memory(server.id()));
+                thread::sleep(Duration::from_millis(20));
+            }
+            peak
+        });
+        write((0..COLLECTIONS).map(insert).collect());
+        is_done.store(true, Ordering::Relaxed);
+        peak.join().unwrap()
+    });
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(peak < before + 70, "{before} to {peak} MiB");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Shows the memory after each 100 queries that the server refuses. Their JSON has 49,900 values, and
 /// `BULK_REFUSED` is their number.
 #[test]

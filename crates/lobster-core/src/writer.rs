@@ -12,6 +12,7 @@ use crate::error::{ErrorCode, InputError};
 use crate::file::FileUses;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
+use crate::pattern_rules::PatternsInUse;
 use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
@@ -59,6 +60,7 @@ pub struct Writer<'s> {
     pub(crate) change_files: FileUses,
     /// The checks and the computed fields of the collections that this transaction used.
     pub(crate) formulas: BTreeMap<usize, Formulas>,
+    pub(crate) patterns: PatternsInUse,
     pub(crate) change: OpenChange,
     /// JSON numbers for decimals are errors.
     needs_exact: bool,
@@ -80,6 +82,7 @@ impl<'s> Writer<'s> {
             file_uses: FileUses::new(),
             change_files: FileUses::new(),
             formulas: BTreeMap::new(),
+            patterns: PatternsInUse::default(),
             change: OpenChange::default(),
             needs_exact: false,
             last_changes,

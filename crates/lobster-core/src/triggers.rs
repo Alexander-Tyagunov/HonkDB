@@ -190,7 +190,7 @@ impl Writer<'_> {
         }
         self.load_formulas(c)?;
         let all = Arc::clone(&self.formulas[&c].triggers);
-        for (i, Ready { name, rule }) in all.iter().enumerate() {
+        for (i, Ready { name, rule }) in all.all.iter().enumerate() {
             // A trigger does not start itself, also not over another one.
             if !rule.is_on(on) || self.change.triggers.running.contains(&(c, i)) {
                 continue;

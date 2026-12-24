@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::validate_name;
 use crate::error::{ErrorCode, InputError};
-use crate::query::{Deadline, Formula, grants};
+use crate::pattern_rules::Held;
+use crate::query::{Deadline, Formula, count_patterns, grants};
 use crate::record::Reader;
 use crate::triggers::MAX_RULE;
 use crate::writer::{Writer, no_record};
@@ -236,6 +237,10 @@ impl Writer<'_> {
     /// Permits only what the role permits, until the end of this change. Triggers have the rights of
     /// the database.
     pub fn limit_to(&mut self, access: &Access) -> Result<()> {
+        self.change.held = Held::default();
+        let role = self.catalog.roles.iter().find(|role| role.name == access.role);
+        let patterns = role.map_or(0, |role| count_patterns(&role.rule));
+        self.change.held = self.hold_patterns(patterns)?;
         self.change.limits = Some(Arc::new(self.catalog.limits(access)?));
         Ok(())
     }

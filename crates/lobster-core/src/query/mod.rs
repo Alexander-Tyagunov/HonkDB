@@ -54,7 +54,8 @@ pub struct QueryOptions {
     pub max_rows: usize,
     /// The query fails when its rows and groups need approximately more bytes than this.
     pub max_memory: usize,
-    /// The query fails after this time.
+    /// The query fails after this time. The default is no limit, so a program that takes queries or
+    /// patterns from others must set one.
     pub timeout: Option<Duration>,
     /// Whether `as of` works. It shows values that are not in the database any more.
     pub can_read_history: bool,

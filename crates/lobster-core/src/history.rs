@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::database::{SCHEMA_TREE, damaged_schema};
 use crate::dry_run::FullRecord;
 use crate::error::InputError;
+use crate::pattern_rules::Held;
 use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
 use crate::rule_time::RuleTime;
@@ -126,6 +127,8 @@ pub(crate) struct OpenChange {
     pub(crate) rule_time: RuleTime,
     /// The role of the client, and the links that it wrote.
     pub(crate) limits: Option<Arc<Limits>>,
+    /// The place for the patterns of the role.
+    pub(crate) held: Held,
     /// The schema before the change of a client that must not change what a role shows.
     pub(crate) guarded: Option<Box<Catalog>>,
     pub(crate) links: Vec<WrittenLink>,

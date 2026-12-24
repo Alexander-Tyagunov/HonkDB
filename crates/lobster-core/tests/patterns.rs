@@ -221,7 +221,8 @@ fn a_slow_pattern_obeys_the_time_of_the_query() {
         let is_timeout = matches!(&error, Error::Input(e) if e.code == ErrorCode::QueryTimeout);
         assert!(is_timeout, "{error}");
         // One text can be under way. A debug build is slow.
-        assert!(start.elapsed() < limit + Duration::from_secs(20), "{:?}", start.elapsed());
+        let one_text = Duration::from_secs(if cfg!(debug_assertions) { 20 } else { 2 });
+        assert!(start.elapsed() < limit + one_text, "{:?}", start.elapsed());
     }
     // `not` must not find a text that nobody tested.
     assert!(test.error(r#"texts | where not text matches "b""#).contains("too long"));
@@ -489,6 +490,49 @@ fn the_rules_of_a_collection_and_a_role_have_a_limit_for_patterns() {
     let role = Role { name: "some".into(), rule: format!("read people where {rule}") };
     assert!(writer.set_roles(vec![role]).is_err());
     writer.commit().unwrap();
+}
+
+/// The rules of one change keep at most 40 patterns.
+#[test]
+fn a_change_uses_the_rules_of_many_collections() {
+    let test = TestDb::new("many-patterns");
+    let mut writer = test.db.write().unwrap();
+    let many = |n: usize| vec![r#"text matches "[a-z]+""#; n].join(" and ");
+    let texts = || vec![Field::new("text", Type::String)];
+    let text = [Value::Str("abc".into())];
+    for i in 0..30 {
+        let name = format!("c{i}");
+        writer.create_collection(&name, texts()).unwrap();
+        let check = Check { condition: many(20), message: None };
+        writer.set_checks(&name, vec![check]).unwrap();
+    }
+    writer.commit().unwrap();
+    // The patterns of a collection go away when another one needs the place.
+    let mut writer = test.db.write().unwrap();
+    for i in (0..30).chain(0..30) {
+        writer.insert(&format!("c{i}"), None, &text).unwrap();
+        assert!(writer.insert(&format!("c{i}"), None, &[Value::Str("1".into())]).is_err());
+    }
+    writer.commit().unwrap();
+
+    // The triggers of a chain are all in use, also those of the other collections.
+    let mut writer = test.db.write().unwrap();
+    for i in 0..4 {
+        writer.create_collection(&format!("t{i}"), texts()).unwrap();
+    }
+    for i in 0..3 {
+        let condition = many(15).replace("text", "new.text");
+        let rule = format!("on insert when {condition} do insert t{} {{ text: new.text }}", i + 1);
+        let trigger = Trigger { name: "next".into(), rule };
+        writer.set_triggers(&format!("t{i}"), vec![trigger]).unwrap();
+    }
+    writer.commit().unwrap();
+    let mut writer = test.db.write().unwrap();
+    writer.insert("t1", None, &text).unwrap();
+    writer.commit().unwrap();
+    let mut writer = test.db.write().unwrap();
+    let error = writer.insert("t0", None, &text).unwrap_err().to_string();
+    assert!(error.contains("more than 40 patterns at once"), "{error}");
 }
 
 #[test]
