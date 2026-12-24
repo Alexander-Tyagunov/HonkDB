@@ -2,6 +2,7 @@ package lobsterdb
 
 import (
 	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -11,10 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+var goProgram = filepath.Join(runtime.GOROOT(), "bin", "go")
 
 type realServer struct {
 	address, database, bin string
@@ -41,6 +45,7 @@ func startServer(t *testing.T, args ...string) *realServer {
 	args = append([]string{"serve", server.database, "--listen", server.address, "--backup-dir", folder}, args...)
 	command := exec.Command(bin, args...)
 	command.Stdout, command.Stderr = server.log, server.log
+	command.Env = []string{}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +75,7 @@ func (s *realServer) run(t *testing.T, args ...string) string {
 	var out bytes.Buffer
 	command := exec.Command(s.bin, args...)
 	command.Stdout = &out
+	command.Env = []string{}
 	if err := command.Run(); err != nil {
 		t.Fatalf("%s: %v", args[0], err)
 	}
@@ -310,9 +316,17 @@ func TestServer_Examples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	command := exec.Command("go", "run", ".")
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	defer stop()
+	build := exec.CommandContext(ctx, goProgram, "build", "-o", "example", ".")
+	build.Dir, build.Env = folder, goEnvironment(folder)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	command := exec.CommandContext(ctx, filepath.Join(folder, "example"))
 	command.Dir = folder
-	command.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "LOBSTER_TOKEN="+server.token(t, "admin"))
+	// BLD-11: nothing of the person who runs the test, such as a sign-in or a token, goes to the example.
+	command.Env = []string{"LOBSTER_TOKEN=" + server.token(t, "admin")}
 	out, err := command.CombinedOutput()
 	if want := "1\nLamp 24.5\nPen 9.9\n"; err != nil || string(out) != want {
 		t.Errorf("got %s, %v", out, err)
@@ -322,9 +336,17 @@ func TestServer_Examples(t *testing.T) {
 	}
 }
 
+// goEnvironment has only what the compiler needs. It downloads nothing.
+func goEnvironment(folder string) []string {
+	return []string{"HOME=" + folder, "GOCACHE=" + filepath.Join(folder, "cache"), "GOENV=off", "GOPROXY=off",
+		"GOTOOLCHAIN=local", "GOWORK=off", "CGO_ENABLED=0"}
+}
+
 func goVersion(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("go", "env", "GOVERSION").Output()
+	command := exec.Command(goProgram, "env", "GOVERSION")
+	command.Env = goEnvironment(t.TempDir())
+	out, err := command.Output()
 	if err != nil {
 		t.Fatal(err)
 	}

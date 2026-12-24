@@ -56,13 +56,6 @@ func TestSDK05_NoProxyFromEnvironment(t *testing.T) {
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(targets[0], "http://"))
 	targets = append(targets, "http://localhost:"+port, "https://db.invalid")
 
-	var clean []string
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if !strings.HasSuffix(strings.ToLower(name), "_proxy") {
-			clean = append(clean, entry)
-		}
-	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		for _, mode := range []string{"client", "control"} {
 			if mode == "control" && strings.EqualFold(name, "ALL_PROXY") {
@@ -71,8 +64,8 @@ func TestSDK05_NoProxyFromEnvironment(t *testing.T) {
 			used.Store(0)
 			answered.Store(0)
 			command := exec.Command(os.Args[0], "-test.run=^TestSDK05_NoProxyFromEnvironment$")
-			command.Env = append(clean[:len(clean):len(clean)], name+"=http://"+proxy.Addr().String(),
-				proxyTargets+"="+mode+" "+strings.Join(targets, " "))
+			command.Env = []string{name + "=http://" + proxy.Addr().String(),
+				proxyTargets + "=" + mode + " " + strings.Join(targets, " ")}
 			if out, err := command.CombinedOutput(); err != nil {
 				t.Errorf("%s, %s: %v\n%s", name, mode, err, out)
 			}
