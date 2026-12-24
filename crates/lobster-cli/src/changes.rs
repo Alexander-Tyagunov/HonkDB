@@ -4,13 +4,14 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use lobster_core::{
-    Access, Check, Computed, Database, Error, ErrorCode, Field, History, InputError, Replace,
-    Result, Role, Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
+    Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
+    InputError, Replace, Result, Role, Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-use super::history::{Form, Lines, difference};
+use super::history::{Lines, difference};
+use super::values::{self, Encoder, Form, quoted};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
@@ -124,11 +125,13 @@ enum Change {
     },
     Update {
         collection: String,
+        #[serde(with = "values::id")]
         id: u64,
         record: Map<String, Json>,
     },
     Delete {
         collection: String,
+        #[serde(with = "values::id")]
         id: u64,
     },
     /// Takes back an earlier change.
@@ -138,6 +141,7 @@ enum Change {
     /// Deletes a record and all its states in the history.
     Purge {
         collection: String,
+        #[serde(with = "values::id")]
         id: u64,
     },
     /// Sets the time zone of the database, for example `Europe/Berlin`.
@@ -160,8 +164,8 @@ struct Saved {
     /// The records that the changes name, each one time.
     records: Vec<(String, u64)>,
     ids: Vec<u64>,
-    /// For each new record that got default values or a number: its id and these values.
-    defaults: Vec<Json>,
+    /// For each new record that got default values or a number: its collection, its id and these.
+    defaults: Vec<(String, u64, FullRecord)>,
     triggers: Vec<TriggerRun>,
 }
 
@@ -170,28 +174,21 @@ fn insert(
     collection: &str,
     record: &Map<String, Json>,
     saved: &mut Saved,
-    form: Form,
 ) -> Result<()> {
     let id = writer.insert_json(collection, record)?;
     saved.ids.push(id);
     saved.records.push((collection.to_owned(), id));
-    let mut defaults = Map::new();
-    for (name, value) in writer.defaults_of(collection, id, |name| record.contains_key(name))? {
-        defaults.insert(name, serde_json::from_str(&form.value(&value)).unwrap_or_default());
+    let defaults = writer.defaults_of(collection, id, |name| record.contains_key(name))?;
+    if !defaults.is_empty() {
+        saved.defaults.push((collection.to_owned(), id, defaults));
     }
-    if defaults.is_empty() {
-        return Ok(());
-    }
-    let shown: Map<_, _> = [("id".to_owned(), form.id(id))].into_iter().chain(defaults).collect();
-    saved.defaults.push(shown.into());
     Ok(())
 }
 
-fn runs_json(runs: &[TriggerRun], form: Form) -> Json {
+fn runs_json(runs: &[TriggerRun], form: Form) -> String {
     let one = |run: &TriggerRun| {
-        let ids = |ids: &Vec<u64>| ids.iter().map(|id| form.id(*id)).collect::<Json>();
-        let changed: Map<_, _> =
-            run.changed.iter().map(|(name, list)| (name.clone(), ids(list))).collect();
+        let changed = run.changed.iter().map(|(name, ids)| (name.clone(), form.ids(ids)));
+        let changed: Map<_, _> = changed.collect();
         match &run.collection {
             Some(collection) => serde_json::json!({
                 "trigger": run.trigger, "collection": collection, "times": run.times,
@@ -202,7 +199,33 @@ fn runs_json(runs: &[TriggerRun], form: Form) -> Json {
             }),
         }
     };
-    runs.iter().map(one).collect()
+    runs.iter().map(one).collect::<Json>().to_string()
+}
+
+impl Saved {
+    /// The members of the answer for the values that the writer added. The caller did not write
+    /// them, so it must see them.
+    fn defaults_json(&mut self, catalog: &Catalog, form: Form) -> Result<String> {
+        if self.defaults.is_empty() {
+            return Ok(String::new());
+        }
+        let mut encoder = Encoder::new(catalog, form);
+        let (mut lines, count, mut bytes) = (Vec::new(), self.defaults.len(), 0);
+        for (collection, id, record) in self.defaults.drain(..) {
+            let fields = encoder.values(&collection, record)?;
+            let record = encoder.object(&collection, &fields);
+            let (collection, id) = (quoted(&collection), form.id(id));
+            let line = format!(r#"{{"collection":{collection},"id":{id},"record":{record}}}"#);
+            bytes += line.len();
+            if bytes > MAX_DEFAULTS {
+                break;
+            }
+            lines.push(line);
+        }
+        let types = encoder.types();
+        let is_part = if lines.len() < count { r#","defaults_complete":false"# } else { "" };
+        Ok(format!(r#",{types}"defaults":[{}]{is_part}"#, lines.join(",")))
+    }
 }
 
 impl Change {
@@ -233,41 +256,34 @@ impl Changes {
         self.dry_run
     }
 
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn save(self, db: &Database, author: Author) -> Result<String> {
         self.save_as(db, author, Form::default())
     }
 
+    /// The same with another form of the answer. With an exact one, the writer also refuses JSON
+    /// numbers for decimals.
     pub fn save_as(self, db: &Database, author: Author, form: Form) -> Result<String> {
         if self.dry_run {
             return self.show(db, &author, form);
         }
         // The number tells how much others write, and a trigger can touch hidden records.
         let has_role = author.access.is_some();
-        let mut saved = db.change(move |writer| self.apply(writer, &author, form))?;
-        let ids: Vec<_> = saved.ids.iter().map(|id| form.id(*id)).collect();
-        let mut answer = serde_json::json!({ "committed": true, "inserted_ids": ids });
+        let (saved, defaults) = db.change(move |writer| {
+            let mut saved = self.apply(writer, &author, form)?;
+            let defaults = saved.defaults_json(writer.catalog(), form)?;
+            Ok((saved, defaults))
+        })?;
+        let mut answer = format!(r#"{{"committed":true,"inserted_ids":{}"#, form.ids(&saved.ids));
         if let Some(change) = saved.change.filter(|_| !has_role) {
-            answer["change"] = change.into();
+            answer.push_str(&format!(r#","change":{change}"#));
         }
-        // The caller did not write these values, so it must see them.
-        let mut left = MAX_DEFAULTS;
-        let count = saved.defaults.iter().take_while(|record| {
-            let size = record.to_string().len();
-            left = left.saturating_sub(size);
-            left > 0
-        });
-        let count = count.count();
-        if count < saved.defaults.len() {
-            answer["defaults_complete"] = false.into();
-            saved.defaults.truncate(count);
-        }
-        if !saved.defaults.is_empty() {
-            answer["defaults"] = saved.defaults.into();
-        }
+        answer.push_str(&defaults);
         if !saved.triggers.is_empty() && !has_role {
-            answer["triggers"] = runs_json(&saved.triggers, form);
+            answer.push_str(&format!(r#","triggers":{}"#, runs_json(&saved.triggers, form)));
         }
-        Ok(answer.to_string())
+        answer.push('}');
+        Ok(answer)
     }
 
     /// Returns each record before and after the changes, and saves nothing.
@@ -283,6 +299,7 @@ impl Changes {
             }
             let mut seen = HashSet::new();
             let mut lines = Lines::within(form.max);
+            let mut encoder = Encoder::new(writer.catalog(), form);
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
@@ -291,7 +308,8 @@ impl Changes {
                 if old.is_none() && new.is_none() {
                     continue;
                 }
-                lines.add(difference(collection, *id, state(old), state(new), form), MAX_SHOWN);
+                let line = difference(&mut encoder, collection, *id, state(old), state(new))?;
+                lines.add(line, MAX_SHOWN);
             }
             let records = &lines.answer("records")[1..];
             let triggers = match saved.triggers.as_slice() {
@@ -299,11 +317,15 @@ impl Changes {
                 _ if author.access.is_some() => String::new(),
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{triggers}{records}"#))
+            let types = encoder.types();
+            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{records}"#))
         })
     }
 
     fn apply(&self, writer: &mut Writer<'_>, author: &Author, form: Form) -> Result<Saved> {
+        if form.is_exact {
+            writer.refuse_inexact();
+        }
         writer.sign(&author.name, self.reason.as_deref());
         if let Some(access) = &author.access {
             writer.limit_to(access)?;
@@ -394,7 +416,7 @@ impl Changes {
                     writer.set_choices(collection, field, choices, replace)
                 }
                 Change::Insert { collection, record } => {
-                    insert(writer, collection, record, &mut saved, form)
+                    insert(writer, collection, record, &mut saved)
                 }
                 Change::Update { collection, id, record } => {
                     saved.records.push((collection.clone(), *id));

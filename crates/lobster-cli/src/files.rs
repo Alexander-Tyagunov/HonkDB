@@ -10,7 +10,7 @@ use lobster_core::{Database, File, InputError, Snapshot, Value, encode_base64, w
 use serde::Deserialize;
 
 use crate::changes::{Author, TRIGGER_TIME};
-use crate::{term, visible};
+use crate::{term, values, visible};
 
 /// The largest file that an agent can read. A larger one fills its context and helps nobody.
 const MAX_FOR_AGENT: u64 = 256 << 10;
@@ -47,6 +47,7 @@ pub enum Command {
 #[serde(deny_unknown_fields)]
 pub struct Place {
     pub collection: String,
+    #[serde(with = "values::id")]
     pub id: u64,
     pub field: String,
 }

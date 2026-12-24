@@ -35,7 +35,7 @@ use crate::files::Place;
 use crate::pool::Pool;
 use crate::serve::place::{Disk, full_disk};
 use crate::token::{Role, Token};
-use crate::{describe, error_json, history, lines, log, visible};
+use crate::{describe, error_json, history, lines, log, values, visible};
 
 const DEFAULT_ROWS: usize = 100;
 /// More rows than this fill the context of an agent and help nobody.
@@ -117,6 +117,7 @@ struct DescribeArgs {
 #[serde(deny_unknown_fields)]
 struct FileArgs {
     collection: String,
+    #[serde(with = "values::id")]
     id: u64,
     field: String,
     from: Option<usize>,
@@ -175,8 +176,7 @@ impl Server {
         list
     }
 
-    fn call(&self, name: &str, mut args: JsonObject, client: Client) -> Result<String, Failure> {
-        read_ids(&mut args);
+    fn call(&self, name: &str, args: JsonObject, client: Client) -> Result<String, Failure> {
         let access = client.author.access.clone();
         let view = || self.db.read_as(access.as_ref());
         let author = (client.role >= Role::Write).then_some(client.author);
@@ -233,30 +233,7 @@ impl Server {
 }
 
 /// How `write` and `history` show records. The other half is for the characters that get longer.
-const FORM: history::Form = history::Form { max: MAX_ANSWER / 2, is_exact: true };
-
-/// A result has the id of a record as a text, so a call can have the same text.
-fn read_ids(args: &mut JsonObject) {
-    let read = |object: &mut JsonObject| {
-        if let Some(id) = object.get_mut("id")
-            && let Some(text) = id.as_str()
-            && let Ok(number) = text.parse::<u64>()
-            // Only the form of an answer: not "+1" and not "01".
-            && number.to_string() == text
-        {
-            *id = number.into();
-        }
-    };
-    read(args);
-    if let Some(Json::Array(changes)) = args.get_mut("changes") {
-        for change in changes.iter_mut().filter_map(Json::as_object_mut) {
-            read(change);
-            if let Some(Json::Object(record)) = change.get_mut("record") {
-                read(record);
-            }
-        }
-    }
-}
+const FORM: values::Form = values::Form { max: MAX_ANSWER / 2, is_exact: true };
 
 /// Returns the complete schema, or only the names when it is too long.
 fn schema(view: &Snapshot, collection: Option<&str>) -> Result<String, Failure> {

@@ -37,7 +37,7 @@ async fn a_value_never_becomes_a_part_of_the_query() {
     }
     let list = json!({ "query": "items | where name in $names | agg count()",
         "params": { "names": values } });
-    assert!(query(&server, &list).await.1.contains("[[7]]"));
+    assert!(query(&server, &list).await.1.contains(r#"[["7"]]"#));
     // A parameter is not a name, an operator or a stage.
     for text in ["$name", "items | select $name", "items | $name"] {
         let body = json!({ "query": text, "params": { "name": "name" } });

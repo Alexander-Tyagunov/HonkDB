@@ -29,6 +29,7 @@ use crate::files::{self, disposition};
 use crate::history;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
+use crate::values::Form;
 use crate::{describe, log, mcp};
 
 const DEFAULT_ROWS: usize = 1000;
@@ -202,7 +203,7 @@ impl App {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
                     let is_saved = !changes.is_dry_run();
-                    let saved = changes.save(&app.db, client.author);
+                    let saved = changes.save_as(&app.db, client.author, Form::EXACT);
                     let reply = saved.map(Reply::json).map_err(|error| app.failed(error))?;
                     Ok(match held {
                         Some(held) if is_saved => reply.memory(Memory::Saved(held)),
@@ -217,7 +218,7 @@ impl App {
                     let answer = app
                         .db
                         .read_as(access.as_ref())
-                        .and_then(|snapshot| request.answer(&snapshot));
+                        .and_then(|snapshot| request.answer_as(&snapshot, Form::EXACT));
                     answer.map(Reply::json).map_err(|error| app.failed(error))
                 })
                 .await
@@ -331,7 +332,7 @@ impl App {
         };
         let result = view.query(&args.query, &options);
         let result = result.map_err(|error| self.failed(error))?;
-        result.into_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
+        result.into_exact_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
             Reply::error(Code::RESULT_TOO_LARGE, message)
         })

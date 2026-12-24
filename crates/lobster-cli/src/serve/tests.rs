@@ -31,6 +31,7 @@ mod contract;
 mod documents;
 mod mcp;
 mod queries;
+mod values;
 
 struct Server {
     address: String,
@@ -318,9 +319,9 @@ async fn a_full_disk_still_permits_reads_and_deletes() {
     assert!(answer.1.contains("almost full"), "{answer:?}");
     let query = r#"{"query": "items | agg count()"}"#;
     let count = async || server.send(Role::Read, "POST", "/v1/query", query).await.1;
-    assert!(count().await.contains("[[1]]"));
+    assert!(count().await.contains(r#"[["1"]]"#));
     assert_eq!(write(delete).await.0, 200);
-    assert!(count().await.contains("[[0]]"));
+    assert!(count().await.contains(r#"[["0"]]"#));
     server.stop().await;
 }
 
@@ -366,8 +367,8 @@ async fn a_query_uses_the_time_zone_of_the_database_or_its_own() {
     let (_, schema) = server.send(Role::Read, "GET", "/v1/describe", "").await;
     assert!(schema.contains("time zone: Europe/Berlin"), "{schema}");
     for (zone, status, part) in [
-        ("null", 200, r#"[["2026-12-31T23:30:00Z",2027]]"#),
-        ("\"UTC\"", 200, r#"[["2026-12-31T23:30:00Z",2026]]"#),
+        ("null", 200, r#"[["2026-12-31T23:30:00Z","2027"]]"#),
+        ("\"UTC\"", 200, r#"[["2026-12-31T23:30:00Z","2026"]]"#),
         ("\"Mars/Base\"", 400, "unknown time zone"),
     ] {
         let query =
@@ -395,7 +396,10 @@ async fn a_write_follows_the_rules_and_shows_the_defaults() {
         { "op": "insert", "collection": "users", "record": { "email": "b@x", "plan": "pro" } }
     ]))
     .await;
-    let wanted = r#"{"committed":true,"inserted_ids":[1,2],"defaults":[{"id":1,"plan":"free"}]}"#;
+    let wanted = concat!(
+        r#"{"committed":true,"inserted_ids":["1","2"],"types":{"users":{"plan":"string"}},"#,
+        r#""defaults":[{"collection":"users","id":"1","record":{"plan":"free"}}]}"#
+    );
     assert_eq!((status, body.as_str()), (200, wanted));
     let (status, body) = write(json!([
         { "op": "set_rules", "collection": "users", "field": "plan", "required": true },
@@ -425,7 +429,8 @@ async fn a_dry_run_shows_the_records_and_saves_nothing() {
     ]);
     let (status, body) = write(Role::Write, true, create.clone()).await;
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains(r#""before":null,"after":{"name":"Lamp","price":19.9,"double":39.8}"#));
+    let wanted = r#""before":null,"after":{"name":"Lamp","price":"19.9","double":"39.8"}"#;
+    assert!(body.contains(wanted), "{body}");
     assert_eq!(write(Role::Write, false, create).await.0, 200);
 
     let changes = json!([
@@ -436,11 +441,12 @@ async fn a_dry_run_shows_the_records_and_saves_nothing() {
     assert_eq!(write(Role::Read, true, changes.clone()).await.0, 403);
     let (status, body) = write(Role::Write, true, changes).await;
     let wanted = concat!(
-        r#"{"committed":false,"dry_run":true,"records":["#,
-        r#"{"collection":"goods","id":1,"before":{"price":19.9,"double":39.8},"#,
-        r#""after":{"price":24.5,"double":49}},"#,
-        r#"{"collection":"goods","id":2,"before":{"name":"Desk","price":80,"double":160},"after":null},"#,
-        r#"{"collection":"goods","id":3,"before":null,"after":{"name":"Cup","price":null,"double":null}}"#,
+        r#"{"committed":false,"dry_run":true,"#,
+        r#""types":{"goods":{"double":"decimal","name":"string","price":"decimal"}},"records":["#,
+        r#"{"collection":"goods","id":"1","before":{"price":"19.9","double":"39.8"},"#,
+        r#""after":{"price":"24.5","double":"49"}},"#,
+        r#"{"collection":"goods","id":"2","before":{"name":"Desk","price":"80","double":"160"},"after":null},"#,
+        r#"{"collection":"goods","id":"3","before":null,"after":{"name":"Cup","price":null,"double":null}}"#,
         r#"],"more":0}"#
     );
     assert_eq!((status, body.as_str()), (200, wanted));
@@ -453,7 +459,7 @@ async fn a_dry_run_shows_the_records_and_saves_nothing() {
     assert_eq!(write(Role::Write, true, wrong).await.0, 404);
     let query = r#"{"query": "goods | agg count(), sum(price)"}"#;
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", query).await;
-    assert!(body.contains(r#""rows":[[2,99.9]]"#), "{body}");
+    assert!(body.contains(r#""rows":[["2","99.9"]]"#), "{body}");
     server.stop().await;
 }
 
@@ -476,7 +482,7 @@ async fn the_history_shows_the_token_and_only_the_owner_can_change_it() {
         { "op": "insert", "collection": "items", "record": { "name": "lamp" } }
     ] });
     let (_, body) = write(Role::Write, add).await;
-    assert_eq!(body, r#"{"committed":true,"inserted_ids":[1],"change":2}"#);
+    assert_eq!(body, r#"{"committed":true,"inserted_ids":["1"],"change":2}"#);
     let rename =
         json!({ "op": "update", "collection": "items", "id": 1, "record": { "name": "x" } });
     write(Role::Write, one(rename)).await;
@@ -495,7 +501,7 @@ async fn the_history_shows_the_token_and_only_the_owner_can_change_it() {
     let undo = one(json!({ "op": "undo", "change": 3 }));
     let mut dry_run = undo.clone();
     dry_run["dry_run"] = true.into();
-    let wanted = r#""id":1,"before":{"name":"x"},"after":{"name":"lamp"}"#;
+    let wanted = r#""id":"1","before":{"name":"x"},"after":{"name":"lamp"}"#;
     assert!(write(Role::Write, dry_run).await.1.contains(wanted));
     assert_eq!(write(Role::Write, undo).await.0, 200);
     let (_, body) = show(Role::Write, r#"{"change": 4}"#).await;
@@ -534,7 +540,7 @@ async fn a_client_can_use_choices_and_automatic_numbers() {
     ]))
     .await;
     assert_eq!(status, 200, "{body}");
-    let wanted = r#""defaults":[{"id":1,"status":"draft","number":"B001"}]"#;
+    let wanted = r#""id":"1","record":{"status":"draft","number":"B001"}}]"#;
     assert!(body.contains(wanted), "{body}");
     let bad = json!([{ "op": "insert", "collection": "bills", "record": { "status": "payed" } }]);
     let (status, body) = write(bad).await;
@@ -546,7 +552,7 @@ async fn a_client_can_use_choices_and_automatic_numbers() {
     assert!(text.contains(r#"check status != null "a bill needs a status""#), "{text}");
     assert!(text.contains("status: choice [open, sent, paid] = open"), "{text}");
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", r#"{"query": "bills"}"#).await;
-    assert!(body.contains(r#""rows":[[1,"open","B001",true]]"#), "{body}");
+    assert!(body.contains(r#""rows":[["1","open","B001",true]]"#), "{body}");
     assert!(text.contains(r#"is_open: bool := status != "paid""#), "{text}");
     server.stop().await;
 }
@@ -566,9 +572,9 @@ async fn a_client_can_try_a_trigger_and_only_an_admin_can_save_it() {
     let (status, body) = write(Role::Write, json!([set, lamp]), true).await;
     assert_eq!(status, 200, "{body}");
     let ran =
-        r#""trigger":"twice","collection":"items","times":1,"writes":1,"changed":{"items":[2]}"#;
+        r#""trigger":"twice","collection":"items","times":1,"writes":1,"changed":{"items":["2"]}"#;
     assert!(body.contains(ran), "{body}");
-    assert!(body.contains(r#""id":2"#), "{body}");
+    assert!(body.contains(r#""id":"2""#), "{body}");
     let (status, body) = write(Role::Write, json!([set]), false).await;
     assert_eq!(status, 403);
     assert!(body.contains("only the owner can save triggers"), "{body}");
@@ -591,7 +597,7 @@ async fn the_server_runs_a_scheduled_action_one_time() {
     let set = json!([{ "op": "set_schedules", "schedules": [{ "name": "tick", "rule": rule }] }]);
     let (status, body) = write(Role::Write, set.clone(), true).await;
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains(r#"{"schedule":"tick","writes":1,"changed":{"items":[1]}}"#), "{body}");
+    assert!(body.contains(r#"{"schedule":"tick","writes":1,"changed":{"items":["1"]}}"#), "{body}");
     assert_eq!(write(Role::Write, set.clone(), false).await.0, 403);
     assert_eq!(write(Role::Admin, set, false).await.0, 200);
     let text = server.send(Role::Read, "GET", "/v1/describe", "").await.1;
@@ -613,7 +619,7 @@ async fn the_server_runs_a_scheduled_action_one_time() {
     // Many looks at the clock later, it still ran one time, or two when a new minute started.
     sleep(Duration::from_millis(200)).await;
     let body = count().await;
-    assert!(body.contains("[[1]]") || body.contains("[[2]]"), "{body}");
+    assert!(body.contains(r#"[["1"]]"#) || body.contains(r#"[["2"]]"#), "{body}");
     server.stop().await;
 }
 
@@ -621,7 +627,7 @@ async fn the_server_runs_a_scheduled_action_one_time() {
 async fn a_client_can_write_query_and_make_a_backup() {
     let server = Server::start().await;
     let (status, body) = server.insert(Role::Write, "lamp").await;
-    assert_eq!((status, body.as_str()), (200, r#"{"committed":true,"inserted_ids":[1]}"#));
+    assert_eq!((status, body.as_str()), (200, r#"{"committed":true,"inserted_ids":["1"]}"#));
     let (_, body) = server.send(Role::Read, "POST", "/v1/query", r#"{"query": "items"}"#).await;
     assert!(body.contains("lamp"), "{body}");
     let wrong = r#"{"query": "items | where nme = 1"}"#;
@@ -692,7 +698,7 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     assert!(write(undo).await.1.contains("only insert, update and delete"));
 
     let count = r#"{"query": "items | agg count()"}"#;
-    assert!(send("POST", "/v1/query", count).await.1.contains("[[1]]"));
+    assert!(send("POST", "/v1/query", count).await.1.contains(r#"[["1"]]"#));
     let (_, text) = send("GET", "/v1/describe", "").await;
     assert!(text.contains("items (only the records that your role shows)"), "{text}");
     assert!(!text.contains("papers") && !text.contains("role sales"), "{text}");

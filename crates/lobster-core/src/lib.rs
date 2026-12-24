@@ -82,5 +82,5 @@ pub use together::Together;
 pub use triggers::{Trigger, TriggerRun};
 pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
-pub use writer::Writer;
+pub use writer::{Writer, id_from_text};
 pub use zone::{Zone, ZoneSetting};

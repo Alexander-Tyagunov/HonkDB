@@ -294,18 +294,20 @@ fn a_value_from_an_answer_goes_back_unchanged() {
         { "name": "other", "type": "link things" },
         { "name": "part", "type": "float" },
     ]);
-    let record = json!({ "price": PRICE, "cost": "24.55", "part": 1.5 });
+    let record = json!({ "price": PRICE, "cost": "24.50", "part": 1.5 });
     let new = json!({ "op": "create_collection", "collection": "things", "fields": fields });
     client.write(&json!([new]));
     let saved =
         client.write(&json!([{ "op": "insert", "collection": "things", "record": record }]));
     assert_eq!(saved["inserted_ids"], json!(["1"]));
-    assert_eq!(saved["defaults"], json!([{ "id": "1", "n": BIG }]));
+    let defaults = json!([{ "collection": "things", "id": "1", "record": { "n": BIG } }]);
+    assert_eq!(saved["defaults"], defaults);
+    assert_eq!(saved["types"], json!({ "things": { "n": "int" } }));
     assert!(saved["change"].is_u64(), "{saved}");
 
     let read = json!({ "query": "things | where id = 1 | select n, price, cost, part" });
     let row = client.json("query", &read)["rows"][0].clone();
-    assert_eq!(row, json!([BIG, PRICE, "24.55", 1.5]));
+    assert_eq!(row, json!([BIG, PRICE, "24.50", 1.5]));
     // The id and each value go into a new record and into a query as they came.
     let copy =
         json!({ "n": row[0], "price": row[1], "cost": row[2], "part": row[3], "other": "1" });
@@ -318,7 +320,17 @@ fn a_value_from_an_answer_goes_back_unchanged() {
     assert_eq!((&new["id"], &new["after"]["n"]), (&json!("2"), &json!(BIG)), "{dry}");
     assert_eq!((&new["after"]["price"], &new["after"]["other"]), (&json!(PRICE), &json!("1")));
     assert_eq!((&old["before"]["other"], &old["after"]["other"]), (&json!(null), &json!("2")));
+    let types = json!({ "things": { "n": "int", "price": "decimal", "cost": "money EUR",
+        "other": "link things", "part": "float" } });
+    assert_eq!(dry["types"], types, "{dry}");
     client.write(&changes);
+    // A program can have changed the digits of a number before it sends it.
+    for field in ["price", "cost"] {
+        let change = json!({ "op": "update", "collection": "things", "id": "1",
+            "record": { field: 24.5 } });
+        let (text, is_error) = client.call("write", &json!({ "changes": [change] }));
+        assert!(is_error && text.contains("a decimal must be a text"), "{text}");
+    }
     let params = json!({ "n": BIG, "price": { "type": "decimal", "value": row[1] },
         "cost": { "type": "money EUR", "value": row[2] },
         "other": { "type": "link things", "value": "1" }, "n": { "type": "int", "value": BIG } });
@@ -327,7 +339,9 @@ fn a_value_from_an_answer_goes_back_unchanged() {
     assert_eq!((&found["count"], &found["rows"][0][0]), (&json!(1), &json!("2")), "{found}");
 
     for args in [json!({ "collection": "things", "id": "2" }), json!({ "change": 3 })] {
-        let text = client.json("history", &args).to_string();
+        let answer = client.json("history", &args);
+        assert_eq!(answer["types"], types, "{answer}");
+        let text = answer.to_string();
         assert!(text.contains(&format!("\"{BIG}\"")), "{text}");
         assert!(text.contains(&format!("\"{PRICE}\"")), "{text}");
     }

@@ -80,7 +80,8 @@ The name of a token is the result of `me()`. Only the owner of the file can make
 
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
-others there. They then get "503" after 10 seconds.
+others there. They then get "503" after 10 seconds. Several tokens together can also delay the requests of
+others for some seconds with bodies that arrive slowly. An `admin` token does not wait for them.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at

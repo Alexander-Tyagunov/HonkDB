@@ -106,13 +106,16 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
+Decimals and amounts of money must be texts such as `"19.90"`, because many programs round a JSON number. In an
+answer, whole numbers, links and ids are texts too, and `types` has the type of each field.
+
 Add `"dry_run": true` beside `changes` to see the result before you save it. The server checks all
 rules, saves nothing, and returns each record before and after. A changed record shows only the
 fields that differ, and the computed fields are included:
 
 ```json
-{"committed": false, "dry_run": true, "records": [
-  {"collection": "products", "id": 7, "before": {"price": 19.9}, "after": {"price": 24.5}}
+{"committed": false, "dry_run": true, "types": {"products": {"price": "decimal"}}, "records": [
+  {"collection": "products", "id": "7", "before": {"price": "19.9"}, "after": {"price": "24.5"}}
 ], "more": 0}
 ```
 
@@ -269,7 +272,7 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 
 When a database of an earlier version has a rule with too many levels, the program refuses it and names
 the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
-the earlier file as `.before-repair`. No record changes.
+the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
 A purge does not change your backups. Free pages of the file can also have the values until
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
@@ -369,6 +372,8 @@ there without an error. Use a local disk or a block volume of the cloud.
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
 for the rows and groups of queries, and one sixteenth for files. One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
+With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
+that the program gave back. Give such a container a limit of 512 MiB or more.
 
 One token can use only a part of the connections, the memory for requests and answers, and the places for queries,
 writes and files. So a client that sends its request slowly, or many of them, does not stop the others. Some places are

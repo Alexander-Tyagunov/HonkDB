@@ -31,7 +31,7 @@ impl fmt::Display for Refused {
 
 impl Database {
     /// Finds the definitions with too many levels, and those that use them. With `remove`, it copies
-    /// the database to `path` with `.before-repair` and removes them. No record changes.
+    /// the database to a new file, `path` with `.before-repair`, and removes them. No record changes.
     ///
     /// Returns them, and the path of the copy.
     pub fn repair(
@@ -55,15 +55,7 @@ impl Database {
         if !remove {
             return Ok((refused, None));
         }
-        let copy = with_suffix(&path, ".before-repair");
-        if copy.try_exists().map_err(StoreError::from)? {
-            let exists = format!("{} exists already. Move it away first", copy.display());
-            let exists = io::Error::new(io::ErrorKind::AlreadyExists, exists);
-            return Err(StoreError::from(exists).into());
-        }
-        drop(db.store.backup(&copy)?);
-        let permissions = fs::metadata(&path).map_err(StoreError::from)?.permissions();
-        fs::set_permissions(&copy, permissions).map_err(StoreError::from)?;
+        let copy = copy_beside(&db, &path)?;
         let mut txn = db.store.write()?;
         new.version = old.version.checked_add(1).ok_or_else(damaged_schema)?;
         let bytes = serde_json::to_vec(&new).map_err(|_| damaged_schema())?;
@@ -74,6 +66,23 @@ impl Database {
         }
         txn.commit()?;
         Ok((refused, Some(copy)))
+    }
+}
+
+/// Copies the database to a new file that only its owner can read. It never replaces a file and
+/// never follows a link, so an earlier copy stays: the next one is `.before-repair-2`.
+fn copy_beside(db: &Database, path: &Path) -> Result<PathBuf> {
+    let mut number = 1;
+    loop {
+        let end = if number == 1 { String::new() } else { format!("-{number}") };
+        let copy = with_suffix(path, &format!(".before-repair{end}"));
+        match db.store.backup(&copy) {
+            Ok(_) => return Ok(copy),
+            Err(StoreError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
+                number += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
 }
 
@@ -242,8 +251,33 @@ mod tests {
             assert_eq!(db.check().unwrap().records, 1);
             drop((snapshot, db));
             assert_eq!(Database::repair(&path, None, true).unwrap(), (Vec::new(), None));
+
+            // A second repair keeps the first copy, and does not follow a link.
+            let first = fs::read(&copy).unwrap();
+            fs::copy(&copy, &path).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{PermissionsExt, symlink};
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+                symlink(dir.join("elsewhere"), with_suffix(&path, ".before-repair-2")).unwrap();
+            }
+            let (_, second) = Database::repair(&path, None, true).unwrap();
+            let second = second.unwrap();
+            assert_eq!(fs::read(&copy).unwrap(), first);
+            #[cfg(unix)]
+            {
+                assert!(second.to_str().unwrap().ends_with(".before-repair-3"));
+                assert!(!dir.join("elsewhere").exists());
+                for file in [&copy, &second] {
+                    let mode = std::os::unix::fs::PermissionsExt::mode(
+                        &fs::metadata(file).unwrap().permissions(),
+                    );
+                    assert_eq!(mode & 0o777, 0o600);
+                }
+            }
+            assert!(Database::open(&second).unwrap().read().is_err());
+            fs::remove_dir_all(&dir).unwrap();
         };
         std::thread::Builder::new().stack_size(1 << 20).spawn(work).unwrap().join().unwrap();
-        fs::remove_dir_all(dir).unwrap();
     }
 }

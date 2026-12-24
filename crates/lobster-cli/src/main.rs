@@ -21,6 +21,7 @@ mod shell;
 mod table;
 mod term;
 mod token;
+mod values;
 mod visible;
 
 use std::io::{self, Write};

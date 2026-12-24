@@ -2,47 +2,14 @@
 
 use std::collections::HashSet;
 
-use lobster_core::{
-    ChangeInfo, FullRecord, History, InputError, Snapshot, State, Value, write_json_text,
-};
+use lobster_core::{ChangeInfo, History, InputError, Result, Snapshot, State};
 use serde::Deserialize;
-use serde_json::Value as Json;
+
+use super::values::{self, Encoder, Form, quoted};
 
 /// The most lines or records in one answer.
 const MAX_LINES: usize = 1000;
 pub const DEFAULT_LINES: usize = 50;
-const MAX_BYTES: usize = 256 << 10;
-
-/// How an answer shows records.
-#[derive(Clone, Copy)]
-pub struct Form {
-    /// After this many bytes, an answer gets no more records.
-    pub max: usize,
-    /// Integers, decimals and ids are texts, see `Value::write_exact_json`.
-    pub is_exact: bool,
-}
-
-impl Default for Form {
-    fn default() -> Self {
-        Self { max: MAX_BYTES, is_exact: false }
-    }
-}
-
-impl Form {
-    pub fn id(self, id: u64) -> Json {
-        if self.is_exact { id.to_string().into() } else { id.into() }
-    }
-
-    pub fn value(self, value: &Value<'_>) -> String {
-        let mut out = String::new();
-        if self.is_exact {
-            value.write_exact_json(&mut out);
-        } else {
-            value.write_json(&mut out);
-        }
-        out
-    }
-}
 
 /// Which part of the history to show. Without a field, it is the log of the last changes.
 #[derive(Default, Deserialize)]
@@ -50,6 +17,7 @@ impl Form {
 pub struct Request {
     /// With `id`: the changes of one record.
     pub collection: Option<String>,
+    #[serde(default, deserialize_with = "values::id::optional")]
     pub id: Option<u64>,
     /// The records of this change.
     pub change: Option<u64>,
@@ -60,13 +28,14 @@ pub struct Request {
 
 impl Request {
     /// Returns the answer as JSON, with the newest change first.
-    pub fn answer(&self, snapshot: &Snapshot) -> lobster_core::Result<String> {
+    pub fn answer(&self, snapshot: &Snapshot) -> Result<String> {
         self.answer_as(snapshot, Form::default())
     }
 
-    pub fn answer_as(&self, snapshot: &Snapshot, form: Form) -> lobster_core::Result<String> {
+    pub fn answer_as(&self, snapshot: &Snapshot, form: Form) -> Result<String> {
         let limit = self.limit.unwrap_or(DEFAULT_LINES).min(MAX_LINES);
         let mut lines = Lines::within(form.max);
+        let mut encoder = Encoder::new(snapshot.catalog(), form);
         match (&self.collection, self.id, self.change, self.before) {
             (None, None, None, before) => {
                 for change in snapshot.changes(before, limit)? {
@@ -78,19 +47,22 @@ impl Request {
                 let change = snapshot.change(number)?;
                 for record in snapshot.changed_records(number, limit)? {
                     let (before, after) = (record.before, record.after);
-                    let line = difference(&record.collection, record.id, before, after, form);
+                    let line =
+                        difference(&mut encoder, &record.collection, record.id, before, after)?;
                     lines.add(line, limit);
                 }
                 lines.more += change.records.saturating_sub(lines.count());
-                Ok(format!("{{{},{}", info(&change), &lines.answer("states")[1..]))
+                let (info, types) = (info(&change), encoder.types());
+                Ok(format!("{{{info},{types}{}", &lines.answer("states")[1..]))
             }
             (Some(collection), Some(id), None, None) => {
                 for record in snapshot.record_history(collection, id, limit)? {
-                    let (before, after) = sides(record.before, record.after, form);
+                    let (before, after) =
+                        sides(&mut encoder, collection, record.before, record.after)?;
                     let info = info(&record.change);
                     lines.add(format!(r#"{{{info},"before":{before},"after":{after}}}"#), limit);
                 }
-                Ok(lines.answer("changes"))
+                Ok(format!("{{{}{}", encoder.types(), &lines.answer("changes")[1..]))
             }
             _ => Err(InputError::new("give a change, or a collection and an id, or none of them")
                 .hint("before is only for the log of all changes")
@@ -108,8 +80,9 @@ pub struct Lines {
 }
 
 impl Lines {
+    /// `max` is the number of bytes.
     pub fn within(max: usize) -> Self {
-        Self { lines: Vec::new(), bytes: 0, max: max.min(MAX_BYTES), more: 0 }
+        Self { lines: Vec::new(), bytes: 0, max, more: 0 }
     }
 
     pub fn add(&mut self, line: String, limit: usize) {
@@ -150,49 +123,48 @@ fn info(change: &ChangeInfo) -> String {
 }
 
 /// A record before and after a change, as JSON. A changed record has only the fields that differ.
-pub fn difference(collection: &str, id: u64, before: State, after: State, form: Form) -> String {
-    let (before, after) = sides(before, after, form);
-    let (collection, id) = (quoted(collection), form.id(id));
-    format!(r#"{{"collection":{collection},"id":{id},"before":{before},"after":{after}}}"#)
+pub fn difference(
+    encoder: &mut Encoder<'_>,
+    collection: &str,
+    id: u64,
+    before: State,
+    after: State,
+) -> Result<String> {
+    let (before, after) = sides(encoder, collection, before, after)?;
+    let (collection, id) = (quoted(collection), encoder.form.id(id));
+    Ok(format!(r#"{{"collection":{collection},"id":{id},"before":{before},"after":{after}}}"#))
 }
 
-fn sides(before: State, after: State, form: Form) -> (String, String) {
-    match (before, after) {
+fn sides(
+    encoder: &mut Encoder<'_>,
+    collection: &str,
+    before: State,
+    after: State,
+) -> Result<(String, String)> {
+    let (before, after) = match (before, after) {
         (State::Record(before), State::Record(after)) => {
-            let (mut before, mut after) = (as_json(before, form), as_json(after, form));
+            let mut before = encoder.values(collection, before)?;
+            let mut after = encoder.values(collection, after)?;
             let old: HashSet<_> = before.iter().cloned().collect();
             let new: HashSet<_> = after.iter().cloned().collect();
             before.retain(|field| !new.contains(field));
             after.retain(|field| !old.contains(field));
-            (object(&before), object(&after))
+            (encoder.object(collection, &before), encoder.object(collection, &after))
         }
-        (before, after) => (side(before, form), side(after, form)),
-    }
+        (before, after) => (side(encoder, collection, before)?, side(encoder, collection, after)?),
+    };
+    Ok((before, after))
 }
 
-fn side(state: State, form: Form) -> String {
-    match state {
+fn side(encoder: &mut Encoder<'_>, collection: &str, state: State) -> Result<String> {
+    Ok(match state {
         State::Absent => "null".to_owned(),
-        State::Record(fields) => object(&as_json(fields, form)),
+        State::Record(fields) => {
+            let fields = encoder.values(collection, fields)?;
+            encoder.object(collection, &fields)
+        }
         State::Purged => r#""purged""#.to_owned(),
-    }
-}
-
-/// The name and the JSON text of each value. A decimal as a JSON number type could lose digits.
-fn as_json(record: FullRecord, form: Form) -> Vec<(String, String)> {
-    record.into_iter().map(|(name, value)| (name, form.value(&value))).collect()
-}
-
-fn object(fields: &[(String, String)]) -> String {
-    let fields: Vec<_> =
-        fields.iter().map(|(name, value)| format!("{}:{value}", quoted(name))).collect();
-    format!("{{{}}}", fields.join(","))
-}
-
-fn quoted(text: &str) -> String {
-    let mut out = String::new();
-    write_json_text(text, &mut out);
-    out
+    })
 }
 
 /// One line for people and agents.

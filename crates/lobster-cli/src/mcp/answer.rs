@@ -3,7 +3,7 @@
 //! An agent pays for each token, and some clients put an answer of more than 50,000 characters in a
 //! file that the agent cannot read. So an answer has a small limit, and says how to get the rest.
 
-use lobster_core::{Column, QueryResult, Type, Value, write_json_text};
+use lobster_core::{Column, QueryResult, Value, write_json_text};
 use serde_json::Value as Json;
 
 use crate::visible;
@@ -103,11 +103,7 @@ impl Writer {
         self.out.push_str("],\"types\":[");
         for (i, column) in columns.iter().enumerate() {
             self.comma(i);
-            match &column.ty {
-                // `describe` has the list, which can be long.
-                Type::Choice(_) => self.out.push_str("\"choice\""),
-                ty => write_json_text(&ty.to_string(), &mut self.out),
-            }
+            write_json_text(&column.ty.short_name(), &mut self.out);
         }
         self.out.push_str("],\"rows\":[");
     }
@@ -140,7 +136,7 @@ impl Writer {
                 }
                 other => {
                     let mut text = String::new();
-                    other.write_exact_json(&mut text);
+                    other.write_exact_json(&columns[i].ty, &mut text);
                     self.out.push_str(&visible::json(text));
                 }
             }

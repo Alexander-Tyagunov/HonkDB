@@ -82,8 +82,9 @@ get a wrong query, but `query` can never write, and the rights are the same.
 ```
 
 - `int`, `decimal`, `money`, links and the ids of records are texts in the answers of all tools, because many programs lose
-  digits of a large JSON number. The arguments of all tools take the same texts. Counts and the numbers of changes are JSON
-  numbers.
+  digits of a large JSON number. The arguments of all tools take the same texts, and `write` refuses a JSON number for a
+  `decimal` or `money`. Counts and the numbers of changes are JSON numbers.
+- `types` has the types of the fields in a dry run, in the default values of a new record and in `history`.
 - `more` is there when more rows exist, and `next` tells how to get them. End a `sort` with `id`, so that the order is the
   same for each part. Each part reads the data of its own time.
 - A text of more than 1,000 characters is cut when there is more than one row. `cut` has its place, its length and

@@ -19,6 +19,7 @@ async fn shop(rule: &str, secret: &str) -> (Server, String) {
             { "name": "owner", "type": "string", "indexed": true },
             { "name": "total", "type": "int", "indexed": true },
             { "name": "note", "type": "string" },
+            { "name": "fee", "type": "money EUR", "default": "2.50" },
             { "name": "customer", "type": "link customers" },
             { "name": "scan", "type": "file" } ] },
         { "op": "insert", "collection": "customers",
@@ -43,11 +44,11 @@ async fn shop(rule: &str, secret: &str) -> (Server, String) {
     let has_more = secret.len() > 1;
     if has_more {
         write(json!([
-            { "op": "create_collection", "collection": "log",
-              "fields": [{ "name": "name", "type": "string" }] },
+            { "op": "create_collection", "collection": "watch_log",
+              "fields": [{ "name": "watched", "type": "string" }] },
             { "op": "set_triggers", "collection": "orders", "triggers": [{
                 "name": "watch",
-                "rule": "on insert, update, delete do insert log { name: \"HIDDEN\" }" }] },
+                "rule": "on insert, update, delete do insert watch_log { watched: \"HIDDEN\" }" }] },
         ]))
         .await;
     }
@@ -220,11 +221,12 @@ async fn a_saved_write_tells_nothing_about_hidden_values() {
     };
     let insert = json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } });
     let batches = [json!(vec![insert; 150])];
-    let (mut wrong, mut saved) = (Vec::new(), 0);
+    let (mut wrong, mut saved, mut typed) = (Vec::new(), 0, 0);
     for changes in writes().into_iter().map(|change| json!([change])).chain(batches) {
         let (first, second) = tokio::join!(try_one("1", &changes), try_one("2222222", &changes));
         let text = first.join("\n").replace('\\', "");
         saved += usize::from(first[0].contains("committed"));
+        typed += usize::from(text.contains(r#""types":{"orders":{"#));
         let asked = changes.to_string().contains(MARK);
         let tells = ["\"change\"", "trigger", "watch", MARK].iter().any(|word| text.contains(word));
         if first != second || (tells && !asked) {
@@ -234,6 +236,7 @@ async fn a_saved_write_tells_nothing_about_hidden_values() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(saved >= 4, "only {saved} writes were saved");
+    assert!(typed >= 2, "only {typed} answers had types");
 }
 
 async fn raw(server: &Server, text: &str) -> String {

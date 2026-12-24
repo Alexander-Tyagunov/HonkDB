@@ -1,0 +1,181 @@
+//! Each type of a value has one form in all answers.
+
+use serde_json::{Value as Json, json};
+
+use super::Server;
+use crate::token::Role;
+
+/// The fields, their types, and a value as it is in an answer.
+fn all_types() -> Vec<(&'static str, &'static str, Json)> {
+    vec![
+        ("text", "string", json!("007")),
+        ("whole", "int", json!("9223372036854775807")),
+        ("part", "float", json!(0.5)),
+        ("exact", "decimal", json!("12345678901234567890.123456789")),
+        ("euro", "money EUR", json!("24.50")),
+        ("yen", "money JPY", json!("1200")),
+        ("yes", "bool", json!(true)),
+        ("day", "date", json!("2027-01-31")),
+        ("time", "timestamp", json!("2027-01-31T09:00:00Z")),
+        ("other", "link things", json!("1")),
+        ("state", "choice [open, paid]", json!("paid")),
+    ]
+}
+
+async fn send(server: &Server, route: &str, body: &Json) -> (u16, Json) {
+    let path = format!("/v1/{route}");
+    let (status, answer) = server.send(Role::Write, "POST", &path, &body.to_string()).await;
+    (status, serde_json::from_str(&answer).unwrap())
+}
+
+async fn write(server: &Server, change: Json, dry_run: bool) -> (u16, Json) {
+    send(server, "write", &json!({ "changes": [change], "dry_run": dry_run })).await
+}
+
+/// A server with one record that has all types, in a collection with defaults too.
+async fn server() -> (Server, Json) {
+    let server = Server::start().await;
+    let field = |name: &str, kind: &str| json!({ "name": name, "type": kind });
+    let fields: Vec<_> = all_types().iter().map(|(name, kind, _)| field(name, kind)).collect();
+    let mut with_default = Vec::new();
+    for (name, kind, value) in all_types() {
+        let mut field = field(name, kind);
+        if !kind.starts_with("link") {
+            field["default"] = value;
+        }
+        with_default.push(field);
+    }
+    let changes = json!([
+        { "op": "keep_history", "days": 90 },
+        { "op": "create_collection", "collection": "things", "fields": fields,
+          "computed": [{ "name": "twice", "expression": "euro * 2" }] },
+        { "op": "create_collection", "collection": "ready", "fields": with_default }
+    ]);
+    let body = json!({ "changes": changes }).to_string();
+    let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+    assert_eq!(status, 200, "{answer}");
+    let record: Json =
+        all_types().into_iter().map(|(name, _, value)| (name.to_owned(), value)).collect();
+    (server, record)
+}
+
+/// The type in an answer. A choice has no list.
+fn short(kind: &str) -> &str {
+    if kind.starts_with("choice") { "choice" } else { kind }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_type_has_the_same_form_in_all_answers() {
+    let (server, record) = server().await;
+    let insert = json!({ "op": "insert", "collection": "things", "record": record });
+    let mut full = record.clone();
+    full["twice"] = json!("49");
+    let mut types: Json = all_types()
+        .iter()
+        .map(|(name, kind, _)| ((*name).to_owned(), json!(short(kind))))
+        .collect();
+    types["twice"] = json!("decimal");
+
+    let (status, answer) = write(&server, insert.clone(), true).await;
+    assert_eq!(status, 200, "{answer}");
+    let wanted = json!([{ "collection": "things", "id": "1", "before": null, "after": full }]);
+    assert_eq!((&answer["records"], &answer["types"]["things"]), (&wanted, &types));
+    assert_eq!(answer["more"], json!(0));
+
+    let (_, answer) = write(&server, insert, false).await;
+    assert_eq!(answer["inserted_ids"], json!(["1"]));
+    let change = answer["change"].clone();
+    assert!(change.is_u64(), "{answer}");
+
+    let (_, answer) = send(&server, "query", &json!({ "query": "things" })).await;
+    let columns = answer["columns"].as_array().unwrap().iter();
+    let row =
+        columns.zip(answer["rows"][0].as_array().unwrap()).zip(answer["types"].as_array().unwrap());
+    let mut count = 0;
+    for ((name, value), kind) in row {
+        let name = name.as_str().unwrap();
+        let (value_wanted, kind_wanted) = if name == "id" {
+            (json!("1"), json!("int"))
+        } else {
+            (full[name].clone(), types[name].clone())
+        };
+        assert_eq!((value, kind), (&value_wanted, &kind_wanted), "{name}");
+        count += 1;
+    }
+    assert_eq!(count, all_types().len() + 2);
+    let text = "things | agg count(), sum(euro), avg(whole)";
+    let (_, answer) = send(&server, "query", &json!({ "query": text })).await;
+    assert_eq!(answer["rows"][0].as_array().unwrap()[..2], [json!("1"), json!("24.50")]);
+
+    // The history of a record, and of a change. An id can be a text or a number.
+    for id in [json!("1"), json!(1)] {
+        let (status, answer) =
+            send(&server, "history", &json!({ "collection": "things", "id": id })).await;
+        assert_eq!(status, 200, "{answer}");
+        let mut stored = types.clone();
+        stored.as_object_mut().unwrap().remove("twice");
+        assert_eq!(answer["changes"][0]["after"], record);
+        assert_eq!(answer["types"]["things"], stored);
+    }
+    let (_, answer) = send(&server, "history", &json!({ "change": change })).await;
+    assert_eq!(answer["states"][0]["id"], json!("1"));
+    assert_eq!(answer["states"][0]["after"], record);
+    assert_eq!(answer["types"]["things"]["euro"], json!("money EUR"));
+
+    // The defaults.
+    let insert = json!({ "op": "insert", "collection": "ready", "record": { "other": "1" } });
+    let (status, answer) = write(&server, insert, false).await;
+    assert_eq!(status, 200, "{answer}");
+    let mut defaults = record.clone();
+    defaults.as_object_mut().unwrap().remove("other");
+    let wanted = json!([{ "collection": "ready", "id": "1", "record": defaults }]);
+    assert_eq!(answer["defaults"], wanted);
+    assert_eq!(answer["types"]["ready"]["yen"], json!("money JPY"));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_can_use_the_values_of_an_answer_and_no_rounded_number() {
+    let (server, record) = server().await;
+    let insert = json!({ "op": "insert", "collection": "things", "record": record });
+    assert_eq!(write(&server, insert.clone(), false).await.0, 200);
+    assert_eq!(write(&server, insert, false).await.0, 200);
+    for field in ["exact", "euro"] {
+        for dry_run in [true, false] {
+            let record = json!({ field: 24.5 });
+            for change in [
+                json!({ "op": "insert", "collection": "things", "record": record }),
+                json!({ "op": "update", "collection": "things", "id": "1", "record": record }),
+                json!({ "op": "set_rules", "collection": "things", "field": field, "default": 24.5 }),
+                json!({ "op": "create_collection", "collection": "new",
+                        "fields": [{ "name": "a", "type": "decimal", "default": 24.5 }] }),
+            ] {
+                let (status, answer) = write(&server, change, dry_run).await;
+                assert_eq!((status, &answer["error"]["code"]), (400, &json!("invalid_value")));
+                assert!(!answer.to_string().contains("24.5"), "{answer}");
+            }
+        }
+    }
+    // An id has one text.
+    for id in
+        [json!("01"), json!("+1"), json!(" 1"), json!("1.0"), json!(1.5), json!(-1), json!("")]
+    {
+        for change in [
+            json!({ "op": "delete", "collection": "things", "id": id }),
+            json!({ "op": "insert", "collection": "things", "record": { "id": id } }),
+        ] {
+            let (status, answer) = write(&server, change, false).await;
+            assert_eq!(status, 400, "{id}: {answer}");
+        }
+        let body = json!({ "collection": "things", "id": id });
+        assert_eq!(send(&server, "history", &body).await.0, 400, "{id}");
+    }
+    let changes = json!({ "changes": [
+        { "op": "update", "collection": "things", "id": "2", "record": { "whole": 5, "other": 1 } },
+        { "op": "delete", "collection": "things", "id": "2" },
+        { "op": "insert", "collection": "things", "record": { "id": "9007199254740993" } }
+    ] });
+    let (status, answer) = send(&server, "write", &changes).await;
+    assert_eq!((status, &answer["inserted_ids"]), (200, &json!(["9007199254740993"])), "{answer}");
+    server.stop().await;
+}
