@@ -11,6 +11,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 ## Use
 
+- [Tasks](tasks.md): make a report, change many records, look back, undo, and move to another computer.
 - [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
 - [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of the language.
 - [Commands](commands.md): each command of `lobster` with its options and exit codes.
@@ -28,6 +29,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Keep data safe
 
 - [Back up and restore](backup.md): make a copy, check it, and use it again.
+- [Problems](problems.md): the messages of the program, their reasons and what to do.
 - [Encryption](encryption.md): encrypt the file, which is experimental, and what this does not protect.
 - [Security](../SECURITY.md): what the program protects, against what, and what stays your task.
 - [Releases](releases.md): check the signature of a download.
