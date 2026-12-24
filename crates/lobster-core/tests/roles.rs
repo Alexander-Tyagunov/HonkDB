@@ -259,6 +259,14 @@ fn a_client_cannot_learn_the_next_id() {
         format!("{} ({})", error.message, error.hint.unwrap_or_default())
     };
     let nothing = |_: &mut Writer<'_>| Ok(());
+    // The computed field `less` is the total minus one. It fails in a dry run and in a write.
+    let mut small = order("new");
+    small.insert("total".into(), json!(i64::MIN));
+    let start = "a new record of orders, the computed field 'less': ";
+    let written = shop.insert("orders", Json::Object(small.clone())).unwrap_err();
+    for error in [try_with(small, &nothing), written] {
+        assert!(error.starts_with(start) && !error.contains("60"), "{error}");
+    }
     let mut link = order("new");
     link.insert("customer".into(), json!(77));
     let errors = [
@@ -315,6 +323,39 @@ fn a_new_record_is_not_a_target_until_it_is_saved() {
         assert!(error.starts_with(&start), "{error}");
     }
     assert_eq!(test.rows("docs | where seen = true | agg count()"), "[[4]]");
+}
+
+/// One trigger links to the new record, and another one deletes it.
+#[test]
+fn a_link_of_a_trigger_does_not_tell_the_next_id() {
+    let test = TestDb::new("roles-link-of-trigger");
+    let mut writer = test.db.write().unwrap();
+    writer.create_collection("notes", vec![Field::new("text", Type::String)]).unwrap();
+    let fields =
+        vec![Field::new("name", Type::String), Field::new("last", Type::Link("notes".into()))];
+    writer.create_collection("lists", fields).unwrap();
+    writer.insert_json("lists", &object(json!({"name": "all"}))).unwrap();
+    for _ in 0..40 {
+        writer.insert_json("notes", &object(json!({"text": "old"}))).unwrap();
+    }
+    let link = Trigger {
+        name: "link".into(),
+        rule: "on insert do update lists where name = \"all\" set last = new.id".into(),
+    };
+    let remove = Trigger {
+        name: "remove".into(),
+        rule: "on insert do delete notes where id = new.id".into(),
+    };
+    writer.set_triggers("notes", vec![link, remove]).unwrap();
+    writer.set_roles(vec![role("write notes; read lists")]).unwrap();
+    writer.commit().unwrap();
+    let saved = test.db.change(|writer| {
+        writer.limit_to(&access("anna"))?;
+        writer.insert_json("notes", &object(json!({"text": "new"})))
+    });
+    let error = saved.unwrap_err().to_string();
+    assert!(error.starts_with("lists 1 links to a new record of notes that is deleted"), "{error}");
+    assert!(!error.contains("41"), "{error}");
 }
 
 type Tried = lobster_core::Result<()>;

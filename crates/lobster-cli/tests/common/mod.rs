@@ -5,10 +5,45 @@
 #[cfg(unix)]
 pub mod dir;
 
+#[path = "../../../test_dir.rs"]
+mod test_dir;
+
 use std::ffi::OsStr;
 use std::fs;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+
+pub use test_dir::TestDir;
+
+/// An empty folder for one test, in the folder of the build. It goes away at the end of the test.
+pub fn directory(name: &str) -> TestDir {
+    TestDir::at(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+}
+
+/// A running program. It stops also when the test fails, so it holds no removed files.
+pub struct Server(pub Child);
+
+impl Deref for Server {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl DerefMut for Server {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 /// The environment is empty, except for an empty home directory.
 pub fn command(program: impl AsRef<OsStr>) -> Command {

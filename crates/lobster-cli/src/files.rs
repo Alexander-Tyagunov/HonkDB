@@ -6,7 +6,9 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use hyper::HeaderMap;
 use hyper::header::CONTENT_TYPE;
-use lobster_core::{Database, File, InputError, Snapshot, Value, encode_base64, write_copy};
+use lobster_core::{
+    Database, File, InputError, Snapshot, Value, encode_base64, id_from_text, write_copy,
+};
 use serde::Deserialize;
 
 use crate::changes::{Author, TRIGGER_TIME};
@@ -171,7 +173,9 @@ impl Place {
         }
         let [collection, id, field] = parts;
         let missing = || wrong("needs collection, id and field");
-        let id = id.ok_or_else(missing)?.parse().map_err(|_| wrong("needs a number as id"))?;
+        // An id has only one text, as in the body of a request.
+        let id = id_from_text(&id.ok_or_else(missing)?);
+        let id = id.ok_or_else(|| wrong("needs a number as id, without a zero in front"))?;
         let (collection, field) = (collection.ok_or_else(missing)?, field.ok_or_else(missing)?);
         Ok(Self { collection, id, field })
     }
@@ -249,6 +253,8 @@ mod tests {
             "",
             "collection=a&id=1",
             "collection=a&id=x&field=f",
+            "collection=a&id=01&field=f",
+            "collection=a&id=%2B1&field=f",
             "collection=a&id=1&field=f&id=2",
             "collection=a&id=1&field=%f",
             "collection=a&id=1&field=%FF",

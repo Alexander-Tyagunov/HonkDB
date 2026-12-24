@@ -171,6 +171,8 @@ fn format_1_stays_until_a_rebuild() {
     assert!(store.is_old_format());
     let mut txn = store.write().unwrap();
     assert!(matches!(txn.use_feature(Feature::Choices), Err(Error::OldFormat(Feature::Choices))));
+    // A server asks this for each request, so it must not wait for the writer.
+    assert!(store.is_old_format());
     drop(txn);
     put(&store, "d");
     put(&store, "e");

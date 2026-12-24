@@ -6,6 +6,35 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `lobster upgrade` keeps the earlier file.
 
+## Not released: 0.2.0
+
+New in the server, see [the API](docs/api/README.md):
+
+- `Idempotency-Key`: a client that got no answer to `/v1/write` or `/v1/load` can send it again, and it runs only once.
+- `/v1/load` can create a collection with `create` in its first line, and `ref` gives a new record a label for links in the same load. Both are drafts.
+- An error of `/v1/load` about a broken link has the `position` of its line, and never an id.
+- `Lobster-Request-Check`: the server sends the value of this header back. Some builds with the number 0.1.0 do that already. An SDK always sends the
+  header. When the value in the answer is missing or wrong, the result is unknown, whatever the version is. `request_check` in `/v1/info` is only
+  information.
+
+New in LobsterQuery:
+
+- A number can have an exponent: `where part < 1.5e-7`.
+
+Corrected:
+
+- A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
+  could refuse an unchanged value, and the server refused the largest float in the form of its own answers.
+- A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
+  neighbour of it, and find nothing.
+- A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.
+
+**What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
+perhaps need 0.1.0 again.
+
+A saved rule with an exponent, such as `1.5e-7` in a trigger, a role, a schedule, a check, a default or a calculated field, also needs 0.2.0. LobsterDB
+0.1.0 does not open a file that had such a rule, also when the rule is gone. Write the number without an exponent when you perhaps need 0.1.0 again.
+
 ## Not released: 0.1.0
 
 The first version. It has:

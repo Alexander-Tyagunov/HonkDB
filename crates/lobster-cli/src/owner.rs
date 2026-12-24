@@ -3,10 +3,11 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::Args;
 use lobster_core::{
-    Access, Database, History, InputError, Role, Schedule, Timestamp, Trigger, Zone,
+    Access, Database, Error, History, InputError, Role, Schedule, StoreError, Timestamp, Trigger,
+    Zone,
 };
 
 use crate::history::{DEFAULT_LINES, Request, setting};
@@ -252,11 +253,25 @@ pub fn undo(db: &Database, change: u64) -> Result<()> {
     Ok(())
 }
 
+pub const DAMAGE_HELP: &str =
+    "Run `lobster check`, and read \"When a file is damaged\" in docs/backup.md";
+
+/// Says that a change in a damaged file did nothing. LobsterDB finds the damage before it writes the
+/// change to the file. The text can name pages and collections, so it is only for the owner.
+pub fn damaged(error: &Error) -> Option<String> {
+    let is_damage = matches!(error, Error::Store(StoreError::Corrupt(_)));
+    is_damage.then(|| format!("nothing was changed or purged: {error}"))
+}
+
 pub fn purge(db: &Database, collection: String, id: u64) -> Result<()> {
     let name = collection.clone();
     db.change(move |writer| {
         writer.sign(BY, None);
         writer.purge(&collection, id)
+    })
+    .map_err(|error| match damaged(&error) {
+        Some(text) => anyhow!("{text}. {DAMAGE_HELP}"),
+        None => error.into(),
     })?;
     writeln!(
         term::out(),
@@ -264,4 +279,19 @@ pub fn purge(db: &Database, collection: String, id: u64) -> Result<()> {
          its data: lobster upgrade writes a file without free space."
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nobody may think that the data is gone, and a client may not think so after another error.
+    #[test]
+    fn only_damage_says_that_nothing_was_purged() {
+        let text = damaged(&StoreError::Corrupt("a saved answer is not valid".into()).into());
+        let text = text.unwrap_or_default();
+        assert!(text.starts_with("nothing was changed or purged: "), "{text}");
+        assert!(text.ends_with("a saved answer is not valid"), "{text}");
+        assert_eq!(damaged(&StoreError::CommitUnknown.into()), None);
+    }
 }

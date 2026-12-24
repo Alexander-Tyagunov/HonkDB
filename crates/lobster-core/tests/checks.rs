@@ -110,14 +110,11 @@ fn old_records_and_new_schemas_follow_the_checks() {
     assert!(add(&test, json!({ "status": "paid" })).is_err());
 
     // The checks stay in the file.
-    let copy = std::env::temp_dir().join(format!("lobster-checks-{}", std::process::id()));
-    let _ = std::fs::remove_file(&copy);
+    let copy = test.path("copy.lobster");
     test.db.backup(&copy).unwrap();
     let db = Database::open(&copy).unwrap();
     assert_eq!(
         db.read().unwrap().catalog().collections[0].checks,
         [check("status < \"paid\"", "")]
     );
-    drop(db);
-    std::fs::remove_file(&copy).unwrap();
 }

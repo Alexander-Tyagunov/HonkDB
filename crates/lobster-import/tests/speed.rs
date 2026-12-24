@@ -5,18 +5,21 @@
 //! ```
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::hint::black_box;
 use std::time::{Duration, Instant};
-use std::{env, fs, process};
 
 use lobster_core::{Database, QueryOptions};
 use lobster_import::demo;
+use test_dir::TestDir;
 
 #[test]
 #[ignore = "it needs a release build and a quiet computer"]
 fn reads_stay_below_their_limits() {
-    let path = env::temp_dir().join(format!("lobster-speed-{}.lobster", process::id()));
-    let db = Database::create(&path).unwrap();
+    let dir = TestDir::new("speed");
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
     demo::fill(&db).unwrap();
     let query = |text: &'static str| {
         let db = &db;
@@ -45,7 +48,6 @@ fn reads_stay_below_their_limits() {
             Duration::from_millis(5),
         ),
     ];
-    fs::remove_file(&path).unwrap();
     for (name, time, limit) in times {
         println!("{name}: {time:.2?}, the limit is {limit:?}");
         assert!(time < limit, "{name}");

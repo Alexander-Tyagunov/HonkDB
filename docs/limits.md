@@ -24,3 +24,6 @@ memory.
 | A sheet to export | 1,048,575 records and 16,384 columns, as in Excel. CSV and JSON have no limit | |
 
 An import is one commit: all of the file is saved, or nothing.
+
+The step `cast … to choice … or empty` compares each text that is not in the list with the names of the list. An import with many such
+texts and a long list of choices takes longer.

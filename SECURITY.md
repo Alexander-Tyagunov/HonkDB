@@ -42,7 +42,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   the port and get the token of a client. With `--socket DIR`, the server uses a Unix socket in a folder that only its user can open. It closes
   connections of other users, and a client can check the user of the server first.
 - The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
-  take all connections of the port without a token. A socket has 64 connections that no port can take.
+  take all connections of the port without a token. The port then gives no answer until they end. A socket has 64 connections that no port can take.
+  Nobody has tested this with many addresses of other computers yet. Do that before you open a server to a network that you do not trust.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. An address that
@@ -61,6 +62,10 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   token, so a stranger cannot use it up.
 - An error has the values of a request or a record only when the client asks for them with a header.
   It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
+- A write with an `Idempotency-Key` runs once. The key belongs to one token, and nothing tells another token that it exists. Before the
+  server repeats an answer, it checks the token and its right to each collection again, and a client with a role gets no id of a
+  record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
+  HMAC-SHA256 of the request with the key as its secret. This holds only for a random key: somebody with the file can test guesses of a key such as a number.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
 ### The web app
@@ -233,6 +238,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   with `as of` in a query.
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
+- **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.
@@ -243,9 +249,10 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
 - Eight fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids and
-  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`:
+  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
 
   ```bash
+  mkdir -p fuzz/corpus/file && cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/
   cargo +nightly fuzz run file
   ```
 
