@@ -1,7 +1,7 @@
 // The window that makes a collection. It shows what the server is going to make, and then asks.
 
-import { call } from "./session.js";
-import { button, isRefused, make, makeProblem, MAYBE_SAVED, plural, showError } from "./ui.js";
+import { button, make, plural } from "./ui.js";
+import { askInSteps } from "./confirm.js";
 
 const TYPES = [["string", "Text"], ["int", "Whole number"], ["decimal", "Exact number"], ["float", "Number"],
   ["bool", "Yes or no"], ["date", "Date"], ["timestamp", "Date and time"], ["appointment", "Appointment"], ["json", "JSON"]];
@@ -60,14 +60,13 @@ class Row {
   }
 }
 
-/** Says if the page offers a new collection. The server checks each change again. */
+/** Says if the page offers changes of the structure. The server checks each change again. */
 export function canMake({ caller }) {
   return caller.role !== "read" && !caller.database_role;
 }
 
 /** Asks for a new collection. `done(name)` follows after the server saved it. */
 export function askCollection(schema, done) {
-  const request = new AbortController();
   const rows = [];
   const name = make("input", { id: "collection-name", type: "text", required: true, autocomplete: "off", spellcheck: false, placeholder: "invoices" });
   const list = make("ul", { className: "fields" });
@@ -86,71 +85,19 @@ export function askCollection(schema, done) {
   const add = button({ name: "plus", text: "Add a field", look: "quiet" }, () => addRow().name.focus());
   addRow("name");
 
-  const problem = makeProblem();
-  const next = make("button", { className: "main", id: "collection-check", textContent: "Next" });
-  const form = make("form", {}, make("label", { htmlFor: "collection-name", textContent: "Name" }), name,
-    make("h3", { textContent: "Fields" }), list, make("div", {}, add),
-    make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), next));
-  const summary = make("div", { hidden: true });
-  const dialog = make("dialog", { className: "ask form wide" },
-    make("h2", { id: "collection-title", textContent: "New collection" }), form, summary, problem);
-  dialog.setAttribute("aria-labelledby", "collection-title");
-  dialog.addEventListener("close", () => {
-    request.abort();
-    dialog.remove();
-  });
-
-  /** Sends the change. The server decides about the names, the types and the rights of the person. */
-  const send = (collection, fields, isDry) => call("/api/write",
-    { changes: [{ op: "create_collection", collection, fields }], ...(isDry && { dry_run: true }) }, request.signal);
-
-  const showSummary = (collection, fields) => {
-    const back = button({ text: "Back", look: "quiet" }, () => {
-      showError(problem, null);
-      summary.hidden = true;
-      form.hidden = false;
-      name.focus();
-    });
-    const save = button({ text: "Create collection", look: "main", id: "collection-save" }, async () => {
-      save.disabled = back.disabled = true;
-      showError(problem, null);
-      try {
-        await send(collection, fields, false);
-      } catch (error) {
-        if (request.signal.aborted) return;
-        back.disabled = false;
-        showError(problem, error);
-        if (isRefused(error)) save.disabled = false;
-        else problem.append(make("span", { textContent: MAYBE_SAVED }));
-        return;
-      }
-      dialog.close();
-      done(collection);
-    });
-    summary.replaceChildren(make("p", {}, "Creates ", make("strong", { textContent: collection }), ` with ${plural(fields.length, "field")}:`),
-      make("dl", {}, ...rows.flatMap((row, i) => [make("dt", { textContent: fields[i].name }), make("dd", { textContent: row.text })])),
-      make("p", { className: "note", textContent: "Nothing is saved yet. This page cannot delete a collection later." }),
-      make("footer", {}, back, save));
-    form.hidden = true;
-    summary.hidden = false;
-    save.focus();
-  };
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    showError(problem, null);
-    next.disabled = true;
-    const [collection, fields] = [name.value.trim(), rows.map((row) => row.field)];
-    try {
-      await send(collection, fields, true);
-      showSummary(collection, fields);
-    } catch (error) {
-      if (!request.signal.aborted) showError(problem, error);
-    } finally {
-      next.disabled = false;
-    }
-  });
-  document.body.append(dialog);
-  dialog.showModal();
+  /** The fields in words, from the same moment as the change. */
+  let texts = [];
+  askInSteps({ id: "collection", title: "New collection", action: "Create collection",
+    parts: [make("label", { htmlFor: "collection-name", textContent: "Name" }), name,
+      make("h3", { textContent: "Fields" }), list, make("div", {}, add)],
+    changes: () => {
+      texts = rows.map(({ text }) => text);
+      return [{ op: "create_collection", collection: name.value.trim(), fields: rows.map(({ field }) => field) }];
+    },
+    describe: ([{ collection, fields }]) => [
+      make("p", {}, "Creates ", make("strong", { textContent: collection }), ` with ${plural(fields.length, "field")}:`),
+      make("dl", {}, ...fields.flatMap((field, i) => [make("dt", { textContent: field.name }), make("dd", { textContent: texts[i] })])),
+      make("p", { className: "note", textContent: "Nothing is saved yet. This page cannot delete a collection later." })],
+    done: ([{ collection }]) => done(collection) });
   name.focus();
 }

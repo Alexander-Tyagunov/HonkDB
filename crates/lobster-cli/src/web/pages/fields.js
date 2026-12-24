@@ -1,7 +1,8 @@
 // The window that changes the choices of a field, or gives an exact number a currency.
 
 import { call } from "./session.js";
-import { button, isRefused, make, makeProblem, MAYBE_SAVED, plural, showError } from "./ui.js";
+import { make, plural, showError } from "./ui.js";
+import { askInSteps, sameAs } from "./confirm.js";
 
 /** A text field with more values than this is not a list of choices. */
 const MOST_VALUES = 20;
@@ -15,25 +16,11 @@ const read = async (query, params, signal) => (await call("/api/query", { query,
 
 /** Asks for the change. `done()` follows after the server saved it. */
 export function askFields(schema, collection, done) {
-  const request = new AbortController();
-  const { signal } = request;
   const fields = changeable(schema, collection);
   const select = make("select", { id: "field" }, ...fields.map(({ name }) => make("option", { value: name, textContent: name })));
   const label = make("label", { htmlFor: "field-text" });
   const place = make("div", {});
   const instead = make("div", {});
-  const problem = makeProblem();
-  const next = make("button", { className: "main", id: "field-check", textContent: "Next" });
-  const form = make("form", {}, make("label", { htmlFor: "field", textContent: "Field" }), select, label, place, instead,
-    make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), next));
-  const summary = make("div", { hidden: true });
-  const dialog = make("dialog", { className: "ask form wide" },
-    make("h2", { id: "field-title", textContent: `Choices and currency in ${collection}` }), form, summary, problem);
-  dialog.setAttribute("aria-labelledby", "field-title");
-  dialog.addEventListener("close", () => {
-    request.abort();
-    dialog.remove();
-  });
 
   let field;
   let input;
@@ -58,6 +45,37 @@ export function askFields(schema, collection, done) {
     instead.replaceChildren(...[...replace].map(([name, list]) => make("label", {}, `Records with "${name}" get `, list)));
   };
 
+  const changes = () => {
+    const change = { collection, field: field.name };
+    if (field.type === "decimal") return [{ op: "set_currency", ...change, currency: input.value.trim().toUpperCase() }];
+    const given = [...replace].map(([name, { value }]) => [name, value === "null" ? null : value.slice(2)]);
+    return [{ op: "set_choices", ...change, choices: names(), ...(given.length && { replace: Object.fromEntries(given) }) }];
+  };
+
+  /** What the change does, in words. The server does not list the records that a new list changes. */
+  const describe = async ([change]) => {
+    const { type, choices: old = [] } = fields.find(({ name }) => name === change.field);
+    const lines = [];
+    if (change.currency) {
+      lines.push(`${change.field} becomes an amount in ${change.currency}. The numbers stay as they are.`);
+    } else {
+      lines.push(`${change.field} ${type === "string" ? "accepts only these texts" : "has these choices"}: ${change.choices.join(", ")}.`);
+      const added = change.choices.filter((name) => !old.includes(name));
+      if (old.length && added.length) lines.push(`New: ${added.join(", ")}.`);
+    }
+    for (const [name, value] of Object.entries(change.replace ?? {})) {
+      const [[count]] = await read(`${collection} | where ${change.field} = $old | agg n = count()`, { old: name }, signal);
+      const records = plural(Number(count), "record");
+      lines.push(`${records} with "${name}" ${Number(count) === 1 ? "gets" : "get"} ${value === null ? "no value" : `"${value}"`}.`);
+    }
+    return [make("ul", {}, ...lines.map((textContent) => make("li", { textContent }))),
+      make("p", { className: "note", textContent: "Nothing is saved yet." })];
+  };
+
+  const { signal, problem } = askInSteps({ id: "field", title: `Choices and currency in ${collection}`, action: "Save the change",
+    parts: [make("label", { htmlFor: "field", textContent: "Field" }), select, label, place, instead],
+    changes, describe, check: sameAs(schema, collection, done), done });
+
   const draw = async () => {
     const mine = (field = fields.find(({ name }) => name === select.value));
     replace = new Map();
@@ -80,75 +98,5 @@ export function askFields(schema, collection, done) {
     if (field === mine && !input.value && rows.length <= MOST_VALUES) input.value = rows.map(([value]) => value).join("\n");
   };
   select.addEventListener("change", draw);
-
-  const changeOf = () => {
-    const change = { collection, field: field.name };
-    if (field.type === "decimal") return { op: "set_currency", ...change, currency: input.value.trim().toUpperCase() };
-    const given = [...replace].map(([name, { value }]) => [name, value === "null" ? null : value.slice(2)]);
-    return { op: "set_choices", ...change, choices: names(), ...(given.length && { replace: Object.fromEntries(given) }) };
-  };
-
-  /** What the change does, in words. The server does not list the records that a new list changes. */
-  const describe = async (change) => {
-    if (change.currency) return [`${field.name} becomes an amount in ${change.currency}. The numbers stay as they are.`];
-    const old = field.choices ?? [];
-    const lines = field.type === "string" ? [`${field.name} accepts only these texts: ${change.choices.join(", ")}.`]
-      : [`${field.name} has these choices: ${change.choices.join(", ")}.`];
-    const added = change.choices.filter((name) => !old.includes(name));
-    if (old.length && added.length) lines.push(`New: ${added.join(", ")}.`);
-    for (const [name, value] of Object.entries(change.replace ?? {})) {
-      const [[count]] = await read(`${collection} | where ${field.name} = $old | agg n = count()`, { old: name }, signal);
-      const records = plural(Number(count), "record");
-      lines.push(`${records} with "${name}" ${Number(count) === 1 ? "gets" : "get"} ${value === null ? "no value" : `"${value}"`}.`);
-    }
-    return lines;
-  };
-
-  const showSummary = (change, lines) => {
-    const back = button({ text: "Back", look: "quiet" }, () => {
-      showError(problem, null);
-      summary.hidden = true;
-      form.hidden = false;
-      input.focus();
-    });
-    const save = button({ text: "Save the change", look: "main", id: "field-save" }, async () => {
-      save.disabled = back.disabled = true;
-      showError(problem, null);
-      try {
-        await call("/api/write", { changes: [change] }, signal);
-      } catch (error) {
-        if (signal.aborted) return;
-        back.disabled = false;
-        showError(problem, error);
-        if (isRefused(error)) save.disabled = false;
-        else problem.append(make("span", { textContent: MAYBE_SAVED }));
-        return;
-      }
-      dialog.close();
-      done();
-    });
-    summary.replaceChildren(make("ul", {}, ...lines.map((textContent) => make("li", { textContent }))),
-      make("p", { className: "note", textContent: "Nothing is saved yet." }), make("footer", {}, back, save));
-    form.hidden = true;
-    summary.hidden = false;
-    save.focus();
-  };
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    showError(problem, null);
-    next.disabled = true;
-    const change = changeOf();
-    try {
-      await call("/api/write", { changes: [change], dry_run: true }, signal);
-      showSummary(change, await describe(change));
-    } catch (error) {
-      if (!signal.aborted) showError(problem, error);
-    } finally {
-      next.disabled = false;
-    }
-  });
-  document.body.append(dialog);
-  dialog.showModal();
   draw();
 }

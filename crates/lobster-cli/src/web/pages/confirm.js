@@ -1,0 +1,103 @@
+// A window that changes the structure in two steps: a form, and then what the server is going to do.
+
+import { call } from "./session.js";
+import { button, isRefused, make, makeProblem, MAYBE_SAVED, showError } from "./ui.js";
+
+/** The definition of a collection as a text. The number of its records is not a part of it. */
+function definition(collections, name) {
+  const found = collections.find((one) => one.name === name);
+  return JSON.stringify({ ...found, count: null });
+}
+
+/**
+ * Gives a check for a window that replaces a whole list, for example all rules of a field. It throws
+ * when the collection is not the one that the window shows, so that no change of another person gets
+ * lost. `refresh()` then reads the new one for the next window.
+ */
+export function sameAs(schema, collection, refresh) {
+  const shown = definition(schema.collections, collection);
+  return async (signal) => {
+    const { collections } = await call("/api/schema", {}, signal);
+    if (definition(collections, collection) === shown) return;
+    refresh();
+    throw Object.assign(new Error(`The structure of ${collection} changed in the meantime. Nothing was saved.`),
+      { hint: "Close this window and open it again to see the change." });
+  };
+}
+
+/**
+ * Opens the window. `parts` is the form, and `changes()` makes the changes from it. After the server
+ * checked them, `describe(changes)` gives the elements that show them. `check(signal)` can stop both
+ * steps. `done(changes)` follows after the save.
+ */
+export function askInSteps({ id, title, action, parts, changes, describe, check = () => {}, done }) {
+  const request = new AbortController();
+  const { signal } = request;
+  let isSaving = false;
+  const problem = makeProblem();
+  const next = make("button", { className: "main", id: `${id}-check`, textContent: "Next" });
+  const form = make("form", {}, ...parts,
+    make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), next));
+  const summary = make("div", { hidden: true });
+  const dialog = make("dialog", { className: "ask form wide" }, make("h2", { id: `${id}-title`, textContent: title }), form, summary, problem);
+  dialog.setAttribute("aria-labelledby", `${id}-title`);
+  // The person must see the answer of a save.
+  dialog.addEventListener("cancel", (event) => isSaving && event.preventDefault());
+  dialog.addEventListener("close", () => {
+    request.abort();
+    dialog.remove();
+  });
+
+  const show = (list, elements) => {
+    const back = button({ text: "Back", look: "quiet" }, () => {
+      showError(problem, null);
+      summary.hidden = true;
+      form.hidden = false;
+      form.querySelector("input, textarea, select")?.focus();
+    });
+    const save = button({ text: action, look: "main", id: `${id}-save` }, async () => {
+      save.disabled = back.disabled = isSaving = true;
+      showError(problem, null);
+      let isSent = false;
+      try {
+        await check(signal);
+        isSent = true;
+        // Exactly the changes that the person saw.
+        await call("/api/write", { changes: list }, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        back.disabled = isSaving = false;
+        showError(problem, error);
+        if (!isSent || isRefused(error)) save.disabled = false;
+        else problem.append(make("span", { textContent: MAYBE_SAVED }));
+        return;
+      }
+      dialog.close();
+      done(list);
+    });
+    summary.replaceChildren(...elements, make("footer", {}, back, save));
+    form.hidden = true;
+    summary.hidden = false;
+    save.focus();
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    showError(problem, null);
+    next.disabled = true;
+    try {
+      const list = changes();
+      await check(signal);
+      await call("/api/write", { changes: list, dry_run: true }, signal);
+      const elements = await describe(list);
+      if (!signal.aborted) show(list, elements);
+    } catch (error) {
+      if (!signal.aborted) showError(problem, error);
+    } finally {
+      next.disabled = false;
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  return { signal, problem };
+}

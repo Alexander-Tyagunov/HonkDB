@@ -144,6 +144,36 @@ test("a removed choice needs a new one, and nothing changes before the yes", asy
   assert.equal(type, "money EUR");
 });
 
+test("a change of the choices never replaces a newer one of another person", async () => {
+  const page = await signIn("anna");
+  const list = (choices) => ({ op: "set_choices", collection: "seats", field: "kind", choices });
+  assert.equal(await write(page, [{ op: "create_collection", collection: "seats", fields: [{ name: "kind", type: "choice [a, b]" }] }]), "saved");
+  await page.goto(app.found);
+  await page.wait('[data-collection="seats"]');
+  await page.click('[data-collection="seats"]');
+  await page.wait('[aria-label="Records of seats"]');
+  await page.click("#fields");
+  await page.wait("#field-text");
+  const type = (text) => page.run((text) => {
+    const input = document.querySelector("#field-text");
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  }, text);
+  await type("a\nb\nmine");
+  await page.click("#field-check");
+  await page.wait("#field-save");
+  // The other person saves between the check and the save.
+  assert.equal(await write(page, [list(["a", "b", "theirs"])]), "saved");
+  await page.click("#field-save");
+  await page.wait("dialog .problem:not([hidden])");
+  assert.match(await page.text("dialog .problem"), /changed in the meantime\. Nothing was saved/);
+  const choices = await page.run(async () => {
+    const { call } = await import("/session.js");
+    return (await call("/api/schema")).collections.find(({ name }) => name === "seats").fields[0].choices;
+  });
+  assert.deepEqual(choices, ["a", "b", "theirs"]);
+});
+
 test("WEB-17: a person who can only read cannot change a field", async () => {
   const page = await signIn("bo");
   assert.equal(await page.run(() => document.querySelector("#fields")), null);
