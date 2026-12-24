@@ -83,6 +83,40 @@ fn a_float_is_the_same_in_a_record_a_parameter_and_an_expected_value() {
     }
 }
 
+#[test]
+fn a_query_can_have_a_number_with_an_exponent() {
+    let test = TestDb::new("floats-exponent");
+    let mut w = test.db.write().unwrap();
+    w.create_collection("parts", vec![Field::new("n", Type::Float)]).unwrap();
+    for text in ["1.7976931348623157e308", "5e-324", "1500", "-0.0025"] {
+        w.insert_json("parts", &object(&format!(r#"{{"n":{text}}}"#))).unwrap();
+    }
+    w.commit().unwrap();
+    for (number, id) in [
+        ("1.7976931348623157e308", 1),
+        ("5e-324", 2),
+        ("1.5e3", 3),
+        ("15E+2", 3),
+        ("1_500e0", 3),
+        ("-2.5e-3", 4),
+    ] {
+        let query = format!("parts | where n = {number} | select id");
+        assert_eq!(ids(&test, &query, Params::default()), [Value::Int(id)], "{number}");
+    }
+    // The digits of an answer need a point here.
+    let digits = format!("{}", f64::MAX);
+    let query = format!("parts | where n = {digits}.0 | select id");
+    assert_eq!(ids(&test, &query, Params::default()), [Value::Int(1)]);
+    for number in [digits.as_str(), "1e309", &format!("{digits}0.5")] {
+        let error = test.error(&format!("parts | where n = {number}"));
+        assert!(error.contains("is too large"), "{number}: {error}");
+    }
+    for wrong in ["n = 1e", "n = 1e+", "n = 1ex", "n = 1e5x"] {
+        test.error(&format!("parts | where {wrong}"));
+    }
+    test.error("parts | take 1e1");
+}
+
 /// A number in the text of a query is a decimal first. From about nine million, that has more
 /// digits than a float.
 #[test]
