@@ -27,23 +27,29 @@ export class Failure extends Error {
 }
 
 /** The server is gone. The page sends nothing more: another program can have the port now. */
-function lose(path) {
+function lose(wasWrite) {
   if (!isLost && !isLeaving) {
     isLost = true;
     proof = "";
-    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite: path === "/api/write" } }));
+    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
   }
   return new Failure(0);
 }
 
+/** Sends a request. A `Blob` goes out as it is, and `isWrite` marks one that can save something. */
 async function send(path, body, signal) {
   if (isLost) throw new Failure(0);
+  const isFile = body instanceof Blob;
+  const isWrite = path === "/api/write" || Boolean(body.isWrite);
   let answer;
   try {
     answer = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Lobster-Proof": proof },
-      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": isFile ? "application/octet-stream" : "application/json",
+        "X-Lobster-Proof": proof,
+      },
+      body: isFile ? body : JSON.stringify(body),
       cache: "no-store",
       redirect: "error",
       signal,
@@ -51,10 +57,10 @@ async function send(path, body, signal) {
   } catch (error) {
     // The page stopped this request, for example because a newer one replaces it.
     if (signal?.aborted) throw error;
-    throw lose(path);
+    throw lose(isWrite);
   }
   // This address belongs to an earlier start of the program.
-  if (answer.status === 421) throw lose(path);
+  if (answer.status === 421) throw lose(isWrite);
   if (!answer.ok) {
     throw new Failure(answer.status, await answer.json().catch(() => null));
   }
@@ -65,7 +71,7 @@ async function read(path, body, signal, kind = "json") {
   return (await send(path, body, signal))[kind]();
 }
 
-/** Sends a request of a person who is signed in. Returns the answer: "json" or "text". */
+/** Sends a request of a person who is signed in. Returns the answer: "json", "text" or "blob". */
 export async function call(path, body = {}, signal, kind) {
   if (performance.now() - proofStart > RENEW) await resume();
   try {

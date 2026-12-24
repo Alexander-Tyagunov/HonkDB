@@ -5,6 +5,7 @@ import { button, icon, make, plural, showError } from "./ui.js";
 import { Grid } from "./grid.js";
 import { Rows } from "./rows.js";
 import { changesOf } from "./history.js";
+import { askExport } from "./export.js";
 import { columnsOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
@@ -72,6 +73,8 @@ export class Records {
       make("button", { className: "quiet", title: FILTER }, icon("funnel"), "Filter"), this.all,
       button({ name: "terminal", text: "Edit as query", title: "Opens this list as a query that you can change." },
         () => go.query(this.query)),
+      button({ name: "export", title: "Export these records as a file" },
+        () => askExport(this.query, this.collection)),
       button({ name: "reload", title: RELOAD }, () => this.load(true)), this.count);
     line.addEventListener("submit", (event) => {
       event.preventDefault();

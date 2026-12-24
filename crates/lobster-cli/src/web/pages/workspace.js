@@ -6,6 +6,7 @@ import { Records } from "./records.js";
 import { Query } from "./query.js";
 import { History } from "./history.js";
 import { Charts } from "./charts.js";
+import { Import } from "./import.js";
 import { askNewPassword } from "./password.js";
 import { Scene } from "./scene.js";
 
@@ -33,12 +34,14 @@ export class Workspace {
       () => this.#query());
     this.past = button({ name: "clock", text: "History", title: "Every saved change, with who made it and when." },
       () => this.#history());
+    this.bring = button({ name: "import", text: "Import a file", title: "Reads Excel, CSV and JSON. You see everything before it is saved." },
+      () => this.#import());
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
     const out = button({ name: "out", text: "Sign out", id: "sign-out" }, leave);
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
-      go, this.ask, this.past, make("h2", { textContent: "Collections" }), this.list,
+      go, this.ask, this.past, this.bring, make("h2", { textContent: "Collections" }), this.list,
       make("div", { className: "foot" }, this.zone,
         make("p", { id: "who", textContent: `Signed in as ${name}` }),
         button({ name: "key", text: "Change password" }, () => askNewPassword(name, renew)), out));
@@ -90,6 +93,8 @@ export class Workspace {
       this.#screen.input.value = text;
     } else if (screen === "history") {
       await this.#history();
+    } else if (screen === "import") {
+      this.#import();
     } else if (!this.#schema.has(collection)) {
       return false;
     } else {
@@ -118,7 +123,7 @@ export class Workspace {
     this.#drawSide();
     if (this.#screen !== screen) return;
     screen.schema = this.#schema;
-    await screen.load(true);
+    await screen.load?.(true);
   }
 
   async #history() {
@@ -126,6 +131,11 @@ export class Workspace {
     const screen = new History(this.#schema, this.#go);
     this.#put(screen, "History", this.past);
     await screen.load();
+  }
+
+  #import() {
+    if (!this.#schema) return;
+    this.#put(new Import(this.#schema, this.#go), "Import a file", this.bring);
   }
 
   /** Stops all requests, before another page replaces this one. */
@@ -139,7 +149,8 @@ export class Workspace {
     // It stops like a screen, when another one replaces it.
     this.#screen = new Scene();
     this.content.replaceChildren(make("div", { className: "empty" }, this.#screen.element,
-      make("p", { textContent: "This database has no collection that you can see." })));
+      make("p", { textContent: "This database has no collection that you can see." }),
+      button({ name: "import", text: "Import a file", look: "main" }, () => this.#import())));
   }
 
   #put(screen, title, current) {

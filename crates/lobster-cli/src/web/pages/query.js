@@ -4,6 +4,7 @@ import { call } from "./session.js";
 import { button, make, plural, separated, showError } from "./ui.js";
 import { Grid } from "./grid.js";
 import { FixedRows } from "./rows.js";
+import { askExport } from "./export.js";
 import { columnsOf, isNumber, show } from "./schema.js";
 
 /** A person cannot read more, and each row needs memory in the tab. */
@@ -48,9 +49,13 @@ export class Query {
     this.grid.element.hidden = true;
     const run = button({ name: "play", text: "Run query", look: "main", title: "Cmd or Ctrl and Enter" },
       () => this.run());
+    const save = button({ name: "export", text: "Export", title: "Writes all rows of this query to a file." }, () => {
+      const query = this.input.value.trim();
+      if (query) askExport(query, query.match(/^[\p{L}\p{N}_]+/u)?.[0] ?? "result");
+    });
     this.element = make("section", { className: "records" },
       make("p", { className: "note", textContent: "Reads your data and never changes it." }),
-      this.input, make("div", { className: "filter" }, run, this.status), this.error, this.examples,
+      this.input, make("div", { className: "filter" }, run, save, this.status), this.error, this.examples,
       this.grid.element);
   }
 

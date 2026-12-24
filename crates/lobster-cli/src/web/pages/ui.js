@@ -1,5 +1,8 @@
 // Small parts that all screens share.
 
+/** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
+export const unsaved = new Set();
+
 /** Makes an element. A text always stays a text: nothing here reads HTML. */
 export function make(name, values = {}, ...children) {
   const element = Object.assign(document.createElement(name), values);
@@ -47,4 +50,11 @@ export function showError(place, failure) {
   if (!failure) return;
   place.append(make("span", { textContent: failure.message }));
   if (failure.hint) place.append(make("span", { className: "hint", textContent: failure.hint }));
+}
+
+/** A place for an error, which a screen reader reads at once. */
+export function makeProblem() {
+  const place = make("p", { className: "problem", hidden: true });
+  place.setAttribute("role", "alert");
+  return place;
 }

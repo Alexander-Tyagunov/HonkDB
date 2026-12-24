@@ -1,6 +1,6 @@
 import { call, canSignIn, forget, resume, signIn, signOut } from "./session.js";
 import { Scene } from "./scene.js";
-import { make } from "./ui.js";
+import { make, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
@@ -25,8 +25,7 @@ function gate(...children) {
   return make("div", { className: "gate" }, make("div", {}, ...children));
 }
 
-/** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
-export const unsaved = new Set();
+export { unsaved };
 addEventListener("beforeunload", (event) => {
   if (unsaved.size) event.preventDefault();
 });
