@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=target/release-$version
-# Debian 12 is old enough for the libraries of most Linux systems from 2023 on. Each platform has its
+# A program from Debian 12 needs glibc 2.34, which most Linux systems from 2022 on have. Each platform has its
 # own number, because Docker keeps only one platform for the number of the complete image.
 image=rust:1.100.1-slim-bookworm
 arm64=$image@sha256:032561515e852b73703d9195de6fcbfb134a29048eaa822950c67df83c1453a3
@@ -111,10 +111,11 @@ sign() {
 
 verify() {
     cd "$1"
-    shasum -a 256 -c SHA256SUMS
     if test -n "${2:-}"; then
         ssh-keygen -Y verify -f "$2" -I "$signer" -n "$signer" -s SHA256SUMS.sig <SHA256SUMS
-    else
+    fi
+    shasum -a 256 -c SHA256SUMS
+    if test -z "${2:-}"; then
         echo "the checksums are right, but without the list of signers this does not show who made them"
     fi
 }

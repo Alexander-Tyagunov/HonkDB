@@ -96,7 +96,7 @@ account.
 | X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
 | X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes before a release (`FUZZ_SECONDS=600 scripts/check-all.sh fuzz`), and one run until 30 minutes give no new coverage | December 2026, 30 minutes for each target without a finding: 3.2 million files, 18.2 million queries, 1.4 million imports, 9.7 million lists of changes | part: coverage still grew at the end |
 | X9 | T | An independent review of the network protocol, the tokens and each cryptographic design | [review of the server](reviews/server.md), by an AI agent that did not write the code | part: no person from outside |
-| X10 | R | Releases have checksums, a signature, a list of components (SBOM) and a build record | release job | open |
+| X10 | R | Releases have checksums, a signature, a list of components (SBOM) and a build record | `scripts/release.sh`, tried with a trial key: a changed file, changed checksums and another key all fail. Two builds gave the same program for Linux on ARM. See [releases.md](releases.md) | part: the owner must make the real key |
 
 No database is impossible to break. `SECURITY.md` says what we defend against, and what we do not.
 

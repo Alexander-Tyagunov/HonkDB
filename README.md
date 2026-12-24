@@ -73,7 +73,7 @@ history shop.lobster` shows who changed what, and `lobster undo shop.lobster 12`
 `lobster file put` and `lobster file get` move a PDF or a photo in and out of a record.
 While the app has the file open, these commands cannot use it.
 
-More: [back up and restore](docs/backup.md), [limits](docs/limits.md).
+More: [back up and restore](docs/backup.md), [limits](docs/limits.md), [releases](docs/releases.md).
 
 ## Security
 
