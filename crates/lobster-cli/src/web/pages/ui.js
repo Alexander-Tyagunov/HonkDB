@@ -3,6 +3,31 @@
 /** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
 export const unsaved = new Set();
 
+/** Asks before an edit gets lost. Returns true when the person can go on. */
+export function mayLeave() {
+  if (!unsaved.size) return true;
+  return new Promise((done) => {
+    let isLeaving = false;
+    const stay = button({ text: "Stay here", look: "main" }, () => dialog.close());
+    const leave = button({ text: "Leave without saving", look: "quiet" }, () => {
+      isLeaving = true;
+      dialog.close();
+    });
+    const dialog = make("dialog", { className: "ask", id: "leave" },
+      make("h2", { id: "leave-title", textContent: "This is not saved yet" }),
+      make("ul", {}, ...[...unsaved].map((name) => make("li", { textContent: name }))),
+      make("footer", {}, leave, stay));
+    dialog.setAttribute("aria-labelledby", "leave-title");
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      done(isLeaving);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    stay.focus();
+  });
+}
+
 /** Makes an element. A text always stays a text: nothing here reads HTML. */
 export function make(name, values = {}, ...children) {
   const element = Object.assign(document.createElement(name), values);

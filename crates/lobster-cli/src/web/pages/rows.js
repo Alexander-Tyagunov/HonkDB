@@ -12,6 +12,9 @@ export class Rows {
   /** Called when more rows are there, and when a request failed. */
   onChange = () => {};
   onError = () => {};
+  /** Called when two parts of the list come from different times. */
+  onStale = () => {};
+  #state = null;
   /** The pages, the one that was used last at the end. */
   #pages = new Map();
   #requests = new Map();
@@ -69,8 +72,11 @@ export class Rows {
     this.#requests.set(page, request);
     try {
       const query = `${this.query} | skip ${page * PAGE} | take ${PAGE} | select ${this.select}`;
-      const { rows } = await call("/api/query", { query }, request.signal);
+      const { rows, state } = await call("/api/query", { query }, request.signal);
       if (this.#isStopped) return;
+      // A person with a role of the database gets no state.
+      if (state && this.#state && state !== this.#state) this.onStale();
+      this.#state ??= state;
       this.#pages.set(page, rows);
       if (this.#pages.size > MAX_PAGES) this.#pages.delete(this.#pages.keys().next().value);
     } finally {

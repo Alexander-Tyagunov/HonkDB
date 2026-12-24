@@ -4,23 +4,28 @@ import { call } from "./session.js";
 
 /** Reads the collections, their numbers of records and the time zone. */
 export async function readSchema() {
-  const text = await call("/api/describe", {}, undefined, "text");
-  const collections = [];
-  let zone = "UTC";
-  for (const line of text.split("\n")) {
-    const found = line.match(/^([^\s(]+) \((?:(\d+) records|only the records that your role shows)\)$/);
-    if (found) collections.push({ name: found[1], count: found[2] ?? null });
-    zone = line.match(/^time zone: (\S+)/)?.[1] ?? zone;
-  }
-  return new Schema(collections, zone);
+  const { collections, zone, caller } = await call("/api/schema");
+  return new Schema(collections, zone, caller);
 }
 
 class Schema {
   #columns = new Map();
 
-  constructor(collections, zone) {
+  constructor(collections, zone, caller) {
     this.collections = collections;
     this.zone = zone;
+    this.caller = caller;
+  }
+
+  /** The stored fields of a collection, with their rules. */
+  fields(collection) {
+    return this.collections.find(({ name }) => name === collection)?.fields ?? [];
+  }
+
+  /** Says if the page shows buttons to edit. The server checks each write again. */
+  canWrite(collection) {
+    const access = this.collections.find(({ name }) => name === collection)?.access;
+    return this.caller.role !== "read" && access === "write";
   }
 
   has(name) {

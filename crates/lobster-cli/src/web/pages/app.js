@@ -60,9 +60,11 @@ addEventListener("lobster-lost", showLost);
 addEventListener("lobster-signed-out", ({ detail }) => {
   if (!workspace) return;
   earlier = { name: workspace.name, place: workspace.place };
+  // The data leaves the page now, so the person must know what is gone.
+  const lost = unsaved.size ? ` Not saved: ${[...unsaved].join(", ")}.` : "";
   forget();
   const isPlanted = detail.code === "cookies_changed";
-  showSignIn(isPlanted ? detail.message : "Your session ended. Sign in again.");
+  showSignIn((isPlanted ? detail.message : "Your session ended. Sign in again.") + lost);
 });
 
 function showSignIn(message = "") {

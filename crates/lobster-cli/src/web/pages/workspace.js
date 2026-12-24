@@ -1,6 +1,6 @@
 // The frame around all screens: the collections at the side, and one screen next to them.
 
-import { button, icon, make, separated, showError } from "./ui.js";
+import { button, icon, make, mayLeave, separated, showError } from "./ui.js";
 import { readSchema } from "./schema.js";
 import { Records } from "./records.js";
 import { Query } from "./query.js";
@@ -18,7 +18,7 @@ export class Workspace {
   #abort = new AbortController();
   /** How a screen opens another one. */
   #go = {
-    record: (collection, id) => this.#record(collection, id),
+    record: (collection, id) => this.#leave(() => this.#record(collection, id)),
     query: (text) => this.#query(text),
     changed: () => this.#changed(),
     browse: (collection, filter) => this.#open(collection, filter),
@@ -31,20 +31,20 @@ export class Workspace {
       () => this.#find());
     go.append(make("kbd", { textContent: IS_MAC ? "Cmd K" : "Ctrl K" }));
     this.ask = button({ name: "terminal", text: "Ask a query", title: "Reads your data and never changes it." },
-      () => this.#query());
+      () => this.#leave(() => this.#query()));
     this.past = button({ name: "clock", text: "History", title: "Every saved change, with who made it and when." },
-      () => this.#history());
+      () => this.#leave(() => this.#history()));
     this.bring = button({ name: "import", text: "Import a file", title: "Reads Excel, CSV and JSON. You see everything before it is saved." },
-      () => this.#import());
+      () => this.#leave(() => this.#import()));
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
-    const out = button({ name: "out", text: "Sign out", id: "sign-out" }, leave);
+    const out = button({ name: "out", text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
       go, this.ask, this.past, this.bring, make("h2", { textContent: "Collections" }), this.list,
       make("div", { className: "foot" }, this.zone,
         make("p", { id: "who", textContent: `Signed in as ${name}` }),
-        button({ name: "key", text: "Change password" }, () => askNewPassword(name, renew)), out));
+        button({ name: "key", text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out));
     this.side.setAttribute("aria-label", "Collections and screens");
     this.title = make("h1", { id: "title" });
     this.tabs = make("div", { className: "tabs", hidden: true });
@@ -85,6 +85,11 @@ export class Workspace {
     else this.#showEmpty();
   }
 
+  /** Goes to another screen, unless the person wants to keep an edit. */
+  async #leave(go) {
+    if (await mayLeave()) await go();
+  }
+
   /** Returns false when this place does not exist any more. */
   async #return({ screen, collection, filter, text }) {
     if (screen === "query") {
@@ -107,7 +112,7 @@ export class Workspace {
     const current = this.list.querySelector("[aria-current]")?.dataset.collection;
     this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
     this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
-      const entry = button({ name: "layers", text: name }, () => this.#open(name));
+      const entry = button({ name: "layers", text: name }, () => this.#leave(() => this.#open(name)));
       entry.dataset.collection = name;
       if (name === current) entry.setAttribute("aria-current", "page");
       if (count !== null) entry.append(make("span", { className: "count", textContent: separated(count) }));
@@ -171,9 +176,9 @@ export class Workspace {
     this.tabs.hidden = !collection;
     if (!collection) return;
     const isRecords = screen instanceof Records;
-    const records = button({ name: "table", text: "Records" }, () => isRecords || this.#open(collection));
+    const records = button({ name: "table", text: "Records" }, () => isRecords || this.#leave(() => this.#open(collection)));
     const charts = button({ name: "bars", text: "Charts", title: "Draws what the numbers of this collection say." },
-      () => isRecords && this.#charts(collection));
+      () => isRecords && this.#leave(() => this.#charts(collection)));
     records.setAttribute("aria-pressed", String(isRecords));
     charts.setAttribute("aria-pressed", String(!isRecords));
     this.tabs.replaceChildren(records, charts);
@@ -226,7 +231,7 @@ export class Workspace {
     let at = 0;
     const open = (name) => {
       dialog.close();
-      if (name) this.#open(name);
+      if (name) this.#leave(() => this.#open(name));
     };
     const draw = () => {
       const text = input.value.trim().toLowerCase();

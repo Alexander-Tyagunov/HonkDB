@@ -1,11 +1,12 @@
 // The records of one collection: a filter, a table, and one open record at the side.
 
 import { call } from "./session.js";
-import { button, icon, make, plural, showError } from "./ui.js";
+import { button, icon, make, mayLeave, plural, showError } from "./ui.js";
 import { Grid } from "./grid.js";
 import { Rows } from "./rows.js";
 import { changesOf } from "./history.js";
 import { askExport } from "./export.js";
+import { Editor } from "./edit.js";
 import { columnsOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
@@ -46,6 +47,7 @@ export class Records {
   #sort = null;
   #rows = null;
   #turn = 0;
+  #editor = null;
 
   /** `go` opens other screens: `go.record(collection, id)` and `go.query(text)`. */
   constructor(schema, collection, go, filter = "") {
@@ -54,7 +56,9 @@ export class Records {
     this.collection = collection;
     this.go = go;
     this.grid = new Grid(`Records of ${collection}`);
-    this.grid.onOpen = (row) => this.open(row[0]);
+    this.grid.onOpen = async (row) => {
+      if (await mayLeave()) this.open(row[0]);
+    };
     this.grid.onSort = (name) => this.#sortBy(name);
     this.input = make("input", { id: "filter", type: "text", spellcheck: false, autocomplete: "off",
       title: FILTER, value: filter });
@@ -68,6 +72,10 @@ export class Records {
       this.#apply();
     });
     this.all.hidden = true;
+    this.stale = make("p", { className: "stale", hidden: true },
+      "Somebody changed the data while you read this list. Its rows can come from different times.",
+      button({ name: "reload", text: "Load it again", look: "quiet" }, () => this.load(true)));
+    this.stale.setAttribute("role", "status");
     const line = make("form", { className: "filter" },
       make("label", { htmlFor: "filter", className: "note", textContent: "Show where" }), this.input,
       make("button", { className: "quiet", title: FILTER }, icon("funnel"), "Filter"), this.all,
@@ -76,12 +84,17 @@ export class Records {
       button({ name: "export", title: "Export these records as a file" },
         () => askExport(this.query, this.collection)),
       button({ name: "reload", title: RELOAD }, () => this.load(true)), this.count);
+    if (schema.canWrite(collection)) {
+      line.append(button({ name: "plus", text: "Add a record", look: "main", id: "add" }, async () => {
+        if (await mayLeave()) this.#edit(null);
+      }));
+    }
     line.addEventListener("submit", (event) => {
       event.preventDefault();
       this.#apply();
     });
     this.panel = make("aside", { className: "panel", hidden: true });
-    this.element = make("section", { className: "records" }, line, this.error,
+    this.element = make("section", { className: "records" }, line, this.error, this.stale,
       make("div", { className: "split" }, this.grid.element, this.panel));
   }
 
@@ -132,6 +145,8 @@ export class Records {
       this.#rows?.stop();
       rows = this.#rows = new Rows(this.query, select);
       rows.onError = (error) => showError(this.error, error);
+      this.stale.hidden = true;
+      rows.onStale = () => (this.stale.hidden = turn !== this.#turn);
       await rows.start();
       if (turn !== this.#turn) return undefined;
       this.grid.show(columns, rows, { sorted: this.#sort, keep });
@@ -150,10 +165,13 @@ export class Records {
 
   /** Shows one record at the side. */
   async open(id) {
+    this.#editor?.stop();
+    this.#editor = null;
     this.shown = id;
     const open = (collection, other) => this.go.record(collection, other);
     const close = button({ name: "close", title: "Close" }, () => this.close());
-    const head = make("header", {}, make("h2", { textContent: `${this.collection} ${id}` }), close);
+    const title = make("h2", { textContent: `${this.collection} ${id}` });
+    const head = make("header", {}, title, close);
     let content;
     try {
       const { columns, select } = await plan(this.schema, this.collection, open);
@@ -169,6 +187,9 @@ export class Records {
       showError(content, error);
     }
     if (this.shown !== id) return;
+    if (content.matches("dl") && this.schema.canWrite(this.collection)) {
+      title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id)));
+    }
     this.panel.replaceChildren(head, content);
     this.panel.hidden = false;
     // The changes can take longer, and the record does not wait for them.
@@ -179,6 +200,36 @@ export class Records {
     if (changes && this.shown === id && content.isConnected) this.panel.append(changes);
   }
 
+  /** Shows the form for a record, or for a new one without an `id`. */
+  async #edit(id) {
+    this.#editor?.stop();
+    this.#editor = null;
+    const mark = (this.shown = id ?? "new");
+    const done = async (next, isSaved) => {
+      this.#editor = null;
+      if (isSaved) await this.go.changed();
+      if (this.shown !== mark) return;
+      if (next === null) this.close();
+      else await this.open(next);
+    };
+    const title = make("h2", { textContent: id === null ? `New in ${this.collection}` : `${this.collection} ${id}` });
+    let content;
+    try {
+      const editor = await Editor.open(this.schema, this.collection, id, done);
+      // The person opened another record while this one came.
+      if (this.shown !== mark) return;
+      this.#editor = editor;
+      content = editor?.element ?? make("p", { textContent: "This record does not exist any more." });
+    } catch (error) {
+      content = make("p", { className: "problem" });
+      showError(content, error);
+    }
+    if (this.shown !== mark) return;
+    this.panel.replaceChildren(make("header", {}, title), content);
+    this.panel.hidden = false;
+    this.panel.querySelector(":is(input, select, textarea)")?.focus();
+  }
+
   close() {
     this.shown = null;
     this.panel.hidden = true;
@@ -186,6 +237,8 @@ export class Records {
   }
 
   stop() {
+    this.#editor?.stop();
+    this.shown = null;
     this.#turn++;
     this.#rows?.stop();
   }

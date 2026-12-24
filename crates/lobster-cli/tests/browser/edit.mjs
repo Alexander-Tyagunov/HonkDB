@@ -1,0 +1,207 @@
+// Tests of the form for records, in Chrome and with the real programs. See security.mjs.
+
+import assert from "node:assert/strict";
+import { after, afterEach, before, test } from "node:test";
+
+import { chrome, end, shop, sleep, web } from "./chrome.mjs";
+
+let app;
+let browser;
+const pages = new Set();
+
+before(async () => {
+  const data = await shop();
+  [app, browser] = await Promise.all([web(data), chrome()]);
+});
+after(end);
+afterEach(async () => {
+  for (const page of pages) await page.close();
+  pages.clear();
+});
+
+async function signIn(name) {
+  const page = await browser.open(app.found, await browser.newContext());
+  pages.add(page);
+  await page.send("Page.bringToFront");
+  await page.signIn(name);
+  await page.wait('[aria-label="Records of customers"] .grid-row:not(.waiting)');
+  return page;
+}
+
+/** Waits until a function in the page returns the expected value. */
+async function expect(page, work, expected) {
+  let found;
+  for (let i = 0; i < 200; i++) {
+    found = await page.run(work);
+    if (found === expected) return;
+    await sleep(25);
+  }
+  assert.equal(found, expected);
+}
+
+const press = (page, place, text) => page.run((place, text) => {
+  [...document.querySelectorAll(`${place} button`)].find((one) => one.textContent === text).click();
+}, place, text);
+
+/** Makes a record without the form, and opens it. */
+async function openNew(page, record) {
+  const id = await write(page, { op: "insert", collection: "customers", record });
+  await page.run((id) => {
+    document.querySelector("#filter").value = `id = ${id}`;
+    document.querySelector("#filter").form.requestSubmit();
+  }, id);
+  await expect(page, () => document.querySelector("#count").textContent, "1 record");
+  await page.run(() => document.querySelector(".grid-row > div").click());
+  await page.wait("#edit");
+  await page.click("#edit");
+  await page.wait("#save");
+  return id;
+}
+
+const write = (page, change) => page.run(async (change) => {
+  const { call } = await import("/session.js");
+  return (await call("/api/write", { changes: [change] })).inserted_ids?.[0];
+}, change);
+
+const read = (page, id) => page.run(async (id) => {
+  const { call } = await import("/session.js");
+  const query = "customers | where id = $id | select name, email, country";
+  return (await call("/api/query", { query, params: { id } })).rows[0]?.join("|") ?? null;
+}, id);
+
+test("WEB-15: a person adds a record, and its values stay texts", async () => {
+  const page = await signIn("anna");
+  const hostile = "<img src=x onerror=window.attacked=1>";
+  await page.click("#add");
+  await page.wait("#field-name");
+  await page.type("#field-name", hostile);
+  await page.type("#field-email", "new@edit.test");
+  await page.type("#field-country", "FR");
+  assert.equal(await page.run(async () => [...(await import("/ui.js")).unsaved].join()), "A new record in customers");
+  await page.click("#save");
+  await page.wait("#edit");
+  assert.ok((await page.text(".panel")).includes(hostile));
+  assert.equal(await page.run(() => document.querySelectorAll(".panel img").length), 0);
+  assert.equal(await page.run(() => window.attacked), undefined);
+  assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
+});
+
+test("a save never replaces the change of another person without a question", async () => {
+  const page = await signIn("anna");
+  const id = await openNew(page, { name: "Ada", email: "ada@edit.test", country: "DE" });
+  await page.type("#field-name", "Ada of anna");
+  // Another person changes the same field and another one.
+  await write(page, { op: "update", collection: "customers", id, record: { name: "Ada of cleo", country: "ES" } });
+  await page.click("#save");
+  await page.wait(".conflict:not([hidden]) button");
+  assert.equal(await read(page, id), "Ada of cleo|ada@edit.test|ES");
+  const text = await page.text(".edit");
+  for (const part of ["Ada of cleo", "Ada of anna", "Nothing was saved"]) assert.ok(text.includes(part), part);
+  assert.equal(await page.run(() => document.querySelector("#field-country").value), "ES");
+  // The person must choose first.
+  assert.equal(await page.run(() => document.querySelector("#save").disabled), true);
+  await press(page, ".conflict", "Keep mine");
+  await page.click("#save");
+  await page.wait("#edit");
+  assert.equal(await read(page, id), "Ada of anna|ada@edit.test|ES");
+});
+
+test("a deletion asks first, and also sees the change of another person", async () => {
+  const page = await signIn("anna");
+  const id = await openNew(page, { name: "Ben", email: "ben@edit.test", country: "DE" });
+  await write(page, { op: "update", collection: "customers", id, record: { country: "PT" } });
+  await page.click("#delete");
+  await page.wait("dialog.ask");
+  assert.equal(await read(page, id), "Ben|ben@edit.test|PT");
+  await press(page, "dialog", "Delete");
+  await page.wait("dialog .problem:not([hidden])");
+  assert.equal(await read(page, id), "Ben|ben@edit.test|PT");
+  await press(page, "dialog", "Cancel");
+  await expect(page, () => document.querySelector("dialog") === null, true);
+  await page.click("#delete");
+  await page.wait("dialog.ask");
+  await press(page, "dialog", "Delete");
+  await expect(page, () => document.querySelector(".panel").hidden, true);
+  assert.equal(await read(page, id), null);
+});
+
+test("an edit does not get lost without a question", async () => {
+  const page = await signIn("anna");
+  const id = await openNew(page, { name: "Cleo", email: "cleo@edit.test", country: "DE" });
+  await page.type("#field-name", "Cleo Marsh");
+  await page.click('[data-collection="orders"]');
+  await page.wait("#leave");
+  await press(page, "#leave", "Stay here");
+  assert.equal(await page.run(() => document.querySelector("#field-name").value), "Cleo Marsh");
+  await page.click("#sign-out");
+  await page.wait("#leave");
+  await press(page, "#leave", "Stay here");
+  // When the session ends, the data must leave the page, and the page says what is gone.
+  await page.run(async () => {
+    const { call } = await import("/session.js");
+    await call("/api/sign-out");
+    await call("/api/me").catch(() => {});
+  });
+  await page.wait("#name");
+  assert.match(await page.text("#error"), new RegExp(`Not saved: customers ${id}\\.`));
+  assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
+});
+
+test("a save without an answer does not go out again", async () => {
+  const page = await signIn("anna");
+  await openNew(page, { name: "Dan", email: "dan@edit.test", country: "DE" });
+  await page.type("#field-name", "Dan Ito");
+  await page.run(() => {
+    const { fetch } = window;
+    window.writes = 0;
+    window.fetch = (path, options) => {
+      if (path !== "/api/write") return fetch(path, options);
+      window.writes++;
+      return Promise.resolve(new Response('{"error":{"code":"internal","message":"No answer."}}', { status: 500 }));
+    };
+  });
+  await page.click("#save");
+  await page.wait(".edit .problem:not([hidden])");
+  assert.match(await page.text(".edit .problem"), /the change can be saved/);
+  await page.click("#save");
+  assert.equal(await page.run(() => window.writes), 1);
+});
+
+test("WEB-17: a person who can only read gets no form", async () => {
+  const page = await signIn("bo");
+  assert.equal(await page.run(() => document.querySelector("#add")), null);
+  await page.run(() => document.querySelector(".grid-row > div").click());
+  await page.wait(".panel dl");
+  assert.equal(await page.run(() => document.querySelector("#edit")), null);
+  // The server decides, not the page.
+  const status = await page.run(async () => {
+    const { call } = await import("/session.js");
+    const changes = [{ op: "delete", collection: "customers", id: 1, expected: { name: "x" } }];
+    return call("/api/write", { changes }).then(() => 200, (error) => error.status);
+  });
+  assert.equal(status, 403);
+});
+
+test("a list with rows from different times says so", async () => {
+  const page = await signIn("anna");
+  await page.run(() => {
+    const { fetch } = window;
+    let last = 0;
+    window.fetch = async (path, options) => {
+      const answer = await fetch(path, options);
+      if (path !== "/api/query" || !options.body.includes("| skip")) return answer;
+      return new Response(JSON.stringify({ ...(await answer.json()), state: `state ${window.isSame ? 0 : ++last}` }));
+    };
+  });
+  await page.click('[data-collection="orders"]');
+  await page.wait('[aria-label="Records of orders"] .grid-row:not(.waiting)');
+  assert.equal(await page.run(() => document.querySelector(".stale").hidden), true);
+  await page.run(() => {
+    const grid = document.querySelector(".grid");
+    grid.scrollTop = grid.scrollHeight / 2;
+  });
+  await expect(page, () => document.querySelector(".stale").hidden, false);
+  await page.run(() => (window.isSame = true));
+  await press(page, ".stale", "Load it again");
+  await expect(page, () => document.querySelector(".stale").hidden, true);
+});
