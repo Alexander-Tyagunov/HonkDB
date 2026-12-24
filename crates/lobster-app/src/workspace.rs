@@ -20,7 +20,6 @@ use crate::record::RecordPanel;
 use crate::records::Records;
 use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
-use crate::space::Space;
 use crate::theme::{NIGHT, at_night, palette, title};
 use crate::ui::{Look, button, caption, heading, icon_button, is_narrow, nav, tabs};
 use crate::zones::Zones;
@@ -32,7 +31,6 @@ pub struct Workspace {
     pub view: View,
     pub records: Option<Records>,
     pub analysis: Option<Analysis>,
-    pub space: Option<Space>,
     pub query: QueryView,
     pub import: Import,
     pub history: HistoryView,
@@ -48,7 +46,6 @@ pub struct Workspace {
 pub enum View {
     Records,
     Charts,
-    Space,
     Query,
     Import,
     History,
@@ -57,7 +54,7 @@ pub enum View {
 impl View {
     /// Returns `true` for the views of one collection.
     fn is_collection(self) -> bool {
-        matches!(self, Self::Records | Self::Charts | Self::Space)
+        matches!(self, Self::Records | Self::Charts)
     }
 }
 
@@ -74,7 +71,6 @@ impl Workspace {
             view,
             records: first.map(|name| Records::new(name, String::new())),
             analysis: None,
-            space: None,
             menu: CommandMenu::default(),
             query: QueryView::default(),
             import: Import::default(),
@@ -102,7 +98,6 @@ impl Workspace {
             records.reload();
         }
         self.analysis = None;
-        self.space = None;
     }
 
     /// Goes to the place that a view asked for.
@@ -144,7 +139,7 @@ impl Workspace {
         self.show_record(ui, &snapshot, &mut actions);
         let frame = Frame::new().inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 20 });
         CentralPanel::default().frame(frame).show(ui, |ui| match self.view {
-            View::Records | View::Charts | View::Space => {
+            View::Records | View::Charts => {
                 self.show_collection(ui, &snapshot, &mut actions);
             }
             View::Query => actions.extend(self.query.show(ui, &self.db, &snapshot)),
@@ -336,7 +331,6 @@ impl Workspace {
             let views = [
                 (View::Records, icon::TABLE, "Records"),
                 (View::Charts, icon::CHART_LINE_UP, "Charts"),
-                (View::Space, icon::CUBE, "3D"),
             ];
             tabs(ui, "views", &views, &mut self.view);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -365,22 +359,11 @@ impl Workspace {
         match self.view {
             View::Charts => {
                 if self.analysis.as_ref().is_none_or(|a| a.collection != *collection) {
-                    self.analysis = Some(Analysis::new(collection));
+                    let schema = snapshot.catalog().collection(collection).ok();
+                    self.analysis = schema.map(|schema| Analysis::new(snapshot, schema));
                 }
                 let analysis = self.analysis.as_mut();
                 actions.extend(analysis.and_then(|a| a.show(ui, &self.db, snapshot)));
-            }
-            View::Space => {
-                if self.space.as_ref().is_none_or(|s| s.collection != *collection) {
-                    let schema = snapshot.catalog().collection(collection).ok();
-                    self.space = schema.and_then(|schema| Space::new(snapshot, schema));
-                }
-                match &mut self.space {
-                    Some(space) => actions.extend(space.show(ui, &self.db, snapshot)),
-                    None => {
-                        ui.label("The 3D view needs at least three fields with numbers or dates.");
-                    }
-                }
             }
             _ => {
                 let selected = self.record.as_ref().filter(|r| r.collection == *collection);

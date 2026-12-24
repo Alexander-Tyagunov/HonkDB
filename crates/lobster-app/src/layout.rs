@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use eframe::egui::{Color32, Rgba};
-use lobster_core::Date;
+use lobster_core::{Date, ID};
 
 use crate::scale::{self, Tick, month_name, month_of, month_short, short};
 use crate::scene::Vec3;
@@ -83,7 +83,8 @@ impl Layout {
 /// The axis with the date, and the axis with the value of the ring.
 pub fn ring_axes(axes: &[Axis; 3]) -> Option<(usize, usize)> {
     let date = axes.iter().position(|a| a.is_date)?;
-    let value = [1, 0, 2].into_iter().find(|i| *i != date && !axes[*i].is_date)?;
+    let value =
+        [1, 0, 2].into_iter().find(|i| *i != date && !axes[*i].is_date && axes[*i].path != ID)?;
     Some((date, value))
 }
 

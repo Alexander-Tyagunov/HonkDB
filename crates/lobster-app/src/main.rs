@@ -12,6 +12,7 @@ mod history;
 mod import;
 mod indexes;
 mod insights;
+mod lanes;
 mod layout;
 mod mascot;
 mod plates;

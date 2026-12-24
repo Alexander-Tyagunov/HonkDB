@@ -190,11 +190,9 @@ fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
     let mut all = Vec::new();
     for collection in &catalog.collections {
         let name = &collection.name;
-        for (icon, what, view) in [
-            (icon::TABLE, "", View::Records),
-            (icon::CHART_LINE_UP, " as charts", View::Charts),
-            (icon::CUBE, " in 3D", View::Space),
-        ] {
+        for (icon, what, view) in
+            [(icon::TABLE, "", View::Records), (icon::CHART_LINE_UP, " as charts", View::Charts)]
+        {
             let command = Command::Open(name.clone(), view);
             all.push(entry(icon, format!("{name}{what}"), Some(command)));
         }

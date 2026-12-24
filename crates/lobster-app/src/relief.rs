@@ -1,4 +1,5 @@
-//! The stage of the Charts page: a table of two things that split the records, as lit blocks.
+//! The first chart of the Charts page: a table of two things that split the records. `lanes.rs`
+//! draws it flat, and this file also draws it as lit blocks.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
@@ -23,6 +24,11 @@ const MAX_ROWS: usize = 7;
 const MAX_VALUES: usize = 12;
 const MAX_MONTHS: i64 = 24;
 const BINS: usize = 18;
+/// The first turn and tilt of the blocks. The tilt is high, so that a row does not hide the next.
+const START: Vec2 = vec2(0.30, 0.74);
+/// How far a drag can turn and tilt them.
+const TURN: (f32, f32) = (-0.55, 0.55);
+const TILT: (f32, f32) = (0.30, 1.25);
 
 /// What the columns are.
 enum Columns {
@@ -40,10 +46,10 @@ pub struct Table {
     collection: String,
     row_path: String,
     columns: Columns,
-    names: Vec<String>,
+    pub names: Vec<String>,
     /// `values[row][column]`
-    values: Vec<Vec<f64>>,
-    highest: (usize, usize),
+    pub values: Vec<Vec<f64>>,
+    pub highest: (usize, usize),
 }
 
 /// How the user looks at the table.
@@ -219,7 +225,7 @@ fn build(
 }
 
 impl Table {
-    fn column_name(&self, column: usize) -> String {
+    pub fn column_name(&self, column: usize) -> String {
         match &self.columns {
             Columns::Months { first, .. } => month_name(first + column as i64),
             Columns::Steps { start, step, .. } => {
@@ -257,8 +263,13 @@ impl Table {
         }
     }
 
-    /// Draws the table. A click on a block shows its records.
-    pub fn show(&self, ui: &mut Ui, look: &mut Look, height: f32) -> Option<Action> {
+    /// The way to the records of one block.
+    pub fn browse(&self, row: usize, column: usize) -> Action {
+        Action::Browse { collection: self.collection.clone(), filter: self.filter(row, column) }
+    }
+
+    /// Draws the table as blocks. A click on a block shows its records.
+    pub fn show_blocks(&self, ui: &mut Ui, look: &mut Look, height: f32) -> Option<Action> {
         let size = vec2(ui.available_width(), height);
         let (slot, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         // The stage goes to the edges of the window, without a frame.
@@ -270,15 +281,18 @@ impl Table {
         let grow = appear(ui.ctx(), id, 1.1);
         let drag = response.drag_delta();
         look.turned += vec2(-drag.x * 0.005, drag.y * 0.004);
-        look.turned = look.turned.clamp(vec2(-1.2, -0.28), vec2(0.5, 0.75));
+        look.turned = look.turned.clamp(
+            vec2(TURN.0 - START.x, TILT.0 - START.y),
+            vec2(TURN.1 - START.x, TILT.1 - START.y),
+        );
         let turn = glide(ui.ctx(), id.with("turn"), look.turned.x);
         let tilt = glide(ui.ctx(), id.with("tilt"), look.turned.y);
 
         let (columns, rows) = (self.values[0].len(), self.names.len());
         // A wide window gets a wide grid, and a high one gets high blocks.
         let shape = (area.width() / area.height()).clamp(1.0, 2.6);
-        let half = [1.05 * shape, 1.05, (rows as f32 * 0.2).clamp(0.6, 1.2)];
-        let camera = fit(area, half, 0.30 + turn, 0.46 + tilt + (1.0 - grow) * 0.5);
+        let half = [1.05 * shape, 1.05, (rows as f32 * 0.26).clamp(0.7, 1.6)];
+        let camera = Camera { turn: START.x + turn, tilt: START.y + tilt, ..fit(area, half) };
         let p = palette(ui);
         let max = self.values[self.highest.0][self.highest.1].max(f64::EPSILON);
         let cell = |i: usize| {
@@ -290,23 +304,23 @@ impl Table {
             let glow = if (r, c) == self.highest { 1.0 } else { 0.0 };
             [part * up, part * part, glow * up, 0.0]
         };
-        let mut scene = Scene {
+        let scene = Scene {
             columns,
             rows,
             half,
             cells: (0..columns * rows).map(cell).collect(),
             camera,
-            pointed: None,
             scale: self.scale(max).first().map_or(0.0, |tick| (tick.at / max) as f32),
             is_dark: p.is_dark,
             colors: [p.scale[0], p.scale[1], p.hot],
         };
         let pointer = response.hover_pos().filter(|_| !response.dragged());
-        scene.pointed = pointer.and_then(|at| scene.cell_at(at));
-        let pointed = scene.pointed.map(|i| (i / columns, i % columns));
+        let block = pointer.and_then(|at| scene.cell_at(at));
+        let pointed = block.map(|i| (i / columns, i % columns));
         stage::paint(
             &ui.painter().with_clip_rect(area.intersect(ui.clip_rect().expand2(vec2(24.0, 0.0)))),
             scene,
+            block,
             &look.done,
         );
         self.show_scale(ui, &camera, half, max, grow);
@@ -319,14 +333,11 @@ impl Table {
             ui.label(format!("{}, {}", or_empty(&self.names[row]), self.column_name(column)));
             ui.label(note("Click to see these records", p));
         });
-        response.clicked().then(|| Action::Browse {
-            collection: self.collection.clone(),
-            filter: self.filter(row, column),
-        })
+        response.clicked().then(|| self.browse(row, column))
     }
 
     /// Round values up to the highest block.
-    fn scale(&self, max: f64) -> Vec<Tick> {
+    pub fn scale(&self, max: f64) -> Vec<Tick> {
         numbers(0.0, max, 4).into_iter().filter(|tick| tick.at > 0.0).collect()
     }
 
@@ -430,7 +441,7 @@ impl Table {
     }
 
     /// The marks of the columns: the place, in columns, and the text.
-    fn marks(&self, columns: usize, count: usize) -> Vec<(f32, String)> {
+    pub fn marks(&self, columns: usize, count: usize) -> Vec<(f32, String)> {
         match &self.columns {
             Columns::Months { first, .. } => {
                 let every = month_step(columns as i64, count);
@@ -458,32 +469,29 @@ impl Table {
     }
 }
 
-/// The nearest camera that sees the full grid and leaves room for the names.
-fn fit(area: Rect, half: [f32; 3], turn: f32, tilt: f32) -> Camera {
-    let room = Rect::from_min_max(area.min + vec2(84.0, 62.0), area.max - vec2(64.0, 44.0));
-    let mut camera =
-        Camera { turn, tilt, distance: 9.0, target: [0.0, half[1] * 0.4, 0.0], area, lens: 0.13 };
-    let corners = |y: f32| {
-        [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
-            .map(|(x, z): (f32, f32)| [x * half[0], y, z * half[2]])
+/// The nearest camera that sees the full grid from each side, and leaves room for the names.
+///
+/// The distance is the same for each turn, so that the blocks keep their size while they turn.
+fn fit(area: Rect, half: [f32; 3]) -> Camera {
+    let room = Rect::from_min_max(area.min + vec2(84.0, 58.0), area.max - vec2(64.0, 40.0));
+    let target = [0.0, half[1] * 0.42, 0.0];
+    let fits = |distance: f32| {
+        [TURN.0, START.x, TURN.1].into_iter().all(|turn| {
+            let camera = Camera { turn, tilt: START.y, distance, target, area, lens: 0.13 };
+            (0..8).all(|i| {
+                let side = |bit: usize| if i >> bit & 1 == 1 { 1.0 } else { -1.0 };
+                let corner =
+                    [side(0) * half[0], (side(1) + 1.0) / 2.0 * half[1], side(2) * half[2]];
+                room.contains(camera.project(corner).0)
+            })
+        })
     };
-    for _ in 0..80 {
-        let places = corners(0.0).into_iter().chain(corners(half[1]));
-        let seen = places.map(|at| camera.project(at).0);
-        let seen = Rect::from_points(&seen.collect::<Vec<_>>());
-        // The middle of the blocks goes to the middle of the room.
-        let (right, up, _) = camera.axes();
-        let point = 2.0 * camera.lens * camera.distance / area.height();
-        let off = (seen.center() - room.center()) * point;
-        for i in 0..3 {
-            camera.target[i] += right[i] * off.x - up[i] * off.y;
-        }
-        if seen.width() <= room.width() && seen.height() <= room.height() {
-            break;
-        }
-        camera.distance *= 1.04;
+    let (mut near, mut far) = (4.0, 60.0);
+    for _ in 0..20 {
+        let middle = (near + far) / 2.0;
+        if fits(middle) { far = middle } else { near = middle }
     }
-    camera
+    Camera { turn: START.x, tilt: START.y, distance: far, target, area, lens: 0.13 }
 }
 
 /// Items sold in the demo shop for each month of 2025 and 2026, for five categories.
@@ -534,12 +542,11 @@ pub fn show_demo(ui: &Ui, area: Rect, done: &Arc<AtomicU32>) {
         half,
         cells: (0..rows * columns).map(cell).collect(),
         camera,
-        pointed: None,
         scale: 0.0,
         is_dark: p.is_dark,
         colors: [p.scale[0], p.scale[1], p.hot],
     };
-    stage::paint(ui.painter(), scene, done);
+    stage::paint(ui.painter(), scene, None, done);
 }
 
 #[cfg(test)]

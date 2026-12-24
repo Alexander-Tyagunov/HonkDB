@@ -10,11 +10,13 @@ use crate::app::Action;
 use crate::charts::{self, Chart, Fact, Kind, Measure, Page};
 use crate::draw;
 use crate::grid::is_number;
+use crate::lanes;
 use crate::mascot;
 use crate::relief::Look;
+use crate::space::Space;
 use crate::task::{Task, finished};
 use crate::theme::{display, note, palette, title};
-use crate::ui::{fade_top, icon_button};
+use crate::ui::{fade_top, icon_button, tabs};
 
 /// The sum of a field with such a name says nothing.
 const NOT_ADDITIVE: [&str; 9] =
@@ -24,8 +26,21 @@ const GAP: f32 = 40.0;
 const BAR: f32 = 16.0;
 const HEIGHT: f32 = 236.0;
 
+/// How the page shows the data.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Flat,
+    /// The first chart as lit blocks.
+    Blocks,
+    /// Each record as a point.
+    Records,
+}
+
 pub struct Analysis {
     pub collection: String,
+    pub mode: Mode,
+    /// `None` when the collection has no number and no date.
+    pub space: Option<Space>,
     /// `None` until the first frame, which selects a field from the schema.
     measure: Option<Measure>,
     page: Page,
@@ -34,10 +49,11 @@ pub struct Analysis {
 }
 
 impl Analysis {
-    pub fn new(collection: &str) -> Self {
-        let collection = collection.to_owned();
+    pub fn new(snapshot: &Snapshot, schema: &Collection) -> Self {
         Self {
-            collection,
+            collection: schema.name.clone(),
+            mode: Mode::Flat,
+            space: Space::new(snapshot, schema),
             measure: None,
             page: Page::default(),
             look: Look::default(),
@@ -47,7 +63,10 @@ impl Analysis {
 
     #[cfg(test)]
     pub fn is_ready(&self) -> bool {
-        self.measure.is_some() && self.loading.is_none()
+        let is_space_ready = self.space.as_ref().is_none_or(Space::is_ready);
+        self.measure.is_some()
+            && self.loading.is_none()
+            && (self.mode != Mode::Records || is_space_ready)
     }
 
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
@@ -60,6 +79,15 @@ impl Analysis {
         }
         self.show_measures(ui, db, schema);
         ui.add_space(4.0);
+        match (self.mode, &self.page.table, &mut self.space) {
+            (Mode::Blocks, Some(table), _) => {
+                let action = show_head(ui, &table.title, 22.0, &table.what, &table.query);
+                let height = ui.available_height().max(240.0);
+                return action.or(table.show_blocks(ui, &mut self.look, height));
+            }
+            (Mode::Records, _, Some(space)) => return space.show(ui, db, snapshot),
+            _ => {}
+        }
         let mut action = None;
         // The bar is in the margin of the window, and not over the charts.
         let mut area = ui.available_rect_before_wrap();
@@ -73,11 +101,9 @@ impl Analysis {
             show_facts(ui, &self.page.facts);
             if let Some(table) = &self.page.table {
                 action = show_head(ui, &table.title, 22.0, &table.what, &table.query);
-                // The stage takes the free part of the window, and the charts are below it.
-                let height =
-                    (ui_height - (ui.cursor().top() - ui.min_rect().top())).clamp(330.0, 720.0);
-                action = action.take().or(table.show(ui, &mut self.look, height));
-                ui.add_space(GAP * 0.6);
+                ui.add_space(8.0);
+                action = action.take().or(lanes::show(ui, table));
+                ui.add_space(GAP);
             }
             let charts = &self.page.charts;
             if charts.is_empty() && self.page.table.is_none() && self.loading.is_none() {
@@ -119,6 +145,25 @@ impl Analysis {
         let Some(current) = self.measure.clone() else { return };
         let mut chosen = current.clone();
         ui.horizontal(|ui| {
+            let mut modes = vec![(Mode::Flat, icon::CHART_BAR, "Flat")];
+            if self.page.table.is_some() {
+                modes.push((Mode::Blocks, icon::CUBE, "3D blocks"));
+            }
+            if self.space.is_some() {
+                modes.push((Mode::Records, icon::GRAPH, "3D records"));
+            }
+            // Without a choice there is nothing to select.
+            if modes.len() > 1 {
+                tabs(ui, "modes", &modes, &mut self.mode);
+                ui.add_space(12.0);
+            }
+            if self.mode == Mode::Records {
+                ui.label(note(
+                    "Each point is a record. Its place comes from its fields",
+                    palette(ui),
+                ));
+                return;
+            }
             ui.label(note("Measure", palette(ui)));
             ComboBox::from_id_salt("measure").selected_text(chosen.name()).show_ui(ui, |ui| {
                 ui.selectable_value(&mut chosen, Measure::Count, Measure::Count.name());

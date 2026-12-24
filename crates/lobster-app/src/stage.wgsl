@@ -24,8 +24,10 @@ struct Stage {
     low: vec4<f32>,
     high: vec4<f32>,
     hot: vec4<f32>,
-    // The size of the picture.
+    // The size of the picture, and the part of it in the image: 0 is only the quick drawing.
     size: vec4<f32>,
+    // The place and the size of the area in the window, in pixels.
+    place: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> stage: Stage;
@@ -212,15 +214,12 @@ fn follow(origin_in: vec3<f32>, dir_in: vec3<f32>) -> vec4<f32> {
             shine = select(0.03, 0.11, is_dark);
         } else {
             let cell = cell_at(found.cell);
-            let index = found.cell.y * i32(stage.grid.x) + found.cell.x;
-            let is_pointed = index == i32(stage.state.w);
             color = mix(stage.low.rgb, stage.high.rgb, cell.y);
             color = mix(color, stage.hot.rgb, cell.z);
             // A glowing block is brighter to its top.
             let rise = place.y / max(cell.x * stage.block.y, 1e-3);
             let glow = stage.hot.rgb * stage.block.w * cell.z * (0.35 + 0.65 * rise * rise);
             light += part * min(glow, vec3(12.0));
-            if is_pointed { light += part * stage.high.rgb * select(0.12, 0.5, is_dark); }
         }
         let facing = clamp(-dot(found.normal, dir), 0.0, 1.0);
         let mirror = shine + (1.0 - shine) * pow(1.0 - facing, 5.0) * (1.0 - rough);
@@ -278,6 +277,76 @@ fn trace_fragment(in: Screen) -> @location(0) vec4<f32> {
     return sum / f32(rays);
 }
 
+// The quick drawing: the same scene without chance, so that it has no grain. The window shows it
+// while something moves, until the mean of the frames is clean.
+
+/// The light at a place, with a fixed set of places on the lamp.
+fn lit(place: vec3<f32>, normal: vec3<f32>, turn: f32) -> vec3<f32> {
+    let is_dark = stage.state.z > 0.5;
+    let power = select(17.0, 26.0, is_dark);
+    var sum = 0.0;
+    for (var i = 0; i < 6; i++) {
+        let angle = f32(i) * 2.39996 + turn;
+        let r = sqrt((f32(i) + 0.5) / 6.0) * LAMP_SIZE;
+        let to_lamp = LAMP + vec3(cos(angle) * r, 0.0, sin(angle) * r) - place;
+        let distance = length(to_lamp);
+        let sun = to_lamp / distance;
+        let reach = dot(normal, sun);
+        if reach > 0.0 && hit(place, sun, distance).far >= distance {
+            sum += power * reach * sun.y / (distance * distance);
+        }
+    }
+    // Less of the sky reaches a low place.
+    let open = mix(0.45, 1.0, clamp(place.y / stage.block.y * 2.0, 0.0, 1.0)) * (0.6 + 0.4 * normal.y);
+    let around = select(vec3(0.70, 0.73, 0.78), vec3(0.060, 0.050, 0.105), is_dark);
+    return vec3(1.06, 0.97, 0.86) * sum / 6.0 + around * open;
+}
+
+/// The color of what a ray hit, and its own light.
+fn surface(found: Hit, place: vec3<f32>, turn: f32) -> vec3<f32> {
+    let is_dark = stage.state.z > 0.5;
+    let origin = place + found.normal * 1e-3;
+    if found.cell.x < 0 {
+        let color = select(vec3(0.86, 0.80, 0.70), vec3(0.026, 0.016, 0.056), is_dark);
+        return color * lit(origin, found.normal, turn);
+    }
+    let cell = cell_at(found.cell);
+    let color = mix(mix(stage.low.rgb, stage.high.rgb, cell.y), stage.hot.rgb, cell.z);
+    let rise = place.y / max(cell.x * stage.block.y, 1e-3);
+    let glow = stage.hot.rgb * stage.block.w * cell.z * (0.35 + 0.65 * rise * rise);
+    return color * lit(origin, found.normal, turn) + glow;
+}
+
+fn quick(at: vec2<f32>, turn: f32) -> vec4<f32> {
+    let is_dark = stage.state.z > 0.5;
+    let origin = stage.eye.xyz;
+    let dir = ray_at(at);
+    let found = hit(origin, dir, FAR);
+    if is_on_scale(origin, dir, found.far) { return vec4(select(vec3(0.42), vec3(0.16), is_dark) * 0.5, 0.5); }
+    if found.far >= FAR { return vec4(0.0); }
+    let place = origin + dir * found.far;
+    var cover = 1.0;
+    var shine = 0.04;
+    if found.cell.x < 0 {
+        let away = max(abs(place.xz) - stage.grid.zw, vec2(0.0)) / vec2(1.5, 1.3);
+        cover = 1.0 - smoothstep(0.0, 1.0, length(away));
+        if cover <= 0.0 { return vec4(0.0); }
+        shine = select(0.03, 0.11, is_dark);
+    }
+    let facing = clamp(-dot(found.normal, dir), 0.0, 1.0);
+    let mirror = shine + (1.0 - shine) * pow(1.0 - facing, 5.0) * 0.8;
+    let back = reflect(dir, found.normal);
+    let seen = hit(place + found.normal * 1e-3, back, FAR);
+    var image = sky(back, false);
+    if seen.far < FAR { image = surface(seen, place + back * seen.far, turn); }
+    return vec4(mix(surface(found, place, turn), image, mirror), 1.0) * cover;
+}
+
+fn ray_at(at: vec2<f32>) -> vec3<f32> {
+    let side = at * 2.0 - 1.0;
+    return normalize(stage.right.xyz * side.x * stage.right.w - stage.up.xyz * side.y * stage.up.w - stage.back.xyz);
+}
+
 // The last step: the sum of all frames as a picture.
 
 @group(1) @binding(0) var picture: texture_2d<f32>;
@@ -290,20 +359,44 @@ fn display(color: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn show_fragment(in: Screen) -> @location(0) vec4<f32> {
+    // The place in the area comes from the window. The part of the area outside of the window must
+    // not change it.
+    let uv = (in.at.xy - stage.place.xy) / stage.place.zw;
     // The floor goes into the page before the edge of the picture.
-    let away = min(in.uv, 1.0 - in.uv) * stage.size.xy / stage.size.y;
+    let away = min(uv, 1.0 - uv) * stage.place.zw / stage.place.w;
     let edge = smoothstep(0.0, 0.16, away.y) * smoothstep(0.0, 0.12, away.x);
-    let base = textureSampleLevel(picture, soft, in.uv, 0.0);
-    var out = display(base.rgb / max(base.a, 1e-4)) * base.a;
+    var base = vec4(0.0);
+    var out = vec3(0.0);
+    let clean = stage.size.z;
+    if clean > 0.0 {
+        base = textureSampleLevel(picture, soft, uv, 0.0);
+        out = display(base.rgb / max(base.a, 1e-4)) * base.a;
+    }
+    if clean < 1.0 {
+        // Two places in each pixel make the edges smooth.
+        let pixel = 1.0 / stage.place.zw;
+        let a = quick(uv + vec2(0.25, 0.25) * pixel, 0.0);
+        let b = quick(uv - vec2(0.25, 0.25) * pixel, 1.2);
+        let cover = (a.a + b.a) * 0.5;
+        let color = (display(a.rgb / max(a.a, 1e-4)) * a.a + display(b.rgb / max(b.a, 1e-4)) * b.a) * 0.5;
+        base = mix(vec4(0.0, 0.0, 0.0, cover), base, clean);
+        out = mix(color, out, clean);
+    }
+    if stage.state.w >= 0.0 {
+        let found = hit(stage.eye.xyz, ray_at(uv), FAR);
+        if found.cell.x >= 0 && found.cell.y * i32(stage.grid.x) + found.cell.x == i32(stage.state.w) {
+            out = mix(out, vec3(1.0), 0.22);
+        }
+    }
     if stage.state.z > 0.5 {
         // A bright place shines over its neighbours, as in a camera.
         var halo = vec3(0.0);
         for (var i = 1; i <= 40; i++) {
             let r = sqrt(f32(i) / 40.0);
             let angle = f32(i) * 2.39996;
-            let offset = vec2(cos(angle), sin(angle)) * r * 0.10 * vec2(stage.size.y / stage.size.x, 1.0);
-            let near = textureSampleLevel(picture, soft, in.uv + offset, 0.0).rgb;
-            halo += max(near - 0.9, vec3(0.0)) * (1.0 - r) * (1.0 - r);
+            let offset = vec2(cos(angle), sin(angle)) * r * 0.10 * vec2(stage.place.w / stage.place.z, 1.0);
+            let near = textureSampleLevel(picture, soft, uv + offset, 0.0).rgb;
+            halo += clean * max(near - 0.9, vec3(0.0)) * (1.0 - r) * (1.0 - r);
         }
         out += (1.0 - exp(-halo * 0.035)) * (1.0 - out * 0.5);
     }

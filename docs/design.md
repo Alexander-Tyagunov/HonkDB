@@ -5,21 +5,34 @@ the blue of its bandana, and its own red. **Red is the answer.** The title of a 
 and the one mark that it talks about is red. Outside the data, red is only on the main button and on
 the place where you are.
 
-## The stage
+## The first chart
 
-The first thing on the Charts page is a table of two things that split the records, for example
-months and categories, as solid blocks on a floor. `stage.wgsl` follows the light through the scene
-for each pixel: soft shadows, reflections, and the light of the hot block on its neighbors. Each
-frame adds to the mean of the frames before, so the picture gets clean in a second or two (240 frames),
-and then the drawing stops.
+The Charts page shows one table of two things that split the records, for example months and
+categories, in one of two forms:
 
+- **Flat** is the default. Each category is a lane of bars, and all lanes have one scale. No bar hides
+  another one, and a pointer shows the numbers of all lanes at one place.
+- **3D blocks** is the same table as solid blocks on a floor.
+
+`stage.wgsl` draws the blocks by following light: soft shadows, reflections, and the light of the hot
+block on its neighbors.
+
+- The window never shows grain. While something moves, a quick drawing without chance is visible. When
+  nothing moves, the exact light gets clean behind it and then comes over it.
+- The pointer does not start the light again.
+- The distance of the camera is the same for each turn, so blocks keep their size.
+- The place in the picture comes from the window, because egui makes the area of a picture smaller when
+  a part of it is outside.
 - The height of a block is its value, from zero. The tone repeats the height.
 - The highest block is hot, and its number stands over it.
-- The largest row is at the back, so that low rows do not hide behind high ones.
-- A drag turns the stage. The pointer shows the exact value, and a click opens these records.
-- Lines on a wall behind the blocks show round values. The blocks hide them, as in a room.
-- A computer that draws slowly gets fewer pixels, not fewer frames.
+- The largest row is at the back, and the camera is high, so that rows do not hide each other.
+- A drag turns the blocks. The pointer shows the exact value, and a click opens these records.
+- A computer that draws slowly keeps the quick drawing.
 - The lens is long, so that upright edges stay upright and heights can be compared.
+
+**3D records** shows each record as a point. Its place comes from its fields, and not from the storage.
+A collection needs one date or number for stacks, two for a plane and three for a space. A layout
+without enough fields is not offered.
 
 ## The lobster
 

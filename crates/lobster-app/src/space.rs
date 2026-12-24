@@ -32,7 +32,7 @@ const MOVE_SECONDS: f64 = 1.1;
 const STAGGER: f32 = 0.45;
 
 pub struct Space {
-    pub collection: String,
+    collection: String,
     options: Vec<Axis>,
     axes: [Axis; 3],
     colors: Vec<String>,
@@ -53,10 +53,14 @@ pub struct Space {
 }
 
 impl Space {
-    /// Returns `None` when the collection has less than three numbers or dates.
+    /// Returns `None` when the collection has no number and no date.
     pub fn new(snapshot: &Snapshot, schema: &Collection) -> Option<Self> {
         let options = axis_options(snapshot, schema);
         let axes = first_axes(&options)?;
+        let count = snapshot.count(schema).unwrap_or_default();
+        if count == 0 {
+            return None;
+        }
         let mut colors = categories(snapshot, schema);
         colors.retain(|path| {
             let query = format!("{} | group {path} | agg count()", schema.name);
@@ -65,8 +69,9 @@ impl Space {
             (2..=MAX_GROUPS).contains(&groups)
         });
         // Many points in space hide each other. As stacks, all of them can be seen and counted.
-        let count = snapshot.count(schema).unwrap_or_default();
-        let layout = if count > CLOUD { Layout::Stacks } else { Layout::Space };
+        // A stack is a count, so it needs only one field.
+        let is_space = options.len() > 2 && count <= CLOUD;
+        let layout = if is_space { Layout::Space } else { Layout::Stacks };
         let goal = layout.view();
         Some(Self {
             collection: schema.name.clone(),
@@ -298,7 +303,8 @@ impl Space {
         response.clone().on_hover_ui_at_pointer(|ui| {
             let p = palette(ui);
             ui.label(title(record_name(snapshot, &self.collection, id as i64), 14.0));
-            for (axis, value) in self.axes.iter().zip(self.data.values[i]) {
+            let axes = self.axes.iter().zip(self.data.values[i]);
+            for (axis, value) in axes.filter(|(axis, _)| axis.path != ID) {
                 ui.horizontal(|ui| {
                     ui.label(note(&axis.path, p));
                     ui.label(value_text(axis, value));
@@ -321,18 +327,23 @@ impl Space {
         let place = Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(60.0, 14.0));
         ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
             floating(ui, |ui| {
-                let mut options = vec![
-                    (Layout::Space, icon::CUBE, "Space"),
-                    (Layout::Stacks, icon::CHART_BAR, "Stacks"),
-                    (Layout::Flat, icon::CHART_SCATTER, "Flat"),
-                ];
+                // Each layout is there only when the collection has enough fields for it.
+                let mut options = vec![(Layout::Stacks, icon::CHART_BAR, "Stacks")];
+                if self.options.len() > 2 {
+                    options.push((Layout::Space, icon::CUBE, "Space"));
+                }
+                if self.options.len() > 1 {
+                    options.push((Layout::Flat, icon::CHART_SCATTER, "Plane"));
+                }
                 if ring_axes(&self.axes).is_some() {
                     options.push((Layout::Ring, icon::SPIRAL, "Year"));
                 } else if self.layout == Layout::Ring {
-                    self.layout = Layout::Space;
+                    self.layout = Layout::Stacks;
                     moved = true;
                 }
-                moved |= tabs(ui, "layout", &options, &mut self.layout);
+                if options.len() > 1 {
+                    moved |= tabs(ui, "layout", &options, &mut self.layout);
+                }
                 ui.horizontal_wrapped(|ui| reload = self.show_pickers(ui));
             });
         });
@@ -473,16 +484,23 @@ fn axis_options(snapshot: &Snapshot, schema: &Collection) -> Vec<Axis> {
             options.extend(usable(target, &format!("{}.", field.name)));
         }
     }
-    options.push(Axis { path: ID.into(), is_date: false });
     options
 }
 
-/// Puts a date across and a number up when it can.
+/// Puts a date across and a number up when it can. With fewer than three fields, the id takes a
+/// free place, and no layout shows it.
 fn first_axes(options: &[Axis]) -> Option<[Axis; 3]> {
+    if options.is_empty() {
+        return None;
+    }
     let across = options.iter().position(|a| a.is_date).unwrap_or(0);
-    let up = (0..options.len()).find(|i| *i != across && !options[*i].is_date)?;
-    let deep = (0..options.len()).find(|i| *i != across && *i != up)?;
-    Some([across, up, deep].map(|i| options[i].clone()))
+    let others = || (0..options.len()).filter(move |i| *i != across);
+    let up = others().find(|i| !options[*i].is_date).or_else(|| others().next());
+    let deep = others().find(|i| Some(*i) != up);
+    let axis = |i: Option<usize>| {
+        i.map_or_else(|| Axis { path: ID.into(), is_date: false }, |i| options[i].clone())
+    };
+    Some([axis(Some(across)), axis(up), axis(deep)])
 }
 
 fn load(db: &Database, query: &str, dates: [bool; 3]) -> Option<Data> {

@@ -13,14 +13,13 @@ use egui_kittest::kittest::Queryable;
 use lobster_core::{Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
 
-use crate::analyze::Analysis;
+use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
 use crate::indexes::Indexes;
 use crate::layout::Layout;
 use crate::records::Records;
 use crate::rules::Rules;
 use crate::scene;
-use crate::space::Space;
 use crate::stage;
 use crate::start::EXAMPLE;
 use crate::theme;
@@ -58,7 +57,6 @@ impl Shop {
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
-                View::Space => workspace.space.as_ref().is_some_and(Space::is_ready),
                 View::Query => workspace.query.is_ready(),
                 View::Import | View::History => workspace.import.is_ready(),
             };
@@ -115,7 +113,9 @@ impl Shop {
 
     fn save_picture(&mut self, name: &str) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots").join(name);
-        let on_stage = matches!(self.ui.state_mut().workspace().view, View::Charts);
+        let workspace = self.ui.state_mut().workspace();
+        let mode = workspace.analysis.as_ref().map(|a| a.mode);
+        let on_stage = workspace.view == View::Charts && mode == Some(Mode::Blocks);
         picture(&mut self.ui, on_stage, &path);
     }
 }
@@ -207,12 +207,12 @@ fn the_command_menu_opens_a_view_with_the_keyboard() {
     let mut shop = Shop::new("command");
     shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::K);
     shop.settle();
-    shop.ui.event(Event::Text("ord 3d".into()));
+    shop.ui.event(Event::Text("ord charts".into()));
     shop.settle();
     shop.ui.key_press(Key::Enter);
     shop.settle();
     let workspace = shop.ui.state_mut().workspace();
-    assert_eq!(workspace.view, View::Space);
+    assert_eq!(workspace.view, View::Charts);
     assert_eq!(workspace.records.as_ref().unwrap().collection, "orders");
 }
 
@@ -622,13 +622,56 @@ fn a_damaged_file_gives_a_message() {
     assert!(ui.query_by_label_contains("Cannot open bad.lobster").is_some());
 }
 
+/// The mean difference of two pictures, for each color from 0 to 255.
+fn difference(a: &[u8], b: &[u8]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.len() as f64
+}
+
+/// The blocks had grain after each movement, and a part outside of the window pressed them flat.
+#[test]
+#[ignore = "it needs a graphics card"]
+fn blocks_keep_their_form_and_have_no_grain() {
+    let mut shop = Shop::with_theme("blocks", Theme::Dark);
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    shop.click("3D blocks");
+    let quick = shop.ui.render().unwrap();
+    for _ in 0..stage::FRAMES {
+        shop.ui.step();
+        shop.ui.render().unwrap();
+    }
+    let clean = shop.ui.render().unwrap();
+    let change = difference(&quick, &clean);
+    assert!(change < 3.0, "the quick drawing differs from the clean one by {change}");
+    shop.ui.hover_at(pos2(700.0, 500.0));
+    shop.ui.run_steps(2);
+    let change = difference(&shop.ui.render().unwrap(), &clean);
+    assert!(change < 1.0, "the pointer changes the picture by {change}");
+}
+
+#[test]
+fn each_collection_with_data_has_charts_without_an_empty_view() {
+    let mut shop = Shop::new("views");
+    for name in ["customers", "products", "orders", "items"] {
+        shop.go(Action::Browse { collection: name.into(), filter: String::new() });
+        shop.click("Charts");
+        for view in ["3D blocks", "3D records"] {
+            shop.click(view);
+            assert!(!shop.has("Nothing to chart yet"), "{name}: {view}");
+        }
+        let text = shop.has("records, one point each") || shop.has("points, one for every");
+        assert!(text, "{name} has no points");
+    }
+}
+
 /// Writes the pictures of the documentation. It needs a graphics card.
 #[test]
 #[ignore = "it measures, and it needs --release"]
 fn measure_frames() {
     let mut shop = Shop::with_theme("speed", Theme::Dark);
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
-    for view in ["Records", "Charts", "3D"] {
+    for view in ["Records", "Charts", "3D blocks", "3D records"] {
         shop.click(view);
         let start = Instant::now();
         for _ in 0..200 {
@@ -745,7 +788,10 @@ fn take_screenshots() {
     dark.save_picture("charts.png");
     dark.scroll(640.0);
     dark.save_picture("charts-why.png");
-    dark.click("3D");
+    dark.scroll(-640.0);
+    dark.click("3D blocks");
+    dark.save_picture("blocks.png");
+    dark.click("3D records");
     for (layout, name) in [
         (Layout::Space, "space"),
         (Layout::Stacks, "stacks"),
@@ -755,7 +801,7 @@ fn take_screenshots() {
         dark.click(match layout {
             Layout::Space => "Space",
             Layout::Stacks => "Stacks",
-            Layout::Flat => "Flat",
+            Layout::Flat => "Plane",
             _ => "Year",
         });
         dark.save_picture(&format!("{name}.png"));
@@ -766,7 +812,9 @@ fn take_screenshots() {
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
     shop.click("Charts");
     shop.save_picture("charts-light.png");
-    shop.click("3D");
+    shop.click("3D blocks");
+    shop.save_picture("blocks-light.png");
+    shop.click("3D records");
     shop.save_picture("space-light.png");
     shop.click("Records");
     shop.click("Faster searches");

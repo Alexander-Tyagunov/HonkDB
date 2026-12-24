@@ -45,12 +45,12 @@ The full language is in [docs/lobsterquery.md](docs/lobsterquery.md).
 ## Import and analyze
 
 Drop a CSV, JSON or JSON lines file on the window. LobsterDB finds the types and suggests links.
-**Charts** draws the charts of a collection without any setup, and **3D** shows each record as a
-point. `Cmd+K` (`Ctrl+K`) goes to any place.
+**Charts** draws the charts of a collection without any setup. The same page can show the first chart
+as blocks in 3D, and each record as a point. `Cmd+K` (`Ctrl+K`) goes to any place.
 
 ![Charts of the orders](docs/screenshots/charts.png)
 
-![Each order as a point in 3D](docs/screenshots/stacks.png)
+![The same chart as blocks in 3D](docs/screenshots/blocks.png)
 
 ## Connect an agent
 

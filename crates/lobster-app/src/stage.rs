@@ -1,7 +1,8 @@
 //! Draws a table of numbers as lit blocks. `stage.wgsl` follows the light.
 //!
-//! Each frame adds a few rays for each pixel to the mean of the frames before. When nothing moves,
-//! the picture becomes clean in about a second, and then the drawing stops.
+//! Each frame adds a few rays for each pixel to the mean of the frames before. This mean has grain
+//! at first, so the window shows a quick drawing without grain, and the mean comes over it when it
+//! is clean. Then the drawing stops.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,9 +16,13 @@ use crate::scene::{Camera, Vec3, target_format};
 const SUM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const CELLS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// The numbers of `Stage` in the shader.
-const UNIFORMS: usize = 12 * 4;
+const UNIFORMS: usize = 13 * 4;
 /// More frames than this do not change the picture.
-pub const FRAMES: u32 = 240;
+pub const FRAMES: u32 = 420;
+/// Between these numbers of frames, the mean takes the place of the quick drawing.
+const CLEAN: (f32, f32) = (220.0, 340.0);
+/// A mean with fewer pixels than this part is not better than the quick drawing.
+const LEAST_PART: f32 = 0.5;
 /// A larger picture than this is drawn smaller, so that each computer can follow.
 const MAX_PIXELS: f32 = 2_400_000.0;
 
@@ -31,7 +36,6 @@ pub struct Scene {
     /// For each cell: the height, the tone and the glow, from 0 to 1.
     pub cells: Vec<[f32; 4]>,
     pub camera: Camera,
-    pub pointed: Option<usize>,
     /// The distance between the lines of the scale, as a part of the highest block.
     pub scale: f32,
     pub is_dark: bool,
@@ -43,7 +47,15 @@ pub struct Scene {
 pub const FILL: f32 = 0.80;
 
 impl Scene {
-    fn uniforms(&self, size: [u32; 2], frame: u32) -> [f32; UNIFORMS] {
+    /// `clean` is the part of the mean in the image, and `place` the area in the window in pixels.
+    fn uniforms(
+        &self,
+        size: [u32; 2],
+        frame: u32,
+        pointed: Option<usize>,
+        clean: f32,
+        place: [f32; 4],
+    ) -> [f32; UNIFORMS] {
         let camera = &self.camera;
         let (right, up, back) = camera.axes();
         let eye = camera.eye();
@@ -51,24 +63,23 @@ impl Scene {
         let wide = tall * camera.area.width() / camera.area.height().max(1.0);
         let row = |v: Vec3, w: f32| [v[0], v[1], v[2], w];
         let color = |c: Color32| Rgba::from(c).to_array();
-        let pointed = self.pointed.map_or(-1.0, |i| i as f32);
-        // The first frames of a movement need more rays, because no other frame helps them.
-        let rays = if frame < 2 { 3.0 } else { 2.0 };
+        let pointed = pointed.map_or(-1.0, |i| i as f32);
         let cell =
             (2.0 * self.half[0] / self.columns as f32).min(2.0 * self.half[2] / self.rows as f32);
         let rows = [
             row(right, wide),
             row(up, tall),
             row(back, camera.distance),
-            row(eye, 0.018),
+            row(eye, 0.0),
             [self.columns as f32, self.rows as f32, self.half[0], self.half[2]],
             [FILL, self.half[1], cell * 0.07, 3.6],
-            [frame as f32, rays, if self.is_dark { 1.0 } else { 0.0 }, pointed],
+            [frame as f32, 2.0, if self.is_dark { 1.0 } else { 0.0 }, pointed],
             [self.scale, 0.0, 0.0, 0.0],
             color(self.colors[0]),
             color(self.colors[1]),
             color(self.colors[2]),
-            [size[0] as f32, size[1] as f32, 0.0, 0.0],
+            [size[0] as f32, size[1] as f32, clean, 0.0],
+            place,
         ];
         let mut out = [0.0; UNIFORMS];
         out.copy_from_slice(rows.as_flattened());
@@ -127,7 +138,7 @@ impl Pace {
 
 /// Draws the scene into the area of its camera. `done` counts the frames of an equal scene, and
 /// the caller asks for more frames until [`FRAMES`].
-pub fn paint(painter: &Painter, scene: Scene, done: &Arc<AtomicU32>) {
+pub fn paint(painter: &Painter, scene: Scene, pointed: Option<usize>, done: &Arc<AtomicU32>) {
     let rect = scene.camera.area;
     let id = Id::unique("stage pace");
     let ctx = painter.ctx();
@@ -142,12 +153,13 @@ pub fn paint(painter: &Painter, scene: Scene, done: &Arc<AtomicU32>) {
         ctx.request_repaint();
     }
     let format = target_format(painter.ctx());
-    let draw = Draw { scene, format, part: pace.part, done: Arc::clone(done) };
+    let draw = Draw { scene, pointed, format, part: pace.part, done: Arc::clone(done) };
     painter.add(Callback::new_paint_callback(rect, draw));
 }
 
 struct Draw {
     scene: Scene,
+    pointed: Option<usize>,
     format: wgpu::TextureFormat,
     part: f32,
     done: Arc<AtomicU32>,
@@ -172,6 +184,7 @@ struct Current {
     stage: wgpu::BindGroup,
     picture: wgpu::BindGroup,
     frames: u32,
+    is_moving: bool,
 }
 
 impl CallbackTrait for Draw {
@@ -190,9 +203,16 @@ impl CallbackTrait for Draw {
         let gpu = resources.entry::<Gpu>().or_insert_with(|| Gpu::new(device, self.format));
         gpu.update(device, queue, &self.scene, size);
         let Some(current) = &mut gpu.current else { return Vec::new() };
-        if current.frames < FRAMES {
-            let uniforms = self.scene.uniforms(size, current.frames);
-            queue.write_buffer(&gpu.uniforms, 0, bytemuck::cast_slice(&uniforms));
+        let part = (current.frames as f32 - CLEAN.0) / (CLEAN.1 - CLEAN.0);
+        let clean = if self.part < LEAST_PART { 0.0 } else { part.clamp(0.0, 1.0) };
+        let corner = self.scene.camera.area.min * screen.pixels_per_point;
+        let place = [corner.x, corner.y, area.x.max(1.0), area.y.max(1.0)];
+        let uniforms = self.scene.uniforms(size, current.frames, self.pointed, clean, place);
+        queue.write_buffer(&gpu.uniforms, 0, bytemuck::cast_slice(&uniforms));
+        if current.is_moving {
+            // The next scene is probably different, so the first ray waits for one equal frame.
+            current.is_moving = false;
+        } else if current.frames < FRAMES {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("stage"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -377,6 +397,7 @@ impl Gpu {
                 sum,
                 cells,
                 frames: 0,
+                is_moving: true,
             });
         }
         let Some(current) = &mut self.current else { return };
@@ -395,6 +416,7 @@ impl Gpu {
         if current.scene != *scene {
             current.scene = scene.clone();
             current.frames = 0;
+            current.is_moving = true;
         }
     }
 }
