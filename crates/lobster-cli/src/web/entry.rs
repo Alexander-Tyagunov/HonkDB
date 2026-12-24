@@ -1,0 +1,187 @@
+//! Sign-in, new proofs, and all that needs a password.
+
+use std::sync::Arc;
+
+use hyper::StatusCode;
+use hyper::header::HeaderMap;
+use serde::Deserialize;
+use serde_json::json;
+
+use super::accounts::{self, Change, unhex};
+use super::api::{App, defect, no_server, not_valid, parse};
+use super::errors;
+use super::guard::origin;
+use super::password;
+use super::proofs::Signature;
+use super::route::{Reply, Step};
+use super::secret::{Password, ServerToken};
+use super::sessions::Signed;
+use super::throttle::{Who, browser_of, known_browser};
+use super::upstream::Call;
+use crate::log;
+use crate::token::random;
+
+const WRONG: &str = "The name or the password is not correct.";
+
+impl App {
+    pub async fn sign_in(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            name: String,
+            password: Password,
+            /// The public key of the browser: a point of the curve P-256.
+            browser: String,
+        }
+        let Args { name, password, browser } = parse(body)?;
+        let public = unhex(&browser).filter(|key| key.len() == 65).ok_or_else(not_valid)?;
+        let name = accounts::plain(&name);
+        // No account can have these, so this answer says nothing about the accounts.
+        if name.is_empty() || name.len() > 64 || password.len() > password::MOST {
+            return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
+        }
+        let key = self.accounts.browser_key().map_err(|error| defect(&error))?;
+        let cookie = self.site.browser(headers).filter(|_| !key.is_empty());
+        let (who, lane) = match cookie.and_then(|cookie| browser_of(&key, &name, cookie)) {
+            Some(id) => (Who::Browser(id), &self.known),
+            None => (Who::Name(name.clone()), &self.strangers),
+        };
+        let (accounts, asked) = (Arc::clone(&self.accounts), name.clone());
+        let work = move || {
+            let opened = accounts.open(&asked, &password)?;
+            if let Some((version, token)) = &opened
+                && let Err(error) = accounts.tidy(&asked, version, token)
+            {
+                log::error(&format!("an old token of an account is still valid: {error:#}"));
+            }
+            anyhow::Ok(opened)
+        };
+        let opened = lane.check(&self.throttle, &who, work).await?;
+        let Some((version, token)) = opened.map_err(|error| defect(&error))? else {
+            return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
+        };
+        self.throttle.succeed(&who);
+        self.look(&token).await?;
+        let issued = self.sessions.start(&name, version, token, public);
+        let issued = issued.map_err(|error| defect(&error))?;
+        let id = random::<16>().map_err(|error| defect(&error))?;
+        let mut reply = Reply::json(&json!({ "name": name, "proof": issued.proof }));
+        reply.cookies.extend(self.site.session_cookie(&issued.cookie));
+        reply.cookies.extend(self.site.browser_cookie(&known_browser(&key, &name, &id)));
+        Ok(reply)
+    }
+
+    /// A page starts with this request. Without a session, the browser removes old keys, and
+    /// workers from another program that had this port. Another page with a session is not
+    /// concerned: it has the same cookie, so there is a session.
+    pub fn challenge(&self, headers: &HeaderMap) -> Step<Reply> {
+        let cookie = self.site.session(headers);
+        let text = cookie.map_or(Ok(None), |cookie| self.sessions.challenge(cookie));
+        match text.map_err(|error| defect(&error))? {
+            Some(text) => Ok(Reply::json(&json!({ "challenge": text }))),
+            None => Err(Reply { clears: true, ..Reply::signed_out() }),
+        }
+    }
+
+    pub fn resume(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            challenge: String,
+            signature: String,
+        }
+        let Args { challenge, signature } = parse(body)?;
+        let signature = unhex(&signature).ok_or_else(not_valid)?;
+        let cookie = self.site.session(headers).ok_or_else(Reply::signed_out)?;
+        let proof = {
+            let origin = origin(headers);
+            let signed = Signature { origin, challenge: &challenge, signature: &signature };
+            self.sessions.resume(cookie, &signed)
+        };
+        let proof = proof.map_err(|error| defect(&error))?.ok_or_else(Reply::signed_out)?;
+        Ok(Reply::json(&json!({ "proof": proof })))
+    }
+
+    /// Asks the server if a token is good, and refuses a token of an admin.
+    pub async fn look(&self, token: &ServerToken) -> Step<()> {
+        let answer = self.upstream.send(Call::Look, token, b"", &self.memory, &|| true).await;
+        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let refuse = |message| Err(Reply::error(StatusCode::UNAUTHORIZED, message));
+        match answer.status {
+            StatusCode::FORBIDDEN => Ok(()),
+            StatusCode::OK => {
+                refuse("This account has the role admin. A browser cannot use this role.")
+            }
+            StatusCode::UNAUTHORIZED => {
+                refuse("The database server does not accept this account any more.")
+            }
+            _ => Err(errors::of_server(&answer)),
+        }
+    }
+
+    pub async fn change_password(&self, signed: &Signed, body: &[u8]) -> Step<Reply> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            old: Password,
+            new: Password,
+        }
+        let Args { old, new } = parse(body)?;
+        password::check(&signed.name, &new)
+            .map_err(|error| Reply::error(StatusCode::BAD_REQUEST, &error.to_string()))?;
+        // A stolen session must not find the password by guessing.
+        let who = Who::Browser(signed.id.clone());
+        let (accounts, name) = (Arc::clone(&self.accounts), signed.name.clone());
+        let work = move || accounts.change_password(&name, &old, &new);
+        let changed = self.known.check(&self.throttle, &who, work).await?;
+        let is_complete = match changed.map_err(|error| defect(&error))? {
+            Change::Wrong => {
+                let message = "The old password is not correct.";
+                return Err(Reply::error(StatusCode::BAD_REQUEST, message));
+            }
+            Change::Done => true,
+            Change::OldTokenStays(error) => {
+                log::error(&format!("an old token of an account is still valid: {error:#}"));
+                false
+            }
+        };
+        self.throttle.succeed(&who);
+        // Also this one: the person signs in with the new password.
+        self.sessions.end_all(&signed.name);
+        let mut reply = Reply {
+            clears: true,
+            ..Reply::json(&json!({ "changed": true, "complete": is_complete }))
+        };
+        reply.cookies.extend(self.site.no_session());
+        Ok(reply)
+    }
+
+    /// Checks the password of a person who is signed in. A stolen session must not export all data.
+    pub async fn confirm(&self, signed: &Signed, body: &[u8]) -> Step<Reply> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            password: Password,
+        }
+        let Args { password } = parse(body)?;
+        if password.len() > password::MOST {
+            return Err(not_correct());
+        }
+        let who = Who::Browser(signed.id.clone());
+        let (accounts, name) = (Arc::clone(&self.accounts), signed.name.clone());
+        let work = move || accounts.open(&name, &password);
+        let opened = self.known.check(&self.throttle, &who, work).await?;
+        let opened = opened.map_err(|error| defect(&error))?;
+        if opened.is_none_or(|(version, _)| version != signed.version) {
+            return Err(not_correct());
+        }
+        self.throttle.succeed(&who);
+        self.sessions.confirm(&signed.id);
+        Ok(Reply::json(&json!({ "confirmed": true })))
+    }
+}
+
+/// Not the status 401: the session stays.
+fn not_correct() -> Reply {
+    Reply::error(StatusCode::BAD_REQUEST, "The password is not correct.")
+}

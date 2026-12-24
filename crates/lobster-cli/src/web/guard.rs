@@ -48,7 +48,9 @@ impl Site {
     }
 
     /// Refuses a request that another web page could cause.
-    pub fn check(&self, parts: &Parts) -> Result<(), Reply> {
+    ///
+    /// `accepts` is the type of the body for this address.
+    pub fn check(&self, parts: &Parts, accepts: &str) -> Result<(), Reply> {
         let refuse = |message| Err(Reply::error(StatusCode::FORBIDDEN, message));
         // A name that points to this address must not make another page to our page.
         let host = one(&parts.headers, &header::HOST).unwrap_or_default();
@@ -78,10 +80,10 @@ impl Site {
         if origin != format!("{scheme}://{host}") || !is_same_site {
             return refuse("This request does not come from the page of the server.");
         }
-        // A form on another page cannot send this type.
-        if one(&parts.headers, &header::CONTENT_TYPE) != Some("application/json") {
-            let message = "Send JSON with the type application/json.";
-            return Err(Reply::error(StatusCode::UNSUPPORTED_MEDIA_TYPE, message));
+        // A form on another page cannot send one of these types.
+        if one(&parts.headers, &header::CONTENT_TYPE) != Some(accepts) {
+            let message = format!("Send the type {accepts}.");
+            return Err(Reply::error(StatusCode::UNSUPPORTED_MEDIA_TYPE, &message));
         }
         Ok(())
     }

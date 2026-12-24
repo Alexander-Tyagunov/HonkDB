@@ -154,6 +154,11 @@ enum Command {
     Serve(serve::Args),
     /// Give people a web page for a database that `lobster serve` has open
     Web(web::Args),
+    /// Reads or writes one file for `lobster web`, which starts this itself
+    #[command(hide = true)]
+    WebFile {
+        work: web::files::Work,
+    },
     /// Make, show and remove the accounts for `lobster web`
     #[command(subcommand)]
     WebAccount(web::accounts::Command),
@@ -175,6 +180,7 @@ fn main() -> ExitCode {
             | Command::Token(_)
             | Command::Web(_)
             | Command::WebAccount(_)
+            | Command::WebFile { .. }
     );
     let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
     match loaded.and_then(|()| run(command)) {
@@ -252,6 +258,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Token(command) => token::run(command)?,
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
+        Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)
 }

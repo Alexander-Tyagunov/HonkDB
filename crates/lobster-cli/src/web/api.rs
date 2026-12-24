@@ -12,27 +12,24 @@ use lobster_core::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
-use tokio::sync::OwnedSemaphorePermit;
 
-use super::accounts::{self, Accounts, Change, unhex};
+use super::accounts::Accounts;
+use super::content::Content;
 use super::errors;
-use super::guard::{Site, origin, proof};
+use super::guard::{Site, proof};
 use super::lane::Lane;
 use super::memory::Memory;
-use super::password;
 use super::places::Place;
-use super::proofs::Signature;
 use super::route::{Reply, Route, Step};
-use super::secret::{Password, ServerToken};
 use super::sessions::{Sessions, Signed};
-use super::throttle::{Throttle, Who, browser_of, known_browser};
+use super::throttle::Throttle;
+use super::upload::{Files, receive};
 use super::upstream::{Call, Upstream};
 use crate::log;
 use crate::names;
 use crate::serve::held::Held;
-use crate::token::random;
 
-const JSON: &str = "application/json";
+pub const JSON: &str = "application/json";
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 const MOST_ROWS: u64 = 10_000;
 /// What a person can change from the page. The owner does the rest with the `lobster` command, so a
@@ -51,22 +48,28 @@ const CHANGES: [&str; 12] = [
     "delete",
     "undo",
 ];
-const WRONG: &str = "The name or the password is not correct.";
 
 pub struct App {
     pub site: Site,
-    accounts: Arc<Accounts>,
+    pub accounts: Arc<Accounts>,
     pub sessions: Sessions,
-    upstream: Upstream,
-    memory: Memory,
-    throttle: Throttle,
+    pub upstream: Upstream,
+    pub memory: Memory,
+    pub throttle: Throttle,
     /// Strangers cannot take the places of browsers that signed in before.
-    strangers: Lane,
-    known: Lane,
+    pub strangers: Lane,
+    pub known: Lane,
+    pub files: Files,
 }
 
 impl App {
-    pub fn new(site: Site, accounts: Accounts, upstream: Upstream, memory: Memory) -> Self {
+    pub fn new(
+        site: Site,
+        accounts: Accounts,
+        upstream: Upstream,
+        memory: Memory,
+        files: Files,
+    ) -> Self {
         Self {
             site,
             accounts: Arc::new(accounts),
@@ -76,101 +79,7 @@ impl App {
             throttle: Throttle::default(),
             strangers: Lane::new(),
             known: Lane::new(),
-        }
-    }
-
-    async fn sign_in(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            name: String,
-            password: Password,
-            /// The public key of the browser: a point of the curve P-256.
-            browser: String,
-        }
-        let Args { name, password, browser } = parse(body)?;
-        let public = unhex(&browser).filter(|key| key.len() == 65).ok_or_else(not_valid)?;
-        let name = accounts::plain(&name);
-        // No account can have these, so this answer says nothing about the accounts.
-        if name.is_empty() || name.len() > 64 || password.len() > password::MOST {
-            return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
-        }
-        let key = self.accounts.browser_key().map_err(|error| defect(&error))?;
-        let cookie = self.site.browser(headers).filter(|_| !key.is_empty());
-        let (who, lane) = match cookie.and_then(|cookie| browser_of(&key, &name, cookie)) {
-            Some(id) => (Who::Browser(id), &self.known),
-            None => (Who::Name(name.clone()), &self.strangers),
-        };
-        let (accounts, asked) = (Arc::clone(&self.accounts), name.clone());
-        let work = move || {
-            let opened = accounts.open(&asked, &password)?;
-            if let Some((version, token)) = &opened
-                && let Err(error) = accounts.tidy(&asked, version, token)
-            {
-                log::error(&format!("an old token of an account is still valid: {error:#}"));
-            }
-            anyhow::Ok(opened)
-        };
-        let opened = lane.check(&self.throttle, &who, work).await?;
-        let Some((version, token)) = opened.map_err(|error| defect(&error))? else {
-            return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
-        };
-        self.throttle.succeed(&who);
-        self.look(&token).await?;
-        let issued = self.sessions.start(&name, version, token, public);
-        let issued = issued.map_err(|error| defect(&error))?;
-        let id = random::<16>().map_err(|error| defect(&error))?;
-        let mut reply = Reply::json(&json!({ "name": name, "proof": issued.proof }));
-        reply.cookies.extend(self.site.session_cookie(&issued.cookie));
-        reply.cookies.extend(self.site.browser_cookie(&known_browser(&key, &name, &id)));
-        Ok(reply)
-    }
-
-    /// A page starts with this request. Without a session, the browser removes old keys, and
-    /// workers from another program that had this port. Another page with a session is not
-    /// concerned: it has the same cookie, so there is a session.
-    fn challenge(&self, headers: &HeaderMap) -> Step<Reply> {
-        let cookie = self.site.session(headers);
-        let text = cookie.map_or(Ok(None), |cookie| self.sessions.challenge(cookie));
-        match text.map_err(|error| defect(&error))? {
-            Some(text) => Ok(Reply::json(&json!({ "challenge": text }))),
-            None => Err(Reply { clears: true, ..Reply::signed_out() }),
-        }
-    }
-
-    fn resume(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            challenge: String,
-            signature: String,
-        }
-        let Args { challenge, signature } = parse(body)?;
-        let signature = unhex(&signature).ok_or_else(not_valid)?;
-        let cookie = self.site.session(headers).ok_or_else(Reply::signed_out)?;
-        let proof = {
-            let origin = origin(headers);
-            let signed = Signature { origin, challenge: &challenge, signature: &signature };
-            self.sessions.resume(cookie, &signed)
-        };
-        let proof = proof.map_err(|error| defect(&error))?.ok_or_else(Reply::signed_out)?;
-        Ok(Reply::json(&json!({ "proof": proof })))
-    }
-
-    /// Asks the server if a token is good, and refuses a token of an admin.
-    async fn look(&self, token: &ServerToken) -> Step<()> {
-        let answer = self.upstream.send(Call::Look, token, b"", &self.memory, &|| true).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
-        let refuse = |message| Err(Reply::error(StatusCode::UNAUTHORIZED, message));
-        match answer.status {
-            StatusCode::FORBIDDEN => Ok(()),
-            StatusCode::OK => {
-                refuse("This account has the role admin. A browser cannot use this role.")
-            }
-            StatusCode::UNAUTHORIZED => {
-                refuse("The database server does not accept this account any more.")
-            }
-            _ => Err(errors::of_server(&answer)),
+            files,
         }
     }
 
@@ -214,46 +123,9 @@ impl App {
     /// Looks again at the session of a request that took some time. A sign-out, a new password or a
     /// removed account can come while the body arrives, while a connection opens, or while the
     /// database server works.
-    fn is_still_signed(&self, headers: &HeaderMap, signed: &Signed) -> bool {
+    pub fn is_still_signed(&self, headers: &HeaderMap, signed: &Signed) -> bool {
         self.of_page(headers).is_some_and(|found| found.id == signed.id)
             && self.accounts.version(&signed.name).ok().flatten().as_ref() == Some(&signed.version)
-    }
-
-    async fn change_password(&self, signed: &Signed, body: &[u8]) -> Step<Reply> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            old: Password,
-            new: Password,
-        }
-        let Args { old, new } = parse(body)?;
-        password::check(&signed.name, &new)
-            .map_err(|error| Reply::error(StatusCode::BAD_REQUEST, &error.to_string()))?;
-        // A stolen session must not find the password by guessing.
-        let who = Who::Browser(signed.id.clone());
-        let (accounts, name) = (Arc::clone(&self.accounts), signed.name.clone());
-        let work = move || accounts.change_password(&name, &old, &new);
-        let changed = self.known.check(&self.throttle, &who, work).await?;
-        let is_complete = match changed.map_err(|error| defect(&error))? {
-            Change::Wrong => {
-                let message = "The old password is not correct.";
-                return Err(Reply::error(StatusCode::BAD_REQUEST, message));
-            }
-            Change::Done => true,
-            Change::OldTokenStays(error) => {
-                log::error(&format!("an old token of an account is still valid: {error:#}"));
-                false
-            }
-        };
-        self.throttle.succeed(&who);
-        // Also this one: the person signs in with the new password.
-        self.sessions.end_all(&signed.name);
-        let mut reply = Reply {
-            clears: true,
-            ..Reply::json(&json!({ "changed": true, "complete": is_complete }))
-        };
-        reply.cookies.extend(self.site.no_session());
-        Ok(reply)
     }
 
     /// Sends a request to the server with the token of the person.
@@ -285,7 +157,10 @@ impl App {
         match route {
             Route::Me => Ok(Reply::json(&json!({ "name": signed.name }))),
             Route::ChangePassword => self.change_password(signed, &body).await,
+            Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,
+            Route::Schema => self.call(Call::Schema, &from, b"").await,
+            Route::Export => self.export(&from, &body).await,
             Route::Query => {
                 let mut query = object(&body)?;
                 let rows = query.get("max_rows").and_then(Json::as_u64).unwrap_or(1000);
@@ -299,18 +174,21 @@ impl App {
                 let changes = allowed(&body)?;
                 self.call(Call::Write, &from, changes.to_string().as_bytes()).await
             }
-            // They do not use the account, so they never come here.
-            Route::Page(_) | Route::SignIn | Route::Challenge | Route::Resume | Route::SignOut => {
-                Err(nothing())
-            }
+            // They do not use the account, or have another form, so they never come here.
+            Route::Page(_)
+            | Route::SignIn
+            | Route::Challenge
+            | Route::Resume
+            | Route::SignOut
+            | Route::Import => Err(nothing()),
         }
     }
 }
 
 /// A request with data: its session, and the headers that prove it.
-struct From {
-    headers: HeaderMap,
-    signed: Signed,
+pub struct From {
+    pub headers: HeaderMap,
+    pub signed: Signed,
 }
 
 /// Refuses each change that is not in the list. The server gets the text that this function read,
@@ -326,7 +204,7 @@ fn allowed(body: &[u8]) -> Step<Json> {
     Ok(changes)
 }
 
-fn object(body: &[u8]) -> Step<Json> {
+pub fn object(body: &[u8]) -> Step<Json> {
     // The values need much more memory than their text, so this looks at their number first. It also
     // refuses a name that is there two times: this program and the server must read the same value.
     names::check(body).map_err(|error| {
@@ -341,11 +219,11 @@ fn object(body: &[u8]) -> Step<Json> {
 }
 
 /// The error does not repeat the text, because it can have a password.
-fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
+pub fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
     serde_json::from_slice(body).map_err(|_| not_valid())
 }
 
-fn not_valid() -> Reply {
+pub fn not_valid() -> Reply {
     Reply::error(StatusCode::BAD_REQUEST, "The request is not JSON of the expected form.")
 }
 
@@ -360,11 +238,11 @@ pub fn broken(reason: &str) -> Reply {
     Reply::error(StatusCode::INTERNAL_SERVER_ERROR, message)
 }
 
-fn defect(error: &anyhow::Error) -> Reply {
+pub fn defect(error: &anyhow::Error) -> Reply {
     broken(&format!("{error:#}"))
 }
 
-fn no_server(error: &anyhow::Error) -> Reply {
+pub fn no_server(error: &anyhow::Error) -> Reply {
     log::error(&format!("no answer from the database server: {error:#}"));
     let message = "The web server cannot reach the database server. Its log has the reason.";
     Reply::error(StatusCode::BAD_GATEWAY, message)
@@ -376,7 +254,7 @@ pub async fn answer(
     from: IpAddr,
     place: Arc<Place>,
     request: Request<Incoming>,
-) -> Response<Held<OwnedSemaphorePermit>> {
+) -> Response<Content> {
     let start = Instant::now();
     let route = Route::find(request.method(), request.uri().path());
     let mut user = None;
@@ -390,13 +268,23 @@ pub async fn answer(
         "status": reply.status.as_u16(),
         "ms": (start.elapsed().as_secs_f64() * 1e5).round() / 100.0,
         "account": user,
-        "bytes": reply.body.len(),
+        "bytes": reply.file.as_ref().map_or(reply.body.len() as u64, |file| file.size),
     }));
-    let mut response = Response::new(Held::new(reply.body, reply.held));
+    let is_file = reply.file.is_some();
+    let content = match reply.file {
+        Some(file) => Content::file(file),
+        None => Content::Held(Held::new(reply.body, reply.held)),
+    };
+    let mut response = Response::new(content);
     *response.status_mut() = reply.status;
     let headers = response.headers_mut();
     app.site.protect(headers);
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(reply.kind));
+    if is_file {
+        // WEB-22: a browser never shows it as a page. The app gives the file its name.
+        let value = HeaderValue::from_static("attachment");
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
     // A browser can keep a page, but asks each time if its copy is still the current one.
     let cache = if reply.tag.is_some() { "no-cache" } else { "no-store" };
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
@@ -424,7 +312,7 @@ async fn check_and_run(
     user: &mut Option<String>,
 ) -> Step<Reply> {
     let (parts, body) = request.into_parts();
-    app.site.check(&parts)?;
+    app.site.check(&parts, route.map_or(JSON, Route::accepts))?;
     // A query string can end in a history or a log, so there is none.
     let route = route.filter(|_| parts.uri.query().is_none()).ok_or_else(nothing)?;
     if !matches!(route, Route::Page(_)) {
@@ -466,6 +354,20 @@ async fn check_and_run(
         }
         Route::Challenge => app.challenge(&parts.headers),
         Route::Resume => app.resume(&parts.headers, &read(app, route, body).await?),
+        Route::Import => {
+            let signed = app.signed(&parts.headers).await?;
+            place.is_signed_in();
+            *user = Some(signed.name.clone());
+            let turn = app.files.enter(&signed.name).await?;
+            let (job, file) = receive(body).await?;
+            let (app, from) = (Arc::clone(app), From { headers: parts.headers, signed });
+            // Nobody may stop a save halfway.
+            let task = tokio::spawn(async move {
+                let _turn = turn;
+                app.import(&from, job, file).await
+            });
+            task.await.unwrap_or_else(|_| Err(broken("an import stopped")))
+        }
         _ => {
             // Only a person who is signed in can make the server read more than a sign-in.
             let signed = app.signed(&parts.headers).await?;

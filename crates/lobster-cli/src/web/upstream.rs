@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::OwnedSemaphorePermit;
 use zeroize::Zeroizing;
 
+use super::chunks::Chunks;
 use super::identity::{Server, Stream};
 use super::memory::Memory;
 use super::secret::ServerToken;
@@ -23,6 +24,8 @@ const MOST: usize = MAX_RESPONSE + (64 << 10);
 const CONNECT_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// It is longer than a query can take.
 const ANSWER_TIME: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 45 });
+/// A load is large, and it waits until earlier loads are done.
+const LOAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 300 });
 /// The server closes a connection after 10 seconds without a request.
 const IDLE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
 const MOST_IDLE: usize = 16;
@@ -36,6 +39,13 @@ pub enum Call {
     Query,
     Write,
     History,
+    /// The limits of the server.
+    Info,
+    Schema,
+    /// Many records in one transaction, as lines of JSON.
+    Load,
+    /// All rows of a query. Only [`Upstream::open`] can read its answer.
+    Export,
 }
 
 impl Call {
@@ -46,7 +56,24 @@ impl Call {
             Self::Query => ("POST", "/v1/query"),
             Self::Write => ("POST", "/v1/write"),
             Self::History => ("POST", "/v1/history"),
+            Self::Info => ("GET", "/v1/info"),
+            Self::Schema => ("GET", "/v1/schema"),
+            Self::Load => ("POST", "/v1/load"),
+            Self::Export => ("POST", "/v1/export"),
         }
+    }
+
+    /// Nobody may send it two times on its own.
+    pub fn is_write(self) -> bool {
+        matches!(self, Self::Write | Self::Load)
+    }
+
+    fn kind(self) -> &'static str {
+        if self == Self::Load { "application/x-ndjson" } else { "application/json" }
+    }
+
+    fn time(self) -> Duration {
+        if self == Self::Load { LOAD_TIME } else { ANSWER_TIME }
     }
 }
 
@@ -58,6 +85,13 @@ pub struct Answer {
     pub wait: Option<u32>,
     /// The place of the body in the memory.
     pub held: OwnedSemaphorePermit,
+}
+
+/// The answer to an export.
+pub enum Opened {
+    Lines(Chunks<Stream>),
+    /// The server refused it.
+    Refused(Answer),
 }
 
 pub struct Upstream {
@@ -90,15 +124,65 @@ impl Upstream {
     ) -> Result<Option<Answer>> {
         // The server can close an old connection at each moment. Then nobody knows if it did a
         // write, so a write gets a new connection and is never sent two times.
-        let old = if call == Call::Write { None } else { self.idle() };
+        let old = if call.is_write() { None } else { self.idle() };
         if let Some(stream) = old
             && let Ok(answer) = self.exchange(stream, call, token, body, memory, may_go).await
         {
             return Ok(answer);
         }
+        self.exchange(self.connect().await?, call, token, body, memory, may_go).await
+    }
+
+    /// Starts an export. The connection ends together with the result, and then the server stops too.
+    pub async fn open(
+        &self,
+        token: &ServerToken,
+        body: &[u8],
+        memory: &Memory,
+        may_go: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Opened>> {
+        let mut stream = self.connect().await?;
+        if !may_go() {
+            return Ok(None);
+        }
+        let work = async {
+            self.write(&mut stream, Call::Export, token, body).await?;
+            let (head, rest) = read_head(&mut stream).await?;
+            match head.length {
+                Length::Parts if head.status == StatusCode::OK => {
+                    Ok(Opened::Lines(Chunks::new(stream, rest)))
+                }
+                _ => read_body(&mut stream, head, rest, memory).await.map(Opened::Refused),
+            }
+        };
+        let work = tokio::time::timeout(ANSWER_TIME, work).await;
+        work.context("the database server is too slow")?.map(Some)
+    }
+
+    async fn connect(&self) -> Result<Stream> {
         let stream = tokio::time::timeout(CONNECT_TIME, self.server.connect());
-        let stream = stream.await.context("the database server does not answer")??;
-        self.exchange(stream, call, token, body, memory, may_go).await
+        stream.await.context("the database server does not answer")?
+    }
+
+    async fn write(
+        &self,
+        stream: &mut Stream,
+        call: Call,
+        token: &ServerToken,
+        body: &[u8],
+    ) -> Result<()> {
+        let (method, path) = call.address();
+        let head = Zeroizing::new(format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
+             Content-Type: {}\r\nContent-Length: {}\r\n\r\n",
+            self.server.host(),
+            token.expose(),
+            call.kind(),
+            body.len()
+        ));
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(body).await?;
+        Ok(stream.flush().await?)
     }
 
     async fn exchange(
@@ -114,19 +198,17 @@ impl Upstream {
             return Ok(None);
         }
         let work = async {
-            let (method, path) = call.address();
-            let head = Zeroizing::new(format!(
-                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\n\
-                 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
-                token.expose(),
-                body.len()
-            ));
-            stream.write_all(head.as_bytes()).await?;
-            stream.write_all(body).await?;
-            stream.flush().await?;
-            read(&mut stream, memory).await
+            // An early refusal comes before the server read all of a load. Then the write fails, and
+            // the answer has the reason.
+            let written = self.write(&mut stream, call, token, body).await;
+            let (head, rest) = match read_head(&mut stream).await {
+                Ok(read) => read,
+                Err(error) => return Err(written.err().unwrap_or(error)),
+            };
+            let stays_open = head.stays_open && written.is_ok();
+            anyhow::Ok((read_body(&mut stream, head, rest, memory).await?, stays_open))
         };
-        let work = tokio::time::timeout(ANSWER_TIME, work).await;
+        let work = tokio::time::timeout(call.time(), work).await;
         let (answer, stays_open) = work.context("the database server is too slow")??;
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         if stays_open && idle.len() < MOST_IDLE {
@@ -136,8 +218,9 @@ impl Upstream {
     }
 }
 
-/// Reads one answer. It accepts only the form that `lobster serve` sends.
-async fn read(stream: &mut Stream, memory: &Memory) -> Result<(Answer, bool)> {
+/// Reads the head of an answer, and returns the bytes that came after it. It accepts only the form
+/// that `lobster serve` sends.
+async fn read_head(stream: &mut Stream) -> Result<(Head, Vec<u8>)> {
     let mut bytes = Vec::with_capacity(4096);
     let end = loop {
         if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
@@ -148,8 +231,18 @@ async fn read(stream: &mut Stream, memory: &Memory) -> Result<(Answer, bool)> {
         }
     };
     let head = std::str::from_utf8(&bytes[..end]).context("the answer is not HTTP")?;
-    let Head { status, size, stays_open, wait } = parse(head)?;
-    let mut body = bytes.split_off(end + 4);
+    let head = parse(head)?;
+    Ok((head, bytes.split_off(end + 4)))
+}
+
+async fn read_body(
+    stream: &mut Stream,
+    head: Head,
+    mut body: Vec<u8>,
+    memory: &Memory,
+) -> Result<Answer> {
+    let Head { status, length, wait, .. } = head;
+    let Length::Bytes(size) = length else { bail!("the answer has no length") };
     if body.len() > size {
         bail!("the answer is longer than its length");
     }
@@ -161,16 +254,23 @@ async fn read(stream: &mut Stream, memory: &Memory) -> Result<(Answer, bool)> {
             bail!("the answer is shorter than its length");
         }
     }
-    Ok((Answer { status, body: body.into(), wait, held }, stays_open))
+    Ok(Answer { status, body: body.into(), wait, held })
 }
 
 #[derive(Debug, PartialEq)]
 struct Head {
     status: StatusCode,
-    /// The length of the body.
-    size: usize,
+    length: Length,
     stays_open: bool,
     wait: Option<u32>,
+}
+
+/// How the body ends.
+#[derive(Debug, PartialEq)]
+enum Length {
+    Bytes(usize),
+    /// See [`super::chunks`].
+    Parts,
 }
 
 fn parse(head: &str) -> Result<Head> {
@@ -181,6 +281,7 @@ fn parse(head: &str) -> Result<Head> {
         bail!("the database server answered {status}, which it never does");
     }
     let (mut size, mut stays_open, mut wait) = (None, true, None);
+    let mut has_parts = false;
     for line in lines {
         let (name, value) = line.split_once(':').context("a header has no value")?;
         let value = value.trim();
@@ -191,15 +292,24 @@ fn parse(head: &str) -> Result<Head> {
             }
             size = Some(value.parse().ok().filter(|size| *size <= MOST));
         } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            bail!("the answer has no length");
+            if has_parts || !value.eq_ignore_ascii_case("chunked") {
+                bail!("the answer has a wrong form");
+            }
+            has_parts = true;
         } else if name.eq_ignore_ascii_case("connection") {
             stays_open = !value.eq_ignore_ascii_case("close");
         } else if name.eq_ignore_ascii_case("retry-after") {
             wait = value.parse().ok();
         }
     }
-    let size = size.context("the answer has no length")?.context("the answer is too large")?;
-    Ok(Head { status, size, stays_open, wait })
+    // Both together are a known attack: two programs can see different ends.
+    let length = match size {
+        Some(_) if has_parts => bail!("the answer has two lengths"),
+        Some(size) => Length::Bytes(size.context("the answer is too large")?),
+        None if has_parts => Length::Parts,
+        None => bail!("the answer has no length"),
+    };
+    Ok(Head { status, length, stays_open, wait })
 }
 
 #[cfg(test)]
@@ -212,8 +322,11 @@ mod tests {
     #[test]
     fn only_a_plain_answer_with_one_length_is_good() {
         let good = parse("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nX: y").unwrap();
-        let expected = Head { status: StatusCode::OK, size: 7, stays_open: true, wait: None };
+        let length = Length::Bytes(7);
+        let expected = Head { status: StatusCode::OK, length, stays_open: true, wait: None };
         assert_eq!(good, expected);
+        let parts = parse("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked").unwrap();
+        assert_eq!(parts.length, Length::Parts);
         let large = format!("HTTP/1.1 200 OK\r\ncontent-length: {}", MOST + 1);
         for wrong in [
             "",
@@ -223,6 +336,8 @@ mod tests {
             "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://x\r\ncontent-length: 0",
             "HTTP/1.1 200 OK\r\ncontent-length: 1\r\ncontent-length: 2",
             "HTTP/1.1 200 OK\r\ncontent-length: 1\r\ntransfer-encoding: chunked",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked",
+            "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ntransfer-encoding: chunked",
             "HTTP/1.1 200 OK\r\ncontent-length: +1",
             "HTTP/1.1 200 OK\r\ncontent-length: 99999999999999999999999",
             "HTTP/1.1 é",

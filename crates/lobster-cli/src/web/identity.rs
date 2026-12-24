@@ -84,6 +84,15 @@ impl Server {
         Ok(Self::Pinned { address, connector: Arc::new(config).into() })
     }
 
+    /// The only `Host` that the server accepts here.
+    pub fn host(&self) -> &'static str {
+        match self {
+            #[cfg(unix)]
+            Self::Socket { .. } => SOCKET,
+            Self::Pinned { .. } => "127.0.0.1",
+        }
+    }
+
     /// Connects and checks who answers. It sends no data of a person.
     pub async fn connect(&self) -> Result<Stream> {
         match self {

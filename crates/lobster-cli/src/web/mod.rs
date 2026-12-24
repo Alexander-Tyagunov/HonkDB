@@ -5,7 +5,11 @@
 
 pub mod accounts;
 mod api;
+mod chunks;
+mod content;
+mod entry;
 mod errors;
+pub mod files;
 mod guard;
 mod identity;
 mod lane;
@@ -22,6 +26,8 @@ mod sessions;
 #[cfg(test)]
 mod tests;
 mod throttle;
+mod transfer;
+mod upload;
 mod upstream;
 
 use std::io::{self, Write};
@@ -50,6 +56,7 @@ use identity::Server;
 use memory::Memory;
 use places::{Place, Places};
 use ports::Ports;
+use upload::Files;
 use upstream::Upstream;
 
 const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -110,7 +117,8 @@ pub fn run(args: Args) -> Result<()> {
         let site = Site::new(ports.port(), tls.is_none().then_some(&label));
         // Not in the log: a log can go to other people and programs.
         writeln!(io::stdout(), "Open this address in a browser: {}", site.address())?;
-        let app = App::new(site, accounts, Upstream::new(server), Memory::new(MEMORY));
+        let files = Files::new(std::env::current_exe()?);
+        let app = App::new(site, accounts, Upstream::new(server), Memory::new(MEMORY), files);
         serve(ports, tls, app, stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));

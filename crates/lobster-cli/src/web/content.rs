@@ -1,0 +1,92 @@
+//! The body of an answer: bytes in the memory, or a file without a name.
+
+use std::fs::File;
+use std::io::{self, Read};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use hyper::body::{Body, Bytes, Frame, SizeHint};
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::mpsc::{Receiver, channel};
+
+use super::upload::Turn;
+use crate::serve::held::Held;
+
+const PART: usize = 64 << 10;
+
+/// A file that goes to the browser. The place of the person is free after it.
+pub struct Download {
+    pub file: File,
+    pub size: u64,
+    pub turn: Turn,
+}
+
+pub enum Content {
+    Held(Held<OwnedSemaphorePermit>),
+    File { parts: Receiver<io::Result<Bytes>>, left: u64 },
+}
+
+impl Content {
+    /// Reads the file in a thread that can wait. It ends when the browser goes away, or when the
+    /// connection ends because the browser takes nothing.
+    pub fn file(download: Download) -> Self {
+        let (sender, parts) = channel(2);
+        let Download { mut file, size, turn } = download;
+        tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            loop {
+                let mut part = vec![0; PART];
+                let read = file.read(&mut part);
+                let part = match read {
+                    Ok(0) => return,
+                    Ok(size) => {
+                        part.truncate(size);
+                        Ok(part.into())
+                    }
+                    Err(error) => Err(error),
+                };
+                let is_end = part.is_err();
+                if sender.blocking_send(part).is_err() || is_end {
+                    return;
+                }
+            }
+        });
+        Self::File { parts, left: size }
+    }
+}
+
+impl Body for Content {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
+        match self.get_mut() {
+            Self::Held(held) => Pin::new(held).poll_frame(context),
+            Self::File { parts, left } => parts.poll_recv(context).map(|part| {
+                part.map(|part| {
+                    part.map(|part| {
+                        *left = left.saturating_sub(part.len() as u64);
+                        Frame::data(part)
+                    })
+                })
+            }),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        match self {
+            Self::Held(held) => held.is_end_stream(),
+            Self::File { left, .. } => *left == 0,
+        }
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self {
+            Self::Held(held) => held.size_hint(),
+            Self::File { left, .. } => SizeHint::with_exact(*left),
+        }
+    }
+}

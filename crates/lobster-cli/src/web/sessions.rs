@@ -19,6 +19,8 @@ pub const IDLE: Duration = Duration::from_secs(30 * 60);
 pub const LONGEST: Duration = Duration::from_secs(12 * 60 * 60);
 /// After this time, the server must say again that the token is good.
 pub const LOOK_AGAIN: Duration = Duration::from_secs(60);
+/// After this time, an export needs the password again.
+const CONFIRMED: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 15 * 60 });
 const MOST_FOR_ONE: usize = 10;
 const MOST: usize = 10_000;
 
@@ -33,6 +35,8 @@ pub struct Session {
     start: Instant,
     used: Instant,
     checked: Instant,
+    /// The person typed the password at this time.
+    confirmed: Instant,
 }
 
 /// What a request needs from its session.
@@ -45,6 +49,8 @@ pub struct Signed {
     pub token: Arc<ServerToken>,
     /// The last look at the token is too long ago.
     pub needs_look: bool,
+    /// The password is too long ago for an export of all data.
+    pub needs_password: bool,
 }
 
 /// The two secrets of a new session.
@@ -96,6 +102,7 @@ impl Sessions {
             start: now,
             used: now,
             checked: now,
+            confirmed: now,
         };
         all.insert(hash(&issued.cookie), session);
         Ok(issued)
@@ -124,6 +131,7 @@ impl Sessions {
             version: session.version.clone(),
             token: Arc::clone(&session.token),
             needs_look: now.saturating_duration_since(session.checked) >= LOOK_AGAIN,
+            needs_password: now.saturating_duration_since(session.confirmed) >= CONFIRMED,
         })
     }
 
@@ -153,6 +161,13 @@ impl Sessions {
     pub fn looked(&self, id: &str) {
         if let Some(session) = self.lock().get_mut(id) {
             session.checked = Instant::now();
+        }
+    }
+
+    /// The person typed the password again.
+    pub fn confirm(&self, id: &str) {
+        if let Some(session) = self.lock().get_mut(id) {
+            session.confirmed = Instant::now();
         }
     }
 
@@ -214,6 +229,21 @@ mod tests {
         let later = Instant::now() + IDLE + Duration::from_secs(1);
         assert!(sessions.find_at(&two.cookie, &two.proof, later).is_none());
         assert!(sessions.find(&two.cookie, &two.proof).is_none(), "it is gone, and not only late");
+    }
+
+    /// WEB-23
+    #[test]
+    fn an_export_needs_the_password_again_after_some_time() {
+        let sessions = Sessions::default();
+        let one = sessions.start("anna", "1".into(), token(), Vec::new()).unwrap();
+        let needs = || sessions.find(&one.cookie, &one.proof).unwrap().needs_password;
+        assert!(!needs());
+        for session in sessions.lock().values_mut() {
+            session.confirmed = session.confirmed.checked_sub(CONFIRMED).unwrap();
+        }
+        assert!(needs());
+        sessions.confirm(&hash(&one.cookie));
+        assert!(!needs());
     }
 
     /// WEB-07, WEB-26

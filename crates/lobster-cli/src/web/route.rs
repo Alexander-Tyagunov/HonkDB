@@ -5,6 +5,8 @@ use hyper::header::HeaderValue;
 use hyper::{Method, StatusCode};
 use tokio::sync::OwnedSemaphorePermit;
 
+use super::api::JSON;
+use super::content::Download;
 use super::pages::Page;
 
 #[derive(Clone, Copy)]
@@ -19,24 +21,36 @@ pub enum Route {
     /// Who is signed in.
     Me,
     ChangePassword,
+    /// The password again, before an export.
+    Confirm,
     Describe,
+    /// The collections and fields as JSON.
+    Schema,
     Query,
     Write,
     History,
+    /// Looks at an uploaded file, checks it, or saves its records.
+    Import,
+    /// All rows of a query as a file.
+    Export,
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 10] = [
+pub const API: [(&str, Route); 14] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
     ("/api/sign-out", Route::SignOut),
     ("/api/me", Route::Me),
     ("/api/password", Route::ChangePassword),
+    ("/api/confirm", Route::Confirm),
     ("/api/describe", Route::Describe),
+    ("/api/schema", Route::Schema),
     ("/api/query", Route::Query),
     ("/api/write", Route::Write),
     ("/api/history", Route::History),
+    ("/api/import", Route::Import),
+    ("/api/export", Route::Export),
 ];
 
 impl Route {
@@ -58,18 +72,27 @@ impl Route {
             Self::SignOut => "sign_out",
             Self::Me => "me",
             Self::ChangePassword => "password",
+            Self::Confirm => "confirm",
             Self::Describe => "describe",
+            Self::Schema => "schema",
             Self::Query => "query",
             Self::Write => "write",
             Self::History => "history",
+            Self::Import => "import",
+            Self::Export => "export",
         }
+    }
+
+    /// The type of the body.
+    pub fn accepts(self) -> &'static str {
+        if let Self::Import = self { "application/octet-stream" } else { JSON }
     }
 
     /// The most bytes of a request.
     pub fn most(self) -> usize {
         match self {
             Self::Write => 4 << 20,
-            Self::Query | Self::History => 64 << 10,
+            Self::Query | Self::History | Self::Export => 64 << 10,
             _ => 4 << 10,
         }
     }
@@ -88,12 +111,24 @@ pub struct Reply {
     /// The browser removes all that it stored for this address: keys and service workers.
     pub clears: bool,
     pub held: Option<OwnedSemaphorePermit>,
+    /// This goes out in place of the body.
+    pub file: Option<Download>,
 }
 
 impl Reply {
     pub fn new(status: StatusCode, kind: &'static str, body: impl Into<Bytes>) -> Self {
         let (body, cookies) = (body.into(), Vec::new());
-        Self { status, kind, body, cookies, wait: None, tag: None, clears: false, held: None }
+        Self {
+            status,
+            kind,
+            body,
+            cookies,
+            wait: None,
+            tag: None,
+            clears: false,
+            held: None,
+            file: None,
+        }
     }
 
     pub fn json(body: &serde_json::Value) -> Self {

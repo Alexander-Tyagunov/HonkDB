@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use lobster_core::{Column, InputError, QueryResult, Snapshot, Type, Value, Zone, write_json_text};
 use rust_xlsxwriter::{ExcelDateTime, Format as CellFormat, Workbook, Worksheet, XlsxError};
+use serde_json::Value as Json;
 
 use crate::clean::to_cell;
 use crate::error::{Error, Result};
@@ -361,6 +362,45 @@ impl Export {
         table.clean(&self.steps, snapshot.catalog().zone()?)?;
         Ok(table)
     }
+}
+
+/// Writes a file from the rows of a server, which writes its values as `/v1` does. Without steps, it
+/// keeps only one row in the memory.
+pub fn write_rows(
+    mut columns: Vec<Column>,
+    rows: impl Iterator<Item = Result<Vec<Json>>>,
+    steps: &[Step],
+    zone: Zone,
+    writer: impl FnOnce(Vec<Column>) -> Result<TableWriter>,
+) -> Result<usize> {
+    let names = columns.iter().map(|column| column.name.as_str());
+    let mut table = Source::new(names, Vec::new(), false);
+    let width = columns.len();
+    let rows = rows.map(|row| match row {
+        Ok(row) if row.len() != width => Err(Error::Content("a row is not complete".into())),
+        row => row,
+    });
+    if !steps.is_empty() {
+        table.types = columns.into_iter().map(|column| Some(column.ty)).collect();
+        for row in rows {
+            check_size(width, table.rows.len() + 1)?;
+            table.rows.push(row?);
+        }
+        table.clean(steps, zone)?;
+        let columns = table.typed_columns();
+        return write_table(&table, zone, writer(columns)?, |_| true);
+    }
+    for (column, name) in columns.iter_mut().zip(table.names) {
+        column.name = name;
+    }
+    let mut writer = writer(columns.clone())?;
+    for row in rows {
+        let row = row?;
+        let values = row.iter().zip(&columns);
+        let values = values.map(|(cell, column)| Value::from_json(cell, &column.ty, zone));
+        writer.row(&values.collect::<std::result::Result<Vec<_>, _>>()?)?;
+    }
+    writer.finish()
 }
 
 fn write_table(

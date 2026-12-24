@@ -26,9 +26,11 @@ use super::memory::Memory;
 use super::ports::Ports;
 use super::proofs::Browser;
 use super::serve;
+use super::upload::Files;
 use super::upstream::Upstream;
 use crate::token::{self, hex};
 
+mod files;
 mod identity;
 mod requests;
 mod review;
@@ -91,6 +93,14 @@ impl Person {
 
 impl Web {
     async fn start() -> Self {
+        // Cargo puts the program one directory above the tests.
+        let test = std::env::current_exe().unwrap();
+        let program = test.parent().unwrap().parent().unwrap().join("lobster");
+        Self::start_with(program).await
+    }
+
+    /// `program` reads and writes the files.
+    async fn start_with(program: PathBuf) -> Self {
         let dir = new_dir();
         let path = dir.join("shop.lobster");
         let db = Database::create(&path).unwrap();
@@ -117,7 +127,7 @@ impl Web {
         let port = ports.port();
         let upstream = Upstream::new(Server::socket(socket).unwrap());
         let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(256 << 20));
-        let app = App::new(site, Accounts::of(&path), upstream, memory);
+        let app = App::new(site, Accounts::of(&path), upstream, memory, Files::new(program));
         tasks.spawn(async move {
             serve(ports, None, app, std::future::pending()).await.unwrap();
         });
@@ -186,9 +196,10 @@ impl Drop for Web {
 }
 
 fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> String {
+    let kind = if path == "/api/import" { "octet-stream" } else { "json" };
     format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\n{head}\r\n{body}",
+         Content-Type: application/{kind}\r\nContent-Length: {}\r\n{head}\r\n{body}",
         body.len()
     )
 }
