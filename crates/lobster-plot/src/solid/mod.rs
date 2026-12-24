@@ -1,19 +1,19 @@
-//! Writes a table of numbers as one web page with a 3D view that a reader can turn.
+//! Writes a 3D view as one web page, so that a reader can turn it.
 //!
-//! The view is the one of the web app, from the same source files. The page has one script and one
-//! style sheet, and its policy permits only these two. The numbers are in a block of data that the
-//! script reads, and nothing comes from the internet.
+//! The view of blocks is the one of the web app, from the same source files. A page has one script
+//! and one style sheet, and its policy permits only these two. The numbers are in a block of data
+//! that the script reads, and nothing comes from the internet.
 
 use std::fmt::Write as _;
 
 use lobster_core::{Date, File, encode_base64};
 
-use crate::{Amount, Kind, Series, Shape, scale, svg::escaped};
+use crate::{Amount, Kind, Series, Shape, cloud, scale, svg::escaped};
 
 const STYLE: &str = include_str!("solid.css");
 
-/// The parts of the script. A later part uses the names of the parts before it.
-const PARTS: [&str; 6] = [
+/// The parts of the script for blocks. A later part uses the names of the parts before it.
+const BLOCKS: [&str; 6] = [
     include_str!("tools.js"),
     include_str!("../../../lobster-cli/src/web/pages/numbers.js"),
     include_str!("../../../lobster-cli/src/web/pages/camera.js"),
@@ -22,15 +22,38 @@ const PARTS: [&str; 6] = [
     include_str!("start.js"),
 ];
 
+/// The same for single records.
+const RECORDS: [&str; 5] = [
+    include_str!("tools.js"),
+    include_str!("../../../lobster-cli/src/web/pages/numbers.js"),
+    include_str!("dots.js"),
+    include_str!("cloud.js"),
+    include_str!("start_cloud.js"),
+];
+
 /// Makes a web page with the blocks of a table, or `None` when blocks cannot show its numbers.
 ///
 /// Blocks need a number from zero up for each group of each series. The page has only the rounded
 /// numbers of [`crate::Numbers::Shown`]. `day` is the date of the export.
 pub fn solid_page(shape: &Shape, day: Date) -> Option<String> {
-    let data = data(shape)?;
-    let (script, style) = (script(), lines(STYLE));
+    write(&shape.title, &data(shape)?, &BLOCKS, day)
+}
+
+/// Makes a web page with the 3D view of single records, or `None` when there are no records.
+///
+/// The page has the rounded values of each record on the axes of the view, and no id. `day` is the
+/// date of the export.
+pub fn cloud_page(picture: &cloud::Picture, day: Date) -> Option<String> {
+    if picture.count() == 0 {
+        return None;
+    }
+    write(picture.title(), &picture.json(json), &RECORDS, day)
+}
+
+fn write(title: &str, data: &str, parts: &[&str], day: Date) -> Option<String> {
+    let (script, style) = (script(parts), lines(STYLE));
     let (script_hash, style_hash) = (hash(&script)?, hash(&style)?);
-    let title = escaped(&shape.title);
+    let title = escaped(title);
     // The policy must be before everything that it is about.
     Some(format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
@@ -51,10 +74,19 @@ pub fn solid_page(shape: &Shape, day: Date) -> Option<String> {
 /// The code that shows the page in another page. The frame can run its script, and it has no
 /// access to the page around it.
 pub fn solid_embed_code(shape: &Shape) -> String {
+    embed_code(&shape.title)
+}
+
+/// The same for the page of single records.
+pub fn cloud_embed_code(picture: &cloud::Picture) -> String {
+    embed_code(picture.title())
+}
+
+fn embed_code(title: &str) -> String {
     format!(
         "<iframe src=\"ADDRESS-OF-THE-FILE\" title=\"{}\" sandbox=\"allow-scripts\" \
          width=\"100%\" height=\"720\"></iframe>",
-        escaped(&shape.title)
+        escaped(title)
     )
 }
 
@@ -114,9 +146,9 @@ fn json(text: &str) -> String {
 
 /// One script from the files. They are modules in the web app, and a page has no other file to
 /// load, so the lines that connect them are not here.
-fn script() -> String {
+fn script(parts: &[&str]) -> String {
     let mut out = String::from("(() => {\n\"use strict\";\n");
-    for line in PARTS.iter().flat_map(|part| part.lines()) {
+    for line in parts.iter().flat_map(|part| part.lines()) {
         if !line.starts_with("import ") {
             out.push_str(line.strip_prefix("export ").unwrap_or(line));
             out.push('\n');
@@ -143,16 +175,25 @@ mod tests {
 
     #[test]
     fn the_script_is_whole_and_cannot_end_early() {
-        let script = script();
-        for wrong in
-            ["</script", "<!--", "http:", "https:", "innerHTML", "fetch(", "\nimport", "\nexport"]
-        {
-            assert!(!script.contains(wrong), "{wrong}");
-        }
-        // A later line of an import would stay in the script.
-        for part in PARTS {
-            let imports = part.lines().filter(|line| line.starts_with("import "));
-            assert!(imports.clone().all(|line| line.ends_with("\";")), "{part}");
+        for parts in [&BLOCKS[..], &RECORDS] {
+            let script = script(parts);
+            for wrong in [
+                "</script",
+                "<!--",
+                "http:",
+                "https:",
+                "innerHTML",
+                "fetch(",
+                "\nimport",
+                "\nexport",
+            ] {
+                assert!(!script.contains(wrong), "{wrong}");
+            }
+            // A later line of an import would stay in the script.
+            for part in parts {
+                let imports = part.lines().filter(|line| line.starts_with("import "));
+                assert!(imports.clone().all(|line| line.ends_with("\";")), "{part}");
+            }
         }
         assert!(!STYLE.contains("</style") && !STYLE.contains("url("));
     }

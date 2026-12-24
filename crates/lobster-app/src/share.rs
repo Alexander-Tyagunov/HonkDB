@@ -10,7 +10,8 @@ use eframe::egui::{Context, Id, Label, RichText, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::Value;
 use lobster_plot::{
-    Numbers, Shape, Table, embed_code, file_name, page, scale, solid_embed_code, solid_page, svg,
+    Numbers, Shape, Table, cloud, cloud_embed_code, cloud_page, embed_code, file_name, page, scale,
+    solid_embed_code, solid_page, svg,
 };
 
 use crate::export::save_as;
@@ -37,8 +38,8 @@ pub enum Data {
     Flat(Shape),
     /// The same for a 3D view, which has no drawing without its angle.
     Solid(Shape),
-    /// One row for each point of a 3D view.
-    Points(Table),
+    /// The 3D view of single records: one row for each point, and the view itself.
+    Points { table: Table, cloud: cloud::Picture },
 }
 
 /// The name of a chart on the screen.
@@ -89,8 +90,8 @@ impl Picture {
     fn table(&self, numbers: Numbers) -> Table {
         match &self.data {
             Data::Flat(shape) | Data::Solid(shape) => shape.table(numbers),
-            Data::Points(table) if numbers == Numbers::Exact => table.clone(),
-            Data::Points(table) => {
+            Data::Points { table, .. } if numbers == Numbers::Exact => table.clone(),
+            Data::Points { table, .. } => {
                 let mut table = table.clone();
                 for value in table.rows.iter_mut().flatten() {
                     if let Value::Float(number) = value {
@@ -106,7 +107,7 @@ impl Picture {
         let names = |table: &Table| table.columns.iter().map(|c| c.name.clone()).collect();
         match &self.data {
             Data::Flat(shape) | Data::Solid(shape) => names(&shape.table(Numbers::Shown)),
-            Data::Points(table) => names(table),
+            Data::Points { table, .. } => names(table),
         }
     }
 }
@@ -151,9 +152,7 @@ impl ShareView {
         if let Data::Flat(_) = self.picture.data {
             files.push((FileType::Svg, icon::FILE_SVG, "Drawing"));
         }
-        if let Data::Flat(_) | Data::Solid(_) = self.picture.data {
-            files.push((FileType::Html, icon::FILE_HTML, "Web page"));
-        }
+        files.push((FileType::Html, icon::FILE_HTML, "Web page"));
         files.push((FileType::Csv, icon::FILE_CSV, "Numbers"));
         tabs(ui, "share file", &files, &mut self.file);
         ui.add_space(8.0);
@@ -170,6 +169,7 @@ impl ShareView {
             }
             (FileType::Html, Data::Flat(shape)) => show_page(ui, shape),
             (FileType::Html, Data::Solid(shape)) => show_solid_page(ui, shape),
+            (FileType::Html, Data::Points { cloud, .. }) => show_cloud_page(ui, cloud),
             _ => {
                 ui.label("A CSV file with one row for each number of the chart.");
                 let rounded = "Rounded numbers, as the chart shows them";
@@ -248,6 +248,13 @@ impl ShareView {
                 };
                 self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
             }
+            (FileType::Html, Data::Points { cloud, .. }) => {
+                let (cloud, day) = (cloud.clone(), zones::local().today());
+                self.saving = Some(Task::start(ctx, move || {
+                    let text = cloud_page(&cloud, day).ok_or("there are no records")?;
+                    write(&path, text.as_bytes())
+                }));
+            }
             _ => {
                 let table = self.picture.table(self.numbers);
                 self.saving = Some(Task::start(ctx, move || {
@@ -278,6 +285,22 @@ fn show_solid_page(ui: &mut Ui, shape: &Shape) {
          It has a script of its own, and it loads nothing from the internet.",
     );
     show_embedding(ui, solid_embed_code(shape));
+}
+
+/// The page of the 3D view of single records. Each point is a record, so the dialog says how many.
+fn show_cloud_page(ui: &mut Ui, cloud: &cloud::Picture) {
+    ui.label(
+        "A web page with the 3D view, which a reader can turn. It has a script of its own, and it \
+         loads nothing from the internet.",
+    );
+    let count = scale::with_separators(&cloud.count().to_string());
+    let fields = cloud.fields().join(", ");
+    ui.label(title(
+        format!("The file contains the values of {count} single records: {fields}."),
+        14.0,
+    ));
+    ui.label("Numbers are rounded, dates are exact, and no record has its id in the file.");
+    show_embedding(ui, cloud_embed_code(cloud));
 }
 
 fn show_embedding(ui: &mut Ui, code: String) {

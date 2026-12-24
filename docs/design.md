@@ -154,6 +154,8 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
   dialog shows it before the export.
 - The web page of the 3D view with blocks has one script, so that a reader can turn it. Its policy permits only
   this script. The script is the drawing of the web app, from the same source files. Without WebGL2, the page
-  shows its table. The 3D view of single records has PNG and CSV only.
+  shows its table.
+- The web page of the 3D view of single records has the same rules and its own drawing. It has the rounded values
+  of each point and no id, and its points are in the order of their values. The dialog says how many records it has.
 - The web page of a flat chart has no script. It has the drawing with its rounded numbers at the pointer, a table, and
   the date, because its numbers never change. It follows the light or dark mode of the reader.

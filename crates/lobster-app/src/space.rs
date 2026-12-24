@@ -3,18 +3,19 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, ComboBox, CursorIcon, FontId, Id, Layout as UiLayout, Rect, Response, Sense,
-    TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
+    Align, Align2, ComboBox, CursorIcon, FontId, Id, Layout as UiLayout, Rect, Response, Rgba,
+    Sense, TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, Date, ID, QueryOptions, Snapshot, Type, Value};
+use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type};
+use lobster_plot::cloud::{
+    self, Axis, COLORS, Data, Layout, Shape, View, random, ring_axes, value_text,
+};
 
 use crate::app::Action;
 use crate::charts::{categories, or_empty};
 use crate::files;
-use crate::grid::{self, record_name, with_separators};
-use crate::layout::{self, Axis, Data, Layout, Shape, View, random, ring_axes};
-use crate::scale::exact;
+use crate::grid::{self, record_name};
 use crate::scene::{self, Camera, Frame, Model, Vec3};
 use crate::share::{self, Picture};
 use crate::shot;
@@ -24,10 +25,6 @@ use crate::ui::{chip, floating, icon_button, tabs};
 
 /// A cloud of more points than this hides its inside.
 const CLOUD: u64 = 5_000;
-/// Above this number, one point is more than one record.
-const MAX_POINTS: usize = 150_000;
-/// The groups with a color of their own. More colors are not different enough for all eyes.
-const COLORS: usize = 3;
 /// A field with more values than this has no use as a color.
 const MAX_GROUPS: usize = 40;
 const MOVE_SECONDS: f64 = 1.1;
@@ -122,9 +119,9 @@ impl Space {
             if is_picture { (false, false) } else { self.show_controls(ui, area, &mut action) };
         self.show_legend(ui, area);
         if reload || (self.changed_at.is_none() && self.loading.is_none()) {
-            let (db, query) = (db.clone(), self.query());
-            let dates = [0, 1, 2].map(|i| self.axes[i].is_date);
-            self.loading = Some(Task::start(ui.ctx(), move || load(&db, &query, dates)));
+            let query = cloud::query(&self.collection, &self.axes, self.color.as_deref());
+            let (db, axes) = (db.clone(), self.axes.clone());
+            self.loading = Some(Task::start(ui.ctx(), move || load(&db, &query, &axes)));
         }
         if let Some(data) = finished(&mut self.loading) {
             let before = self.places(now);
@@ -179,22 +176,32 @@ impl Space {
     fn start(&mut self, ui: &Ui, before: &[Vec3], now: f64) {
         let p = palette(ui);
         let far = self.far();
-        let shape = layout::build(&self.data, &self.axes, self.layout, far, p);
+        let shape = cloud::build(&self.data, &self.axes, self.layout, far);
         let point = |(i, end): (usize, &Vec3)| {
             // New points come up from the floor.
-            let start = before.get(i).copied().unwrap_or([end[0], -layout::HALF[1], end[2]]);
+            let start = before.get(i).copied().unwrap_or([end[0], -cloud::HALF[1], end[2]]);
             let group = f32::from(self.data.groups[i]);
             [start[0], start[1], start[2], end[0], end[1], end[2], group, random(i)]
         };
         let points = shape.places.iter().enumerate().map(point).collect();
-        self.upload(ui, points, shape.lines.clone());
+        self.upload(ui, points, &shape.lines);
         self.shape = Some(shape);
         self.drawn_for = (far, p.is_dark);
         let is_quick = is_motion_reduced(ui.ctx());
         self.changed_at = Some(if is_quick { now - MOVE_SECONDS } else { now });
     }
 
-    fn upload(&mut self, ui: &Ui, points: Vec<[f32; 8]>, lines: Vec<[f32; 10]>) {
+    fn upload(&mut self, ui: &Ui, points: Vec<[f32; 8]>, lines: &[[f32; 7]]) {
+        let color = Rgba::from(palette(ui).muted);
+        let color = [color.r(), color.g(), color.b()];
+        let line = |line: &[f32; 7]| {
+            let mut out = [0.0; 10];
+            out[..6].copy_from_slice(&line[..6]);
+            out[6..9].copy_from_slice(&color);
+            out[9] = line[6];
+            out
+        };
+        let lines = lines.iter().map(line).collect();
         // The number is new for all views, because they share one place on the chip.
         let id = Id::unique("scene version");
         let version = ui.ctx().data_mut(|d| {
@@ -221,12 +228,12 @@ impl Space {
         let wanted = (self.far(), p.is_dark);
         if self.shape.is_some() && self.drawn_for != wanted {
             // Only the walls change. The points keep their movement.
-            let shape = layout::build(&self.data, &self.axes, self.layout, wanted.0, p);
+            let shape = cloud::build(&self.data, &self.axes, self.layout, wanted.0);
             let mut points = self.model.points.clone();
             for (point, end) in points.iter_mut().zip(&shape.places) {
                 point[3..6].copy_from_slice(end);
             }
-            self.upload(ui, points, shape.lines.clone());
+            self.upload(ui, points, &shape.lines);
             self.shape = Some(shape);
             self.drawn_for = wanted;
         }
@@ -239,7 +246,7 @@ impl Space {
             camera,
             progress,
             radius: shape.radius,
-            floor: -layout::HALF[1],
+            floor: -cloud::HALF[1],
             floor_light: shape.floor_light,
             group: self.group,
             pointed: self.pointed,
@@ -335,21 +342,14 @@ impl Space {
     }
 
     fn picture(&self) -> Picture {
-        let axes: Vec<_> =
-            self.axes.iter().enumerate().filter(|(i, _)| self.has_axis(*i)).collect();
-        let points = files::of_points(&self.data, &axes, self.color.as_deref(), self.group);
+        let axes = self.axes.iter().enumerate();
+        let axes: Vec<_> = axes.filter(|(i, _)| self.layout.has_axis(*i, &self.axes)).collect();
+        let color = self.color.as_deref();
+        let table = files::of_points(&self.data, &axes, color, self.group);
         let title = format!("Records of {}", self.collection);
-        Picture { id: self.picture_id(), title, data: share::Data::Points(points) }
-    }
-
-    /// Returns `true` when the layout shows the axis.
-    fn has_axis(&self, i: usize) -> bool {
-        match self.layout {
-            Layout::Space => true,
-            Layout::Stacks => i == 0,
-            Layout::Flat => i < 2,
-            Layout::Ring => ring_axes(&self.axes).is_some_and(|(a, b)| i == a || i == b),
-        }
+        let view = (self.layout, color, self.group);
+        let cloud = cloud::Picture::new(title.clone(), &self.data, &self.axes, view);
+        Picture { id: self.picture_id(), title, data: share::Data::Points { table, cloud } }
     }
 
     /// Returns two answers: the layout changed, and the data must load again.
@@ -409,7 +409,7 @@ impl Space {
         let p = palette(ui);
         for (i, name) in ["Across", "Up", "Deep"].into_iter().enumerate() {
             // A layout shows only the axes that it uses.
-            if !self.has_axis(i) {
+            if !self.layout.has_axis(i, &self.axes) {
                 continue;
             }
             let axis = &mut self.axes[i];
@@ -454,29 +454,10 @@ impl Space {
                             self.group = if self.group == Some(i) { None } else { Some(i) };
                         }
                     }
-                    ui.label(note(self.summary(), p));
+                    ui.label(note(self.data.summary(), p));
                 });
             });
         });
-    }
-
-    fn summary(&self) -> String {
-        let count = with_separators(&self.data.ids.len().to_string());
-        let mut text = match self.data.step {
-            0 | 1 => format!("{count} records, one point each"),
-            step => format!("{count} points, one for every {step} records"),
-        };
-        if self.data.skipped > 0 {
-            let skipped = with_separators(&self.data.skipped.to_string());
-            text += &format!(". {skipped} have an empty value and are not here");
-        }
-        text
-    }
-
-    fn query(&self) -> String {
-        let [x, y, z] = [0, 1, 2].map(|i| &self.axes[i].path);
-        let color = self.color.as_ref().map(|c| format!(", c = {c}")).unwrap_or_default();
-        format!("{} | select r = {ID}, x = {x}, y = {y}, z = {z}{color}", self.collection)
     }
 }
 
@@ -494,13 +475,6 @@ pub fn named(name: &str, value: &str, p: &Palette) -> LayoutJob {
     job.append(name, 0.0, TextFormat::simple(font.clone(), p.muted));
     job.append(value, 8.0, TextFormat::simple(font, p.ink));
     job
-}
-
-fn value_text(axis: &Axis, value: f64) -> String {
-    if axis.is_date {
-        return Date::from_days(value as i64).map(|d| d.to_string()).unwrap_or_default();
-    }
-    exact(value)
 }
 
 fn axis_options(snapshot: &Snapshot, schema: &Collection) -> Vec<Axis> {
@@ -539,50 +513,8 @@ fn first_axes(options: &[Axis]) -> Option<[Axis; 3]> {
     Some([axis(Some(across)), axis(up), axis(deep)])
 }
 
-fn load(db: &Database, query: &str, dates: [bool; 3]) -> Option<Data> {
+fn load(db: &Database, query: &str, axes: &[Axis; 3]) -> Option<Data> {
     let zone = db.read().ok()?.catalog().zone().ok()?;
     let rows = db.query(query, &QueryOptions::default()).ok()?.rows;
-    let number = |i: usize, value: &Value<'_>| match value {
-        Value::Date(date) if dates[i] => Some(f64::from(date.days())),
-        Value::Timestamp(time) if dates[i] => Some(f64::from(zone.date(*time).days())),
-        value => value.as_f64().filter(|v| v.is_finite()),
-    };
-    let mut data = Data { step: rows.len().div_ceil(MAX_POINTS).max(1), ..Data::default() };
-    let mut names: Vec<(String, usize)> = Vec::new();
-    let mut found = Vec::new();
-    for row in rows.iter().step_by(data.step) {
-        let (Some(id), Some(x), Some(y), Some(z)) =
-            (row[0].as_f64(), number(0, &row[1]), number(1, &row[2]), number(2, &row[3]))
-        else {
-            data.skipped += data.step;
-            continue;
-        };
-        data.ids.push(id as u64);
-        data.values.push([x, y, z]);
-        let name = row.get(4).map(|name| grid::text(name, zone)).unwrap_or_default();
-        let at = names.iter().position(|(n, _)| *n == name).unwrap_or_else(|| {
-            names.push((name, 0));
-            names.len() - 1
-        });
-        names[at].1 += 1;
-        found.push(at);
-    }
-    // The largest groups get the colors. The name decides between equal sizes.
-    let mut order: Vec<usize> = (0..names.len()).collect();
-    order.sort_by(|a, b| names[*b].1.cmp(&names[*a].1).then(names[*a].0.cmp(&names[*b].0)));
-    let mut rank = vec![0_u8; names.len()];
-    for (place, i) in order.iter().enumerate() {
-        rank[*i] = place.min(COLORS) as u8;
-    }
-    data.groups = found.into_iter().map(|i| rank[i]).collect();
-    data.names = order.iter().take(COLORS + 1).map(|i| names[*i].0.clone()).collect();
-    if names.len() > COLORS + 1 {
-        data.names[COLORS] = format!("{} others", names.len() - COLORS);
-    }
-    for i in 0..3 {
-        let values = data.values.iter().map(|v| v[i]);
-        let range = values.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
-        data.ranges[i] = if range.0 <= range.1 { range } else { (0.0, 0.0) };
-    }
-    Some(data)
+    Some(Data::read(&rows, axes, zone, |name| grid::text(name, zone)))
 }

@@ -4,10 +4,9 @@
 //! are not there.
 
 use lobster_core::{Column, Date, Type, Value};
-use lobster_plot::{Amount, Axis, Bars, Kind as PlotKind, Shape, Table};
+use lobster_plot::{Amount, Axis, Bars, Kind as PlotKind, Shape, Table, cloud};
 
 use crate::charts::{Chart, Kind, or_empty, percent};
-use crate::layout;
 use crate::relief;
 use crate::scale::{month_name, short};
 
@@ -76,12 +75,12 @@ pub fn of_table(table: &relief::Table) -> Shape {
 /// `axes` are the axes that the view uses, with their positions in the values. `color` is the
 /// field of the groups, and `group` is the only group that the person selected.
 pub fn of_points(
-    data: &layout::Data,
-    axes: &[(usize, &layout::Axis)],
+    data: &cloud::Data,
+    axes: &[(usize, &cloud::Axis)],
     color: Option<&str>,
     group: Option<usize>,
 ) -> Table {
-    let axis = |(_, axis): &(usize, &layout::Axis)| {
+    let axis = |(_, axis): &(usize, &cloud::Axis)| {
         let ty = if axis.is_date { Type::Date } else { Type::Float };
         Column { name: axis.path.clone(), ty }
     };
@@ -90,7 +89,7 @@ pub fn of_points(
     let points = data.values.iter().zip(data.groups.iter().map(|group| usize::from(*group)));
     let points = points.filter(|(_, own)| group.is_none_or(|group| group == *own));
     let row = |(values, own): (&[f64; 3], usize)| {
-        let value = |(i, axis): &(usize, &layout::Axis)| {
+        let value = |(i, axis): &(usize, &cloud::Axis)| {
             if axis.is_date {
                 Date::from_days(values[*i] as i64).map_or(Value::Null, Value::Date)
             } else {
@@ -144,14 +143,14 @@ mod tests {
 
     #[test]
     fn the_points_have_no_id_and_only_the_axes_of_the_view() {
-        let data = layout::Data {
+        let data = cloud::Data {
             ids: vec![71, 72],
             values: vec![[0.0, 5.5, 8.0], [1.0, 6.5, 9.0]],
             groups: vec![0, 1],
             names: vec!["open".into(), "paid".into()],
-            ..layout::Data::default()
+            ..cloud::Data::default()
         };
-        let axis = |path: &str, is_date| layout::Axis { path: path.into(), is_date };
+        let axis = |path: &str, is_date| cloud::Axis { path: path.into(), is_date };
         let (placed, total) = (axis("placed", true), axis("total", false));
         let table = of_points(&data, &[(0, &placed), (1, &total)], Some("status"), Some(1));
         let names: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();

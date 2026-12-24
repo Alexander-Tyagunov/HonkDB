@@ -16,7 +16,6 @@ mod import_tab;
 mod indexes;
 mod insights;
 mod lanes;
-mod layout;
 mod mascot;
 mod paint;
 mod plates;

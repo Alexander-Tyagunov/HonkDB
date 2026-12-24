@@ -1,0 +1,317 @@
+//! The 3D view of single records: each record is a point, and its fields say where it stands.
+
+mod layout;
+
+use lobster_core::{Date, ID, Value, Zone};
+
+pub use layout::{Axis, HALF, Label, Layout, Shape, Vec3, View, build, random, ring_axes};
+
+use crate::scale;
+
+/// Above this number, one point is more than one record.
+pub const MAX_POINTS: usize = 150_000;
+/// The groups with a color of their own. More colors are not different enough for all eyes.
+pub const COLORS: usize = 3;
+
+/// The records of one selection of axes.
+#[derive(Clone, Default)]
+pub struct Data {
+    /// The id of each record, for the app. A [`Picture`] has none.
+    pub ids: Vec<u64>,
+    /// The values on the three axes. A date is a number of days.
+    pub values: Vec<[f64; 3]>,
+    /// The position in `names` of each record.
+    pub groups: Vec<u8>,
+    /// The three largest groups, and then the others as one.
+    pub names: Vec<String>,
+    /// The lowest and the highest value on each axis.
+    pub ranges: [(f64, f64); 3],
+    /// One point is this number of records.
+    pub step: usize,
+    /// Records without a value on one of the axes.
+    pub skipped: usize,
+}
+
+/// The query for the rows of [`Data::read`].
+pub fn query(collection: &str, axes: &[Axis; 3], color: Option<&str>) -> String {
+    let [x, y, z] = [0, 1, 2].map(|i| &axes[i].path);
+    let color = color.map(|color| format!(", c = {color}")).unwrap_or_default();
+    format!("{collection} | select r = {ID}, x = {x}, y = {y}, z = {z}{color}")
+}
+
+impl Data {
+    /// Reads the rows of [`query`]. `text` gives the name of a group.
+    pub fn read(
+        rows: &[Vec<Value<'_>>],
+        axes: &[Axis; 3],
+        zone: Zone,
+        text: impl Fn(&Value<'_>) -> String,
+    ) -> Self {
+        let number = |i: usize, value: &Value<'_>| match value {
+            Value::Date(date) if axes[i].is_date => Some(f64::from(date.days())),
+            Value::Timestamp(time) if axes[i].is_date => Some(f64::from(zone.date(*time).days())),
+            value => value.as_f64().filter(|v| v.is_finite()),
+        };
+        let mut data = Self { step: rows.len().div_ceil(MAX_POINTS).max(1), ..Self::default() };
+        let mut names: Vec<(String, usize)> = Vec::new();
+        let mut found = Vec::new();
+        for row in rows.iter().step_by(data.step) {
+            let [id, x, y, z, color @ ..] = row.as_slice() else { continue };
+            let (Some(id), Some(x), Some(y), Some(z)) =
+                (id.as_f64(), number(0, x), number(1, y), number(2, z))
+            else {
+                data.skipped += data.step;
+                continue;
+            };
+            data.ids.push(id as u64);
+            data.values.push([x, y, z]);
+            let name = color.first().map(&text).unwrap_or_default();
+            let at = names.iter().position(|(n, _)| *n == name).unwrap_or_else(|| {
+                names.push((name, 0));
+                names.len() - 1
+            });
+            names[at].1 += 1;
+            found.push(at);
+        }
+        // The largest groups get the colors. The name decides between equal sizes.
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        order.sort_by(|a, b| names[*b].1.cmp(&names[*a].1).then(names[*a].0.cmp(&names[*b].0)));
+        let mut rank = vec![0_u8; names.len()];
+        for (place, i) in order.iter().enumerate() {
+            rank[*i] = place.min(COLORS) as u8;
+        }
+        data.groups = found.into_iter().map(|i| rank[i]).collect();
+        data.names = order.iter().take(COLORS + 1).map(|i| names[*i].0.clone()).collect();
+        if names.len() > COLORS + 1 {
+            data.names[COLORS] = format!("{} others", names.len() - COLORS);
+        }
+        data.measure();
+        data
+    }
+
+    fn measure(&mut self) {
+        for i in 0..3 {
+            let values = self.values.iter().map(|v| v[i]);
+            let range = values.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            self.ranges[i] = if range.0 <= range.1 { range } else { (0.0, 0.0) };
+        }
+    }
+
+    /// How many records there are, in a sentence.
+    pub fn summary(&self) -> String {
+        let count = scale::with_separators(&self.values.len().to_string());
+        let mut text = match self.step {
+            0 | 1 => format!("{count} records, one point each"),
+            step => format!("{count} points, one for every {step} records"),
+        };
+        if self.skipped > 0 {
+            let skipped = scale::with_separators(&self.skipped.to_string());
+            text += &format!(". {skipped} have an empty value and are not here");
+        }
+        text
+    }
+}
+
+/// What the 3D view shows, for a file. It has no id, no name of a record and no hidden axis.
+#[derive(Clone)]
+pub struct Picture {
+    title: String,
+    data: Data,
+    axes: [Axis; 3],
+    layout: Layout,
+    color: Option<String>,
+    /// The position of the first name among the colors. A selected group keeps its color.
+    first: usize,
+}
+
+impl Picture {
+    /// Keeps only what the layout shows, with the rounded numbers of an axis. `color` is the field
+    /// of the groups, and `group` is the only group that the person selected.
+    ///
+    /// The places come from the rounded numbers too, so they do not tell the exact ones. The order
+    /// of the points comes from their numbers, so it does not tell the order of the records.
+    pub fn new(
+        title: String,
+        data: &Data,
+        axes: &[Axis; 3],
+        (layout, color, group): (Layout, Option<&str>, Option<usize>),
+    ) -> Self {
+        let shown = |values: &[f64; 3]| {
+            [0, 1, 2].map(|i| match &axes[i] {
+                _ if !layout.has_axis(i, axes) => 0.0,
+                axis if axis.is_date => values[i],
+                _ => scale::rounded(values[i]),
+            })
+        };
+        let points = data.values.iter().zip(&data.groups);
+        let points =
+            points.filter(|(_, own)| group.is_none_or(|group| group == usize::from(**own)));
+        let mut points: Vec<(u8, [f64; 3])> =
+            points.map(|(values, own)| (*own, shown(values))).collect();
+        points.sort_by(|(a, left), (b, right)| {
+            let values = left.iter().zip(right).map(|(a, b)| a.total_cmp(b));
+            values.fold(a.cmp(b), std::cmp::Ordering::then)
+        });
+        let mut own = Data { step: data.step, ..Data::default() };
+        (own.groups, own.values) = points.into_iter().unzip();
+        match group {
+            // The other groups, and the records that are nowhere, are not a part of this one.
+            Some(group) => {
+                own.groups.fill(0);
+                own.names.extend(data.names.get(group).cloned());
+            }
+            None => {
+                own.names.clone_from(&data.names);
+                own.skipped = data.skipped;
+            }
+        }
+        own.measure();
+        let color = color.map(str::to_owned);
+        Self { title, data: own, axes: axes.clone(), layout, color, first: group.unwrap_or(0) }
+    }
+
+    /// The name of the view.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The number of points.
+    pub fn count(&self) -> usize {
+        self.data.values.len()
+    }
+
+    /// The fields whose values are in the file.
+    pub fn fields(&self) -> Vec<&str> {
+        let axes = self.shown_axes().map(|(_, axis)| axis.path.as_str());
+        axes.chain(self.color.as_deref()).collect()
+    }
+
+    /// The axes of the layout, with their positions in the values.
+    fn shown_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
+        self.axes.iter().enumerate().filter(|(i, _)| self.layout.has_axis(*i, &self.axes))
+    }
+
+    /// The numbers, names and places as JSON. `text` writes a text of JSON.
+    pub(crate) fn json(&self, text: impl Fn(&str) -> String) -> String {
+        let list = |texts: Vec<String>| format!("[{}]", texts.join(","));
+        let data = &self.data;
+        // The walls stand behind the points, so there is one picture for each pair of them.
+        let far = [[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]];
+        let shapes = far.map(|far| build(data, &self.axes, self.layout, far));
+        let walls = shapes.iter().map(|shape| {
+            let labels = shape.labels.iter().map(|label| {
+                let [x, y, z] = label.at.map(short);
+                format!("[{x},{y},{z},{},{}]", text(&label.text), u8::from(label.is_name))
+            });
+            let lines = shape.lines.iter().flatten().map(|part| short(*part));
+            format!("{{\"lines\":{},\"labels\":{}}}", list(lines.collect()), list(labels.collect()))
+        });
+        let axes = self.shown_axes().map(|(i, axis)| {
+            let values = data.values.iter().map(|values| values[i].to_string()).collect();
+            format!(
+                "{{\"name\":{},\"isDate\":{},\"values\":{}}}",
+                text(&axis.path),
+                axis.is_date,
+                list(values)
+            )
+        });
+        let places = shapes[0].places.iter().flatten().map(|part| short(*part)).collect();
+        format!(
+            "{{\"title\":{},\"note\":{},\"color\":{},\"first\":{},\"names\":{},\"axes\":{},\"groups\":{},\
+             \"places\":{},\"radius\":{},\"floorLight\":{},\"view\":{},\"walls\":{}}}",
+            text(&self.title),
+            text(&data.summary()),
+            self.color.as_deref().map_or_else(|| "null".to_owned(), &text),
+            self.first,
+            list(data.names.iter().map(|name| text(name)).collect()),
+            list(axes.collect()),
+            list(data.groups.iter().map(u8::to_string).collect()),
+            list(places),
+            shapes[0].radius,
+            shapes[0].floor_light,
+            list(self.layout.view().map(|part| part.to_string()).to_vec()),
+            list(walls.collect())
+        )
+    }
+}
+
+/// A place with three digits, which is less than a pixel of the picture.
+fn short(part: f32) -> String {
+    ((f64::from(part) * 1000.0).round() / 1000.0).to_string()
+}
+
+/// The text of a value on an axis.
+pub fn value_text(axis: &Axis, value: f64) -> String {
+    if axis.is_date {
+        return Date::from_days(value as i64).map(|d| d.to_string()).unwrap_or_default();
+    }
+    scale::exact(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn axis(path: &str, is_date: bool) -> Axis {
+        Axis { path: path.into(), is_date }
+    }
+
+    fn data() -> Data {
+        Data {
+            ids: vec![712_345, 712_346, 712_347],
+            values: vec![
+                [20_000.0, 98_765.4, 271_828.0],
+                [20_001.0, 5.0, 1.0],
+                [20_002.0, 7.0, 2.0],
+            ],
+            groups: vec![1, 0, 0],
+            names: vec!["paid".into(), "secret".into()],
+            ranges: [(20_000.0, 20_002.0), (5.0, 98_765.4), (1.0, 271_828.0)],
+            step: 1,
+            skipped: 4,
+        }
+    }
+
+    fn picture(layout: Layout, group: Option<usize>) -> Picture {
+        let axes = [axis("placed", true), axis("total", false), axis("weight", false)];
+        Picture::new("Sales".into(), &data(), &axes, (layout, Some("status"), group))
+    }
+
+    fn text(text: &str) -> String {
+        format!("\"{text}\"")
+    }
+
+    #[test]
+    fn a_picture_has_only_what_the_layout_shows() {
+        let flat = picture(Layout::Flat, None);
+        assert_eq!(flat.fields(), ["placed", "total", "status"]);
+        let written = flat.json(text);
+        assert!(written.contains("98800") && written.contains("3 records"), "{written}");
+        for hidden in ["7123", "98765", "weight", "27182", "272000"] {
+            assert!(!written.contains(hidden), "{hidden}: {written}");
+        }
+        assert_eq!(picture(Layout::Stacks, None).fields(), ["placed", "status"]);
+        assert_eq!(picture(Layout::Space, None).fields().len(), 4);
+    }
+
+    #[test]
+    fn a_selected_group_hides_the_others() {
+        let paid = picture(Layout::Flat, Some(0));
+        assert_eq!(paid.count(), 2);
+        let written = paid.json(text);
+        for hidden in ["secret", "98800", "20000", "empty value"] {
+            assert!(!written.contains(hidden), "{hidden}: {written}");
+        }
+    }
+
+    #[test]
+    fn the_order_of_the_points_is_not_the_order_of_the_records() {
+        let mut other = data();
+        other.values.reverse();
+        other.groups.reverse();
+        let axes = [axis("placed", true), axis("total", false), axis("weight", false)];
+        let other =
+            Picture::new("Sales".into(), &other, &axes, (Layout::Stacks, Some("status"), None));
+        assert_eq!(other.json(text), picture(Layout::Stacks, None).json(text));
+    }
+}

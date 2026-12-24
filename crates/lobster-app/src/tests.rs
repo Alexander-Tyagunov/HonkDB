@@ -14,12 +14,12 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lobster_core::{Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
+use lobster_plot::cloud::Layout;
 
 use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
 use crate::export::ExportView;
 use crate::indexes::Indexes;
-use crate::layout::Layout;
 use crate::plot::PlotView;
 use crate::records::Records;
 use crate::rules::Rules;

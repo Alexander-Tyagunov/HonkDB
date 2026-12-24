@@ -222,6 +222,22 @@ fn the_page_of_a_3d_view_has_one_script_and_a_frame_that_permits_only_scripts() 
 }
 
 #[test]
+fn the_page_of_single_records_says_what_it_contains() {
+    let mut shop = Shop::new("export-cloud");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    shop.ui.state_mut().workspace().analysis.as_mut().unwrap().mode = Mode::Records;
+    shop.settle();
+    shop.export_chart();
+    shop.click("Web page");
+    assert!(shop.has("The file contains the values of"));
+    assert!(shop.has("single records: "));
+    assert!(shop.has("sandbox=\"allow-scripts\""));
+    let web = std::fs::read_to_string(shop.save_chart(FileType::Html, "cloud.html")).unwrap();
+    assert!(web.contains("script-src 'sha256-") && web.contains("\"places\":["));
+}
+
+#[test]
 fn a_picture_has_the_chart_and_nothing_around_it() {
     let mut shop = Shop::new("export-picture");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });

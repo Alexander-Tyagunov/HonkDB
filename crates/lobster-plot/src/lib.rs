@@ -8,16 +8,20 @@
 //! 5. [`picture()`] gives each mark its place, for a program that paints it. [`svg()`], [`page()`],
 //!    [`solid_page`] and [`Table::write_csv`] export what the plot shows.
 //!
+//! [`cloud`] is the 3D view of single records, and [`cloud_page`] exports it.
+//!
 //! Run both queries on one snapshot. The crate does not read, write or draw by itself.
 
 mod amount;
 mod bins;
 mod buckets;
 mod check;
+pub mod cloud;
 mod controls;
 mod fields;
 mod finished;
 mod grid;
+pub mod months;
 mod name;
 mod page;
 mod picture;
@@ -43,7 +47,7 @@ pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, 
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
 pub use query::{columns_query, first_query, query};
 pub use shape::{Axis, Shape, shape};
-pub use solid::{solid_embed_code, solid_page};
+pub use solid::{cloud_embed_code, cloud_page, solid_embed_code, solid_page};
 pub use svg::svg;
 pub use table::{Numbers, Table};
 pub use tip::{Tip, TipValue};
