@@ -5,7 +5,12 @@ an agent. All data is in one file, `my.lobster`.
 
 ## Install
 
-There is no download yet. You need [Rust](https://rustup.rs) and this repository:
+There is no download yet. You need [Rust](https://rustup.rs). The branch `main` is still empty, so get the
+branch `m2-links`:
+
+```bash
+git clone --branch m2-links https://github.com/Alexander-Tyagunov/LobsterDB.git && cd LobsterDB
+```
 
 ```bash
 cargo install --locked --path crates/lobster-cli

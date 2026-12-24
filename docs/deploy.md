@@ -18,10 +18,10 @@ In these steps, `HOST` is the SSH name of the machine, for example `ubuntu@203.0
 LobsterDB has no public image, so build it on your computer. `linux/arm64` is for the machine in the
 guide for AWS. The machines for Google Cloud and Azure need `linux/amd64`.
 
-The first build takes some minutes. Until the server is in the branch `main`, use the branch `m2`:
+The first build takes some minutes. Until the server is in the branch `main`, use the branch `m2-links`:
 
 ```bash
-git clone --branch m2 https://github.com/Alexander-Tyagunov/LobsterDB.git && cd LobsterDB
+git clone --branch m2-links https://github.com/Alexander-Tyagunov/LobsterDB.git && cd LobsterDB
 ```
 
 ```bash

@@ -33,14 +33,15 @@ macOS also asks if you trust the program, because it has no signature of Apple.
 
 Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, and all changes in a commit:
 
-1. Write the changes in [CHANGELOG.md](../CHANGELOG.md), and set the version in `Cargo.toml`.
-2. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`.
-3. Run `scripts/release.sh build`. The files are in `target/release-VERSION`.
-4. Run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
-5. If the file format has a new feature, add a file with it to `crates/lobster-core/tests/old_features.rs`. Each later
+1. Look for the name of a branch in `docs/deploy.md` and `docs/start.md`: both must give this version.
+2. Write the changes in [CHANGELOG.md](../CHANGELOG.md), and set the version in `Cargo.toml`.
+3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`.
+4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`.
+5. Run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
+6. If the file format has a new feature, add a file with it to `crates/lobster-core/tests/old_features.rs`. Each later
    version must open it.
 
-Another person can do step 3 for the same commit. The programs for Linux then have the same checksums in
+Another person can do step 4 for the same commit. The programs for Linux then have the same checksums in
 `BUILD.txt`, which shows that nobody changed them on the way.
 
 ## The key
