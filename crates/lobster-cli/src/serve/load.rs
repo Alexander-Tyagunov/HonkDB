@@ -14,7 +14,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::api::App;
 use super::errors::{self, Code, parse};
-use super::labels::{Count, Labels, MAX_LABELS};
+use super::labels::{Count, IN_JUMPS, Labels, MAX_LABELS};
 use super::limits::{Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, open_size};
 use super::repeat::{self, Key};
 use super::route::{Memory, Reply, Route, Step};
@@ -137,10 +137,10 @@ impl Lines {
         if self.count == 0 { MAX_HEAD } else { MAX_REQUEST }
     }
 
-    /// The memory for the largest line and for the table of the labels, for [`Kind::Open`]. That kind has
-    /// 16 bytes for each byte here.
+    /// The memory for the largest line, the table of the labels and the ids of the lines, for
+    /// [`Kind::Open`]. That kind has 16 bytes for each byte here.
     pub fn open(&self) -> usize {
-        self.open + self.labels.table().div_ceil(16)
+        self.open + (self.labels.table() + self.count * IN_JUMPS).div_ceil(16)
     }
 
     fn too_long(&self) -> Reply {
@@ -202,7 +202,7 @@ pub async fn read(app: &App, user: &User, body: &mut Incoming) -> Step<(Lines, L
     }
     lines.end()?;
     if lines.open() > app.limits.most_open() {
-        let message = "the load has too many labels beside a line with many values";
+        let message = "the load has too many lines or labels beside a line with many values";
         return Err(
             Reply::error(Code::REQUEST_TOO_LARGE, message).hint("send it in more than one load")
         );
@@ -239,7 +239,7 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
     {
         return Err(Reply::error(Code::DISK_FULL, reason));
     }
-    let mut found = Found::default();
+    let mut found = Found { labels: Labels::new(lines.count), ..Found::default() };
     let mut run =
         |writer: &mut Writer<'_>| run_all(lines, head, author, key.as_ref(), writer, &mut found);
     let saved = if head.dry_run {

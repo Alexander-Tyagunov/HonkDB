@@ -205,6 +205,21 @@ async fn a_late_error_about_a_link_has_a_line_and_no_id() {
     let (status, answer) =
         load(&server, Role::Write, &format!("{{}}\n{}", person("gone", ""))).await;
     assert_eq!((status, &answer["refs"]), (200, &json!({})), "{answer}");
+
+    // A trigger writes the broken link. No line has it, so the error has no line.
+    let rule =
+        "on insert when new.name = \"lost\" do update people where id = new.id set boss = 7777";
+    let trigger = json!({ "changes": [{ "op": "set_triggers", "collection": "people",
+        "triggers": [{ "name": "link", "rule": rule }] }] });
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &trigger.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    for lines in [person("lost", ""), person("cy", "") + &person("lost", "cy")] {
+        let (status, answer) = load(&server, Role::Write, &format!("{{}}\n{lines}")).await;
+        let error = &answer["error"];
+        assert_eq!((status, &error["code"]), (409, &json!("broken_link")), "{answer}");
+        assert!(error.get("position").is_none(), "{answer}");
+        assert!(!answer.to_string().contains("7777"), "{answer}");
+    }
     server.stop().await;
 }
 

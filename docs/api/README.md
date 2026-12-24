@@ -430,6 +430,8 @@ write. It is `null` for a database that has the first file format.
 - Before the server repeats an answer, it checks the token and its right to each collection and field of the request again. When one of these rights is gone, the client gets the
   error of a new write, and not the old answer. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
   role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
+- `"0"` is never the id of a record. It means that the answer does not tell the id. An SDK MUST NOT give it to the program as an id: it gives "no id" at this
+  position, for example `null`.
 - A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
   has no `triggers`. `purge` of a record also removes its id from the stored answers: a repeated answer has `"0"` in its place, so the other ids keep their order.
 - `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server keeps it for 10 minutes more, and never removes it earlier to make place.
@@ -479,7 +481,8 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 - Other writes wait while the server writes the load. On a laptop with an M-series processor, a small write waited at most 0.1 s for a load of 2 MiB, 0.4 s
   for 14 MiB and 3.4 s for 126 MiB. Send smaller loads when other writes must not wait.
 - An error has the number of its line in `position`, and never `detail`. Some links are wrong only at the end of the load. Their error is `409 broken_link` with the line
-  that wrote the link or deleted its record, and it has no id, for each token. When a trigger made the link, there is no `position`. One line that the token may not write refuses the complete load.
+  that wrote the link or deleted its record, and it has no id, for each token. When a trigger or a default made the link and no line deleted its record, there is no
+  `position`. One line that the token may not write refuses the complete load.
 - The body is **only in memory**, in a part that the server keeps for this, and never in a file. A file would be a copy of the data without the
   encryption of the database, and it could stay after a crash. This is why `load_bytes` depends on the memory of the server.
 - The time for the body is 30 s, and 1 s more for each 512 KiB that arrived. After 10 s without a new byte it ends too, with `408`. The server checks each line when it
@@ -519,7 +522,8 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 - The answer can have at most 16 MiB. Before the load waits for its turn to write, the server reserves the real size of the answer from the shared
   memory for answers: for each label, its length and 25 bytes, and the rest of the answer. It keeps this memory until the client has the answer, and
   reserves nothing after the commit. Without the memory, the answer is `413` or `503 busy`, and nothing is saved. So a `503` still means that nothing was saved.
-- The table of the labels counts for the memory of the load that writes.
+- The table of the labels, and 16 bytes for each line of the load, count for the memory of the load that writes. A load with too many lines or labels beside a
+  line with many values is `413 request_too_large`.
 - A label can be only in a field with the type `link`, in an `insert` or an `update`. The record of the label must be in an **earlier** line. In a field with
   the type `json`, `{"ref": "t1"}` is a normal value.
 - These are `400 invalid_input` with only the `position` of the line: a label that is there two times, one that no earlier line has, and one of

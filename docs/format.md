@@ -291,6 +291,15 @@ An entry lives for 70 minutes by the clock of the computer, and `lobster serve` 
 forward. Each new entry removes at most 8 that are too old. One
 client can have 200,000 entries, and then its next write with a key fails.
 
+A purge reads all answers. When one of them is not valid, the purge fails with an error about a damaged file and changes nothing, because the answer can have the
+id of the record. A write with the same key fails too, because it could run a second time. Other writes work. What helps depends on the damage:
+
+- The time at the start of the answer is still the time in the other tree: the entry goes away as an old one. This happens in a write with a key after the 70 minutes,
+  or in a later one when more than 8 entries are old. Then the purge works again.
+- The time is wrong too, or the entry in the other tree is missing: nothing removes the answer, and purges fail until you restore a good copy.
+
+A page with a wrong checksum is another case: each read of it fails, so only a good copy helps. `lobster check` finds all of these.
+
 ### Index keys
 
 The byte order of a key is the order of the values. A key starts with 0 for null, or with 1

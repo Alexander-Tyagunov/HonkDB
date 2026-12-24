@@ -20,6 +20,8 @@ const IN_ANSWER: usize = 25;
 const REST: usize = 256;
 /// The memory for a label in the table, without its text. A node of the tree can be half empty.
 const IN_TABLE: usize = 160;
+/// The memory for a line in [`Labels::jumps`].
+pub const IN_JUMPS: usize = size_of::<(u32, u64)>();
 
 /// The labels of a body, before the load runs.
 #[derive(Default)]
@@ -75,8 +77,10 @@ pub struct Labels {
     known: BTreeMap<String, Target>,
     collections: HashMap<String, Made>,
     /// The lines whose new record did not get the id [`Made::next`]. With them, [`Self::find`] knows the
-    /// ids of all lines.
+    /// ids of all lines. A trigger can put each line here.
     jumps: Vec<(u32, u64)>,
+    /// The lines of the load, so [`Self::jumps`] takes its memory one time and never more.
+    lines: usize,
 }
 
 /// It is the same error for each label that cannot be used, so it tells nothing about a trigger.
@@ -102,6 +106,11 @@ fn own_id(record: &Map<String, Json>) -> Option<u64> {
 }
 
 impl Labels {
+    /// For a load with so many lines. Each one counts [`IN_JUMPS`] bytes.
+    pub fn new(lines: usize) -> Self {
+        Self { lines, ..Self::default() }
+    }
+
     /// Checks the label of a new record, and takes it out of the change.
     pub fn take(&self, change: &mut Change) -> Result<Option<String>> {
         let Change::Insert { label, record, .. } = change else { return Ok(None) };
@@ -162,6 +171,9 @@ impl Labels {
         }
         let Some(made) = self.collections.get_mut(collection) else { return };
         if made.next != id && own_id(record).is_none() {
+            if self.jumps.is_empty() {
+                self.jumps.reserve_exact(self.lines);
+            }
             self.jumps.push((i as u32, id));
         }
         made.next = made.next.max(id + 1);
@@ -205,7 +217,7 @@ impl Labels {
     }
 
     /// Finds the last line that wrote the link, or the line that deleted its target. It is `true` when
-    /// the line has a label. `None` means that a trigger made the link.
+    /// the line has a label. `None` means that a trigger or a default made the link.
     fn find(
         &self,
         link: &BrokenLink,
@@ -215,13 +227,15 @@ impl Labels {
         let mut next: HashMap<String, u64> = HashMap::new();
         let mut jumps = self.jumps.iter().peekable();
         let (mut wrote, mut deleted) = (None, None);
-        // Returns the id of the link in this line, and if it was a label.
-        let written = |record: &Map<String, Json>| {
+        // Returns `None` when the line does not write the field, and `Some(None)` when it writes
+        // another value than the link has at the end.
+        let written = |i: usize, record: &Map<String, Json>| {
             let value = record.get(&link.field)?;
-            Some(match label_in(value) {
+            let (to, is_label) = match label_in(value) {
                 Some(label) => (self.known.get(label).map(|target| target.id), true),
                 None => (id_in(value), false),
-            })
+            };
+            Some((to == Some(link.to.1)).then_some((i, is_label)))
         };
         for (i, change) in changes {
             match change {
@@ -231,16 +245,14 @@ impl Labels {
                     let id = own_id(&record).or(jump.map(|(_, id)| *id)).unwrap_or(*next);
                     *next = (*next).max(id.saturating_add(1));
                     if is(&link.from, &collection, id) {
-                        let is_label = written(&record) == Some((Some(link.to.1), true));
-                        wrote = Some((i, is_label));
+                        wrote = written(i, &record).flatten();
                     }
                 }
                 Change::Update { collection, id, record, .. } => {
                     if is(&link.from, &collection, id)
-                        && let Some((to, is_label)) = written(&record)
-                        && to == Some(link.to.1)
+                        && let Some(line) = written(i, &record)
                     {
-                        wrote = Some((i, is_label));
+                        wrote = line;
                     }
                 }
                 Change::Delete { collection, id, .. } if is(&link.to, &collection, id) => {
@@ -289,7 +301,7 @@ mod tests {
             r#"{"op":"update","collection":"b","id":"2","record":{"to":"9"}}"#,
             r#"{"op":"delete","collection":"a","id":"4"}"#,
         ];
-        let mut labels = Labels::default();
+        let mut labels = Labels::new(lines.len());
         // A trigger took the ids 41 and 42.
         for (i, id) in [(1, 40), (2, 7), (3, 43), (4, 8)] {
             let mut change = change(lines[i - 1]);
@@ -306,5 +318,23 @@ mod tests {
         assert_eq!(find(2, 9), Some((5, false)));
         assert_eq!(find(2, 4), Some((6, false)));
         assert_eq!(find(3, 5), None);
+        // A trigger or a default changed the link of these lines.
+        assert_eq!(find(7, 5), None);
+        assert_eq!(find(8, 5), None);
+        assert_eq!(find(2, 3), None);
+        // The deleted record still has a line.
+        assert_eq!(find(7, 4), Some((6, false)));
+    }
+
+    #[test]
+    fn the_table_of_ids_does_not_grow() {
+        let lines = 1000;
+        let mut labels = Labels::new(lines);
+        let line = change(r#"{"op":"insert","collection":"a","record":{}}"#);
+        // A trigger takes an id after each line.
+        for i in 0..lines {
+            labels.add(i, &line, None, 2 * i as u64 + 1);
+        }
+        assert_eq!((labels.jumps.len(), labels.jumps.capacity()), (lines, lines));
     }
 }
