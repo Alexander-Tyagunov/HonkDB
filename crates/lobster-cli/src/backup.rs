@@ -22,13 +22,12 @@ fn copy(db: &Database, to: &Path, shown: &Path) -> Result<()> {
     }
     let start = Instant::now();
     let report = db.backup(to).with_context(|| format!("cannot write {}", to.display()))?;
-    writeln!(
-        term::out(),
+    term::line(format_args!(
         "{}: {} records, checked, in {:.2} s",
         shown.display(),
         report.records,
         start.elapsed().as_secs_f64()
-    )?;
+    ))?;
     Ok(())
 }
 
@@ -55,7 +54,7 @@ pub fn restore(backup: &Database, db: &Path, replace: bool) -> Result<()> {
     let new = with_suffix(db, ".restore");
     copy(backup, &new, db)?;
     replace_file(&new, db, &old)?;
-    writeln!(term::out(), "the earlier database is now {}", old.display())?;
+    term::line(format_args!("the earlier database is now {}", old.display()))?;
     Ok(())
 }
 
