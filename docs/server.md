@@ -459,7 +459,9 @@ for the rows and groups of queries, for exports and for loads, an eighth for ans
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. The answers have at least 48 MiB, which the queries also
 give. With 256 MiB, one query then has about 6 MiB for its rows and groups. A query that needs more gets an error, and the others continue.
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
-that the program gave back. Give such a container a limit of 512 MiB or more.
+that the program gave back. Give such a container a limit of 512 MiB or more. A larger value has the same effect, but
+less of it: with 32 busy clients on a Mac, a server with 512 MiB used up to 700 MiB, and one with 1024 MiB up to 1280 MiB.
+So the limit of a container must be higher than `--memory`. Without `--memory`, the 70% leave enough space.
 
 In the table, "memory" is this value of the server. A container with 512 MiB and no `--memory` gives the server 358 MiB, so
 its largest request has 1 MiB. `request_bytes` in `/v1/info` shows the number of a server.
