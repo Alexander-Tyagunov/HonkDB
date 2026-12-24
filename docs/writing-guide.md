@@ -122,31 +122,16 @@ In a commit message, say what changed and why. Do not say that you kept the rest
 
 ## Safe examples
 
-People and agents copy an example as it is, so an unsafe example is a security fault. These rules are only for text. The
-rules for code are in the security documents of the repository.
+People and agents copy an example as it is, so an unsafe example is a security fault. The rules are DOC-01 to DOC-08 in
+`docs/security/rules.md`, and BLD-01 to BLD-08 for builds and packages. A page follows them like this:
 
-1. **An example has no secret.** Use a file name such as `shop.header`, or the variable `LOBSTER_TOKEN`. Do not show a text
-   that looks like a real token, key or password, also not an old one. Write `lob_...` to explain the form.
-2. **A secret is never in an address, in the arguments of a program or in a file that goes into Git.** Other users of the
-   computer can see arguments, and the shell puts the value of a variable there. So `curl -H "... $LOBSTER_TOKEN"` is
-   wrong. Give `curl` a file that only you can read:
+- The name of a file, such as `shop.header`, stands for a token. To explain the form, write `lob_...`.
+- An example with `--without-tls`, `--no-end` or `--allow-network-disk` says in the same section why it is safe there.
+- A query has no parameters yet. Say so where a program makes queries, and do not show how to join input to the text.
+- Name the limit of a protection next to it. Each page that shows the encryption says that it is experimental.
+- When the safe way does not exist, leave the example out. Report the weakness to the owner, and not in a page.
 
-   ```bash
-   curl http://127.0.0.1:7600/v1/describe -H @shop.header
-   ```
-
-3. **TLS for each address that is not loopback.** An example with `http://` uses `127.0.0.1`. An example with
-   `--without-tls` says next to it why nobody else can reach the port. Never show an option that turns off the check of a
-   certificate, such as `curl --insecure`.
-4. **The smallest right that works.** Start with a `read` token, or a role that permits only some collections. Use `write`
-   only when the example writes, and `admin` only for what needs it. A token has an end date, unless the text says why not.
-5. **Values are data.** Do not join input from a person to the text of a query. When the product has no safe way to pass a
-   value, say so.
-6. **Say only what the code protects.** Name the limit of a protection next to it. Do not write "secure" or "bulletproof"
-   without "against what". The encryption of the file is experimental, and each page that shows it says so.
-
-If the safe way does not exist yet, do not show the unsafe one as normal. Write down the limit, and report it as a
-security gap.
+`scripts/docs.py check` finds a part of these mistakes. It cannot see whether a role is too large.
 
 ## Examples that run
 
@@ -160,6 +145,7 @@ security gap.
 1. Read the text aloud. Rewrite a sentence that you would not say to a colleague.
 2. Delete the first sentence of each section. If nothing is lost, leave it out.
 3. Look for the words in the table above and for the rules in [Safe examples](#safe-examples).
-4. Run the tests: `cargo test -p lobster-cli documents` and `cargo test -p lobster-import --test documents`.
+4. Run `scripts/docs.py build` and `scripts/docs.py check`, see [Documents for agents](agent-docs.md).
+5. Run the tests: `cargo test -p lobster-cli documents` and `cargo test -p lobster-import --test documents`.
 
 The signs do not prove who wrote a text. People use these words too. Judge the sentence and not its author.

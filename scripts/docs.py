@@ -203,6 +203,8 @@ UNSAFE = [
     (r"AKIA[0-9A-Z]{12,}|BEGIN [A-Z ]*PRIVATE KEY", "this looks like a real key"),
     (r"http://(?!127\.0\.0\.1|localhost|\[::1\]|169\.254\.169\.254|metadata\.google\.internal)[\w$\[{]",
      "http:// goes only to 127.0.0.1. Use https://"),
+    (r"[\"']Authorization[\"']\s*:", "a token goes into a file of a project"),
+    (r"\b(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z|da)?sh\b", "it runs a download that nobody checked"),
 ]
 # An option that takes a protection away needs its reason in the text of the same section.
 EXPLAIN = ["--without-tls", "--no-end", "--allow-network-disk"]
@@ -212,7 +214,7 @@ WORDS = (
     "|delv(?:e|es|ing)|deep dive|pivotal|crucial|vital|meticulous(?:ly)?|intricate|tapestry|testament|landscape"
     "|vibrant|showcas(?:e|es|ing)|underscor(?:e|es|ing)|bolster(?:s|ed)?|foster(?:s|ing)?|boasts|serves as|stands as"
     "|functions as|cutting-edge|revolutionary|blazing(?:ly)?|world-class|state-of-the-art|game-chang\\w+|bulletproof"
-    "|unbreakable|military-grade|in summary|in conclusion|it is important to note|it's important to note|worth noting"
+    "|unbreakable|unhackable|(?:fully|completely|100%) secure|military-grade|in summary|in conclusion|it is important to note|it's important to note|worth noting"
     "|not just|not only|elevate|empower(?:s|ing)?|unlock(?:s|ing)? the|streamlin(?:e|es|ed)|comprehensive"
     "|i hope this helps|let me know|lorem ipsum")
 STYLE = [
