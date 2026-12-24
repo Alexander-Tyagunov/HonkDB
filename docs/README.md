@@ -14,6 +14,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Tasks](tasks.md): make a report, change many records, look back, undo, and move to another computer.
 - [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
 - [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of the language.
+- [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.
 - [Commands](commands.md): each command of `lobster` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.

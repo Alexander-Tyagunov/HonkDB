@@ -183,74 +183,8 @@ It shows at most 100 records or 256 KiB, and `more` counts the others. Ids and a
 numbers can be different later if another client writes first. Other writes wait during a dry run. A
 schema change is checked, but its effect on existing records is not in the list.
 
-`create_collection`, `create_index`, `set_rules`, `set_choices`, `set_numbers` and
-`set_currency` change the schema:
-
-```json
-{"changes": [
-  {"op": "create_collection", "collection": "users", "fields": [
-    {"name": "email", "type": "string", "required": true, "unique": true},
-    {"name": "plan", "type": "string", "default": "free"},
-    {"name": "joined", "type": "date", "default": "today()"}
-  ]},
-  {"op": "set_rules", "collection": "products", "field": "name", "required": true}
-]}
-```
-
-- `required` refuses null. `unique` refuses a value that another record has, and it makes an index.
-  Records without a value do not conflict.
-- A new record without a field gets its `default`, and the answer shows these values. A null that you
-  write stays null.
-- `set_rules` replaces all rules of the field. If records break the new rule, nothing changes, and the
-  error gives their number and the first ids.
-- `"type": "choice [draft, sent, paid]"` accepts only these texts. A sort uses the order of the list.
-- `set_choices` changes the list, or gives a list to a text field. `choices` is the complete new list.
-  `replace` gives a new choice, or null, for each old one that is not in the list:
-  `{"op": "set_choices", "collection": "bills", "field": "status", "choices": ["open", "paid"], "replace": {"draft": "open"}}`.
-  If a record has a value without a place in the list, nothing changes, and the error names the value.
-- `"auto": "INV-{year}-{0000}"` gives each new record of a string field the next number, and the answer
-  shows it. The numbers start again each year, or each month with `{month}`. A write that fails leaves
-  no gap. Nobody can write or change a number, and a record that has one cannot be deleted.
-- `set_numbers` starts this for an existing field, after the highest number in its records:
-  `{"op": "set_numbers", "collection": "bills", "field": "number", "auto": "INV-{year}-{0000}"}`. Without
-  `auto`, it stops the numbers. Then a client with a `write` token can change and delete the records.
-- `"type": "money EUR"` is an exact amount. An amount with more digits than the currency has is an error.
-  `{"op": "set_currency", "collection": "bills", "field": "total", "currency": "EUR"}` changes a decimal
-  field to this type.
-- `"type": "file"` stores a file such as a PDF or a photo. A small one can be in the record:
-  `{"name": "a.pdf", "content": "<base64>"}` or `{"name": "a.txt", "text": "..."}`. For a large one, see
-  [files](#files). An update without the field keeps its file, and null removes it.
-- `checks` are conditions for each record, written as after `where`:
-  `{"op": "set_checks", "collection": "bills", "checks": [{"condition": "total >= 0", "message": "the total cannot be negative"}]}`.
-  `set_checks` replaces all of them, and `create_collection` also takes `checks`. A check uses only the
-  fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null: write
-  `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
-- `default_expression` calculates a default from the other fields of a new record:
-  `{"op": "set_rules", "collection": "bills", "field": "due", "default_expression": "issued + 14"}`. It
-  can use `today()`, and stored fields that are not calculated themselves. A later change of `issued`
-  does not change `due`. The answer to the insert has the value.
-- `computed` are fields that a query computes, and nobody can write them:
-  `{"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}`.
-  `set_computed` replaces all of them, and `create_collection` also takes `computed`. The expression
-  uses only stored fields of its record.
-- `{"op": "set_time_zone", "zone": "Europe/Berlin"}` sets the time zone of the database. It decides when a
-  day starts, for `today()`, for the months of a report and for the year in automatic numbers. Saved
-  times do not change. The rules of all zones are in the program: it never reads those of the computer.
-- `unique_together` are groups of fields. Two records cannot have the same values in all fields of a
-  group: `{"op": "set_unique_together", "collection": "budgets", "unique_together": [["customer", "month"]]}`.
-  This replaces all groups, and `create_collection` also takes `unique_together`. A record with an
-  empty field in the group does not conflict.
-- `triggers` are writes that follow a write, see [lobsterquery.md](lobsterquery.md#triggers):
-  `{"op": "set_triggers", "collection": "orders", "triggers": [{"name": "pay", "rule": "on update when …"}]}`.
-  Only a token with the role admin can save them. The answer has `triggers` with what they did.
-- `schedules` are writes at planned times, see [lobsterquery.md](lobsterquery.md#scheduled-actions):
-  `{"op": "set_schedules", "schedules": [{"name": "late", "rule": "every day at 09:00 do …"}]}`. It replaces
-  all of them, and only a token with the role admin can save them. The log has a line for each run, and
-  `/metrics` has `lobster_schedule_runs_total`.
-- `roles` limit clients to some records, see [Tokens](#tokens):
-  `{"op": "set_roles", "roles": [{"name": "sales", "rule": "write orders where owner = me()"}]}`. It replaces all
-  of them, and only a token with the role admin can save them.
-- The server checks `unique` after the last change in the list, so two records can exchange a value.
+The same request changes the schema: `create_collection`, `create_index`, and operations for rules, choices, automatic
+numbers, checks and computed fields. [Fields and rules](fields.md) shows each of them.
 
 An error has a code for programs, a message, and often a hint:
 `{"error": {"code": "not_unique", "message": "...", "hint": "..."}}`. [The contract](api/README.md#errors) lists all
