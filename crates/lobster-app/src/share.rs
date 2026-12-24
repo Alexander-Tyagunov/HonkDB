@@ -200,8 +200,13 @@ impl ShareView {
             _ => {
                 ui.label("A CSV file with one row for each number of the chart.");
                 let rounded = "Rounded numbers, as the chart shows them";
-                ui.radio_value(&mut self.numbers, Numbers::Shown, rounded);
-                ui.radio_value(&mut self.numbers, Numbers::Exact, "Exact numbers");
+                ui.scope(|ui| {
+                    // The line around a circle without a mark is too weak in the dark theme.
+                    let widgets = &mut ui.visuals_mut().widgets;
+                    widgets.inactive.bg_stroke.color = widgets.inactive.fg_stroke.color;
+                    ui.radio_value(&mut self.numbers, Numbers::Shown, rounded);
+                    ui.radio_value(&mut self.numbers, Numbers::Exact, "Exact numbers");
+                });
                 if let Some(text) = self.numbers.note() {
                     ui.label(note(format!("{text}."), p));
                 }

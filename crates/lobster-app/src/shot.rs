@@ -205,7 +205,7 @@ impl Taken {
         let part = cut(&self.image, self.area, self.scale).ok_or("The picture is empty.")?;
         let image = with_edge(&part, (EDGE * self.scale).round() as usize);
         let rgba = image.pixels().iter().flat_map(|c| [c.r(), c.g(), c.b(), 255]).collect();
-        let [width, height] = image.size().map(|side| side as u32);
+        let [width, height] = image.resolution().map(|side| side as u32);
         IconData { rgba, width, height }.to_png_bytes()
     }
 }
@@ -226,7 +226,7 @@ fn cut(image: &ColorImage, area: Rect, scale: f32) -> Option<ColorImage> {
 /// Puts an empty edge around a picture. It has the color of the page, and not what is there.
 fn with_edge(part: &ColorImage, edge: usize) -> ColorImage {
     let page = part.pixels().first().copied().unwrap_or(Color32::WHITE);
-    let [width, height] = part.size();
+    let [width, height] = part.resolution();
     let mut image = ColorImage::filled([width + 2 * edge, height + 2 * edge], page);
     let wide = image.width();
     for (y, row) in part.pixels().chunks_exact(width).enumerate() {
@@ -273,10 +273,10 @@ mod tests {
         for more in [0.0, 0.2] {
             let area = Rect::from_min_max(pos2(5.0, 4.0), pos2(15.0, 10.0)).expand(more);
             let part = cut(&window(), area, 2.0).unwrap();
-            assert_eq!(part.size(), [20, 12]);
+            assert_eq!(part.resolution(), [20, 12]);
             assert!(!part.pixels().contains(&SECRET));
             let image = with_edge(&part, 3);
-            assert_eq!(image.size(), [26, 18]);
+            assert_eq!(image.resolution(), [26, 18]);
             assert!(!image.pixels().contains(&SECRET));
             assert_eq!(image.pixels().iter().filter(|c| **c == CHART).count(), 20 * 12 - 1);
         }

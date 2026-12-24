@@ -111,6 +111,16 @@ fn write(out: &mut String, mark: &Mark, color: fn(Paint) -> String) {
                 color(Paint::Surface)
             ),
         ),
+        Mark::Speck(at, radius, paint, opacity) => add(
+            out,
+            format_args!(
+                "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{radius:.2}\" fill=\"{}\" \
+                 fill-opacity=\"{opacity}\"/>",
+                at.0,
+                at.1,
+                color(*paint)
+            ),
+        ),
         Mark::Text { at, size, paint, align, text } => {
             let anchor = match align {
                 Align::Start => "start",

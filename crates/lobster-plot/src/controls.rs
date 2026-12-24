@@ -54,7 +54,18 @@ impl Change {
     pub fn apply(&self, plot: &Plot, columns: &[Column]) -> Plot {
         let mut next = plot.clone();
         match self.clone() {
-            Self::Kind(kind) => next.kind = kind,
+            Self::Kind(kind) => {
+                // The number of a histogram has a group for each value, so it is no good group.
+                if is_of_records(&plot.kind) && !is_of_records(&kind) {
+                    next.x = None;
+                }
+                // The parts of a circle have no order in time, and a year has too many months.
+                let is_pie = |kind: &Kind| matches!(kind, Kind::Pie { .. });
+                if is_pie(&kind) && !is_pie(&plot.kind) && plot.bucket.is_some() {
+                    next.x = next.split.take();
+                }
+                next.kind = kind;
+            }
             Self::X(path) => next.x = Some(path),
             Self::Bucket(bucket) => next.bucket = Some(bucket),
             Self::Up(y) => next.kind = Kind::Scatter { y },
@@ -144,18 +155,24 @@ pub fn fit(plot: &Plot, columns: &[Column]) -> Plot {
         let best = if is_ordered { time.or(names) } else { names.or(time) };
         best.or_else(|| first(&|column| fits_x(kind, column)))
     });
-    let x = x.filter(|_| *kind != Kind::Number);
+    let mut x = x.filter(|_| *kind != Kind::Number);
+    let must_split =
+        matches!(kind, Kind::Bars(Bars::Grouped | Bars::Stacked | Bars::Share) | Kind::Heatmap);
+    let mut split = find(&plot.split).filter(|column| can_split(column) && Some(*column) != x);
+    let other = first(&|column| is_category(column) && Some(column) != x);
+    if must_split && split.is_none() {
+        split = other;
+        // The only names go to the second field, when a time can take their place.
+        if let (None, Some(time)) = (split, first(&|column| column.ty.is_time())) {
+            split = x.filter(|column| is_category(column));
+            x = split.map_or(x, |_| Some(time));
+        }
+    }
     next.x = x.map(|column| column.name.clone());
     let is_time = x.is_some_and(|column| column.ty.is_time());
     next.bucket = is_time.then(|| plot.bucket.unwrap_or(Bucket::Month));
 
-    let must_split =
-        matches!(kind, Kind::Bars(Bars::Grouped | Bars::Stacked | Bars::Share) | Kind::Heatmap);
-    let split = find(&plot.split).filter(|column| can_split(column) && next.x != plot.split);
-    let split = split.filter(|_| must_split || is_ordered).or_else(|| {
-        let other = |column: &Column| is_category(column) && Some(&column.name) != next.x.as_ref();
-        first(&other).filter(|_| must_split)
-    });
+    let split = split.filter(|_| must_split || is_ordered);
     next.split = split.map(|column| column.name.clone());
 
     let needs_sum = kind.is_whole(next.split.is_some()) || *kind == Kind::Progression;
@@ -272,13 +289,14 @@ fn with_field(measure: &Measure, path: String) -> Measure {
 }
 
 fn kinds(plot: &Plot, columns: &[Column]) -> Vec<(String, Change)> {
+    let numbers = || columns.iter().filter(|column| is_measure(column)).map(|column| &column.name);
     let y = match &plot.kind {
         Kind::Scatter { y } => y.clone(),
         _ => {
-            let numbers = || columns.iter().filter(|column| is_measure(column));
-            // The first number is for the x axis.
-            let y = numbers().nth(1).or_else(|| numbers().next());
-            y.map(|column| column.name.clone()).unwrap_or_default()
+            // The x axis keeps its number, or gets the first one.
+            let x = numbers().find(|name| plot.x.as_ref() == Some(name)).or(numbers().next());
+            let y = numbers().find(|name| x != Some(name)).or(x);
+            y.cloned().unwrap_or_default()
         }
     };
     let kinds = [
@@ -296,7 +314,11 @@ fn kinds(plot: &Plot, columns: &[Column]) -> Vec<(String, Change)> {
         ("Heatmap", Kind::Heatmap),
         ("One number", Kind::Number),
     ];
-    kinds.map(|(text, kind)| (text.to_owned(), Change::Kind(kind))).into()
+    // One number against itself is only a straight line.
+    let is_scatter = |kind: &Kind| matches!(kind, Kind::Scatter { .. });
+    let has_points = is_scatter(&plot.kind) || numbers().nth(1).is_some();
+    let useful = kinds.into_iter().filter(|(_, kind)| has_points || !is_scatter(kind));
+    useful.map(|(text, kind)| (text.to_owned(), Change::Kind(kind))).collect()
 }
 
 #[cfg(test)]
@@ -314,6 +336,7 @@ mod tests {
             column("placed", Type::Date),
             column("total", Type::Decimal),
             column("country", Type::String),
+            column("weight", Type::Float),
         ]
     }
 
@@ -357,6 +380,56 @@ mod tests {
         // Averages have no total, so a pie of them would be wrong.
         assert_eq!(pie.measure, Measure::Sum("total".into()));
         assert_eq!((pie.order, pie.limit), (Order::Natural, None));
+    }
+
+    #[test]
+    fn a_kind_of_groups_gets_no_number_of_a_histogram() {
+        let heatmap = select(&plot(Kind::Histogram), "Kind", "Heatmap");
+        assert_eq!(heatmap.x.as_deref(), Some("status"));
+        let line = select(&plot(Kind::Histogram), "Kind", "Line");
+        assert_eq!(line.x.as_deref(), Some("placed"));
+        // A person can still select it.
+        let bars = select(&plot(Kind::Bars(Bars::Plain)), "By", "total");
+        assert_eq!(select(&bars, "Kind", "Heatmap").x.as_deref(), Some("total"));
+    }
+
+    #[test]
+    fn a_pie_shows_names_and_not_months() {
+        let line = plot(Kind::Line);
+        assert_eq!(select(&line, "Kind", "Pie").x.as_deref(), Some("status"));
+        let split = select(&line, "Split by", "country");
+        assert_eq!(select(&split, "Kind", "Donut").x.as_deref(), Some("country"));
+        // A person can still select the months.
+        let months = select(&select(&line, "Kind", "Pie"), "By", "placed");
+        assert_eq!(select(&months, "Kind", "Donut").x.as_deref(), Some("placed"));
+    }
+
+    #[test]
+    fn the_only_names_become_the_second_field_when_there_is_a_time() {
+        let few = &columns()[..4];
+        let bars = Plot { x: Some("status".into()), ..plot(Kind::Bars(Bars::Plain)) };
+        for kind in [Kind::Bars(Bars::Grouped), Kind::Heatmap] {
+            let next = Change::Kind(kind).apply(&bars, few);
+            assert_eq!(
+                (next.x.as_deref(), next.split.as_deref()),
+                (Some("placed"), Some("status"))
+            );
+            assert_eq!(next.bucket, Some(Bucket::Month));
+        }
+    }
+
+    #[test]
+    fn points_have_two_different_numbers() {
+        let points = |x: &str| {
+            let histogram = Plot { x: Some(x.into()), ..plot(Kind::Histogram) };
+            select(&histogram, "Kind", "Points")
+        };
+        assert_eq!(points("total").kind, Kind::Scatter { y: "weight".into() });
+        assert_eq!(points("weight").kind, Kind::Scatter { y: "total".into() });
+        let one: Vec<_> = columns().into_iter().filter(|c| c.name != "weight").collect();
+        let controls = controls(&fit(&plot(Kind::Histogram), &one), &one);
+        assert!(controls[0].choices.iter().all(|choice| choice.text != "Points"));
+        assert_eq!(controls[0].choices.len(), 12);
     }
 
     #[test]

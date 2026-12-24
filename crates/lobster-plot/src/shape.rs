@@ -9,7 +9,7 @@ use crate::query::{COUNT, SPLIT, SPLIT_NAME, VALUE, X, X_NAME};
 use crate::small::{LEAST, hide, merge, split_counts};
 use crate::{
     Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES, Order,
-    Plot, Result, Series, check,
+    Plot, Result, Series, check, scale,
 };
 
 /// A plot that is ready to draw. Everything in it is part of the picture or of its notes.
@@ -183,6 +183,11 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
     let split_name = plot.split.as_deref().map(in_words);
     let value_name = match &plot.kind {
         Kind::Scatter { y } => in_words(y),
+        // The numbers of a progression are not those of its groups.
+        Kind::Progression => {
+            let name = plot.measure.name();
+            format!("Running {}{}", name[..1].to_lowercase(), &name[1..])
+        }
         _ => plot.measure.name(),
     };
     let title = title_of(&value_name, &x_name, split_name.as_deref());
@@ -292,7 +297,7 @@ fn histogram(shape: Shape, Rows { rows, counts }: Rows<'_>, known: &Known) -> Re
     let end = values.iter().rposition(Option::is_some).map_or(first, |last| last + 1);
     values = values[first..end].to_vec();
     bins = bins.part(first..end);
-    let edge = |i: usize| bins.edge(i).show(&shape.x_type);
+    let edge = |i: usize| scale::with_separators(&bins.edge(i).show(&shape.x_type));
     let group = |i: usize| Group {
         label: format!("{} to {}", edge(i), edge(i + 1)),
         kind: GroupKind::Value,

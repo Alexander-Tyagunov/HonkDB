@@ -59,7 +59,7 @@ async function charts(collection) {
   const page = await open(collection);
   await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".first .chart");
-  await page.wait(".analysis:not([aria-busy]) .charts article");
+  await allCharts(page);
   return page;
 }
 
@@ -112,20 +112,27 @@ const select = async (page, control, i) => {
 };
 
 test("each kind of plot has a picture, numbers and a query", async () => {
-  const page = await plot("orders");
-  const kinds = await page.run(() => document.querySelector('[data-control="Kind"]').length);
-  assert.ok(kinds >= 13, `${kinds} kinds`);
-  for (let i = 0; i < kinds; i++) {
-    await select(page, "Kind", i);
-    const found = await page.run(() => ({
-      kind: document.querySelector('[data-control="Kind"]').value,
-      marks: document.querySelectorAll(".plot [class^=mark-]").length,
-      problem: document.querySelector(".plotting .problem:not([hidden])")?.textContent ?? "",
-    }));
-    assert.ok(found.marks > 0 && !found.problem, JSON.stringify(found));
+  const page = await signIn("anna");
+  // An order has only one number, so it has no points.
+  for (const [collection, count] of [["items", 13], ["orders", 12]]) {
+    await show(page, collection);
+    await page.click(".stage > header .tabs button:nth-of-type(3)");
+    await page.wait(".plotting:not([aria-busy]) .plot");
+    const kinds = await page.run(() => document.querySelector('[data-control="Kind"]').length);
+    assert.equal(kinds, count, collection);
+    for (let i = 0; i < kinds; i++) {
+      await select(page, "Kind", i);
+      const found = await page.run(() => ({
+        kind: document.querySelector('[data-control="Kind"]').value,
+        marks: document.querySelectorAll(".plot [class^=mark-]").length,
+        problem: document.querySelector(".plotting .problem:not([hidden])")?.textContent ?? "",
+        stage: document.querySelector(".plot") ? "" : document.querySelector(".plot-stage").textContent,
+      }));
+      assert.ok(found.marks > 0 && !found.problem, `${collection}: ${JSON.stringify(found)}`);
+    }
   }
   await page.click('[title="Show the numbers"]');
-  await page.wait(".plotting .numbers td");
+  await page.wait(".plotting .numbers tbody tr");
   await page.click('[title="Show the plot"]');
   await page.wait(".plot");
   await page.click('.plotting [title="Open as a query"]');
@@ -137,7 +144,9 @@ test("each kind of plot has a picture, numbers and a query", async () => {
 test("the pointer and the keyboard show the numbers of a plot", async () => {
   const page = await plot("orders");
   const [x, y] = await page.run(() => {
-    const box = document.querySelector(".places > *").getBoundingClientRect();
+    const place = document.querySelector(".places > *");
+    place.scrollIntoView({ block: "center" });
+    const box = place.getBoundingClientRect();
     return [box.x + box.width / 2, box.y + box.height / 2];
   });
   await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -176,6 +185,10 @@ test("all visuals have an export, and the page never opens a file", async () => 
   const page = await charts("orders");
   await catchFiles(page);
   await allCharts(page);
+  // No chart is wider than its place, also next to the sidebar in a small window.
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+  await expect(page, () => { const all = document.querySelector(".analysis"); return all.scrollWidth <= all.clientWidth; }, true);
+  await page.send("Emulation.clearDeviceMetricsOverride");
   const [count, exports] = await page.run(() => (
     ["article", 'article [title="Export this chart"]'].map((name) => document.querySelectorAll(`.analysis ${name}`).length)));
   assert.equal(exports, count);
@@ -239,7 +252,7 @@ test("an automatic chart opens as the same plot", async () => {
     // A histogram always counts.
     if (found.Kind !== "Histogram") assert.deepEqual([found.Show, found.Of], ["sum", measure]);
     await page.click(".stage > header .tabs button:nth-of-type(2)");
-    await page.wait(".analysis:not([aria-busy]) .charts article");
+    await page.wait(".first .chart");
     await allCharts(page);
   }
   assert.ok(kinds.size >= 4, [...kinds].join(", "));
@@ -281,7 +294,8 @@ test("a sign-out in one tab removes the charts, the export and its files in anot
   await second.wait(".grid-row:not(.waiting)");
   await show(second, "orders");
   await second.click(".stage > header .tabs button:nth-of-type(2)");
-  await second.wait(".analysis:not([aria-busy]) .charts article");
+  await second.wait(".first .chart");
+  await allCharts(second);
   await watchAddresses(second);
   await catchFiles(second);
   await in3d(second);
@@ -381,7 +395,7 @@ test("charts and a plot that are gone send no later request", async () => {
 });
 
 test("each file with values of single records says so before it is saved", async () => {
-  const page = await plot("orders");
+  const page = await plot("items");
   const warning = () => {
     const element = document.querySelector(".share .warning");
     return element.hidden ? null : element.textContent;
@@ -426,4 +440,54 @@ test("a picture that is ready after a sign-out is not saved", async () => {
   await page.run(() => window.finish());
   await sleep(200);
   assert.deepEqual(await page.run(remains), nothing);
+});
+
+test("a hidden page saves a picture, and keeps nothing of a chart after the end of its session", async () => {
+  for (const [tab, button] of [[2, '.first [title="Export this chart"]'], [3, '.plotting [title="Export this chart"]']]) {
+    const context = await browser.newContext();
+    const [front, page] = [await browser.open("about:blank", context), await browser.open(app.found, context)];
+    pages.add(front).add(page);
+    await page.send("Page.bringToFront");
+    await page.signIn("anna");
+    await page.wait(".grid-row:not(.waiting)");
+    await show(page, "orders");
+    await page.click(`.stage > header .tabs button:nth-of-type(${tab})`);
+    await page.wait(tab === 2 ? ".first .chart" : ".plotting:not([aria-busy]) .plot");
+    if (tab === 2) {
+      await in3d(page);
+      await expect(page, isOpen, true);
+    }
+    await watchAddresses(page);
+    await catchFiles(page);
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await front.send("Page.bringToFront");
+    await expect(page, () => document.visibilityState, "hidden");
+
+    await page.click(button);
+    assert.ok((await saved(page, "png")).size > 0);
+    await page.click(button);
+    await page.wait(".share footer .main:not([disabled])");
+    // Nothing here can wait for a frame: the page must be empty before the event returns.
+    await page.run(`() => { window.remains = ${remains}; }`);
+    const left = await page.run(() => {
+      const parts = document.querySelectorAll(".analysis, .stage3d, .plot, .share, .workspace canvas, .share canvas");
+      window.parts = [...parts].map((part) => new WeakRef(part));
+      window.light = document.querySelector(".stage3d canvas")?.getContext("webgl2");
+      dispatchEvent(new CustomEvent("lobster-signed-out", { detail: {} }));
+      const isLost = window.light?.isContextLost() ?? true;
+      delete window.light;
+      return { ...window.remains(), isLost };
+    });
+    assert.deepEqual(left, { ...nothing, files: 1, isLost: true });
+    await page.wait("#name");
+    assert.ok((await page.run(() => window.parts.length)) >= 3);
+    // Without a frame, the browser itself can hold an element. Then nothing may be in it.
+    const kept = () => window.parts.map((part) => part.deref())
+      .filter((part) => part && (part.childNodes.length || part.width || part.matches(".stage3d, .plot"))).length;
+    for (let i = 0; i < 20 && (await page.run(kept)); i++) {
+      await page.send("HeapProfiler.collectGarbage");
+      await sleep(100);
+    }
+    assert.equal(await page.run(kept), 0);
+  }
 });

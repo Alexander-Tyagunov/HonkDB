@@ -24,7 +24,7 @@ fn read(groups: &[&'static str]) -> Data {
         ]
     };
     let rows: Vec<_> = groups.iter().enumerate().map(row).collect();
-    Data::read(&rows, &axes(), Zone::UTC, ToString::to_string)
+    Data::read(&rows, &axes(), Zone::UTC, |value: &Value<'_>| value.to_string())
 }
 
 fn page_of(data: &Data, layout: Layout) -> String {

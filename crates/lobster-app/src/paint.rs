@@ -104,6 +104,10 @@ fn paint(painter: &Painter, area: Rect, mark: &Mark, p: &Palette) {
             let edge = Stroke::new(1.0, p.base);
             painter.circle(point(area, *at), *radius as f32, color(*paint, p), edge);
         }
+        Mark::Speck(at, radius, paint, opacity) => {
+            let ink = color(*paint, p).gamma_multiply(*opacity as f32);
+            painter.circle_filled(point(area, *at), *radius as f32, ink);
+        }
         Mark::Text { at, size, paint, align, text } => {
             let size = *size as f32;
             let font = if size >= 20.0 {

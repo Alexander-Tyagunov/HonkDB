@@ -7,7 +7,7 @@ import { isNumber } from "./schema.js";
 import { Requests } from "./session.js";
 import { askChart, shownNumbers } from "./share.js";
 import { Stage } from "./stage.js";
-import { button, make, showError } from "./ui.js";
+import { button, clear, make, showError } from "./ui.js";
 
 export const IN_3D = "The same numbers as the flat chart, seen from the side.";
 const NO_PLOT = "No kind of plot can show this chart, so you cannot open it as a plot or make a live frame from it.";
@@ -241,7 +241,7 @@ export class Charts {
     this.#reading?.stop();
     this.#stage?.stop();
     this.#stage = null;
-    this.element.replaceChildren();
+    clear(this.element);
     hideTip();
   }
 }

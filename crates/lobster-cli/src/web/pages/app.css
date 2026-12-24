@@ -462,9 +462,9 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 .form pre { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .form summary { cursor: pointer; }
 .ask footer { display: flex; justify-content: flex-end; gap: 8px; }
-.wide { width: 720px; max-width: calc(100vw - 32px); }
-.wide h3 { margin-top: 8px; font-size: 13px; }
-.wide > div { display: grid; gap: 12px; }
+dialog.wide { width: 720px; max-width: calc(100vw - 32px); }
+dialog.wide h3 { margin-top: 8px; font-size: 13px; }
+dialog.wide > div { display: grid; gap: 12px; }
 /* The space keeps the frame of the focus and the bar for scrolling off the inputs. */
 .fields { display: grid; gap: 8px; max-height: 44vh; padding: 3px 14px 3px 3px; overflow: auto; }
 .fields li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
@@ -474,7 +474,7 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 .fields input[type="checkbox"] { width: auto; }
 .fields .detail { flex: 1 0 100%; padding-left: 12px; }
 .fields .detail span { white-space: nowrap; }
-.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; max-height: 44vh; overflow: auto; }
+dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; max-height: 44vh; overflow: auto; }
 .editor { position: relative; }
 .suggestions {
   position: absolute;

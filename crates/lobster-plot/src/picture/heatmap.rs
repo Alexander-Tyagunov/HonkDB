@@ -1,5 +1,7 @@
 //! Colors for two groups.
 
+use lobster_core::Type;
+
 use super::axes::GAP;
 use super::{Align, Area, Mark, Paint, Picture, Place, Spot, TEXT, range, text_width};
 use crate::{Shape, scale};
@@ -40,11 +42,24 @@ impl Picture {
         self.names(shape, &inner, |i| inner.left + wide * (i as f64 + 0.5));
         // The colors and their numbers.
         let y = area.bottom - 12.0;
-        let mut x = inner.left;
+        // From the left side, so that all of them fit also in a small window.
+        let mut x = area.left;
+        let mut last = None;
         for i in 0..5 {
-            let value = least + (most - least) * f64::from(i) / 4.0;
-            self.key((x, y), paint(value));
+            let mut value = least + (most - least) * f64::from(i) / 4.0;
+            if shape.value_type == Type::Int {
+                value = value.round();
+                // A few small counts have fewer steps than colors.
+                if last == Some(value) {
+                    continue;
+                }
+                last = Some(value);
+            }
             let text = scale::short(value);
+            if x + 16.0 + text_width(&text, TEXT) > area.right {
+                break;
+            }
+            self.key((x, y), paint(value));
             self.text((x + 16.0, y + 9.0), TEXT, Paint::Quiet, Align::Start, &text, 60.0);
             x += text_width(&text, TEXT) + 32.0;
         }

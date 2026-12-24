@@ -239,6 +239,7 @@ fn show_facts(ui: &mut Ui, facts: &[Fact]) {
 }
 
 /// What stands over a chart.
+#[derive(Clone, Copy)]
 struct Head<'a> {
     title: &'a str,
     what: &'a str,

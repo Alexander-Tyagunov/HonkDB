@@ -72,7 +72,8 @@ async fn each_kind_of_plot_comes_ready_to_draw() {
         assert!(shown["query"].as_str().unwrap().starts_with("sales"), "{kind}");
         let picture = &shown["picture"];
         assert!(!picture["marks"].as_array().unwrap().is_empty(), "{kind}");
-        assert_eq!(picture["spots"].as_array().unwrap().is_empty(), kind == "number", "{kind}");
+        // A single number is short in the picture, and its hint has all digits.
+        assert!(!picture["spots"].as_array().unwrap().is_empty(), "{kind}");
         assert!(!shown["table"]["rows"].as_array().unwrap().is_empty(), "{kind}");
     }
 }

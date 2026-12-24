@@ -5,7 +5,7 @@ import { hideTip } from "./draw.js";
 import { paint } from "./paint.js";
 import { Requests } from "./session.js";
 import { askChart } from "./share.js";
-import { button, make, makeProblem, showError } from "./ui.js";
+import { button, clear, make, makeProblem, showError } from "./ui.js";
 
 /** A new layout reads the data again, so a small change of the window only scales the picture. */
 const NEW_LAYOUT = 0.12;
@@ -87,7 +87,9 @@ export class PlotScreen {
     this.#size = this.#measure();
     const job = { act: "draw", of: this.of, plot: this.settings, change, size: this.#size };
     try {
-      this.#shown = await this.#requests.call("/api/plot", job);
+      const shown = await this.#requests.call("/api/plot", job);
+      this.#requests.check();
+      this.#shown = shown;
       this.settings = this.#shown.plot;
       showError(this.error, null);
       this.#drawControls(this.#shown.controls);
@@ -155,7 +157,8 @@ export class PlotScreen {
     this.#requests.stop();
     this.watch.disconnect();
     this.#shown = null;
-    this.element.replaceChildren();
+    this.#selects.clear();
+    clear(this.element);
     hideTip();
   }
 }

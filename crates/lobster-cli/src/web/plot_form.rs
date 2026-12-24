@@ -239,6 +239,9 @@ fn mark(mark: &Mark) -> Json {
         Mark::Dot(at, radius, color) => {
             json!(["dot", paint(*color), numbers([at.0, at.1, *radius])])
         }
+        Mark::Speck(at, radius, color, opacity) => {
+            json!(["speck", paint(*color), numbers([at.0, at.1, *radius]), opacity])
+        }
         Mark::Text { at, size, paint: color, align, text } => {
             let align = match align {
                 Align::Start => "start",

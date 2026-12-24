@@ -196,7 +196,7 @@ async function charts(collection) {
   const page = await open(collection);
   await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".first .chart");
-  await page.wait(".analysis:not([aria-busy]) .charts article");
+  await allCharts(page);
   return page;
 }
 
@@ -277,7 +277,7 @@ test("a click on a bar or on a block opens exactly its records", async () => {
   });
   await in3d(page);
   await expect(page, isOpen, true);
-  await page.run(() => document.querySelector(".first").scrollIntoView());
+  await page.run(() => document.querySelector(".first .stage3d").scrollIntoView());
   // The lower end of the line of the highest block is just above this block.
   const [x, y] = await page.run(() => {
     const top = document.querySelector(".labels .top");
@@ -397,7 +397,7 @@ test("WEB-15: names of categories in the charts are only text", async () => {
     await call("/api/write", { changes });
   }, hostile);
   await page.click(".stage > header .tabs button:nth-of-type(2)");
-  await page.wait(".analysis:not([aria-busy]) .charts article");
+  await page.wait(".first .chart");
   await allCharts(page);
   assert.ok((await page.text(".charts")).includes(hostile));
   await in3d(page);
