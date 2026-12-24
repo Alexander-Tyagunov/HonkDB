@@ -40,6 +40,8 @@ export. The app has no web view, does not use the network and never executes the
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
   the port and get the token of a client. With `--socket DIR`, the server uses a Unix socket in a folder that only its user can open. It closes
   connections of other users, and a client can check the user of the server first.
+- The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
+  take all connections of the port without a token. A socket has 64 connections that no port can take.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. An address that

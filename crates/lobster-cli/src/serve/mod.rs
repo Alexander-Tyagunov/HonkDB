@@ -200,6 +200,9 @@ async fn serve(
     let first = addresses.first().filter(|first| first.ip().is_loopback());
     app.hosts.local_port = first.map(SocketAddr::port);
     app.hosts.tls.clone_from(&tls);
+    if listeners.socket.is_some() {
+        app.limits.keep_for_socket();
+    }
     let app = Arc::new(app);
     let mut state = app.state.subscribe();
     let scheme = if tls.is_some() { "https" } else { "http" };
@@ -274,7 +277,12 @@ async fn serve(
             }
         };
         // Without a free place, the new connection closes. The others continue.
-        let Some(place) = app.limits.connection(peer.from) else { continue };
+        let place = if peer.is_socket {
+            app.limits.socket_connection()
+        } else {
+            app.limits.connection(peer.from)
+        };
+        let Some(place) = place else { continue };
         let (app, acceptor) = (Arc::clone(&app), tls.as_ref().map(|tls| tls.acceptor()));
         connections.spawn(async move {
             let _place = place;

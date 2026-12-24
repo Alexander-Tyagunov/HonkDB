@@ -18,6 +18,9 @@ const KIB: usize = 1 << 10;
 const MAX_CONNECTIONS: usize = 512;
 /// One address cannot take all places. It gets many, because a proxy is also one address.
 const MAX_FROM_ONE_ADDRESS: usize = MAX_CONNECTIONS / 2;
+/// With a socket, these of the connections are only for it. Each program of the computer can fill the
+/// others through a port, because it has more than one address.
+const FOR_SOCKET: usize = 64;
 /// Writers mostly wait for the disk, and many of them share one commit.
 const MAX_WRITES: usize = 128;
 /// Writes, one backup, the look at the disk, and short tasks. Queries have their own threads.
@@ -146,6 +149,7 @@ pub struct User {
 
 pub struct Limits {
     connections: Arc<Semaphore>,
+    socket: Arc<Semaphore>,
     addresses: Arc<Mutex<HashMap<IpAddr, usize>>>,
     rooms: [Room; KINDS],
     users: Mutex<HashMap<String, Arc<User>>>,
@@ -225,6 +229,7 @@ impl Limits {
         ];
         Self {
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            socket: Arc::new(Semaphore::new(0)),
             addresses: Arc::default(),
             rooms,
             users: Mutex::default(),
@@ -364,7 +369,19 @@ impl Limits {
         self.take(user, kind, bytes.div_ceil(KIB)).await
     }
 
-    /// Returns a place for a connection, or `None` when there are too many.
+    /// Keeps places for the connections of a socket. Call it one time, before the first connection.
+    pub fn keep_for_socket(&self) {
+        self.connections.forget_permits(FOR_SOCKET);
+        self.socket.add_permits(FOR_SOCKET);
+    }
+
+    /// Returns a place for a connection of the socket.
+    pub fn socket_connection(&self) -> Option<Connection> {
+        let place = Arc::clone(&self.socket).try_acquire_owned().ok()?;
+        Some(Connection { from: None, addresses: Arc::clone(&self.addresses), _place: place })
+    }
+
+    /// Returns a place for a connection of a port, or `None` when there are too many.
     pub fn connection(&self, from: IpAddr) -> Option<Connection> {
         let from = network(from);
         let place = Arc::clone(&self.connections).try_acquire_owned().ok()?;
@@ -374,7 +391,7 @@ impl Limits {
             return None;
         }
         *count += 1;
-        Some(Connection { from, addresses: Arc::clone(&self.addresses), _place: place })
+        Some(Connection { from: Some(from), addresses: Arc::clone(&self.addresses), _place: place })
     }
 
     /// The most bytes that the files of the running requests can add to the disk.
@@ -386,18 +403,20 @@ impl Limits {
 
 /// Holds the place of one connection.
 pub struct Connection {
-    from: IpAddr,
+    /// `None` for a socket.
+    from: Option<IpAddr>,
     addresses: Arc<Mutex<HashMap<IpAddr, usize>>>,
     _place: OwnedSemaphorePermit,
 }
 
 impl Drop for Connection {
     fn drop(&mut self) {
+        let Some(from) = self.from else { return };
         let mut addresses = self.addresses.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = addresses.get_mut(&self.from) {
+        if let Some(count) = addresses.get_mut(&from) {
             *count -= 1;
             if *count == 0 {
-                addresses.remove(&self.from);
+                addresses.remove(&from);
             }
         }
     }
@@ -429,6 +448,23 @@ mod tests {
         assert!(from("2001:db8::1").is_some());
         drop((held, other));
         assert!(limits.addresses.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_port_cannot_take_the_connections_of_the_socket() {
+        let limits = Limits::new(256 * MIB);
+        assert!(limits.socket_connection().is_none());
+        limits.keep_for_socket();
+        let take = |i: usize| {
+            let from = ["127.0.0.1", "127.0.0.2", "::1"][i % 3];
+            limits.connection(from.parse().unwrap())
+        };
+        let port: Vec<_> = (0..2 * MAX_CONNECTIONS).filter_map(take).collect();
+        assert_eq!(port.len(), MAX_CONNECTIONS - FOR_SOCKET);
+        let socket: Vec<_> = (0..FOR_SOCKET).map(|_| limits.socket_connection().unwrap()).collect();
+        assert!(limits.socket_connection().is_none());
+        drop((port, socket));
+        assert!(limits.socket_connection().is_some() && take(0).is_some());
     }
 
     #[test]

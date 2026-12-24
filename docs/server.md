@@ -45,6 +45,7 @@ server before it sends a token. Use the socket when other people have an account
 - After a crash, the next server removes the old socket. It never removes another kind of file, and never a socket on which a program answers.
 - The name for `Host` is `lobster.sock`. The API, the tokens and the limits are the same as with a port.
 - The path of the socket can have at most 103 bytes.
+- With `--socket` and `--listen` together, 64 connections are only for the socket, and 448 for the port.
 
 ## Tokens
 
@@ -375,7 +376,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 
 | Limit | Value |
 | --- | --- |
-| Connections | 512, and 256 from one address. For IPv6, a /64 network is one address |
+| Connections | 512, and 256 from one address. For IPv6, a /64 network is one address. With a socket, 64 of them are only for it |
 | Time for the head of a request, a TLS handshake, or an idle connection | 10 s |
 | Time for the body of a request | 30 s, and 120 s for a file. In each 10 s, 32 KiB or the end of the body must arrive |
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |

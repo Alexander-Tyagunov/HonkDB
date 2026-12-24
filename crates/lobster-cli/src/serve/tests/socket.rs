@@ -66,6 +66,26 @@ async fn a_socket_has_the_same_rules_as_a_port() {
     assert!(!path.exists());
 }
 
+/// Any program of the computer can fill the port.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_port_does_not_stop_the_socket() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let port = Some("127.0.0.1:0".parse().unwrap());
+    let listeners = Listeners::open(port, Some(&dir.join("run"))).await.unwrap();
+    let limits = Limits::new(256 << 20);
+    let from = |i: usize| ["127.0.0.1", "127.0.0.2"][i % 2].parse().unwrap();
+    let held: Vec<_> = (0..448).map(|i| limits.connection(from(i)).unwrap()).collect();
+    let server = Server::start_on(listeners, dir, db, None, limits);
+    let stream = UnixStream::connect(path(&server)).await.unwrap();
+    let (status, answer) = exchange(stream, query(&server, HOST)).await;
+    assert_eq!(status, 200, "{answer}");
+    let (status, _) = exchange(server.connect().await, query(&server, "127.0.0.1")).await;
+    assert_eq!(status, 0);
+    drop(held);
+    server.stop().await;
+}
+
 /// The name of the socket is no name for a port.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_does_not_take_the_name_of_the_socket() {
