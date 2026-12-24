@@ -84,7 +84,9 @@ For `in $name`, give a `[]any`, a `[]string` or a `[]int64`.
 
 All changes of one call are saved, or none. This needs a token with the role `write`.
 
-**This example changes product 1 and deletes product 2.** Try it with a test database.
+**This example changes product 1 and deletes product 2.** Try it with a test database that has a collection `products`
+with these two products, and no record that links to product 2. The demo shop does not fit: its items link to product 2,
+so the server refuses all changes of the call with the code `broken_link` (409).
 
 ```go
 db, err := lobsterdb.New("http://127.0.0.1:7600", os.Getenv("LOBSTER_TOKEN"))
