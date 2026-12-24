@@ -51,7 +51,7 @@ macos() {
 linux() {
     case $1 in arm64) from=$arm64 ;; amd64) from=$amd64 ;; *) fail "unknown platform $1" ;; esac
     mkdir -p "$out/$1"
-    git archive HEAD | docker run --rm -i --platform "linux/$1" -v "$PWD/$out/$1:/out" \
+    git archive "$commit" | docker run --rm -i --platform "linux/$1" -v "$PWD/$out/$1:/out" \
         -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 "$from" \
         sh -euc 'mkdir /src && cd /src && tar -x
             cargo build --release --locked -p lobster-cli && cp target/release/lobster /out/'
@@ -60,6 +60,7 @@ linux() {
 }
 
 build() {
+    commit=$(git rev-parse HEAD)
     test -z "$(git status --porcelain)" || fail "commit your changes first"
     rm -rf "$out"
     mkdir -p "$out"
@@ -80,10 +81,13 @@ build() {
             fail "a build failed"
         }
     done
+    # The build for macOS reads this folder.
+    test "$commit$(git status --porcelain)" = "$(git rev-parse HEAD)" ||
+        fail "a file changed during the build"
     rm "$out"/*.log "$out/THIRD-PARTY.txt"
     {
         echo "version: $version"
-        echo "commit: $(git rev-parse HEAD)"
+        echo "commit: $commit"
         echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "sha256 of Cargo.lock: $(shasum -a 256 Cargo.lock | cut -d' ' -f1)"
         echo "command: scripts/release.sh build"
