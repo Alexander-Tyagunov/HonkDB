@@ -428,6 +428,9 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 .fields input[type="checkbox"] { width: auto; }
 .fields .detail { flex: 1 0 100%; padding-left: 12px; }
 .fields .detail span { white-space: nowrap; }
+.fields li > strong { flex: 1 1 100px; min-width: 0; overflow-wrap: anywhere; }
+.rules { display: grid; gap: 8px; max-height: 60vh; overflow: auto; }
+.rules .fields { max-height: none; overflow: visible; }
 .wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; max-height: 44vh; overflow: auto; }
 .editor { position: relative; }
 .suggestions {
