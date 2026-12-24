@@ -9,6 +9,8 @@ use crate::{Bucket, DEFAULT_POINTS, Fields, Kind, Plot, Result, Source, check};
 pub(crate) const X: &str = "x";
 pub(crate) const SPLIT: &str = "s";
 pub(crate) const VALUE: &str = "n";
+/// The number of records behind [`VALUE`].
+pub(crate) const COUNT: &str = "k";
 
 /// A query with the columns of a source and no rows, for a program that does not know them yet.
 pub fn columns_query(from: &Source) -> Result<String> {
@@ -38,12 +40,33 @@ pub fn first_query(plot: &Plot, fields: &Fields<'_>) -> Result<Option<String>> {
 /// Run it with `max_rows` of [`crate::MAX_ROWS`]. The parameters of a [`Source::Query`] are the
 /// only ones.
 pub fn query(plot: &Plot, fields: &Fields<'_>, first: Option<&QueryResult>) -> Result<String> {
+    write(plot, fields, first, "")
+}
+
+/// The same query, which also counts the records with a value, for
+/// [`crate::shape_of_large_groups`]. A scatter plot has no groups, so its query stays the same.
+pub fn counted_query(
+    plot: &Plot,
+    fields: &Fields<'_>,
+    first: Option<&QueryResult>,
+) -> Result<String> {
+    let field = plot.measure.field().unwrap_or_default();
+    write(plot, fields, first, &format!(", {COUNT} = count({field})"))
+}
+
+/// `count` is one more column of each group.
+fn write(
+    plot: &Plot,
+    fields: &Fields<'_>,
+    first: Option<&QueryResult>,
+    count: &str,
+) -> Result<String> {
     check(plot, fields)?;
     let source = source(&plot.source)?;
     let x = plot.x.as_deref().unwrap_or_default();
     let value = plot.measure.expression();
     Ok(match &plot.kind {
-        Kind::Number => format!("{source}| agg {VALUE} = {value}"),
+        Kind::Number => format!("{source}| agg {VALUE} = {value}{count}"),
         Kind::Scatter { y } => {
             let points = plot.limit.unwrap_or(DEFAULT_POINTS);
             format!(
@@ -57,13 +80,15 @@ pub fn query(plot: &Plot, fields: &Fields<'_>, first: Option<&QueryResult>) -> R
                 // There are no numbers, so the answer has no rows.
                 None => x.to_owned(),
             };
-            format!("{source}| where {x} != null | group {X} = {group} | agg {VALUE} = {value}")
+            format!(
+                "{source}| where {x} != null | group {X} = {group} | agg {VALUE} = {value}{count}"
+            )
         }
         _ => {
             let x = plot.bucket.map_or_else(|| x.to_owned(), |bucket| in_bucket(bucket, x));
             let split = plot.split.as_ref().map(|split| format!(", {SPLIT} = {split}"));
             let split = split.unwrap_or_default();
-            format!("{source}| group {X} = {x}{split} | agg {VALUE} = {value}")
+            format!("{source}| group {X} = {x}{split} | agg {VALUE} = {value}{count}")
         }
     })
 }

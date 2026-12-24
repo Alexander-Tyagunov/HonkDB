@@ -50,6 +50,12 @@ impl Bins {
         self.count
     }
 
+    /// Only the steps of `range`, for a plot that does not show the others.
+    pub(crate) fn part(&self, range: std::ops::Range<usize>) -> Self {
+        let start = self.start + self.step * range.start as i128;
+        Self { start, count: range.len(), ..*self }
+    }
+
     /// The start of step `i`, which is also the end of the step before it.
     pub fn edge(&self, i: usize) -> Amount {
         Amount::from_units(self.start + self.step * i.min(self.count) as i128)

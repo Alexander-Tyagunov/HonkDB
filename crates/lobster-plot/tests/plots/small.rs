@@ -1,0 +1,185 @@
+//! Plots for other people: no number of a group stands for fewer than five records.
+
+use lobster_plot::{Bars, Bucket, GroupKind, Kind, Measure, Order, Plot, Source};
+
+use crate::shop::{Sale, Shop, labels, numbers, sales, shop, total};
+
+/// `count` sales on one day, each with the total 1.
+fn some(day: &'static str, status: &'static str, count: usize) -> Vec<Sale<'static>> {
+    vec![(Some(day), Some(status), "1", Some(1)); count]
+}
+
+fn shop_of(name: &str, parts: &[(&'static str, &'static str, usize)]) -> Shop {
+    let all: Vec<Sale<'_>> = parts.iter().flat_map(|(day, name, n)| some(day, name, *n)).collect();
+    shop(name, &all)
+}
+
+const DAY: &str = "2025-01-02";
+
+fn by_status(kind: Kind, measure: Measure) -> Plot {
+    Plot { x: Some("status".into()), measure, ..sales(kind) }
+}
+
+fn by_month(kind: Kind, measure: Measure) -> Plot {
+    Plot { x: Some("placed".into()), bucket: Some(Bucket::Month), measure, ..sales(kind) }
+}
+
+#[test]
+fn small_groups_are_together_in_other() {
+    let shop =
+        shop_of("small-other", &[(DAY, "a", 9), (DAY, "b", 3), (DAY, "c", 7), (DAY, "d", 2)]);
+    for (kind, measure) in [
+        (Kind::Bars(Bars::Plain), Measure::Count),
+        (Kind::Bars(Bars::Plain), total()),
+        (Kind::Pie { donut: false }, Measure::Count),
+    ] {
+        let shape = shop.draw_large(&by_status(kind, measure));
+        assert_eq!(numbers(&shape, 0), ["9", "7", "5"]);
+        assert_eq!(shape.groups[2].kind, GroupKind::Other { groups: 2 });
+        assert!(!labels(&shape).iter().any(|label| ["b", "d"].contains(label)));
+    }
+    // The same plot for the owner has them.
+    assert_eq!(labels(&shop.draw(&by_status(Kind::Bars(Bars::Plain), Measure::Count))).len(), 4);
+    // An average has no rest.
+    let average =
+        shop.draw_large(&by_status(Kind::Bars(Bars::Plain), Measure::Avg("total".into())));
+    assert_eq!(labels(&average), ["a", "c"]);
+}
+
+/// The reader knows that `other` is one group when only one name is not there.
+#[test]
+fn other_never_has_one_member() {
+    let shop = shop_of("small-one", &[(DAY, "a", 9), (DAY, "b", 4), (DAY, "c", 7)]);
+    for kind in [Kind::Bars(Bars::Plain), Kind::Pie { donut: true }] {
+        let shape = shop.draw_large(&by_status(kind, Measure::Count));
+        assert_eq!(numbers(&shape, 0), ["9", "11"]);
+        assert_eq!(shape.groups[1].kind, GroupKind::Other { groups: 2 });
+    }
+    let shop = shop_of("small-all", &[(DAY, "a", 2), (DAY, "b", 1)]);
+    for kind in [Kind::Bars(Bars::Plain), Kind::Pie { donut: true }] {
+        assert!(shop.draw_large(&by_status(kind, Measure::Count)).groups.is_empty());
+    }
+}
+
+#[test]
+fn one_number_follows_the_rule_too() {
+    let four = shop_of("small-four", &[(DAY, "a", 4)]);
+    let five = shop_of("small-five", &[(DAY, "a", 5)]);
+    for measure in [Measure::Count, total(), Measure::Max("total".into())] {
+        let number = Plot { measure: measure.clone(), ..sales(Kind::Number) };
+        assert_eq!(numbers(&four.draw_large(&number), 0), ["-"]);
+        assert_ne!(numbers(&five.draw_large(&number), 0), ["-"]);
+        let one_group = by_status(Kind::Bars(Bars::Plain), measure);
+        assert!(four.draw_large(&one_group).groups.is_empty());
+        assert_eq!(labels(&five.draw_large(&one_group)), ["a"]);
+    }
+}
+
+/// Ten records of which one has a value: the sum is this value.
+#[test]
+fn a_record_without_the_value_does_not_count() {
+    let mut all = vec![(Some(DAY), Some("a"), "1", None); 9];
+    all.push((Some(DAY), Some("a"), "1", Some(77)));
+    let shop = shop("small-values", &all);
+    let sum = Plot { measure: Measure::Sum("items".into()), ..sales(Kind::Number) };
+    assert_eq!(numbers(&shop.draw(&sum), 0), ["77"]);
+    assert_eq!(numbers(&shop.draw_large(&sum), 0), ["-"]);
+}
+
+#[test]
+fn a_small_month_is_a_gap_like_a_month_without_records() {
+    let months = [("2025-01-02", 2), ("2025-02-02", 6), ("2025-03-02", 4), ("2025-05-02", 8)];
+    let shop = shop_of("small-months", &months.map(|(day, count)| (day, "a", count)));
+    let line = shop.draw_large(&by_month(Kind::Line, Measure::Count));
+    // The first month would tell that there are records before the others.
+    assert_eq!(labels(&line), ["2025-02", "2025-03", "2025-04", "2025-05"]);
+    assert_eq!(numbers(&line, 0), ["6", "-", "-", "8"]);
+    // A running total with the small months in it would tell their number.
+    let running = shop.draw_large(&by_month(Kind::Progression, total()));
+    assert_eq!(numbers(&running, 0), ["6", "6", "6", "14"]);
+}
+
+#[test]
+fn each_cell_of_a_split_plot_follows_the_rule() {
+    let parts = [
+        ("2025-01-02", "a", 6),
+        ("2025-01-02", "b", 1),
+        ("2025-02-02", "a", 5),
+        ("2025-02-02", "b", 8),
+    ];
+    let shop = shop_of("small-cells", &parts);
+    for kind in [Kind::Bars(Bars::Stacked), Kind::Bars(Bars::Grouped), Kind::Heatmap, Kind::Line] {
+        let plot = Plot { split: Some("status".into()), ..by_month(kind, Measure::Count) };
+        let shape = shop.draw_large(&plot);
+        let of = |name: &str| {
+            let is_it = |g: &lobster_plot::Group| g.label == name;
+            let at =
+                shape.series.iter().position(|series| series.group.as_ref().is_some_and(is_it));
+            numbers(&shape, at.unwrap())
+        };
+        assert_eq!(
+            (of("a"), of("b")),
+            (vec!["6".into(), "5".into()], vec!["-".into(), "8".into()])
+        );
+    }
+}
+
+#[test]
+fn a_histogram_does_not_tell_the_lowest_and_the_highest_record() {
+    let sale = |items| (Some(DAY), Some("a"), "1", Some(items));
+    let mut all = vec![sale(0), sale(1000)];
+    all.extend((0..40).map(|i| sale(480 + i)));
+    let shop = shop("small-steps", &all);
+    let plot = Plot { x: Some("items".into()), ..sales(Kind::Histogram) };
+    let (whole, large) = (shop.draw(&plot), shop.draw_large(&plot));
+    assert!(large.groups.len() < whole.groups.len());
+    let ends = [numbers(&large, 0).first().cloned(), numbers(&large, 0).last().cloned()];
+    assert!(ends.iter().flatten().all(|end| end != "-"), "{ends:?}");
+    for label in labels(&large) {
+        assert!(labels(&whole).contains(&label), "{label}");
+        assert!(!label.starts_with("0 to") && !label.ends_with("to 1000"), "{label}");
+    }
+}
+
+#[test]
+fn few_records_without_a_group_are_not_in_the_notes() {
+    let with_empty = |count| {
+        let mut all = some(DAY, "a", 9);
+        all.extend(vec![(None, None, "1", None); count]);
+        all
+    };
+    let (few, many) = (shop("small-few", &with_empty(4)), shop("small-many", &with_empty(5)));
+    let histogram = Plot { x: Some("items".into()), ..sales(Kind::Histogram) };
+    for plot in [by_month(Kind::Line, Measure::Count), histogram] {
+        assert!(few.draw_large(&plot).without_x.iter().all(Option::is_none), "{plot:?}");
+        assert!(many.draw_large(&plot).without_x.iter().any(Option::is_some), "{plot:?}");
+    }
+}
+
+/// The owner selects a limit, and the reader must not find a small group in the number of groups.
+#[test]
+fn the_number_of_groups_does_not_count_hidden_ones() {
+    let shop = shop_of("small-of", &[(DAY, "a", 9), (DAY, "b", 6), (DAY, "c", 1)]);
+    let average = by_status(Kind::Bars(Bars::Plain), Measure::Avg("total".into()));
+    let shape = shop.draw_large(&Plot { limit: Some(1), order: Order::Largest, ..average });
+    assert_eq!((shape.shown, shape.of), (1, 2));
+}
+
+#[test]
+fn a_plot_of_a_query_follows_the_rule_too() {
+    let shop = shop_of("small-query", &[(DAY, "a", 9), (DAY, "b", 3), (DAY, "c", 2)]);
+    let mut plot = by_status(Kind::Bars(Bars::Plain), Measure::Count);
+    plot.source = Source::Query("sales | select status, total".into());
+    assert_eq!(numbers(&shop.draw_large(&plot), 0), ["9", "5"]);
+}
+
+#[test]
+fn rounded_numbers_hide_one_more_record() {
+    let shapes = [101, 102].map(|count| {
+        let shop = shop_of(&format!("small-round-{count}"), &[(DAY, "a", count)]);
+        let mut shape = shop.draw_large(&by_status(Kind::Bars(Bars::Plain), Measure::Count));
+        shape.round(true);
+        numbers(&shape, 0)
+    });
+    assert_eq!(shapes, [["100"], ["100"]]);
+}

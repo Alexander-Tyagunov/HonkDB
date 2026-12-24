@@ -60,6 +60,28 @@ impl Amount {
         }
     }
 
+    /// The nearest number with this number of digits, and a multiple of `step` when it is not 0.
+    pub(crate) fn rounded(self, digits: u32, step: u64) -> Self {
+        match self.0 {
+            Number::Exact(0) => self,
+            Number::Exact(units) => {
+                let power = (units.unsigned_abs().ilog10() + 1).saturating_sub(digits);
+                let unit = 10_i128.pow(power).max(i128::from(step) * ONE);
+                let down = units.div_euclid(unit) * unit;
+                let is_up = units - down >= unit - unit / 2;
+                Self(Number::Exact(if is_up { down.saturating_add(unit) } else { down }))
+            }
+            Number::Float(v) if v == 0.0 => self,
+            Number::Float(v) => {
+                let last = v.abs().log10().floor() as i32 + 1 - digits as i32;
+                let unit = 10_f64.powi(last).max(step as f64);
+                let rounded = (v / unit).round() * unit;
+                // The unit of a very small number is 0.
+                Self(Number::Float(if rounded.is_finite() { rounded } else { v }))
+            }
+        }
+    }
+
     pub(crate) fn plus(self, other: Self) -> Result<Self> {
         let sum = match (self.0, other.0) {
             (Number::Exact(a), Number::Exact(b)) => {

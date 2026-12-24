@@ -8,6 +8,9 @@
 //! 5. [`picture()`] gives each mark its place, for a program that paints it. [`svg()`], [`page()`],
 //!    [`solid_page`] and [`Table::write_csv`] export what the plot shows.
 //!
+//! For a plot that other people see, [`counted_query`] and [`shape_of_large_groups`] take the place
+//! of 3 and 4. Then no number of a group stands for fewer than [`LEAST`] records.
+//!
 //! [`cloud`] is the 3D view of single records, and [`cloud_page`] exports it.
 //!
 //! Run both queries on one snapshot. The crate does not read, write or draw by itself.
@@ -29,6 +32,7 @@ mod plot;
 mod query;
 pub mod scale;
 mod shape;
+mod small;
 mod solid;
 mod svg;
 mod table;
@@ -45,8 +49,9 @@ pub use name::file_name;
 pub use page::{embed_code, page};
 pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, picture};
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
-pub use query::{columns_query, first_query, query};
-pub use shape::{Axis, Shape, shape};
+pub use query::{columns_query, counted_query, first_query, query};
+pub use shape::{Axis, Shape, shape, shape_of_large_groups};
+pub use small::LEAST;
 pub use solid::{cloud_embed_code, cloud_page, solid_embed_code, solid_page};
 pub use svg::svg;
 pub use table::{Numbers, Table};

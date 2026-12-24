@@ -2,95 +2,19 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+mod shop;
+mod small;
+
 use std::io::{self, Write};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lobster_core::{Database, Field, InputError, QueryOptions, Type};
 use lobster_plot::{
-    Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Measure, Numbers, Order, Plot, Shape, Source,
-    check, embed_code, file_name, first_query, page, query, shape, solid_embed_code, solid_page,
-    suggest, svg,
+    Bars, Bucket, Fields, GroupKind, Kind, Measure, Numbers, Order, Plot, Shape, Source, check,
+    embed_code, file_name, page, solid_embed_code, solid_page, suggest, svg,
 };
 use serde_json::json;
 
-struct Shop {
-    dir: PathBuf,
-    db: Database,
-}
-
-impl Drop for Shop {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-type Sale<'a> = (Option<&'a str>, Option<&'a str>, &'a str, Option<i64>);
-
-/// Sales with a day, a status, a total and a number of items.
-fn shop(name: &str, sales: &[Sale<'_>]) -> Shop {
-    let dir = std::env::temp_dir().join(format!("lobster-plot-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = Database::create(dir.join("test.lobster")).unwrap();
-    let mut writer = db.write().unwrap();
-    let fields = vec![
-        Field::new("placed", Type::Date),
-        Field::new("status", Type::String),
-        Field::new("total", Type::Decimal),
-        Field::new("items", Type::Int),
-        Field::new("True", Type::Int),
-    ];
-    writer.create_collection("sales", fields).unwrap();
-    for (placed, status, total, items) in sales {
-        let sale = json!({"placed": placed, "status": status, "total": total, "items": items});
-        writer.insert_json("sales", sale.as_object().unwrap()).unwrap();
-    }
-    writer.commit().unwrap();
-    Shop { dir, db }
-}
-
-fn sales(kind: Kind) -> Plot {
-    Plot::new(Source::Collection("sales".into()), kind)
-}
-
-fn total() -> Measure {
-    Measure::Sum("total".into())
-}
-
-impl Shop {
-    fn draw_with(&self, plot: &Plot, max_rows: usize) -> Result<Shape, InputError> {
-        let snapshot = self.db.read().unwrap();
-        let options = QueryOptions { max_rows, ..QueryOptions::default() };
-        let run = |text: &str| snapshot.query(text, &options).unwrap();
-        let fields = match &plot.source {
-            Source::Collection(name) => Fields::of_collection(snapshot.catalog(), name)?,
-            Source::Query(text) => Fields::of_query(snapshot.catalog(), run(text).columns),
-        };
-        let first = first_query(plot, &fields)?.map(|text| run(&text));
-        let answer = run(&query(plot, &fields, first.as_ref())?);
-        shape(plot, &fields, first.as_ref(), &answer)
-    }
-
-    fn draw(&self, plot: &Plot) -> Shape {
-        self.draw_with(plot, MAX_ROWS).unwrap()
-    }
-
-    fn error(&self, plot: &Plot) -> String {
-        self.draw_with(plot, MAX_ROWS).unwrap_err().message
-    }
-}
-
-fn labels(shape: &Shape) -> Vec<&str> {
-    shape.groups.iter().map(|group| group.label.as_str()).collect()
-}
-
-/// The exact numbers of a series. A gap is `-`.
-fn numbers(shape: &Shape, series: usize) -> Vec<String> {
-    let show = |value: &Option<lobster_plot::Amount>| {
-        value.map_or("-".to_owned(), |value| value.show(&shape.value_type))
-    };
-    shape.series[series].values.iter().map(show).collect()
-}
+use shop::{Sale, labels, numbers, sales, shop, total};
 
 const THREE_MONTHS: [Sale<'_>; 5] = [
     (Some("2025-01-02"), Some("paid"), "0.1", Some(0)),

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use lobster_core::{InputError, Value};
 
+use crate::small::{Parts, parts};
 use crate::{Amount, Bucket, MAX_SERIES, Result};
 
 /// A group of records, for example a month or a country.
@@ -47,9 +48,15 @@ pub(crate) struct Line {
     pub place: Option<i64>,
     /// One for each series.
     pub values: Vec<Option<Amount>>,
+    /// The records behind each value. They are 0 when the answer does not have them.
+    pub counts: Vec<u64>,
 }
 
 impl Line {
+    pub(crate) fn count(&self) -> u64 {
+        self.counts.iter().sum()
+    }
+
     pub(crate) fn total(&self) -> Result<Option<Amount>> {
         total(self.values.iter().copied())
     }
@@ -87,9 +94,11 @@ impl Groups {
 }
 
 impl Grid {
-    /// Reads rows of a group, a second group with `has_split`, and a number.
+    /// Reads rows of a group, a second group with `has_split`, and a number. `counts` has the records
+    /// of each row, for a plot without small groups.
     pub(crate) fn read(
         rows: &[Vec<Value<'static>>],
+        counts: Option<&[u64]>,
         bucket: Option<Bucket>,
         has_split: bool,
         is_sum: bool,
@@ -97,7 +106,7 @@ impl Grid {
         let (mut xs, mut splits) = (Groups::default(), Groups::default());
         let mut cells = Vec::with_capacity(rows.len());
         let mut places = Vec::new();
-        for row in rows {
+        for (i, row) in rows.iter().enumerate() {
             let (x, split, value) = match row.as_slice() {
                 [x, value] if !has_split => (x, None, value),
                 [x, split, value] if has_split => (x, Some(split), value),
@@ -113,17 +122,21 @@ impl Grid {
                 });
             }
             let split = split.map_or(Ok(0), |split| splits.position(split))?;
-            cells.push((at, split, Amount::read(value)?));
+            let count = counts.map_or(0, |counts| counts[i]);
+            cells.push((at, split, Amount::read(value)?, count));
         }
         let (series, position) = if has_split {
             let mut totals = vec![Amount::ZERO; splits.list.len()];
-            for (_, split, value) in &cells {
+            let mut records = vec![0; splits.list.len()];
+            for (_, split, value, count) in &cells {
+                records[*split] += count;
                 totals[*split] = totals[*split].plus(value.unwrap_or(Amount::ZERO))?;
             }
-            let (groups, position) = fold(splits.list, &totals, MAX_SERIES, is_sum)?;
+            let records = counts.map(|_| records.as_slice());
+            let (groups, position) = fold(splits.list, &totals, records, MAX_SERIES, is_sum)?;
             (groups.into_iter().map(Some).collect(), position)
         } else {
-            (vec![None], vec![0])
+            (vec![None], vec![Some(0)])
         };
         // A group without records has the sum 0, but it has no average.
         let missing = is_sum.then_some(Amount::ZERO);
@@ -134,11 +147,15 @@ impl Grid {
                 // A year is a date here and not a number.
                 let number = group.number.filter(|_| bucket.is_none());
                 let group = Group { number, ..group };
-                Line { group, place, values: vec![missing; series.len()] }
+                let (values, counts) = (vec![missing; series.len()], vec![0; series.len()]);
+                Line { group, place, values, counts }
             })
             .collect();
-        for (at, split, value) in cells {
-            let cell = &mut lines[at].values[position[split]];
+        for (at, split, value, count) in cells {
+            // A small group that has no sum is not in the plot.
+            let Some(series) = position[split] else { continue };
+            lines[at].counts[series] += count;
+            let cell = &mut lines[at].values[series];
             *cell = match (*cell, value) {
                 (Some(sum), Some(value)) if is_sum => Some(sum.plus(value)?),
                 (cell, None) => cell,
@@ -153,41 +170,42 @@ impl Grid {
 }
 
 /// Keeps the largest groups and puts the rest into one, so there are at most `max`. It returns
-/// the groups and the new position of each earlier one.
+/// the groups and the new position of each earlier one. With `counts`, small groups are not there
+/// by themselves, see [`parts`].
 pub(crate) fn fold(
     groups: Vec<Group>,
     totals: &[Amount],
+    counts: Option<&[u64]>,
     max: usize,
     is_sum: bool,
-) -> Result<(Vec<Group>, Vec<usize>)> {
-    let count = groups.len();
-    if !is_sum {
-        if count > max {
-            return Err(InputError::new(format!("there are {count} series, and {max} fit"))
-                .hint("an average, a lowest or a highest value has no rest: filter the records"));
-        }
-        return Ok((named(groups), (0..count).collect()));
+) -> Result<(Vec<Group>, Vec<Option<usize>>)> {
+    let Parts { kept, other } = parts(totals, counts, max, is_sum);
+    let count = kept.len();
+    if count > max {
+        return Err(InputError::new(format!("there are {count} series, and {max} fit"))
+            .hint("an average, a lowest or a highest value has no rest: filter the records"));
     }
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by(|a, b| totals[*b].compare(totals[*a]));
-    let kept = if count > max { max - 1 } else { count };
-    let mut position = vec![kept; count];
-    for (new, old) in order[..kept].iter().enumerate() {
-        position[*old] = new;
+    let mut position = vec![None; groups.len()];
+    for (new, old) in kept.into_iter().enumerate() {
+        position[old] = Some(new);
     }
+    let kept_groups = position.iter().zip(groups);
     let mut kept_groups: Vec<(usize, Group)> =
-        position.iter().copied().zip(groups).filter(|(position, _)| *position < kept).collect();
+        kept_groups.filter_map(|(position, group)| Some(((*position)?, group))).collect();
     kept_groups.sort_by_key(|(position, _)| *position);
     let mut groups: Vec<Group> = kept_groups.into_iter().map(|(_, group)| group).collect();
-    if count > kept {
-        let kind = GroupKind::Other { groups: count - kept };
+    if !other.is_empty() {
+        let kind = GroupKind::Other { groups: other.len() };
         groups.push(Group { label: String::new(), kind, number: None });
+    }
+    for old in other {
+        position[old] = Some(count);
     }
     Ok((named(groups), position))
 }
 
 /// Gives a label to the groups that have no text of their own.
-fn named(mut groups: Vec<Group>) -> Vec<Group> {
+pub(crate) fn named(mut groups: Vec<Group>) -> Vec<Group> {
     let mut taken: HashSet<String> = HashSet::new();
     let is_real = |group: &Group| group.kind == GroupKind::Value && !group.label.is_empty();
     taken.extend(groups.iter().filter(|group| is_real(group)).map(|group| group.label.clone()));

@@ -1,10 +1,11 @@
 //! The finished numbers of a plot.
 
-use lobster_core::{InputError, QueryResult, Type};
+use lobster_core::{InputError, QueryResult, Type, Value};
 
 use crate::grid::{Grid, Line, fold, total};
 use crate::plot::in_words;
-use crate::query::{SPLIT, VALUE, X};
+use crate::query::{COUNT, SPLIT, VALUE, X};
+use crate::small::{LEAST, hide, merge, split_counts};
 use crate::{
     Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES, Order,
     Plot, Result, Series, check,
@@ -76,7 +77,7 @@ impl Known {
         let wrong = || InputError::new("the plot needs the answer to its first query");
         let row = first.and_then(|first| first.rows.first()).ok_or_else(wrong)?;
         let count = |i: usize| match row.get(i) {
-            Some(lobster_core::Value::Int(count)) => u64::try_from(*count).map_err(|_| wrong()),
+            Some(Value::Int(count)) => u64::try_from(*count).map_err(|_| wrong()),
             _ => Err(wrong()),
         };
         if plot.kind != Kind::Histogram {
@@ -107,6 +108,41 @@ pub fn shape(
     first: Option<&QueryResult>,
     answer: &QueryResult,
 ) -> Result<Shape> {
+    finish(plot, fields, first, answer, false)
+}
+
+/// The same plot from the answer to [`crate::counted_query`], without the numbers of small groups.
+///
+/// A group with fewer than [`LEAST`] records goes into the others, or is not there. No other number
+/// has such a group in it by itself: a running total and a share have only the numbers that the plot
+/// shows. The points of a scatter plot are single records, and they stay.
+///
+/// # Errors
+///
+/// As [`shape`]. The text of an error can tell about a small group, so only the owner may read it.
+pub fn shape_of_large_groups(
+    plot: &Plot,
+    fields: &Fields<'_>,
+    first: Option<&QueryResult>,
+    answer: &QueryResult,
+) -> Result<Shape> {
+    finish(plot, fields, first, answer, true)
+}
+
+/// The rows of an answer, and the records of each row for a plot without small groups.
+#[derive(Clone, Copy)]
+struct Rows<'a> {
+    rows: &'a [Vec<Value<'static>>],
+    counts: Option<&'a [u64]>,
+}
+
+fn finish(
+    plot: &Plot,
+    fields: &Fields<'_>,
+    first: Option<&QueryResult>,
+    answer: &QueryResult,
+    only_large: bool,
+) -> Result<Shape> {
     check(plot, fields)?;
     if answer.stats.truncated || answer.rows.len() > MAX_ROWS {
         return Err(InputError::new("there are too many groups for a complete plot")
@@ -116,16 +152,23 @@ pub fn shape(
     expected.extend((plot.kind != Kind::Number).then_some(X));
     expected.extend(plot.split.is_some().then_some(SPLIT));
     expected.push(VALUE);
+    let has_counts = only_large && !matches!(plot.kind, Kind::Scatter { .. });
+    expected.extend(has_counts.then_some(COUNT));
     if !answer.columns.iter().map(|column| column.name.as_str()).eq(expected) {
         return Err(InputError::new("the answer has other columns than the plot"));
     }
     let known = Known::read(plot, fields, first)?;
     let shape = empty_shape(plot, fields, answer)?;
+    let split = if has_counts { Some(split_counts(&answer.rows)?) } else { None };
+    let rows = match &split {
+        Some((rows, counts)) => Rows { rows, counts: Some(counts) },
+        None => Rows { rows: &answer.rows, counts: None },
+    };
     match plot.kind {
-        Kind::Number => number(shape, answer),
+        Kind::Number => number(shape, rows),
         Kind::Scatter { .. } => scatter(shape, answer, &known),
-        Kind::Histogram => histogram(shape, answer, &known),
-        _ => groups(shape, plot, answer),
+        Kind::Histogram => histogram(shape, rows, &known),
+        _ => groups(shape, plot, rows),
     }
 }
 
@@ -151,6 +194,7 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         }
         None => Axis::Names,
     };
+    let value = answer.columns.iter().find(|column| column.name == VALUE);
     Ok(Shape {
         kind: plot.kind.clone(),
         title,
@@ -158,7 +202,7 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         split_name,
         value_name,
         x_type,
-        value_type: answer.columns.last().map_or(Type::Int, |column| column.ty.clone()),
+        value_type: value.map_or(Type::Int, |column| column.ty.clone()),
         axis,
         groups: Vec::new(),
         series: Vec::new(),
@@ -169,11 +213,12 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
     })
 }
 
-fn number(shape: Shape, answer: &QueryResult) -> Result<Shape> {
-    let [row] = answer.rows.as_slice() else {
+fn number(shape: Shape, Rows { rows, counts }: Rows<'_>) -> Result<Shape> {
+    let [row] = rows else {
         return Err(InputError::new("the answer is not one number"));
     };
     let value = row.first().map_or(Ok(None), Amount::read)?;
+    let value = value.filter(|_| counts.is_none_or(|counts| counts[0] >= LEAST));
     Ok(Shape { series: vec![Series { group: None, values: vec![value] }], ..shape })
 }
 
@@ -190,13 +235,15 @@ fn scatter(shape: Shape, answer: &QueryResult, known: &Known) -> Result<Shape> {
     Ok(Shape { points, shown, of: known.count, ..shape })
 }
 
-fn histogram(shape: Shape, answer: &QueryResult, known: &Known) -> Result<Shape> {
-    let Some(bins) = known.bins else {
+fn histogram(shape: Shape, Rows { rows, counts }: Rows<'_>, known: &Known) -> Result<Shape> {
+    let least = if counts.is_some() { LEAST } else { 0 };
+    let without_x = if known.without_x < least { 0 } else { known.without_x };
+    let Some(mut bins) = known.bins else {
         let series = vec![Series { group: None, values: Vec::new() }];
-        return Ok(Shape { series, without_x: records(known.without_x), ..shape });
+        return Ok(Shape { series, without_x: records(without_x), ..shape });
     };
     let mut counts = vec![Amount::ZERO; bins.count()];
-    for row in &answer.rows {
+    for row in rows {
         let [step, count] = row.as_slice() else { return Err(changed()) };
         let step = Amount::read(step)?.and_then(|step| bins.position(step)).ok_or_else(changed)?;
         counts[step] = counts[step].plus(Amount::read(count)?.ok_or_else(changed)?)?;
@@ -205,6 +252,14 @@ fn histogram(shape: Shape, answer: &QueryResult, known: &Known) -> Result<Shape>
     if sum != Some(Amount::from_count(known.count)) {
         return Err(changed());
     }
+    let least = Amount::from_count(least);
+    let mut values: Vec<Option<Amount>> =
+        counts.into_iter().map(|count| Some(count).filter(|c| c.compare(least).is_ge())).collect();
+    // A step without a number at an end would tell the lowest or the highest record.
+    let first = values.iter().position(Option::is_some).unwrap_or(values.len());
+    let end = values.iter().rposition(Option::is_some).map_or(first, |last| last + 1);
+    values = values[first..end].to_vec();
+    bins = bins.part(first..end);
     let edge = |i: usize| bins.edge(i).show(&shape.x_type);
     let group = |i: usize| Group {
         label: format!("{} to {}", edge(i), edge(i + 1)),
@@ -216,8 +271,8 @@ fn histogram(shape: Shape, answer: &QueryResult, known: &Known) -> Result<Shape>
     Ok(Shape {
         axis: Axis::Steps(bins),
         groups,
-        series: vec![Series { group: None, values: counts.into_iter().map(Some).collect() }],
-        without_x: records(known.without_x),
+        series: vec![Series { group: None, values }],
+        without_x: records(without_x),
         shown,
         of: shown,
         ..shape
@@ -233,10 +288,20 @@ fn changed() -> InputError {
         .hint("run both queries on the same snapshot")
 }
 
-fn groups(shape: Shape, plot: &Plot, answer: &QueryResult) -> Result<Shape> {
+fn groups(shape: Shape, plot: &Plot, Rows { rows, counts }: Rows<'_>) -> Result<Shape> {
     let is_sum = plot.measure.is_sum();
+    let only_large = counts.is_some();
+    let is_pie = matches!(plot.kind, Kind::Pie { .. });
     let Grid { series, mut lines } =
-        Grid::read(&answer.rows, plot.bucket, plot.split.is_some(), is_sum)?;
+        Grid::read(rows, counts, plot.bucket, plot.split.is_some(), is_sum)?;
+    // A pie has a rest of its own, see `slices`.
+    if only_large && !is_pie {
+        // A small month has no place among the others, so it is a gap.
+        if plot.bucket.is_none() && !plot.kind.is_ordered() {
+            lines = merge(lines, is_sum)?;
+        }
+        hide(&mut lines);
+    }
     if plot.kind.is_whole(plot.split.is_some())
         && lines.iter().flat_map(|line| &line.values).flatten().any(|value| value.is_negative())
     {
@@ -253,12 +318,13 @@ fn groups(shape: Shape, plot: &Plot, answer: &QueryResult) -> Result<Shape> {
             lines.push(empty);
         }
     }
-    if matches!(plot.kind, Kind::Pie { .. }) {
-        lines = slices(lines, plot.limit.unwrap_or(MAX_SLICES))?;
+    if is_pie {
+        lines = slices(lines, plot.limit.unwrap_or(MAX_SLICES), only_large)?;
     } else if plot.order != Order::Natural {
         sort(&mut lines, plot.order)?;
     } else if let Some(bucket) = plot.bucket {
-        lines = without_gaps(lines, bucket, is_sum.then_some(Amount::ZERO), series.len())?;
+        let missing = (is_sum && !only_large).then_some(Amount::ZERO);
+        lines = without_gaps(lines, bucket, missing, series.len())?;
     }
     let of = lines.len() as u64;
     if let Some(limit) = plot.limit {
@@ -282,7 +348,7 @@ fn groups(shape: Shape, plot: &Plot, answer: &QueryResult) -> Result<Shape> {
 }
 
 /// The largest slices, and one for the rest.
-fn slices(lines: Vec<Line>, max: usize) -> Result<Vec<Line>> {
+fn slices(lines: Vec<Line>, max: usize, only_large: bool) -> Result<Vec<Line>> {
     let mut totals = Vec::with_capacity(lines.len());
     for line in &lines {
         totals.push(line.total()?.unwrap_or(Amount::ZERO));
@@ -291,13 +357,17 @@ fn slices(lines: Vec<Line>, max: usize) -> Result<Vec<Line>> {
     if sum == Some(Amount::ZERO) {
         return Err(InputError::new("all numbers are 0, so a pie has no slices"));
     }
+    let counts: Vec<u64> = lines.iter().map(Line::count).collect();
+    let counts = only_large.then_some(counts.as_slice());
     let groups = lines.into_iter().map(|line| line.group).collect();
-    let (groups, position) = fold(groups, &totals, max, true)?;
+    let (groups, position) = fold(groups, &totals, counts, max, true)?;
     let mut sums = vec![Amount::ZERO; groups.len()];
     for (at, value) in position.into_iter().zip(totals) {
+        let Some(at) = at else { continue };
         sums[at] = sums[at].plus(value)?;
     }
-    let slice = |(group, sum)| Line { group, place: None, values: vec![Some(sum)] };
+    let slice =
+        |(group, sum)| Line { group, place: None, values: vec![Some(sum)], counts: vec![0] };
     Ok(groups.into_iter().zip(sums).map(slice).collect())
 }
 
@@ -343,6 +413,7 @@ fn without_gaps(
             group: Group { label, kind: GroupKind::Value, number: None },
             place: Some(place),
             values: vec![missing; series],
+            counts: vec![0; series],
         });
     }
     let mut empty = None;
