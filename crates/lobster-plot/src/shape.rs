@@ -3,8 +3,9 @@
 use lobster_core::{InputError, QueryResult, Type, Value};
 
 use crate::grid::{Grid, Line, fold, total};
+use crate::linked::Names;
 use crate::plot::in_words;
-use crate::query::{COUNT, SPLIT, VALUE, X};
+use crate::query::{COUNT, SPLIT, SPLIT_NAME, VALUE, X, X_NAME};
 use crate::small::{LEAST, hide, merge, split_counts};
 use crate::{
     Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES, Order,
@@ -150,8 +151,11 @@ fn finish(
         return Err(InputError::new("there are too many groups for a complete plot")
             .hint("select larger groups, or filter the records first"));
     }
+    let names = Names::of(plot, fields);
     let mut expected = Vec::new();
+    expected.extend(names[0].is_some().then_some(X_NAME));
     expected.extend((plot.kind != Kind::Number).then_some(X));
+    expected.extend(names[1].is_some().then_some(SPLIT_NAME));
     expected.extend(plot.split.is_some().then_some(SPLIT));
     expected.push(VALUE);
     let has_counts = only_large && !matches!(plot.kind, Kind::Scatter { .. });
@@ -170,7 +174,7 @@ fn finish(
         Kind::Number => number(shape, rows),
         Kind::Scatter { .. } => scatter(shape, answer, &known),
         Kind::Histogram => histogram(shape, rows, &known),
-        _ => groups(shape, plot, rows),
+        _ => Ok(with_names(groups(shape, plot, rows, &names)?, &names, only_large)),
     }
 }
 
@@ -181,13 +185,7 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         Kind::Scatter { y } => in_words(y),
         _ => plot.measure.name(),
     };
-    let mut title = value_name.clone();
-    if !x_name.is_empty() {
-        title = format!("{title} by {x_name}");
-    }
-    if let Some(split) = &split_name {
-        title = format!("{title} and {split}");
-    }
+    let title = title_of(&value_name, &x_name, split_name.as_deref());
     let x_type = plot.x.as_deref().map_or(Ok(Type::String), |x| fields.find(x))?;
     let axis = match plot.bucket {
         Some(bucket) => Axis::Time(bucket),
@@ -214,6 +212,35 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         without_x: Vec::new(),
         is_of_records: plot.is_of_records(),
     })
+}
+
+fn title_of(value: &str, x: &str, split: Option<&str>) -> String {
+    let by = if x.is_empty() { String::new() } else { format!(" by {x}") };
+    let and = split.map(|split| format!(" and {split}")).unwrap_or_default();
+    format!("{value}{by}{and}")
+}
+
+/// Finishes the groups that are linked records. The names of the axes say what the plot shows of
+/// them, because a person reads these names before an export. A plot for other people gets new
+/// numbers later, and then two names can be equal. So its names always say that it can show an id.
+fn with_names(
+    mut shape: Shape,
+    [x_names, split_names]: &[Option<Names>; 2],
+    can_change: bool,
+) -> Shape {
+    let shown = |names: &Names, has_id| {
+        let name = in_words(&names.path);
+        if has_id || can_change { format!("{name} and id") } else { name }
+    };
+    if let Some(names) = x_names {
+        shape.x_name = shown(names, names.separate(shape.groups.iter_mut()));
+    }
+    if let Some(names) = split_names {
+        let groups = shape.series.iter_mut().filter_map(|series| series.group.as_mut());
+        shape.split_name = Some(shown(names, names.separate(groups)));
+    }
+    shape.title = title_of(&shape.value_name, &shape.x_name, shape.split_name.as_deref());
+    shape
 }
 
 fn number(shape: Shape, Rows { rows, counts }: Rows<'_>) -> Result<Shape> {
@@ -293,12 +320,17 @@ fn changed() -> InputError {
         .hint("run both queries on the same snapshot")
 }
 
-fn groups(shape: Shape, plot: &Plot, Rows { rows, counts }: Rows<'_>) -> Result<Shape> {
+fn groups(
+    shape: Shape,
+    plot: &Plot,
+    Rows { rows, counts }: Rows<'_>,
+    names: &[Option<Names>; 2],
+) -> Result<Shape> {
     let is_sum = plot.measure.is_sum();
     let only_large = counts.is_some();
     let is_pie = matches!(plot.kind, Kind::Pie { .. });
     let Grid { series, mut lines } =
-        Grid::read(rows, counts, plot.bucket, plot.split.is_some(), is_sum)?;
+        Grid::read(rows, counts, names, plot.bucket, plot.split.is_some(), is_sum)?;
     // A pie has a rest of its own, see `slices`.
     if only_large && !is_pie {
         // A small month has no place among the others, so it is a gap.

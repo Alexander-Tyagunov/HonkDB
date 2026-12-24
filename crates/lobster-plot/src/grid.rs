@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use lobster_core::{InputError, Value};
 
+use crate::linked::Names;
 use crate::small::{Parts, parts};
 use crate::{Amount, Bucket, MAX_SERIES, Result};
 
@@ -70,21 +71,47 @@ pub(crate) struct Grid {
 
 /// The groups of one column. The text of two different values of one type is different.
 #[derive(Default)]
-struct Groups {
+struct Groups<'a> {
+    /// With names, the group is a link, and its name is in the column before it.
+    names: Option<&'a Names>,
     positions: HashMap<Option<String>, usize>,
     list: Vec<Group>,
 }
 
-impl Groups {
-    fn position(&mut self, value: &Value<'_>) -> Result<usize> {
+impl<'a> Groups<'a> {
+    fn new(names: Option<&'a Names>) -> Self {
+        Self { names, ..Self::default() }
+    }
+
+    /// Takes the group from the start of a row. Returns its position and its value.
+    fn take<'r>(&mut self, row: &mut &'r [Value<'static>]) -> Result<(usize, &'r Value<'static>)> {
+        let all: &'r [Value<'static>] = row;
+        let (name, value, rest) = match all {
+            [name, value, rest @ ..] if self.names.is_some() => (Some(name), value, rest),
+            [value, rest @ ..] if self.names.is_none() => (None, value, rest),
+            _ => return Err(other_columns()),
+        };
+        *row = rest;
+        Ok((self.position(value, name)?, value))
+    }
+
+    fn position(&mut self, value: &Value<'_>, name: Option<&Value<'_>>) -> Result<usize> {
         let text = (!value.is_null()).then(|| value.to_string());
         if let Some(position) = self.positions.get(&text) {
             return Ok(*position);
         }
         let is_number = matches!(value, Value::Int(_) | Value::Decimal(_) | Value::Float(_));
         let kind = if text.is_some() { GroupKind::Value } else { GroupKind::Empty };
+        let label = match (&text, self.names) {
+            (Some(id), Some(names)) => {
+                let name = name.filter(|name| !name.is_null()).map(ToString::to_string);
+                let name = name.filter(|name| !name.is_empty());
+                name.unwrap_or_else(|| Names::unnamed(&names.target, id))
+            }
+            _ => text.clone().unwrap_or_default(),
+        };
         self.list.push(Group {
-            label: text.clone().unwrap_or_default(),
+            label,
             kind,
             number: if is_number { Amount::read(value)? } else { None },
         });
@@ -93,26 +120,31 @@ impl Groups {
     }
 }
 
+fn other_columns() -> InputError {
+    InputError::new("the answer has other columns than the plot")
+}
+
 impl Grid {
     /// Reads rows of a group, a second group with `has_split`, and a number. `counts` has the records
-    /// of each row, for a plot without small groups.
+    /// of each row, for a plot without small groups. `names` says which of the two groups are links
+    /// with a name.
     pub(crate) fn read(
         rows: &[Vec<Value<'static>>],
         counts: Option<&[u64]>,
+        [x_names, split_names]: &[Option<Names>; 2],
         bucket: Option<Bucket>,
         has_split: bool,
         is_sum: bool,
     ) -> Result<Self> {
-        let (mut xs, mut splits) = (Groups::default(), Groups::default());
+        let mut xs = Groups::new(x_names.as_ref());
+        let mut splits = Groups::new(split_names.as_ref());
         let mut cells = Vec::with_capacity(rows.len());
         let mut places = Vec::new();
         for (i, row) in rows.iter().enumerate() {
-            let (x, split, value) = match row.as_slice() {
-                [x, value] if !has_split => (x, None, value),
-                [x, split, value] if has_split => (x, Some(split), value),
-                _ => return Err(InputError::new("the answer has other columns than the plot")),
-            };
-            let at = xs.position(x)?;
+            let mut rest = row.as_slice();
+            let (at, x) = xs.take(&mut rest)?;
+            let split = if has_split { splits.take(&mut rest)?.0 } else { 0 };
+            let [value] = rest else { return Err(other_columns()) };
             if at == places.len() {
                 places.push(match bucket {
                     Some(bucket) if !x.is_null() => Some(bucket.place(x).ok_or_else(|| {
@@ -121,7 +153,6 @@ impl Grid {
                     _ => None,
                 });
             }
-            let split = split.map_or(Ok(0), |split| splits.position(split))?;
             let count = counts.map_or(0, |counts| counts[i]);
             cells.push((at, split, Amount::read(value)?, count));
         }

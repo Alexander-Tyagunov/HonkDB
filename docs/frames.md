@@ -40,6 +40,8 @@ else, export it as a web page or as a picture.
 
    It shows the title, the fields, some of the numbers, the role, the website and the last day. Read them, and type
    `yes`. The command then tells the name of the frame and the file with its key.
+   The groups of a linked record have its name. The field is then, for example, `customer name and id`, because the
+   page shows the id too when two records have the same name.
 
 5. Move the key to the server of your website. Remove `chart.token`, because the frame has its own copy.
 

@@ -2,6 +2,7 @@
 
 use lobster_core::{InputError, QueryResult, stages};
 
+use crate::linked::Names;
 use crate::shape::Known;
 use crate::{Bucket, DEFAULT_POINTS, Fields, Kind, Plot, Result, Source, check};
 
@@ -11,6 +12,10 @@ pub(crate) const SPLIT: &str = "s";
 pub(crate) const VALUE: &str = "n";
 /// The number of records behind [`VALUE`].
 pub(crate) const COUNT: &str = "k";
+/// The names of the linked records in [`X`] and [`SPLIT`]. Each one is just before its id, so the
+/// answer has the order of the names.
+pub(crate) const X_NAME: &str = "xn";
+pub(crate) const SPLIT_NAME: &str = "sn";
 
 /// A query with the columns of a source and no rows, for a program that does not know them yet.
 pub fn columns_query(from: &Source) -> Result<String> {
@@ -86,9 +91,17 @@ fn write(
         }
         _ => {
             let x = plot.bucket.map_or_else(|| x.to_owned(), |bucket| in_bucket(bucket, x));
-            let split = plot.split.as_ref().map(|split| format!(", {SPLIT} = {split}"));
+            let name = |column: &str, names: Option<Names>| {
+                names.map(|names| format!("{column} = {}, ", names.path)).unwrap_or_default()
+            };
+            let [x_name, split_name] = Names::of(plot, fields);
+            let x_name = name(X_NAME, x_name);
+            let split = plot
+                .split
+                .as_ref()
+                .map(|split| format!(", {}{SPLIT} = {split}", name(SPLIT_NAME, split_name)));
             let split = split.unwrap_or_default();
-            format!("{source}| group {X} = {x}{split} | agg {VALUE} = {value}{count}")
+            format!("{source}| group {x_name}{X} = {x}{split} | agg {VALUE} = {value}{count}")
         }
     })
 }
