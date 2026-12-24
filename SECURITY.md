@@ -48,8 +48,8 @@ export. The app has no web view, does not use the network and never executes the
   attacks through a browser, also when a page makes its own name point to this computer.
 - Time, size, connections, queries and memory have limits, so one client cannot stop the others.
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
-  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory for the
-  number of values, not only for the bytes.
+  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
+  for the number of values and for the bytes.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
