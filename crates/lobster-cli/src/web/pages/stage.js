@@ -273,6 +273,20 @@ export class Stage {
     });
   }
 
+  /** The place next to the blocks at one side. A tall block leans over the edge of the stage. */
+  #beside(side, [x, y]) {
+    const { camera, half, table: { values, max } } = this;
+    let far = side * x;
+    values.forEach((row, r) => {
+      const [edge, , z] = this.#at(r + 1, side > 0 ? row.length : 0, 0);
+      const [low, high] = [0, (row.at(side > 0 ? -1 : 0) / max) * half[1]].map((height) => camera.project([edge, height, z]));
+      if (y > low[1] + 8 || y < high[1] - 8) return;
+      const part = limit((low[1] - y) / (low[1] - high[1] || 1), [0, 1]);
+      far = Math.max(far, side * (low[0] + (high[0] - low[0]) * part));
+    });
+    return [side * far + side * 14, y];
+  }
+
   /** Puts the texts next to their things. They stay upright and keep their size. */
   #place(width, open) {
     const { camera, half } = this;
@@ -285,8 +299,7 @@ export class Stage {
     const shift = side < 0 ? -100 : 0;
     this.names.forEach((name, r) => {
       const [, , z] = this.#at(r + 0.5, 0, 0);
-      const [x, y] = camera.project([side * half[0], 0, z]);
-      put(name, [x + side * 14, y], shift);
+      put(name, this.#beside(side, camera.project([side * half[0], 0, z])), shift);
       name.classList.toggle("on", this.#pointed?.[0] === r);
     });
     // Seen from above, the heights are close together, and a text must not cover another one.
@@ -296,7 +309,7 @@ export class Stage {
       element.hidden = last - y < 16;
       if (element.hidden) continue;
       last = y;
-      put(element, [x + side * 14, y], shift);
+      put(element, this.#beside(side, [x, y]), shift);
     }
     let free = -Infinity;
     for (const { column, element, wide } of this.marks) {

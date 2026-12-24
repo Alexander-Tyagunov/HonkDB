@@ -185,6 +185,10 @@ test("all visuals have an export, and the page never opens a file", async () => 
   const page = await charts("orders");
   await catchFiles(page);
   await allCharts(page);
+  // No chart is wider than its place, also next to the sidebar in a small window.
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+  await expect(page, () => { const all = document.querySelector(".analysis"); return all.scrollWidth <= all.clientWidth; }, true);
+  await page.send("Emulation.clearDeviceMetricsOverride");
   const [count, exports] = await page.run(() => (
     ["article", 'article [title="Export this chart"]'].map((name) => document.querySelectorAll(`.analysis ${name}`).length)));
   assert.equal(exports, count);
