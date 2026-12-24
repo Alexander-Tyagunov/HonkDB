@@ -112,6 +112,10 @@ during the save: when one is wrong, no record is saved, and the new collections 
 Select the arrow next to the filter, or **Export** below a query. The formats are Excel, CSV and JSON. Steps can change the
 data in the file, and not your records. When your last password is older than 15 minutes, the page asks for it again.
 
+For a spreadsheet, use the Excel format: it marks each text as text. In a CSV file, only the start of a text is protected
+from running as a formula. When you open a CSV file in a spreadsheet, make sure that the separator is the comma. With
+another separator, such as the semicolon, a part in the middle of a text can become a cell of its own.
+
 ## What a session can do
 
 A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person
