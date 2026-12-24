@@ -71,6 +71,7 @@ fuzz_target!(|text: &str| {
         timeout: Some(Duration::from_secs(5)),
         can_read_history: true,
         zone: Some(zone),
+        cancel: None,
     };
     let _ = stages(text);
     if let Ok(result) = DB.query(text, &options) {

@@ -66,6 +66,7 @@ fn use_database() -> Option<()> {
         timeout: Some(Duration::from_secs(5)),
         can_read_history: true,
         zone: None,
+        ..QueryOptions::default()
     };
     let db = Database::open(&*PATH).ok()?;
     let snapshot = db.read().ok()?;
