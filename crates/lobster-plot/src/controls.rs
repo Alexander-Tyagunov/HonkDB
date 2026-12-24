@@ -59,6 +59,11 @@ impl Change {
                 if is_of_records(&plot.kind) && !is_of_records(&kind) {
                     next.x = None;
                 }
+                // The parts of a circle have no order in time, and a year has too many months.
+                let is_pie = |kind: &Kind| matches!(kind, Kind::Pie { .. });
+                if is_pie(&kind) && !is_pie(&plot.kind) && plot.bucket.is_some() {
+                    next.x = next.split.take();
+                }
                 next.kind = kind;
             }
             Self::X(path) => next.x = Some(path),
@@ -150,18 +155,24 @@ pub fn fit(plot: &Plot, columns: &[Column]) -> Plot {
         let best = if is_ordered { time.or(names) } else { names.or(time) };
         best.or_else(|| first(&|column| fits_x(kind, column)))
     });
-    let x = x.filter(|_| *kind != Kind::Number);
+    let mut x = x.filter(|_| *kind != Kind::Number);
+    let must_split =
+        matches!(kind, Kind::Bars(Bars::Grouped | Bars::Stacked | Bars::Share) | Kind::Heatmap);
+    let mut split = find(&plot.split).filter(|column| can_split(column) && Some(*column) != x);
+    let other = first(&|column| is_category(column) && Some(column) != x);
+    if must_split && split.is_none() {
+        split = other;
+        // The only names go to the second field, when a time can take their place.
+        if let (None, Some(time)) = (split, first(&|column| column.ty.is_time())) {
+            split = x.filter(|column| is_category(column));
+            x = split.map_or(x, |_| Some(time));
+        }
+    }
     next.x = x.map(|column| column.name.clone());
     let is_time = x.is_some_and(|column| column.ty.is_time());
     next.bucket = is_time.then(|| plot.bucket.unwrap_or(Bucket::Month));
 
-    let must_split =
-        matches!(kind, Kind::Bars(Bars::Grouped | Bars::Stacked | Bars::Share) | Kind::Heatmap);
-    let split = find(&plot.split).filter(|column| can_split(column) && next.x != plot.split);
-    let split = split.filter(|_| must_split || is_ordered).or_else(|| {
-        let other = |column: &Column| is_category(column) && Some(&column.name) != next.x.as_ref();
-        first(&other).filter(|_| must_split)
-    });
+    let split = split.filter(|_| must_split || is_ordered);
     next.split = split.map(|column| column.name.clone());
 
     let needs_sum = kind.is_whole(next.split.is_some()) || *kind == Kind::Progression;
@@ -380,6 +391,31 @@ mod tests {
         // A person can still select it.
         let bars = select(&plot(Kind::Bars(Bars::Plain)), "By", "total");
         assert_eq!(select(&bars, "Kind", "Heatmap").x.as_deref(), Some("total"));
+    }
+
+    #[test]
+    fn a_pie_shows_names_and_not_months() {
+        let line = plot(Kind::Line);
+        assert_eq!(select(&line, "Kind", "Pie").x.as_deref(), Some("status"));
+        let split = select(&line, "Split by", "country");
+        assert_eq!(select(&split, "Kind", "Donut").x.as_deref(), Some("country"));
+        // A person can still select the months.
+        let months = select(&select(&line, "Kind", "Pie"), "By", "placed");
+        assert_eq!(select(&months, "Kind", "Donut").x.as_deref(), Some("placed"));
+    }
+
+    #[test]
+    fn the_only_names_become_the_second_field_when_there_is_a_time() {
+        let few = &columns()[..4];
+        let bars = Plot { x: Some("status".into()), ..plot(Kind::Bars(Bars::Plain)) };
+        for kind in [Kind::Bars(Bars::Grouped), Kind::Heatmap] {
+            let next = Change::Kind(kind).apply(&bars, few);
+            assert_eq!(
+                (next.x.as_deref(), next.split.as_deref()),
+                (Some("placed"), Some("status"))
+            );
+            assert_eq!(next.bucket, Some(Bucket::Month));
+        }
     }
 
     #[test]
