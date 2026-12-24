@@ -133,11 +133,11 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
     use super::*;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn only_a_whole_name_of_the_certificate_is_a_name_of_the_server() {
-        let dir = std::env::temp_dir().join(format!("lobster-tls-names-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("tls-names");
         let files = [dir.join("cert.pem"), dir.join("key.pem")];
         let long = format!("{}.{}.example", "a".repeat(63), "b".repeat(63));
         let names = ["DB.example", "*.shop.example", "api.shop.example", &long, "192.0.2.7"];
@@ -153,7 +153,6 @@ mod tests {
         for name in others.into_iter().chain(["", "192.0.2.8", "rcgen self signed cert"]) {
             assert!(!tls.has_name(name), "{name}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The first message of a client that knows at most this version, such as `[3, 2]` for TLS 1.1.
@@ -182,8 +181,7 @@ mod tests {
 
     #[test]
     fn a_client_with_an_old_version_of_tls_gets_nothing() {
-        let dir = std::env::temp_dir().join(format!("lobster-tls-old-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("tls-old");
         let files = [dir.join("cert.pem"), dir.join("key.pem")];
         let made = rcgen::generate_simple_self_signed(["db.example".to_owned()]).unwrap();
         std::fs::write(&files[0], made.cert.pem()).unwrap();
@@ -218,6 +216,5 @@ mod tests {
             assert!(out[0] == 21 && out.ends_with(&[2, 70]), "{version:?} {listed:?} {out:?}");
             assert_eq!(out.len(), 7);
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

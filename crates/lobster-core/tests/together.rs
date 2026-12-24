@@ -136,9 +136,7 @@ fn the_texts_have_a_limit_together() {
     assert!(error.contains("too long together"), "{error}");
     add(&test, &json!("a".repeat(400)), &"b".repeat(400), "plan").unwrap();
 
-    let copy = std::env::temp_dir().join(format!("lobster-together-{}", std::process::id()));
-    let _ = std::fs::remove_file(&copy);
+    let copy = test.path("copy.lobster");
     test.db.backup(&copy).unwrap();
     assert_eq!(Database::open(&copy).unwrap().check().unwrap().index_entries, 1);
-    std::fs::remove_file(&copy).unwrap();
 }

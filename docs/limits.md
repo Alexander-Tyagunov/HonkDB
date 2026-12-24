@@ -25,3 +25,6 @@ memory.
 
 An import is one commit: all of the file is saved, or nothing. [Parallel use](parallel-use.md) explains the limits for
 readers and programs.
+
+The step `cast … to choice … or empty` compares each text that is not in the list with the names of the list. An import with many such
+texts and a long list of choices takes longer.

@@ -1,22 +1,23 @@
 //! Imports of files with several tabs, and exports.
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lobster_core::{Database, QueryOptions, Value};
 use lobster_import::{Export, FileKind, Recipe, Step, Tab, read_tabs, suggest};
 use rust_xlsxwriter::{ExcelDateTime, Format, Workbook};
+use test_dir::TestDir;
 
-struct Dir(PathBuf);
+struct Dir(TestDir);
 
 impl Dir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("lobster-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(TestDir::new(name))
     }
 
     fn file(&self, name: &str, content: impl AsRef<[u8]>) -> Vec<Tab> {
@@ -26,12 +27,6 @@ impl Dir {
 
     fn database(&self) -> Database {
         Database::create(self.0.join("db.lobster")).unwrap()
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

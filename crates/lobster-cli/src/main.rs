@@ -20,6 +20,9 @@ mod serve;
 mod shell;
 mod table;
 mod term;
+#[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
 mod token;
 mod values;
 mod visible;

@@ -85,8 +85,7 @@ fn json_stays_one_value_on_one_line() {
 
 #[test]
 fn a_prepared_schema_is_refused() {
-    let dir = std::env::temp_dir().join(format!("lobster-schema-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let test = TestDb::new("schema");
     let field = |ty: &str, indexed: bool| serde_json::json!({ "name": "a", "type": ty, "indexed": indexed });
     let schemas = [
         ("orders | take 1 #", field("int", false)),
@@ -97,7 +96,7 @@ fn a_prepared_schema_is_refused() {
         ("orders", field("json", true)),
     ];
     for (i, (name, field)) in schemas.iter().enumerate() {
-        let path = dir.join(format!("{i}.lobster"));
+        let path = test.path(&format!("{i}.lobster"));
         let store = Store::create(&path).unwrap();
         let mut txn = store.write().unwrap();
         let collection = serde_json::json!({ "number": 0, "name": name, "fields": [field] });
@@ -109,16 +108,13 @@ fn a_prepared_schema_is_refused() {
         let result = lobster_core::Database::open(&path).unwrap().read();
         assert!(matches!(result, Err(Error::Store(StoreError::Corrupt(_)))), "{name}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn other_users_cannot_read_a_new_database() {
     use std::os::unix::fs::PermissionsExt;
-    let path = std::env::temp_dir().join(format!("lobster-mode-{}", std::process::id()));
-    drop(lobster_core::Database::create(&path).unwrap());
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-    std::fs::remove_file(&path).unwrap();
+    let test = TestDb::new("mode");
+    let mode = std::fs::metadata(test.path("test.lobster")).unwrap().permissions().mode();
     assert_eq!(mode & 0o077, 0);
 }

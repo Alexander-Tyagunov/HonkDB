@@ -9,7 +9,7 @@ use crate::error::InputError;
 pub(crate) enum Token {
     Word(String),
     Text(String),
-    /// Digits with an optional fraction. The parser selects the type.
+    /// Digits with an optional fraction and exponent. The parser selects the type.
     Number(String),
     Symbol(&'static str),
     /// `$name`, a value that comes with the query.
@@ -77,10 +77,17 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {
 fn number_len(text: &str) -> usize {
     let digits = |s: &str| s.bytes().take_while(|b| b.is_ascii_digit() || *b == b'_').count();
     let whole = digits(text);
-    match text[whole..].strip_prefix('.').map(digits) {
+    let len = match text[whole..].strip_prefix('.').map(digits) {
         Some(fraction) if fraction > 0 => whole + 1 + fraction,
         _ => whole,
+    };
+    let Some(exponent) = text[len..].strip_prefix(['e', 'E']) else { return len };
+    let unsigned = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+    // Without a digit, the `e` starts a word.
+    if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
+        return len;
     }
+    text.len() - unsigned.len() + digits(unsigned)
 }
 
 /// Reads quoted text with `\n`, `\t`, `\\` and escaped quotes. Returns the value and its length.

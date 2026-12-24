@@ -78,6 +78,8 @@ customers | where email starts_with "ada" or name contains "Ada"
 - A calculation with null gives null. A division by zero gives null.
 - `int / int` gives a decimal. A calculation with a float gives a float.
 - A decimal is exact and has nine digits after the point. Division rounds the last digit.
+- Write a float with a point or an exponent: `0.5` or `1.5e-7`. A number without them is an int, and above 2^63 - 1 it is an error. A
+  parameter with the type `float` takes each float.
 - A date plus or minus an int moves by days. A date minus a date gives days.
 - Text comparison uses upper and lower case. Use `lower(name)` to ignore them.
 - `money EUR` is an exact amount. Amounts of one currency have a sum, a difference and a ratio. Two

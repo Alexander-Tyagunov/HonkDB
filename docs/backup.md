@@ -63,3 +63,6 @@ lobster query try.lobster 'orders | agg count()'
 `lobster check shop.lobster` reads the complete file and says what is wrong. When it finds damage, use the last good
 copy, and check your disk. To save newer data, first try `lobster export shop.lobster orders --output orders.jsonl` for each
 collection: a collection without damage can still be read.
+
+A damaged file can refuse `lobster purge`. Then nothing was purged. If you must erase the data, purge it in the good copy, and also delete the
+damaged file and all backups that have it: see [saved answers](format.md#saved-answers).

@@ -8,7 +8,7 @@ use super::super::limits::{Kind, MAX_RESPONSE};
 use super::*;
 
 /// Returns the head in small letters, and the body.
-async fn whole(server: &Server, request: String) -> (String, String) {
+pub async fn whole(server: &Server, request: String) -> (String, String) {
     let mut stream = server.connect().await;
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut bytes = Vec::new();
@@ -339,7 +339,6 @@ async fn the_server_takes_the_address_of_ipv6_later_or_stops() {
     let server = Server::start_on(listeners, dir, db, None, Limits::new(256 << 20));
     let state = timeout(Duration::from_secs(10), server.task).await.unwrap();
     assert_eq!(state.unwrap(), State::Taken);
-    fs::remove_dir_all(&server.dir).unwrap();
 }
 
 /// The next id and the next number count hidden records too.

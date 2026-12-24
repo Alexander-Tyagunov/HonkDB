@@ -1,4 +1,4 @@
-# LobsterDB 0.1.0
+# LobsterDB 0.2.0
 
 > LobsterDB is a small database in one file, for people, small businesses and agents. The command `lobster` and the desktop app use the file directly, and `lobster serve` gives it to other programs over HTTP and MCP.
 

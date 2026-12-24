@@ -122,7 +122,7 @@ customers | where has(orders) and year(since) >= 2020 | agg count()
 | Value | How to write it |
 | --- | --- |
 | text | `"Ada"` or `'Ada'`. `\"`, `\\`, `\n` and `\t` have their usual meaning |
-| number | `12`, `12.5` or `1_000_000`. There is no exponent |
+| number | `12`, `12.5`, `1_000_000` or `1.5e-7`. A number with an exponent is a float |
 | `bool` and null | `true`, `false`, `null` |
 | `date` | `"2025-01-31"` |
 | `timestamp` | `"2025-01-31T10:30"` as a local time, or with `Z` or an offset |
