@@ -40,9 +40,11 @@ The command says "This is the only time that you see this token:" and shows no t
 file exists already, the command prints nothing, stops with an error, makes no token and leaves the file as it is.
 
 ```bash
-curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"
 ```
 
+- `-q` must be the first option. Then `curl` does not read the file `.curlrc`, whose settings could write the token to
+  another file.
 - `--noproxy 127.0.0.1` is necessary when your computer uses a proxy. Without it, `curl` sends also this request to the
   proxy, with the token in clear text.
 - A token with the role `read` reads the complete database. For less, use a role of the database, see below.
@@ -112,7 +114,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /readyz` | | | `ok` when it can answer queries |
 
 ```bash
-curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.lobster/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.lobster/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
 ```
 
 ### Values in a query
@@ -331,11 +333,16 @@ These steps are for Claude Code on the same computer as the server.
 to the proxy in clear text. Do it in the terminal before you start Claude Code:
 
 ```bash
-export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
+export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}${no_proxy:+,$no_proxy}" && export no_proxy="$NO_PROXY"
 ```
 
-To keep it, add `{"env": {"NO_PROXY": "127.0.0.1,localhost"}}` to the `settings.json` of Claude Code. This can replace
-the names that `NO_PROXY` has now, so write them there too.
+Many programs prefer the name in small letters, so this sets both. It keeps the names that either of them has now. To
+keep the setting, add this to the `settings.json` of Claude Code. It can replace the names that you have now, so write
+them there too, in both values:
+
+```json
+{"env": {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}}
+```
 
 **4. Add the server** to your own configuration:
 
@@ -354,8 +361,9 @@ claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7
 
 **What was tested:** these steps ran by hand, and not in an automated test, on macOS 27.2 with Claude Code 2.1.356.
 Claude Code connected and showed the tools. A complete run with queries used the same settings through `--mcp-config`,
-and not through `--scope local`. For the line with `NO_PROXY`, only its value was checked, and a proxy only with
-`127.0.0.1,localhost` alone. Nobody tried the steps on Linux, on Windows or with other agents.
+and not through `--scope local`. A proxy was tried only with `NO_PROXY` as `127.0.0.1,localhost` alone. The
+line that sets both names did not run in this form, and nobody tested `no_proxy` in Claude Code. Nobody tried the steps
+on Linux, on Windows or with other agents.
 
 ## Open it to other computers
 

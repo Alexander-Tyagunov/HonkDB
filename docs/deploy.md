@@ -91,11 +91,22 @@ This makes a token on the machine and writes it directly to a new file on your c
 screen, not in the history of the shell and not in the arguments of a program:
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/cloud.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'sudo docker exec lobster lobster token add /data/main.lobster laptop --role read')" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.lobster/cloud.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'sudo docker exec lobster lobster token add /data/main.lobster laptop --role read')" && case "$token" in *[^0-9a-z_]*) false ;; lob_*) printf 'Authorization: Bearer %s\n' "$token" > "$f" ;; *) false ;; esac || { echo "No token was saved." >&2; false; })
 ```
 
-The token can read the complete database, and ends after 90 days. When the file exists already, the command makes no
-token and leaves the file as it is. [Tokens](server.md#tokens) shows the other roles.
+The token can read the complete database, and ends after 90 days. [Tokens](server.md#tokens) shows the other roles.
+
+If the command says `No token was saved.`, look for the reason:
+
+- **The file exists already.** Then the command made no token and left the file as it is. Do not remove the token,
+  because the file can have it.
+- **The machine sent other text with the token**, for example from a login script. Then there is no new file, but the
+  machine has a token that nobody can use. Correct the script, remove the token, and run the command again.
+- **The connection stopped.** The token can exist on the machine. Remove it too, and run the command again.
+
+```bash
+ssh HOST 'sudo docker exec lobster lobster token remove /data/main.lobster laptop'
+```
 
 Open a tunnel and keep it open:
 
@@ -106,7 +117,7 @@ ssh -N -L 7600:127.0.0.1:7600 HOST
 Now `http://127.0.0.1:7600` on your computer is the server. In another terminal:
 
 ```bash
-curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/cloud.header"
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/cloud.header"
 ```
 
 [The server](server.md) shows the requests and how to connect an agent.
@@ -226,7 +237,7 @@ In `/etc/lobster/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`, an
 Last, look from another computer whose address the firewall permits. This sends no token:
 
 ```bash
-curl https://db.example.com:7600/readyz
+curl --noproxy '*' https://db.example.com:7600/readyz
 ```
 
 It must show `ok`. With an error about the certificate, do not send a token, and never turn off the check of the
@@ -357,7 +368,8 @@ sudo rm -i /srv/lobster/data/main.lobster.before-upgrade
 If there is a file `main.lobster.before-restore` from step 5, delete it in the same way.
 
 The backups from before also stay in the storage of the cloud until your rule for old backups deletes them. For secret
-data, delete them now, with all their versions. The machine cannot do that, so use your own account. The disk of the
+data, delete them now, with all their versions. **First look for `NEW` in the storage of the cloud.** It must be there
+with the same size as on the machine. The machine cannot delete there, so use your own account. The disk of the
 cloud can have deleted data in its own copies, such as snapshots, so look for these too.
 
 ### Delete the key from your computer

@@ -161,8 +161,28 @@ aws ec2 describe-volumes --filters Name=attachment.instance-id,Values=$VM --quer
 ```
 
 There must be **exactly two disks, and both must show `True`**: the system disk with the name from above, and the data
-disk `/dev/sdf` with 20 GiB. If not, do not use this machine. Delete it as in [Delete everything](#delete-everything)
-and start this step again.
+disk `/dev/sdf` with 20 GiB. If so, continue with step 5.
+
+If not, do not use this machine. Delete only the machine and its data disk, and keep all others. This finds the data
+disk of this machine, and shows both ids:
+
+```bash
+DATA=$(aws ec2 describe-volumes --filters Name=attachment.instance-id,Values="${VM:?}" Name=attachment.device,Values=/dev/sdf --query 'Volumes[0].VolumeId' --output text) && echo "$VM $DATA"
+```
+
+The second id must be the one beside `/dev/sdf` in the table. Then delete the machine, and with it its system disk:
+
+```bash
+aws ec2 terminate-instances --instance-ids "${VM:?}" && aws ec2 wait instance-terminated --instance-ids "${VM:?}"
+```
+
+Delete the data disk, which is still empty. If the second id was `None`, there is no such disk, so leave this out:
+
+```bash
+aws ec2 wait volume-available --volume-ids "${DATA:?}" && aws ec2 delete-volume --volume-id "${DATA:?}"
+```
+
+Then start again at the top of step 4.
 
 ## 5. The data disk
 
