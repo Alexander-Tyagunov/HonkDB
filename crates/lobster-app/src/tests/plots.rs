@@ -194,6 +194,13 @@ fn an_export_lists_its_fields_and_writes_the_files() {
     let path = shop.save_chart(FileType::Svg, "plot.svg");
     let svg = std::fs::read_to_string(&path).unwrap();
     assert!(svg.starts_with("<svg") && !svg.contains("<script") && !svg.contains("href"));
+
+    shop.export_chart();
+    shop.click("Web page");
+    assert!(shop.has("You cannot take back a page that you shared"));
+    assert!(shop.has("sandbox=\"\""));
+    let web = std::fs::read_to_string(shop.save_chart(FileType::Html, "plot.html")).unwrap();
+    assert!(web.starts_with("<!DOCTYPE html>") && !web.contains("<script"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

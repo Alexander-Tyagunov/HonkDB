@@ -140,8 +140,12 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - Bars and areas start at zero. There is never a second scale. At most 8 series and 6 slices: the
   rest becomes "Other", and only for a sum or a count.
 - Every chart has the button **Export this chart**: a picture (PNG), a drawing (SVG, for flat
-  charts) and the numbers (CSV). The dialog lists the fields that leave the database.
+  charts), a web page (HTML, for flat charts) and the numbers (CSV). The dialog lists the fields that
+  leave the database.
 - A PNG file is the chart in the window, with the angle of a 3D view. During the picture, the chart
-  has no buttons and no hint. The app waits until its light is clean and nothing is over it.
+  has no buttons and no hint. The app waits until its light is clean and nothing is over it. A chart
+  that is larger than the window has no picture, and the dialog says so before the choice of a name.
 - A drawing has one form for each kind of numbers: upright bars, a line, or a table of colors. The
   dialog shows it before the export.
+- A web page has no script. It has the drawing with its rounded numbers at the pointer, a table, and
+  the date, because its numbers never change. It follows the light or dark mode of the reader.

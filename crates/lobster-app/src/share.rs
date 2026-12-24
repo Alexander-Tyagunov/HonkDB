@@ -6,16 +6,16 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{Context, Id, Ui};
+use eframe::egui::{Context, Id, Label, RichText, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::Value;
-use lobster_plot::{Numbers, Shape, Table, file_name, scale, svg};
+use lobster_plot::{Numbers, Shape, Table, embed_code, file_name, page, scale, svg};
 
 use crate::export::save_as;
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, caption, dialog, problem, tabs};
-use crate::{paint, shot};
+use crate::{paint, shot, zones};
 
 /// The size of an SVG file. A program can show it larger without a loss.
 const SVG: (u32, u32) = (960, 540);
@@ -48,6 +48,8 @@ pub fn picture_id(title: &str, query: &str) -> Id {
 pub enum FileType {
     Png,
     Svg,
+    /// A web page without a script.
+    Html,
     Csv,
 }
 
@@ -56,6 +58,7 @@ impl FileType {
         match self {
             Self::Png => "png",
             Self::Svg => "svg",
+            Self::Html => "html",
             Self::Csv => "csv",
         }
     }
@@ -145,6 +148,7 @@ impl ShareView {
         let mut files = vec![(FileType::Png, icon::FILE_PNG, "Picture")];
         if let Data::Flat(_) = self.picture.data {
             files.push((FileType::Svg, icon::FILE_SVG, "Drawing"));
+            files.push((FileType::Html, icon::FILE_HTML, "Web page"));
         }
         files.push((FileType::Csv, icon::FILE_CSV, "Numbers"));
         tabs(ui, "share file", &files, &mut self.file);
@@ -160,6 +164,7 @@ impl ShareView {
                 ui.label("An SVG file. It stays sharp at each size.");
                 paint::show(ui, shape, "share", 240.0);
             }
+            (FileType::Html, Data::Flat(shape)) => show_page(ui, shape),
             _ => {
                 ui.label("A CSV file with one row for each number of the chart.");
                 let rounded = "Rounded numbers, as the chart shows them";
@@ -227,6 +232,10 @@ impl ShareView {
                 let text = svg(shape, SVG.0, SVG.1);
                 self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
             }
+            (FileType::Html, Data::Flat(shape)) => {
+                let text = page(shape, zones::local().today());
+                self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
+            }
             _ => {
                 let table = self.picture.table(self.numbers);
                 self.saving = Some(Task::start(ctx, move || {
@@ -237,6 +246,24 @@ impl ShareView {
             }
         }
         Outcome::Open
+    }
+}
+
+/// What the web page is, and how to put it into another page.
+fn show_page(ui: &mut Ui, shape: &Shape) {
+    let p = palette(ui);
+    ui.label(
+        "A web page with the chart, its rounded numbers at the pointer and a table of them. It has \
+         no script, and it loads nothing from the internet.",
+    );
+    paint::show(ui, shape, "share", 200.0);
+    ui.label("You cannot take back a page that you shared. Its numbers stay as they are now.");
+    ui.add_space(6.0);
+    caption(ui, "To show it in your own website, put the file there and use this code");
+    let code = embed_code(shape);
+    ui.add(Label::new(RichText::new(&code).monospace().color(p.muted)).wrap());
+    if button(ui, icon::COPY, "Copy the code", Look::Quiet).clicked() {
+        ui.ctx().copy_text(code);
     }
 }
 
