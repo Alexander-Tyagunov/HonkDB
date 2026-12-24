@@ -206,6 +206,46 @@ test("all visuals have an export, and the page never opens a file", async () => 
   assert.deepEqual(page.console, []);
 });
 
+test("an automatic chart opens as the same plot", async () => {
+  const page = await charts("orders");
+  await allCharts(page);
+  const names = ["article", 'article [title="Open as a plot"]'];
+  const [count, plots] = await page.run((all) => (
+    all.map((name) => document.querySelectorAll(`.analysis ${name}`).length)), names);
+  assert.ok(plots > 3 && plots < count, `${plots} of ${count}`);
+  // The dialog of each other chart says that there is no plot for it.
+  for (let i = 0; i < count; i++) {
+    const hasPlot = await page.run((at) => {
+      const chart = document.querySelectorAll(".analysis article")[at];
+      chart.querySelector('[title="Export this chart"]').click();
+      return Boolean(chart.querySelector('[title="Open as a plot"]'));
+    }, i);
+    await page.wait(".share footer .main:not([disabled])");
+    const isTold = await page.run(() => (
+      [...document.querySelectorAll(".share .note:not([hidden])")].some((one) => one.textContent.startsWith("No kind of plot"))));
+    assert.equal(isTold, !hasPlot, `chart ${i}`);
+    await page.click(".share footer button");
+    await expect(page, () => document.querySelectorAll("dialog").length, 0);
+  }
+  const kinds = new Set();
+  const measure = await page.run(() => document.querySelector("#measure").value);
+  assert.ok(measure);
+  for (let i = 0; i < plots; i++) {
+    await page.run((at) => document.querySelectorAll('.analysis [title="Open as a plot"]')[at].click(), i);
+    await page.wait(".plotting:not([aria-busy]) .plot");
+    const found = await page.run(() => Object.fromEntries(
+      [...document.querySelectorAll("[data-control]")].map((box) => [box.dataset.control, box.value])));
+    kinds.add(found.Kind);
+    // A histogram always counts.
+    if (found.Kind !== "Histogram") assert.deepEqual([found.Show, found.Of], ["sum", measure]);
+    await page.click(".stage > header .tabs button:nth-of-type(2)");
+    await page.wait(".analysis:not([aria-busy]) .charts article");
+    await allCharts(page);
+  }
+  assert.ok(kinds.size >= 4, [...kinds].join(", "));
+  assert.deepEqual(page.console, []);
+});
+
 /** What a page can still show or give away: pictures, windows, numbers at the pointer and files. */
 const remains = () => ({
   data: document.querySelectorAll(".analysis, .plot, .stage3d, .labels, .share, dialog").length,

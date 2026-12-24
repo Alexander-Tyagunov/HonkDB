@@ -71,9 +71,9 @@ function choices(label, list, select) {
 /**
  * Exports a chart. `job` is the request for its files. A view in 3D gives `view()`, which returns a
  * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
- * and its pictures end with it.
+ * and its pictures end with it. `note` says what a person cannot do with this chart.
  */
-export async function askChart(title, job, life, view) {
+export async function askChart(title, job, life, view, note = "") {
   hideTip();
   const requests = new Requests();
   // The picture is the one that the person saw when the window opened.
@@ -159,6 +159,7 @@ export async function askChart(title, job, life, view) {
   const dialog = make("dialog", { className: "ask form share" },
     make("h2", { id: "share-title", textContent: "Export a chart" }),
     make("p", { className: "note", textContent: title }), tabs.element, about, preview, extra,
+    make("p", { className: "note", textContent: note, hidden: !note }),
     make("h3", { textContent: "These fields leave the database" }), fields,
     make("p", { className: "note", textContent: "Everyone who gets the file can read them." }), problem,
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));

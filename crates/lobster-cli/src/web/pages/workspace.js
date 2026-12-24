@@ -24,7 +24,7 @@ export class Workspace {
     query: (text) => this.#query(text),
     changed: () => this.#changed(),
     browse: (collection, filter) => this.#open(collection, filter),
-    plot: (of) => this.#leave(() => this.#plot(of)),
+    plot: (of, settings) => this.#leave(() => this.#plot(of, settings)),
   };
 
   /** `leave()` signs out. `renew(message)` asks for a sign-in after a new password. */

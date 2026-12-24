@@ -4,6 +4,7 @@ use std::path::Path;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, Ui, Vec2};
 use lobster_core::Database;
+use lobster_plot::Plot;
 
 use crate::share::{self, Picture};
 use crate::shot;
@@ -41,6 +42,8 @@ pub enum Action {
     Browse { collection: String, filter: String },
     /// Puts a query in the editor and runs it.
     Query(String),
+    /// Opens the Plot page of a collection with these settings.
+    Plot(Box<Plot>),
     /// Opens the export of a collection or of a query.
     Export(String),
     /// Opens the export of a chart.

@@ -78,7 +78,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | --- | --- |
 | Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it. **Linked from** counts the records that link to it |
 | Choices and currency | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. You see the result before it is saved |
-| Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side |
+| Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side. **Open as a plot** opens a chart on the Plot page with the same fields. A chart that no kind of plot can show does not have it |
 | Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
 | Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn |
 | Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words: select one with the arrow keys and Enter, or press Escape |

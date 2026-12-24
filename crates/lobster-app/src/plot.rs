@@ -50,6 +50,11 @@ impl PlotView {
         Self::new(Source::Collection(name), Vec::new())
     }
 
+    /// A plot of a collection with settings that are there already.
+    pub fn with(plot: Plot) -> Self {
+        Self { plot: Some(plot.clone()), ..Self::new(plot.source, Vec::new()) }
+    }
+
     /// A plot of the rows of a query. `columns` are the columns of its result.
     pub fn of_query(query: String, columns: Vec<Column>) -> Self {
         Self::new(Source::Query(query), columns)
@@ -243,7 +248,7 @@ fn show_head(ui: &mut Ui, drawn: &Drawn, is_table: &mut bool, is_loading: bool) 
                 // A picture has the plot, and a table has a file type of its own.
                 *is_table = false;
                 let (title, data) = (drawn.shape.title.clone(), Data::Flat(drawn.shape.clone()));
-                action = Some(Action::Share(Box::new(Picture { id, title, data })));
+                action = Some(Action::Share(Box::new(Picture { id, title, data, note: None })));
             }
         });
     });

@@ -30,6 +30,8 @@ pub struct Picture {
     pub id: Id,
     pub title: String,
     pub data: Data,
+    /// What a person cannot do with this chart.
+    pub note: Option<&'static str>,
 }
 
 /// The numbers of a chart.
@@ -179,6 +181,9 @@ impl ShareView {
                     ui.label(note(format!("{text}."), p));
                 }
             }
+        }
+        if let Some(text) = self.picture.note {
+            ui.label(note(text, p));
         }
         ui.add_space(10.0);
         caption(ui, "These fields leave the database");

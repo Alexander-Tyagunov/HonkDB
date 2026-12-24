@@ -116,7 +116,8 @@ mod tests {
 
     fn chart(kind: Kind) -> Chart {
         let axes = ("status".to_owned(), "Sum of total".to_owned());
-        Chart { title: "A title".into(), what: String::new(), query: String::new(), axes, kind }
+        let (title, what, query) = ("A title".into(), String::new(), String::new());
+        Chart { title, what, query, axes, kind, plot: None }
     }
 
     #[test]

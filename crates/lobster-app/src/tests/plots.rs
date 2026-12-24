@@ -158,6 +158,56 @@ fn every_chart_has_an_export() {
 }
 
 #[test]
+fn an_automatic_chart_opens_as_the_same_plot() {
+    let mut shop = Shop::new("open-as-plot");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    let count = shop.count("Open as a plot");
+    assert!(count > 3 && count < shop.count("Export this chart"), "{count}");
+    let mut kinds = Vec::new();
+    for i in 0..count {
+        shop.click("Charts");
+        let measure = shop.ui.state_mut().workspace().analysis.as_ref().unwrap().measure.clone();
+        // It can be below the end of the window.
+        shop.ui.query_all_by_label("Open as a plot").nth(i).unwrap().click_accesskit();
+        shop.settle();
+        let workspace = shop.ui.state_mut().workspace();
+        assert_eq!(workspace.view, View::Plot);
+        let view = workspace.plot.as_ref().unwrap();
+        assert_eq!(view.reason, None, "{i}");
+        let plot = view.plot.clone().unwrap();
+        assert_eq!(plot.source, Source::Collection("orders".into()));
+        // A histogram always counts.
+        if plot.kind != Kind::Histogram {
+            assert_eq!(Some(&plot.measure), measure.as_ref(), "{plot:?}");
+        }
+        assert_eq!(view.shape().unwrap().kind, plot.kind);
+        kinds.push(plot.kind);
+    }
+    for kind in [Kind::Line, Kind::Bars(Bars::Plain), Kind::Histogram, Kind::Heatmap] {
+        assert!(kinds.contains(&kind), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_chart_that_no_plot_can_show_says_so_in_its_export() {
+    const NO_PLOT: &str = "No kind of plot can show this chart";
+    let mut shop = Shop::new("export-no-plot");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Charts");
+    let (count, plots) = (shop.count("Export this chart"), shop.count("Open as a plot"));
+    let mut without = 0;
+    for i in 0..count {
+        // It can be below the end of the window.
+        shop.ui.query_all_by_label("Export this chart").nth(i).unwrap().click_accesskit();
+        shop.settle();
+        without += usize::from(shop.has(NO_PLOT));
+        shop.click("Cancel");
+    }
+    assert_eq!(without, count - plots);
+}
+
+#[test]
 fn an_export_lists_its_fields_and_writes_the_files() {
     let mut shop = Shop::new("export-files");
     shop.go(Action::Query(

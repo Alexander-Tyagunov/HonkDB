@@ -10,6 +10,7 @@ import { Stage } from "./stage.js";
 import { button, make, showError } from "./ui.js";
 
 export const IN_3D = "The same numbers as the flat chart, seen from the side.";
+const NO_PLOT = "No kind of plot can show this chart, so you cannot open it as a plot.";
 
 /** The numbers as a table. It is made when a person opens it. */
 function numbers(chart) {
@@ -29,7 +30,7 @@ export class Charts {
   #stage = null;
   #is3d = false;
 
-  /** `go.browse(collection, filter)` opens records, and `go.query(text)` a query. */
+  /** `go.browse(collection, filter)` opens records, `go.query(text)` a query, and `go.plot(of, settings)` a plot. */
   constructor(schema, collection, go) {
     Object.assign(this, { schema, collection, go, measure: null, split: "" });
     this.choice = make("select", { id: "measure" });
@@ -160,7 +161,7 @@ export class Charts {
       make("p", { textContent: "Charts need a field with dates, numbers, links or categories." }));
   }
 
-  /** The answer, what it is about, the way to its query, and the picture. */
+  /** The answer, what it is about, the ways to its query, to the Plot page and to a file, and the picture. */
   #frame(chart, picture, look = "", ...tools) {
     const open = button({ name: "terminal", title: "Open as a query" }, () => {
       hideTip();
@@ -168,11 +169,15 @@ export class Charts {
     });
     const save = button({ name: "export", title: "Export this chart" }, () => {
       const view = chart.kind === "table" && this.#stage?.works ? () => this.#stage.picture() : null;
-      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#requests.signal, view);
+      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#requests.signal, view, chart.plot ? "" : NO_PLOT);
+    });
+    const plot = chart.plot && button({ name: "pie", title: "Open as a plot" }, () => {
+      hideTip();
+      this.go.plot({ collection: this.collection }, chart.plot);
     });
     return make("article", { className: look }, make("header", {},
       make("div", {}, make("h2", { textContent: chart.title }), make("p", { className: "note", textContent: chart.what })),
-      make("div", { className: "tools" }, ...tools, save, open)), picture, numbers(chart));
+      make("div", { className: "tools" }, ...tools, ...(plot ? [plot] : []), save, open)), picture, numbers(chart));
   }
 
   #showMain(table) {

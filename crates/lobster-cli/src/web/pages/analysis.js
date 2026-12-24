@@ -38,6 +38,14 @@ export class Measure {
   }
 }
 
+/**
+ * The settings of the Plot page for one of the charts here. A chart that no kind of plot can show has
+ * none: a change, the mean of a weekday, a share, and a table by the steps of a number.
+ */
+export const plotOf = (kind, x, measure, more = {}) => (
+  { kind, x, y: null, bucket: null, split: null, measure: measure.field ? "sum" : "count", field: measure.field,
+    order: "natural", limit: null, ...more });
+
 /** The sum of the first amount, or the number of records. */
 export function firstMeasure(columns) {
   const isAdditive = ({ name }) => name !== "id" && !NOT_ADDITIVE.some((word) => name.includes(word));
@@ -209,7 +217,7 @@ async function byCategory(about, path) {
   if (bars.filter(({ name }) => name).length < 2 || !hasSignal(bars.map(({ value }) => value))) return null;
   bars.length = Math.min(bars.length, TOP);
   return { kind: "bars", title: lead(bars, await totalOf(about)), what: `${measure.name} by ${plain(path)}`,
-    by: plain(path), value: measure.name, query, bars };
+    by: plain(path), value: measure.name, query, bars, plot: plotOf("bars", path, measure, { order: "largest", limit: TOP }) };
 }
 
 async function byLink(about, { name, type }) {
@@ -228,7 +236,7 @@ async function byLink(about, { name, type }) {
   });
   if (!hasSignal(bars.map(({ value }) => value))) return null;
   return { kind: "bars", title: lead(bars, await totalOf(about)), what: `${measure.name} by ${plain(name)}, top ${TOP}`,
-    by: plain(name), value: measure.name, query, bars };
+    by: plain(name), value: measure.name, query, bars, plot: plotOf("bars", name, measure, { order: "largest", limit: TOP }) };
 }
 
 /** The months of a date field. */
@@ -249,6 +257,7 @@ async function overTime(about, field) {
     kind: "time", by: "month", value: measure.name, query, values, first: months.first, full, highest, partial: months.partial,
     title: `${monthName(months.first + highest)} was the highest, with ${short(values[highest])}`,
     what: `${measure.name} by month of ${field}`,
+    plot: plotOf("line", field, measure, { bucket: "month" }),
     columnName: (i) => monthName(months.first + i),
     filter: (i) => `month(${field}) = "${monthText(months.first + i)}"`,
   };
@@ -398,6 +407,7 @@ async function histogram(about, field) {
     kind: "steps", by: field, value: "Number of records", query, values, start, step, middle, field,
     title: `Half are between ${short(middle[0])} and ${short(middle[1])}`,
     what: `Records by ${field}`,
+    plot: plotOf("histogram", field, new Measure()),
     filter: (i) => `${field} >= ${literal(start + step * i)} and ${field} < ${literal(start + step * (i + 1))}`,
   };
 }

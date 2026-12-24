@@ -349,7 +349,8 @@ impl Space {
         let title = format!("Records of {}", self.collection);
         let view = (self.layout, color, self.group);
         let cloud = cloud::Picture::new(title.clone(), &self.data, &self.axes, view);
-        Picture { id: self.picture_id(), title, data: share::Data::Points { table, cloud } }
+        let data = share::Data::Points { table, cloud };
+        Picture { id: self.picture_id(), title, data, note: None }
     }
 
     /// Returns two answers: the layout changed, and the data must load again.
