@@ -179,6 +179,8 @@ async fn a_role_learns_nothing_about_hidden_values() {
         let (two, token_two) = shop(rule, "2222222").await;
         let mut wrong = Vec::new();
         for (tool, args) in probes() {
+            // There are more questions than one client can send at once.
+            sleep(Duration::from_millis(50)).await;
             let first = ask(&one, &token_one, tool, &args).await.1;
             let second = ask(&two, &token_two, tool, &args).await.1;
             for word in ["elapsed", "scanned", "plan"] {
