@@ -40,8 +40,8 @@ impl Numbers {
 
 /// Writes one line for each number of the plot, and returns the number of lines.
 ///
-/// [`TableWriter`] makes text such as `=1+1` harmless for a program for tables. A negative number
-/// stays a number. The groups inside `Other` are not in the file, because a [`Shape`] has no
+/// A text that a program for tables could read as a formula gets a quote before it. A number stays
+/// a number, also a negative one. The groups inside `Other` are not in the file, because a [`Shape`] has no
 /// names for them.
 pub fn write_csv(
     shape: &Shape,
@@ -64,7 +64,7 @@ pub fn write_csv(
         table.row(&[numbers.value(*x), numbers.value(*y)])?;
     }
     for series in &shape.series {
-        let split = series.group.as_ref().map(|group| Value::Str(group.label.as_str().into()));
+        let split = series.group.as_ref().map(name);
         for (i, amount) in series.values.iter().enumerate() {
             let mut row = match shape.axis {
                 // The picture shows all digits of the steps.
@@ -87,7 +87,7 @@ pub fn write_csv(
         if let Axis::Steps(_) = shape.axis {
             row.push(empty);
         }
-        row.extend(series.group.as_ref().map(|group| Value::Str(group.label.as_str().into())));
+        row.extend(series.group.as_ref().map(name));
         row.push(value(*amount));
         table.row(&row)?;
     }
@@ -98,7 +98,20 @@ fn place<'a>(shape: &Shape, group: &'a Group, numbers: Numbers) -> Value<'a> {
     match (group.number, group.kind) {
         // An axis of numbers has rounded marks, and a bar has all digits of its number.
         (Some(number), GroupKind::Value) if shape.axis == Axis::Numbers => numbers.value(number),
+        _ => name(group),
+    }
+}
+
+/// The name of a group: a number of a number field, or safe text.
+///
+/// [`TableWriter`] leaves a text such as `+46 70 123` or `-5` as it is. A plot is for sharing, so
+/// here each text with such a start gets the quote. The writer does not add a second one.
+fn name(group: &Group) -> Value<'_> {
+    match (group.number, group.kind) {
         (Some(number), GroupKind::Value) => number.value(),
+        _ if group.label.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']) => {
+            Value::Str(format!("'{}", group.label).into())
+        }
         _ => Value::Str(group.label.as_str().into()),
     }
 }

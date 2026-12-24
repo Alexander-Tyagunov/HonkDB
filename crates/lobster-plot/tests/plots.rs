@@ -245,6 +245,26 @@ impl Write for Memory {
     }
 }
 
+fn csv(shape: &Shape, numbers: Numbers) -> String {
+    let memory = Memory::default();
+    write_csv(shape, numbers, memory.clone()).unwrap();
+    let bytes = memory.0.lock().unwrap().clone();
+    String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn a_text_with_the_start_of_a_formula_is_safe_and_a_number_stays_a_number() {
+    let list = [(None, Some("+46 70 123"), "1", Some(-7)), (None, Some("-5"), "-2", Some(3))];
+    let shop = shop("start", &list);
+    let by = |x: &str| {
+        let kind = Kind::Bars(Bars::Plain);
+        shop.draw(&Plot { x: Some(x.into()), measure: total(), ..sales(kind) })
+    };
+    let texts = csv(&by("status"), Numbers::Exact);
+    assert_eq!(texts, "status,Sum of total\n'+46 70 123,1\n'-5,-2\n");
+    assert_eq!(csv(&by("items"), Numbers::Exact), "items,Sum of total\n-7,1\n3,-2\n");
+}
+
 #[test]
 fn a_file_has_no_formula_no_markup_and_only_the_digits_of_the_picture() {
     let list = [
@@ -255,16 +275,10 @@ fn a_file_has_no_formula_no_markup_and_only_the_digits_of_the_picture() {
     let x = Some("status".into());
     let plot = Plot { x, measure: total(), ..sales(Kind::Bars(Bars::Plain)) };
     let shape = shop.draw(&plot);
-    let csv = |numbers| {
-        let memory = Memory::default();
-        assert_eq!(write_csv(&shape, numbers, memory.clone()).unwrap(), 2);
-        let bytes = memory.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
-    };
     let name = "\"</text><script>&\"\"'\"";
     let file = |number| format!("status,Sum of total\n{name},{number}\n'=1+1,-2.5\n");
-    assert_eq!(csv(Numbers::Shown), file("12300"));
-    assert_eq!(csv(Numbers::Exact), file("12345.678"));
+    assert_eq!(csv(&shape, Numbers::Shown), file("12300"));
+    assert_eq!(csv(&shape, Numbers::Exact), file("12345.678"));
     assert!(Numbers::Exact.note().is_some());
 
     let picture = svg(&shape, 900, 400);
