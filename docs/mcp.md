@@ -109,6 +109,12 @@ get a wrong query, but `query` can never write, and the rights are the same.
 
 Over a limit of calls, the answer is an error that says so, and nothing runs.
 
+## Stop a call
+
+- Over HTTP, a message that cancels a call does nothing. Close the connection of the call: its query stops in about 0.1 s.
+- Nothing stops a `write` that has started, also not a cancelled call or a closed connection. It can be saved without an answer. Look at the data before you
+  repeat it.
+
 A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
 of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a
 request can have 4 MiB.
