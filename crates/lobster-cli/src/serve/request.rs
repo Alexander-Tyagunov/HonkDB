@@ -164,7 +164,10 @@ async fn check_and_run(
     // Without this check, a page in a browser could reach the server under a name of its own.
     if role.is_some() && !app.hosts.allow(&parts.uri, &parts.headers, peer.local) {
         let reply = Reply::error(Code::WRONG_HOST, "the server does not know this host name");
-        return Err(reply.hint("the owner can permit it: lobster serve --host NAME"));
+        return Err(reply.hint(
+            "use the address of the server, such as http://127.0.0.1:7600. The owner can permit a \
+             name: lobster serve --host NAME",
+        ));
     }
     if parts.method != method {
         return Err(Reply::error(Code::METHOD, &format!("use {method}")));

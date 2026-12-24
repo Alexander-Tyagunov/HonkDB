@@ -22,10 +22,10 @@ async fn only_a_known_host_gets_an_answer() {
         exchange(server.connect().await, text).await
     };
     let address = format!("Host: {}\r\n", server.address);
-    for host in ["Host: localhost:1\r\n", "Host: [::1]\r\n", &address] {
+    for host in ["Host: 127.0.0.1:1\r\n", "Host: [::1]\r\n", &address] {
         assert_eq!(ask(host, "/v1/info").await.0, 200, "{host}");
     }
-    let two = "Host: localhost\r\nHost: localhost\r\n";
+    let two = "Host: 127.0.0.1\r\nHost: 127.0.0.1\r\n";
     for host in ["Host: a.example\r\n", "Host: 127.0.0.1.a.example\r\n", "Host: \r\n", "", two] {
         let (status, body) = ask(host, "/v1/info").await;
         assert_eq!(status, 421, "{host}");
@@ -33,7 +33,7 @@ async fn only_a_known_host_gets_an_answer() {
         // A program that looks at the health of a server uses each name.
         assert_eq!(ask(host, "/healthz").await.0, 200, "{host}");
     }
-    assert_eq!(ask("Host: localhost\r\n", "http://a.example/v1/info").await.0, 421);
+    assert_eq!(ask("Host: 127.0.0.1\r\n", "http://a.example/v1/info").await.0, 421);
     server.stop().await;
 }
 
@@ -140,7 +140,7 @@ async fn slow_uploads_of_one_token_do_not_stop_the_others() {
     for _ in 0..40 {
         let mut stream = server.connect().await;
         let head = format!(
-            "POST /v1/query HTTP/1.1\r\nHost: localhost\r\n{}Content-Length: 4194304\r\n\r\n{{",
+            "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Content-Length: 4194304\r\n\r\n{{",
             server.login(Role::Read)
         );
         stream.write_all(head.as_bytes()).await.unwrap();
@@ -248,7 +248,7 @@ async fn a_client_can_read_why_its_large_request_failed() {
     let large = "a".repeat(20 << 20);
     let login = server.login(Role::Write);
     let chunked = format!(
-        "POST /v1/write HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{login}\
+        "POST /v1/write HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{login}\
          Transfer-Encoding: chunked\r\n\r\n{:x}\r\n{large}\r\n0\r\n\r\n",
         large.len()
     );

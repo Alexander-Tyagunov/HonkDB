@@ -19,7 +19,10 @@ lobster token add shop.lobster website --role write
 lobster serve shop.lobster
 ```
 
-The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. While it
+The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the
+same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, the
+server does not start. On a computer without IPv6, the log says so. Always use the address and not the
+name `localhost`. While the server
 runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
 running requests first.
 
@@ -287,7 +290,7 @@ lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-
 The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. If a proxy on the
 same computer or in the same private network adds TLS, use `--without-tls`.
 
-Clients can use the server under its own address, `localhost` or a name that you give. The server refuses all
+Clients can use the server under its own address or a name that you give. The server refuses all
 others with the status 421, because a web page can make its own name point to your computer:
 
 ```bash

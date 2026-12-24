@@ -9,6 +9,7 @@ mod held;
 mod info;
 mod io;
 mod limits;
+mod listen;
 mod metrics;
 pub mod place;
 mod planned;
@@ -24,13 +25,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lobster_core::{Database, Timestamp};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
 use crate::log;
@@ -38,6 +38,7 @@ use crate::token::Tokens;
 use api::App;
 use guard::Hosts;
 use limits::Limits;
+use listen::Listeners;
 use request::Peer;
 use tls::Tls;
 
@@ -79,8 +80,8 @@ pub struct Args {
     /// 1024. It is at most 70% of the computer
     #[arg(long, value_parser = clap::value_parser!(u32).range(256..))]
     memory: Option<u32>,
-    /// A name that clients use for this server, for example db.example.com. localhost and the
-    /// address of the server always work
+    /// A name that clients use for this server, for example db.example.com. The
+    /// address of the server always works
     #[arg(long = "host", value_name = "NAME", value_parser = host)]
     hosts: Vec<String>,
     /// The requests that one token can send in a second. 0 means no limit
@@ -155,10 +156,8 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     let mut app = App::new(db, args.db, tokens, limits, args.backup_dir);
     app.hosts = Hosts::new(args.hosts);
     let state = runtime.block_on(async {
-        let listener = TcpListener::bind(args.listen)
-            .await
-            .with_context(|| format!("cannot listen on {}", args.listen))?;
-        serve(listener, tls, app, stop_signal()).await
+        let listeners = Listeners::new(args.listen).await?;
+        serve(listeners, tls, app, stop_signal()).await
     });
     // A backup that still runs has the name of a partial one. Do not wait for it.
     runtime.shutdown_timeout(Duration::from_secs(1));
@@ -171,7 +170,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
 
 /// Serves until `stop` ends or the disk fails, and then finishes the running requests.
 async fn serve(
-    listener: TcpListener,
+    listeners: Listeners,
     tls: Option<Tls>,
     app: App,
     stop: impl Future<Output = ()>,
@@ -179,16 +178,23 @@ async fn serve(
     let (app, tls) = (Arc::new(app), tls.map(Arc::new));
     let mut state = app.state.subscribe();
     let scheme = if tls.is_some() { "https" } else { "http" };
+    let mut addresses = listeners.addresses()?.into_iter().map(|at| format!("{scheme}://{at}"));
+    let first = addresses.next();
     log::line(&serde_json::json!({
-        "event": "start", "address": format!("{scheme}://{}", listener.local_addr()?)
+        "event": "start", "address": first, "also": addresses.collect::<Vec<_>>()
     }));
+    if listeners.is_without_ipv6 {
+        log::line(&serde_json::json!({
+            "event": "no IPv6", "text": "this computer has no IPv6, so the server uses only IPv4"
+        }));
+    }
     let watch = tokio::spawn(watch(Arc::clone(&app), tls.clone()));
     let planned = tokio::spawn(planned::run_all(Arc::clone(&app)));
     let mut connections = JoinSet::new();
     tokio::pin!(stop);
     loop {
         let accepted = tokio::select! {
-            accepted = listener.accept() => accepted,
+            accepted = listeners.accept() => accepted,
             () = &mut stop => {
                 // A failed disk is the more important reason.
                 app.state.send_if_modified(|state| {
@@ -227,7 +233,7 @@ async fn serve(
             }
         });
     }
-    drop(listener);
+    drop(listeners);
     watch.abort();
     planned.abort();
     let all = async { while connections.join_next().await.is_some() {} };
