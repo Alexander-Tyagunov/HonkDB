@@ -508,8 +508,8 @@ impl<'a> Run<'a> {
         }
         if change.has_expected() && !self.form.is_exact {
             // A number of JSON can have other digits than the value that the client read.
-            let error = InputError::new("expected works only in /v1/write");
-            return Err(at(error.into(), i));
+            let error = "expected works only in /v1/write and in the MCP tool write";
+            return Err(at(InputError::new(error).into(), i));
         }
         change.is_current(writer).map(drop).map_err(|error| at(error, i))
     }

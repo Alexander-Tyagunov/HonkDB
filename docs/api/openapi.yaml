@@ -659,7 +659,7 @@ components:
         Values that the client read before. It needs the right to read the record and each field. Computed fields and
         fields with the type file or json are not allowed. When one value is different now, nothing is saved, and the
         answer is 409 record_changed with only the position of the change. README.md has the order of the checks.
-        Only in /v1/write.
+        Only in /v1/write and in the tool write of /mcp.
       x-state: draft
       type: object
       minProperties: 1

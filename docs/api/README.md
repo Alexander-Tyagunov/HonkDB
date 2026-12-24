@@ -380,9 +380,11 @@ Cache-Control: no-store
 
 ### A change only when the record is still the same
 
-**This part is a draft.** It works in `/v1/write`, and not in `/mcp` or in the `lobster` command.
+**This part is a draft.** It works in `/v1/write` and in the tool `write` of [the MCP server](../mcp.md#change-a-record-only-when-it-is-still-the-same).
+The tool has the same checks in the same order. Its error has the same `code`, but no HTTP status and no `position`: the message starts with the
+number of the change.
 
-An `update` or a `delete` in `/v1/write` can have `expected`: the values that the client read before.
+An `update` or a `delete` can have `expected`: the values that the client read before.
 
 ```json
 {"op": "update", "collection": "bills", "id": "7", "expected": {"status": "sent", "total": "24.50"}, "record": {"status": "paid"}}
