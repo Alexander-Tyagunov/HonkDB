@@ -49,6 +49,20 @@ async fn only_a_known_host_gets_an_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_can_see_the_version_and_the_commit() {
+    let server = Server::start().await;
+    let (status, info) = server.send(Role::Read, "GET", "/v1/info", "").await;
+    assert_eq!(status, 200, "{info}");
+    let info: Json = serde_json::from_str(&info).unwrap();
+    let shown = |name: &str| info[name].as_str().unwrap();
+    assert!(!shown("commit").is_empty());
+    // The same text as `lobster --version`.
+    let version = format!("{} ({})", shown("version"), shown("commit"));
+    assert_eq!(version, env!("LOBSTER_VERSION"));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn each_answer_has_an_id_and_each_error_a_code() {
     let server = Server::start().await;
     let login = server.login(Role::Write);

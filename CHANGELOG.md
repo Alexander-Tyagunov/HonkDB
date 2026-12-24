@@ -16,6 +16,7 @@ New in the server, see [the API](docs/api/README.md):
 - `Lobster-Request-Check`: the server sends the value of this header back. Some builds with the number 0.1.0 do that already. An SDK always sends the
   header. When the value in the answer is missing or wrong, the result is unknown, whatever the version is. `request_check` in `/v1/info` is only
   information.
+- `commit` in `/v1/info`, and in `lobster --version`: the commit of the source, or `unknown` for a build without a git repository.
 
 New in LobsterQuery:
 

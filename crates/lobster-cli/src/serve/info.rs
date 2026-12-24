@@ -20,6 +20,7 @@ impl App {
         let answer = json!({
             "name": "lobsterdb",
             "version": env!("CARGO_PKG_VERSION"),
+            "commit": env!("LOBSTER_SOURCE_COMMIT"),
             "api": "1",
             "instance": self.instance,
             "token": {

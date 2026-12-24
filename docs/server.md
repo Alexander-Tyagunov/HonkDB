@@ -127,7 +127,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 
 | Request | Role | Body | Answer |
 | --- | --- | --- | --- |
-| `GET /v1/info` | read | | the version of the server, the role of the token and the limits |
+| `GET /v1/info` | read | | the version and the commit of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
@@ -401,8 +401,11 @@ This checks the backup before it changes anything, and keeps the earlier databas
 The image has only the program, runs as user 65532 and keeps its data in `/data`:
 
 ```bash
-docker build -t lobsterdb .
+docker build --build-arg LOBSTER_COMMIT="$(git rev-parse HEAD)" -t lobsterdb .
 ```
+
+The build cannot see the repository, so it gets the commit as an argument. `docker run --rm lobsterdb --version` shows it.
+Without the argument, it shows `unknown`.
 
 ```bash
 docker run --rm -v lobster:/data lobsterdb demo /data/main.lobster

@@ -20,6 +20,27 @@ fn lobster(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn the_version_has_the_commit() {
+    let text = lobster(&directory("version"), &["--version"]);
+    let start = concat!("lobster ", env!("CARGO_PKG_VERSION"), " (");
+    let commit = text.trim_end().strip_prefix(start).and_then(|text| text.strip_suffix(')'));
+    let commit = commit.unwrap_or_else(|| panic!("{text}"));
+    let id = commit.strip_suffix(", changed").unwrap_or(commit);
+    let is_id = [40, 64].contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit());
+    assert!(is_id || commit == "unknown", "{text}");
+    // A checkout has a commit. An archive of the source has none.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    if !root.join(".git").exists() || std::env::var_os("LOBSTER_COMMIT").is_some() {
+        return;
+    }
+    let git =
+        std::process::Command::new("git").arg("-C").arg(root).args(["rev-parse", "HEAD"]).output();
+    if let Ok(output) = git {
+        assert_eq!(id, String::from_utf8(output.stdout).unwrap().trim());
+    }
+}
+
+#[test]
 fn an_encrypted_database_opens_only_with_its_secret() {
     let dir = directory("key");
     let run = |args: &[&str], variable: &str, input: &str| {

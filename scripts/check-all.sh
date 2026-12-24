@@ -118,7 +118,11 @@ image() {
     run() {
         docker run --read-only --cap-drop ALL --security-opt no-new-privileges -v "$name:/data" "$@"
     }
-    docker build -q -t "$name" .
+    # A changed file is not in the commit, so the image then has no commit.
+    commit=
+    if test -z "$(git status --porcelain)"; then commit=$(git rev-parse HEAD); fi
+    docker build -q --build-arg LOBSTER_COMMIT="$commit" -t "$name" .
+    run --rm "$name" --version | grep -F "(${commit:-unknown})"
     if run --rm "$name"; then
         echo "it must not start on all addresses without TLS"
         exit 1

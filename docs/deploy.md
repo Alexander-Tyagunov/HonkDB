@@ -25,7 +25,7 @@ git clone --branch m2-links https://github.com/Alexander-Tyagunov/LobsterDB.git 
 ```
 
 ```bash
-docker build --platform linux/arm64 -t lobsterdb .
+docker build --platform linux/arm64 --build-arg LOBSTER_COMMIT="$(git rev-parse HEAD)" -t lobsterdb .
 ```
 
 On the machine:

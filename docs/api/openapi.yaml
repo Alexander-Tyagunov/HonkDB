@@ -871,6 +871,10 @@ components:
       properties:
         name: { const: lobsterdb }
         version: { type: string }
+        commit:
+          description: The commit of the source, only as information. Missing in an earlier server.
+          type: string
+          pattern: "^(unknown|([0-9a-f]{40}|[0-9a-f]{64})(, changed)?)$"
         api: { const: "1" }
         instance: { type: string, pattern: "^[0-9a-f]{32}$" }
         token:
