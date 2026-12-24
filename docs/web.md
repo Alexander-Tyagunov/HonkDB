@@ -94,7 +94,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test crates/lobster-cli/tests/browser/security.mjs
+node --test crates/lobster-cli/tests/browser/*.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library.

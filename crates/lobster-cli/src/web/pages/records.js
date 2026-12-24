@@ -4,6 +4,7 @@ import { call } from "./session.js";
 import { button, icon, make, plural, showError } from "./ui.js";
 import { Grid } from "./grid.js";
 import { Rows } from "./rows.js";
+import { changesOf } from "./history.js";
 import { columnsOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
@@ -161,6 +162,12 @@ export class Records {
     if (this.shown !== id) return;
     this.panel.replaceChildren(head, content);
     this.panel.hidden = false;
+    // The changes can take longer, and the record does not wait for them.
+    const changes = await changesOf(this.collection, id, this.schema, open, async () => {
+      await this.go.changed();
+      if (this.shown === id) await this.open(id);
+    }).catch(() => null);
+    if (changes && this.shown === id && content.isConnected) this.panel.append(changes);
   }
 
   close() {

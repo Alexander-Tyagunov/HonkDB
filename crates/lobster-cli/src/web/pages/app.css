@@ -29,8 +29,8 @@ body {
   font: 13.5px/1.45 Inter, system-ui, sans-serif;
   font-feature-settings: "tnum";
 }
-h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
-ul { list-style: none; }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
 h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
 #app { height: 100%; }
 .icon {
@@ -225,6 +225,24 @@ button.grid-title:hover { background: none; color: var(--ink); }
 .panel dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 .panel button.link { white-space: pre-wrap; text-align: left; }
 
+/* The history. */
+.history { height: 100%; overflow: auto; padding-bottom: 24px; animation: appear 0.2s ease-out; }
+.changes { display: grid; gap: 8px; max-width: 860px; padding: 16px 0; }
+.changes > li { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.changes h2 { font-size: 14px; font-weight: 550; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.tools { display: flex; gap: 8px; }
+.changed { padding-top: 12px; }
+.difference { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: 4px 12px; padding-top: 4px; }
+.difference dt { color: var(--muted); }
+.difference dd { overflow-wrap: anywhere; white-space: pre-wrap; }
+del { color: var(--muted); }
+ins { text-decoration: none; }
+.last { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.last h3 { font-size: 13.5px; }
+.last li { padding-top: 12px; }
+.panel .difference dt { padding-top: 0; }
+
 dialog {
   max-width: 440px;
   padding: 24px;
@@ -235,6 +253,11 @@ dialog {
 }
 dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 #lost > * + * { margin-top: 12px; }
+.ask { width: 440px; }
+.ask h2 { font-size: 16px; }
+.ask > * + * { margin-top: 12px; }
+.ask .preview { max-height: 40vh; overflow: auto; }
+.ask footer { display: flex; justify-content: flex-end; gap: 8px; }
 .find { width: 440px; margin-top: 14vh; padding: 12px; }
 .find ul { max-height: 320px; margin-top: 8px; overflow: auto; }
 .find li {

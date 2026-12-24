@@ -4,6 +4,7 @@ import { button, icon, make, separated, showError } from "./ui.js";
 import { readSchema } from "./schema.js";
 import { Records } from "./records.js";
 import { Query } from "./query.js";
+import { History } from "./history.js";
 
 const IS_MAC = navigator.platform.startsWith("Mac");
 
@@ -11,6 +12,12 @@ export class Workspace {
   #screen = null;
   #schema = null;
   #abort = new AbortController();
+  /** How a screen opens another one. */
+  #go = {
+    record: (collection, id) => this.#record(collection, id),
+    query: (text) => this.#query(text),
+    changed: () => this.#changed(),
+  };
 
   constructor(name, leave) {
     const go = button({ name: "search", text: "Go to", title: "Finds a collection by its name." },
@@ -18,12 +25,14 @@ export class Workspace {
     go.append(make("kbd", { textContent: IS_MAC ? "Cmd K" : "Ctrl K" }));
     this.ask = button({ name: "terminal", text: "Ask a query", title: "Reads your data and never changes it." },
       () => this.#query());
+    this.past = button({ name: "clock", text: "History", title: "Every saved change, with who made it and when." },
+      () => this.#history());
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
     const out = button({ name: "out", text: "Sign out", id: "sign-out" }, leave);
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
-      go, this.ask, make("h2", { textContent: "Collections" }), this.list,
+      go, this.ask, this.past, make("h2", { textContent: "Collections" }), this.list,
       make("div", { className: "foot" }, this.zone,
         make("p", { id: "who", textContent: `Signed in as ${name}` }), out));
     this.side.setAttribute("aria-label", "Collections and screens");
@@ -51,16 +60,40 @@ export class Workspace {
         button({ name: "reload", text: "Try again", look: "quiet" }, () => this.load()));
       return;
     }
+    this.#drawSide();
+    const [first] = this.#schema.collections;
+    if (first) await this.#open(first.name);
+    else this.#showEmpty();
+  }
+
+  #drawSide() {
+    const current = this.list.querySelector("[aria-current]")?.dataset.collection;
     this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
     this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
       const entry = button({ name: "layers", text: name }, () => this.#open(name));
       entry.dataset.collection = name;
+      if (name === current) entry.setAttribute("aria-current", "page");
       if (count !== null) entry.append(make("span", { className: "count", textContent: separated(count) }));
       return make("li", {}, entry);
     }));
-    const [first] = this.#schema.collections;
-    if (first) await this.#open(first.name);
-    else this.#showEmpty();
+  }
+
+  /** Shows the new state after a person changed the data here. */
+  async #changed() {
+    const screen = this.#screen;
+    // The numbers at the side are old after an error, and the screen shows its own error.
+    this.#schema = await readSchema().catch(() => this.#schema);
+    this.#drawSide();
+    if (this.#screen !== screen) return;
+    screen.schema = this.#schema;
+    await screen.load(true);
+  }
+
+  async #history() {
+    if (!this.#schema) return;
+    const screen = new History(this.#schema, this.#go);
+    this.#put(screen, "History", this.past);
+    await screen.load();
   }
 
   /** Stops all requests, before another page replaces this one. */
@@ -88,8 +121,7 @@ export class Workspace {
   }
 
   async #open(collection) {
-    const go = { record: (other, id) => this.#record(other, id), query: (text) => this.#query(text) };
-    const screen = new Records(this.#schema, collection, go);
+    const screen = new Records(this.#schema, collection, this.#go);
     const entry = [...this.list.querySelectorAll("button")]
       .find(({ dataset }) => dataset.collection === collection);
     this.#put(screen, collection, entry);
