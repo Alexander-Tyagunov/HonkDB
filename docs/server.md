@@ -290,7 +290,8 @@ lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-
 The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. If a proxy on the
 same computer or in the same private network adds TLS, use `--without-tls`.
 
-Clients can use the server under its own address, a name in its certificate or a name that you give. The server refuses all
+Clients can use the server under its own address, a name in its certificate or a name that you give
+with `--host`. If the certificate has `*.example.com`, give the whole name with `--host`. The server refuses all
 others with the status 421, because a web page can make its own name point to your computer:
 
 ```bash

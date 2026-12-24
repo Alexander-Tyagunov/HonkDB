@@ -38,7 +38,8 @@ MUST and MUST NOT are requirements.
   The security rules (SRV-24) have the details. The `Host` is `lobster.sock`. (Draft)
 - **`Host` has a list of permitted names.** They are:
   - each loopback address, such as `127.0.0.1` and `[::1]`, and the address on which the connection arrived,
-  - each name from `--host NAME`, and with TLS each name in the certificate of the server,
+  - each name from `--host NAME`, and with TLS each whole name in the certificate of the server. A name that
+    only fits `*.example.com` in the certificate needs `--host`,
   - `localhost:PORT`, only when the server listens on a loopback address, and only with its exact port.
 
   For the first two, the port does not matter. Capital letters never matter. All others get `421 wrong_host`, also

@@ -44,11 +44,14 @@ impl Tls {
         Arc::clone(&self.lock().config).into()
     }
 
-    /// Returns `true` when the certificate is for this name or address.
+    /// Returns `true` when the certificate is for exactly this name or address. A name that only fits
+    /// `*.example.com` can belong to another program.
     pub fn has_name(&self, name: &str) -> bool {
-        let Ok(name) = ServerName::try_from(name) else { return false };
+        let Ok(server) = ServerName::try_from(name) else { return false };
         let own = self.lock().own.clone();
-        ParsedCertificate::try_from(&own).is_ok_and(|own| verify_server_name(&own, &name).is_ok())
+        let is_for = |own| verify_server_name(&own, &server).is_ok();
+        let is_whole = matches!(server, ServerName::IpAddress(_)) || has_dns_name(&own, name);
+        is_whole && ParsedCertificate::try_from(&own).is_ok_and(is_for)
     }
 
     /// Uses the certificate that is in the files now, because free certificates change every few
@@ -72,6 +75,17 @@ impl Tls {
     fn lock(&self) -> MutexGuard<'_, Current> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Looks for the name as a certificate writes it: the tag 2, the length and the text. The library
+/// checks the certificate, but does not tell if a name fits only a `*`.
+fn has_dns_name(certificate: &[u8], name: &str) -> bool {
+    let Ok(length) = u8::try_from(name.len()) else { return false };
+    let head = if length < 128 { vec![0x82, length] } else { vec![0x82, 0x81, length] };
+    certificate.windows(head.len() + name.len()).any(|part| {
+        let (start, text) = part.split_at(head.len());
+        start == head && text.eq_ignore_ascii_case(name.as_bytes())
+    })
 }
 
 /// Everyone who can read the key can answer in the name of this server.
@@ -112,4 +126,33 @@ fn config(cert: &Path, key: &Path) -> Result<(Arc<ServerConfig>, CertificateDer<
         .context("the certificate and the key do not fit")?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok((Arc::new(config), own))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+
+    #[test]
+    fn only_a_whole_name_of_the_certificate_is_a_name_of_the_server() {
+        let dir = std::env::temp_dir().join(format!("lobster-tls-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [dir.join("cert.pem"), dir.join("key.pem")];
+        let long = format!("{}.{}.example", "a".repeat(63), "b".repeat(63));
+        let names = ["DB.example", "*.shop.example", "api.shop.example", &long, "192.0.2.7"];
+        let made = rcgen::generate_simple_self_signed(names.map(String::from)).unwrap();
+        std::fs::write(&files[0], made.cert.pem()).unwrap();
+        std::fs::write(&files[1], made.signing_key.serialize_pem()).unwrap();
+        let tls = Tls::load(&files[0], &files[1]).unwrap();
+        // The second one is in the certificate, and also fits the star.
+        for name in ["db.example", "api.shop.example", &long, "192.0.2.7"] {
+            assert!(tls.has_name(name), "{name}");
+        }
+        let others = ["www.shop.example", "*.shop.example", "shop.example", "b.example", "example"];
+        for name in others.into_iter().chain(["", "192.0.2.8", "rcgen self signed cert"]) {
+            assert!(!tls.has_name(name), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
