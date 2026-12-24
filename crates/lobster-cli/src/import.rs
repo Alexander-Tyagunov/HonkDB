@@ -1,12 +1,14 @@
 //! The `import` command.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use lobster_core::Database;
 use lobster_import::{Link, Otherwise, Recipe, Step, TabRecipe, column_name, read_tabs, suggest};
+
+use crate::term;
 
 /// Import an Excel, CSV or JSON file as one transaction
 ///
@@ -61,7 +63,7 @@ pub fn run(args: &Args) -> Result<()> {
     let file = args.file.display();
     let tabs = read_tabs(&args.file).with_context(|| format!("cannot read {file}"))?;
     let db = crate::open(&args.db)?;
-    let mut out = io::stdout().lock();
+    let mut out = term::out();
     let recipe = if let Some(path) = &args.recipe {
         let text = fs::read_to_string(path);
         Recipe::read(&text.with_context(|| format!("cannot read {}", path.display()))?)?

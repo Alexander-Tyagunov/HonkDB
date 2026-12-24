@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use lobster_import::{Export, FileKind, Step};
 
+use crate::term;
+
 /// Write a collection, or the result of a query, as an Excel, CSV or JSON file
 #[derive(clap::Args)]
 pub struct Args {
@@ -39,7 +41,7 @@ pub fn run(args: &Args) -> Result<()> {
         if kind == FileKind::Excel {
             bail!("an Excel file needs a name, use --output FILE.xlsx");
         }
-        export.run(&snapshot, BufWriter::new(io::stdout()), |_| true)?;
+        export.run(&snapshot, BufWriter::new(term::data()), |_| true)?;
         return Ok(());
     };
     // A wrong query must not leave an empty file.

@@ -17,6 +17,7 @@ mod pool;
 mod serve;
 mod shell;
 mod table;
+mod term;
 mod token;
 
 use std::io::{self, Write};
@@ -90,6 +91,9 @@ enum Command {
         /// Use this time zone, and not the one of the database, for example Europe/Berlin
         #[arg(long)]
         zone: Option<String>,
+        /// The values for the names with $ in the query, as JSON: '{"status": "paid"}'
+        #[arg(long)]
+        params: Option<String>,
         #[command(flatten)]
         access: owner::AccessArgs,
     },
@@ -155,8 +159,7 @@ fn main() -> ExitCode {
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
         Err(error) => {
             // The text can have parts of a file, which must not control the terminal.
-            let clean = |c: char| if c.is_control() && c != '\n' { ' ' } else { c };
-            eprintln!("error: {}", format!("{error:#}").chars().map(clean).collect::<String>());
+            eprintln!("error: {}", term::clean(&format!("{error:#}")));
             ExitCode::FAILURE
         }
     }
@@ -170,13 +173,13 @@ fn run(command: Command) -> Result<ExitCode> {
     match command {
         Command::New { db } => {
             create(&db)?;
-            writeln!(io::stdout(), "created {}", db.display())?;
+            writeln!(term::out(), "created {}", db.display())?;
         }
         Command::Demo { db } => create_demo(&db)?,
         Command::Import(args) => import::run(&args)?,
         Command::Export(args) => export::run(&args)?,
         Command::Describe { db } => {
-            write!(io::stdout(), "{}", describe::text(&open(&db)?.read()?)?)?;
+            write!(term::out(), "{}", describe::text(&open(&db)?.read()?)?)?;
         }
         Command::Check { db } => check(&db)?,
         Command::Backup { db, to } => backup::backup(&open(&db)?, &to)?,
@@ -184,10 +187,13 @@ fn run(command: Command) -> Result<ExitCode> {
             backup::restore(&open(&backup)?, &db, replace)?;
         }
         Command::Upgrade { db } => backup::upgrade(&db)?,
-        Command::Query { db, query, max_rows, zone, access } => {
+        Command::Query { db, query, max_rows, zone, params, access } => {
             let zone = zone.map(|name| Zone::find(&name)).transpose()?;
-            let options = QueryOptions { max_rows, zone, ..QueryOptions::default() };
             let view = open(&db)?.read_as(access.access().as_ref())?;
+            let params = params.map(|text| serde_json::from_str(&text)).transpose();
+            let params = params.context("--params is not a JSON object")?.unwrap_or_default();
+            let params = mcp::params(&params, zone, &view)?;
+            let options = QueryOptions { max_rows, zone, params, ..QueryOptions::default() };
             return print_query(&view, &query, &options);
         }
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
@@ -228,7 +234,7 @@ fn create_demo(path: &Path) -> Result<()> {
     let records = lobster_import::demo::fill(&create(path)?)?;
     let path = path.display();
     writeln!(
-        io::stdout(),
+        term::out(),
         "created {path} with {records} records in {:.2} s. Try:\n  \
          lobster query {path} 'orders | sort -total | take 3 | select id, customer.name, total'\n  \
          lobster shell {path}",
@@ -262,7 +268,7 @@ fn check(path: &Path) -> Result<()> {
     let start = Instant::now();
     let report = open(path)?.check()?;
     writeln!(
-        io::stdout(),
+        term::out(),
         "no damage: {} records, {} index entries, {} pages in use and {} free, in {:.2} s",
         report.records,
         report.index_entries,
@@ -276,11 +282,11 @@ fn check(path: &Path) -> Result<()> {
 fn print_query(view: &Snapshot, query: &str, options: &QueryOptions) -> Result<ExitCode> {
     match view.query(query, options) {
         Ok(result) => {
-            writeln!(io::stdout(), "{}", result.into_json())?;
+            writeln!(term::out(), "{}", result.into_json())?;
             Ok(ExitCode::SUCCESS)
         }
         Err(Error::Input(error)) => {
-            writeln!(io::stdout(), "{}", error_json(&error))?;
+            writeln!(term::out(), "{}", error_json(&error))?;
             Ok(ExitCode::FAILURE)
         }
         Err(error) => Err(error.into()),
@@ -289,7 +295,7 @@ fn print_query(view: &Snapshot, query: &str, options: &QueryOptions) -> Result<E
 
 /// Writes an input error as JSON, with the position in the query when it is known.
 fn error_json(error: &InputError) -> String {
-    let mut out = String::from("{\"error\":{\"message\":");
+    let mut out = format!("{{\"error\":{{\"code\":\"{}\",\"message\":", error.code.name());
     write_json_text(&error.message, &mut out);
     if let Some(hint) = &error.hint {
         out.push_str(",\"hint\":");

@@ -13,7 +13,7 @@ use lobster_store::{Direction, Error as StoreError, Feature};
 use serde_json::Value as Json;
 
 use crate::database::damaged_schema;
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::record::{self, Reader};
 use crate::writer::{Writer, check_values};
 use crate::{Field, Result, Type, Value, keys};
@@ -91,9 +91,10 @@ impl Choices {
     /// Finds a choice by its name.
     pub(crate) fn find(&self, name: &str) -> Input<Value<'_>> {
         let position = self.position(name);
-        position
-            .map(|i| self.at(i))
-            .ok_or_else(|| InputError::unknown("choice", name, self.names()))
+        position.map(|i| self.at(i)).ok_or_else(|| {
+            let error = InputError::unknown("choice", name, self.names());
+            error.code(ErrorCode::InvalidValue).public("a value is not in the list of choices")
+        })
     }
 
     /// Finds a choice by its number in a record.
@@ -349,6 +350,7 @@ impl Writer<'_> {
         Err(InputError::new(format!(
             "{count} records of {from} have a '{name}' that is not in the list: {unknown}"
         ))
+        .public(format!("{count} records of {from} have a '{name}' that is not in the list"))
         .hint("add these to the list, or give a replacement for each one")
         .into())
     }

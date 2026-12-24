@@ -117,14 +117,8 @@ impl Catalog {
         let mut ready = Vec::with_capacity(all.len());
         for (i, trigger) in all.iter().enumerate() {
             validate_name(&trigger.name)?;
-            let wrong = |error: InputError| InputError {
-                message: format!(
-                    "the trigger '{}' of {}: {}",
-                    trigger.name, collection.name, error.message
-                ),
-                // The place is in the rule and not in a query.
-                span: None,
-                ..error
+            let wrong = |error: InputError| {
+                error.in_rule(format!("the trigger '{}' of {}", trigger.name, collection.name))
             };
             if all[..i].iter().any(|other| other.name == trigger.name) {
                 return Err(wrong(InputError::new("another trigger has the same name")));
@@ -219,8 +213,7 @@ impl Writer<'_> {
                         let error = format!("the trigger '{name}' of {of} stopped this change");
                         return InputError::new(error).into();
                     }
-                    let message = format!("the trigger '{name}' of {of}: {}", error.message);
-                    InputError { message, span: None, ..error }.into()
+                    error.in_rule(format!("the trigger '{name}' of {of}")).into()
                 }
                 other => other,
             })?;

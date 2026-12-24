@@ -28,7 +28,7 @@ use crate::changes::Author;
 use crate::changes::Changes;
 use crate::files::{Address, disposition};
 use crate::history;
-use crate::mcp::Client;
+use crate::mcp::{Client, StopOnDrop};
 use crate::token::{Role, Token, Tokens};
 use crate::{describe, error_json, log, mcp};
 
@@ -232,11 +232,11 @@ impl App {
             Route::Query => {
                 let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
                 let app = Arc::clone(&self);
-                let role = parts.extensions.get::<Client>().map(|client| client.role);
-                let access = access(&parts)?;
+                let client = parts.extensions.get::<Client>().cloned();
+                let client = client.ok_or_else(Reply::crashed)?;
                 let query = move || {
                     let _held = (held, place);
-                    app.query(&body, role >= Some(Role::Write), access.as_ref())
+                    app.query(&body, &client)
                 };
                 self.limits.pool.run(query).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
@@ -343,24 +343,32 @@ impl App {
         }
     }
 
-    fn query(&self, body: &[u8], can_read_history: bool, access: Option<&Access>) -> Step<Reply> {
+    fn query(&self, body: &[u8], client: &Client) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
             query: String,
             max_rows: Option<usize>,
             zone: Option<String>,
+            #[serde(default)]
+            params: serde_json::Map<String, serde_json::Value>,
         }
         let args: Args = parse(body)?;
         let zone = args.zone.map(|name| Zone::find(&name)).transpose();
+        let zone = zone.map_err(|error| self.failed(&error.into()))?;
+        let access = client.author.access.as_ref();
+        let view = self.db.read_as(access).map_err(|error| self.failed(&error))?;
+        let params = mcp::params(&args.params, zone, &view);
         let options = QueryOptions {
-            zone: zone.map_err(|error| self.failed(&error.into()))?,
+            zone,
+            params: params.map_err(|error| self.failed(&error))?,
+            cancel: Some(Arc::clone(&client.cancel)),
             max_rows: args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),
-            can_read_history,
+            can_read_history: client.role >= Role::Write,
         };
-        let result = self.db.read_as(access).and_then(|view| view.query(&args.query, &options));
+        let result = view.query(&args.query, &options);
         let result = result.map_err(|error| self.failed(&error))?;
         result.into_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
@@ -486,11 +494,14 @@ async fn check_and_run(
         return Err(Reply::error(StatusCode::FORBIDDEN, "a web page cannot use this server"));
     }
     let (mut parts, body) = request.into_parts();
+    // The library drops this function when the client goes away.
+    let cancel = Arc::<AtomicBool>::default();
+    let _stop = StopOnDrop(Arc::clone(&cancel));
     if let Some(role) = role {
         let token = app.allow(&parts, role)?;
         let is_owner = token.role == Role::Admin;
         let author = Author { name: token.name.clone(), is_owner, access: token.access() };
-        parts.extensions.insert(Client { author, role: token.role });
+        parts.extensions.insert(Client { author, role: token.role, cancel });
         *user = Some(token.name);
     }
     let body = app.read_body(route, body).await?;

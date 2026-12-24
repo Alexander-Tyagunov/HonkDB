@@ -7,7 +7,7 @@ use lobster_store::{Direction, Feature};
 use serde::{Deserialize, Serialize};
 
 use crate::database::damaged_schema;
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::query::Formula;
 use crate::record::Reader;
 use crate::rules::{SHOWN, broken};
@@ -84,11 +84,8 @@ impl Catalog {
             for text in [check.condition.as_str(), message] {
                 check_text(text, || format!("a check of {name}"))?;
             }
-            Formula::condition(self, collection, &check.condition).map_err(|error| InputError {
-                message: format!("the check '{}' of {name}: {}", check.condition, error.message),
-                // The place is in the condition and not in a query.
-                span: None,
-                ..error
+            Formula::condition(self, collection, &check.condition).map_err(|error| {
+                error.in_rule(format!("the check '{}' of {name}", check.condition))
             })
         };
         collection.checks.iter().map(one).collect()
@@ -181,7 +178,8 @@ impl Writer<'_> {
             Some(message) => format!("{message} (the check '{}')", check.condition),
             None => format!("the record breaks the check '{}'", check.condition),
         };
-        let error = InputError::new(format!("{}: {message}", collection.name));
+        let error =
+            InputError::new(format!("{}: {message}", collection.name)).code(ErrorCode::CheckFailed);
         let has_empty = values.iter().any(Value::is_null);
         let hint = "if the field can be empty, the check needs: field = null or ...";
         Err(if has_empty { error.hint(hint) } else { error }.into())
