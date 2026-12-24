@@ -2,7 +2,7 @@
 //! draws it flat, and this file also draws it as lit blocks.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use eframe::egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
@@ -16,6 +16,7 @@ use crate::scale::{
     Tick, exact, month_name, month_short, month_step, numbers, parse_month, round_step, short,
 };
 use crate::scene::Camera;
+use crate::shot;
 use crate::stage::{self, Scene};
 use crate::theme::{appear, display, glide, note, palette, strong, title};
 
@@ -43,6 +44,8 @@ pub struct Table {
     pub title: String,
     pub what: String,
     pub query: String,
+    /// What the values are.
+    pub measure: String,
     collection: String,
     row_path: String,
     columns: Columns,
@@ -117,7 +120,9 @@ fn months(
     let columns = Columns::Months { path: date.to_owned(), first };
     let what =
         format!("{} by {} and {}. Whole months only", measure.name(), plain(date), plain(row));
-    build(name, row, columns, (to - first + 1) as usize, cells.collect(), what, query)
+    let count = (to - first + 1) as usize;
+    let table = build(name, row, columns, count, cells.collect(), what, query)?;
+    Some(Table { measure: measure.name(), ..table })
 }
 
 fn steps(
@@ -157,7 +162,8 @@ fn steps(
     let columns = Columns::Steps { path: number.to_owned(), start, step };
     let measure = if value.is_empty() { Measure::Count.name() } else { measure.name() };
     let what = format!("{measure} by {number} and {}. The highest 1% is not here", plain(row));
-    build(name, row, columns, count, cells.collect(), what, query)
+    let table = build(name, row, columns, count, cells.collect(), what, query)?;
+    Some(Table { measure, ..table })
 }
 
 fn build(
@@ -201,6 +207,7 @@ fn build(
         title: String::new(),
         what,
         query,
+        measure: String::new(),
         collection: collection.to_owned(),
         row_path: row_path.to_owned(),
         columns,
@@ -225,6 +232,12 @@ fn build(
 }
 
 impl Table {
+    /// The names of the columns and of the rows.
+    pub fn axis_names(&self) -> (String, String) {
+        let (Columns::Months { path, .. } | Columns::Steps { path, .. }) = &self.columns;
+        (plain(path), plain(&self.row_path))
+    }
+
     pub fn column_name(&self, column: usize) -> String {
         match &self.columns {
             Columns::Months { first, .. } => month_name(first + column as i64),
@@ -323,6 +336,10 @@ impl Table {
             block,
             &look.done,
         );
+        if look.done.load(Ordering::Relaxed) < stage::FRAMES {
+            // The light of a picture must be clean.
+            shot::wait(ui.ctx());
+        }
         self.show_scale(ui, &camera, half, max, grow);
         self.show_names(ui, area, &camera, half, pointed, grow);
 

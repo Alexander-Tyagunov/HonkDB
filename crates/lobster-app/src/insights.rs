@@ -79,14 +79,15 @@ pub fn causes(
         bars.truncate(TOP);
         bars.sort_by(|a, b| (b.1 * net.signum()).total_cmp(&(a.1 * net.signum())));
     }
-    let what = format!(
-        "Change of {} from {} to {}, by {}",
+    let change = format!(
+        "Change of {} from {} to {}",
         measure.name().to_lowercase(),
         month_name(months[0]),
-        month_name(months[1]),
-        plain(path)
+        month_name(months[1])
     );
-    Some(Chart { title, what, query, kind: Kind::Changes { bars, net } })
+    let axes = (plain(path), change);
+    let what = format!("{}, by {}", axes.1, axes.0);
+    Some(Chart { title, what, query, axes, kind: Kind::Changes { bars, net } })
 }
 
 fn split(snapshot: &Snapshot, query: &str, last: i64) -> Option<Split> {
@@ -146,6 +147,10 @@ pub fn share(
         title: format!("The top 20% of {target} make {} of the total", percent(fifth)),
         what: format!("Share of {}, from the largest of the {target}", lower(measure)),
         query,
+        axes: (
+            format!("part of the {target} in percent"),
+            format!("part of {} in percent", lower(measure)),
+        ),
         kind: Kind::Share { points, of: target },
     })
 }
@@ -212,10 +217,12 @@ pub fn weekdays(
     let days = f64::from(counts.iter().sum::<u32>());
     let total: f64 = bars.iter().zip(counts).map(|(b, count)| b.1 * f64::from(count)).sum();
     let (answer, title) = unusual_day(&bars, total / days);
+    let axes = (format!("weekday of {}", plain(date)), format!("{} on a mean day", measure.name()));
     Some(Chart {
         title,
-        what: format!("{} on a mean day, by weekday of {}", measure.name(), plain(date)),
+        what: format!("{}, by {}", axes.1, axes.0),
         query,
+        axes,
         kind: Kind::Columns { bars: bars.to_vec(), answer },
     })
 }

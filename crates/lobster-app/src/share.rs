@@ -1,0 +1,243 @@
+//! The export of a chart: a picture, a drawing or its numbers.
+//!
+//! The dialog lists the fields that leave the database. A file has only what the chart shows.
+
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{Context, Id, Ui};
+use egui_phosphor::regular as icon;
+use lobster_core::Value;
+use lobster_plot::{Numbers, Shape, Table, file_name, scale, svg};
+
+use crate::export::save_as;
+use crate::task::{Task, finished};
+use crate::theme::{note, palette, title};
+use crate::ui::{Look, button, caption, dialog, problem, tabs};
+use crate::{paint, shot};
+
+/// The size of an SVG file. A program can show it larger without a loss.
+const SVG: (u32, u32) = (960, 540);
+const WIDTH: f32 = 560.0;
+
+/// A chart that a person wants to export.
+pub struct Picture {
+    /// The place on the screen, see [`shot::frame`].
+    pub id: Id,
+    pub title: String,
+    pub data: Data,
+}
+
+/// The numbers of a chart.
+pub enum Data {
+    /// A flat chart.
+    Flat(Shape),
+    /// The same for a 3D view, which has no drawing without its angle.
+    Solid(Shape),
+    /// One row for each point of a 3D view.
+    Points(Table),
+}
+
+/// The name of a chart on the screen.
+pub fn picture_id(title: &str, query: &str) -> Id {
+    Id::unique(("picture", title, query))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileType {
+    Png,
+    Svg,
+    Csv,
+}
+
+impl FileType {
+    fn end(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Svg => "svg",
+            Self::Csv => "csv",
+        }
+    }
+}
+
+/// The dialog.
+pub struct ShareView {
+    picture: Picture,
+    /// The names of all fields in the files.
+    fields: Vec<String>,
+    pub file: FileType,
+    pub numbers: Numbers,
+    saving: Option<Task<Result<String, String>>>,
+    error: Option<String>,
+}
+
+/// What the dialog wants after a frame.
+pub enum Outcome {
+    Open,
+    Closed,
+    /// The file is there. The text says so.
+    Saved(String),
+}
+
+impl Picture {
+    fn table(&self, numbers: Numbers) -> Table {
+        match &self.data {
+            Data::Flat(shape) | Data::Solid(shape) => shape.table(numbers),
+            Data::Points(table) if numbers == Numbers::Exact => table.clone(),
+            Data::Points(table) => {
+                let mut table = table.clone();
+                for value in table.rows.iter_mut().flatten() {
+                    if let Value::Float(number) = value {
+                        *number = scale::rounded(*number);
+                    }
+                }
+                table
+            }
+        }
+    }
+
+    fn fields(&self) -> Vec<String> {
+        let names = |table: &Table| table.columns.iter().map(|c| c.name.clone()).collect();
+        match &self.data {
+            Data::Flat(shape) | Data::Solid(shape) => names(&shape.table(Numbers::Shown)),
+            Data::Points(table) => names(table),
+        }
+    }
+}
+
+impl ShareView {
+    pub fn new(picture: Picture) -> Self {
+        Self {
+            fields: picture.fields(),
+            picture,
+            file: FileType::Png,
+            numbers: Numbers::Shown,
+            saving: None,
+            error: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.saving.is_none()
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) -> Outcome {
+        match finished(&mut self.saving) {
+            Some(Ok(message)) => return Outcome::Saved(message),
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        let shown = dialog(ui.ctx(), "share").show(ui.ctx(), |ui| {
+            ui.set_width(WIDTH.min(ui.ctx().content_rect().width() - 80.0));
+            self.show_content(ui)
+        });
+        // The dialog must not close while it writes a file.
+        if shown.should_close() && self.saving.is_none() { Outcome::Closed } else { shown.inner }
+    }
+
+    fn show_content(&mut self, ui: &mut Ui) -> Outcome {
+        let p = palette(ui);
+        ui.label(title("Export a chart", 22.0));
+        ui.label(note(&self.picture.title, p));
+        ui.add_space(6.0);
+        let mut files = vec![(FileType::Png, icon::FILE_PNG, "Picture")];
+        if let Data::Flat(_) = self.picture.data {
+            files.push((FileType::Svg, icon::FILE_SVG, "Drawing"));
+        }
+        files.push((FileType::Csv, icon::FILE_CSV, "Numbers"));
+        tabs(ui, "share file", &files, &mut self.file);
+        ui.add_space(8.0);
+        match (self.file, &self.picture.data) {
+            (FileType::Png, Data::Flat(_)) => {
+                ui.label("A PNG file with the chart as it is in the window now.");
+            }
+            (FileType::Png, _) => {
+                ui.label("A PNG file with the view from its angle in the window now.");
+            }
+            (FileType::Svg, Data::Flat(shape)) => {
+                ui.label("An SVG file. It stays sharp at each size.");
+                paint::show(ui, shape, "share", 240.0);
+            }
+            _ => {
+                ui.label("A CSV file with one row for each number of the chart.");
+                let rounded = "Rounded numbers, as the chart shows them";
+                ui.radio_value(&mut self.numbers, Numbers::Shown, rounded);
+                ui.radio_value(&mut self.numbers, Numbers::Exact, "Exact numbers");
+                if let Some(text) = self.numbers.note() {
+                    ui.label(note(format!("{text}."), p));
+                }
+            }
+        }
+        ui.add_space(10.0);
+        caption(ui, "These fields leave the database");
+        ui.label(self.fields.join(", "));
+        ui.label(note("Everyone who gets the file can read them.", p));
+        if let Some(error) = &self.error {
+            problem(ui, error);
+        }
+        ui.add_space(12.0);
+        self.show_buttons(ui)
+    }
+
+    fn show_buttons(&mut self, ui: &mut Ui) -> Outcome {
+        if self.saving.is_some() {
+            ui.spinner();
+            return Outcome::Open;
+        }
+        let mut outcome = Outcome::Open;
+        ui.horizontal(|ui| {
+            if button(ui, icon::EXPORT, "Save the file", Look::Main).clicked()
+                && let Some(path) = self.ask_path()
+            {
+                outcome = self.save(ui.ctx(), path);
+            }
+            if button(ui, "", "Cancel", Look::Ghost).clicked() {
+                outcome = Outcome::Closed;
+            }
+        });
+        outcome
+    }
+
+    fn ask_path(&self) -> Option<PathBuf> {
+        let end = self.file.end();
+        let dialog = rfd::FileDialog::new().add_filter(end, &[end]);
+        // The dialog asks before it gives the name of a file that is there.
+        dialog.set_file_name(file_name(&self.picture.title, end)).save_file()
+    }
+
+    /// Writes the file at `path`. A PNG file needs the window, so the dialog closes before it.
+    pub fn save(&mut self, ctx: &Context, path: PathBuf) -> Outcome {
+        self.error = None;
+        match (self.file, &self.picture.data) {
+            (FileType::Png, _) => {
+                shot::start(ctx, self.picture.id, path);
+                return Outcome::Closed;
+            }
+            (FileType::Svg, Data::Flat(shape)) => {
+                let text = svg(shape, SVG.0, SVG.1);
+                self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
+            }
+            _ => {
+                let table = self.picture.table(self.numbers);
+                self.saving = Some(Task::start(ctx, move || {
+                    let rows = |file: File| table.write_csv(BufWriter::new(file));
+                    save_as(&path, |file| rows(file).map_err(|e| e.to_string()))?;
+                    Ok(saved(&path))
+                }));
+            }
+        }
+        Outcome::Open
+    }
+}
+
+/// Writes a complete file, and says so.
+pub fn write(path: &Path, bytes: &[u8]) -> Result<String, String> {
+    save_as(path, |mut file: File| file.write_all(bytes).map_err(|e| e.to_string()))?;
+    Ok(saved(path))
+}
+
+fn saved(path: &Path) -> String {
+    format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy())
+}

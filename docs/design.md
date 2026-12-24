@@ -129,3 +129,19 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - More than 5,000 records open as stacks, because a cloud of them hides its inside.
 - 3D is a view of records and not a decoration of a number: each point is one record. The stacks
   are a count that you can count.
+
+## Plots and exports
+
+- The Charts page chooses its charts. On the Plot page, a person does. It starts with a suggestion,
+  and a new kind keeps the settings that fit.
+- A plot that does not fit is not drawn. The page says why, and what to change.
+- `lobster-plot` has the rules, the places of all marks and the round numbers. The window and an SVG
+  file use the same places, so they cannot show different things.
+- Bars and areas start at zero. There is never a second scale. At most 8 series and 6 slices: the
+  rest becomes "Other", and only for a sum or a count.
+- Every chart has the button **Export this chart**: a picture (PNG), a drawing (SVG, for flat
+  charts) and the numbers (CSV). The dialog lists the fields that leave the database.
+- A PNG file is the chart in the window, with the angle of a 3D view. During the picture, the chart
+  has no buttons and no hint. The app waits until its light is clean and nothing is over it.
+- A drawing has one form for each kind of numbers: upright bars, a line, or a table of colors. The
+  dialog shows it before the export.

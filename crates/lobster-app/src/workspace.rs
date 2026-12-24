@@ -23,6 +23,7 @@ use crate::record::RecordPanel;
 use crate::records::Records;
 use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
+use crate::share::{self, ShareView};
 use crate::theme::{NIGHT, at_night, palette, title};
 use crate::ui::{Look, button, caption, heading, icon_button, is_narrow, nav, tabs};
 use crate::zones::Zones;
@@ -38,6 +39,7 @@ pub struct Workspace {
     pub query: QueryView,
     pub import: Import,
     pub export: Option<ExportView>,
+    pub share: Option<ShareView>,
     pub history: HistoryView,
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
@@ -82,6 +84,7 @@ impl Workspace {
             query: QueryView::default(),
             import: Import::default(),
             export: None,
+            share: None,
             history: HistoryView::default(),
             record: None,
             new_collection: None,
@@ -129,8 +132,9 @@ impl Workspace {
                 self.view = View::Query;
             }
             Action::Export(query) => self.export = Some(ExportView::new(query)),
+            Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
             // The app handles these.
-            Action::Changed(_) | Action::Close | Action::Upgrade => {}
+            Action::Changed(_) | Action::Saved(_) | Action::Close | Action::Upgrade => {}
         }
     }
 
@@ -206,6 +210,16 @@ impl Workspace {
                 Outcome::Done(action) => {
                     actions.push(action);
                     self.export = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.share {
+            match dialog.show(ui) {
+                share::Outcome::Open => {}
+                share::Outcome::Closed => self.share = None,
+                share::Outcome::Saved(message) => {
+                    actions.push(Action::Saved(message));
+                    self.share = None;
                 }
             }
         }

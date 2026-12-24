@@ -24,6 +24,8 @@ pub struct Chart {
     /// What the chart shows.
     pub what: String,
     pub query: String,
+    /// The names of the two axes, for a file.
+    pub axes: (String, String),
     pub kind: Kind,
 }
 
@@ -100,6 +102,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             title: time.answer(),
             what: format!("{what} by month of {}", field.name),
             query,
+            axes: (format!("month of {}", plain(&field.name)), what.clone()),
             kind: Kind::Time(time),
         });
         charts.extend(causes);
@@ -122,9 +125,10 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         {
             bars.truncate(TOP);
             let title = lead(&bars, total);
-            let what = format!("{what} by {}", plain(&path));
+            let axes = (plain(&path), what.clone());
+            let what = format!("{what} by {}", axes.0);
             let query = format!("{query} | sort -n");
-            charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
+            charts.push(Chart { title, what, query, axes, kind: Kind::Bars { bars, total } });
         }
     }
     for field in &schema.fields {
@@ -135,8 +139,9 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
             && has_signal(&bars)
         {
             let title = lead(&bars, total);
-            let what = format!("{what} by {}, top {TOP}", plain(&field.name));
-            charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
+            let axes = (plain(&field.name), what.clone());
+            let what = format!("{what} by {}, top {TOP}", axes.0);
+            charts.push(Chart { title, what, query, axes, kind: Kind::Bars { bars, total } });
         }
     }
     for field in &schema.fields {
@@ -154,7 +159,8 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         {
             let title = format!("Half are between {} and {}", short(low), short(high));
             let what = format!("Records by {}", field.name);
-            charts.push(Chart { title, what, query, kind });
+            let axes = (plain(&field.name), Measure::Count.name());
+            charts.push(Chart { title, what, query, axes, kind });
         }
     }
     let table = relief::select(snapshot, schema, measure);

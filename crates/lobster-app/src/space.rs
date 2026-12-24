@@ -3,18 +3,21 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align2, ComboBox, CursorIcon, FontId, Id, Rect, Response, Sense, TextFormat, Ui, UiBuilder,
-    pos2, text::LayoutJob, vec2,
+    Align, Align2, ComboBox, CursorIcon, FontId, Id, Layout as UiLayout, Rect, Response, Sense,
+    TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, Date, ID, QueryOptions, Snapshot, Type, Value};
 
 use crate::app::Action;
 use crate::charts::{categories, or_empty};
+use crate::files;
 use crate::grid::{self, record_name, with_separators};
 use crate::layout::{self, Axis, Data, Layout, Shape, View, random, ring_axes};
 use crate::scale::exact;
 use crate::scene::{self, Camera, Frame, Model, Vec3};
+use crate::share::{self, Picture};
+use crate::shot;
 use crate::task::{Task, finished};
 use crate::theme::{Palette, is_motion_reduced, note, palette, strong, title};
 use crate::ui::{chip, floating, icon_button, tabs};
@@ -111,9 +114,12 @@ impl Space {
             area,
             lens: Camera::LENS,
         };
-        let action = self.point_at(ui, &response, &camera, now, snapshot);
+        let mut action = self.point_at(ui, &response, &camera, now, snapshot);
         self.draw(ui, area, camera, now);
-        let (moved, reload) = self.show_controls(ui, area);
+        // A picture has the legend and not the controls.
+        let is_picture = shot::is_of(ui.ctx(), self.picture_id());
+        let (moved, reload) =
+            if is_picture { (false, false) } else { self.show_controls(ui, area, &mut action) };
         self.show_legend(ui, area);
         if reload || (self.changed_at.is_none() && self.loading.is_none()) {
             let (db, query) = (db.clone(), self.query());
@@ -155,6 +161,7 @@ impl Space {
             }
         }
         if self.now != self.goal {
+            shot::wait(ui.ctx());
             ui.ctx().request_repaint();
         }
     }
@@ -208,6 +215,7 @@ impl Space {
         let p = palette(ui);
         let progress = self.progress(now);
         if progress < 1.0 {
+            shot::wait(ui.ctx());
             ui.ctx().request_repaint();
         }
         let wanted = (self.far(), p.is_dark);
@@ -321,10 +329,38 @@ impl Space {
         response.clicked().then_some(Action::ShowRecord { collection, id })
     }
 
+    /// The name of this view for a picture.
+    pub fn picture_id(&self) -> Id {
+        share::picture_id("records", &self.collection)
+    }
+
+    fn picture(&self) -> Picture {
+        let axes: Vec<_> =
+            self.axes.iter().enumerate().filter(|(i, _)| self.has_axis(*i)).collect();
+        let points = files::of_points(&self.data, &axes, self.color.as_deref(), self.group);
+        let title = format!("Records of {}", self.collection);
+        Picture { id: self.picture_id(), title, data: share::Data::Points(points) }
+    }
+
+    /// Returns `true` when the layout shows the axis.
+    fn has_axis(&self, i: usize) -> bool {
+        match self.layout {
+            Layout::Space => true,
+            Layout::Stacks => i == 0,
+            Layout::Flat => i < 2,
+            Layout::Ring => ring_axes(&self.axes).is_some_and(|(a, b)| i == a || i == b),
+        }
+    }
+
     /// Returns two answers: the layout changed, and the data must load again.
-    fn show_controls(&mut self, ui: &mut Ui, area: Rect) -> (bool, bool) {
+    fn show_controls(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        action: &mut Option<Action>,
+    ) -> (bool, bool) {
         let (mut moved, mut reload) = (false, false);
-        let place = Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(60.0, 14.0));
+        let place = Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(100.0, 14.0));
         ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
             floating(ui, |ui| {
                 // Each layout is there only when the collection has enough fields for it.
@@ -348,14 +384,21 @@ impl Space {
             });
         });
         let corner =
-            Rect::from_min_size(pos2(area.right() - 46.0, area.top() + 14.0), vec2(32.0, 32.0));
+            Rect::from_min_size(pos2(area.right() - 86.0, area.top() + 14.0), vec2(72.0, 32.0));
         ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
-            if icon_button(ui, icon::ARROWS_IN, "Back to the first view").clicked() {
-                // The short way round.
-                let turns = std::f32::consts::TAU;
-                self.now[0] = (self.now[0] + turns / 2.0).rem_euclid(turns) - turns / 2.0;
-                self.goal = self.layout.view();
-            }
+            ui.with_layout(UiLayout::right_to_left(Align::Min), |ui| {
+                if icon_button(ui, icon::ARROWS_IN, "Back to the first view").clicked() {
+                    // The short way round.
+                    let turns = std::f32::consts::TAU;
+                    self.now[0] = (self.now[0] + turns / 2.0).rem_euclid(turns) - turns / 2.0;
+                    self.goal = self.layout.view();
+                }
+                if !self.data.ids.is_empty()
+                    && icon_button(ui, icon::EXPORT, "Export this chart").clicked()
+                {
+                    *action = Some(Action::Share(Box::new(self.picture())));
+                }
+            });
         });
         (moved, reload)
     }
@@ -364,16 +407,9 @@ impl Space {
     fn show_pickers(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         let p = palette(ui);
-        // A layout shows only the axes that it uses.
-        let ring = ring_axes(&self.axes);
         for (i, name) in ["Across", "Up", "Deep"].into_iter().enumerate() {
-            let is_used = match self.layout {
-                Layout::Space => true,
-                Layout::Stacks => i == 0,
-                Layout::Flat => i < 2,
-                Layout::Ring => ring.is_some_and(|(date, value)| i == date || i == value),
-            };
-            if !is_used {
+            // A layout shows only the axes that it uses.
+            if !self.has_axis(i) {
                 continue;
             }
             let axis = &mut self.axes[i];

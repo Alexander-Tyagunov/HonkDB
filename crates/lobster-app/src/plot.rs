@@ -12,6 +12,8 @@ use crate::app::Action;
 use crate::grid::{self, Grid};
 use crate::paint;
 use crate::plot_controls as controls;
+use crate::share::{Data, Picture, picture_id};
+use crate::shot;
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{icon_button, problem};
@@ -129,15 +131,17 @@ impl PlotView {
             ui.spinner();
             return None;
         };
-        let action = show_head(ui, drawn, &mut self.is_table, self.loading.is_some());
-        ui.add_space(8.0);
-        if self.is_table {
-            show_table(ui, snapshot, &drawn.table);
-        } else {
-            let height = ui.available_height().max(220.0);
-            paint::show(ui, &drawn.shape, &drawn.query, height);
-        }
-        action
+        shot::frame(ui, picture_id(&drawn.shape.title, &drawn.query), |ui| {
+            let action = show_head(ui, drawn, &mut self.is_table, self.loading.is_some());
+            ui.add_space(8.0);
+            if self.is_table {
+                show_table(ui, snapshot, &drawn.table);
+            } else {
+                let height = ui.available_height().max(220.0);
+                paint::show(ui, &drawn.shape, &drawn.query, height);
+            }
+            action
+        })
     }
 
     fn start(&mut self, ui: &Ui, db: &Database, plot: Plot, checked: Result<(), InputError>) {
@@ -210,12 +214,16 @@ fn show_head(ui: &mut Ui, drawn: &Drawn, is_table: &mut bool, is_loading: bool) 
     let mut action = None;
     let head = ui.horizontal(|ui| {
         ui.set_min_height(32.0);
-        ui.set_max_width(ui.available_width() - 80.0);
+        ui.set_max_width(ui.available_width() - 120.0);
         ui.label(title(&drawn.shape.title, 20.0));
         if is_loading {
             ui.spinner();
         }
     });
+    let id = picture_id(&drawn.shape.title, &drawn.query);
+    if shot::is_of(ui.ctx(), id) {
+        return None;
+    }
     let mut corner = head.response.rect;
     corner.max.x = ui.max_rect().right();
     ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
@@ -230,6 +238,12 @@ fn show_head(ui: &mut Ui, drawn: &Drawn, is_table: &mut bool, is_loading: bool) 
             };
             if icon_button(ui, sign, name).clicked() {
                 *is_table = !*is_table;
+            }
+            if icon_button(ui, icon::EXPORT, "Export this chart").clicked() {
+                // A picture has the plot, and a table has a file type of its own.
+                *is_table = false;
+                let (title, data) = (drawn.shape.title.clone(), Data::Flat(drawn.shape.clone()));
+                action = Some(Action::Share(Box::new(Picture { id, title, data })));
             }
         });
     });

@@ -12,6 +12,8 @@ use eframe::egui::{
 };
 use egui_phosphor::Variant;
 
+use crate::shot;
+
 /// The colors of one theme.
 pub struct Palette {
     pub is_dark: bool,
@@ -302,6 +304,7 @@ pub fn glide(ctx: &Context, id: Id, target: f32) -> f32 {
     if is_motion_reduced(ctx) || (target - now).abs() < 0.002 {
         now = target;
     } else {
+        shot::wait(ctx);
         ctx.request_repaint();
     }
     ctx.data_mut(|d| d.insert_temp(id, now));
@@ -322,6 +325,7 @@ pub fn appear(ctx: &Context, id: Id, seconds: f32) -> f32 {
     let start = ctx.data_mut(|d| *d.get_temp_mut_or(id.with("appear"), now));
     let t = ((now - start) as f32 / seconds).clamp(0.0, 1.0);
     if t < 1.0 {
+        shot::wait(ctx);
         ctx.request_repaint();
     }
     1.0 - (1.0 - t).powi(3)
