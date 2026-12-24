@@ -2,13 +2,15 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hyper::HeaderMap;
 use hyper::header;
 use hyper::http::uri::Authority;
 use hyper::{Uri, header::HeaderValue};
+
+use super::tls::Tls;
 
 /// The wrong tokens that one network can send at once, and in each second after that.
 const TRIES: f64 = 20.0;
@@ -23,11 +25,19 @@ const MAX_NETWORKS: usize = 4096;
 /// The names that a client can use for the server. A page in a browser can make its own name point
 /// to this computer, and then its requests have that name here.
 #[derive(Default)]
-pub struct Hosts(Vec<String>);
+pub struct Hosts {
+    names: Vec<String>,
+    /// The port of a server that listens on this computer itself. Then `localhost` with this port
+    /// is a name for it.
+    pub local_port: Option<u16>,
+    /// The names in the certificate are names of the server.
+    pub tls: Option<Arc<Tls>>,
+}
 
 impl Hosts {
     pub fn new(names: impl IntoIterator<Item = String>) -> Self {
-        Self(names.into_iter().map(|name| plain(&name)).collect())
+        let names = names.into_iter().map(|name| plain(&name)).collect();
+        Self { names, ..Self::default() }
     }
 
     /// `local` is the address of this side of the connection.
@@ -45,16 +55,21 @@ impl Hosts {
     }
 
     fn knows(&self, name: &Authority, local: Option<IpAddr>) -> bool {
-        let name = plain(name.host());
-        let address = name.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>();
-        match address.map(|address| address.to_canonical()) {
-            Ok(address) => {
-                address.is_loopback()
-                    || local.is_some_and(|local| local.to_canonical() == address)
-                    || self.0.contains(&name)
-            }
-            Err(_) => self.0.contains(&name),
+        if name.host().eq_ignore_ascii_case("localhost")
+            && self.local_port.is_some()
+            && name.port_u16() == self.local_port
+        {
+            return true;
         }
+        let name = plain(name.host());
+        let bare = name.trim_start_matches('[').trim_end_matches(']');
+        let is_address = bare.parse::<IpAddr>().is_ok_and(|address| {
+            let address = address.to_canonical();
+            address.is_loopback() || local.is_some_and(|local| local.to_canonical() == address)
+        });
+        is_address
+            || self.names.contains(&name)
+            || self.tls.as_ref().is_some_and(|tls| tls.has_name(bare))
     }
 }
 
@@ -158,7 +173,8 @@ mod tests {
 
     #[test]
     fn only_a_known_name_is_a_host() {
-        let hosts = Hosts::new(["DB.example".into(), "10.0.0.7".into()]);
+        let mut hosts = Hosts::new(["DB.example".into(), "10.0.0.7".into()]);
+        hosts.local_port = Some(7600);
         let local = Some("192.0.2.1".parse().unwrap());
         let allow = |uri: &str, names: &[&str]| {
             let mut headers = HeaderMap::new();
@@ -176,6 +192,8 @@ mod tests {
             "db.example.:443",
             "10.0.0.7",
             "192.0.2.1:80",
+            "localhost:7600",
+            "LocalHost:7600",
         ] {
             assert!(allow("/", &[name]), "{name}");
         }
@@ -183,9 +201,12 @@ mod tests {
             "",
             "a",
             "a.example",
-            // A client must use the address.
             "localhost",
-            "localhost:7600",
+            "localhost:",
+            "localhost:7601",
+            "localhost.:7600",
+            "a.localhost:7600",
+            "x@localhost:7600",
             "localhost.a.example",
             "127.0.0.1.a.example",
             "db.example.org",
@@ -202,6 +223,10 @@ mod tests {
         assert!(!allow("/", &[]) && !allow("/", &["127.0.0.1", "127.0.0.1"]));
         assert!(allow("http://127.0.0.1/a", &["127.0.0.1"]));
         assert!(!allow("http://a.example/a", &["127.0.0.1"]));
+        // A server for other computers has no such name.
+        let mut headers = HeaderMap::new();
+        headers.append(header::HOST, HeaderValue::from_static("localhost:7600"));
+        assert!(!Hosts::default().allow(&"/".parse().unwrap(), &headers, local));
     }
 
     #[test]
