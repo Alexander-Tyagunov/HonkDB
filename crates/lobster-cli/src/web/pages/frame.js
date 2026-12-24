@@ -15,6 +15,9 @@ const REFRESH = [
   [10080, "Every week"],
 ];
 
+const OF_POINTS = "Each point is one record, so readers see single records.";
+const OF_VALUES = "Each lowest or highest value is from one record, so readers see values of single records.";
+
 /** The form. `job` has `of` and `plot`, as for the files of the plot, and `life` ends a download. */
 export function frameForm(title, { of, plot }, life) {
   const name = make("input", { type: "text", maxLength: MOST_TITLE, value: title.replace(/\p{Cc}/gu, "").slice(0, MOST_TITLE) });
@@ -64,7 +67,9 @@ export function frameForm(title, { of, plot }, life) {
     field("Title that other people see", name), field("The one website that can show it", website), field("New numbers", refresh),
     ...(plot.kind === "heatmap" ? [choice("Show the table as blocks in 3D", blocks)] : []),
     choice("Show only two digits of each number", rounded),
-    make("p", { className: "note", textContent: isPoints ? "Each point is one record, so readers see single records."
-      : "Groups with fewer than 5 records go into Other, or are not shown." }),
+    ...(isPoints ? [make("p", { className: "note", textContent: OF_POINTS })] : [
+      ...(["min", "max"].includes(plot.measure) ? [make("p", { className: "note", textContent: OF_VALUES })] : []),
+      make("p", { className: "note", textContent: "Groups with fewer than 5 records go into Other, or are not shown." }),
+    ]),
     problem, prepare, result);
 }

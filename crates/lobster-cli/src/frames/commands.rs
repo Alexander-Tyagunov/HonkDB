@@ -199,8 +199,8 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     line(format_args!("numbers: {numbers}"))?;
     line(format_args!("last day: {} (UTC)", day(rights.last_day)))?;
     line(format_args!("everybody with a pass from this website can see and copy these numbers"))?;
-    if shows.has_single_records()? {
-        line(format_args!("warning: each point is one record, so readers see single records"))?;
+    if let Some(warning) = shows.warning()? {
+        line(format_args!("warning: {warning}"))?;
     }
     line(format_args!(
         "warning: who compares two readings of the data can see what a new record added"

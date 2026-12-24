@@ -1,10 +1,31 @@
 //! What a person must know before the numbers of a plot leave the database.
 
-use crate::{Kind, Shape, cloud, scale};
+use crate::{Kind, Measure, Plot, Shape, cloud, scale};
 
 /// For each file, next to the names of its fields.
 pub const NOT_PROTECTED: &str = "Everyone who gets the file can read them, and the rights of \
     LobsterDB do not protect it. A group with only one record shows the value of this record.";
+
+/// For a live frame with a point for each record.
+pub const FRAME_OF_POINTS: &str = "Each point is one record, so readers see single records.";
+/// For a live frame with the lowest or the highest value of each group.
+pub const FRAME_OF_VALUES: &str =
+    "Each lowest or highest value is from one record, so readers see values of single records.";
+
+impl Plot {
+    /// Returns `true` when each number is the value of one record, and not of a group.
+    pub fn is_of_records(&self) -> bool {
+        self.frame_warning().is_some()
+    }
+
+    /// Says that a live frame shows single records, or gives `None` for groups of them.
+    pub fn frame_warning(&self) -> Option<&'static str> {
+        if matches!(self.kind, Kind::Scatter { .. }) {
+            return Some(FRAME_OF_POINTS);
+        }
+        matches!(self.measure, Measure::Min(_) | Measure::Max(_)).then_some(FRAME_OF_VALUES)
+    }
+}
 
 impl Shape {
     /// Says that a file has the values of single records, or gives `None` for groups of them.

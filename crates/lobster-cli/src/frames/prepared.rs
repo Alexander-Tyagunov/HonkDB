@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use lobster_plot::cloud::{Layout, ring_axes};
 use lobster_plot::settings::{LAYOUTS, find};
-use lobster_plot::{Kind, PREPARED_FORMAT, Plot, REFRESH};
+use lobster_plot::{FRAME_OF_POINTS, Kind, PREPARED_FORMAT, Plot, REFRESH};
 use serde::{Deserialize, Serialize};
 
 use super::website;
@@ -48,9 +48,9 @@ impl Shows {
         Ok(Some(plot))
     }
 
-    /// Returns `true` when each point stands for one record.
-    pub fn has_single_records(&self) -> Result<bool> {
-        Ok(self.plot()?.is_none_or(|plot| matches!(plot.kind, Kind::Scatter { .. })))
+    /// Says that readers see single records, or gives `None` for groups of them.
+    pub fn warning(&self) -> Result<Option<&'static str>> {
+        Ok(self.plot()?.map_or(Some(FRAME_OF_POINTS), |plot| plot.frame_warning()))
     }
 }
 

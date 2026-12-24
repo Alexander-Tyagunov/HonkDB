@@ -8,7 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{Label, RichText, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_plot::{Framed, Kind, Prepared, REFRESH, prepared_name, publish_command};
+use lobster_plot::{
+    FRAME_OF_POINTS, Framed, Kind, Prepared, REFRESH, prepared_name, publish_command,
+};
 
 use crate::share;
 use crate::theme::{note, palette};
@@ -102,15 +104,16 @@ impl FrameForm {
                     ui.checkbox(has_blocks, "Show the table as blocks in 3D");
                 }
                 ui.checkbox(is_rounded, "Show only two digits of each number");
-                if matches!(plot.kind, Kind::Scatter { .. }) {
-                    problem(ui, "Each point is one record, so readers see single records.");
-                } else {
+                if let Some(warning) = plot.frame_warning() {
+                    problem(ui, warning);
+                }
+                if !matches!(plot.kind, Kind::Scatter { .. }) {
                     let text = "Groups with fewer than 5 records go into Other, or are not shown.";
                     ui.label(note(text, palette(ui)));
                 }
             }
             Framed::Records { .. } => {
-                problem(ui, "Each point is one record, so readers see single records.");
+                problem(ui, FRAME_OF_POINTS);
             }
         }
     }

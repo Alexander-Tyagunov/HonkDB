@@ -7,8 +7,8 @@ use crate::plot::in_words;
 use crate::query::{COUNT, SPLIT, VALUE, X};
 use crate::small::{LEAST, hide, merge, split_counts};
 use crate::{
-    Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES,
-    Measure, Order, Plot, Result, Series, check,
+    Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES, Order,
+    Plot, Result, Series, check,
 };
 
 /// A plot that is ready to draw. Everything in it is part of the picture or of its notes.
@@ -212,8 +212,7 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         shown: 0,
         of: 0,
         without_x: Vec::new(),
-        is_of_records: matches!(plot.kind, Kind::Scatter { .. })
-            || matches!(plot.measure, Measure::Min(_) | Measure::Max(_)),
+        is_of_records: plot.is_of_records(),
     })
 }
 

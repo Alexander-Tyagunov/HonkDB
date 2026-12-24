@@ -66,7 +66,7 @@ pub use solid::{
 pub use svg::svg;
 pub use table::{Numbers, Table, sort_rows};
 pub use tip::{Tip, TipValue};
-pub use warning::NOT_PROTECTED;
+pub use warning::{FRAME_OF_POINTS, FRAME_OF_VALUES, NOT_PROTECTED};
 
 use lobster_core::InputError;
 

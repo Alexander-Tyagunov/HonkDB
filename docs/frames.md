@@ -162,7 +162,8 @@ reader first. `http://localhost` with a port does not have this problem.
   minute, deletes its numbers and reads new ones. An open page then asks for them, or clears itself.
 - **Small groups are not shown.** At each reading, a group with fewer than 5 records goes into "Other" or is hidden. So
   is a total from which somebody can calculate a hidden group. A plot of points and the 3D view of single records show
-  each record, and the command warns you.
+  each record. The lowest and the highest value of a group are each from one record. The command warns you of both before
+  it asks.
 - **A histogram tells a little about hidden values**, because the size of its steps depends on the smallest and the
   largest value.
 - **Two readings can tell what a new record added.** Select a longer time, or numbers with two digits, when this matters.

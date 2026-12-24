@@ -224,7 +224,8 @@ What it does not protect:
   program with the same token could.
 - After a change of only the condition of a role, a frame can show the earlier numbers for one more hour.
 - Who compares two readings of the data can see what a new record added. The steps of a histogram tell something about the
-  smallest and the largest value. A plot of points and the 3D view of single records show single records.
+  smallest and the largest value. A plot of points and the 3D view of single records show single records, and a
+  lowest or highest value is from one record. The command warns of this before it publishes.
 - While the program is stopped, another program on this computer can take its port and show a false chart.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.

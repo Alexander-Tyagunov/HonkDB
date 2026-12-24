@@ -194,6 +194,33 @@ fn the_web_app_prepares_what_the_command_reads() {
     assert!(page.contains(&format!("FORMAT = {};", lobster_plot::PREPARED_FORMAT)));
     let command = lobster_plot::publish_command("");
     assert!(page.contains(&command) && page.contains("lobster-frame-"));
+    for warning in [lobster_plot::FRAME_OF_POINTS, lobster_plot::FRAME_OF_VALUES] {
+        assert!(page.contains(warning), "{warning}");
+    }
+}
+
+#[test]
+fn the_command_warns_before_values_of_single_records() {
+    let warning = |shows: &Json| {
+        let file = prepared("Orders", shows);
+        read_prepared(&file).unwrap().shows.warning().unwrap()
+    };
+    let of = |measure: &str| {
+        let mut shows = bars();
+        shows["plot"]["measure"] = measure.into();
+        shows["plot"]["field"] = "total".into();
+        shows
+    };
+    assert_eq!(warning(&records()), Some(lobster_plot::FRAME_OF_POINTS));
+    let mut points = plot("points", Some("total"));
+    points["plot"]["y"] = "weight".into();
+    assert_eq!(warning(&points), Some(lobster_plot::FRAME_OF_POINTS));
+    for measure in ["min", "max"] {
+        assert_eq!(warning(&of(measure)), Some(lobster_plot::FRAME_OF_VALUES), "{measure}");
+    }
+    for shows in [bars(), of("sum"), of("avg")] {
+        assert_eq!(warning(&shows), None);
+    }
 }
 
 #[test]
