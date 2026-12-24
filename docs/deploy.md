@@ -76,23 +76,51 @@ sudo docker version --format '{{.Server.Version}}'
 ```
 
 ```bash
-curl http://127.0.0.1:7600/readyz
+curl --noproxy 127.0.0.1 http://127.0.0.1:7600/readyz
 ```
 
 ## 3. Make a token and connect
 
+On your computer, make a folder for tokens that only you can open:
+
 ```bash
-sudo docker exec lobster lobster token add /data/main.lobster laptop --role write
+mkdir -p ~/.lobster && chmod 700 ~/.lobster
 ```
 
-This is the only time that you see the token. On your computer, open a tunnel and keep it open:
+This makes a token on the machine and writes it directly to a new file on your computer. So the token is not on the
+screen, not in the history of the shell and not in the arguments of a program:
+
+```bash
+(umask 077 && set -C && f=~/.lobster/cloud.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'sudo docker exec lobster lobster token add /data/main.lobster laptop --role read')" && case "$token" in *[^0-9a-z_]*) false ;; lob_*) printf 'Authorization: Bearer %s\n' "$token" > "$f" ;; *) false ;; esac || { echo "No token was saved." >&2; false; })
+```
+
+The token can read the complete database, and ends after 90 days. [Tokens](server.md#tokens) shows the other roles.
+
+If the command says `No token was saved.`, look for the reason:
+
+- **The file exists already.** Then the command made no token and left the file as it is. Do not remove the token,
+  because the file can have it.
+- **The machine sent other text with the token**, for example from a login script. Then there is no new file, but the
+  machine has a token that nobody can use. Correct the script, remove the token, and run the command again.
+- **The connection stopped.** The token can exist on the machine. Remove it too, and run the command again.
+
+```bash
+ssh HOST 'sudo docker exec lobster lobster token remove /data/main.lobster laptop'
+```
+
+Open a tunnel and keep it open:
 
 ```bash
 ssh -N -L 7600:127.0.0.1:7600 HOST
 ```
 
-Now `http://127.0.0.1:7600` on your computer is the server. [The server](server.md) shows the requests
-and how to connect an agent.
+Now `http://127.0.0.1:7600` on your computer is the server. In another terminal:
+
+```bash
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/cloud.header"
+```
+
+[The server](server.md) shows the requests and how to connect an agent.
 
 ## 4. Back up each hour
 
@@ -115,7 +143,16 @@ sudo install -d -m 700 /etc/lobster && sudo install -m 600 /dev/null /etc/lobste
 ```
 
 ```bash
-echo "Authorization: Bearer $(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" | sudo tee /etc/lobster/backup.header >/dev/null
+token="$(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo tee /etc/lobster/backup.header >/dev/null; unset token
+```
+
+`--no-end` is for this one token, because a backup that stops after 90 days without a word is the larger danger. Only
+the role `admin` can make a backup, and it can also remove the history. So this file must stay with root.
+
+To change the token, remove it in the container. Then run the command above again, which replaces the text of the file:
+
+```bash
+sudo docker exec lobster lobster token remove /data/main.lobster backup
 ```
 
 Write `/etc/lobster/backup.conf`. The guide of your cloud has the line for `upload`. Then try it:
@@ -158,8 +195,10 @@ Delete that file when all is well. On a new machine, make new tokens: a backup h
 You need a name in DNS that points to the machine. Give the machine a fixed address first, or the name
 is wrong after a stop. The guide of your cloud has the commands for the firewall. Port 80 must be open to
 all addresses, because Let's Encrypt looks at it from several places before it gives a free certificate
-([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Open port 7600 only for the addresses that need
-it, if you know them.
+([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Only Certbot uses port 80, and only while it gets a
+certificate. At other times no program of this guide listens there. LobsterDB never does, so there is no redirect to HTTPS
+either. Install no web server on this machine. Open port 7600 only for the addresses that need
+it, and never for all addresses.
 
 Certbot asks for an e-mail address and shows its terms:
 
@@ -194,7 +233,16 @@ in the certificate, also when the firewall is closed:
 echo "127.0.0.1 db.example.com" | sudo tee -a /etc/hosts
 ```
 
-In `/etc/lobster/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`.
+In `/etc/lobster/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`, and try `sudo lobster-backup` again.
+
+Last, look from another computer whose address the firewall permits. This sends no token:
+
+```bash
+curl --noproxy '*' https://db.example.com:7600/readyz
+```
+
+It must show `ok`. With an error about the certificate, do not send a token, and never turn off the check of the
+certificate. Look at the name and at the files in `/srv/lobster/tls` first.
 
 ## 7. Upgrade
 
@@ -232,7 +280,8 @@ upload: one hour with the timer as it is.
 | --- | --- |
 | Steps 2, 3 and 5: the image, its start with these options, tokens, stop, restore | Ran in Docker on an ARM computer. The image for x86-64 was built there too, and started and stopped in emulation |
 | The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
-| Step 8 | Ran in Docker on an ARM computer: the script for the key, `key set`, the server after a stop by force, an encrypted backup, and a restore of a backup from before |
+| Step 8 | Ran in Docker on an ARM computer: the script for the key, `key set`, the server after a stop by force, an encrypted backup, and a restore of a backup from before. **Did not run:** the command that makes the key, and the last two parts, which delete the old copies and the key |
+| The token over SSH in step 3, a new token for the backup, the last check of step 6 | **Did not run** in this form |
 | The systemd units | `systemd-analyze verify` found nothing. They did not start on a real machine |
 | TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
 | The commands of a cloud, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
@@ -243,14 +292,17 @@ This is not necessary: the guides use an encrypted disk and encrypted storage fo
 when a copy of the disk or a backup goes to the wrong person, because the key is in neither of them. The
 [encryption](encryption.md) is experimental, so keep a backup without it until you trust it.
 
-Make a key on your computer. **Without it, nobody can read the database or its backups again.** Keep a
-copy, for example in your password manager:
+Make a key on your computer, in a folder that does not go into Git. **Without it, nobody can read the database or its
+backups again.**
 
 ```bash
-(umask 077 && openssl rand -hex 32 > lobster.key)
+(umask 077 && openssl rand -hex 32 | tr -d '\n' > lobster.key)
 ```
 
-Put it in the secret store of your cloud and write `/etc/lobster/key.conf`, as the guide of your cloud shows:
+The key has 64 digits. Save a copy in your password manager. Keep the file `lobster.key` until the
+[last step](#delete-the-key-from-your-computer).
+
+Put the key in the secret store of your cloud and write `/etc/lobster/key.conf`, as the guide of your cloud shows:
 [AWS](deploy-aws.md#encrypt-the-database), [Google Cloud](deploy-gcp.md#encrypt-the-database) or
 [Azure](deploy-azure.md#encrypt-the-database). Copy `deploy/` to the machine, as in step 4. Then the machine
 gets the key at each start, before Docker, and keeps it only in memory:
@@ -279,8 +331,65 @@ Start the server again with the command of step 2, and these additions before th
 - `-e LOBSTER_KEY_FILE=/key/key`
 
 `restore` in step 5 needs the same two additions for a backup from now on. A backup from before is not
-encrypted: restore it **without** them, and then run the command `key set` again. When all is well, delete
-`/srv/lobster/data/main.lobster.before-upgrade`, which is **not** encrypted.
+encrypted: restore it **without** them, and then run the command `key set` again.
 
-The backups from before stay in the bucket until your rule for old backups deletes them. For secret data,
-delete them now, with all their versions. The machine cannot do that, so use your own account.
+### Delete the copies without encryption
+
+The machine still has the database from before, and up to three backups from before. They are **not** encrypted. Do
+these steps in this order, so that you always have a copy that opens.
+
+1. Make a new backup, which is encrypted. The command shows its name:
+
+```bash
+sudo lobster-backup
+```
+
+2. Check that this backup opens with the key. Write its name for `NEW`:
+
+```bash
+sudo docker run --rm -v /srv/lobster/backups:/backups --mount type=bind,src=/run/lobster,dst=/key,readonly -e LOBSTER_KEY_FILE=/key/key lobsterdb check /backups/NEW.lobster
+```
+
+3. Go on only when it says `no damage`. Then show all copies on the machine. The names of the backups have their time:
+
+```bash
+sudo ls -l /srv/lobster/backups /srv/lobster/data
+```
+
+4. Delete each backup that is older than `NEW`, one by one, and the database from before. Nobody can undo this:
+
+```bash
+sudo rm -i /srv/lobster/backups/OLD.lobster
+```
+
+```bash
+sudo rm -i /srv/lobster/data/main.lobster.before-upgrade
+```
+
+If there is a file `main.lobster.before-restore` from step 5, delete it in the same way.
+
+The backups from before also stay in the storage of the cloud until your rule for old backups deletes them. For secret
+data, delete them now, with all their versions. **First look for `NEW` in the storage of the cloud.** It must be there
+with the same size as on the machine. The machine cannot delete there, so use your own account. The disk of the
+cloud can have deleted data in its own copies, such as snapshots, so look for these too.
+
+### Delete the key from your computer
+
+The key is now in two places: the secret store and your password manager. Check both before you delete the file.
+
+1. **The secret store:** the server and the check of the backup used the key from there. So go on only when both work.
+2. **The password manager:** run this on your computer, paste the key from the password manager and press Enter. It
+   compares it with the key on the machine, and shows neither of them:
+
+```bash
+IFS= read -rs COPY && printf '%s' "$COPY" | ssh HOST 'k=$(sudo cat /run/lobster/key) && test -n "$k" && test "$(cat)" = "$k" && echo "the same key" || echo "NOT the same key"'; unset COPY
+```
+
+3. Only when it says `the same key`, delete the file:
+
+```bash
+rm -i lobster.key
+```
+
+This does not delete the key from the backups of your computer, such as Time Machine, or from a folder that a cloud
+service copies. Delete it there too. If you cannot, protect these copies like the key itself.

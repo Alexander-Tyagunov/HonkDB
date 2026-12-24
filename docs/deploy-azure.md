@@ -14,8 +14,19 @@ all steps in one terminal, because they use these names. The name of a storage a
 of Azure and has 3 to 24 small letters and digits, so choose your own:
 
 ```bash
-export RG=lobster LOCATION=eastus ACCOUNT=mylobster4711 MY_IP=$(curl -s https://checkip.amazonaws.com)
+export RG=lobster LOCATION=eastus ACCOUNT=mylobster4711
 ```
+
+The firewall needs the IPv4 address of your internet connection. This asks for it, and accepts only one IPv4 address:
+
+```bash
+unset MY_IP
+IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
+case "$IP" in 0.0.0.0 | *[^0-9.]*) IP= ;; esac
+if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
+```
+
+Look at the address before you go on. Without a correct one, the firewall commands below stop with an error, because of `:?`.
 
 ```bash
 az group create --name $RG --location $LOCATION
@@ -32,7 +43,7 @@ az network nsg create --resource-group $RG --name lobster
 ```
 
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name ssh --priority 100 --source-address-prefixes $MY_IP/32 --destination-port-ranges 22 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name lobster --name ssh --priority 100 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 22 --protocol Tcp --access Allow
 ```
 
 ## 2. The machine
@@ -57,6 +68,11 @@ az vm create --resource-group $RG --name lobster --location $LOCATION --image Ca
 
 ([vm create](https://learn.microsoft.com/en-us/cli/azure/vm)). The answer has `publicIpAddress`. The SSH name is
 `ubuntu@` and this address.
+
+**A limit of this guide:** each program on the machine can use the identity of the machine, also a program in a container.
+So someone who takes over a container can read and replace the backups, and read the key of step 8. Microsoft names
+[rules of a local firewall](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) against
+this, but this guide has no rule that was tested. Run no other containers on this machine.
 
 ## 3. The data disk
 
@@ -134,16 +150,50 @@ az storage account management-policy create --account-name $ACCOUNT --resource-g
 
 ## 5. The upload
 
-On the machine, install the Azure CLI
+On the machine, install the Azure CLI from the package source of Microsoft
 ([source](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux?pivots=apt)) and sign in with the
 identity of the machine
 ([identity](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-managed-identity)):
 
 ```bash
-curl -fsSL 'https://azurecliprod.blob.core.windows.net/$root/deb_install.sh' | sudo bash
+sudo install -d -m 755 /etc/apt/keyrings && sudo curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o /etc/apt/keyrings/microsoft.asc
 ```
 
-Write `/etc/lobster/backup.conf` as root, with the name of your account:
+Look at the key before you go on:
+
+```bash
+gpg --show-keys --with-fingerprint /etc/apt/keyrings/microsoft.asc
+```
+
+- **It must show exactly one key**, thus one line that starts with `pub`. A changed file can have the correct key and a
+  second one, and `apt` would trust both.
+- Its fingerprint must be `BC52 8686 B50D 79E3 39D3 721C EB3E 94AD BE12 29CF`.
+
+If one of them is different, delete the file and stop.
+
+Two pages of Microsoft are the source, and both were read on 2026-12-24. The install guide above uses the file
+`microsoft.asc` for this package source, and its list has Ubuntu 24.04. The
+[page about the keys](https://learn.microsoft.com/en-us/linux/packages) has the fingerprint of that file. It does not
+name the Azure CLI. Microsoft also has a newer key for other package sources, so look at both pages again before you start.
+
+```bash
+printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\nSuites: noble\nComponents: main\nSigned-By: /etc/apt/keyrings/microsoft.asc\n' | sudo tee /etc/apt/sources.list.d/azure-cli.sources
+```
+
+```bash
+sudo apt-get update && sudo apt-get install -y azure-cli
+```
+
+`noble` is Ubuntu 24.04. With `Signed-By`, `apt` accepts from this source only lists that this key signed, and it compares
+each package with the checksum in the list. This does not protect you from a wrong key, so compare the fingerprint.
+
+Make the folder for the settings, which only root can open:
+
+```bash
+sudo install -d -o root -g root -m 700 /etc/lobster
+```
+
+Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your account:
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups
@@ -165,14 +215,18 @@ Continue with step 4 of [deploy.md](deploy.md). To restore, copy a backup with y
 
 Only for step 6 of [deploy.md](deploy.md). The address of the machine is fixed, because it is of the type
 Standard ([addresses](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses)).
-Use the addresses that need the server, and not `'*'`, for port 7600 if you can:
+Port 80 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For more
+computers, write their addresses after it, with a space between them. Do not open port 7600 with `'*'`:
 
 ```bash
 az network nsg rule create --resource-group $RG --nsg-name lobster --name certificate --priority 110 --source-address-prefixes '*' --destination-port-ranges 80 --protocol Tcp --access Allow
 ```
 
+Your address can have changed since the start of this page, so run the step that asks for it again just before you open
+port 7600.
+
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes '*' --destination-port-ranges 7600 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 7600 --protocol Tcp --access Allow
 ```
 
 ## Encrypt the database
