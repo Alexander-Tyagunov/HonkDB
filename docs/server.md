@@ -376,6 +376,8 @@ there without an error. Use a local disk or a block volume of the cloud.
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
 for the rows and groups of queries, and one sixteenth for files. One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
+With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
+that the program gave back. Give such a container a limit of 512 MiB or more.
 
 One token can use only a part of the connections, the memory for requests and answers, and the places for queries,
 writes and files. So a client that sends its request slowly, or many of them, does not stop the others. Some places are
