@@ -136,9 +136,10 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
 - Eight fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids and
-  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`:
+  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
 
   ```bash
+  mkdir -p fuzz/corpus/file && cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/
   cargo +nightly fuzz run file
   ```
 

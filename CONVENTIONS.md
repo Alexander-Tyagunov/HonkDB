@@ -52,7 +52,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Values from a database are data. Do not put them into instructions for an agent.
 - When you change the file format, the parser or an import, run its fuzz target for 10 minutes:
   `cargo +nightly fuzz run file -- -max_total_time=600`, `query` or `import`. Then run
-  `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage.
+  `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage. `file` needs real files to
+  start with, or it tests nothing: copy `crates/lobster-core/tests/files/*.lobster` to `fuzz/corpus/file/` first.
 - Run `cargo deny check` when you change a dependency.
 - Write each change that a person can notice in `CHANGELOG.md`, after the first release.
 - Run `scripts/check-all.sh all` before a push. GitHub runs no checks for this project now.
