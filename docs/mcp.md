@@ -52,7 +52,7 @@ Give an agent the smallest right that is sufficient:
 |---|---|---|
 | `describe` | `collection` | collections, fields, links, rules and counts as text. A schema of more than 40,000 bytes comes as a list of names. Then ask for one collection |
 | `query` | `query`, `params`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
-| `read_file` | `collection`, `id`, `field`, `from` | a file of a record, as text or base64. `next` is the `from` of the next part, or null |
+| `read_file` | `collection`, `id`, `field`, `from` | a file of a record, of at most 256 KiB, as text or base64. A long one comes in parts: `next` is the `from` of the next part, or null |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
 | `history` | `limit`, `before`, or `collection` and `id`, or `change` | who changed what |
 
@@ -105,7 +105,7 @@ get a wrong query, but `query` can never write, and the rights are the same.
 | Calls of one client | 10 in a second, with bursts of up to 60 |
 | Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
-| A part of a file | 256 KiB |
+| A file for `read_file` | 256 KiB. A larger one gives an error. Each part fits into an answer of 40,000 bytes |
 
 Over a limit of calls, the answer is an error that says so, and nothing runs.
 
