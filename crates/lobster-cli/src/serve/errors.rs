@@ -119,33 +119,49 @@ impl Problem {
     }
 }
 
-/// Reads the body of a request. The text of the library can repeat a value of the client, so an
-/// error has only the texts that name a part of the request.
-pub fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
-    let read = names::check(body).and_then(|()| serde_json::from_slice(body));
-    read.map_err(|error| {
-        let text = error.to_string();
-        let is_name = [
-            names::REPEATED,
-            "unknown field",
-            "missing field",
-            "duplicate field",
-            "unknown variant",
-        ]
-        .iter()
-        .any(|start| text.starts_with(start));
-        let message = if is_name {
-            format!("the request is not valid: {text}")
-        } else if error.is_data() {
-            let place = place(&error);
-            format!("a part of the request has the wrong type{place}")
-        } else {
-            format!("the request is not valid JSON{}", place(&error))
-        };
-        let mut problem = Problem::new(Code::INVALID_REQUEST, &message);
-        problem.detail = (!is_name).then_some(text);
-        Reply::problem(problem)
+/// Looks at the body of a request before a part of the server builds something from it. Returns the
+/// number of its values.
+pub fn check(body: &[u8]) -> Step<usize> {
+    names::check(body).map_err(|error| {
+        if names::is_too_large(&error) {
+            let message = format!("the request has {error}");
+            return Reply::error(Code::REQUEST_TOO_LARGE, &message)
+                .hint("send the parts in more than one request");
+        }
+        wrong(&error)
     })
+}
+
+/// Reads a body after [`check`].
+pub fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
+    serde_json::from_slice(body).map_err(|error| wrong(&error))
+}
+
+/// The text of the library can repeat a value of the client, so an error has only the texts that
+/// name a part of the request.
+fn wrong(error: &serde_json::Error) -> Reply {
+    let text = error.to_string();
+    let is_name = [
+        names::REPEATED,
+        "more than",
+        "unknown field",
+        "missing field",
+        "duplicate field",
+        "unknown variant",
+    ]
+    .iter()
+    .any(|start| text.starts_with(start));
+    let message = if is_name {
+        format!("the request is not valid: {text}")
+    } else if error.is_data() {
+        let place = place(error);
+        format!("a part of the request has the wrong type{place}")
+    } else {
+        format!("the request is not valid JSON{}", place(error))
+    };
+    let mut problem = Problem::new(Code::INVALID_REQUEST, &message);
+    problem.detail = (!is_name).then_some(text);
+    Reply::problem(problem)
 }
 
 /// Some errors have no place.

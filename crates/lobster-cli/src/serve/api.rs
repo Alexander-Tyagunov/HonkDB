@@ -29,7 +29,7 @@ use crate::files::{self, disposition};
 use crate::history;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
-use crate::{describe, log, mcp, names};
+use crate::{describe, log, mcp};
 
 const DEFAULT_ROWS: usize = 1000;
 pub(super) const MAX_ROWS: usize = 100_000;
@@ -266,12 +266,6 @@ impl App {
                 .await
             }
             Route::Mcp => {
-                names::check(&body).map_err(|error| {
-                    Reply::error(
-                        Code::INVALID_REQUEST,
-                        &format!("the request is not valid JSON: {error}"),
-                    )
-                })?;
                 let _places = (held, take(Kind::Queries).await?);
                 // A tool can write, so the answer has its memory before the tool runs. It has at
                 // most the ids for this body, and one text of 1 MiB with each quote as `\"`.

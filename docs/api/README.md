@@ -433,7 +433,11 @@ the tools write `int`, `decimal`, `money` and `link` as JSON numbers.
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |
 | Wrong tokens from one network | 20 at once and 1 in a second. A valid token always works. After that, a wait that doubles up to 60 s | 429 |
 | An export | 10 minutes, and 30 s without progress | the last line is not there |
-| The depth of JSON | 128 | 400 |
+| The depth of JSON | 64 lists or objects inside each other | 400 |
+| The values in one list of JSON | 100,000 | 413 |
+| The values in the JSON of one request | 200,000. Each list, object and simple value counts | 413 |
+| The levels of an expression in a query or a rule | 100. A chain of `and`, or one of `or`, needs only a few | 400 |
+| The stages of a query | 100 | 400 |
 
 - One token can take only a part of the places for requests, bodies, queries, files and answers, and some places are only for
   `admin`. A request without a free place waits for 10 s and then gets `503 busy`.

@@ -75,6 +75,71 @@ fn the_server_holds_under_load() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Many requests at the same time, each with the most values that one can have. `LOAD_MEMORY=256`
+/// is the hardest case.
+#[test]
+#[ignore = "it needs much memory"]
+fn requests_with_many_values_stay_in_the_memory() {
+    let dir = env::temp_dir().join(format!("lobster-values-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("shop.lobster");
+    lobster(&["demo"], &db, &[]);
+    let tokens: Vec<_> = (0..4)
+        .map(|n| lobster(&["token", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
+        .collect();
+    let (mut server, address) = start(&db);
+    let list = |n: usize| format!("[{}1]", "1,".repeat(n - 1));
+    let (half, id) = (list(99_990), server.id());
+    let query = |params: &str| format!(r#"{{"query":"orders | take 1","params":{params}}}"#);
+    let call = |tool: &str, args: &str| {
+        let params = format!(r#"{{"name":"{tool}","arguments":{args}}}"#);
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{params}}}"#)
+    };
+    let record = format!(r#"{{"name":"{}","category":"x","price":"1"}}"#, "y".repeat(40));
+    let change = format!(r#"{{"op":"insert","collection":"products","record":{record}}}"#);
+    let changes = |n: usize| {
+        let all = vec![change.as_str(); n].join(",");
+        format!(r#"{{"dry_run":true,"changes":[{all}]}}"#)
+    };
+    let two = format!(r#"{{"a":{half},"b":{half}}}"#);
+    let long = query(&format!(r#"{{"a":{}}}"#, list(2_000_000)));
+    for (name, path, body) in [
+        ("more values than permitted, query", "/v1/query", long.clone()),
+        ("more values than permitted, mcp", "/mcp", call("query", &long)),
+        ("the most values, query", "/v1/query", query(&two)),
+        ("the most values, mcp", "/mcp", call("query", &query(&two))),
+        ("the most values, write", "/v1/write", changes(24_000)),
+        ("the most values, write over mcp", "/mcp", call("write", &changes(24_000))),
+    ] {
+        let mut most = 0;
+        thread::scope(|scope| {
+            let all: Vec<_> = (0..40)
+                .map(|n| {
+                    let (address, token, body) = (&address, tokens[n % 4].trim(), &body);
+                    scope.spawn(move || {
+                        let status = Client::connect(address, token).status(path, body);
+                        assert!([200, 400, 413, 503].contains(&status), "{status}");
+                        status
+                    })
+                })
+                .collect();
+            while all.iter().any(|thread| !thread.is_finished()) {
+                most = most.max(memory(id, "VmRSS"));
+                thread::sleep(Duration::from_millis(5));
+            }
+            let mut answers = [200, 400, 413, 503].map(|status| (status, 0));
+            for status in all.into_iter().map(|thread| thread.join().unwrap()) {
+                answers.iter_mut().find(|(one, _)| *one == status).unwrap().1 += 1;
+            }
+            println!("{name}, {} KiB: {most} MiB, {answers:?}", body.len() / 1024);
+        });
+    }
+    println!("most memory: {} MiB", memory(id, "VmHWM"));
+    server.kill().unwrap();
+    server.wait().unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
     let output = common::lobster().args(command).arg(db).args(args).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -175,8 +240,19 @@ impl Client {
 
     /// Stops the test when the answer is not "200 OK".
     fn send(&mut self, path: &str, body: &str) -> String {
+        let (status, answer) = self.exchange(path, body);
+        assert_eq!(status, 200, "{answer}");
+        answer
+    }
+
+    fn status(&mut self, path: &str, body: &str) -> u16 {
+        self.exchange(path, body).0
+    }
+
+    fn exchange(&mut self, path: &str, body: &str) -> (u16, String) {
         let (head, size) = (&self.head, body.len());
-        let text = format!("POST {path} {head}Content-Length: {size}\r\n\r\n{body}");
+        let types = "Content-Type: application/json\r\nAccept: application/json, text/event-stream";
+        let text = format!("POST {path} {head}{types}\r\nContent-Length: {size}\r\n\r\n{body}");
         self.stream.get_mut().write_all(text.as_bytes()).unwrap();
         let (mut status, mut size) = (String::new(), 0);
         self.stream.read_line(&mut status).unwrap();
@@ -192,8 +268,7 @@ impl Client {
         }
         let mut answer = vec![0; size];
         self.stream.read_exact(&mut answer).unwrap();
-        let answer = String::from_utf8(answer).unwrap();
-        assert!(status.contains(" 200 "), "{status} {answer}");
-        answer
+        let status = status.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, String::from_utf8(answer).unwrap())
     }
 }
