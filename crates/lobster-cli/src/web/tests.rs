@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lobster_core::{Database, History};
+use lobster_core::{Database, History, Writer};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -34,6 +34,7 @@ mod files;
 mod identity;
 mod requests;
 mod review;
+mod roles;
 mod second_review;
 mod sign_in;
 
@@ -93,21 +94,27 @@ impl Person {
 
 impl Web {
     async fn start() -> Self {
-        // Cargo puts the program one directory above the tests.
-        let test = std::env::current_exe().unwrap();
-        let program = test.parent().unwrap().parent().unwrap().join("lobster");
-        Self::start_with(program).await
+        Self::start_with(program()).await
     }
 
     /// `program` reads and writes the files.
     async fn start_with(program: PathBuf) -> Self {
+        Self::start_of(program, |_| Ok(())).await
+    }
+
+    /// `prepare` adds to the database before a server has it.
+    async fn start_of(
+        program: PathBuf,
+        prepare: impl Fn(&mut Writer<'_>) -> lobster_core::Result<()> + Send + 'static,
+    ) -> Self {
         let dir = new_dir();
         let path = dir.join("shop.lobster");
         let db = Database::create(&path).unwrap();
         db.change(|writer| {
             let fields = json!([{ "name": "name", "type": "string", "required": true }]);
             writer.create_collection("items", serde_json::from_value(fields).unwrap())?;
-            writer.set_history(Some(History { days: None }))
+            writer.set_history(Some(History { days: None }))?;
+            prepare(writer)
         })
         .unwrap();
         for (name, role) in [("anna", "write"), ("bo", "read")] {
@@ -213,6 +220,12 @@ fn read(bytes: &[u8]) -> Answer {
     }
     let status = head.get(9..12).map_or(0, |status| status.parse().unwrap());
     Answer { status, headers, body: body.to_owned() }
+}
+
+/// Cargo puts the program one directory above the tests.
+fn program() -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    test.parent().unwrap().parent().unwrap().join("lobster")
 }
 
 fn new_dir() -> PathBuf {
