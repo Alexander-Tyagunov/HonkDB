@@ -62,6 +62,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Write rustdoc for each main file and each public item. Keep the first sentence short.
 - A comment gives the reason, not a description of the code.
 - Use ASD-STE100 style where it helps: short sentences, active voice, one word for one meaning.
+- Follow the [writing guide](docs/writing-guide.md) in documents, web pages and texts of the app. An example
+  shows the safe way.
 - Update `docs/format.md` and `docs/lobsterquery.md` in the commit that changes the behavior.
 
 ## Tests
