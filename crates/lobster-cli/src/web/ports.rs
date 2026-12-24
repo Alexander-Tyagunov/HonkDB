@@ -94,7 +94,7 @@ fn take(bind: &Bind, ip: IpAddr, port: u16) -> Result<Option<TcpListener>> {
     let listener = match bind(address) {
         Err(error) if is_missing(&error) => return Ok(None),
         Err(error) if error.kind() == io::ErrorKind::AddrInUse => bail!(
-            "another program uses {address}. A browser could open its page in place of this app. \
+            "another program uses {address}. A browser could open its page in place of this program. \
              Stop that program or use another port"
         ),
         listener => listener.with_context(|| format!("cannot listen on {address}"))?,

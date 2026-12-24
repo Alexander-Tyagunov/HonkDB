@@ -1,7 +1,7 @@
 // Paints a picture that the server laid out: marks in their order, and places with numbers. The page
 // has no layout and no rules of its own, so it cannot differ from the files and the desktop app.
 
-import { hideTip, showNumbers } from "./draw.js";
+import { hideTip, putTip } from "./draw.js";
 import { make } from "./ui.js";
 
 /** A heat is a part of the way between two colors. */
@@ -47,6 +47,18 @@ function sign({ area, path, look }) {
   const [x, y, width, height] = area;
   if (look === "dot") return shape("circle", { class: "outline", cx: x + width / 2, cy: y + height / 2, r: 6 });
   return shape("rect", { class: look === "strip" ? "strip" : "outline", ...box(area) });
+}
+
+/** The numbers of a place in a plot. With more than one series, each one has its color. */
+function showNumbers(x, y, { group, values }, color) {
+  const lines = values.map(([number, name, series]) => {
+    const text = make("strong", { textContent: number });
+    if (series === null) return [text, ...(name ? [make("span", { textContent: name })] : [])];
+    const dot = make("i", {});
+    dot.style.background = color([`s${series}`]);
+    return [make("span", { className: "series" }, dot, make("span", { textContent: name ?? "" }), text)];
+  });
+  putTip(x, y, ...(group ? [make("span", { textContent: group })] : []), ...lines.flat());
 }
 
 /** The numbers of a place in one line, for a screen reader. */

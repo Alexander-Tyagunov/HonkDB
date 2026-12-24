@@ -235,14 +235,14 @@ export class Stage {
   #cells(open) {
     const { values, max, highest } = this.table;
     const columns = values[0].length;
-    const cells = new Float32Array(values.length * columns * 4);
-    values.forEach((row, r) => row.forEach((value, c) => {
+    return new Float32Array(values.flatMap((row, r) => row.flatMap((value, c) => {
+      // A frame has no number for a small group.
+      if (value === null) return [];
       // The blocks come up from the left to the right.
       const up = limit(open * 1.5 - (c / columns) * 0.5, [0, 1]) ** 2;
       const isHighest = r === highest[0] && c === highest[1];
-      cells.set([c, r, (value / max) * up, Number(isHighest)], (r * columns + c) * 4);
-    }));
-    return cells;
+      return [c, r, (value / max) * up, Number(isHighest)];
+    })));
   }
 
   #values(open) {
@@ -322,6 +322,7 @@ export class Stage {
     const [wide, deep] = [(half[0] / values[0].length) * 0.8, (half[2] / values.length) * 0.62];
     let [best, near] = [null, Infinity];
     values.forEach((row, r) => row.forEach((value, c) => {
+      if (value === null) return;
       const [x, , z] = this.#at(r + 0.5, c + 0.5, 0);
       const box = [[x - wide, x + wide], [0, Math.max(value / max, 0.006) * half[1]], [z - deep, z + deep]];
       let [from, to] = [0, near];

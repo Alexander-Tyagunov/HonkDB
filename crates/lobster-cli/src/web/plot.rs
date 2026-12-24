@@ -5,14 +5,15 @@
 //! person may see, so a hidden collection is the same as a missing one.
 
 use hyper::StatusCode;
-use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
-use lobster_plot::{Fields, MAX_ROWS, Numbers, Plot, Shape, Source};
+use lobster_core::{InputError, QueryResult, Zone};
+use lobster_plot::{MAX_ROWS, Numbers, Plot, Shape, Source};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
 use super::api::{App, From, JSON, broken, defect, not_valid, object};
-use super::files::{Schema, type_of};
+use super::files::Schema;
+use super::plot_data::{self, Ask, Failed, Known, Rows, Viewer};
 use super::plot_form::{self as form, Settings, Shown};
 use super::route::{Reply, Step};
 use super::upstream::Call;
@@ -22,8 +23,6 @@ const WIDTH: (f64, f64) = (240.0, 4_000.0);
 const HEIGHT: (f64, f64) = (160.0, 2_000.0);
 /// The size of an SVG file. A program can show it larger without a loss.
 const SVG: (u32, u32) = (960, 540);
-/// Two queries of one plot can see different data when somebody writes between them.
-const TRIES: usize = 3;
 
 #[derive(Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
@@ -68,16 +67,19 @@ struct Selected {
     choice: String,
 }
 
-/// The data that a plot can use.
-struct Known {
-    catalog: Catalog,
-    columns: Vec<Column>,
-    zone: Zone,
+/// Sends the queries of a plot for a person.
+struct Asker<'a> {
+    app: &'a App,
+    from: &'a From,
 }
 
-impl Known {
-    fn fields(&self) -> Fields<'_> {
-        Fields::of_query(&self.catalog, self.columns.clone())
+impl Ask for Asker<'_> {
+    type Error = Reply;
+
+    async fn ask(&self, query: &str, zone: Zone) -> Step<QueryResult> {
+        let body = plot_data::body(query, MAX_ROWS);
+        let answer: Rows = self.app.read(Call::Query, self.from, body.as_bytes()).await?;
+        answer.result(zone).map_err(|error| defect(&error))
     }
 }
 
@@ -152,25 +154,7 @@ impl App {
     /// What this person can see of a source.
     async fn known(&self, from: &From, source: &Source) -> Step<Known> {
         let schema: Schema = self.read(Call::Schema, from, b"").await?;
-        let catalog = schema.catalog().map_err(|error| defect(&error.into()))?;
-        let zone = Zone::find(&schema.zone).map_err(|error| defect(&error.into()))?;
-        let columns = match source {
-            Source::Collection(name) => {
-                let fields = Fields::of_collection(&catalog, name).map_err(|e| refused(&e))?;
-                let mut columns = fields.columns().to_vec();
-                let own = schema.collections.iter().filter(|part| part.name == *name);
-                for field in own.flat_map(|part| &part.computed) {
-                    let ty = type_of(&field.ty).map_err(|error| defect(&error.into()))?;
-                    columns.push(Column { name: field.name.clone(), ty });
-                }
-                columns
-            }
-            Source::Query(_) => {
-                let query = lobster_plot::columns_query(source).map_err(|e| refused(&e))?;
-                self.ask_rows(from, &query, zone).await?.columns
-            }
-        };
-        Ok(Known { catalog, columns, zone })
+        Known::read(&Asker { app: self, from }, &schema, source).await.map_err(reply)
     }
 
     /// The query of a plot and its finished numbers, or the reason why there are none.
@@ -180,39 +164,11 @@ impl App {
         plot: &Plot,
         known: &Known,
     ) -> Step<Result<(String, Shape), InputError>> {
-        let first = match lobster_plot::first_query(plot, &known.fields()) {
-            Ok(first) => first,
-            Err(error) => return Ok(Err(error)),
-        };
-        let mut before = match &first {
-            Some(query) => Some(self.ask_rows(from, query, known.zone).await?),
-            None => None,
-        };
-        let mut tries = 1;
-        loop {
-            let query = match lobster_plot::query(plot, &known.fields(), before.as_ref()) {
-                Ok(query) => query,
-                Err(error) => return Ok(Err(error)),
-            };
-            let answer = self.ask_rows(from, &query, known.zone).await?;
-            let shape = lobster_plot::shape(plot, &known.fields(), before.as_ref(), &answer);
-            let (Err(error), Some(first)) = (&shape, &first) else {
-                return Ok(shape.map(|shape| (query, shape)));
-            };
-            let after = self.ask_rows(from, first, known.zone).await?;
-            let is_same = before.as_ref().is_some_and(|before| before.rows == after.rows);
-            if is_same || tries == TRIES {
-                return Ok(Err(error.clone()));
-            }
-            tries += 1;
-            before = Some(after);
+        match known.shape(&Asker { app: self, from }, plot, Viewer::Own).await {
+            Ok(done) => Ok(Ok(done)),
+            Err(Failed::Refused(error)) => Ok(Err(error)),
+            Err(failed) => Err(reply(failed)),
         }
-    }
-
-    async fn ask_rows(&self, from: &From, query: &str, zone: Zone) -> Step<QueryResult> {
-        let body = json!({ "query": query, "max_rows": MAX_ROWS }).to_string();
-        let answer: Rows = self.read(Call::Query, from, body.as_bytes()).await?;
-        answer.result(zone).map_err(|error| defect(&error))
     }
 
     /// The same request as `/api/query`, with the answer for this program.
@@ -232,34 +188,11 @@ impl std::convert::From<Of> for Source {
     }
 }
 
-/// An answer of `/v1/query`.
-#[derive(Deserialize)]
-struct Rows {
-    columns: Vec<String>,
-    types: Vec<String>,
-    rows: Vec<Vec<Json>>,
-    stats: RowStats,
-}
-
-#[derive(Deserialize)]
-struct RowStats {
-    truncated: bool,
-}
-
-impl Rows {
-    fn result(self, zone: Zone) -> anyhow::Result<QueryResult> {
-        anyhow::ensure!(self.columns.len() == self.types.len(), "a column has no type");
-        let types: Vec<Type> = self.types.iter().map(|ty| type_of(ty)).collect::<Result<_, _>>()?;
-        let row = |row: &Vec<Json>| -> anyhow::Result<Vec<Value<'static>>> {
-            anyhow::ensure!(row.len() == types.len(), "a row has another number of values");
-            let value = |(json, ty)| Ok(Value::from_json(json, ty, zone)?.into_owned());
-            row.iter().zip(&types).map(value).collect()
-        };
-        let rows = self.rows.iter().map(row).collect::<anyhow::Result<_>>()?;
-        let columns = self.columns.into_iter().zip(types);
-        let columns = columns.map(|(name, ty)| Column { name, ty }).collect();
-        let stats = Stats { truncated: self.stats.truncated, ..Stats::default() };
-        Ok(QueryResult { columns, rows, stats, versions: None })
+fn reply(failed: Failed<Reply>) -> Reply {
+    match failed {
+        Failed::Asked(reply) => reply,
+        Failed::Refused(error) => refused(&error),
+        Failed::Broken(error) => defect(&error),
     }
 }
 

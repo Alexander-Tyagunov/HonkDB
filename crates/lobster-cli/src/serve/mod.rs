@@ -5,7 +5,7 @@
 mod api;
 mod errors;
 mod export;
-mod guard;
+pub mod guard;
 pub mod held;
 mod info;
 pub mod io;

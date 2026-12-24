@@ -273,7 +273,7 @@ pub fn replace_with<T: Serialize>(
 }
 
 /// Options for a file that only the owner can use.
-fn private() -> OpenOptions {
+pub fn private() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true);
     #[cfg(unix)]

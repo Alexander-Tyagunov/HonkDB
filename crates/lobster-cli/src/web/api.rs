@@ -17,6 +17,7 @@ use super::content::Content;
 use super::errors;
 use super::guard::{Site, proof};
 use super::lane::Lane;
+use super::listen::Service;
 use super::memory::Memory;
 use super::places::Place;
 use super::route::{Reply, Route, Step};
@@ -185,6 +186,21 @@ impl App {
     }
 }
 
+impl Service for App {
+    async fn answer(
+        self: Arc<Self>,
+        from: IpAddr,
+        place: Arc<Place>,
+        request: Request<Incoming>,
+    ) -> Response<Content> {
+        answer(self, from, place, request).await
+    }
+
+    fn end_all(&self) {
+        self.sessions.clear();
+    }
+}
+
 /// A request with data: its session, and the headers that prove it.
 pub struct From {
     pub headers: HeaderMap,
@@ -249,7 +265,7 @@ pub fn no_server(error: &anyhow::Error) -> Reply {
 }
 
 /// Checks and runs one request, and writes one line to the log.
-pub async fn answer(
+async fn answer(
     app: Arc<App>,
     from: IpAddr,
     place: Arc<Place>,
@@ -385,13 +401,17 @@ async fn check_and_run(
 }
 
 async fn read(app: &App, route: Route, body: Incoming) -> Step<Bytes> {
-    let most = route.most();
+    body_of(&app.memory, route.most(), body).await
+}
+
+/// Reads a body of at most this number of bytes.
+pub async fn body_of(memory: &Memory, most: usize, body: Incoming) -> Step<Bytes> {
     let size = body.size_hint();
     if size.lower() > most as u64 {
         return Err(too_large(most));
     }
     let reserve = size.upper().map_or(most, |upper| upper.min(most as u64) as usize);
-    let _held = app.memory.request(reserve).await.ok_or_else(Reply::busy)?;
+    let _held = memory.request(reserve).await.ok_or_else(Reply::busy)?;
     let read = tokio::time::timeout(BODY_TIME, Limited::new(body, most).collect()).await;
     let read = read.map_err(|_| {
         Reply::error(StatusCode::REQUEST_TIMEOUT, "The request did not arrive in time.")

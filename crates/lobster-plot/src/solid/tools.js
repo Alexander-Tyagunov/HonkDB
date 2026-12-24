@@ -17,10 +17,15 @@ const tip = make("div", { className: "tip", hidden: true });
 
 function hideTip() {
   tip.hidden = true;
+  tip.replaceChildren();
 }
 
 function showTip(x, y, value, ...lines) {
-  tip.replaceChildren(make("strong", { textContent: value }), ...lines.map((textContent) => make("span", { textContent })));
+  putTip(x, y, make("strong", { textContent: value }), ...lines.map((textContent) => make("span", { textContent })));
+}
+
+function putTip(x, y, ...content) {
+  tip.replaceChildren(...content);
   tip.hidden = false;
   const left = x + 16 + tip.offsetWidth > innerWidth ? x - tip.offsetWidth - 12 : x + 16;
   const top = y + 16 + tip.offsetHeight > innerHeight ? y - tip.offsetHeight - 12 : y + 16;

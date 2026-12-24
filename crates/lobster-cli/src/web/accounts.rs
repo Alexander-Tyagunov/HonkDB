@@ -242,9 +242,9 @@ fn parse(path: &Path, file: Option<fs::File>) -> Result<AccountFile> {
     serde_json::from_slice(&text).with_context(|| format!("{} has a wrong content", path.display()))
 }
 
-/// Opens the accounts file, or returns `None` when there is none. It must be a usual file that only
+/// Opens a private file such as the accounts, or returns `None` when there is none. It must be a usual file that only
 /// this user can use. The look is at the open file, so nobody can exchange it after the look.
-fn open_own(path: &Path) -> Result<Option<fs::File>> {
+pub fn open_own(path: &Path) -> Result<Option<fs::File>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

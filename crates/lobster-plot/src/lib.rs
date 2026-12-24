@@ -13,6 +13,9 @@
 //!
 //! [`cloud`] is the 3D view of single records, and [`cloud_page`] exports it.
 //!
+//! [`Prepared`] is the file with which an app prepares a live frame. The program for frames shows all
+//! views with [`view_script`].
+//!
 //! Run both queries on one snapshot. The crate does not read, write or draw by itself.
 
 mod amount;
@@ -29,8 +32,10 @@ mod name;
 mod page;
 mod picture;
 mod plot;
+mod prepared;
 mod query;
 pub mod scale;
+pub mod settings;
 mod shape;
 mod small;
 mod solid;
@@ -49,10 +54,14 @@ pub use name::file_name;
 pub use page::{embed_code, page};
 pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, picture};
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
+pub use prepared::{Framed, PREPARED_FORMAT, Prepared, REFRESH, prepared_name, publish_command};
 pub use query::{columns_query, counted_query, first_query, query};
 pub use shape::{Axis, Shape, shape, shape_of_large_groups};
 pub use small::LEAST;
-pub use solid::{cloud_embed_code, cloud_page, solid_embed_code, solid_page};
+pub use solid::{
+    VIEW_STYLE, cloud_data, cloud_embed_code, cloud_page, solid_data, solid_embed_code, solid_page,
+    view_script,
+};
 pub use svg::svg;
 pub use table::{Numbers, Table};
 pub use tip::{Tip, TipValue};

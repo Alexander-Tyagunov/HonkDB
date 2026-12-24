@@ -1,0 +1,165 @@
+//! The numbers of a plot from the database server. The web app and the frames use it.
+
+use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
+use lobster_plot::{Fields, Plot, Shape, Source};
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
+
+use super::files::{Schema, type_of};
+
+/// Two queries of one plot can see different data when somebody writes between them.
+const TRIES: usize = 3;
+
+/// Sends a query for one person or for one frame.
+pub trait Ask: Sync {
+    type Error: Send;
+
+    fn ask(
+        &self,
+        query: &str,
+        zone: Zone,
+    ) -> impl Future<Output = Result<QueryResult, Self::Error>> + Send;
+}
+
+/// Why there are no numbers.
+pub enum Failed<E> {
+    /// The query had no answer.
+    Asked(E),
+    /// The settings or the source do not fit the data. The text is for the owner of the data.
+    Refused(InputError),
+    /// The server answered in another form.
+    Broken(anyhow::Error),
+}
+
+impl<E> From<InputError> for Failed<E> {
+    fn from(error: InputError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+/// Who sees the numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    /// The person whose rights the query has.
+    Own,
+    /// Other people. They get no number of a small group.
+    Others,
+}
+
+/// The data that a plot can use.
+pub struct Known {
+    catalog: Catalog,
+    columns: Vec<Column>,
+    pub zone: Zone,
+}
+
+impl Known {
+    /// What the schema and the source show.
+    pub async fn read<A: Ask>(
+        ask: &A,
+        schema: &Schema,
+        source: &Source,
+    ) -> Result<Self, Failed<A::Error>> {
+        let catalog = schema.catalog().map_err(|error| Failed::Broken(error.into()))?;
+        let zone = Zone::find(&schema.zone).map_err(|error| Failed::Broken(error.into()))?;
+        let columns = match source {
+            Source::Collection(name) => {
+                let mut columns = Fields::of_collection(&catalog, name)?.columns().to_vec();
+                let own = schema.collections.iter().filter(|part| part.name == *name);
+                for field in own.flat_map(|part| &part.computed) {
+                    let ty = type_of(&field.ty).map_err(|error| Failed::Broken(error.into()))?;
+                    columns.push(Column { name: field.name.clone(), ty });
+                }
+                columns
+            }
+            Source::Query(_) => {
+                let query = lobster_plot::columns_query(source)?;
+                ask.ask(&query, zone).await.map_err(Failed::Asked)?.columns
+            }
+        };
+        Ok(Self { catalog, columns, zone })
+    }
+
+    pub fn fields(&self) -> Fields<'_> {
+        Fields::of_query(&self.catalog, self.columns.clone())
+    }
+
+    async fn rows<A: Ask>(&self, ask: &A, query: &str) -> Result<QueryResult, Failed<A::Error>> {
+        ask.ask(query, self.zone).await.map_err(Failed::Asked)
+    }
+
+    /// The query of a plot and its finished numbers.
+    pub async fn shape<A: Ask>(
+        &self,
+        ask: &A,
+        plot: &Plot,
+        viewer: Viewer,
+    ) -> Result<(String, Shape), Failed<A::Error>> {
+        let first = lobster_plot::first_query(plot, &self.fields())?;
+        let mut before = match &first {
+            Some(query) => Some(self.rows(ask, query).await?),
+            None => None,
+        };
+        let mut tries = 1;
+        loop {
+            let query = match viewer {
+                Viewer::Own => lobster_plot::query(plot, &self.fields(), before.as_ref()),
+                Viewer::Others => {
+                    lobster_plot::counted_query(plot, &self.fields(), before.as_ref())
+                }
+            }?;
+            let answer = self.rows(ask, &query).await?;
+            let finish = match viewer {
+                Viewer::Own => lobster_plot::shape,
+                Viewer::Others => lobster_plot::shape_of_large_groups,
+            };
+            let shape = finish(plot, &self.fields(), before.as_ref(), &answer);
+            let (Err(error), Some(first)) = (&shape, &first) else {
+                return Ok((query, shape?));
+            };
+            let after = self.rows(ask, first).await?;
+            let is_same = before.as_ref().is_some_and(|before| before.rows == after.rows);
+            if is_same || tries == TRIES {
+                return Err(error.clone().into());
+            }
+            tries += 1;
+            before = Some(after);
+        }
+    }
+}
+
+/// The body of a request to `/v1/query`.
+pub fn body(query: &str, max_rows: usize) -> String {
+    json!({ "query": query, "max_rows": max_rows }).to_string()
+}
+
+/// An answer of `/v1/query`.
+#[derive(Deserialize)]
+pub struct Rows {
+    columns: Vec<String>,
+    types: Vec<String>,
+    rows: Vec<Vec<Json>>,
+    stats: RowStats,
+}
+
+#[derive(Deserialize)]
+struct RowStats {
+    truncated: bool,
+}
+
+impl Rows {
+    pub fn result(self, zone: Zone) -> anyhow::Result<QueryResult> {
+        anyhow::ensure!(self.columns.len() == self.types.len(), "a column has no type");
+        let types: Vec<Type> = self.types.iter().map(|ty| type_of(ty)).collect::<Result<_, _>>()?;
+        let row = |row: &Vec<Json>| -> anyhow::Result<Vec<Value<'static>>> {
+            anyhow::ensure!(row.len() == types.len(), "a row has another number of values");
+            let value = |(json, ty)| Ok(Value::from_json(json, ty, zone)?.into_owned());
+            row.iter().zip(&types).map(value).collect()
+        };
+        let rows = self.rows.iter().map(row).collect::<anyhow::Result<_>>()?;
+        let columns = self.columns.into_iter().zip(types);
+        let columns = columns.map(|(name, ty)| Column { name, ty }).collect();
+        let stats = Stats { truncated: self.stats.truncated, ..Stats::default() };
+        Ok(QueryResult { columns, rows, stats, versions: None })
+    }
+}

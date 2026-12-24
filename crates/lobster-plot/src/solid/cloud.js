@@ -23,6 +23,7 @@ function light(name) {
 
 class Cloud {
   works = false;
+  #abort = new AbortController();
   #frame = 0;
   #pointed = -1;
   #far = -1;
@@ -45,8 +46,10 @@ class Cloud {
     } catch {
       return;
     }
-    new ResizeObserver(() => this.#wake()).observe(this.element);
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.#wake());
+    this.watch = new ResizeObserver(() => this.#wake());
+    this.watch.observe(this.element);
+    const { signal } = this.#abort;
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.#wake(), { signal });
     this.#listen();
   }
 
@@ -95,6 +98,7 @@ class Cloud {
       this.works = false;
     });
     canvas.addEventListener("webglcontextrestored", () => {
+      if (this.#abort.signal.aborted) return;
       this.#start();
       this.#wake();
     });
@@ -105,6 +109,16 @@ class Cloud {
     this.tilt = within(this.tilt + tilt, [-0.05, 1.5]);
     this.distance = within(this.distance * zoom, NEARER);
     this.#wake();
+  }
+
+  /** Ends the view and gives its memory back. */
+  stop() {
+    this.#abort.abort();
+    this.#point(-1);
+    cancelAnimationFrame(this.#frame);
+    this.watch?.disconnect();
+    this.works = false;
+    this.dots?.gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
   /** Shows one group in its colour and the others quietly. -1 shows all. */

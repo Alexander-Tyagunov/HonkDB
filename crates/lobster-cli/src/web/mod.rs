@@ -4,35 +4,37 @@
 //! person is signed in, and sends the requests of the page with it. It never opens the database.
 
 pub mod accounts;
-mod api;
+pub(crate) mod api;
 mod chunks;
-mod content;
+pub(crate) mod content;
 mod entry;
 mod errors;
 pub mod files;
 mod guard;
-mod identity;
+pub(crate) mod identity;
 mod lane;
 mod limits;
-mod memory;
+pub(crate) mod listen;
+pub(crate) mod memory;
 mod pages;
 mod password;
-mod places;
+pub(crate) mod places;
 mod plot;
-mod plot_form;
-mod ports;
+pub(crate) mod plot_data;
+pub(crate) mod plot_form;
+pub(crate) mod ports;
 mod prompt;
 mod proofs;
 mod role_limits;
-mod route;
-mod secret;
+pub(crate) mod route;
+pub(crate) mod secret;
 mod sessions;
 #[cfg(test)]
 mod tests;
 mod throttle;
 mod transfer;
 mod upload;
-mod upstream;
+pub(crate) mod upstream;
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -41,15 +43,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use hyper::server::conn::http1;
-use hyper::service::service_fn;
-use hyper_util::rt::{TokioIo, TokioTimer};
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::watch;
-use tokio::task::JoinSet;
 
 use crate::log;
-use crate::serve::io::Timed;
 use crate::serve::stop_signal;
 use crate::serve::tls::Tls;
 use crate::token::{hex, random};
@@ -58,14 +53,10 @@ use api::App;
 use guard::Site;
 use identity::Server;
 use memory::Memory;
-use places::{Place, Places};
 use ports::Ports;
 use upload::Files;
 use upstream::Upstream;
 
-const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
-const STOP_TIME: Duration = Duration::from_secs(10);
-const MAX_HEAD: usize = 16 << 10;
 /// The time between two looks at the certificate files and at old sessions.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
 /// For requests and answers that are in the memory at one time.
@@ -151,68 +142,16 @@ fn check_listen(listen: SocketAddr) -> Result<()> {
 }
 
 async fn serve(
-    mut ports: Ports,
+    ports: Ports,
     tls: Option<Tls>,
     app: App,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let (app, tls) = (Arc::new(app), tls.map(Arc::new));
-    let scheme = if tls.is_some() { "https" } else { "http" };
-    log::line(&serde_json::json!({
-        "event": "start", "address": format!("{scheme}://127.0.0.1:{}", ports.port())
-    }));
     let look = tokio::spawn(look(Arc::clone(&app), tls.clone()));
-    let (stopping, _) = watch::channel(false);
-    let places = Arc::<Places>::default();
-    let mut connections = JoinSet::new();
-    tokio::pin!(stop);
-    let failure = loop {
-        let accepted = tokio::select! {
-            accepted = ports.accept() => accepted,
-            () = &mut stop => break None,
-            Some(_) = connections.join_next() => continue,
-        };
-        let (stream, from) = match accepted {
-            Ok(accepted) => accepted,
-            Err(error) => break Some(error),
-        };
-        let from = from.ip();
-        let Some(place) = places.enter() else { continue };
-        let _ = stream.set_nodelay(true);
-        let (app, acceptor) = (Arc::clone(&app), tls.as_ref().map(|tls| tls.acceptor()));
-        let stops = stopping.subscribe();
-        connections.spawn(async move {
-            let work = async {
-                match acceptor {
-                    None => connection(stream, from, app, &place, stops).await,
-                    Some(acceptor) => {
-                        let handshake = tokio::time::timeout(HEAD_TIME, acceptor.accept(stream));
-                        if let Ok(Ok(stream)) = handshake.await {
-                            connection(stream, from, app, &place, stops).await;
-                        }
-                    }
-                }
-            };
-            tokio::select! {
-                () = work => {}
-                () = place.taken() => {}
-            }
-        });
-    };
+    let result = listen::run(ports, tls, &app, stop).await;
     look.abort();
-    if let Some(error) = failure {
-        // A browser can now reach another program at this port, so nothing here can continue.
-        app.sessions.clear();
-        connections.shutdown().await;
-        log::line(&serde_json::json!({ "event": "stop", "error": format!("{error:#}") }));
-        return Err(error);
-    }
-    drop(ports);
-    stopping.send_replace(true);
-    let all = async { while connections.join_next().await.is_some() {} };
-    let _ = tokio::time::timeout(STOP_TIME, all).await;
-    log::line(&serde_json::json!({ "event": "stop" }));
-    Ok(())
+    result
 }
 
 /// Reads changed certificates, and removes the tokens of sessions that are over.
@@ -223,36 +162,5 @@ async fn look(app: Arc<App>, tls: Option<Arc<Tls>>) {
         if let Some(tls) = tls.clone() {
             let _ = tokio::task::spawn_blocking(move || tls.refresh()).await;
         }
-    }
-}
-
-async fn connection<S>(
-    stream: S,
-    from: IpAddr,
-    app: Arc<App>,
-    place: &Arc<Place>,
-    mut stops: watch::Receiver<bool>,
-) where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    let service = service_fn(move |request| {
-        let (app, place) = (Arc::clone(&app), Arc::clone(place));
-        async move { Ok::<_, std::convert::Infallible>(api::answer(app, from, place, request).await) }
-    });
-    let connection = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(HEAD_TIME)
-        .max_header_size(MAX_HEAD)
-        .max_buf_size(4 * MAX_HEAD)
-        .serve_connection(TokioIo::new(Timed::new(stream)), service);
-    tokio::pin!(connection);
-    // An error here is a client that went away or that sent no HTTP.
-    let is_done = tokio::select! {
-        _ = connection.as_mut() => true,
-        _ = stops.wait_for(|stops| *stops) => false,
-    };
-    if !is_done {
-        connection.as_mut().graceful_shutdown();
-        let _ = connection.await;
     }
 }

@@ -3,9 +3,12 @@
 //! The page only paints what is here. It has no rules and no layout of its own.
 
 use lobster_core::{Column, InputError, Type, Value};
+use lobster_plot::settings::{
+    self, BUCKETS, KINDS, ORDERS, POINTS, kind_name, measure_name, name_of,
+};
 use lobster_plot::{
-    Align, Amount, Axis, Bars, Bucket, Control, Kind, MAX_GROUPS, Mark, Measure, Numbers, Order,
-    Paint, Place, Plot, Shape, Source, Table, picture, scale,
+    Align, Amount, Axis, Bars, Control, Kind, MAX_GROUPS, Mark, Measure, Numbers, Paint, Place,
+    Plot, Shape, Source, Table, picture, scale,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -13,36 +16,11 @@ use serde_json::{Value as Json, json};
 use super::api::not_valid;
 use super::route::Step;
 
-const KINDS: [(&str, Kind); 12] = [
-    ("number", Kind::Number),
-    ("bars", Kind::Bars(Bars::Plain)),
-    ("grouped", Kind::Bars(Bars::Grouped)),
-    ("stacked", Kind::Bars(Bars::Stacked)),
-    ("shares", Kind::Bars(Bars::Share)),
-    ("line", Kind::Line),
-    ("area", Kind::Area),
-    ("progression", Kind::Progression),
-    ("pie", Kind::Pie { donut: false }),
-    ("donut", Kind::Pie { donut: true }),
-    ("histogram", Kind::Histogram),
-    ("heatmap", Kind::Heatmap),
-];
-/// The one kind with a setting of its own.
-const POINTS: &str = "points";
-const BUCKETS: [(&str, Bucket); 5] = [
-    ("day", Bucket::Day),
-    ("week", Bucket::Week),
-    ("month", Bucket::Month),
-    ("quarter", Bucket::Quarter),
-    ("year", Bucket::Year),
-];
-const ORDERS: [(&str, Order); 3] =
-    [("natural", Order::Natural), ("largest", Order::Largest), ("smallest", Order::Smallest)];
 /// The rows of a table of colors. The first chart has at most 7.
 const MOST_SERIES: usize = 12;
 
 /// The settings of a plot. Without them, the server suggests some.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     kind: String,
@@ -58,34 +36,19 @@ pub struct Settings {
 }
 
 fn find<T: Clone>(all: &[(&str, T)], name: &str) -> Step<T> {
-    let found = all.iter().find(|(own, _)| *own == name);
-    found.map(|(_, value)| value.clone()).ok_or_else(not_valid)
-}
-
-fn name_of<T: PartialEq>(all: &[(&'static str, T)], value: &T) -> &'static str {
-    all.iter().find(|(_, own)| own == value).map_or("", |(name, _)| *name)
+    settings::find(all, name).ok_or_else(not_valid)
 }
 
 impl Settings {
     pub fn of(plot: &Plot) -> Self {
-        let (kind, y) = match &plot.kind {
-            Kind::Scatter { y } => (POINTS, Some(y.clone())),
-            kind => (name_of(&KINDS, kind), None),
-        };
-        let measure = match plot.measure {
-            Measure::Count => "count",
-            Measure::Sum(_) => "sum",
-            Measure::Avg(_) => "avg",
-            Measure::Min(_) => "min",
-            Measure::Max(_) => "max",
-        };
+        let (kind, y) = kind_name(&plot.kind);
         Self {
             kind: kind.to_owned(),
             x: plot.x.clone(),
-            y,
+            y: y.map(str::to_owned),
             bucket: plot.bucket.map(|bucket| name_of(&BUCKETS, &bucket).to_owned()),
             split: plot.split.clone(),
-            measure: measure.to_owned(),
+            measure: measure_name(&plot.measure).to_owned(),
             field: plot.measure.field().map(str::to_owned),
             order: name_of(&ORDERS, &plot.order).to_owned(),
             limit: plot.limit,
@@ -296,6 +259,8 @@ pub fn table(shape: &Shape) -> Json {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use lobster_plot::{Bucket, Order};
 
     use super::*;
 

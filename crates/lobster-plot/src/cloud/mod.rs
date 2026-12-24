@@ -2,11 +2,11 @@
 
 mod layout;
 
-use lobster_core::{Date, ID, Value, Zone};
+use lobster_core::{Date, ID, InputError, Type, Value, Zone};
 
 pub use layout::{Axis, HALF, Label, Layout, Shape, Vec3, View, build, random, ring_axes};
 
-use crate::scale;
+use crate::{Fields, Result, scale};
 
 /// Above this number, one point is more than one record.
 pub const MAX_POINTS: usize = 150_000;
@@ -30,6 +30,32 @@ pub struct Data {
     pub step: usize,
     /// Records without a value on one of the axes.
     pub skipped: usize,
+}
+
+/// Finds the axes of a view by their names, and checks that all names can stand in [`query`].
+///
+/// # Errors
+///
+/// Returns an error for a name that is not there, and for an axis that is not a number or a date.
+pub fn find_axes(
+    fields: &Fields<'_>,
+    collection: &str,
+    paths: [&str; 3],
+    color: Option<&str>,
+) -> Result<[Axis; 3]> {
+    fields.check_collection(collection)?;
+    if let Some(color) = color {
+        fields.find(color)?;
+    }
+    let axis = |path: &str| match fields.find(path)? {
+        Type::Date | Type::Timestamp => Ok(Axis { path: path.to_owned(), is_date: true }),
+        Type::Int | Type::Decimal | Type::Float | Type::Money(_) => {
+            Ok(Axis { path: path.to_owned(), is_date: false })
+        }
+        _ => Err(InputError::new(format!("'{path}' is not a number or a date"))),
+    };
+    let [x, y, z] = paths;
+    Ok([axis(x)?, axis(y)?, axis(z)?])
 }
 
 /// The query for the rows of [`Data::read`].

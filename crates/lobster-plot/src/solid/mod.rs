@@ -10,33 +10,55 @@ use lobster_core::{Date, File, encode_base64};
 
 use crate::{Amount, Kind, Series, Shape, cloud, scale, svg::escaped};
 
-const STYLE: &str = include_str!("solid.css");
+/// The style sheet of the 3D views.
+pub const VIEW_STYLE: &str = include_str!("solid.css");
 
 /// The parts of the script for blocks. A later part uses the names of the parts before it.
-const BLOCKS: [&str; 6] = [
+const BLOCKS: [&str; 7] = [
     include_str!("tools.js"),
     include_str!("../../../lobster-cli/src/web/pages/numbers.js"),
     include_str!("../../../lobster-cli/src/web/pages/camera.js"),
     include_str!("../../../lobster-cli/src/web/pages/light.js"),
     include_str!("../../../lobster-cli/src/web/pages/stage.js"),
+    include_str!("blocks.js"),
     include_str!("start.js"),
 ];
 
 /// The same for single records.
-const RECORDS: [&str; 5] = [
+const RECORDS: [&str; 6] = [
     include_str!("tools.js"),
     include_str!("../../../lobster-cli/src/web/pages/numbers.js"),
     include_str!("dots.js"),
     include_str!("cloud.js"),
+    include_str!("records.js"),
     include_str!("start_cloud.js"),
 ];
+
+/// The parts for all views, for a program that sends the numbers later.
+const VIEWS: [&str; 10] = [
+    include_str!("tools.js"),
+    include_str!("../../../lobster-cli/src/web/pages/numbers.js"),
+    include_str!("../../../lobster-cli/src/web/pages/camera.js"),
+    include_str!("../../../lobster-cli/src/web/pages/light.js"),
+    include_str!("../../../lobster-cli/src/web/pages/stage.js"),
+    include_str!("blocks.js"),
+    include_str!("dots.js"),
+    include_str!("cloud.js"),
+    include_str!("records.js"),
+    include_str!("../../../lobster-cli/src/web/pages/paint.js"),
+];
+
+/// One script with all views. `main` is its last part, and can use the names of the others.
+pub fn view_script(main: &str) -> String {
+    script(&[&VIEWS[..], &[main]].concat())
+}
 
 /// Makes a web page with the blocks of a table, or `None` when blocks cannot show its numbers.
 ///
 /// Blocks need a number from zero up for each group of each series. The page has only the rounded
 /// numbers of [`crate::Numbers::Shown`]. `day` is the date of the export.
 pub fn solid_page(shape: &Shape, day: Date) -> Option<String> {
-    write(&shape.title, &data(shape)?, &BLOCKS, day)
+    write(&shape.title, &data(shape, false)?, &BLOCKS, day)
 }
 
 /// Makes a web page with the 3D view of single records, or `None` when there are no records.
@@ -47,11 +69,11 @@ pub fn cloud_page(picture: &cloud::Picture, day: Date) -> Option<String> {
     if picture.count() == 0 {
         return None;
     }
-    write(picture.title(), &picture.json(json), &RECORDS, day)
+    write(picture.title(), &cloud_data(picture), &RECORDS, day)
 }
 
 fn write(title: &str, data: &str, parts: &[&str], day: Date) -> Option<String> {
-    let (script, style) = (script(parts), lines(STYLE));
+    let (script, style) = (script(parts), lines(VIEW_STYLE));
     let (script_hash, style_hash) = (hash(&script)?, hash(&style)?);
     let title = escaped(title);
     // The policy must be before everything that it is about.
@@ -90,25 +112,38 @@ fn embed_code(title: &str) -> String {
     )
 }
 
-/// The numbers and the names that the view shows, as JSON.
-fn data(shape: &Shape) -> Option<String> {
+/// The blocks of a table as JSON, for [`view_script`]. A number that is not there, because its group
+/// is too small, is `null`. Returns `None` when blocks cannot show the numbers.
+pub fn solid_data(shape: &Shape) -> Option<String> {
+    data(shape, true)
+}
+
+/// The single records of a view as JSON, for [`view_script`].
+pub fn cloud_data(picture: &cloud::Picture) -> String {
+    picture.json(json)
+}
+
+/// The numbers and the names that the view shows, as JSON. An export has no gaps.
+fn data(shape: &Shape, has_gaps: bool) -> Option<String> {
     if shape.kind != Kind::Heatmap || shape.groups.is_empty() || shape.series.is_empty() {
         return None;
     }
     let number = |amount: &Option<Amount>| {
-        let value = scale::rounded((*amount)?.to_f64());
-        (value.is_finite() && value >= 0.0).then_some(value)
+        let Some(amount) = amount else { return has_gaps.then_some(None) };
+        let value = scale::rounded(amount.to_f64());
+        (value.is_finite() && value >= 0.0).then_some(Some(value))
     };
-    let row = |series: &Series| series.values.iter().map(number).collect::<Option<Vec<f64>>>();
+    let row = |series: &Series| series.values.iter().map(number).collect::<Option<Vec<_>>>();
     let values = shape.series.iter().map(row).collect::<Option<Vec<_>>>()?;
-    let mut all = values.iter().flatten();
+    let mut all = values.iter().flatten().flatten();
     if !all.any(|value| *value > 0.0) {
         return None;
     }
     let names = shape.series.iter().map(|series| series.group.as_ref().map(|g| g.label.as_str()));
     let names = names.collect::<Option<Vec<&str>>>()?;
     let numbers = values.iter().map(|row| {
-        let row: Vec<String> = row.iter().map(f64::to_string).collect();
+        let number = |value: &Option<f64>| value.map_or("null".to_owned(), |v| v.to_string());
+        let row: Vec<String> = row.iter().map(number).collect();
         format!("[{}]", row.join(","))
     });
     Some(format!(
@@ -127,7 +162,7 @@ fn list<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 /// A text of JSON. Without a less-than sign, no text can end the block of data or start a script.
-fn json(text: &str) -> String {
+pub(crate) fn json(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -175,7 +210,7 @@ mod tests {
 
     #[test]
     fn the_script_is_whole_and_cannot_end_early() {
-        for parts in [&BLOCKS[..], &RECORDS] {
+        for parts in [&BLOCKS[..], &RECORDS, &VIEWS] {
             let script = script(parts);
             for wrong in [
                 "</script",
@@ -195,7 +230,7 @@ mod tests {
                 assert!(imports.clone().all(|line| line.ends_with("\";")), "{part}");
             }
         }
-        assert!(!STYLE.contains("</style") && !STYLE.contains("url("));
+        assert!(!VIEW_STYLE.contains("</style") && !VIEW_STYLE.contains("url("));
     }
 
     #[test]
