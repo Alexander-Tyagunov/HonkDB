@@ -59,7 +59,7 @@ async function charts(collection) {
   const page = await open(collection);
   await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".first .chart");
-  await page.wait(".analysis:not([aria-busy]) .charts article");
+  await allCharts(page);
   return page;
 }
 
@@ -112,20 +112,27 @@ const select = async (page, control, i) => {
 };
 
 test("each kind of plot has a picture, numbers and a query", async () => {
-  const page = await plot("orders");
-  const kinds = await page.run(() => document.querySelector('[data-control="Kind"]').length);
-  assert.ok(kinds >= 13, `${kinds} kinds`);
-  for (let i = 0; i < kinds; i++) {
-    await select(page, "Kind", i);
-    const found = await page.run(() => ({
-      kind: document.querySelector('[data-control="Kind"]').value,
-      marks: document.querySelectorAll(".plot [class^=mark-]").length,
-      problem: document.querySelector(".plotting .problem:not([hidden])")?.textContent ?? "",
-    }));
-    assert.ok(found.marks > 0 && !found.problem, JSON.stringify(found));
+  const page = await signIn("anna");
+  // An order has only one number, so it has no points.
+  for (const [collection, count] of [["items", 13], ["orders", 12]]) {
+    await show(page, collection);
+    await page.click(".stage > header .tabs button:nth-of-type(3)");
+    await page.wait(".plotting:not([aria-busy]) .plot");
+    const kinds = await page.run(() => document.querySelector('[data-control="Kind"]').length);
+    assert.equal(kinds, count, collection);
+    for (let i = 0; i < kinds; i++) {
+      await select(page, "Kind", i);
+      const found = await page.run(() => ({
+        kind: document.querySelector('[data-control="Kind"]').value,
+        marks: document.querySelectorAll(".plot [class^=mark-]").length,
+        problem: document.querySelector(".plotting .problem:not([hidden])")?.textContent ?? "",
+        stage: document.querySelector(".plot") ? "" : document.querySelector(".plot-stage").textContent,
+      }));
+      assert.ok(found.marks > 0 && !found.problem, `${collection}: ${JSON.stringify(found)}`);
+    }
   }
   await page.click('[title="Show the numbers"]');
-  await page.wait(".plotting .numbers td");
+  await page.wait(".plotting .numbers tbody tr");
   await page.click('[title="Show the plot"]');
   await page.wait(".plot");
   await page.click('.plotting [title="Open as a query"]');
@@ -137,7 +144,9 @@ test("each kind of plot has a picture, numbers and a query", async () => {
 test("the pointer and the keyboard show the numbers of a plot", async () => {
   const page = await plot("orders");
   const [x, y] = await page.run(() => {
-    const box = document.querySelector(".places > *").getBoundingClientRect();
+    const place = document.querySelector(".places > *");
+    place.scrollIntoView({ block: "center" });
+    const box = place.getBoundingClientRect();
     return [box.x + box.width / 2, box.y + box.height / 2];
   });
   await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -239,7 +248,7 @@ test("an automatic chart opens as the same plot", async () => {
     // A histogram always counts.
     if (found.Kind !== "Histogram") assert.deepEqual([found.Show, found.Of], ["sum", measure]);
     await page.click(".stage > header .tabs button:nth-of-type(2)");
-    await page.wait(".analysis:not([aria-busy]) .charts article");
+    await page.wait(".first .chart");
     await allCharts(page);
   }
   assert.ok(kinds.size >= 4, [...kinds].join(", "));
@@ -281,7 +290,8 @@ test("a sign-out in one tab removes the charts, the export and its files in anot
   await second.wait(".grid-row:not(.waiting)");
   await show(second, "orders");
   await second.click(".stage > header .tabs button:nth-of-type(2)");
-  await second.wait(".analysis:not([aria-busy]) .charts article");
+  await second.wait(".first .chart");
+  await allCharts(second);
   await watchAddresses(second);
   await catchFiles(second);
   await in3d(second);
@@ -381,7 +391,7 @@ test("charts and a plot that are gone send no later request", async () => {
 });
 
 test("each file with values of single records says so before it is saved", async () => {
-  const page = await plot("orders");
+  const page = await plot("items");
   const warning = () => {
     const element = document.querySelector(".share .warning");
     return element.hidden ? null : element.textContent;

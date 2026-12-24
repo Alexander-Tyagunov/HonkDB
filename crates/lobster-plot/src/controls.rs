@@ -54,7 +54,13 @@ impl Change {
     pub fn apply(&self, plot: &Plot, columns: &[Column]) -> Plot {
         let mut next = plot.clone();
         match self.clone() {
-            Self::Kind(kind) => next.kind = kind,
+            Self::Kind(kind) => {
+                // The number of a histogram has a group for each value, so it is no good group.
+                if is_of_records(&plot.kind) && !is_of_records(&kind) {
+                    next.x = None;
+                }
+                next.kind = kind;
+            }
             Self::X(path) => next.x = Some(path),
             Self::Bucket(bucket) => next.bucket = Some(bucket),
             Self::Up(y) => next.kind = Kind::Scatter { y },
@@ -272,13 +278,14 @@ fn with_field(measure: &Measure, path: String) -> Measure {
 }
 
 fn kinds(plot: &Plot, columns: &[Column]) -> Vec<(String, Change)> {
+    let numbers = || columns.iter().filter(|column| is_measure(column)).map(|column| &column.name);
     let y = match &plot.kind {
         Kind::Scatter { y } => y.clone(),
         _ => {
-            let numbers = || columns.iter().filter(|column| is_measure(column));
-            // The first number is for the x axis.
-            let y = numbers().nth(1).or_else(|| numbers().next());
-            y.map(|column| column.name.clone()).unwrap_or_default()
+            // The x axis keeps its number, or gets the first one.
+            let x = numbers().find(|name| plot.x.as_ref() == Some(name)).or(numbers().next());
+            let y = numbers().find(|name| x != Some(name)).or(x);
+            y.cloned().unwrap_or_default()
         }
     };
     let kinds = [
@@ -296,7 +303,11 @@ fn kinds(plot: &Plot, columns: &[Column]) -> Vec<(String, Change)> {
         ("Heatmap", Kind::Heatmap),
         ("One number", Kind::Number),
     ];
-    kinds.map(|(text, kind)| (text.to_owned(), Change::Kind(kind))).into()
+    // One number against itself is only a straight line.
+    let is_scatter = |kind: &Kind| matches!(kind, Kind::Scatter { .. });
+    let has_points = is_scatter(&plot.kind) || numbers().nth(1).is_some();
+    let useful = kinds.into_iter().filter(|(_, kind)| has_points || !is_scatter(kind));
+    useful.map(|(text, kind)| (text.to_owned(), Change::Kind(kind))).collect()
 }
 
 #[cfg(test)]
@@ -314,6 +325,7 @@ mod tests {
             column("placed", Type::Date),
             column("total", Type::Decimal),
             column("country", Type::String),
+            column("weight", Type::Float),
         ]
     }
 
@@ -357,6 +369,31 @@ mod tests {
         // Averages have no total, so a pie of them would be wrong.
         assert_eq!(pie.measure, Measure::Sum("total".into()));
         assert_eq!((pie.order, pie.limit), (Order::Natural, None));
+    }
+
+    #[test]
+    fn a_kind_of_groups_gets_no_number_of_a_histogram() {
+        let heatmap = select(&plot(Kind::Histogram), "Kind", "Heatmap");
+        assert_eq!(heatmap.x.as_deref(), Some("status"));
+        let line = select(&plot(Kind::Histogram), "Kind", "Line");
+        assert_eq!(line.x.as_deref(), Some("placed"));
+        // A person can still select it.
+        let bars = select(&plot(Kind::Bars(Bars::Plain)), "By", "total");
+        assert_eq!(select(&bars, "Kind", "Heatmap").x.as_deref(), Some("total"));
+    }
+
+    #[test]
+    fn points_have_two_different_numbers() {
+        let points = |x: &str| {
+            let histogram = Plot { x: Some(x.into()), ..plot(Kind::Histogram) };
+            select(&histogram, "Kind", "Points")
+        };
+        assert_eq!(points("total").kind, Kind::Scatter { y: "weight".into() });
+        assert_eq!(points("weight").kind, Kind::Scatter { y: "total".into() });
+        let one: Vec<_> = columns().into_iter().filter(|c| c.name != "weight").collect();
+        let controls = controls(&fit(&plot(Kind::Histogram), &one), &one);
+        assert!(controls[0].choices.iter().all(|choice| choice.text != "Points"));
+        assert_eq!(controls[0].choices.len(), 12);
     }
 
     #[test]
