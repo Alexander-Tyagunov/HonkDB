@@ -125,9 +125,9 @@ export const isCategory = (type) => type === "string" || type === "bool" || type
 export const isDate = (type) => type === "date" || type === "timestamp";
 
 /** The charts of a collection: `main` comes first, because it is the first on the page. */
-export function analyse(schema, collection, measure, signal) {
+export function analyse(schema, collection, measure, split, signal) {
   const reader = new Reader(signal);
-  const about = { schema, collection, measure, reader };
+  const about = { schema, collection, measure, split, reader };
   const main = table.select(about);
   const rest = main.then(() => others(about));
   // The caller waits for `main` first, and an error here must not count as an error without a handler.

@@ -1,6 +1,6 @@
 // The charts of one collection. The first chart can also be seen in 3D, with the same numbers.
 
-import { analyse, firstMeasure, Measure } from "./analysis.js";
+import { analyse, firstMeasure, isCategory, Measure, pathsOf, plain } from "./analysis.js";
 import { draw, hideTip, numbersOf } from "./draw.js";
 import { isNumber } from "./schema.js";
 import { Stage } from "./stage.js";
@@ -30,10 +30,15 @@ export class Charts {
 
   /** `go.browse(collection, filter)` opens records, and `go.query(text)` a query. */
   constructor(schema, collection, go) {
-    Object.assign(this, { schema, collection, go, measure: null });
+    Object.assign(this, { schema, collection, go, measure: null, split: "" });
     this.choice = make("select", { id: "measure" });
     this.choice.addEventListener("change", () => {
       this.measure = new Measure(this.choice.value || null);
+      this.#read();
+    });
+    this.parts = make("select", { id: "split" });
+    this.parts.addEventListener("change", () => {
+      this.split = this.parts.value;
       this.#read();
     });
     this.error = make("p", { className: "problem", hidden: true });
@@ -42,7 +47,8 @@ export class Charts {
     this.main = make("div", { className: "first" });
     this.rest = make("div", { className: "charts" });
     this.element = make("section", { className: "analysis" },
-      make("div", { className: "filter" }, make("label", { htmlFor: "measure", className: "note", textContent: "Measure" }), this.choice),
+      make("div", { className: "filter" }, make("label", { htmlFor: "measure", className: "note", textContent: "Measure" }), this.choice,
+        make("label", { htmlFor: "split", className: "note", textContent: "Split by" }), this.parts),
       this.error, this.facts, this.main, this.rest);
   }
 
@@ -53,6 +59,9 @@ export class Charts {
       const fields = columns.filter(({ name, type }) => name !== "id" && isNumber(type));
       this.choice.replaceChildren(...[new Measure(), ...fields.map(({ name }) => new Measure(name))].map(({ field, name }) => (
         make("option", { value: field ?? "", textContent: name, selected: field === this.measure.field }))));
+      const paths = await pathsOf(this.schema, this.collection, isCategory);
+      this.parts.replaceChildren(make("option", { value: "", textContent: "the best field" }),
+        ...paths.map((path) => make("option", { value: path, textContent: plain(path), selected: path === this.split })));
     } catch (error) {
       showError(this.error, error);
       return;
@@ -65,7 +74,7 @@ export class Charts {
     const { signal } = (this.#abort = new AbortController());
     this.element.setAttribute("aria-busy", "true");
     showError(this.error, null);
-    const { main, rest, reader } = analyse(this.schema, this.collection, this.measure, signal);
+    const { main, rest, reader } = analyse(this.schema, this.collection, this.measure, this.split, signal);
     try {
       const table = await main;
       if (signal.aborted) return;
@@ -116,7 +125,8 @@ export class Charts {
     if (!stage) this.#stage?.stop();
     this.#stage = stage;
     if (!table) {
-      this.main.replaceChildren();
+      this.main.replaceChildren(...(this.split ? [make("p", { className: "note",
+        textContent: `This chart cannot split by ${plain(this.split)}. It needs 2 to 12 different values, and a date or a number.` })] : []));
       return;
     }
     const place = stage?.element.parentElement ?? make("div", {});

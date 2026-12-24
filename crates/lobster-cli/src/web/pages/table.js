@@ -12,11 +12,15 @@ const MAX_VALUES = 12;
 const MAX_MONTHS = 24;
 const STEPS = 18;
 
-/** Selects the two things that split the records best. The split with the most rows says the most. */
+/**
+ * Selects the two things that split the records best. The split with the most rows says the most. With
+ * `about.split`, the person selected the field for the rows.
+ */
 export async function select(about) {
   const { schema, collection } = about;
-  const [rows, dates, numbers] = await Promise.all(
+  const [all, dates, numbers] = await Promise.all(
     [isCategory, isDate, isNumber].map((isKind) => pathsOf(schema, collection, isKind)));
+  const rows = about.split ? all.filter((path) => path === about.split) : all;
   for (const date of dates.slice(0, 2)) {
     const tables = await Promise.all(rows.slice(0, 4).map((row) => byMonth(about, date, row)));
     const best = tables.filter(Boolean).reduce((a, b) => (a && a.names.length >= b.names.length ? a : b), null);

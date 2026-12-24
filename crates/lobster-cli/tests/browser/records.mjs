@@ -291,7 +291,7 @@ test("a click on a bar or on a block opens exactly its records", async () => {
   assert.ok(text.startsWith(await expected()), text);
 });
 
-test("the 3D view stays correct when the measure changes while it turns", async () => {
+test("the 3D view stays correct when the measure and the split change while it turns", async () => {
   const page = await charts("orders");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await in3d(page);
@@ -314,12 +314,18 @@ test("the 3D view stays correct when the measure changes while it turns", async 
   const mouse = (type, x) => page.send("Input.dispatchMouseEvent", { type, x, y: box.y, button: "left", buttons: 1, clickCount: 1 });
   await mouse("mousePressed", box.x);
   const measures = ["", "total", "", "total", "", "total", ""];
+  const splits = ["status", "customer.country", "status", "", "customer.country", "status", "customer.country"];
   for (const [i, measure] of measures.entries()) {
     await page.run((value) => {
       const select = document.querySelector("#measure");
       select.value = value;
       select.dispatchEvent(new Event("change"));
     }, measure);
+    await page.run((value) => {
+      const select = document.querySelector("#split");
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    }, splits[i]);
     // Some changes come before the answer to the last one, and some after it.
     for (let step = 0; step < 4; step++) {
       await mouse("mouseMoved", box.x + (i % 2 ? -1 : 1) * step * 12);
@@ -342,6 +348,13 @@ test("the 3D view stays correct when the measure changes while it turns", async 
     what: document.querySelector(".first article .note").textContent.split(" by ")[0],
     top: document.querySelector(".labels .top strong").textContent,
   }));
+  assert.match(await page.text(".first article .note"), /and customer country\./);
+  // A field with a name for each record cannot split a chart, and the next choice works again.
+  const split = (value) => page.run((value) => {
+    const select = document.querySelector("#split");
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+  }, value);
   const highest = await page.run(async () => {
     document.querySelector(".first summary").click();
     await new Promise((done) => setTimeout(done, 100));
@@ -349,6 +362,10 @@ test("the 3D view stays correct when the measure changes while it turns", async 
     return Math.max(...cells.map((cell) => Number(cell.textContent.replaceAll(",", "")))).toLocaleString("en-US");
   });
   assert.deepEqual(found, { wrong: 0, hasFrames: true, stages: 1, what: "Number of records", top: highest });
+  await split("customer.name");
+  await expect(page, () => /cannot split by/.test(document.querySelector(".first").textContent), true);
+  await split("status");
+  await page.wait(".first .stage3d");
   assert.deepEqual(page.console, []);
 });
 
