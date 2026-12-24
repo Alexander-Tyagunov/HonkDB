@@ -81,11 +81,12 @@ it for the answer to its next request. `Lobster-Request-Check` finds this:
   have the header.
 - The value has no other meaning. It is not a key for a safe write, and it gives no right. The server does not store it or write it to its log.
 - The server does not require the header, so a request from `curl` works without it, and nothing changes. An official SDK MUST send it
-  with every request when `/v1/info` has `"request_check": true`. A server without this member ignores the header.
+  with each request and MUST compare the answer. It MUST NOT use `request_check` of `/v1/info` to leave the check out, because
+  a proxy with a defect can also change that answer. The member is only information.
 - An answer without `Lobster-Api-Version` does not have it either, because it does not come from the API.
 
-A client that sent a value MUST compare it, once it knows that the server supports the header. When the value is missing or different, the
-answer is not for this request. The client closes the connection and does not use the answer. It can send a read again one time, on a new
+A client that sent a value MUST compare it. When the value is missing or different, the client cannot know that the answer is for this
+request. A server from before the first release can also be the reason, and an error of an SDK can say so. The client closes the connection and does not use the answer. It can send a read again one time, on a new
 connection. For a write, it reports that the result is unknown.
 
 ## Tokens
@@ -135,9 +136,9 @@ These rules are for tokens with a role of the database, on each route, in MCP an
   touch hidden records. Both members are missing, also when the database keeps a history and has triggers. The answer does not say why.
 - Gaps in `inserted_ids` can show how many records other clients added in between, also hidden ones. A value of
   a unique field can be taken by a hidden record (`409 not_unique`).
-  [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
 - A new record has no id for the client until the write is saved. A change, a comparison or a link in the same request that uses
   this id gives the same error as for a record that does not exist. An error calls it "a new record", without its id.
+  [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
 - A cursor works only with the token that got it, and it has no information in it.
 - The `version` of `/v1/schema` does not change when only hidden parts of the schema change.
 
