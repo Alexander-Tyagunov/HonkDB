@@ -5,7 +5,9 @@ use super::*;
 /// In all values that a client with a role must not see.
 const MARK: &str = "HIDDEN";
 
-/// Two databases with different `secret` differ only in values that the role `sales` cannot see.
+/// Two databases with a different length of `secret` differ in all that the role `sales` cannot see:
+/// the values, the number of hidden records, the number of changes, and a trigger. The next `id` is
+/// the same, because a role can learn that one, see `SECURITY.md`.
 async fn shop(rule: &str, secret: &str) -> (Server, String) {
     let server = Server::start().await;
     let hidden = format!("{MARK}{secret}");
@@ -32,6 +34,32 @@ async fn shop(rule: &str, secret: &str) -> (Server, String) {
     let body = json!({ "changes": changes, "reason": hidden }).to_string();
     let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
     assert_eq!(status, 200, "{body}");
+    let write = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{body}");
+    };
+    write(json!([{ "op": "keep_history", "days": 30 }])).await;
+    let has_more = secret.len() > 1;
+    if has_more {
+        write(json!([
+            { "op": "create_collection", "collection": "log",
+              "fields": [{ "name": "name", "type": "string" }] },
+            { "op": "set_triggers", "collection": "orders", "triggers": [{
+                "name": "watch",
+                "rule": "on insert, update, delete do insert log { name: \"HIDDEN\" }" }] },
+        ]))
+        .await;
+    }
+    for id in if has_more { 3..=9 } else { 9..=9 } {
+        let name = format!("{hidden}-{id}");
+        write(json!([
+            { "op": "insert", "collection": "customers", "record": { "id": id, "name": name } },
+            { "op": "insert", "collection": "orders",
+              "record": { "id": id, "owner": "bob", "note": name } },
+        ]))
+        .await;
+    }
     let path = server.dir.join("shop.lobster");
     let token = token::add(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
     (server, token)
@@ -113,11 +141,21 @@ fn probes() -> Vec<(&'static str, Json)> {
     ] {
         all.push(("read_file", json!({ "collection": collection, "id": id, "field": field })));
     }
-    for change in [
+    for change in writes() {
+        all.push(("write", json!({ "changes": [change], "dry_run": true })));
+    }
+    all
+}
+
+/// Changes that a client can try. Some are permitted.
+fn writes() -> Vec<Json> {
+    vec![
+        json!({ "op": "update", "collection": "orders", "id": 1, "record": { "note": "new" } }),
         json!({ "op": "update", "collection": "orders", "id": 2, "record": { "total": 1 } }),
         json!({ "op": "update", "collection": "orders", "id": 1, "record": { "owner": "bob" } }),
         json!({ "op": "update", "collection": "orders", "id": 1, "record": { "customer": 1 } }),
         json!({ "op": "update", "collection": "orders", "id": 1, "record": { "customer": 9 } }),
+        json!({ "op": "delete", "collection": "orders", "id": 1 }),
         json!({ "op": "delete", "collection": "orders", "id": 2 }),
         json!({ "op": "delete", "collection": "orders", "id": "2" }),
         json!({ "op": "delete", "collection": "orders", "id": "3" }),
@@ -130,10 +168,7 @@ fn probes() -> Vec<(&'static str, Json)> {
         json!({ "op": "create_index", "collection": "orders", "field": "note" }),
         json!({ "op": "purge", "collection": "orders", "id": 2 }),
         json!({ "op": "keep_history", "days": 0 }),
-    ] {
-        all.push(("write", json!({ "changes": [change], "dry_run": true })));
-    }
-    all
+    ]
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -164,6 +199,43 @@ async fn a_role_learns_nothing_about_hidden_values() {
 }
 
 /// The complete answer to a request, with the head.
+/// The same for writes that are saved. Each pair of databases gets one write, so they stay equal
+/// in all that the role can see.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_write_tells_nothing_about_hidden_values() {
+    let rule = "write orders where owner = me()";
+    let try_one = async |secret: &str, changes: &Json| {
+        let (server, token) = shop(rule, secret).await;
+        let args = json!({ "changes": changes });
+        let mut answers = vec![ask(&server, &token, "write", &args).await.1];
+        for (tool, args) in [
+            ("query", json!({ "query": "orders" })),
+            ("describe", json!({})),
+            ("write", json!({ "changes": changes, "dry_run": true })),
+        ] {
+            answers.push(ask(&server, &token, tool, &args).await.1);
+        }
+        server.stop().await;
+        answers
+    };
+    let insert = json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } });
+    let batches = [json!(vec![insert; 150])];
+    let (mut wrong, mut saved) = (Vec::new(), 0);
+    for changes in writes().into_iter().map(|change| json!([change])).chain(batches) {
+        let (first, second) = tokio::join!(try_one("1", &changes), try_one("2222222", &changes));
+        let text = first.join("\n").replace('\\', "");
+        saved += usize::from(first[0].contains("committed"));
+        let asked = changes.to_string().contains(MARK);
+        let tells = ["\"change\"", "trigger", "watch", MARK].iter().any(|word| text.contains(word));
+        if first != second || (tells && !asked) {
+            let changes = changes.to_string();
+            wrong.push(format!("{changes:.200}\n  1: {first:.900?}\n  2: {second:.900?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(saved >= 4, "only {saved} writes were saved");
+}
+
 async fn raw(server: &Server, text: &str) -> String {
     let mut stream = server.connect().await;
     let _ = stream.write_all(text.as_bytes()).await;
@@ -494,6 +566,90 @@ async fn a_name_that_comes_two_times_is_an_error() {
     }
     assert_eq!(server.count(), "0");
     server.stop().await;
+}
+
+/// The arguments go around the library, so a wrong message must still get the error of the protocol,
+/// and nothing runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_with_wrong_parts_runs_nothing() {
+    let server = Server::start().await;
+    let login = server.login(Role::Write);
+    let insert = r#"{"changes":[{"op":"insert","collection":"items","record":{"name":"a"}}]}"#;
+    let message = |method: &str, params: &str| {
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#)
+    };
+    let call = |arguments: &str| {
+        message("tools/call", &format!(r#"{{"name":"write","arguments":{arguments}}}"#))
+    };
+    let named =
+        |name: &str| message("tools/call", &format!(r#"{{"name":{name},"arguments":{insert}}}"#));
+    let good = call(insert);
+    for body in [
+        // No arguments, or not an object.
+        message("tools/call", r#"{"name":"write"}"#),
+        call("null"),
+        call("{}"),
+        call("[1]"),
+        call(&format!("[{insert}]")),
+        call(r#""changes""#),
+        call("7"),
+        // The arguments are at another place.
+        message("tools/call", insert),
+        message("tools/call", &format!(r#"{{"name":"write","_meta":{{"arguments":{insert}}}}}"#)),
+        message("tools/call", &format!(r#"{{"name":"write","Arguments":{insert}}}"#)),
+        message("tools/call", &format!(r#"[{{"name":"write","arguments":{insert}}}]"#)),
+        call(&format!(r#"{{"arguments":{insert}}}"#)),
+        // The rest is wrong.
+        named("null"),
+        named(r#""Write""#),
+        named(r#"["write"]"#),
+        good.replace(r#""jsonrpc":"2.0""#, r#""jsonrpc":"1.0""#),
+        good.replace(r#""id":1"#, r#""id":{}"#),
+        good.replace(r#""id":1"#, r#""id":1,"result":{}"#),
+        good.replace(r#""id":1,"#, ""),
+        good.replace("tools/call", "tools/Call"),
+        good.replace("tools/call", "tools/list"),
+        format!("[{good}]"),
+    ] {
+        let answer = raw(&server, &request("POST", "/mcp", &login, &body)).await;
+        let is_list = body.contains("tools/list");
+        let is_notice = !body.contains(r#""id""#);
+        let is_error = answer.contains(r#""isError":true"#) || answer.contains(r#""error":"#);
+        assert!(is_error || is_list || is_notice, "{body}: {answer}");
+        assert!(!answer.contains("committed") && !answer.starts_with("HTTP/1.1 5"), "{body}");
+        assert_eq!(server.count(), "0", "{body}: {answer}");
+    }
+    // The same names in another form are the same message.
+    let escaped = good.replace("arguments", r"\u0061rguments").replace("method", r"m\u0065thod");
+    let answer = raw(&server, &request("POST", "/mcp", &login, &escaped)).await;
+    assert!(answer.contains("committed"), "{answer}");
+    assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+/// Each call gets its own arguments, also when many are on their way with the same token and id.
+#[tokio::test(flavor = "multi_thread")]
+async fn parallel_calls_keep_their_own_arguments() {
+    let server = Arc::new(Server::start().await);
+    assert_eq!(server.insert(Role::Admin, "a").await.0, 200);
+    let tasks: Vec<_> = (0..40)
+        .map(|i| {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                let mark = format!("mark-{i}-");
+                let args = json!({ "query": "items | select x = $m", "params": { "m": mark } });
+                let (_, body) = ask(&server, &server.tokens[0], "query", &args).await;
+                assert_eq!(body.matches("mark-").count(), body.matches(&mark).count(), "{body}");
+                body.contains(&mark)
+            })
+        })
+        .collect();
+    let mut answered = 0;
+    for task in tasks {
+        answered += u32::from(task.await.unwrap());
+    }
+    assert!(answered >= 2, "only {answered} calls had an answer");
+    Arc::into_inner(server).unwrap().stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
