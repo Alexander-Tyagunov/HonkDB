@@ -15,6 +15,7 @@ mod load;
 mod metrics;
 pub mod place;
 mod planned;
+mod repeat;
 mod request;
 mod route;
 mod schema;

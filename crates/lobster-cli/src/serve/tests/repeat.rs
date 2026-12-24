@@ -1,0 +1,184 @@
+//! Writes that a client sends more than one time with the same key.
+
+use super::contract::whole;
+use super::*;
+
+const KEY: &str = "Zm9yIGEgdGVzdCBvbmx5XzE";
+const REPLAYED: &str = "lobster-replayed: yes";
+
+struct Answer {
+    status: u16,
+    is_replay: bool,
+    body: String,
+}
+
+/// Sends a write with a key and a secret.
+async fn write(server: &Server, secret: &str, key: &str, path: &str, body: &str) -> Answer {
+    let head = format!("Authorization: Bearer {secret}\r\nIdempotency-Key: {key}\r\n");
+    let (head, body) = whole(server, request("POST", path, &head, body)).await;
+    let status = head[9..12].parse().unwrap();
+    Answer { status, is_replay: head.contains(REPLAYED), body }
+}
+
+fn orders(rule: &str) -> String {
+    json!({ "changes": [{ "op": "set_roles", "roles": [{ "name": "own", "rule": rule }] }] })
+        .to_string()
+}
+
+/// Adds a collection with owners, and returns the secret of a client with a role.
+async fn add_orders(server: &Server) -> String {
+    let changes = json!({ "changes": [{ "op": "create_collection", "collection": "orders",
+        "fields": [
+            { "name": "owner", "type": "string" },
+            { "name": "status", "type": "choice [open, paid]", "default": "open" }] }] });
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    let roles = orders("write orders where owner = me()");
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &roles).await.0, 200);
+    let path = server.dir.join("shop.lobster");
+    token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_that_arrives_many_times_at_once_runs_once() {
+    let server = Server::start().await;
+    let secret = &server.tokens[1];
+    for (round, path) in ["/v1/write", "/v1/load"].into_iter().enumerate() {
+        let body = if round == 0 {
+            insert("a").to_string()
+        } else {
+            format!("{{}}\n{}\n", insert("a")["changes"][0])
+        };
+        // A key belongs to one address, so each round needs another one.
+        let key = format!("{KEY}{round}");
+        let one = async || write(&server, secret, &key, path, &body).await;
+        let all = tokio::join!(one(), one(), one(), one(), one(), one());
+        let all = [all.0, all.1, all.2, all.3, all.4, all.5];
+        for answer in &all {
+            assert_eq!((answer.status, &answer.body), (200, &all[0].body));
+        }
+        assert_eq!(all.iter().filter(|answer| !answer.is_replay).count(), 1);
+        assert_eq!(server.count(), (round + 1).to_string());
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_belongs_to_a_token_and_a_request() {
+    let server = Server::start().await;
+    let [_, secret, other] = &server.tokens;
+    let body = insert("a").to_string();
+    let first = write(&server, secret, KEY, "/v1/write", &body).await;
+    assert!(first.status == 200 && !first.is_replay, "{}", first.body);
+
+    // Another request: other bytes, or another address.
+    let changed = write(&server, secret, KEY, "/v1/write", &insert("b").to_string()).await;
+    assert_eq!(changed.status, 409);
+    assert!(changed.body.contains("key_reused") && !changed.is_replay, "{}", changed.body);
+    let load = format!("{{}}\n{}\n", insert("a")["changes"][0]);
+    assert_eq!(write(&server, secret, KEY, "/v1/load", &load).await.status, 409);
+    assert_eq!(server.count(), "1");
+
+    // For another token, the key does not exist.
+    let own = write(&server, other, KEY, "/v1/write", &body).await;
+    assert!(own.status == 200 && !own.is_replay, "{}", own.body);
+    assert_eq!(server.count(), "2");
+    let again = write(&server, secret, KEY, "/v1/write", &body).await;
+    assert!(again.is_replay && again.body == first.body, "{}", again.body);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_saved_write_uses_its_key() {
+    let server = Server::start().await;
+    let secret = &server.tokens[1];
+    let mut dry = insert("a");
+    dry["dry_run"] = true.into();
+    let tried = write(&server, secret, KEY, "/v1/write", &dry.to_string()).await;
+    assert!(tried.status == 200 && tried.body.contains("\"dry_run\":true"), "{}", tried.body);
+    let load = format!("{{\"dry_run\": true}}\n{}\n", dry["changes"][0]);
+    assert_eq!(write(&server, secret, KEY, "/v1/load", &load).await.status, 200);
+    let wrong = json!({ "changes": [{ "op": "insert", "collection": "items", "record": {} }] });
+    assert_eq!(write(&server, secret, KEY, "/v1/write", &wrong.to_string()).await.status, 422);
+    let saved = write(&server, secret, KEY, "/v1/write", &insert("a").to_string()).await;
+    assert!(saved.status == 200 && !saved.is_replay, "{}", saved.body);
+    // A dry run does not look for the key.
+    let tried = write(&server, secret, KEY, "/v1/write", &dry.to_string()).await;
+    assert!(tried.status == 200 && !tried.is_replay, "{}", tried.body);
+    assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_with_fewer_rights_gets_no_old_answer() {
+    let server = Server::start().await;
+    let secret = add_orders(&server).await;
+    let changes = json!({ "changes": [
+        { "op": "insert", "collection": "orders", "record": { "owner": "anna" } }] });
+    let body = changes.to_string();
+    let first = write(&server, &secret, KEY, "/v1/write", &body).await;
+    assert!(first.status == 200 && first.body.contains("\"defaults\""), "{}", first.body);
+    // The repeated answer has the id, but no value of the record.
+    let again = write(&server, &secret, KEY, "/v1/write", &body).await;
+    let short = r#"{"committed":true,"inserted_ids":["1"],"defaults_complete":false}"#;
+    assert!(again.is_replay && again.body == short, "{}", again.body);
+
+    let new = "bmV3LWtleS1mb3ItYS10ZXN0";
+    for rule in ["read orders", "read items"] {
+        let roles = orders(rule);
+        assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &roles).await.0, 200);
+        let old = write(&server, &secret, KEY, "/v1/write", &body).await;
+        assert!(old.status >= 400 && !old.is_replay, "{rule}: {}", old.body);
+        // It is the error of a new write, so it does not tell that the key exists. That is also
+        // true for another request with the same key.
+        let fresh = write(&server, &secret, new, "/v1/write", &body).await;
+        assert_eq!((old.status, &old.body), (fresh.status, &fresh.body), "{rule}");
+        let changed = body.replace("anna", "bob");
+        let other = write(&server, &secret, KEY, "/v1/write", &changed).await;
+        assert_eq!((other.status, &other.body), (fresh.status, &fresh.body), "{rule}");
+    }
+    // With its right back, the client gets the answer again.
+    let roles = orders("write orders where owner = me()");
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &roles).await.0, 200);
+    assert!(write(&server, &secret, KEY, "/v1/write", &body).await.is_replay);
+    // Without the token, nobody gets it.
+    let path = server.dir.join("shop.lobster");
+    token::run(token::Command::Remove { db: path, name: "anna".into() }).unwrap();
+    assert_eq!(write(&server, &secret, KEY, "/v1/write", &body).await.status, 401);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_comparison_does_not_look_at_the_record() {
+    let server = Server::start().await;
+    let secret = &server.tokens[1];
+    assert_eq!(server.insert(Role::Write, "a").await.0, 200);
+    let changes = json!({ "changes": [{ "op": "update", "collection": "items", "id": "1",
+        "expected": { "name": "a" }, "record": { "name": "b" } }] });
+    let body = changes.to_string();
+    assert!(!write(&server, secret, KEY, "/v1/write", &body).await.is_replay);
+    // The name is `b` now, so a new write would be refused.
+    let fresh = write(&server, secret, "YW5vdGhlci1rZXktZm9yLWl0", "/v1/write", &body).await;
+    assert_eq!(fresh.status, 409);
+    let again = write(&server, secret, KEY, "/v1/write", &body).await;
+    assert!(again.status == 200 && again.is_replay, "{}", again.body);
+    // The same is true when the record is gone.
+    let delete = json!({ "changes": [{ "op": "delete", "collection": "items", "id": "1" }] });
+    assert_eq!(server.send(Role::Write, "POST", "/v1/write", &delete.to_string()).await.0, 200);
+    assert!(write(&server, secret, KEY, "/v1/write", &body).await.is_replay);
+    server.stop().await;
+}
+
+/// The bytes of the key and of the token must not be in the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_has_only_hashes_of_a_key() {
+    let server = Server::start().await;
+    let secret = &server.tokens[1];
+    let body = insert("a value of a record").to_string();
+    assert_eq!(write(&server, secret, KEY, "/v1/write", &body).await.status, 200);
+    let bytes = fs::read(server.dir.join("shop.lobster")).unwrap();
+    for text in [KEY, secret.as_str(), "idempotency"] {
+        assert!(!bytes.windows(text.len()).any(|part| part == text.as_bytes()), "{text}");
+    }
+    server.stop().await;
+}

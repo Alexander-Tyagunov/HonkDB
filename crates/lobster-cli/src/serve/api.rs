@@ -12,7 +12,9 @@ use hyper::body::Bytes;
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, StatusCode};
-use lobster_core::{Database, Error, QueryOptions, Snapshot, StoreError, Timestamp, Zone};
+use lobster_core::{
+    Database, Error, Known, QueryOptions, RequestKey, Snapshot, StoreError, Timestamp, Zone,
+};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
@@ -25,10 +27,11 @@ use super::limits::{Kind, Limits, MAX_RESPONSE};
 use super::load;
 use super::metrics::Metrics;
 use super::place::{self, Disk};
+use super::repeat;
 use super::request::{Ready, random_id};
 use super::route::{Memory, Reply, Route, Step};
 use super::schema;
-use crate::changes::Changes;
+use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
 use crate::history;
 use crate::mcp::Client;
@@ -134,6 +137,14 @@ impl App {
         }
     }
 
+    /// Returns `true` when the file knows the key of a write. Such a write needs no place on the
+    /// disk. The write looks again in its own transaction.
+    pub(super) fn is_known(&self, key: Option<&RequestKey>) -> Step<bool> {
+        let Some(key) = key else { return Ok(false) };
+        let known = self.db.read().and_then(|view| view.known(key, Timestamp::now()));
+        Ok(known.map_err(|error| self.failed(error))? != Known::New)
+    }
+
     pub(super) fn stop_after_failed_sync(&self) {
         if matches!(self.db.write(), Err(Error::Store(StoreError::CommitUnknown))) {
             self.state.send_replace(State::Failed);
@@ -160,7 +171,7 @@ impl App {
         if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
             return self.export(ready, &user).await;
         }
-        let Ready { parts, body, held, file, load: lines, user, client } = ready;
+        let Ready { parts, body, held, file, load: lines, user, client, key } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
@@ -220,14 +231,21 @@ impl App {
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
                     let changes: Changes = parse(&body)?;
+                    let key = key.map(|key| key.of(route, &body));
                     if !changes.only_remove()
+                        && !app.is_known(key.as_ref())?
                         && let Some(reason) = app.disk.refusal(&app.db, body.len())
                     {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
                     let is_saved = !changes.is_dry_run();
-                    let saved = changes.save_as(&app.db, client.author, Form::EXACT);
-                    let reply = saved.map(Reply::json).map_err(|error| app.failed(error))?;
+                    let (db, author, form) = (&app.db, client.author, Form::EXACT);
+                    let saved = match key {
+                        Some(key) => changes.save_once(db, author, form, key),
+                        None => changes.save_as(db, author, form).map(Once::New),
+                    };
+                    let saved = saved.map_err(|error| app.failed(error))?;
+                    let reply = repeat::reply(saved, Reply::json)?;
                     Ok(match held {
                         Some(held) if is_saved => reply.memory(Memory::Saved(held)),
                         _ => reply,
@@ -238,7 +256,7 @@ impl App {
             Route::Load => {
                 let Some((lines, memory)) = lines else { return Err(Reply::crashed()) };
                 self.blocking((held, memory, take(Kind::Writes).await?), move |app| {
-                    load::save(app, &lines, &client.author).map_err(Reply::without_values)
+                    load::save(app, &lines, &client.author, key).map_err(Reply::without_values)
                 })
                 .await
             }

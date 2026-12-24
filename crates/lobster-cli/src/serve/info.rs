@@ -14,6 +14,7 @@ impl App {
         let last_day = token.and_then(|token| token.last_day);
         let last_day =
             last_day.and_then(|day| Date::from_days(day.into())).map(|day| day.to_string());
+        let life = self.db.answer_life().map(|life| json!({ "seconds": life.as_secs() }));
         let answer = json!({
             "name": "lobsterdb",
             "version": env!("CARGO_PKG_VERSION"),
@@ -26,7 +27,7 @@ impl App {
                 "can": null,
                 "last_day": last_day,
             },
-            "idempotency": null,
+            "idempotency": life,
             "request_check": true,
             "limits": {
                 "request_bytes": MAX_REQUEST,

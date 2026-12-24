@@ -61,6 +61,9 @@ export. The app has no web view, does not use the network and never executes the
   token, so a stranger cannot use it up.
 - An error has the values of a request or a record only when the client asks for them with a header.
   It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
+- A write with an `Idempotency-Key` runs once. The key belongs to one token, and nothing tells another token that it exists. Before the
+  server repeats an answer, it checks the token and its rights again. The file has only hashes of the token, the key and
+  the request, and no value of a record in the answer.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
 ### Roles
@@ -121,6 +124,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   with `as of` in a query.
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
+- **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.

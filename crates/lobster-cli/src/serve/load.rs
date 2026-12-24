@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
-use lobster_core::{InputError, Writer};
+use lobster_core::{InputError, RequestKey, SavedAnswer, Timestamp, Writer};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::time::{Instant, timeout_at};
@@ -12,8 +12,9 @@ use tokio::time::{Instant, timeout_at};
 use super::api::App;
 use super::errors::{self, Code, parse};
 use super::limits::{Load, MAX_REQUEST, User, open_size};
-use super::route::{Reply, Step};
-use crate::changes::{Author, Change, Run, Saved};
+use super::repeat::{self, Key};
+use super::route::{Reply, Route, Step};
+use crate::changes::{self, Author, Change, Once, Run};
 use crate::values::Form;
 
 /// The time for the body, and one second more for each [`PER_SECOND`] bytes that arrived.
@@ -143,21 +144,27 @@ pub async fn read(app: &App, user: &User, body: &mut Incoming) -> Step<(Lines, L
 }
 
 /// Saves all lines or none of them. Only the line that runs now is open in the memory.
-pub fn save(app: &App, lines: &Lines, author: &Author) -> Step<Reply> {
+pub fn save(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step<Reply> {
     let Some(head) = &lines.head else { return Err(Reply::crashed()) };
+    let key = key.filter(|_| !head.dry_run).map(|key| key.of(Route::Load, &lines.bytes));
     let new = lines.bytes.len().saturating_mul(4);
-    if let Some(reason) = app.disk.refusal(&app.db, new) {
+    if !app.is_known(key.as_ref())?
+        && let Some(reason) = app.disk.refusal(&app.db, new)
+    {
         return Err(Reply::error(Code::DISK_FULL, reason));
     }
     // The engine has its own errors, so an answer about a line waits here.
     let mut refused = None;
-    let mut run = |writer: &mut Writer<'_>| run_all(lines, head, author, writer, &mut refused);
+    let mut run =
+        |writer: &mut Writer<'_>| run_all(lines, head, author, key.as_ref(), writer, &mut refused);
     let saved = if head.dry_run {
         app.db.dry_run_as(author.access.as_ref(), |_, writer| run(writer))
     } else {
         app.db.write().and_then(|mut writer| {
             let saved = run(&mut writer)?;
-            writer.commit()?;
+            if matches!(saved, Once::New(_)) {
+                writer.commit()?;
+            }
             Ok(saved)
         })
     };
@@ -165,27 +172,30 @@ pub fn save(app: &App, lines: &Lines, author: &Author) -> Step<Reply> {
         (_, Some(reply)) => return Err(reply),
         (saved, None) => saved.map_err(|error| app.failed(error))?,
     };
-    let mut answer = json!({
-        "committed": !head.dry_run,
-        "inserted": saved.inserted,
-        "updated": saved.updated,
-        "deleted": saved.deleted,
-    });
-    if head.dry_run {
-        answer["dry_run"] = true.into();
-    } else if let Some(change) = saved.change.filter(|_| author.access.is_none()) {
-        answer["change"] = change.into();
-    }
-    Ok(Reply::json(answer.to_string()))
+    repeat::reply(saved, |saved| {
+        let mut answer = json!({
+            "committed": !head.dry_run,
+            "inserted": saved.inserted,
+            "updated": saved.updated,
+            "deleted": saved.deleted,
+        });
+        if head.dry_run {
+            answer["dry_run"] = true.into();
+        } else if let Some(change) = saved.change.filter(|_| author.access.is_none()) {
+            answer["change"] = change.into();
+        }
+        Reply::json(answer.to_string())
+    })
 }
 
 fn run_all(
     lines: &Lines,
     head: &Head,
     author: &Author,
+    key: Option<&RequestKey>,
     writer: &mut Writer<'_>,
     refused: &mut Option<Reply>,
-) -> lobster_core::Result<Saved> {
+) -> lobster_core::Result<Once<SavedAnswer>> {
     let mut open = |i: usize, line: &[u8]| -> lobster_core::Result<Change> {
         let change = parse::<Change>(line).and_then(|change| {
             if change.is_for_records() {
@@ -203,13 +213,28 @@ fn run_all(
     let mut run = Run::start(writer, author, head.reason.as_deref(), Form::EXACT)?.count();
     run.is_dry = head.dry_run;
     // As in `/v1/write`, the rights and the formats of all comparisons come first.
-    for (i, line) in lines.changes().filter(|(_, line)| has_expected(line)) {
+    let compared = || lines.changes().filter(|(_, line)| has_expected(line));
+    let now = Timestamp::now();
+    if let Some(key) = key {
+        let found = changes::find(writer, key, now, || {
+            let mut in_order = compared().chain(lines.changes());
+            in_order.try_for_each(|(i, line)| run.check_right(writer, i, &open(i, line)?))
+        })?;
+        if let Some(found) = found {
+            return Ok(found);
+        }
+    }
+    for (i, line) in compared() {
         run.check(writer, i, &open(i, line)?)?;
     }
     for (i, line) in lines.changes() {
         run.add(writer, i, &open(i, line)?)?;
     }
-    run.end(writer)
+    let answer = run.end(writer)?.answer;
+    if let Some(key) = key {
+        writer.keep_answer(key, now, answer.clone())?;
+    }
+    Ok(Once::New(answer))
 }
 
 /// Returns `false` only when the line has no member `expected`. A name can also be written with

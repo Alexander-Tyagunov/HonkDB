@@ -18,7 +18,7 @@ server does now.
 | [Queries](#queries) | fixed, pages and `state` are drafts |
 | [Files](#files) | fixed |
 | [Writes](#writes) | fixed, [`expected`](#a-change-only-when-the-record-is-still-the-same) is a draft |
-| [When to send a request again](#when-to-send-a-request-again) | fixed, the [key](#the-key-for-a-safe-write) is a draft |
+| [When to send a request again](#when-to-send-a-request-again) | fixed, also the [key](#the-key-for-a-safe-write) |
 | [Schema, load and export](#schema-load-and-export) | the schema is fixed, load and export are drafts |
 | [Limits](#limits) | draft: the numbers |
 | [Versions](#versions) | fixed |
@@ -171,7 +171,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`, `in_progress`, `record_changed` (draft) |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`; `record_changed` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
@@ -399,41 +399,46 @@ This table is only for an answer that has the header `Lobster-Api-Version` **and
 | Answer | Did a write save something? |
 | --- | --- |
 | 200 | yes |
-| 409 `in_progress` (draft) | **unknown**: the first request with this key can still save |
-| each other 4xx, 507 | no |
+| each 4xx, 507 | no |
 | 503 | **no, never** |
 | 500 | perhaps |
 
 In all other cases, **the result of a write is unknown**: a `502`, `503`, `504` or `408` from a proxy, a broken connection, no answer in time, or an
-answer that is not complete. An SDK MUST report this, and also `in_progress`, as its own kind of error, so that the program can look at the data.
+answer that is not complete. An SDK MUST report this as its own kind of error, so that the program can look at the data.
 
 The server decides that it is busy before the commit. After a commit, it always sends the 200.
 
-- **Writes.** An SDK MUST NOT send a write again on its own, whatever the status. Writes are `/v1/write`, `/v1/load`, `PUT /v1/file`, `/v1/backup`, and `/mcp`
+- **Writes.** Without a [key](#the-key-for-a-safe-write), an SDK MUST NOT send a write again on its own, whatever the status. Writes are `/v1/write`, `/v1/load`, `PUT /v1/file`, `/v1/backup`, and `/mcp`
   with a tool that can write.
 - **Reads.** An SDK can repeat a read after `429` or `503` with `Retry-After`, or after a broken connection. It MUST have a small fixed number of tries, a
   maximum for `Retry-After`, and it MUST NOT go past the deadline of its caller. `x-read: true` in [openapi.yaml](openapi.yaml) marks the reads.
 
 ### The key for a safe write
 
-**This part is a draft, and no server has it.** `/v1/info` has `"idempotency": null` until it does. An SDK MUST NOT repeat a write until this part is
-fixed and the server gives a time there.
+A server that has this part gives a time in `/v1/info`: `"idempotency": {"seconds": 3600}`. With `null`, or without the member, an SDK MUST NOT repeat a
+write. It is `null` for a database that has the first file format.
 
 `Idempotency-Key: <random>` on `/v1/write` or `/v1/load` makes a second try safe. The SDK makes a random key of at least 128 bits for each call, as 22 to 64 of the characters
-`A-Z a-z 0-9 - _`, and uses it only to repeat this call.
+`A-Z a-z 0-9 - _`, and uses it only to repeat this call. A key with another form, two of them, or a key on another address is `400 invalid_request`.
 
 - The database saves the key in the same commit as the write, so there is never one without the other. A key also survives a new start.
-- A key belongs to a token, by the hash of the token and not by its name, and to the method, the address, the body and the headers of its request that matter. The same key with another request is `409 key_reused`. For
-  another token, the key does not exist, and nothing tells that somebody uses it.
+- A key belongs to a token, by the hash of the token and not by its name, and to the address and the bytes of the body. The second try MUST send the same
+  bytes, and not write the JSON again. The same key with another request is `409 key_reused`. For another token, the key does not exist, and nothing tells
+  that somebody uses it.
 - Only a write that was saved uses its key. An error does not, and a dry run does not look for the key and does not store it.
-- Of two requests with the same key at the same time, one writes. The other one waits for it, or gets `409 in_progress`.
-- Before the server repeats an answer, it checks the token and its rights again. A client whose rights are smaller now does not get the old answer. A repeated answer has
-  the header `Lobster-Replayed: yes`.
-- A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. `purge` of a record also
-  removes its id from the stored answers.
-- `"idempotency": {"seconds": N}` in `/v1/info` is the time that a key lives. An SDK MUST stop well before its end. The server never removes a key earlier. When a token has too
-  many keys, its next write with a key gets `503 busy`, and nothing is saved.
+- Of two requests with the same key at the same time, one writes. The other one waits for it and gets its answer.
+- Before the server repeats an answer, it checks the token and its rights again. A client whose rights are smaller now gets the error of a new write, and not the
+  old answer. A repeated answer has the header `Lobster-Replayed: yes`.
+- A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
+  has no `triggers`. `purge` of a record also removes its id from the stored answers: a repeated answer has `"0"` in its place, so the other ids keep their order.
+- `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server never removes a key earlier. When a token has
+  200,000 keys, its next write with a key gets `503 busy`, and nothing is saved.
 - A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
+
+**An error of a second try tells only about the second try.** The first one can be saved. For example, the token can end between the two, and then the second
+try gets a `401`. When the first try had no clear answer and no later one is a 200, the result is unknown, and an SDK MUST report that.
+
+After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, which is a defect in the program.
 
 ## Schema, load and export
 
@@ -498,7 +503,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 ```json
 {"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": null, "request_check": true,
+ "idempotency": {"seconds": 3600}, "request_check": true,
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 14680064,
             "rows": 100000, "requests_per_second": 1000}}
 ```

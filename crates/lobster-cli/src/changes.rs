@@ -1,17 +1,23 @@
 //! The list of changes that an agent or a client sends as JSON.
 
+#[path = "changes/repeat.rs"]
+mod repeat;
+
 use std::collections::HashSet;
 use std::time::Duration;
 
 use lobster_core::{
     Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
-    InputError, Replace, Result, Role, Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
+    InputError, Replace, Result, Role, Rules, SavedAnswer, Schedule, State, Trigger, TriggerRun,
+    Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
 use super::history::{Lines, difference};
 use super::values::{self, Encoder, Form, quoted};
+#[allow(unused_imports, reason = "the fuzz target does not use it")]
+pub use repeat::{Once, find};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
@@ -162,16 +168,12 @@ pub enum Change {
 /// What the writes added.
 #[derive(Default)]
 pub struct Saved {
-    /// The number of the change in the history.
-    pub change: Option<u64>,
+    /// What the file can keep of it.
+    pub answer: SavedAnswer,
     /// Keep only the counts, because there can be millions of records.
     only_counts: bool,
-    pub inserted: u64,
-    pub updated: u64,
-    pub deleted: u64,
     /// The records that the changes name, each one time.
     records: Vec<(String, u64)>,
-    ids: Vec<u64>,
     /// For each new record that got default values or a number: its collection, its id and these.
     defaults: Vec<(String, u64, FullRecord)>,
     triggers: Vec<TriggerRun>,
@@ -184,14 +186,15 @@ fn insert(
     saved: &mut Saved,
 ) -> Result<()> {
     let id = writer.insert_json(collection, record)?;
-    saved.inserted += 1;
+    saved.answer.inserted += 1;
     if saved.only_counts {
         return Ok(());
     }
-    saved.ids.push(id);
+    writer.add_to_answer(&mut saved.answer, collection, id)?;
     saved.touch(collection, id);
     let defaults = writer.defaults_of(collection, id, |name| record.contains_key(name))?;
     if !defaults.is_empty() {
+        saved.answer.had_defaults = true;
         saved.defaults.push((collection.to_owned(), id, defaults));
     }
     Ok(())
@@ -233,7 +236,29 @@ fn runs_json(runs: &[TriggerRun], form: Form) -> String {
     runs.iter().map(one).collect::<Json>().to_string()
 }
 
+/// The members that the file can keep, without the end of the object.
+fn start_of(answer: &SavedAnswer, form: Form, has_role: bool) -> String {
+    let mut json = format!(r#"{{"committed":true,"inserted_ids":{}"#, form.ids(&answer.ids()));
+    // The number tells how much others write.
+    if let Some(change) = answer.change.filter(|_| !has_role) {
+        json.push_str(&format!(r#","change":{change}"#));
+    }
+    json
+}
+
 impl Saved {
+    /// The answer to a write that is saved.
+    fn json(&self, defaults: &str, form: Form, has_role: bool) -> String {
+        let mut json = start_of(&self.answer, form, has_role);
+        json.push_str(defaults);
+        // A trigger can touch hidden records.
+        if !self.triggers.is_empty() && !has_role {
+            json.push_str(&format!(r#","triggers":{}"#, runs_json(&self.triggers, form)));
+        }
+        json.push('}');
+        json
+    }
+
     fn touch(&mut self, collection: &str, id: u64) {
         if !self.only_counts {
             self.records.push((collection.to_owned(), id));
@@ -275,6 +300,33 @@ impl Change {
             self,
             Self::Update { expected: Some(_), .. } | Self::Delete { expected: Some(_), .. }
         )
+    }
+
+    /// Refuses what this client can never do.
+    fn check_client(&self, author: &Author, is_dry: bool) -> Result<()> {
+        let refuse = |what: &str| InputError::new(what).code(ErrorCode::NotAllowed);
+        Err(match self {
+            // The writer refuses these too, but only at the end, after errors with data.
+            _ if author.access.is_some() && !self.is_for_records() => {
+                refuse("a client with a role can only insert, update and delete records")
+            }
+            _ if author.is_owner => return Ok(()),
+            Self::SetRoles { .. } => refuse("only the owner can set roles")
+                .hint("use lobster role, or a token with the role admin"),
+            // They run later without this client, so a client can only try them.
+            Self::SetTriggers { .. } | Self::SetSchedules { .. } if !is_dry => {
+                refuse("only the owner can save triggers and scheduled actions").hint(
+                    "try it with dry_run, then give the owner the rule for: lobster trigger, or \
+                     lobster schedule",
+                )
+            }
+            Self::Purge { .. } | Self::KeepHistory { .. } | Self::RemoveHistory => {
+                refuse("only the owner can remove a part of the history")
+                    .hint("use the lobster command, or a token with the role admin")
+            }
+            _ => return Ok(()),
+        }
+        .into())
     }
 
     /// Returns `false` when the record does not have the values any more that the client read.
@@ -322,23 +374,13 @@ impl Changes {
         if self.dry_run {
             return self.show(db, &author, form);
         }
-        // The number tells how much others write, and a trigger can touch hidden records.
         let has_role = author.access.is_some();
         let (saved, defaults) = db.change(move |writer| {
             let mut saved = self.apply(writer, &author, form)?;
             let defaults = saved.defaults_json(writer.catalog(), form)?;
             Ok((saved, defaults))
         })?;
-        let mut answer = format!(r#"{{"committed":true,"inserted_ids":{}"#, form.ids(&saved.ids));
-        if let Some(change) = saved.change.filter(|_| !has_role) {
-            answer.push_str(&format!(r#","change":{change}"#));
-        }
-        answer.push_str(&defaults);
-        if !saved.triggers.is_empty() && !has_role {
-            answer.push_str(&format!(r#","triggers":{}"#, runs_json(&saved.triggers, form)));
-        }
-        answer.push('}');
-        Ok(answer)
+        Ok(saved.json(&defaults, form, has_role))
     }
 
     /// Returns each record before and after the changes, and saves nothing.
@@ -387,6 +429,10 @@ impl Changes {
     fn apply(&self, writer: &mut Writer<'_>, author: &Author, form: Form) -> Result<Saved> {
         let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
         run.is_dry = self.dry_run;
+        self.run_all(run, writer)
+    }
+
+    fn run_all(&self, mut run: Run<'_>, writer: &mut Writer<'_>) -> Result<Saved> {
         // First the rights and the formats for all of them. The result comes later, because
         // earlier changes of this request can change the same record.
         for (i, change) in self.changes.iter().enumerate() {
@@ -456,12 +502,9 @@ impl<'a> Run<'a> {
             let error = error.code(ErrorCode::RecordChanged).hint("read the record again");
             *stale = Some(at(error.into(), i));
         }
+        let allowed = change.check_client(author, *is_dry);
         let result = match change {
-            // The writer refuses these too, but only at the end, after errors with data.
-            _ if author.access.is_some() && !change.is_for_records() => {
-                let error = "a client with a role can only insert, update and delete records";
-                Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
-            }
+            _ if allowed.is_err() => allowed,
             Change::CreateCollection { collection, fields, checks, computed, unique_together } => {
                 writer
                     .create_collection(collection, fields.clone())
@@ -478,24 +521,7 @@ impl<'a> Run<'a> {
             Change::SetChecks { collection, checks } => {
                 writer.set_checks(collection, checks.clone())
             }
-            // They run later without this client, so a client can only try them.
-            Change::SetRoles { .. } if !author.is_owner => {
-                let error =
-                    InputError::new("only the owner can set roles").code(ErrorCode::NotAllowed);
-                Err(error.hint("use lobster role, or a token with the role admin").into())
-            }
             Change::SetRoles { roles } => writer.set_roles(roles.clone()),
-            Change::SetTriggers { .. } | Change::SetSchedules { .. }
-                if !(author.is_owner || *is_dry) =>
-            {
-                Err(InputError::new("only the owner can save triggers and scheduled actions")
-                    .code(ErrorCode::NotAllowed)
-                    .hint(
-                        "try it with dry_run, then give the owner the rule for: lobster \
-                         trigger, or lobster schedule",
-                    )
-                    .into())
-            }
             Change::SetSchedules { schedules } => {
                 let tried = if *is_dry { schedules.as_slice() } else { &[] };
                 writer.set_schedules(schedules.clone()).and_then(|()| {
@@ -534,24 +560,16 @@ impl<'a> Run<'a> {
             Change::Insert { collection, record } => insert(writer, collection, record, saved),
             Change::Update { collection, id, record, .. } => {
                 saved.touch(collection, *id);
-                saved.updated += 1;
+                saved.answer.updated += 1;
                 writer.update_json(collection, *id, record)
             }
             Change::Delete { collection, id, .. } => {
                 saved.touch(collection, *id);
-                saved.deleted += 1;
+                saved.answer.deleted += 1;
                 writer.delete(collection, *id)
             }
             Change::Undo { change } => {
                 writer.undo(*change).map(|records| saved.records.extend(records))
-            }
-            Change::Purge { .. } | Change::KeepHistory { .. } | Change::RemoveHistory
-                if !author.is_owner =>
-            {
-                Err(InputError::new("only the owner can remove a part of the history")
-                    .code(ErrorCode::NotAllowed)
-                    .hint("use the lobster command, or a token with the role admin")
-                    .into())
             }
             Change::Purge { collection, id } => {
                 saved.records.push((collection.clone(), *id));
@@ -580,7 +598,7 @@ impl<'a> Run<'a> {
             // They name records that a role can hide.
             saved.triggers = writer.trigger_runs().to_vec();
         }
-        saved.change = writer.change_number()?;
+        saved.answer.change = writer.change_number()?;
         Ok(saved)
     }
 }

@@ -33,6 +33,7 @@ mod export;
 mod load;
 mod mcp;
 mod queries;
+mod repeat;
 #[cfg(unix)]
 mod socket;
 mod values;

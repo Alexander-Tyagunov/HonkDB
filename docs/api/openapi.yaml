@@ -184,6 +184,7 @@ paths:
         "200":
           description: The changes are on the disk, or the result of a dry run
           headers:
+            Lobster-Replayed: { $ref: "#/components/headers/Replayed" }
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
             Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
@@ -218,6 +219,7 @@ paths:
         "200":
           description: The records are on the disk, or the dry run found no problem
           headers:
+            Lobster-Replayed: { $ref: "#/components/headers/Replayed" }
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
             Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
@@ -387,6 +389,10 @@ components:
       required: true
       description: Seconds
       schema: { type: integer, minimum: 1 }
+    Replayed:
+      required: false
+      description: Only when this is the stored answer to an earlier request with the same Idempotency-Key
+      schema: { const: "yes" }
   parameters:
     RequestCheck:
       name: Lobster-Request-Check
@@ -400,8 +406,10 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      x-state: draft
-      description: At least 128 random bits for this call. No server has it until /v1/info gives a time.
+      x-state: fixed
+      description: >-
+        At least 128 random bits for this call. A second try sends the same key and the same bytes. Only when
+        idempotency in /v1/info gives a time.
       schema: { type: string, pattern: "^[A-Za-z0-9_-]{22,64}$" }
   responses:
     Ok:
@@ -453,7 +461,7 @@ components:
                 "404": [not_found, record_not_found]
                 "405": [method_not_allowed]
                 "408": [request_timeout]
-                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, in_progress, record_changed]
+                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, record_changed]
                 "413": [request_too_large]
                 "421": [wrong_host]
                 "422": [required, check_failed, query_too_large, query_timeout, result_too_large]
@@ -657,7 +665,10 @@ components:
       required: [committed, inserted_ids]
       properties:
         committed: { const: true }
-        inserted_ids: { type: array, items: { $ref: "#/components/schemas/AnswerId" } }
+        inserted_ids:
+          description: In a replayed answer, "0" is in the place of a record that somebody removed with purge.
+          type: array
+          items: { $ref: "#/components/schemas/AnswerId" }
         change: { $ref: "#/components/schemas/Count" }
         defaults:
           type: array

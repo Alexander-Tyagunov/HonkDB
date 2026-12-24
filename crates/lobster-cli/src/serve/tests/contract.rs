@@ -8,7 +8,7 @@ use super::super::limits::{Kind, MAX_RESPONSE};
 use super::*;
 
 /// Returns the head in small letters, and the body.
-async fn whole(server: &Server, request: String) -> (String, String) {
+pub async fn whole(server: &Server, request: String) -> (String, String) {
     let mut stream = server.connect().await;
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut bytes = Vec::new();

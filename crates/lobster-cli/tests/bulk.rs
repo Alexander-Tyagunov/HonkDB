@@ -1,4 +1,4 @@
-//! Loads into the real server: a crash in the middle, and on request the memory and the time.
+//! Writes to the real server: a crash in the middle, and on request the memory and the time.
 //!
 //! ```bash
 //! BULK_MEMORY=1024 cargo test --release -p lobster-cli --test bulk -- --ignored --nocapture
@@ -55,9 +55,14 @@ fn start(db: &Path, args: &[&str]) -> (Child, String) {
 
 /// Returns the answer, or `None` when the server went away.
 fn send(address: &str, token: &str, method: &str, path: &str, body: &str) -> Option<String> {
+    send_with(address, token, &format!("{method} {path}"), "", body)
+}
+
+/// The same with more headers.
+fn send_with(address: &str, token: &str, to: &str, more: &str, body: &str) -> Option<String> {
     let mut stream = TcpStream::connect(address).ok()?;
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n\
+        "{to} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n{more}\
          Connection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
@@ -117,6 +122,49 @@ fn a_crash_leaves_all_of_a_load_or_nothing() {
         saved = now;
         (server, address) = start(&db, &[]);
     }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The server stops at different times of a write, also between the commit and the answer. The client
+/// sends the write again with the same key, and it must be there one time.
+#[test]
+fn a_write_with_a_key_survives_a_crash_one_time() {
+    let (dir, db, token) = new_db("key");
+    let (mut server, mut address) = start(&db, &[]);
+    add_collection(&address, &token);
+    let mut seen = [0; 2];
+    for round in 0..24 {
+        let key = format!("Idempotency-Key: a-key-only-for-this-test-{round}\r\n");
+        let line = line(round);
+        let (to, body) = if round % 2 == 0 {
+            ("POST /v1/write", format!(r#"{{"changes":[{}]}}"#, line.trim()))
+        } else {
+            ("POST /v1/load", format!("{{}}\n{line}"))
+        };
+        let first = thread::scope(|scope| {
+            let client = scope.spawn(|| send_with(&address, &token, to, &key, &body));
+            // The first two rounds wait for the answer, so their writes are there in any case.
+            let answer = (round < 2).then(|| client.join().unwrap());
+            thread::sleep(Duration::from_micros(round as u64 * 500));
+            server.kill().unwrap();
+            server.wait().unwrap();
+            answer
+        });
+        (server, address) = start(&db, &[]);
+        let answer = send_with(&address, &token, to, &key, &body).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "round {round}: {answer}");
+        let is_replay = answer.to_lowercase().contains("lobster-replayed: yes");
+        assert!(is_replay || first.is_none(), "round {round}: {answer}");
+        seen[usize::from(is_replay)] += 1;
+        server.kill().unwrap();
+        server.wait().unwrap();
+        lobster(&["check"], &db, &[]);
+        assert_eq!(count(&db), round + 1, "round {round}, a replay: {is_replay}");
+        (server, address) = start(&db, &[]);
+    }
+    println!("{} tries were not saved, and {} were", seen[0], seen[1]);
     server.kill().unwrap();
     server.wait().unwrap();
     fs::remove_dir_all(dir).unwrap();
