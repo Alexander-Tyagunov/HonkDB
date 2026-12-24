@@ -111,13 +111,15 @@ export class Charts {
   }
 
   #showMain(table) {
-    this.#stage?.stop();
-    this.#stage = null;
+    // The stage stays for other numbers, because the person can be turning it now.
+    const stage = table && this.#stage?.works ? this.#stage : null;
+    if (!stage) this.#stage?.stop();
+    this.#stage = stage;
     if (!table) {
       this.main.replaceChildren();
       return;
     }
-    const place = make("div", {});
+    const place = stage?.element.parentElement ?? make("div", {});
     const browse = (filter) => this.#browse(filter);
     const show = (is3d) => {
       this.#is3d = is3d;
@@ -131,17 +133,36 @@ export class Charts {
       } else {
         place.replaceChildren(this.#stage?.element ?? draw(table, browse));
       }
-      flat.setAttribute("aria-pressed", String(!is3d));
-      deep.setAttribute("aria-pressed", String(is3d));
+      press();
     };
     const flat = button({ name: "bars", text: "Flat" }, () => this.#is3d && show(false));
     const deep = button({ name: "cube", text: "3D", title: IN_3D }, () => this.#is3d || show(true));
+    const press = () => {
+      flat.setAttribute("aria-pressed", String(!this.#is3d));
+      deep.setAttribute("aria-pressed", String(this.#is3d));
+    };
     const choice = make("div", { className: "tabs" }, flat, deep);
     choice.setAttribute("role", "group");
     choice.setAttribute("aria-label", "How to show this chart");
+    if (stage) {
+      hideTip();
+      stage.show(table);
+      press();
+      const [header, , list] = this.#frame(table, make("div", {}), "wide", choice).children;
+      const [oldHeader, , oldList] = place.parentElement.children;
+      list.open = oldList.open;
+      oldHeader.replaceWith(header);
+      oldList.replaceWith(list);
+      return;
+    }
     this.main.replaceChildren(this.#frame(table, place, "wide", choice));
     // The choice stays when the person selects another measure.
     show(this.#is3d);
+  }
+
+  /** What a person needs to come back to this screen. */
+  get place() {
+    return { screen: "charts", collection: this.collection };
   }
 
   stop() {

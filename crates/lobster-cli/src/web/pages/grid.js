@@ -171,7 +171,7 @@ export class Grid {
       cell.setAttribute("role", "gridcell");
       return cell;
     });
-    const element = make("div", { className: "grid-row" }, ...cells);
+    const element = make("div", { className: "grid-row waiting" }, ...cells);
     element.setAttribute("role", "row");
     this.body.append(element);
     return { element, texts: cells.map((cell) => cell.firstChild), index: -1, values: null };

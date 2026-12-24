@@ -122,7 +122,6 @@ export class Stage {
     this.browse = browse;
     this.canvas = make("canvas", { tabIndex: 0 });
     this.canvas.setAttribute("role", "img");
-    this.canvas.setAttribute("aria-label", `${table.title}. The arrow keys turn the picture.`);
     this.labels = make("div", { className: "labels" });
     this.labels.setAttribute("aria-hidden", "true");
     this.element = make("div", { className: "stage3d" }, this.canvas, this.labels,
@@ -199,7 +198,18 @@ export class Stage {
     this.#wake();
   }
 
+  /** Shows other numbers. The canvas stays, so a hand that turns the picture keeps it. */
+  show(table) {
+    this.table = table;
+    this.measured = null;
+    this.#pointed = null;
+    this.labels.replaceChildren();
+    this.#makeLabels();
+    this.#wake();
+  }
+
   #makeLabels() {
+    this.canvas.setAttribute("aria-label", `${this.table.title}. The arrow keys turn the picture.`);
     const { names, highest: [row, column], values, columnName, max } = this.table;
     const add = (text, className = "") => {
       const element = make("span", { textContent: text, className });
