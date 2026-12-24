@@ -147,7 +147,8 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test crates/lobster-cli/tests/browser/*.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,records,edit,files}.mjs
 ```
 
-The tests use a new profile of Chrome, example data and no library.
+The tests use a new profile of Chrome, example data and no library. When a run ends, also after an
+error, Ctrl-C or a kill, its programs stop and its files go away.
