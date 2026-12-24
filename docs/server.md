@@ -100,7 +100,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | Request | Role | Body | Answer |
 | --- | --- | --- | --- |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
-| `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary | columns, rows and statistics |
+| `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
 | `PUT /v1/file?collection=bills&id=7&field=scan&name=a.pdf` | write | the bytes of the file, at most 25 MiB | the number of the change |
@@ -114,6 +114,19 @@ the server are encrypted with the same key. The token file is not encrypted.
 ```bash
 curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.lobster/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
 ```
+
+### Values in a query
+
+Never join text from a person or another program to the text of a query. Write a name with a `$`, and send the value in
+`params`. Then the value cannot change what the query does:
+
+```json
+{"query": "orders | where status = $status and total > $least | take 3", "params": {"status": "paid", "least": {"type": "decimal", "value": "99.50"}}}
+```
+
+[LobsterQuery](lobsterquery.md#parameters) has the types and the rules.
+
+### Writes
 
 A write is one transaction: the server saves all changes in the list, or none.
 

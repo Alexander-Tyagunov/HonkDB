@@ -127,7 +127,8 @@ People and agents copy an example as it is, so an unsafe example is a security f
 
 - The name of a file, such as `shop.header`, stands for a token. To explain the form, write `lob_...`.
 - An example with `--without-tls`, `--no-end` or `--allow-network-disk` says in the same section why it is safe there.
-- A query has no parameters yet. Say so where a program makes queries, and do not show how to join input to the text.
+- An example that uses input from a person or a program sends it as a [parameter](lobsterquery.md#parameters), and never
+  joins it to the text of a query.
 - Name the limit of a protection next to it. Each page that shows the encryption says that it is experimental.
 - When the safe way does not exist, leave the example out. Report the weakness to the owner, and not in a page.
 

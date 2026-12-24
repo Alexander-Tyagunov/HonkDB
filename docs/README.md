@@ -34,6 +34,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [Writing guide](writing-guide.md): the rules for documents, web pages and examples.
 - [Documents for agents](agent-docs.md): the format of `llms.txt` and `agent/docs.json`.
+- [API contract](api/README.md): what `lobster serve` must do, for the authors of SDKs. The server does not do all of it yet.
 - [File format](format.md): each byte of the file.
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.

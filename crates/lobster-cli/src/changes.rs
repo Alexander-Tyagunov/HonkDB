@@ -278,6 +278,9 @@ impl Changes {
         if let Some(access) = &author.access {
             writer.limit_to(access)?;
         }
+        if !author.is_owner {
+            writer.keep_roles();
+        }
         writer.limit_triggers(TRIGGER_TIME);
         let mut saved = Saved::default();
         for (i, change) in self.changes.iter().enumerate() {

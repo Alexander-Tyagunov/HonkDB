@@ -1,7 +1,7 @@
 //! `lobster backup`, `lobster restore` and `lobster upgrade`.
 
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 use lobster_core::{DEFAULT_CACHE, Database, StoreError, replace_file};
 
 use crate::key;
+use crate::term;
 
 pub fn backup(db: &Database, to: &Path) -> Result<()> {
     copy(db, to, to)
@@ -22,7 +23,7 @@ fn copy(db: &Database, to: &Path, shown: &Path) -> Result<()> {
     let start = Instant::now();
     let report = db.backup(to).with_context(|| format!("cannot write {}", to.display()))?;
     writeln!(
-        io::stdout(),
+        term::out(),
         "{}: {} records, checked, in {:.2} s",
         shown.display(),
         report.records,
@@ -54,7 +55,7 @@ pub fn restore(backup: &Database, db: &Path, replace: bool) -> Result<()> {
     let new = with_suffix(db, ".restore");
     copy(backup, &new, db)?;
     replace_file(&new, db, &old)?;
-    writeln!(io::stdout(), "the earlier database is now {}", old.display())?;
+    writeln!(term::out(), "the earlier database is now {}", old.display())?;
     Ok(())
 }
 
@@ -64,7 +65,7 @@ pub fn upgrade(db: &Path) -> Result<()> {
         .with_context(|| format!("cannot upgrade {}", db.display()))?;
     let mb = |bytes: u64| bytes as f64 / 1e6;
     writeln!(
-        io::stdout(),
+        term::out(),
         "{}: {} records, checked, {:.1} MB before and {:.1} MB now, in {:.2} s\n\
          the earlier database is {}. Delete it when you do not need it",
         db.display(),

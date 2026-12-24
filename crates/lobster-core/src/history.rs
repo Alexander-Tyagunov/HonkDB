@@ -22,7 +22,7 @@ use crate::error::InputError;
 use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
 use crate::triggers::Triggers;
-use crate::{Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
+use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
 pub(crate) const LOG_KEY: &[u8] = b"history";
@@ -124,6 +124,8 @@ pub(crate) struct OpenChange {
     pub(crate) triggers: Triggers,
     /// The role of the client, and the links that it wrote.
     pub(crate) limits: Option<Arc<Limits>>,
+    /// The schema before the change of a client that must not change what a role shows.
+    pub(crate) guarded: Option<Box<Catalog>>,
     pub(crate) links: Vec<WrittenLink>,
     pub(crate) schema: bool,
     records: u64,

@@ -9,7 +9,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::{Appointment, Choices, Currency, Date, Decimal, File, Timestamp, Zone};
 
 /// The type of a field.
@@ -303,7 +303,7 @@ impl<'a> Value<'a> {
             (Json::Number(n), Type::Decimal | Type::Money(_)) => n
                 .as_i64()
                 .map(Decimal::from)
-                .or_else(|| n.as_f64().and_then(Decimal::from_f64))
+                .or_else(|| n.as_f64().filter(|v| is_exact(*v)).and_then(Decimal::from_f64))
                 .map(Self::Decimal)
                 .filter(|v| v.fits(ty))
                 .ok_or_else(|| mismatch(&n.to_string(), ty)),
@@ -312,6 +312,15 @@ impl<'a> Value<'a> {
             }
             (Json::String(s), _) => Self::from_text(s, ty, zone),
             _ => Err(mismatch(&json.to_string(), ty)),
+        }
+    }
+
+    /// The same as [`Value::write_json`], but decimals and integers are texts. Many programs read
+    /// each JSON number as a float, and that loses digits.
+    pub fn write_exact_json(&self, out: &mut String) {
+        match self {
+            Self::Decimal(_) | Self::Int(_) => out.push_str(&format!("\"{self}\"")),
+            other => other.write_json(out),
         }
     }
 
@@ -365,8 +374,17 @@ impl fmt::Display for Value<'_> {
     }
 }
 
+/// A JSON parser rounds a number to a float. That changes no digit when there are at most 15.
+fn is_exact(number: f64) -> bool {
+    let text = number.abs().to_string();
+    let digits = text.trim_matches(|c| c == '0' || c == '.');
+    digits.bytes().filter(u8::is_ascii_digit).count() <= 15
+}
+
 fn mismatch(found: &str, ty: &Type) -> InputError {
-    let error = InputError::new(format!("{found} is not a valid {ty}"));
+    let error = InputError::new(format!("{found} is not a valid {ty}"))
+        .public(format!("a value is not a valid {ty}"))
+        .code(ErrorCode::InvalidValue);
     match ty {
         Type::Date => error.hint("write a date as 2025-01-31"),
         Type::Appointment => error.hint("write it as 2027-05-03T09:00[Europe/Paris]"),

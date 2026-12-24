@@ -70,4 +70,5 @@ scripts/docs.py check
 
 The check finds old files, dead links in the repository, headings that skip a level, words from the
 [writing guide](writing-guide.md), and unsafe examples: a token in an argument or an address, `http://` to another
-computer, and a certificate that nobody checks. It does not open links to the web.
+computer, and a certificate that nobody checks. It does not open links to the web. The search for unsafe
+examples knows only the common forms, so a page without a message can still have one: read each example yourself.
