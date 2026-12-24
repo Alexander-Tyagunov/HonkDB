@@ -1,15 +1,16 @@
 //! Files in records: the commands, the tool for agents, and the addresses of the server.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use lobster_core::{Database, Error, File, InputError, Snapshot, Value, encode_base64, write_copy};
+use hyper::HeaderMap;
+use hyper::header::CONTENT_TYPE;
+use lobster_core::{Database, File, InputError, Snapshot, Value, encode_base64, write_copy};
 use serde::Deserialize;
 
 use crate::changes::{Author, TRIGGER_TIME};
-use crate::term;
+use crate::{term, values, visible};
 
 /// The largest file that an agent can read. A larger one fills its context and helps nobody.
 const MAX_FOR_AGENT: u64 = 256 << 10;
@@ -46,6 +47,7 @@ pub enum Command {
 #[serde(deny_unknown_fields)]
 pub struct Place {
     pub collection: String,
+    #[serde(with = "values::id")]
     pub id: u64,
     pub field: String,
 }
@@ -59,13 +61,13 @@ impl Command {
                 let shown = file.to_string();
                 let author = Author { name: "command line".into(), is_owner: true, access: None };
                 Place { collection, id, field }.save(&open(&db)?, file, author)?;
-                writeln!(term::out(), "saved {shown}")?;
+                term::line(format_args!("saved {shown}"))?;
             }
             Self::Get { db, collection, id, field, to } => {
                 let (file, content) = Place { collection, id, field }.read(&open(&db)?.read()?)?;
                 write_copy(&to, &content)
                     .with_context(|| format!("cannot write {}", to.display()))?;
-                writeln!(term::out(), "wrote {file} to {}", to.display())?;
+                term::line(format_args!("wrote {file} to {}", to.display()))?;
             }
         }
         Ok(())
@@ -99,8 +101,14 @@ impl Place {
         Ok((file, content))
     }
 
-    /// Returns the file as JSON for an agent: `text`, or `content` in base64 when it is not text.
-    pub fn read_json(&self, snapshot: &Snapshot) -> lobster_core::Result<String> {
+    /// Returns a part of the file as JSON for an agent: `text`, or `content` in base64 when it is
+    /// not text. The part starts at the byte `from`, and the JSON has at most `max` bytes.
+    pub fn read_json(
+        &self,
+        snapshot: &Snapshot,
+        from: usize,
+        max: usize,
+    ) -> lobster_core::Result<String> {
         let file = snapshot.file(&self.collection, self.id, &self.field)?;
         if file.size() > MAX_FOR_AGENT {
             let kib = MAX_FOR_AGENT >> 10;
@@ -112,68 +120,96 @@ impl Place {
         let mut answer = serde_json::json!({
             "name": file.name(), "type": file.media_type(), "size": file.size(), "sha256": sha256,
         });
-        // JSON needs six bytes for a control character, so such a text would be larger than an answer.
+        if from > content.len() {
+            let error = InputError::new(format!("the file has only {} bytes", content.len()));
+            return Err(error.hint("use the number of next as from").into());
+        }
+        // JSON needs six bytes for a control character, so such a file is shown as base64.
         let is_text =
             |text: &&str| !text.contains(|c: char| c.is_control() && !"\n\r\t".contains(c));
-        match str::from_utf8(&content).ok().filter(is_text) {
-            Some(text) => answer["text"] = text.into(),
-            None => answer["content"] = encode_base64(&content).into(),
+        let text = str::from_utf8(&content).ok().filter(is_text);
+        let mut size = max;
+        loop {
+            let mut end = from.saturating_add(size).min(content.len());
+            if let Some(text) = text {
+                end = text.floor_char_boundary(end);
+                answer["text"] = text[text.floor_char_boundary(from)..end].into();
+            } else {
+                answer["content"] = encode_base64(&content[from..end]).into();
+            }
+            answer["next"] = if end < content.len() { end.into() } else { serde_json::Value::Null };
+            let json = visible::json(answer.to_string());
+            if json.len() <= max || size < 64 {
+                return Ok(json);
+            }
+            // The marks of JSON and base64 need more place than the content.
+            size = size / 4 * 3;
         }
-        Ok(answer.to_string())
     }
 }
 
-/// What an address of the server names: `/v1/file?collection=bills&id=7&field=scan`.
-#[derive(Debug, Default, PartialEq)]
-pub struct Address {
-    pub place: Place,
-    /// For a new file.
-    pub name: Option<String>,
-    pub media_type: Option<String>,
-}
-
-impl Address {
-    pub fn parse(query: &str) -> lobster_core::Result<Self> {
-        const KEYS: [&str; 5] = ["collection", "id", "field", "name", "type"];
+impl Place {
+    /// Reads the parameters of an address: `/v1/file?collection=bills&id=7&field=scan`.
+    pub fn parse(query: &str) -> std::result::Result<Self, InputError> {
+        const KEYS: [&str; 3] = ["collection", "id", "field"];
         let wrong = |what: &str| {
-            Error::from(InputError::new(format!("the address {what}")).hint(
-                "write /v1/file?collection=bills&id=7&field=scan, and &name=a.pdf for a new file",
-            ))
+            // A proxy writes the address to its log, so the name of a file is not in it.
+            InputError::new(format!("the address {what}")).hint(
+                "write /v1/file?collection=bills&id=7&field=scan, and the name of a new file in \
+                 the header Lobster-File-Name",
+            )
         };
         let mut parts = [const { None }; KEYS.len()];
         for part in query.split('&').filter(|part| !part.is_empty()) {
             let (key, value) = part.split_once('=').ok_or_else(|| wrong("is not complete"))?;
             let i = KEYS.iter().position(|known| *known == key);
             let i = i.ok_or_else(|| wrong("has an unknown part"))?;
-            let value = decode(value).ok_or_else(|| wrong("has a wrong % code"))?;
+            let value = decode(value, true).ok_or_else(|| wrong("has a wrong % code"))?;
             if parts[i].replace(value).is_some() {
                 return Err(wrong(&format!("has '{key}' twice")));
             }
         }
-        let [collection, id, field, name, media_type] = parts;
+        let [collection, id, field] = parts;
         let missing = || wrong("needs collection, id and field");
         let id = id.ok_or_else(missing)?.parse().map_err(|_| wrong("needs a number as id"))?;
         let (collection, field) = (collection.ok_or_else(missing)?, field.ok_or_else(missing)?);
-        Ok(Self { place: Place { collection, id, field }, name, media_type })
-    }
-
-    /// Makes the file from the body of a request.
-    pub fn file(&self, content: &[u8]) -> lobster_core::Result<File> {
-        let Some(name) = &self.name else {
-            let error = InputError::new("a new file needs a name");
-            return Err(error.hint("add &name=a.pdf to the address").into());
-        };
-        Ok(File::new(name, self.media_type.as_deref(), content)?)
+        Ok(Self { collection, id, field })
     }
 }
 
-/// Decodes a part of the query of an address, as an HTML form writes it.
-fn decode(text: &str) -> Option<String> {
+/// The header with the name of a new file.
+pub const FILE_NAME: &str = "lobster-file-name";
+
+/// Makes the file from the headers and the body of a request.
+pub fn from_request(headers: &HeaderMap, content: &[u8]) -> std::result::Result<File, InputError> {
+    let wrong = |what: &str| {
+        InputError::new(format!("the header Lobster-File-Name {what}"))
+            .hint("write the name in UTF-8 with % codes, such as M%C3%A4rz%202026.pdf")
+    };
+    let mut names = headers.get_all(FILE_NAME).iter();
+    let name = names.next().ok_or_else(|| wrong("is missing"))?;
+    if names.next().is_some() {
+        return Err(wrong("is there twice"));
+    }
+    let name = name.to_str().ok().filter(|name| name.bytes().all(|b| b.is_ascii_graphic()));
+    let name = name.and_then(|name| decode(name, false)).ok_or_else(|| wrong("is not valid"))?;
+    let kind = headers.get(CONTENT_TYPE).map(|kind| kind.to_str().unwrap_or("?"));
+    // These say nothing about the file. The last one comes from programs that always send it.
+    let kind = kind.map(|kind| kind.split(';').next().unwrap_or(kind).trim());
+    let is_known = |kind: &&str| {
+        !["application/octet-stream", "application/x-www-form-urlencoded"].contains(kind)
+    };
+    File::new(&name, kind.filter(is_known), content)
+}
+
+/// Decodes a part of the query of an address, as an HTML form writes it. In a header, a plus is a
+/// plus.
+fn decode(text: &str, is_form: bool) -> Option<String> {
     let mut bytes = text.bytes();
     let mut out = Vec::with_capacity(text.len());
     while let Some(byte) = bytes.next() {
         out.push(match byte {
-            b'+' => b' ',
+            b'+' if is_form => b' ',
             b'%' => {
                 let mut digit = || char::from(bytes.next()?).to_digit(16);
                 (digit()? * 16 + digit()?) as u8
@@ -201,15 +237,14 @@ pub fn disposition(name: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+    use hyper::header::HeaderValue;
+
     use super::*;
 
     #[test]
     fn an_address_names_one_place() {
-        let address =
-            Address::parse("collection=bills&id=7&field=scan&name=M%C3%A4rz+%26%201.pdf").unwrap();
-        let place = Place { collection: "bills".into(), id: 7, field: "scan".into() };
-        let name = Some("März & 1.pdf".to_owned());
-        assert_eq!(address, Address { place, name, media_type: None });
+        let place = Place { collection: "a b".into(), id: 7, field: "ä&".into() };
+        assert_eq!(Place::parse("collection=a+b&id=7&field=%C3%A4%26"), Ok(place));
         for wrong in [
             "",
             "collection=a&id=1",
@@ -218,10 +253,72 @@ mod tests {
             "collection=a&id=1&field=%f",
             "collection=a&id=1&field=%FF",
             "collection=a&id=1&field=f&x=1",
-            "collection=a&id=1&field=f&name",
+            "collection=a&id=1&field=f&name=a",
+            "collection=a&id=1&field=f&type",
         ] {
-            assert!(Address::parse(wrong).is_err(), "{wrong}");
+            assert!(Place::parse(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_header_has_the_name_of_a_file() {
+        let file = |names: &[&[u8]], kind: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            for name in names {
+                headers.append(FILE_NAME, HeaderValue::from_bytes(name).unwrap());
+            }
+            if let Some(kind) = kind {
+                headers.insert(CONTENT_TYPE, HeaderValue::from_str(kind).unwrap());
+            }
+            from_request(&headers, b"x")
+        };
+        for (text, name) in [
+            ("M%C3%A4rz%202026.pdf", "März 2026.pdf"),
+            ("a+b.pdf", "a+b.pdf"),
+            ("%252F.pdf", "%2F.pdf"),
+            ("a\";b'.pdf", "a\";b'.pdf"),
+        ] {
+            assert_eq!(file(&[text.as_bytes()], None).unwrap().name(), name);
+        }
+        for wrong in [
+            "",
+            "%",
+            "%4",
+            "%GG",
+            "%+1",
+            "%FF",
+            "%C3",
+            "%ED%A0%80",
+            "%C0%AF",
+            "a%0D%0Ab",
+            "a%0Ab",
+            "a%00.pdf",
+            "a%7Fb",
+            "a/b",
+            "a%2Fb",
+            "a%5Cb",
+            "C%3Aa",
+            ".",
+            "..",
+            "%2E%2E",
+            "..%2Fa",
+            "%20",
+            "a b",
+            "a%E2%80%AEfdp.exe",
+        ] {
+            assert!(file(&[wrong.as_bytes()], None).is_err(), "{wrong}");
+        }
+        assert!(file(&["ä.pdf".as_bytes()], None).is_err() && file(&[], None).is_err());
+        assert!(file(&[b"a.pdf", b"a.pdf"], None).is_err());
+        assert!(file(&["a".repeat(256).as_bytes()], None).is_err());
+        let kind = |kind| file(&[b"a.pdf"], kind).unwrap().media_type().to_owned();
+        assert_eq!(kind(Some("text/html; charset=utf-8")), "text/html");
+        for unknown in
+            [None, Some("application/octet-stream"), Some("application/x-www-form-urlencoded")]
+        {
+            assert_eq!(kind(unknown), "application/pdf");
+        }
+        assert!(file(&[b"a.pdf"], Some("no type")).is_err());
     }
 
     #[test]

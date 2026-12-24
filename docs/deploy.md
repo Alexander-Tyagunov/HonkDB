@@ -223,6 +223,7 @@ the command in step 2:
 
 - `-p 7600:7600` and not `-p 127.0.0.1:7600:7600`
 - also `-v /srv/lobster/tls:/tls:ro`
+- also `--host db.example.com`, with your name
 - `--tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem` and not `--without-tls`
 
 The server finds a new certificate by itself. For the backup, the machine must reach itself by the name

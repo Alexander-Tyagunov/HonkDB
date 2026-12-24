@@ -45,10 +45,10 @@ pub struct Token {
     /// A role of the database, which permits only some records. Then `role` is `write`, and a
     /// program that does not know this field refuses the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    only: Option<String>,
-    sha256: String,
+    pub only: Option<String>,
+    pub sha256: String,
     /// The last day, in UTC and as days after 1970-01-01.
-    last_day: Option<i32>,
+    pub last_day: Option<i32>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -206,7 +206,7 @@ fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Resul
     result
 }
 
-fn hash(secret: &str) -> String {
+pub fn hash(secret: &str) -> String {
     hex(digest(&SHA256, secret.as_bytes()).as_ref())
 }
 

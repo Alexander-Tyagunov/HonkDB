@@ -16,7 +16,7 @@ use crate::error::{ErrorCode, InputError};
 use crate::query::{Formula, grants};
 use crate::record::Reader;
 use crate::triggers::MAX_RULE;
-use crate::writer::{Writer, missing_link, no_record};
+use crate::writer::{Writer, no_record};
 use crate::{Catalog, Choices, Collection, Result, Snapshot, Type, Value};
 
 /// The most roles of a database.
@@ -131,6 +131,7 @@ impl Catalog {
         let role = role.ok_or_else(|| {
             // The other names are not for this client.
             InputError::new(format!("the database has no role '{}'", access.role))
+                .code(ErrorCode::NotAllowed)
         })?;
         let mut found: BTreeMap<String, [Option<Option<Formula>>; 2]> = BTreeMap::new();
         for grant in grants(&role.rule).map_err(|error| role.wrong(error))? {
@@ -188,6 +189,12 @@ impl Snapshot {
     /// how many there are.
     pub fn sees_all(&self, collection: &Collection) -> bool {
         self.limits.as_ref().is_none_or(|limits| limits.condition(collection).is_none())
+    }
+
+    /// Returns `true` when the client can write to records of this collection.
+    pub fn can_write_to(&self, collection: &Collection) -> bool {
+        let limits = self.limits.as_ref();
+        limits.is_none_or(|limits| limits.can_write(&collection.name).is_ok())
     }
 
     /// Returns `true` when the client can write to at least one collection.
@@ -253,6 +260,9 @@ impl Writer<'_> {
     pub(crate) fn check_old(&self, c: usize, id: u64, old: &[Value<'_>]) -> Result<()> {
         let Some(limits) = self.limits_now() else { return Ok(()) };
         let collection = &self.catalog.collections[c];
+        if self.is_added(c, id) {
+            return Err(no_record(&collection.name, id).into());
+        }
         if let Some(condition) = limits.condition(collection)
             && !condition.is_true(id, old)?
         {
@@ -311,6 +321,34 @@ impl Writer<'_> {
         }
     }
 
+    /// Returns `true` when a client with a role added this record in the same change. The client does
+    /// not know its id yet. The next id tells how many records there are, so a client that guesses it
+    /// must get the same answer as for a record that does not exist.
+    pub(crate) fn is_added(&self, c: usize, id: u64) -> bool {
+        self.change.limits.is_some()
+            && self.change.added_from.get(&c).is_some_and(|first| id >= *first)
+    }
+
+    /// The name of a record for an error. It has no id that the client does not know.
+    pub(crate) fn name_of(&self, c: usize, id: u64) -> String {
+        let name = &self.catalog.collections[c].name;
+        if self.is_added(c, id) {
+            format!("a new record of {name}")
+        } else {
+            format!("{name} {id}")
+        }
+    }
+
+    pub(crate) fn missing_link(&self, c: usize, from_id: u64, to: &str, id: u64) -> InputError {
+        let from = self.name_of(c, from_id);
+        let error = InputError::new(format!("{from} links to {to} {id}, which does not exist"));
+        error.code(ErrorCode::BrokenLink).hint(if self.change.limits.is_some() {
+            format!("add {to} first, and use the id from the answer")
+        } else {
+            format!("add {to} {id} in this transaction, or change {from}")
+        })
+    }
+
     /// Returns `true` when the client has a role that does not show this record.
     pub(crate) fn is_hidden(&self, c: usize, id: u64) -> Result<bool> {
         let Some(limits) = &self.change.limits else { return Ok(false) };
@@ -331,8 +369,9 @@ impl Writer<'_> {
         for (c, id, f, to) in std::mem::take(&mut self.change.links) {
             let from = &self.catalog.collections[c];
             let Type::Link(target) = &from.fields[f].ty else { continue };
-            if self.is_hidden(self.catalog.position(target)?, to)? {
-                return Err(missing_link(&from.name, id, target, to).into());
+            let t = self.catalog.position(target)?;
+            if self.is_added(t, to) || self.is_hidden(t, to)? {
+                return Err(self.missing_link(c, id, target, to).into());
             }
         }
         Ok(())

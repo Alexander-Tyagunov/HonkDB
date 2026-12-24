@@ -11,19 +11,20 @@ run=${LOBSTER_RUN:-/run/lobster}
 mkdir -p "$run"
 # The network or the identity of the machine can need some time after a start.
 tries=0
-# 64 digits, with or without the end of the line, and nothing after them.
 is_key() {
-    grep -Eqx '[0-9a-f]{64}' "$1" && test "$(wc -c <"$1")" -le 65
+    test "${#1}" -eq 64 && case $1 in *[!0-9a-f]*) false ;; esac
 }
-until load >"$run/key.new" && is_key "$run/key.new"; do
+# The shell removes the ends of lines after the key. A cloud can add one.
+until key=$(load) && is_key "$key"; do
     tries=$((tries + 1))
     if test "$tries" -ge "${LOBSTER_TRIES:-60}"; then
-        rm -f -- "$run/key.new"
-        echo "no key" >&2
+        echo "no key: load() gave ${#key} characters, and a key is 64 characters of 0-9 and a-f" >&2
         exit 1
     fi
     sleep 5
 done
+printf '%s\n' "$key" >"$run/key.new"
+unset key
 # The server in the container is user 65532.
 if test "$(id -u)" -eq 0; then
     chown 65532:65532 "$run" "$run/key.new"

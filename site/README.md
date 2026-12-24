@@ -1,0 +1,96 @@
+# The website
+
+One page that explains LobsterDB. It is plain HTML, CSS and JavaScript, with no library and no build step.
+Nothing publishes it.
+
+```bash
+python3 scripts/site.py serve
+```
+
+- `index.html` has all of the text. It is complete without JavaScript.
+- `boot.js` chooses between the moving scene and the still pictures, before the first paint. The pictures are for
+  people who ask their system for less motion, and for computers with little memory, few cores or no WebGL 2.
+- `main.js` moves the scene with the scroll. It draws only when something changes. After 40 slow frames it lowers
+  the quality, and after three times it shows the pictures.
+- `scene.js` draws the blocks. `lobster.js` makes a solid model from the shapes of
+  `assets/mascot/night-rider.svg`.
+- `orders.bin` has the total, the status and the country of the 31,500 orders of `lobster demo`. So each block is
+  a real order of the demo shop, and the volume of a tower is its revenue.
+- `_headers` has the security headers.
+
+## The host must send the headers
+
+Do not publish the page on a host that cannot send all of the headers in `_headers`. The page has its content policy
+and its referrer policy in `meta` elements too, but a browser ignores `frame-ancestors` there, and the other three
+headers have no `meta` form. Without them, another site can show the page in a frame.
+
+Cloudflare Pages and Netlify read `_headers`. We found no support for it on GitHub Pages. On another host, put the
+same headers in its settings. After the page is online, compare the answer of the host with `_headers`:
+
+```bash
+curl -sI https://YOUR-HOST/
+```
+
+`README.md` and `_headers` are for the people who work on the page. The host does not need to serve them.
+
+Publish from a clean checkout of the reviewed commit. The check reads the files on the disk and not the commit, so it
+cannot see that they differ. These commands must print nothing before you build `lobster` and run the check:
+
+```bash
+git status --porcelain --ignored
+git ls-files -v | grep '^[a-zS]'
+```
+
+The check also refuses files in the root of the repository that a host can read, such as `netlify.toml`,
+`wrangler.toml` and `functions/`. They can change the headers or run code.
+
+## Check the page
+
+Before a commit that changes the page, the demo shop or a query of the page:
+
+```bash
+python3 scripts/site.py check target/release/lobster
+```
+
+It runs the queries of the page and compares each number. It compares the policy, the headers, the links to other
+sites and the files in `site/` with fixed lists in the script. So a new file needs a new line there. The page can
+use only the elements and attributes on a list, and no comments, because Python and a browser can disagree on where a
+comment ends.
+
+A change of any file that a visitor loads needs a new SHA-256 in the script, and the check prints it. Read the change
+first: the content policy does not stop a script that sends a visitor to another site. The check compares `orders.bin`
+with the demo shop instead. It also looks for tokens, keys, home folders and downloads that go into a shell, and the
+first view must stay below 400 kB.
+
+Two rules catch simple mistakes only: the one for a download that goes into a shell, and the one for addresses of
+other hosts in CSS, JavaScript and SVG. Another spelling can pass them. The real protection is the SHA-256 together
+with a careful review of the change.
+
+The times in the table come from [docs/release-ready.md](../docs/release-ready.md).
+
+The still pictures `img/step-*.webp` are photos of the scene without its text. Take them again when the scene changes.
+
+## The fonts
+
+Both fonts have the [SIL Open Font License 1.1](https://openfontlicense.org), and neither licence reserves a font
+name. The licence text is next to each font.
+
+| File | Font and version | Source | Project |
+| --- | --- | --- | --- |
+| `fonts/inter.woff2` | Inter 4.001 | `crates/lobster-app/assets/InterVariable.ttf` | <https://github.com/rsms/inter> |
+| `fonts/jetbrains-mono.woff2` | JetBrains Mono 2.304 | `crates/lobster-app/assets/JetBrainsMonoVariable.ttf` | <https://github.com/JetBrains/JetBrainsMono> |
+
+They have only the characters and the weights that the page needs. We made them with fonttools 4.69.1 and brotli 1.2.1:
+
+```bash
+A=crates/lobster-app/assets
+fonttools varLib.instancer $A/InterVariable.ttf wght=400:700 -o inter.ttf
+fonttools varLib.instancer $A/JetBrainsMonoVariable.ttf wght=450 -o mono.ttf
+pyftsubset inter.ttf --flavor=woff2 --output-file=site/fonts/inter.woff2 \
+  --layout-features=kern,liga,calt,tnum,ccmp,locl,mark \
+  --unicodes=U+0020-007E,U+00A0-00FF,U+2013,U+2014,U+2018-201D,U+2022,U+2026,U+20AC,U+00B5,U+03BC,U+2192
+pyftsubset mono.ttf --flavor=woff2 --output-file=site/fonts/jetbrains-mono.woff2 \
+  --layout-features=kern,ccmp --unicodes=U+0020-007E
+```
+
+A new file differs from this one only in the time that it stores, so its SHA-256 changes too.

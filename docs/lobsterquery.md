@@ -109,7 +109,9 @@ query does, whatever it contains.
 - A text, a whole number, `true`, `false` and `null` need no type. For the others, send
   `{"type": T, "value": "..."}`. `T` is `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp` or
   `appointment`.
-- `in $list` takes a list, which can be empty. A list has at most 10,000 values.
+- `in $list` takes a list, which can be empty.
+- A query can use one name at most 100 times. All its uses of lists have together at most 10,000 values, and
+  all uses of values at most 4 MiB.
 - `take`, `skip` and `as of change` also take a whole number: `take $n`.
 - A parameter cannot be the name of a collection, a field or a function, and not a stage.
 - A name without a value is an error, and also a value that the query does not use.
@@ -189,7 +191,9 @@ one index is sufficient for all filters. The plan then starts with `count`.
 ```
 
 The column names occur once. This keeps large results short for an agent. `truncated` is true
-when the caller's row limit removed rows. Decimals are JSON numbers with all their digits.
+when the caller's row limit removed rows. Here, decimals are JSON numbers with all their digits.
+The [HTTP API](api/README.md#values) gives ids, whole numbers and decimals as strings, so that no program rounds them. An agent
+gets [a shorter form](mcp.md#the-answer-of-a-query) with the same strings.
 
 An error gives a code for programs, a message, often a hint, and the position:
 
@@ -215,15 +219,16 @@ collection: `customer.overdue` is an error.
 ## Grammar
 
 ```
-query      = name [ "as" "of" ( "change" int | expr ) ] { "|" stage } [ ";" ]
-stage      = "where" expr | "select" items | "sort" keys | "take" int | "skip" int
+query      = name [ "as" "of" ( "change" count | expr ) ] { "|" stage } [ ";" ]
+stage      = "where" expr | "select" items | "sort" keys | "take" count | "skip" count
            | [ "group" items "|" ] "agg" items
 items      = item { "," item }          item = [ name "=" ] expr
 keys       = key { "," key }            key  = [ "-" ] expr [ "asc" | "desc" ]
 expr       = or-level, then: and < not < comparison < + - < * / < negative < value
 comparison = sum ( "=" | "==" | "!=" | "<>" | "<" | "<=" | ">" | ">="
-           | "contains" | "starts_with" ) sum | sum [ "not" ] "in" "[" expr { "," expr } "]"
-value      = text | number | "true" | "false" | "null" | path | call | "(" expr ")"
+           | "contains" | "starts_with" ) sum | sum [ "not" ] "in" ( "[" expr { "," expr } "]" | param )
+value      = text | number | "true" | "false" | "null" | path | call | param | "(" expr ")"
+count      = int | param                 param = "$" name
 path       = name { "." name }          call = name "(" [ expr { "," expr } ] ")"
 ```
 

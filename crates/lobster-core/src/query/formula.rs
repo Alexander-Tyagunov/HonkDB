@@ -100,6 +100,17 @@ impl Formula {
         }
     }
 
+    /// Returns `true` when it uses the id or an automatic number of its record.
+    pub(crate) fn uses_a_count(&self, collection: &Collection) -> bool {
+        let mut found = false;
+        self.0.columns(&mut |i| {
+            // Column 0 is the id.
+            let field = i.checked_sub(1).and_then(|i| collection.fields.get(i));
+            found |= field.is_none_or(|field| field.auto.is_some());
+        });
+        found
+    }
+
     pub(crate) fn is_true(&self, id: u64, values: &[Value<'_>]) -> crate::Result<bool> {
         self.0.is_true(&NewRecord { id, values }, &no_links(self.1))
     }

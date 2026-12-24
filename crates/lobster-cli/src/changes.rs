@@ -4,16 +4,19 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use lobster_core::{
-    Access, Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Role,
-    Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
+    Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
+    InputError, Replace, Result, Role, Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
 use super::history::{Lines, difference};
+use super::values::{self, Encoder, Form, quoted};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
+/// The most bytes of the defaults in an answer.
+const MAX_DEFAULTS: usize = 1 << 20;
 /// The triggers of one request can use this time. All other writers wait for it.
 pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 
@@ -40,7 +43,7 @@ pub struct Changes {
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Change {
+pub enum Change {
     CreateCollection {
         collection: String,
         fields: Vec<Field>,
@@ -122,12 +125,17 @@ enum Change {
     },
     Update {
         collection: String,
+        #[serde(with = "values::id")]
         id: u64,
         record: Map<String, Json>,
+        /// The values that the client read. When one is different now, nothing is saved.
+        expected: Option<Map<String, Json>>,
     },
     Delete {
         collection: String,
+        #[serde(with = "values::id")]
         id: u64,
+        expected: Option<Map<String, Json>>,
     },
     /// Takes back an earlier change.
     Undo {
@@ -136,6 +144,7 @@ enum Change {
     /// Deletes a record and all its states in the history.
     Purge {
         collection: String,
+        #[serde(with = "values::id")]
         id: u64,
     },
     /// Sets the time zone of the database, for example `Europe/Berlin`.
@@ -152,14 +161,19 @@ enum Change {
 
 /// What the writes added.
 #[derive(Default)]
-struct Saved {
+pub struct Saved {
     /// The number of the change in the history.
-    change: Option<u64>,
+    pub change: Option<u64>,
+    /// Keep only the counts, because there can be millions of records.
+    only_counts: bool,
+    pub inserted: u64,
+    pub updated: u64,
+    pub deleted: u64,
     /// The records that the changes name, each one time.
     records: Vec<(String, u64)>,
     ids: Vec<u64>,
-    /// For each new record that got default values or a number: its id and these values.
-    defaults: Vec<Json>,
+    /// For each new record that got default values or a number: its collection, its id and these.
+    defaults: Vec<(String, u64, FullRecord)>,
     triggers: Vec<TriggerRun>,
 }
 
@@ -170,38 +184,108 @@ fn insert(
     saved: &mut Saved,
 ) -> Result<()> {
     let id = writer.insert_json(collection, record)?;
-    saved.ids.push(id);
-    saved.records.push((collection.to_owned(), id));
-    let mut defaults = Map::new();
-    for (name, value) in writer.defaults_of(collection, id, |name| record.contains_key(name))? {
-        let mut text = String::new();
-        value.write_json(&mut text);
-        defaults.insert(name, serde_json::from_str(&text).unwrap_or_default());
-    }
-    if defaults.is_empty() {
+    saved.inserted += 1;
+    if saved.only_counts {
         return Ok(());
     }
-    let shown: Map<_, _> = [("id".to_owned(), id.into())].into_iter().chain(defaults).collect();
-    saved.defaults.push(shown.into());
+    saved.ids.push(id);
+    saved.touch(collection, id);
+    let defaults = writer.defaults_of(collection, id, |name| record.contains_key(name))?;
+    if !defaults.is_empty() {
+        saved.defaults.push((collection.to_owned(), id, defaults));
+    }
     Ok(())
 }
 
-fn runs_json(runs: &[TriggerRun]) -> Json {
-    let one = |run: &TriggerRun| match &run.collection {
-        Some(collection) => serde_json::json!({
-            "trigger": run.trigger, "collection": collection, "times": run.times,
-            "writes": run.writes, "changed": run.changed,
-        }),
-        None => serde_json::json!({
-            "schedule": run.trigger, "writes": run.writes, "changed": run.changed,
-        }),
+/// Adds the position of the change to an error.
+fn at(error: Error, i: usize) -> Error {
+    match error {
+        Error::Input(input) => input.in_change(i as u32 + 1).into(),
+        other => other,
+    }
+}
+
+/// Returns `true` when the client has no right to do this, or the disk failed.
+fn is_refusal(error: &Error) -> bool {
+    use ErrorCode::{NotAllowed, RecordNotFound, UnknownName};
+    match error {
+        Error::Input(input) => {
+            matches!(input.code, NotAllowed | RecordNotFound | UnknownName)
+        }
+        _ => true,
+    }
+}
+
+fn runs_json(runs: &[TriggerRun], form: Form) -> String {
+    let one = |run: &TriggerRun| {
+        let changed = run.changed.iter().map(|(name, ids)| (name.clone(), form.ids(ids)));
+        let changed: Map<_, _> = changed.collect();
+        match &run.collection {
+            Some(collection) => serde_json::json!({
+                "trigger": run.trigger, "collection": collection, "times": run.times,
+                "writes": run.writes, "changed": changed,
+            }),
+            None => serde_json::json!({
+                "schedule": run.trigger, "writes": run.writes, "changed": changed,
+            }),
+        }
     };
-    runs.iter().map(one).collect()
+    runs.iter().map(one).collect::<Json>().to_string()
+}
+
+impl Saved {
+    fn touch(&mut self, collection: &str, id: u64) {
+        if !self.only_counts {
+            self.records.push((collection.to_owned(), id));
+        }
+    }
+
+    /// The members of the answer for the values that the writer added. The caller did not write
+    /// them, so it must see them.
+    fn defaults_json(&mut self, catalog: &Catalog, form: Form) -> Result<String> {
+        if self.defaults.is_empty() {
+            return Ok(String::new());
+        }
+        let mut encoder = Encoder::new(catalog, form);
+        let (mut lines, count, mut bytes) = (Vec::new(), self.defaults.len(), 0);
+        for (collection, id, record) in self.defaults.drain(..) {
+            let fields = encoder.values(&collection, record)?;
+            let record = encoder.object(&collection, &fields);
+            let (collection, id) = (quoted(&collection), form.id(id));
+            let line = format!(r#"{{"collection":{collection},"id":{id},"record":{record}}}"#);
+            bytes += line.len();
+            if bytes > MAX_DEFAULTS {
+                break;
+            }
+            lines.push(line);
+        }
+        let types = encoder.types();
+        let is_part = if lines.len() < count { r#","defaults_complete":false"# } else { "" };
+        Ok(format!(r#",{types}"defaults":[{}]{is_part}"#, lines.join(",")))
+    }
 }
 
 impl Change {
-    fn is_for_records(&self) -> bool {
+    pub fn is_for_records(&self) -> bool {
         matches!(self, Self::Insert { .. } | Self::Update { .. } | Self::Delete { .. })
+    }
+
+    pub fn has_expected(&self) -> bool {
+        matches!(
+            self,
+            Self::Update { expected: Some(_), .. } | Self::Delete { expected: Some(_), .. }
+        )
+    }
+
+    /// Returns `false` when the record does not have the values any more that the client read.
+    fn is_current(&self, writer: &Writer<'_>) -> Result<bool> {
+        match self {
+            Self::Update { collection, id, expected: Some(expected), .. }
+            | Self::Delete { collection, id, expected: Some(expected) } => {
+                writer.is_same(collection, *id, expected)
+            }
+            _ => Ok(true),
+        }
     }
 }
 
@@ -222,29 +306,45 @@ impl Changes {
     }
 
     /// Saves all changes, or none of them. Returns the answer as JSON.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn is_dry_run(&self) -> bool {
+        self.dry_run
+    }
+
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn save(self, db: &Database, author: Author) -> Result<String> {
+        self.save_as(db, author, Form::default())
+    }
+
+    /// The same with another form of the answer. With an exact one, the writer also refuses JSON
+    /// numbers for decimals.
+    pub fn save_as(self, db: &Database, author: Author, form: Form) -> Result<String> {
         if self.dry_run {
-            return self.show(db, &author);
+            return self.show(db, &author, form);
         }
-        let saved = db.change(move |writer| self.apply(writer, &author))?;
-        let mut answer = serde_json::json!({ "committed": true, "inserted_ids": saved.ids });
-        if let Some(change) = saved.change {
-            answer["change"] = change.into();
+        // The number tells how much others write, and a trigger can touch hidden records.
+        let has_role = author.access.is_some();
+        let (saved, defaults) = db.change(move |writer| {
+            let mut saved = self.apply(writer, &author, form)?;
+            let defaults = saved.defaults_json(writer.catalog(), form)?;
+            Ok((saved, defaults))
+        })?;
+        let mut answer = format!(r#"{{"committed":true,"inserted_ids":{}"#, form.ids(&saved.ids));
+        if let Some(change) = saved.change.filter(|_| !has_role) {
+            answer.push_str(&format!(r#","change":{change}"#));
         }
-        // The caller did not write these values, so it must see them.
-        if !saved.defaults.is_empty() {
-            answer["defaults"] = saved.defaults.into();
+        answer.push_str(&defaults);
+        if !saved.triggers.is_empty() && !has_role {
+            answer.push_str(&format!(r#","triggers":{}"#, runs_json(&saved.triggers, form)));
         }
-        if !saved.triggers.is_empty() {
-            answer["triggers"] = runs_json(&saved.triggers);
-        }
-        Ok(answer.to_string())
+        answer.push('}');
+        Ok(answer)
     }
 
     /// Returns each record before and after the changes, and saves nothing.
-    fn show(&self, db: &Database, author: &Author) -> Result<String> {
+    fn show(&self, db: &Database, author: &Author, form: Form) -> Result<String> {
         db.dry_run_as(author.access.as_ref(), |before, writer| {
-            let saved = self.apply(writer, author)?;
+            let saved = self.apply(writer, author, form)?;
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
             };
@@ -253,28 +353,74 @@ impl Changes {
                 touched.extend(ids.iter().map(|id| (collection.clone(), *id)));
             }
             let mut seen = HashSet::new();
-            let mut lines = Lines::default();
+            let mut lines = Lines::within(form.max);
+            let mut encoder = Encoder::new(writer.catalog(), form);
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
                 let old = if is_old { before.full_record(collection, *id)? } else { None };
-                let new = writer.full_record(collection, *id)?;
+                let mut new = writer.full_record(collection, *id)?;
                 if old.is_none() && new.is_none() {
                     continue;
                 }
-                lines.add(difference(collection, *id, state(old), state(new)), MAX_SHOWN);
+                // The next id and number tell how many records there are, also the hidden ones.
+                let is_counted = old.is_none() && author.access.is_some();
+                if let Some(new) = new.as_mut().filter(|_| is_counted) {
+                    let counting = writer.counting_fields(collection)?;
+                    new.retain(|(name, _)| !counting.contains(name));
+                }
+                let id = (!is_counted).then_some(*id);
+                let line = difference(&mut encoder, collection, id, state(old), state(new))?;
+                lines.add(line, MAX_SHOWN);
             }
             let records = &lines.answer("records")[1..];
             let triggers = match saved.triggers.as_slice() {
                 [] => String::new(),
-                runs => format!(r#""triggers":{},"#, runs_json(runs)),
+                _ if author.access.is_some() => String::new(),
+                runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{triggers}{records}"#))
+            let types = encoder.types();
+            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{records}"#))
         })
     }
 
-    fn apply(&self, writer: &mut Writer<'_>, author: &Author) -> Result<Saved> {
-        writer.sign(&author.name, self.reason.as_deref());
+    fn apply(&self, writer: &mut Writer<'_>, author: &Author, form: Form) -> Result<Saved> {
+        let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
+        run.is_dry = self.dry_run;
+        // First the rights and the formats for all of them. The result comes later, because
+        // earlier changes of this request can change the same record.
+        for (i, change) in self.changes.iter().enumerate() {
+            run.check(writer, i, change)?;
+        }
+        for (i, change) in self.changes.iter().enumerate() {
+            run.add(writer, i, change)?;
+        }
+        run.end(writer)
+    }
+}
+
+/// Runs changes one after the other in a transaction.
+pub struct Run<'a> {
+    author: &'a Author,
+    form: Form,
+    pub is_dry: bool,
+    saved: Saved,
+    /// The first change with values that are old. It waits, because a missing right is more
+    /// important.
+    stale: Option<Error>,
+}
+
+impl<'a> Run<'a> {
+    pub fn start(
+        writer: &mut Writer<'_>,
+        author: &'a Author,
+        reason: Option<&str>,
+        form: Form,
+    ) -> Result<Self> {
+        if form.is_exact {
+            writer.refuse_inexact();
+        }
+        writer.sign(&author.name, reason);
         if let Some(access) = &author.access {
             writer.limit_to(access)?;
         }
@@ -282,126 +428,155 @@ impl Changes {
             writer.keep_roles();
         }
         writer.limit_triggers(TRIGGER_TIME);
-        let mut saved = Saved::default();
-        for (i, change) in self.changes.iter().enumerate() {
-            let result = match change {
-                // The writer refuses these too, but only at the end, after errors with data.
-                _ if author.access.is_some() && !change.is_for_records() => {
-                    let error = "a client with a role can only insert, update and delete records";
-                    Err(InputError::new(error).into())
-                }
-                Change::CreateCollection {
-                    collection,
-                    fields,
-                    checks,
-                    computed,
-                    unique_together,
-                } => writer
+        Ok(Self { author, form, is_dry: false, saved: Saved::default(), stale: None })
+    }
+
+    /// The same, but the result has only counts.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn count(mut self) -> Self {
+        self.saved.only_counts = true;
+        self
+    }
+
+    /// Looks at the right to compare the record with earlier values, and at these values.
+    pub fn check(&self, writer: &Writer<'_>, i: usize, change: &Change) -> Result<()> {
+        if change.has_expected() && !self.form.is_exact {
+            // A number of JSON can have other digits than the value that the client read.
+            let error = InputError::new("expected works only in /v1/write");
+            return Err(at(error.into(), i));
+        }
+        change.is_current(writer).map(drop).map_err(|error| at(error, i))
+    }
+
+    pub fn add(&mut self, writer: &mut Writer<'_>, i: usize, change: &Change) -> Result<()> {
+        let Self { author, saved, stale, is_dry, .. } = self;
+        let is_current = change.is_current(writer).map_err(|error| at(error, i))?;
+        if !is_current && stale.is_none() {
+            let error = InputError::new("the record has other values now");
+            let error = error.code(ErrorCode::RecordChanged).hint("read the record again");
+            *stale = Some(at(error.into(), i));
+        }
+        let result = match change {
+            // The writer refuses these too, but only at the end, after errors with data.
+            _ if author.access.is_some() && !change.is_for_records() => {
+                let error = "a client with a role can only insert, update and delete records";
+                Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
+            }
+            Change::CreateCollection { collection, fields, checks, computed, unique_together } => {
+                writer
                     .create_collection(collection, fields.clone())
                     .and_then(|()| writer.set_computed(collection, computed.clone()))
                     .and_then(|()| writer.set_checks(collection, checks.clone()))
-                    .and_then(|()| writer.set_unique_together(collection, unique_together.clone())),
-                Change::SetUniqueTogether { collection, unique_together } => {
-                    writer.set_unique_together(collection, unique_together.clone())
-                }
-                Change::SetComputed { collection, computed } => {
-                    writer.set_computed(collection, computed.clone())
-                }
-                Change::SetChecks { collection, checks } => {
-                    writer.set_checks(collection, checks.clone())
-                }
-                // They run later without this client, so a client can only try them.
-                Change::SetRoles { .. } if !author.is_owner => {
-                    let error = InputError::new("only the owner can set roles");
-                    Err(error.hint("use lobster role, or a token with the role admin").into())
-                }
-                Change::SetRoles { roles } => writer.set_roles(roles.clone()),
-                Change::SetTriggers { .. } | Change::SetSchedules { .. }
-                    if !(author.is_owner || self.dry_run) =>
-                {
-                    Err(InputError::new("only the owner can save triggers and scheduled actions")
-                        .hint(
-                            "try it with dry_run, then give the owner the rule for: lobster \
-                             trigger, or lobster schedule",
-                        )
-                        .into())
-                }
-                Change::SetSchedules { schedules } => {
-                    let tried = if self.dry_run { schedules.as_slice() } else { &[] };
-                    writer.set_schedules(schedules.clone()).and_then(|()| {
-                        tried.iter().try_for_each(|s| writer.try_schedule(&s.name).map(drop))
-                    })
-                }
-                Change::SetTriggers { collection, triggers } => {
-                    writer.set_triggers(collection, triggers.clone())
-                }
-                Change::CreateIndex { collection, field } => writer.create_index(collection, field),
-                Change::SetRules {
-                    collection,
-                    field,
-                    required,
-                    unique,
-                    default,
-                    default_expression,
-                } => {
-                    let rules = Rules {
-                        required: *required,
-                        unique: *unique,
-                        default: default.clone(),
-                        default_expression: default_expression.clone(),
-                    };
-                    writer.set_rules(collection, field, rules)
-                }
-                Change::SetNumbers { collection, field, auto } => {
-                    writer.set_numbers(collection, field, auto.as_deref())
-                }
-                Change::SetCurrency { collection, field, currency } => {
-                    writer.set_currency(collection, field, currency)
-                }
-                Change::SetChoices { collection, field, choices, replace } => {
-                    writer.set_choices(collection, field, choices, replace)
-                }
-                Change::Insert { collection, record } => {
-                    insert(writer, collection, record, &mut saved)
-                }
-                Change::Update { collection, id, record } => {
-                    saved.records.push((collection.clone(), *id));
-                    writer.update_json(collection, *id, record)
-                }
-                Change::Delete { collection, id } => {
-                    saved.records.push((collection.clone(), *id));
-                    writer.delete(collection, *id)
-                }
-                Change::Undo { change } => {
-                    writer.undo(*change).map(|records| saved.records.extend(records))
-                }
-                Change::Purge { .. } | Change::KeepHistory { .. } | Change::RemoveHistory
-                    if !author.is_owner =>
-                {
-                    Err(InputError::new("only the owner can remove a part of the history")
-                        .hint("use the lobster command, or a token with the role admin")
-                        .into())
-                }
-                Change::Purge { collection, id } => {
-                    saved.records.push((collection.clone(), *id));
-                    writer.purge(collection, *id)
-                }
-                Change::KeepHistory { days } => writer.set_history(Some(History { days: *days })),
-                Change::RemoveHistory => writer.set_history(None),
-                Change::SetTimeZone { zone } => {
-                    Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
-                }
-            };
-            result.map_err(|error| match error {
-                Error::Input(mut input) => {
-                    input.message =
-                        format!("change {}: {}; nothing was saved", i + 1, input.message);
-                    Error::Input(input)
-                }
-                other => other,
-            })?;
+                    .and_then(|()| writer.set_unique_together(collection, unique_together.clone()))
+            }
+            Change::SetUniqueTogether { collection, unique_together } => {
+                writer.set_unique_together(collection, unique_together.clone())
+            }
+            Change::SetComputed { collection, computed } => {
+                writer.set_computed(collection, computed.clone())
+            }
+            Change::SetChecks { collection, checks } => {
+                writer.set_checks(collection, checks.clone())
+            }
+            // They run later without this client, so a client can only try them.
+            Change::SetRoles { .. } if !author.is_owner => {
+                let error =
+                    InputError::new("only the owner can set roles").code(ErrorCode::NotAllowed);
+                Err(error.hint("use lobster role, or a token with the role admin").into())
+            }
+            Change::SetRoles { roles } => writer.set_roles(roles.clone()),
+            Change::SetTriggers { .. } | Change::SetSchedules { .. }
+                if !(author.is_owner || *is_dry) =>
+            {
+                Err(InputError::new("only the owner can save triggers and scheduled actions")
+                    .code(ErrorCode::NotAllowed)
+                    .hint(
+                        "try it with dry_run, then give the owner the rule for: lobster \
+                         trigger, or lobster schedule",
+                    )
+                    .into())
+            }
+            Change::SetSchedules { schedules } => {
+                let tried = if *is_dry { schedules.as_slice() } else { &[] };
+                writer.set_schedules(schedules.clone()).and_then(|()| {
+                    tried.iter().try_for_each(|s| writer.try_schedule(&s.name).map(drop))
+                })
+            }
+            Change::SetTriggers { collection, triggers } => {
+                writer.set_triggers(collection, triggers.clone())
+            }
+            Change::CreateIndex { collection, field } => writer.create_index(collection, field),
+            Change::SetRules {
+                collection,
+                field,
+                required,
+                unique,
+                default,
+                default_expression,
+            } => {
+                let rules = Rules {
+                    required: *required,
+                    unique: *unique,
+                    default: default.clone(),
+                    default_expression: default_expression.clone(),
+                };
+                writer.set_rules(collection, field, rules)
+            }
+            Change::SetNumbers { collection, field, auto } => {
+                writer.set_numbers(collection, field, auto.as_deref())
+            }
+            Change::SetCurrency { collection, field, currency } => {
+                writer.set_currency(collection, field, currency)
+            }
+            Change::SetChoices { collection, field, choices, replace } => {
+                writer.set_choices(collection, field, choices, replace)
+            }
+            Change::Insert { collection, record } => insert(writer, collection, record, saved),
+            Change::Update { collection, id, record, .. } => {
+                saved.touch(collection, *id);
+                saved.updated += 1;
+                writer.update_json(collection, *id, record)
+            }
+            Change::Delete { collection, id, .. } => {
+                saved.touch(collection, *id);
+                saved.deleted += 1;
+                writer.delete(collection, *id)
+            }
+            Change::Undo { change } => {
+                writer.undo(*change).map(|records| saved.records.extend(records))
+            }
+            Change::Purge { .. } | Change::KeepHistory { .. } | Change::RemoveHistory
+                if !author.is_owner =>
+            {
+                Err(InputError::new("only the owner can remove a part of the history")
+                    .code(ErrorCode::NotAllowed)
+                    .hint("use the lobster command, or a token with the role admin")
+                    .into())
+            }
+            Change::Purge { collection, id } => {
+                saved.records.push((collection.clone(), *id));
+                writer.purge(collection, *id)
+            }
+            Change::KeepHistory { days } => writer.set_history(Some(History { days: *days })),
+            Change::RemoveHistory => writer.set_history(None),
+            Change::SetTimeZone { zone } => {
+                Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
+            }
+        };
+        if let Err(error) = result {
+            // Nothing is saved now. Only a missing right is more important than old values.
+            let stale = stale.take().filter(|_| !is_refusal(&error));
+            return Err(stale.unwrap_or_else(|| at(error, i)));
         }
-        if author.access.is_none() {
+        Ok(())
+    }
+
+    pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {
+        let Self { author, mut saved, stale, .. } = self;
+        if let Some(error) = stale {
+            return Err(error);
+        }
+        if author.access.is_none() && !saved.only_counts {
             // They name records that a role can hide.
             saved.triggers = writer.trigger_runs().to_vec();
         }

@@ -1,10 +1,14 @@
 //! The addresses of the server, who can use them, and the form of an answer.
 
+use std::time::Duration;
+
 use hyper::body::Bytes;
 use hyper::header::HeaderValue;
 use hyper::{Method, StatusCode};
-use tokio::sync::OwnedSemaphorePermit;
 
+use super::errors::{Code, Problem};
+use super::export::Lines;
+use super::limits::Place;
 use crate::token::Role;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,9 +16,13 @@ pub enum Route {
     Health,
     Ready,
     Metrics,
+    Info,
     Describe,
+    Schema,
     Query,
+    Export,
     Write,
+    Load,
     History,
     Backup,
     GetFile,
@@ -28,9 +36,13 @@ impl Route {
             "/healthz" => Self::Health,
             "/readyz" => Self::Ready,
             "/metrics" => Self::Metrics,
+            "/v1/info" => Self::Info,
             "/v1/describe" => Self::Describe,
+            "/v1/schema" => Self::Schema,
             "/v1/query" => Self::Query,
+            "/v1/export" => Self::Export,
             "/v1/write" => Self::Write,
+            "/v1/load" => Self::Load,
             "/v1/history" => Self::History,
             "/v1/backup" => Self::Backup,
             "/v1/file" if method == Method::PUT => Self::PutFile,
@@ -46,9 +58,13 @@ impl Route {
             Self::Health => ("healthz", Method::GET, None),
             Self::Ready => ("readyz", Method::GET, None),
             Self::Metrics => ("metrics", Method::GET, Some(Role::Admin)),
+            Self::Info => ("info", Method::GET, Some(Role::Read)),
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
+            Self::Schema => ("schema", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
+            Self::Export => ("export", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
+            Self::Load => ("load", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.
             Self::History => ("history", Method::POST, Some(Role::Write)),
             Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
@@ -58,6 +74,19 @@ impl Route {
             Self::Mcp => ("mcp", Method::POST, Some(Role::Read)),
         }
     }
+
+    pub fn has_body(self) -> bool {
+        matches!(
+            self,
+            Self::Query
+                | Self::Export
+                | Self::Write
+                | Self::Load
+                | Self::History
+                | Self::PutFile
+                | Self::Mcp
+        )
+    }
 }
 
 /// An answer before it has its place in the memory for responses.
@@ -65,13 +94,39 @@ pub struct Reply {
     pub status: StatusCode,
     pub kind: HeaderValue,
     pub body: Bytes,
-    /// For a file: the header with its name, and its place, which it has until the client has it.
-    pub file: Option<Box<(HeaderValue, OwnedSemaphorePermit)>>,
+    pub extra: Box<Extra>,
+}
+
+/// What only some answers have.
+#[derive(Default)]
+pub struct Extra {
+    /// It becomes the body.
+    pub problem: Option<Problem>,
+    /// For a file: the header with its name.
+    pub file_name: Option<HeaderValue>,
+    /// The time for the header `Retry-After`.
+    pub wait: Option<Duration>,
+    pub memory: Memory,
+    /// The body of an export, in place of `body`.
+    pub lines: Option<Lines>,
+}
+
+/// The place of an answer in the memory.
+#[derive(Default)]
+pub enum Memory {
+    /// It needs one, or the client gets "503 Service Unavailable".
+    #[default]
+    Needed,
+    /// It has one.
+    Has(Place),
+    /// The database has saved a write. When there is no other place, the answer takes this one.
+    Saved(Place),
 }
 
 impl Reply {
     pub fn new(status: StatusCode, kind: &'static str, body: impl Into<Bytes>) -> Self {
-        Self { status, kind: HeaderValue::from_static(kind), body: body.into(), file: None }
+        let kind = HeaderValue::from_static(kind);
+        Self { status, kind, body: body.into(), extra: Box::default() }
     }
 
     pub fn json(body: String) -> Self {
@@ -82,18 +137,55 @@ impl Reply {
         Self::new(StatusCode::OK, "text/plain; charset=utf-8", body)
     }
 
-    pub fn error(status: StatusCode, message: &str) -> Self {
-        let body = serde_json::json!({ "error": { "message": message } }).to_string();
-        Self::new(status, "application/json", body)
+    pub fn problem(problem: Problem) -> Self {
+        let mut reply = Self::new(problem.code.1, "application/json", "");
+        reply.extra.problem = Some(problem);
+        reply
+    }
+
+    pub fn error(code: Code, message: &str) -> Self {
+        Self::problem(Problem::new(code, message))
+    }
+
+    /// Removes the texts that can repeat a value of the client.
+    pub fn without_values(mut self) -> Self {
+        if let Some(problem) = &mut self.extra.problem {
+            problem.detail = None;
+        }
+        self
+    }
+
+    /// Tells the client which line of its body is wrong.
+    pub fn at(mut self, line: usize) -> Self {
+        self.extra.problem = self.extra.problem.map(|problem| problem.at(line));
+        self
+    }
+
+    /// Tells the client what to do. An earlier hint stays.
+    pub fn hint(mut self, hint: &str) -> Self {
+        if let Some(problem) = &mut self.extra.problem {
+            problem.hint.get_or_insert_with(|| hint.to_owned());
+        }
+        self
+    }
+
+    pub fn wait(mut self, time: Duration) -> Self {
+        self.extra.wait = Some(time);
+        self
+    }
+
+    pub fn memory(mut self, memory: Memory) -> Self {
+        self.extra.memory = memory;
+        self
     }
 
     pub fn busy() -> Self {
-        Self::error(StatusCode::SERVICE_UNAVAILABLE, "the server is busy, try again")
+        let message = "the server is busy, and nothing was saved: try again";
+        Self::error(Code::BUSY, message).wait(Duration::from_secs(5))
     }
 
     pub fn crashed() -> Self {
-        let message = "the server has a defect, see its log";
-        Self::error(StatusCode::INTERNAL_SERVER_ERROR, message)
+        Self::error(Code::INTERNAL, "the server has a defect, see its log")
     }
 }
 

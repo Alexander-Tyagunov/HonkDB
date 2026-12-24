@@ -116,7 +116,7 @@ fn errors_tell_how_to_correct_the_query() {
         ("orders | where status = paid", "unknown field 'paid' (put text in quotes: \"paid\")"),
         (
             "orders | where total > '5'",
-            "cannot compare decimal with string (use quotes for text, and no quotes for numbers, true and false)",
+            "cannot compare decimal with string (use quotes for text, and no quotes for numbers, true and false; in params, give the type: {\"type\": \"int\", \"value\": \"7\"})",
         ),
         (
             "orders | where customer = 'Ada'",

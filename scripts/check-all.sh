@@ -1,16 +1,18 @@
 #!/bin/sh
 # Runs all checks on this computer. No other place runs them now.
 #
-#   scripts/check-all.sh                 the parts "code", "speed" and "fuzz"
+#   scripts/check-all.sh                 the parts "code", "speed", "fuzz" and "site"
 #   scripts/check-all.sh all             all parts. The last four need Docker
 #   scripts/check-all.sh linux windows   only these parts
 #
-# code      documents, format, clippy, tests and the known vulnerabilities of the libraries
+# code      documents, format, clippy, tests, the known vulnerabilities of the libraries and the names in
+#           the API contract
 # speed     the limits of speed in docs/release-ready.md, on a quiet computer. On a Mac also the syncs
 # fuzz      each fuzz target, for FUZZ_SECONDS (60)
 # linux     clippy and all tests on Linux, for each platform in LINUX (ARM and x86-64)
 # windows   clippy for Windows. It runs nothing, so file locks and syncs there are not tested
 # large     a file of LARGE_GB (10) on a machine with 1 GB of memory. It needs that space in Docker
+# site      the numbers and the safety of the website in site/
 # image     the Docker image of the server: start, stop and check without rights
 #
 # It removes what it makes, except target/ and the inputs in fuzz/corpus.
@@ -32,6 +34,7 @@ code() {
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
     cargo deny check
+    ruby scripts/check-names.rb docs/api/openapi.yaml docs/api/README.md tests/conformance/*.json
 }
 
 speed() {
@@ -49,6 +52,11 @@ fuzz() {
             -rss_limit_mb=3000 -timeout=20
     done
     rm -rf fuzz/target
+}
+
+site() {
+    cargo build --release --locked -p lobster-cli
+    python3 scripts/site.py check target/release/lobster
 }
 
 # in_linux PREPARE SCRIPT [OPTION OF DOCKER...] gives the files of this folder, also the new ones, to a
@@ -114,7 +122,8 @@ image() {
     run -d --name "$name" -p 127.0.0.1::7600 "$name" \
         serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
     address=$(docker port "$name" 7600/tcp)
-    curl --fail --silent --retry 10 --retry-all-errors --retry-delay 1 "http://$address/readyz"
+    curl -q --noproxy '*' --fail --silent --retry 10 --retry-all-errors --retry-delay 1 \
+        "http://$address/readyz"
     docker stop --timeout 40 "$name"
     test "$(docker inspect "$name" --format '{{.State.ExitCode}}')" = 0
     run --rm "$name" check /data/main.lobster
@@ -129,11 +138,11 @@ image() {
     fi
 }
 
-if test "$#" = 0; then set -- code speed fuzz; fi
-if test "$1" = all; then set -- code speed fuzz linux windows large image; fi
+if test "$#" = 0; then set -- code speed fuzz site; fi
+if test "$1" = all; then set -- code speed fuzz site linux windows large image; fi
 for part in "$@"; do
     case $part in
-    code | speed | fuzz | linux | windows | large | image) ;;
+    code | speed | fuzz | site | linux | windows | large | image) ;;
     *) echo "there is no part '$part'" && exit 2 ;;
     esac
 done

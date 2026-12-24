@@ -38,11 +38,12 @@ pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
 pub(crate) use lexer::{Token, tokenize};
 pub use params::Params;
+pub(crate) use parser::TOO_DEEP;
 pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
 
 use crate::database::Snapshot;
-use crate::{InputError, Result, Type, Value, Zone, write_json_text};
+use crate::{InputError, Result, Value, Zone, write_json_text};
 
 /// Limits for one query.
 #[derive(Clone, Debug)]
@@ -88,6 +89,10 @@ pub struct QueryResult {
     pub rows: Vec<Vec<Value<'static>>>,
     /// What the query did.
     pub stats: Stats,
+    /// Numbers that are the same as long as the schema and all collections that the query reads are
+    /// the same, until the end of the program. They tell how much others write, so they are not for
+    /// a client. `None` for a client with a role and for earlier data.
+    pub versions: Option<Vec<u64>>,
 }
 
 /// What a query did. An agent can use this to write a faster query.
@@ -162,7 +167,13 @@ pub(crate) fn run(
         let elapsed = start.elapsed();
         Stats { plan, scanned: work.scanned, truncated, elapsed, is_hidden: false }
     };
-    Ok(QueryResult { columns: bound.columns, rows, stats })
+    let is_complete = limits.is_none() && bound.moment.is_none();
+    let versions = is_complete.then(|| {
+        let reached = bound.linked.iter().chain(bound.reverse.iter().map(|(c, _)| c));
+        let all = reached.map(|c| c.number).chain([bound.source.number]).collect();
+        snapshot.versions_of(&all)
+    });
+    Ok(QueryResult { columns: bound.columns, rows, stats, versions })
 }
 
 impl QueryResult {
@@ -189,12 +200,12 @@ impl QueryResult {
         let rows = self.rows.len();
         for (i, row) in self.rows.into_iter().enumerate() {
             out.push_str(if i > 0 { ",[" } else { "[" });
-            for (i, value) in row.iter().enumerate() {
+            for (i, (value, column)) in row.iter().zip(&self.columns).enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
                 if exact {
-                    value.write_exact_json(&mut out);
+                    value.write_exact_json(&column.ty, &mut out);
                 } else {
                     value.write_json(&mut out);
                 }
@@ -234,11 +245,7 @@ pub fn write_columns(columns: &[Column], out: &mut String) {
     out.push_str("\"columns\":[");
     list(out, columns, |out, column| write_json_text(&column.name, out));
     out.push_str("],\"types\":[");
-    list(out, columns, |out, column| match &column.ty {
-        // `describe` has the list, which can be long.
-        Type::Choice(_) => out.push_str("\"choice\""),
-        ty => write_json_text(&ty.to_string(), out),
-    });
+    list(out, columns, |out, column| write_json_text(&column.ty.short_name(), out));
     out.push(']');
 }
 

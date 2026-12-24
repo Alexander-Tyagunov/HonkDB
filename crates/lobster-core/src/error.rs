@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::ops::Range;
 
 /// The result type of this crate.
@@ -39,6 +40,8 @@ pub enum ErrorCode {
     BrokenLink,
     /// A record breaks a check of its collection.
     CheckFailed,
+    /// A record does not have the values any more that the client read.
+    RecordChanged,
     /// The client has no right to do this.
     NotAllowed,
     /// The query needs too much memory.
@@ -62,6 +65,7 @@ impl ErrorCode {
             Self::Required => "required",
             Self::BrokenLink => "broken_link",
             Self::CheckFailed => "check_failed",
+            Self::RecordChanged => "record_changed",
             Self::NotAllowed => "not_allowed",
             Self::QueryTooLarge => "query_too_large",
             Self::QueryTimeout => "query_timeout",
@@ -82,6 +86,8 @@ pub struct InputError {
     pub span: Option<Range<usize>>,
     /// The kind of the problem.
     pub code: ErrorCode,
+    /// The number of the change with the problem in a list of changes, starting with 1.
+    pub position: Option<NonZeroU32>,
     /// The message without the values of records, when the message has some.
     pub(crate) public: Option<Box<str>>,
 }
@@ -94,6 +100,7 @@ impl InputError {
             hint: None,
             span: None,
             code: ErrorCode::default(),
+            position: None,
             public: None,
         }
     }
@@ -132,7 +139,17 @@ impl InputError {
         self
     }
 
-    /// The same for a problem in the text of a rule. The span is not a place in a query.
+    /// Adds the number of the change with the problem, and that no change was saved.
+    #[must_use]
+    pub fn in_change(self, position: u32) -> Self {
+        let mut error = self.context(format_args!("change {position}"));
+        error.message.push_str("; nothing was saved");
+        error.public = error.public.map(|message| format!("{message}; nothing was saved").into());
+        error.position = NonZeroU32::new(position);
+        error
+    }
+
+    /// The same as [`Self::context`] for a problem in the text of a rule. The span is not a place in a query.
     pub(crate) fn in_rule(self, place: impl std::fmt::Display) -> Self {
         Self { span: None, ..self.context(place) }
     }

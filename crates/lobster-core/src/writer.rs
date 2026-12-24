@@ -15,6 +15,7 @@ use crate::numbers::{self, Numbers};
 use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
+use crate::seen::LastChanges;
 use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, keys};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
@@ -59,10 +60,13 @@ pub struct Writer<'s> {
     /// The checks and the computed fields of the collections that this transaction used.
     pub(crate) formulas: BTreeMap<usize, Formulas>,
     pub(crate) change: OpenChange,
+    /// JSON numbers for decimals are errors.
+    needs_exact: bool,
+    last_changes: LastChanges,
 }
 
 impl<'s> Writer<'s> {
-    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog) -> Self {
+    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog, last_changes: LastChanges) -> Self {
         Self {
             txn,
             catalog,
@@ -77,6 +81,8 @@ impl<'s> Writer<'s> {
             change_files: FileUses::new(),
             formulas: BTreeMap::new(),
             change: OpenChange::default(),
+            needs_exact: false,
+            last_changes,
         }
     }
 
@@ -88,6 +94,12 @@ impl<'s> Writer<'s> {
 
     /// Adds a collection.
     pub fn create_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
+        for field in &fields {
+            if let Some(default) = &field.default {
+                let exact = self.check_exact(&field.ty, default);
+                exact.map_err(|error| error.context(format!("field '{}'", field.name)))?;
+            }
+        }
         self.catalog.add(name, fields)?;
         self.change_schema();
         self.use_rules(self.catalog.collections.len() - 1)
@@ -168,6 +180,7 @@ impl<'s> Writer<'s> {
         self.change_groups(c, id, None, Some(values))?;
         if id >= next {
             self.next_ids.insert(c, id + 1);
+            self.change.added_from.entry(c).or_insert(next);
         }
         self.use_numbers(c, used);
         if self.has_triggers(c) {
@@ -237,12 +250,45 @@ impl<'s> Writer<'s> {
         self.fire(c, On::Delete, id, Some(&old), None)
     }
 
+    fn fields_from_json<'j>(
+        &self,
+        collection: &'j Collection,
+        object: &'j Map<String, Json>,
+        zone: Zone,
+    ) -> Result<Vec<(usize, Value<'j>)>> {
+        let mut values = Vec::with_capacity(object.len());
+        for (name, json) in object.iter().filter(|(name, _)| *name != ID) {
+            let f = collection.field(name)?;
+            let ty = &collection.fields[f].ty;
+            let value = self.check_exact(ty, json).and_then(|()| Value::from_json(json, ty, zone));
+            values.push((f, value.map_err(|error| error.context(format!("field '{name}'")))?));
+        }
+        Ok(values)
+    }
+
+    /// Refuses a JSON number for a decimal or an amount in this transaction. A program can have
+    /// changed its digits already, and JSON does not tell it.
+    pub fn refuse_inexact(&mut self) {
+        self.needs_exact = true;
+    }
+
+    pub(crate) fn check_exact(
+        &self,
+        ty: &Type,
+        json: &Json,
+    ) -> std::result::Result<(), InputError> {
+        if self.needs_exact && json.is_number() && matches!(ty, Type::Decimal | Type::Money(_)) {
+            return Err(inexact());
+        }
+        Ok(())
+    }
+
     /// Adds a record from a JSON object. Missing fields get their default, or null.
     pub fn insert_json(&mut self, collection: &str, object: &Map<String, Json>) -> Result<u64> {
         let target = self.catalog.collections[self.writable(collection)?].clone();
         let zone = self.catalog.zone()?;
         let mut values = target.defaults(zone)?;
-        let given = fields_from_json(&target, object, zone)?;
+        let given = self.fields_from_json(&target, object, zone)?;
         let mut is_given = vec![false; values.len()];
         for (f, value) in given {
             values[f] = value;
@@ -264,7 +310,7 @@ impl<'s> Writer<'s> {
             return Err(InputError::new("the id of a record cannot change").into());
         }
         let zone = self.catalog.zone()?;
-        self.update(collection, id, &fields_from_json(&target, object, zone)?)
+        self.update(collection, id, &self.fields_from_json(&target, object, zone)?)
     }
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
@@ -286,6 +332,9 @@ impl<'s> Writer<'s> {
             self.txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes)?;
             self.txn.put(SCHEMA_TREE, VERSION_KEY, &self.catalog.version.to_le_bytes())?;
         }
+        let changed = self.catalog.collections.iter();
+        let changed = changed.filter(|c| self.txn.has_changed(&c.records_tree()));
+        self.last_changes.add(changed.map(|c| c.number), self.txn.next_txid());
         Ok(self.txn.commit()?)
     }
 
@@ -316,8 +365,7 @@ impl<'s> Writer<'s> {
                         let error = "a record that you cannot read links to a deleted record";
                         return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
                     }
-                    let from = &self.catalog.collections[c].name;
-                    return Err(missing_link(from, from_id, &name, id).into());
+                    return Err(self.missing_link(c, from_id, &name, id).into());
                 }
             }
         }
@@ -415,12 +463,6 @@ pub(crate) fn no_record(collection: &str, id: u64) -> InputError {
     InputError::new(format!("{collection} has no record {id}")).code(ErrorCode::RecordNotFound)
 }
 
-pub(crate) fn missing_link(from: &str, from_id: u64, to: &str, id: u64) -> InputError {
-    InputError::new(format!("{from} {from_id} links to {to} {id}, which does not exist"))
-        .code(ErrorCode::BrokenLink)
-        .hint(format!("add {to} {id} in this transaction, or change {from} {from_id}"))
-}
-
 fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
     if matches!(value, Value::Str(_)) && keys::index(value, 0).len() > lobster_store::MAX_KEY_LEN {
         return Err(InputError::new(format!("the text in '{field}' is too long for an index"))
@@ -454,29 +496,26 @@ pub(crate) fn check_values(collection: &Collection, values: &[Value<'_>]) -> Res
     check_required(collection, values)
 }
 
+pub(crate) fn inexact() -> InputError {
+    InputError::new("a decimal must be a text, so it keeps all its digits")
+        .code(ErrorCode::InvalidValue)
+}
+
+/// Reads the text of an id. An id has only one text, so `07` is wrong.
+pub fn id_from_text(text: &str) -> Option<u64> {
+    text.parse().ok().filter(|id: &u64| id.to_string() == text)
+}
+
 fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {
     match object.get(ID) {
         None | Some(Json::Null) => Ok(None),
-        Some(id) => Ok(Some(id.as_u64().ok_or_else(|| {
-            InputError::new(format!("{id} is not a valid id"))
-                .public("this is not a valid id")
-                .code(ErrorCode::InvalidValue)
-                .hint("use a positive integer")
-        })?)),
+        Some(id) => {
+            Ok(Some(id.as_u64().or_else(|| id_from_text(id.as_str()?)).ok_or_else(|| {
+                InputError::new(format!("{id} is not a valid id"))
+                    .public("this is not a valid id")
+                    .code(ErrorCode::InvalidValue)
+                    .hint("use a positive integer")
+            })?))
+        }
     }
-}
-
-fn fields_from_json<'j>(
-    collection: &'j Collection,
-    object: &'j Map<String, Json>,
-    zone: Zone,
-) -> Result<Vec<(usize, Value<'j>)>> {
-    let mut values = Vec::with_capacity(object.len());
-    for (name, json) in object.iter().filter(|(name, _)| *name != ID) {
-        let f = collection.field(name)?;
-        let value = Value::from_json(json, &collection.fields[f].ty, zone)
-            .map_err(|error| error.context(format!("field '{name}'")))?;
-        values.push((f, value));
-    }
-    Ok(values)
 }

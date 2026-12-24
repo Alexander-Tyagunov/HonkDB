@@ -200,6 +200,9 @@ impl Writer<'_> {
         let indexed = old.indexed || unique;
         // A null in JSON means that there is no default.
         let default = default.filter(|value| !value.is_null());
+        if let Some(default) = &default {
+            self.check_exact(&old.ty, default)?;
+        }
         let new = Field { required, unique, default, default_expression, indexed, ..old.clone() };
         crate::catalog::check_indexable(&new)?;
         new.check_rules()?;
@@ -333,13 +336,17 @@ impl Writer<'_> {
                     return Err(InputError::new(error).code(ErrorCode::NotUnique).into());
                 }
                 let value = collection.values_in(f, &self.load(c, first)?)?;
-                return Err(InputError::new(format!(
-                    "{from} {first} and {from} {second} have the same '{field}': {value}"
-                ))
-                .public(format!("{from} {first} and {from} {second} have the same '{field}'"))
-                .code(ErrorCode::NotUnique)
-                .hint(format!("only one record can have it: change this one or {from} {first}"))
-                .into());
+                let (both, other) = if self.is_added(c, first) {
+                    (format!("two new records of {from}"), "the other one".to_owned())
+                } else {
+                    let first = self.name_of(c, first);
+                    (format!("{first} and {}", self.name_of(c, second)), first)
+                };
+                return Err(InputError::new(format!("{both} have the same '{field}': {value}"))
+                    .public(format!("{both} have the same '{field}'"))
+                    .code(ErrorCode::NotUnique)
+                    .hint(format!("only one record can have it: change this one or {other}"))
+                    .into());
             }
         }
         Ok(())

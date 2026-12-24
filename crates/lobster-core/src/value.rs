@@ -82,6 +82,13 @@ impl fmt::Display for Type {
     }
 }
 
+impl Type {
+    /// The name in an answer. A choice has no list there, because it can be long.
+    pub fn short_name(&self) -> String {
+        if let Self::Choice(_) = self { "choice".to_owned() } else { self.to_string() }
+    }
+}
+
 impl From<Type> for String {
     fn from(ty: Type) -> Self {
         match ty {
@@ -310,16 +317,23 @@ impl<'a> Value<'a> {
             (Json::Number(n), Type::Int | Type::Link(_)) => {
                 n.as_i64().map(Self::Int).ok_or_else(|| mismatch(&n.to_string(), ty))
             }
+            // One number has one text, as for an id. A spreadsheet can have 01 or +1, but a program
+            // that writes them has an error.
+            (Json::String(s), Type::Int | Type::Link(_))
+                if s.parse::<i64>().is_ok_and(|v| v.to_string() != *s) =>
+            {
+                Err(mismatch(&json.to_string(), ty))
+            }
             (Json::String(s), _) => Self::from_text(s, ty, zone),
             _ => Err(mismatch(&json.to_string(), ty)),
         }
     }
 
     /// The same as [`Value::write_json`], but decimals and integers are texts. Many programs read
-    /// each JSON number as a float, and that loses digits.
-    pub fn write_exact_json(&self, out: &mut String) {
+    /// each JSON number as a float, and that loses digits. An amount has all digits of its currency.
+    pub fn write_exact_json(&self, ty: &Type, out: &mut String) {
         match self {
-            Self::Decimal(_) | Self::Int(_) => out.push_str(&format!("\"{self}\"")),
+            Self::Decimal(_) | Self::Int(_) => out.push_str(&format!("\"{}\"", self.show(ty))),
             other => other.write_json(out),
         }
     }

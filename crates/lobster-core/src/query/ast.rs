@@ -1,8 +1,9 @@
 //! The syntax tree of a query, before the type check.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use crate::Value;
+use crate::{Type, Value};
 
 pub(crate) type Span = Range<usize>;
 
@@ -53,10 +54,27 @@ pub(crate) struct SortKey {
 pub(crate) struct Expr {
     pub(crate) kind: ExprKind,
     pub(crate) span: Span,
+    /// The levels of the tree. Each step over the tree calls itself for each level, so the parser
+    /// limits them.
+    pub(super) height: usize,
+}
+
+impl Expr {
+    pub(super) fn new(kind: ExprKind, span: Span) -> Self {
+        let highest = |all: &[Self]| all.iter().map(|expr| expr.height).max().unwrap_or(0);
+        let below = match &kind {
+            ExprKind::Literal(_) | ExprKind::Path(_) => 0,
+            ExprKind::Not(inner) | ExprKind::Negate(inner) => inner.height,
+            ExprKind::Binary(_, left, right) => left.height.max(right.height),
+            ExprKind::In(inner, list) => inner.height.max(highest(list)),
+            ExprKind::Call(_, args) => highest(args),
+        };
+        Self { kind, span, height: below + 1 }
+    }
 }
 
 pub(crate) enum ExprKind {
-    Literal(Value<'static>),
+    Literal(Arc<Literal>),
     /// A field, or a path over links: `customer.country`.
     Path(Vec<Name>),
     Not(Box<Expr>),
@@ -64,6 +82,20 @@ pub(crate) enum ExprKind {
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     In(Box<Expr>, Vec<Expr>),
     Call(Name, Vec<Expr>),
+}
+
+/// A value in the text or in a parameter. All uses of a parameter share it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Literal {
+    pub(crate) value: Value<'static>,
+    /// Only when the value does not have all of its type: a currency or a link.
+    pub(crate) ty: Option<Type>,
+}
+
+impl From<Value<'static>> for Literal {
+    fn from(value: Value<'static>) -> Self {
+        Self { value, ty: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

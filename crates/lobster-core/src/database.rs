@@ -1,5 +1,6 @@
 //! The database handle and read snapshots.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{fs, io};
@@ -14,7 +15,9 @@ use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
 use crate::query::{self, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
+use crate::repair::is_too_deep;
 use crate::roles::{Access, Limits};
+use crate::seen::LastChanges;
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
 use crate::{Catalog, Choices, Collection, Result, Value, keys};
@@ -39,10 +42,11 @@ pub(crate) enum Protect<'a> {
 /// An open database. A clone shares the same file.
 #[derive(Clone)]
 pub struct Database {
-    store: Store,
+    pub(crate) store: Store,
     /// The last decoded schema. A snapshot uses it only when the versions agree.
     catalog: Arc<Mutex<Arc<Catalog>>>,
     pub(crate) queue: Arc<Queue>,
+    last_changes: LastChanges,
 }
 
 impl Database {
@@ -97,14 +101,19 @@ impl Database {
     }
 
     fn new(store: Store) -> Self {
-        Self { store, catalog: Arc::default(), queue: Arc::default() }
+        Self {
+            store,
+            catalog: Arc::default(),
+            queue: Arc::default(),
+            last_changes: LastChanges::default(),
+        }
     }
 
     /// Takes a snapshot of the last commit. It does not wait for the writer.
     pub fn read(&self) -> Result<Snapshot> {
         let txn = self.store.read()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
-        Ok(Snapshot { txn, catalog, limits: None })
+        Ok(Snapshot { txn, catalog, limits: None, last_changes: self.last_changes.clone() })
     }
 
     /// Takes a snapshot that shows only what the role of the client permits.
@@ -122,7 +131,7 @@ impl Database {
     pub fn write(&self) -> Result<Writer<'_>> {
         let txn = self.store.write()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
-        Ok(Writer::new(txn, Arc::unwrap_or_clone(catalog)))
+        Ok(Writer::new(txn, Arc::unwrap_or_clone(catalog), self.last_changes.clone()))
     }
 
     /// Runs one query on a new snapshot.
@@ -210,7 +219,16 @@ impl Database {
         }
         let bytes = schema.get(CATALOG_KEY)?.ok_or_else(damaged_schema)?;
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
-        if catalog.validate().is_err() || catalog.version != version {
+        let valid = catalog.validate();
+        if let Err(error) = &valid
+            && is_too_deep(error)
+        {
+            // An earlier version had a higher limit. The file is good.
+            let hint =
+                "this version permits fewer levels. To see and remove it: lobster repair FILE";
+            return Err(InputError::new(&error.message).hint(hint).into());
+        }
+        if valid.is_err() || catalog.version != version {
             return Err(damaged_schema());
         }
         let catalog = Arc::new(catalog);
@@ -234,6 +252,7 @@ pub struct Snapshot {
     /// For a client with a role, only the collections that it can see.
     catalog: Arc<Catalog>,
     pub(crate) limits: Option<Limits>,
+    last_changes: LastChanges,
 }
 
 /// The trees that a query reads: a snapshot, or a transaction with its changes until now.
@@ -260,6 +279,13 @@ impl Snapshot {
     /// The schema at this commit.
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
+    }
+
+    /// For the schema and for each collection: a number that changes when it changes.
+    pub(crate) fn versions_of(&self, collections: &BTreeSet<u32>) -> Vec<u64> {
+        let now = self.txn.txid();
+        let last = collections.iter().map(|number| self.last_changes.of(*number, now));
+        std::iter::once(self.catalog.version).chain(last).collect()
     }
 
     /// The number of records in a collection. It is an error when [`Self::sees_all`] is `false`.
