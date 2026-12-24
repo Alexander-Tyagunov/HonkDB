@@ -161,17 +161,30 @@ impl FieldPart {
     }
 }
 
+/// The process ends with this code when it has no limits. The file is not the reason.
+pub const NO_LIMITS: u8 = 70;
+
 /// Runs one job. An error goes to the standard error as one line of JSON.
 pub fn run(work: Work) -> ExitCode {
+    run_with(work, limit)
+}
+
+/// Without its limits, the process ends before it reads anything.
+pub fn run_with(work: Work, limit: impl FnOnce(Work) -> Result<()>) -> ExitCode {
+    if limit(work).is_err() {
+        return ExitCode::from(NO_LIMITS);
+    }
     // The library for old Excel files can panic at a damaged one. The text of a panic is not JSON.
     std::panic::set_hook(Box::new(|_| {}));
-    let result = limit(work).and_then(|()| {
-        LIMITS.set();
-        match work {
-            Work::Read => read(standard_input()?, &mut BufWriter::new(io::stdout().lock())),
-            Work::Write => write(io::stdin().lock(), standard_output()?),
+    LIMITS.set();
+    let result = match work {
+        Work::Read => standard_input()
+            .map_err(Error::from)
+            .and_then(|file| read(file, &mut BufWriter::new(io::stdout().lock()))),
+        Work::Write => {
+            standard_output().map_err(Error::from).and_then(|file| write(io::stdin().lock(), file))
         }
-    });
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

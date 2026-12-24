@@ -20,7 +20,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::api::{broken, not_valid};
-use super::files::{LIMITS, Work};
+use super::files::{LIMITS, NO_LIMITS, Work};
 use super::route::{Reply, Step};
 use crate::names;
 use crate::token::{hex, random};
@@ -184,6 +184,9 @@ fn check(work: Work, status: ExitStatus, errors: &[u8]) -> Step<()> {
     }
     if status.success() {
         return Ok(());
+    }
+    if status.code() == Some(NO_LIMITS.into()) {
+        return Err(broken("the file process stopped, because the system gave it no limits"));
     }
     match serde_json::from_slice::<Explained>(errors) {
         Ok(error) => Err(with_hint(&error.message, error.hint.as_deref().unwrap_or_default())),
