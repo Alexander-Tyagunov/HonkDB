@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 
-import { chrome, end, shop, sleep, web } from "./chrome.mjs";
+import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
 
 let app;
 let browser;
@@ -291,6 +291,67 @@ test("a click on a bar or on a block opens exactly its records", async () => {
   assert.ok(text.startsWith(await expected()), text);
 });
 
+test("the 3D view stays correct when the measure changes while it turns", async () => {
+  const page = await charts("orders");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await in3d(page);
+  await expect(page, isOpen, true);
+  const box = await page.run(() => {
+    document.querySelector(".first").scrollIntoView();
+    // Each drawn frame must have the proportions of its place on the screen.
+    window.wrong = 0;
+    window.frames = 0;
+    const draw = WebGL2RenderingContext.prototype.clearColor;
+    WebGL2RenderingContext.prototype.clearColor = function (...color) {
+      const { canvas } = this;
+      window.frames++;
+      if (Math.abs(canvas.width / canvas.height / (canvas.clientWidth / canvas.clientHeight) - 1) > 0.01) window.wrong++;
+      return draw.apply(this, color);
+    };
+    const { x, y, width, height } = document.querySelector(".stage3d canvas").getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  });
+  const mouse = (type, x) => page.send("Input.dispatchMouseEvent", { type, x, y: box.y, button: "left", buttons: 1, clickCount: 1 });
+  await mouse("mousePressed", box.x);
+  const measures = ["", "total", "", "total", "", "total", ""];
+  for (const [i, measure] of measures.entries()) {
+    await page.run((value) => {
+      const select = document.querySelector("#measure");
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    }, measure);
+    // Some changes come before the answer to the last one, and some after it.
+    for (let step = 0; step < 4; step++) {
+      await mouse("mouseMoved", box.x + (i % 2 ? -1 : 1) * step * 12);
+      await sleep(i * 12);
+    }
+  }
+  // The hand still has the picture after the last answer.
+  await page.wait(".analysis:not([aria-busy])");
+  const place = () => document.querySelector(".labels .row").style.transform;
+  const before = await page.run(place);
+  await mouse("mouseMoved", box.x + 90);
+  await sleep(400);
+  assert.notEqual(await page.run(place), before);
+  await mouse("mouseReleased", box.x + 90);
+  await page.wait(".analysis:not([aria-busy])");
+  await expect(page, isOpen, true);
+  await sleep(400);
+  const found = await page.run(() => ({
+    wrong: window.wrong, hasFrames: window.frames > 10, stages: document.querySelectorAll(".stage3d").length,
+    what: document.querySelector(".first article .note").textContent.split(" by ")[0],
+    top: document.querySelector(".labels .top strong").textContent,
+  }));
+  const highest = await page.run(async () => {
+    document.querySelector(".first summary").click();
+    await new Promise((done) => setTimeout(done, 100));
+    const cells = [...document.querySelectorAll(".first .numbers td")];
+    return Math.max(...cells.map((cell) => Number(cell.textContent.replaceAll(",", "")))).toLocaleString("en-US");
+  });
+  assert.deepEqual(found, { wrong: 0, hasFrames: true, stages: 1, what: "Number of records", top: highest });
+  assert.deepEqual(page.console, []);
+});
+
 test("reduced motion shows the 3D view at once and draws no more frames", async () => {
   const page = await charts("orders");
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -329,4 +390,68 @@ test("WEB-15: names of categories in the charts are only text", async () => {
     .find((bar) => bar.textContent.includes(name)).click(), hostile);
   await page.wait('[aria-label="Records of orders"] .grid-row:not(.waiting)');
   await expect(page, () => document.querySelector("#count").textContent, "2 records");
+});
+
+test("after a session ends, the same person comes back to the same place", async () => {
+  const page = await open("orders");
+  const endSession = () => page.run(async () => {
+    const { call } = await import("/session.js");
+    // The server forgets the session, as after 30 minutes.
+    await call("/api/sign-out");
+    await call("/api/me").catch(() => {});
+  });
+  await filter(page, "total > 300");
+  await expect(page, () => document.querySelector("#count").textContent !== "31,500 records", true);
+  const count = await page.text("#count");
+  await endSession();
+  await page.wait("#name");
+  // WEB-24: no data stays on the page.
+  assert.equal(await page.run(() => document.querySelector(".grid, .side, .panel")), null);
+  assert.match(await page.text("#error"), /Your session ended/);
+  await page.signIn("anna");
+  await page.wait('[aria-label="Records of orders"] .grid-row:not(.waiting)');
+  assert.equal(await page.text("#count"), count);
+
+  await page.click(".side button:nth-of-type(2)");
+  await page.type("#query", "orders | take 3");
+  await endSession();
+  await page.signIn("anna");
+  await page.wait("#query");
+  await expect(page, () => document.querySelector("#query").value, "orders | take 3");
+
+  // Another person does not see where the first one was.
+  await endSession();
+  await page.signIn("bo");
+  await page.wait(".grid-row:not(.waiting)");
+  assert.equal(await page.text("#title"), "customers");
+});
+
+test("a person can change the password", async () => {
+  const page = await signIn("bo");
+  const next = "another shop sentence 8";
+  const change = async (old, first, second = first) => {
+    await page.wait("dialog.password");
+    await page.type("#old-password", old);
+    await page.type("#new-password", first);
+    await page.type("#again-password", second);
+    await page.click("dialog.password .main");
+  };
+  const problem = async (text) => {
+    await page.wait("dialog.password .problem:not([hidden])");
+    assert.match(await page.text("dialog.password .problem"), text);
+  };
+  await page.click(".foot button");
+  await change(PASSWORD, next, `${next}9`);
+  await problem(/two new passwords are different/);
+  await change("a wrong password", next);
+  await expect(page, () => /old password is not correct/.test(document.querySelector("dialog.password .problem").textContent), true);
+  // No password stays in the form.
+  assert.equal(await page.run(() => [...document.querySelectorAll("dialog [type=password]")].map(({ value }) => value).join("")), "");
+  await change(PASSWORD, next);
+  await page.wait("#name");
+  assert.match(await page.text("#error"), /Your password is changed/);
+  await page.signIn("bo");
+  await expect(page, () => /not correct/.test(document.querySelector("#error")?.textContent), true);
+  await page.signIn("bo", next);
+  await page.wait("#who");
 });

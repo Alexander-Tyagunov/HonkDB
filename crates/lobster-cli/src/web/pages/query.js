@@ -96,6 +96,11 @@ export class Query {
     }
   }
 
+  /** What a person needs to come back to this screen. */
+  get place() {
+    return { screen: "query", text: this.input.value };
+  }
+
   /** A token with a role of the database does not get the plan. */
   #summary(count, time, stats) {
     const rows = stats.truncated ? `The first ${plural(count, "row")}` : plural(count, "row");

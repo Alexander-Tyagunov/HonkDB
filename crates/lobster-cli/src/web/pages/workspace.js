@@ -6,6 +6,7 @@ import { Records } from "./records.js";
 import { Query } from "./query.js";
 import { History } from "./history.js";
 import { Charts } from "./charts.js";
+import { askNewPassword } from "./password.js";
 
 const IS_MAC = navigator.platform.startsWith("Mac");
 
@@ -21,7 +22,9 @@ export class Workspace {
     browse: (collection, filter) => this.#open(collection, filter),
   };
 
-  constructor(name, leave) {
+  /** `leave()` signs out. `renew(message)` asks for a sign-in after a new password. */
+  constructor(name, leave, renew) {
+    this.name = name;
     const go = button({ name: "search", text: "Go to", title: "Finds a collection by its name." },
       () => this.#find());
     go.append(make("kbd", { textContent: IS_MAC ? "Cmd K" : "Ctrl K" }));
@@ -36,7 +39,8 @@ export class Workspace {
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
       go, this.ask, this.past, make("h2", { textContent: "Collections" }), this.list,
       make("div", { className: "foot" }, this.zone,
-        make("p", { id: "who", textContent: `Signed in as ${name}` }), out));
+        make("p", { id: "who", textContent: `Signed in as ${name}` }),
+        button({ name: "key", text: "Change password" }, () => askNewPassword(name, renew)), out));
     this.side.setAttribute("aria-label", "Collections and screens");
     this.title = make("h1", { id: "title" });
     this.tabs = make("div", { className: "tabs", hidden: true });
@@ -53,8 +57,13 @@ export class Workspace {
     }, { signal });
   }
 
-  /** Reads the collections and opens the first one. */
-  async load() {
+  /** The place of the person in the app, for the next sign-in. It has no data of the database. */
+  get place() {
+    return this.#screen?.place;
+  }
+
+  /** Reads the collections, and opens an earlier place or the first collection. */
+  async load(place) {
     try {
       this.#schema = await readSchema();
     } catch (error) {
@@ -62,13 +71,30 @@ export class Workspace {
       problem.setAttribute("role", "alert");
       showError(problem, error);
       this.content.replaceChildren(problem,
-        button({ name: "reload", text: "Try again", look: "quiet" }, () => this.load()));
+        button({ name: "reload", text: "Try again", look: "quiet" }, () => this.load(place)));
       return;
     }
     this.#drawSide();
     const [first] = this.#schema.collections;
+    if (place && await this.#return(place)) return;
     if (first) await this.#open(first.name);
     else this.#showEmpty();
+  }
+
+  /** Returns false when this place does not exist any more. */
+  async #return({ screen, collection, filter, text }) {
+    if (screen === "query") {
+      await this.#query();
+      // The person decides when it runs.
+      this.#screen.input.value = text;
+    } else if (screen === "history") {
+      await this.#history();
+    } else if (!this.#schema.has(collection)) {
+      return false;
+    } else {
+      await (screen === "charts" ? this.#charts(collection) : this.#open(collection, filter));
+    }
+    return true;
   }
 
   #drawSide() {

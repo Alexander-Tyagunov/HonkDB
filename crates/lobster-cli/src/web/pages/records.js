@@ -93,6 +93,11 @@ export class Records {
     return query;
   }
 
+  /** What a person needs to come back to this screen. It has no data. */
+  get place() {
+    return { screen: "records", collection: this.collection, filter: this.#filter };
+  }
+
   #apply() {
     const [filter, before] = [this.input.value.trim(), this.#filter];
     this.#filter = filter;

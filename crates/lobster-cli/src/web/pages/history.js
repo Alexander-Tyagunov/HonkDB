@@ -205,6 +205,10 @@ export class History {
     }
   }
 
+  get place() {
+    return { screen: "history" };
+  }
+
   stop() {
     this.#abort.abort();
   }

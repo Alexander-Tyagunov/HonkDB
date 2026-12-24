@@ -4,6 +4,8 @@ import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
 let workspace = null;
+/** Who was here and where, when a session ended. Only the same person comes back to this place. */
+let earlier = null;
 
 /** Replaces everything on the page. */
 function put(element) {
@@ -50,12 +52,14 @@ function showLost({ detail }) {
   dialog.setAttribute("aria-labelledby", "lost-title");
   close.addEventListener("click", () => dialog.close());
   document.querySelector("#name")?.closest("form").remove();
+  document.querySelector("dialog.password")?.remove();
   document.body.append(dialog);
   dialog.showModal();
 }
 addEventListener("lobster-lost", showLost);
 addEventListener("lobster-signed-out", ({ detail }) => {
   if (!workspace) return;
+  earlier = { name: workspace.name, place: workspace.place };
   forget();
   const isPlanted = detail.code === "cookies_changed";
   showSignIn(isPlanted ? detail.message : "Your session ended. Sign in again.");
@@ -104,14 +108,24 @@ function showSignIn(message = "") {
 
 async function showHome() {
   const { name } = await call("/api/me");
-  const next = new Workspace(name, leave);
+  const next = new Workspace(name, leave, startAgain);
+  const place = earlier?.name === name ? earlier.place : null;
+  earlier = null;
   put(next.element);
   workspace = next;
-  next.load();
+  next.load(place);
+}
+
+/** A new password ends all sessions of the person, also this one. */
+async function startAgain(message) {
+  earlier = { name: workspace.name, place: workspace.place };
+  await forget();
+  showSignIn(message);
 }
 
 /** Signs out. The data leaves the page at once, also when the server does not confirm. */
 async function leave() {
+  earlier = null;
   put(gate(make("p", { role: "status", textContent: "Signing out" })));
   try {
     await signOut();

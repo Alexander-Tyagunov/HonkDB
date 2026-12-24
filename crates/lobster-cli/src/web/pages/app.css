@@ -344,6 +344,8 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 .ask h2 { font-size: 16px; }
 .ask > * + * { margin-top: 12px; }
 .ask .preview { max-height: 40vh; overflow: auto; }
+.password form { display: grid; gap: 8px; }
+.password label { margin-top: 4px; }
 .ask footer { display: flex; justify-content: flex-end; gap: 8px; }
 .find { width: 440px; margin-top: 14vh; padding: 12px; }
 .find ul { max-height: 320px; margin-top: 8px; overflow: auto; }

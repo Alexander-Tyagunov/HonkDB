@@ -65,6 +65,9 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 
 A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person
 and replaces the token for the server.
+After a session ends, the data leaves the page. When the same person signs in again on this page, it opens the same
+collection with the same filter, or the same query text. Select **Change password** at the side to change the password.
+
 The web app refuses operations that remove data for ever, and those that change roles, triggers, schedules, the
 history or the time zone. Use the command `lobster` for them.
 
