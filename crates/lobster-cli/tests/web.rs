@@ -1,4 +1,4 @@
-//! Runs `lobster web` and `lobster serve` as programs, with TLS between them.
+//! Runs `lobster web` and `lobster serve` as programs, with TLS or a Unix socket between them.
 
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
@@ -27,14 +27,30 @@ struct Running {
 
 impl Running {
     fn start(args: &[&str]) -> Self {
+        Self::start_in(Path::new("."), args)
+    }
+
+    fn start_in(dir: &Path, args: &[&str]) -> Self {
         let mut command = common::lobster();
-        let mut child =
-            command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = command
+            .current_dir(dir)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut log = BufReader::new(child.stderr.take().unwrap());
         let mut first = String::new();
         log.read_line(&mut first).unwrap();
-        let address: String =
-            first.split("://").nth(1).expect(&first).split('"').next().unwrap().into();
+        let address: String = first
+            .split("://")
+            .nth(1)
+            .or(first.split("unix:").nth(1))
+            .expect(&first)
+            .split('"')
+            .next()
+            .unwrap()
+            .into();
         let mut host = address.clone();
         if args[0] == "web" {
             let mut line = String::new();
@@ -244,5 +260,34 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
         assert!(!log.contains(secret), "a log has {secret}");
     }
     assert!(TcpStream::connect(address).is_err());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// WEB-09, SRV-24: the start commands of docs/web.md, and a sign-out while the database server is gone.
+#[test]
+fn a_person_signs_out_when_the_server_at_the_socket_is_gone() {
+    let (dir, [db, ..]) = shop("web-sock");
+    assert!(lobster(&["demo", &db], "").status.success());
+    let add = ["web-account", "add", &db, "anna", "--role", "write", "--from", "-"];
+    assert!(lobster(&add, PASSWORD).status.success());
+    let server = Running::start_in(&dir, &["serve", "shop.lobster", "--socket", "run"]);
+    let args = ["web", "shop.lobster", "--socket", "run", "--listen", "127.0.0.1:0"];
+    let web = Running::start_in(&dir, &args);
+    let answer = sign_in(&web, "anna", PASSWORD);
+    let (_, _, head) = page_of(&answer);
+    let query = r#"{"query": "customers | agg count()"}"#;
+    assert!(post(&web, "/api/query", &head, query).starts_with("HTTP/1.1 200"));
+
+    server.stop();
+    let answer = post(&web, "/api/query", &head, query);
+    assert!(answer.starts_with("HTTP/1.1 50"), "{answer}");
+    let answer = post(&web, "/api/sign-out", &head, "{}");
+    assert!(answer.starts_with("HTTP/1.1 2"), "{answer}");
+    // The same cookie and proof are worth nothing now, before and after a new start of the server.
+    assert!(post(&web, "/api/me", &head, "{}").starts_with("HTTP/1.1 401"));
+    let _server = Running::start_in(&dir, &["serve", "shop.lobster", "--socket", "run"]);
+    assert!(post(&web, "/api/query", &head, query).starts_with("HTTP/1.1 401"));
+    assert!(sign_in(&web, "anna", PASSWORD).starts_with("HTTP/1.1 200"));
+    drop(web);
     fs::remove_dir_all(&dir).unwrap();
 }
