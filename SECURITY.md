@@ -4,6 +4,9 @@ LobsterDB reads files, queries and imports that can come from an attacker. This 
 it protects, how we test that, and what stays your responsibility. No software is impenetrable, and
 we do not claim that this one is.
 
+The [threat model of the network parts](docs/security/threat-model.md) and the
+[security rules](docs/security/rules.md) say what the server, the web app, the SDKs and the MCP server must do.
+
 ## Report a problem
 
 Open a private report with **Security > Report a vulnerability** on the GitHub page of this
