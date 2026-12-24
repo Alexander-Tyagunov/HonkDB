@@ -31,5 +31,6 @@
   {"name": "a repeated part of the address", "method": "GET", "path": "/v1/file?collection=orders&id=1&id=2&field=scan", "token": "read", "answer": {"status": 400, "code": "invalid_request"}},
   {"name": "the file of a missing record", "method": "GET", "path": "/v1/file?collection=orders&id=9&field=scan", "token": "read", "answer": {"status": 404, "code": "record_not_found"}},
   {"name": "a history without lines", "path": "/v1/history", "token": "write", "json": {"limit": 0}, "answer": {"status": 400, "code": "invalid_input"}},
-  {"name": "more than the most lines of the history", "path": "/v1/history", "token": "write", "json": {"limit": 1001}, "answer": {"status": 200, "has": {"more": 0}}}
+  {"name": "more than the most lines of the history", "path": "/v1/history", "token": "write", "json": {"limit": 1001}, "answer": {"status": 200, "has": {"more": 0}}},
+  {"name": "the limits for a client", "method": "GET", "path": "/v1/info", "token": "read", "answer": {"status": 200, "has": {"limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": "$count"}}}}
 ]}

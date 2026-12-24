@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use super::State;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_REQUEST, MAX_RESPONSE};
+use super::limits::{Kind, Limits, MAX_RESPONSE};
 use super::load;
 use super::metrics::Metrics;
 use super::place::{self, Disk};

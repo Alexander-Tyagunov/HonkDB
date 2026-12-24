@@ -54,6 +54,9 @@ async fn a_socket_has_the_same_rules_as_a_port() {
     }
     let twice = query(&server, &format!("{HOST}\r\nHost: {HOST}"));
     assert!([400, 421].contains(&send(twice).await.0));
+    let tools = request("POST", "/mcp", &server.login(Role::Read), &rpc("tools/list", &json!({})));
+    let (status, answer) = send(tools.replacen("127.0.0.1", HOST, 1)).await;
+    assert!(status == 200 && answer.contains("\"describe\""), "{status} {answer}");
     let without = query(&server, HOST).replace(&server.login(Role::Read), "");
     assert_eq!(send(without).await.0, 401);
     let write = insert("a").to_string();
