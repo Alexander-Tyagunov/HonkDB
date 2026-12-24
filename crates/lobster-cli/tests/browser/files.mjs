@@ -115,6 +115,81 @@ test("codes keep their zeros, and a wrong step stops the import", async () => {
   assert.equal(await page.run(() => document.querySelector(".import > .problem").hidden), true);
 });
 
+/** Selects a recipe. The page makes its file input only for the click, so the test answers that click. */
+const useRecipe = (page, text) => page.run((text) => {
+  const real = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function click() {
+    HTMLInputElement.prototype.click = real;
+    const data = new DataTransfer();
+    data.items.add(new File([text], "last.recipe"));
+    this.files = data.files;
+    this.dispatchEvent(new Event("change"));
+  };
+  document.querySelector("#recipe-use").click();
+}, text);
+
+test("a saved recipe gives the file of the next month the same steps", async () => {
+  const page = await signIn("anna");
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, isReady, true);
+  await change(page, "#add-step", "rename");
+  await change(page, "#step-0", "rename weight to grams");
+  await expect(page, isReady, true);
+  await page.run(() => {
+    const make = URL.createObjectURL;
+    // The rules of the page refuse to read the address of a download, so the test keeps its content.
+    URL.createObjectURL = (content) => {
+      window.recipe = content.text();
+      return make(content);
+    };
+    HTMLAnchorElement.prototype.click = function click() {
+      window.savedName = this.download;
+    };
+  });
+  await page.click("#recipe-save");
+  const recipe = await page.run(() => window.recipe);
+  assert.equal(await page.run(() => window.savedName), "parcels.recipe");
+  assert.match(recipe, /^rename weight to grams$/m);
+  assert.match(recipe, /^into parcels\n$/m);
+
+  await press(page, "Another file");
+  await page.run(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["code,weight\n0018,4\n0019,5\n"], "february.csv"));
+    document.querySelector(".drop").dispatchEvent(new DragEvent("drop", { dataTransfer, cancelable: true }));
+  });
+  await expect(page, () => document.querySelector("#into")?.value, "february");
+  await expect(page, isReady, true);
+  await useRecipe(page, recipe);
+  await expect(page, () => document.querySelector("#into")?.value, "parcels");
+  assert.equal(await page.run(() => document.querySelector("#step-0").value), "rename weight to grams");
+  assert.match(await page.text(".sheet-table"), /grams/);
+  assert.equal(await page.run(isReady), true);
+});
+
+test("WEB-15: a recipe that is wrong or for other tabs changes nothing", async () => {
+  const page = await signIn("anna");
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, isReady, true);
+  const problem = () => !document.querySelector(".import > .problem").hidden && document.querySelector(".import > .problem").textContent;
+  const cases = [
+    ['tab "parcels"\ninto lost\n\ntab "more"\ninto more\n', /other tabs\. Nothing changed/],
+    ["<img src=x onerror=window.attacked=1>\ninto parcels\n", /line 1|<img/],
+    ["", /./],
+    [`# ${"x".repeat(2 ** 20)}\ninto parcels\n`, /too large for a recipe/],
+  ];
+  for (const [text, expected] of cases) {
+    await page.run(() => (document.querySelector(".import > .problem").hidden = true));
+    await useRecipe(page, text);
+    await expect(page, () => !document.querySelector(".import > .problem").hidden, true);
+    assert.match(await page.run(problem), expected);
+    assert.equal(await page.run(() => document.querySelector("#into").value), "parcels");
+    assert.equal(await page.run(isReady), true);
+  }
+  assert.equal(await page.run(() => window.attacked), undefined);
+  assert.equal(await page.run(() => document.querySelectorAll(".import img").length), 0);
+});
+
 test("a person with a role sees what the import cannot do, and goes on without it", async () => {
   const page = await signIn("anna");
   // The server decides this from the role, so a changed answer is sufficient for the page.

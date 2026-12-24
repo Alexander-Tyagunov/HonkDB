@@ -99,6 +99,10 @@ can set a `json` field only in a new record.
 4. Select **Check the import**. The server checks the records and saves nothing.
 5. Save the import.
 
+**Save the recipe** writes your tabs, steps and links to a file. For the file of the next month, open that file first, and
+then select **Use a recipe**. It replaces the steps on the page. A recipe for a file with other tabs changes nothing, and the
+page says so. The desktop app and `lobster import` use the same recipes, see [import.md](import.md).
+
 A column with numbers as text stays text until you select **Change to a number**. Codes with a zero at the start, such as
 `0017`, always stay text unless you change the type yourself.
 

@@ -5,54 +5,10 @@
 import { call } from "./session.js";
 import { button, make, makeProblem, plural, separated, showError, unsaved } from "./ui.js";
 import { STEPS, TYPES } from "./steps.js";
+import { nameOf, recipeButtons, Sheet, tabsWith } from "./recipe.js";
 
 const MOST = 64 * 2 ** 20;
 const KINDS = ".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.json,.jsonl,.ndjson";
-
-/** The name of a collection for a tab that has no suggestion. */
-function nameOf(text) {
-  const name = text.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, "");
-  return /^[\p{L}_]/u.test(name) ? name : `tab_${name}`;
-}
-
-/** A tab with the lines of its recipe. A person changes the lines, and the server reads them. */
-class Sheet {
-  constructor({ name, line, header, rows, first, recipe, table, limits = [] }) {
-    Object.assign(this, { name, line, rows, first, table, limits });
-    this.isUsed = Boolean(recipe);
-    this.found = header;
-    this.header = recipe?.header ?? null;
-    this.steps = recipe?.steps ?? [];
-    this.links = recipe?.links ?? [];
-    this.indexes = recipe?.indexes ?? [];
-    this.updateBy = recipe?.update_by ?? "";
-    this.into = recipe?.into ?? nameOf(name);
-  }
-
-  /** The recipe of this tab as text. */
-  lines(isOnly) {
-    const lines = isOnly || !this.line ? [] : [this.line];
-    if (this.header) lines.push(`header ${this.header}`);
-    lines.push(...this.steps.filter((step) => step.trim()), ...this.links);
-    if (this.indexes.length) lines.push(`index ${this.indexes.join(", ")}`);
-    if (this.updateBy) lines.push(`update by ${this.updateBy}`);
-    lines.push(`into ${this.into}`);
-    return lines.join("\n");
-  }
-
-  /** Imports the rows without a column. Its link and the steps for its type go away with it. */
-  leaveOut(column) {
-    this.links = this.links.filter((link) => !link.startsWith(`link ${column} to `));
-    this.steps = this.steps.filter((step) => !step.startsWith(`cast ${column} to `));
-    this.steps.push(`drop ${column}`);
-  }
-
-  /** Sets the type of a column. The last step for a column decides, so an earlier one goes away. */
-  cast(column, type) {
-    this.steps = this.steps.filter((step) => !step.startsWith(`cast ${column} to `));
-    this.steps.push(`cast ${column} to ${type}`);
-  }
-}
 
 export class Import {
   #file = null;
@@ -163,6 +119,29 @@ export class Import {
     }
   }
 
+  /** Takes the tabs, steps and links from a recipe. After an error, the import stays as it was. */
+  async #useRecipe(source) {
+    // A preview that runs would change the tabs of the recipe.
+    if (this.#isRunning) return showError(this.problem, { message: "The preview is not ready yet. Try again in a moment." });
+    this.#isRunning = this.area.inert = true;
+    this.status.textContent = `Reading ${source.name}`;
+    let failure = null;
+    try {
+      const tabs = await tabsWith(source, (text) => this.#send("look", text));
+      this.#sheets = tabs.map((tab) => new Sheet(tab));
+      this.#open = this.#sheets.findIndex(({ isUsed }) => isUsed);
+      this.#isWrong = false;
+      this.#added = null;
+    } catch (error) {
+      failure = error;
+    }
+    this.#isRunning = this.area.inert = false;
+    this.status.textContent = "";
+    if (this.#isStopped) return undefined;
+    showError(this.problem, failure);
+    return this.#draw();
+  }
+
   get #recipe() {
     const used = this.#sheets.filter(({ isUsed }) => isUsed);
     return used.map((sheet) => sheet.lines(this.#sheets.length === 1)).join("\n\n");
@@ -231,9 +210,11 @@ export class Import {
       showError(this.problem, null);
       this.#drawStart();
     });
+    const recipe = recipeButtons(this.#file.name, { use: (file) => this.#useRecipe(file), text: () => this.#recipe,
+      isGood: used.length && !this.#isWrong && this.#added === null });
     this.area.replaceChildren(
       make("div", { className: "head" }, make("p", {}, make("strong", { textContent: this.#file.name }),
-        ` has ${plural(this.#sheets.length, "tab")}. Nothing is saved yet.`), make("div", { className: "tools" }, other, next)),
+        ` has ${plural(this.#sheets.length, "tab")}. Nothing is saved yet.`), make("div", { className: "tools" }, ...recipe, other, next)),
       make("div", { className: "sheet-split" }, list, this.#drawSheet(sheet)));
     if (active) document.getElementById(active)?.focus();
   }

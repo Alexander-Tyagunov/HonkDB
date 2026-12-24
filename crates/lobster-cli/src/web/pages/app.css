@@ -380,7 +380,8 @@ ins { text-decoration: none; }
 .goal { display: flex; flex-wrap: wrap; gap: 12px; }
 .goal label { display: grid; gap: 4px; color: var(--muted); }
 .goal input[type="number"] { width: 110px; }
-.steps { display: grid; gap: 4px; max-width: 640px; }
+.steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: 640px; }
+.steps select { max-width: 100%; }
 .steps li { display: flex; align-items: center; gap: 4px; }
 .steps code { flex: 1; }
 .steps select { max-width: 100%; }
