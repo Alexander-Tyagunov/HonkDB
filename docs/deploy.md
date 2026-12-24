@@ -118,6 +118,10 @@ sudo install -d -m 700 /etc/lobster && sudo install -m 600 /dev/null /etc/lobste
 echo "Authorization: Bearer $(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" | sudo tee /etc/lobster/backup.header >/dev/null
 ```
 
+`--no-end` is for this one token, because a backup that stops after 90 days without a word is the larger danger. Only the
+role `admin` can make a backup, and it can also remove the history. So this file must stay with root. To change the
+token, remove it with `lobster token remove` and make the file again.
+
 Write `/etc/lobster/backup.conf`. The guide of your cloud has the line for `upload`. Then try it:
 
 ```bash
