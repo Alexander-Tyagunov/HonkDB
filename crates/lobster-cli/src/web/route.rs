@@ -105,14 +105,14 @@ pub struct Reply {
     pub body: Bytes,
     pub cookies: Vec<HeaderValue>,
     /// The number of seconds until the next try.
-    pub wait: Option<u32>,
+    pub wait: Option<u16>,
     /// The tag of a page, which the browser can keep. All other answers are not stored.
     pub tag: Option<&'static str>,
     /// The browser removes all that it stored for this address: keys and service workers.
     pub clears: bool,
     pub held: Option<OwnedSemaphorePermit>,
     /// This goes out in place of the body.
-    pub file: Option<Download>,
+    pub file: Option<Box<Download>>,
 }
 
 impl Reply {
@@ -144,7 +144,7 @@ impl Reply {
     pub fn wait(seconds: u32, reason: &str) -> Self {
         let message = format!("{reason} Wait {seconds} seconds.");
         let reply = Self::error(StatusCode::TOO_MANY_REQUESTS, &message);
-        Self { wait: Some(seconds), ..reply }
+        Self { wait: Some(seconds.try_into().unwrap_or(u16::MAX)), ..reply }
     }
 
     pub fn busy() -> Self {

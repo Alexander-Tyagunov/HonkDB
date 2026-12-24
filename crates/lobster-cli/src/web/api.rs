@@ -9,7 +9,6 @@ use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use lobster_core::Timestamp;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
@@ -272,7 +271,7 @@ pub async fn answer(
     }));
     let is_file = reply.file.is_some();
     let content = match reply.file {
-        Some(file) => Content::file(file),
+        Some(file) => Content::file(*file),
         None => Content::Held(Held::new(reply.body, reply.held)),
     };
     let mut response = Response::new(content);

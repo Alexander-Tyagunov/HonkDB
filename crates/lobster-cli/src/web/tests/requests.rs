@@ -90,10 +90,11 @@ async fn a_request_from_another_page_is_refused() {
             );
             assert!(answer.header("access-control-allow-origin").is_none());
         }
-        let head = ours.replace("application/json", "text/plain");
-        let form =
-            request("POST", path, &host, &head, "{}").replace("application/json", "text/plain");
-        assert_eq!(web.raw(&form).await.status, 415);
+        let form = request("POST", path, &host, &ours, "{}");
+        let form = form.replace("application/json", "text/plain");
+        let form = form.replace("application/octet-stream", "text/plain");
+        let answer = web.raw(&form).await;
+        assert_eq!(answer.status, 415, "{path}: {}", answer.body);
     }
     // A name that changes to this address cannot read the pages. Neither can a preflight pass.
     let evil = format!("evil.example:{port}");

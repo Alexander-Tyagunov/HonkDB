@@ -10,7 +10,7 @@ const NEW: &str = "a completely new sentence";
 
 impl Web {
     /// All later connections to the database server get this answer.
-    fn answer_with(&self, status: &str, head: &str, body: &str) {
+    pub fn answer_with(&self, status: &str, head: &str, body: &str) {
         let length = body.len();
         let text = format!(
             "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {length}\r\n{head}\r\n{body}"

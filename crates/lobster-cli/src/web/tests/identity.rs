@@ -10,6 +10,7 @@ use tokio_rustls::TlsAcceptor;
 use zeroize::Zeroizing;
 
 use super::*;
+use crate::web::identity::check_peer;
 use crate::web::secret::ServerToken;
 use crate::web::upstream::Call;
 
@@ -83,10 +84,10 @@ async fn a_socket_of_another_user_gets_nothing() {
 async fn the_user_at_the_other_end_decides() {
     let dir = new_dir();
     let got = record(listen(&dir.join("run")));
-    let stream = tokio::net::UnixStream::connect(dir.join("run").join(SOCKET)).await.unwrap();
+    let stream = UnixStream::connect(dir.join("run").join(SOCKET)).await.unwrap();
     let user = rustix::process::geteuid().as_raw();
-    assert!(crate::web::identity::check_peer(&stream, user).is_ok());
-    let error = crate::web::identity::check_peer(&stream, user + 1).unwrap_err().to_string();
+    assert!(check_peer(&stream, user).is_ok());
+    let error = check_peer(&stream, user + 1).unwrap_err().to_string();
     assert!(error.contains("another user"), "{error}");
     assert!(got.lock().unwrap().is_empty());
     fs::remove_dir_all(&dir).unwrap();

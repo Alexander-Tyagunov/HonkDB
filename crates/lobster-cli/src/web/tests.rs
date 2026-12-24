@@ -106,12 +106,12 @@ impl Web {
     /// `prepare` adds to the database before a server has it.
     async fn start_of(
         program: PathBuf,
-        prepare: impl Fn(&mut Writer<'_>) -> lobster_core::Result<()> + Send + 'static,
+        prepare: impl Fn(&mut Writer<'_>) -> lobster_core::Result<()> + Send + Sync + 'static,
     ) -> Self {
         let dir = new_dir();
         let path = dir.join("shop.lobster");
         let db = Database::create(&path).unwrap();
-        db.change(|writer| {
+        db.change(move |writer| {
             let fields = json!([{ "name": "name", "type": "string", "required": true }]);
             writer.create_collection("items", serde_json::from_value(fields).unwrap())?;
             writer.set_history(Some(History { days: None }))?;
@@ -224,10 +224,14 @@ fn read(bytes: &[u8]) -> Answer {
     Answer { status, headers, body: body.to_owned() }
 }
 
-/// Cargo puts the program one directory above the tests.
+/// Cargo puts the program in a directory above the tests. How far depends on the version of Cargo.
 fn program() -> PathBuf {
     let test = std::env::current_exe().unwrap();
-    test.parent().unwrap().parent().unwrap().join("lobster")
+    let programs = test.ancestors().skip(2).map(|dir| dir.join("lobster"));
+    programs
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("run `cargo test` for the whole package")
 }
 
 fn new_dir() -> PathBuf {

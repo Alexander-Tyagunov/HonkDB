@@ -12,6 +12,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,8 @@ const PASSWORD: &str = "marker password 1";
 struct Terminal {
     keyboard: File,
     screen: File,
+    /// What the program writes to the terminal. Without a reader, macOS lets the program wait.
+    shown: Arc<Mutex<Vec<u8>>>,
     child: Child,
     errors: BufReader<ChildStderr>,
 }
@@ -44,7 +47,16 @@ impl Terminal {
         command.stdin(screen.try_clone().unwrap()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
         let errors = BufReader::new(child.stderr.take().unwrap());
-        let mut terminal = Self { keyboard: keyboard.into(), screen, child, errors };
+        let keyboard = File::from(keyboard);
+        let (mut output, shown) = (keyboard.try_clone().unwrap(), Arc::<Mutex<Vec<u8>>>::default());
+        let all = Arc::clone(&shown);
+        thread::spawn(move || {
+            let mut part = [0; 256];
+            while let Ok(size @ 1..) = output.read(&mut part) {
+                all.lock().unwrap().extend_from_slice(&part[..size]);
+            }
+        });
+        let mut terminal = Self { keyboard, screen, shown, child, errors };
         assert_eq!(terminal.read_to(':'), "Password:");
         terminal
     }
@@ -130,9 +142,8 @@ fn a_pause_does_nothing_and_the_password_is_never_visible() {
     }
     assert!(terminal.end().success());
     assert!(terminal.shows_typed_text());
-    let mut screen = [0; 4096];
-    let size = terminal.keyboard.read(&mut screen).unwrap();
-    assert!(!String::from_utf8_lossy(&screen[..size]).contains("marker"), "the screen shows it");
+    let shown = terminal.shown.lock().unwrap().clone();
+    assert!(!String::from_utf8_lossy(&shown).contains("marker"), "the screen shows it");
     assert!(fs::read_to_string(dir.join("a.web-accounts")).unwrap().contains("\"anna\""));
     fs::remove_dir_all(&dir).unwrap();
 }

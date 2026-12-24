@@ -336,7 +336,7 @@ impl App {
         })
         .await?;
         let reply = Reply::new(StatusCode::OK, "application/octet-stream", "");
-        Ok(Reply { file: Some(Download { file, size, turn }), ..reply })
+        Ok(Reply { file: Some(Box::new(Download { file, size, turn })), ..reply })
     }
 }
 
@@ -417,7 +417,8 @@ impl Ready {
             collection: String,
             #[serde(default)]
             id: Option<String>,
-            record: serde::de::IgnoredAny,
+            #[serde(rename = "record")]
+            _record: serde::de::IgnoredAny,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -447,7 +448,7 @@ impl Ready {
         let (mut values, mut counts) = (0, [0_u64; 2]);
         for line in output.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             values += names::check(line)?;
-            let Line { op, collection, id, record: _ } = serde_json::from_slice(line)?;
+            let Line { op, collection, id, .. } = serde_json::from_slice(line)?;
             let kind = match op {
                 "insert" if id.is_none() => 0,
                 "update" if id.is_some() => 1,
