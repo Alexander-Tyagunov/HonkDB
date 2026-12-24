@@ -32,6 +32,10 @@ async fn a_person_can_sign_out_while_other_parts_fail() {
     assert_eq!(web.call(&anna, "/api/me", &json!({})).await.status, 500);
     let answer = web.call(&anna, "/api/sign-out", &json!({})).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(web.false_answer.count.load(Ordering::Relaxed), 0, "nobody asked the server");
+    // The session is gone here, and not only in the browser: the copied cookie gets no challenge.
+    let head = format!("Cookie: {}\r\n", anna.cookie);
+    assert_eq!(web.post("/api/challenge", &head, "{}").await.status, 401);
     fs::remove_dir(&file).unwrap();
     fs::rename(&away, &file).unwrap();
     assert!(!web.is_signed_in(&anna).await);
