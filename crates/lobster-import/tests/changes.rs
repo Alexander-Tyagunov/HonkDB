@@ -53,11 +53,13 @@ fn existing(db: &Database, recipe: &Recipe) -> Existing {
         existing.set_last_id(name, last);
     }
     for (name, field) in names.iter().filter(|(name, _)| view.catalog().collection(name).is_ok()) {
-        let answer = view.query(&format!("{name} | select id, {field}"), &options).unwrap();
+        let columns = if field == "id" { "id".to_owned() } else { format!("id, {field}") };
+        let answer = view.query(&format!("{name} | select {columns}"), &options).unwrap();
         for row in &answer.rows {
             let Value::Int(id) = row[0] else { panic!("an id is an int") };
             let mut key = String::new();
-            row[1].write_exact_json(&answer.columns[1].ty, &mut key);
+            let last = row.len() - 1;
+            row[last].write_exact_json(&answer.columns[last].ty, &mut key);
             let key = serde_json::from_str(&key).unwrap();
             existing.add(view.catalog(), name, field, id.unsigned_abs(), &key).unwrap();
         }
@@ -149,6 +151,69 @@ fn a_file_without_keys_lets_the_server_give_the_ids() {
     };
     recipe.changes(&catalog, Existing::new(&recipe), tables, &mut out).unwrap();
     assert!(lines.iter().all(|line| !line.contains("\"id\"")), "{lines:?}");
+}
+
+/// The lines and the changes of the structure for a client with a role, or the error.
+fn with_role(db: &Database, tabs: &[Tab], recipe: &str) -> Result<Vec<String>, String> {
+    let recipe = Recipe::read(recipe).unwrap();
+    let catalog = db.read().unwrap().catalog().clone();
+    let mut existing = existing(db, &recipe);
+    existing.let_server_give_ids();
+    let mut lines = Vec::new();
+    let mut out = |line: &str| {
+        lines.push(line.to_owned());
+        Ok(())
+    };
+    let tables = recipe.tables(tabs, Zone::UTC).unwrap();
+    let done = recipe.changes(&catalog, existing, tables, &mut out);
+    let done = done.map_err(|error| error.to_string())?;
+    assert!(done.schema.is_empty(), "{:?}", done.schema);
+    Ok(lines)
+}
+
+#[test]
+fn a_client_with_a_role_never_sends_an_id_of_a_new_record() {
+    let dir = Dir::new("changes-role");
+    let db = dir.database("a.lobster");
+    let file = |content: &str| dir.tabs("people.csv", content);
+    let first = file("email,name,boss\nada@x.org,Ada,\nbo@x.org,Bo,ada@x.org\n");
+    let recipe = "link boss to people by email\nupdate by email\ninto people";
+    save(&db, &first, &Recipe::read(recipe).unwrap()).unwrap();
+
+    // A new record and a changed one, with links to records that are there.
+    let good = file("email,name,boss\ncy@x.org,Cy,bo@x.org\nada@x.org,Ada,bo@x.org\n");
+    let lines = with_role(&db, &good, recipe).unwrap();
+    let lines: Vec<Json> = lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!((&lines[0]["op"], &lines[1]["op"]), (&json!("insert"), &json!("update")));
+    assert!(lines[0].get("id").is_none() && lines[0]["record"].get("id").is_none(), "{lines:?}");
+    assert_eq!(lines[1]["id"], "1");
+    for line in &lines {
+        let boss = &line["record"]["boss"];
+        assert!(*boss == json!("2") || *boss == json!(2), "{line}");
+    }
+
+    let new = "email,name,boss\ncy@x.org,Cy,\ndi@x.org,Di,cy@x.org\n";
+    let earlier = "email,name,boss\ndi@x.org,Di,cy@x.org\ncy@x.org,Cy,\n";
+    let or_empty = "link boss to people by email or empty\nupdate by email\ninto people";
+    for (content, recipe, reason) in [
+        (new, recipe, "row 2: boss links to a new record"),
+        (earlier, recipe, "row 1: boss links to a new record"),
+        // The person did not decide to lose this link.
+        (new, or_empty, "row 2: boss links to a new record"),
+        ("email,name\ncy@x.org,Cy\ncy@x.org,Cyd\n", "update by email\ninto people", "is new too"),
+        ("id,name\n7,Cy\n", "into people", "cannot choose the id"),
+        ("id,name\n7,Cy\n", "update by id\ninto people", "cannot choose the id"),
+        ("name\na\n", "into others", "cannot make the collection"),
+    ] {
+        let error = with_role(&db, &file(content), recipe).unwrap_err();
+        assert!(error.contains(reason), "{recipe}: {error}");
+    }
+    // Without the column, or without a new index, the import works.
+    let without = "drop boss\nupdate by email\ninto people";
+    assert_eq!(with_role(&db, &file(new), without).unwrap().len(), 2);
+    let index = "index name\ninto people";
+    assert_eq!(with_role(&db, &file("name\na\n"), index).unwrap().len(), 1);
 }
 
 #[test]

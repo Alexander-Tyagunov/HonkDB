@@ -11,7 +11,7 @@ use crate::detect::positive_id;
 use crate::error::{Error, Result};
 use crate::keys::{Keys, Known};
 use crate::plan::{Plan, Target};
-use crate::recipe::{Imported, Recipe, TabRecipe};
+use crate::recipe::{Imported, Link, Recipe, TabRecipe};
 use crate::source::Source;
 
 /// What an import must know about the records that are in the database already.
@@ -19,12 +19,21 @@ pub struct Existing {
     keys: Keys,
     /// The highest id of a collection. A new collection has none.
     last_ids: HashMap<String, u64>,
+    server_gives_ids: bool,
 }
+
+/// From here on, a number stands for a new record whose id only the server knows. No id of a record
+/// is as large, and this number never goes to the server.
+const UNKNOWN: u64 = 1 << 63;
 
 impl Existing {
     /// Nothing is known yet. [`Existing::keys`] and [`Existing::ids`] tell what the recipe needs.
     pub fn new(recipe: &Recipe) -> Self {
-        Self { keys: Keys::without_records(recipe), last_ids: HashMap::new() }
+        Self {
+            keys: Keys::without_records(recipe),
+            last_ids: HashMap::new(),
+            server_gives_ids: false,
+        }
     }
 
     /// The collections and fields whose values the links and updates need.
@@ -52,6 +61,13 @@ impl Existing {
         let key = Value::from_json(key, ty, catalog.zone()?)?;
         self.keys.add_one(collection, field, id, &key);
         Ok(())
+    }
+
+    /// For a client with a role of the database: it cannot choose an id, make a collection or make an
+    /// index. An import that needs one of the first two, also for a link to a new record, is an error
+    /// before any change is sent. New indexes are left out, because they change no result.
+    pub fn let_server_give_ids(&mut self) {
+        self.server_gives_ids = true;
     }
 
     /// Sets the highest id of a collection, or 0 for one without records.
@@ -89,24 +105,45 @@ impl Recipe {
         let mut catalog = catalog.clone();
         let mut changes =
             Changes { tabs: vec![Imported::default(); self.tabs.len()], ..Changes::default() };
-        let Existing { mut keys, mut last_ids } = existing;
+        let Existing { mut keys, mut last_ids, server_gives_ids } = existing;
         let mut plans = Vec::new();
         for i in self.order()? {
             let recipe = &self.tabs[i];
             let plan = recipe.plan(&catalog, &tables[i]);
             let plan = plan.map_err(|error| recipe.wrong(error))?;
-            if catalog.collection(&plan.into).is_err() {
+            let is_new = catalog.collection(&plan.into).is_err();
+            if is_new {
                 last_ids.insert(plan.into.clone(), 0);
             }
-            changes.schema.extend(prepare(&mut catalog, &plan)?);
+            let schema = prepare(&mut catalog, &plan)?;
+            if !server_gives_ids {
+                changes.schema.extend(schema);
+            } else if is_new {
+                let error =
+                    InputError::new(format!("your role cannot make the collection {}", plan.into))
+                        .hint("select a collection that is there");
+                return Err(recipe.wrong(error.into()));
+            }
             plans.push((i, plan));
         }
-        let mut next = next_ids(&keys, &last_ids, &plans, &tables)?;
+        let mut next = if server_gives_ids {
+            plans.iter().map(|(_, plan)| (plan.into.clone(), UNKNOWN)).collect()
+        } else {
+            next_ids(&keys, &last_ids, &plans, &tables)?
+        };
         let zone = catalog.zone()?;
         for (i, mut plan) in plans {
             let (recipe, table) = (&self.tabs[i], &mut tables[i]);
             let next = next.get_mut(&recipe.into);
-            let mut fill = Fill { catalog: &catalog, keys: &mut keys, next, out: &mut *out, zone };
+            let mut fill = Fill {
+                catalog: &catalog,
+                keys: &mut keys,
+                next,
+                server_gives_ids,
+                is_trial: false,
+                out: &mut *out,
+                zone,
+            };
             let (inserted, updated) =
                 fill.run(recipe, &mut plan, table).map_err(|error| recipe.wrong(error))?;
             changes.inserted += inserted;
@@ -186,6 +223,10 @@ struct Fill<'f> {
     keys: &'f mut Keys,
     /// The next free id, when this import gives the records their ids.
     next: Option<&'f mut u64>,
+    /// The numbers in `next` are then only for this import, see [`UNKNOWN`].
+    server_gives_ids: bool,
+    /// Finds out which rows are new, and writes nothing.
+    is_trial: bool,
     out: &'f mut dyn FnMut(&str) -> Result<()>,
     zone: Zone,
 }
@@ -203,7 +244,7 @@ impl Fill<'_> {
         let (own, others): (Vec<_>, Vec<_>) =
             recipe.links.iter().partition(|link| link.to == recipe.into && link.by.is_some());
         for link in others {
-            self.keys.resolve(self.catalog, table, link)?;
+            self.resolve(table, link)?;
         }
         let mut late = Vec::new();
         for link in own {
@@ -212,10 +253,54 @@ impl Fill<'_> {
             column.types[0] = None;
             late.push((link, column));
         }
-        let mut update = match &recipe.update_by {
-            None => None,
-            Some(column) => Some(self.update(recipe, plan, table, column)?),
+        let update = |fill: &Self, plan: &mut Plan| match &recipe.update_by {
+            None => Ok(None),
+            Some(column) => fill.update(recipe, plan, table, column).map(Some),
         };
+        let known = update(self, plan)?;
+        if self.server_gives_ids && !late.is_empty() {
+            // Without the id of a new record, a link cannot come at the end. So a first round finds
+            // the records of all rows, and the second one writes them with their links.
+            let trial = update(self, plan)?;
+            let start = self.next.as_deref().copied();
+            self.is_trial = true;
+            self.rows(collection, plan, table, trial)?;
+            self.is_trial = false;
+            if let (Some(next), Some(start)) = (&mut self.next, start) {
+                **next = start;
+            }
+            for (link, mut column) in late.drain(..) {
+                self.resolve(&mut column, link)?;
+                let at = table.column(&link.column)?;
+                for (row, link) in table.rows.iter_mut().zip(column.rows) {
+                    row[at] = link.into_iter().next().unwrap_or_default();
+                }
+                table.types[at] = Some(Type::Int);
+            }
+        }
+        let (ids, inserted) = self.rows(collection, plan, table, known)?;
+        for (link, mut column) in late {
+            self.resolve(&mut column, link)?;
+            let mut name = String::new();
+            write_json_text(&plan.field_mut(table, &link.column)?.name, &mut name);
+            for (id, row) in ids.iter().zip(&column.rows) {
+                if let Some(target) = row[0].as_i64() {
+                    let record = format!("{{{name}:\"{target}\"}}");
+                    self.write("update", &recipe.into, Some(*id), &record)?;
+                }
+            }
+        }
+        Ok((inserted, ids.len() - inserted))
+    }
+
+    /// Writes all rows. Returns their ids, and how many of them are new.
+    fn rows(
+        &mut self,
+        collection: &Collection,
+        plan: &Plan,
+        table: &Source,
+        mut update: Option<(Option<usize>, Known)>,
+    ) -> Result<(Vec<u64>, usize)> {
         let columns = columns(plan, collection)?;
         let (mut ids, mut inserted) = (Vec::with_capacity(table.rows.len()), 0);
         for (n, row) in table.rows.iter().enumerate() {
@@ -230,18 +315,24 @@ impl Fill<'_> {
         if self.next.is_some() {
             self.keys.add(self.catalog, plan, table, &ids)?;
         }
-        for (link, mut column) in late {
-            self.keys.resolve(self.catalog, &mut column, link)?;
-            let mut name = String::new();
-            write_json_text(&plan.field_mut(table, &link.column)?.name, &mut name);
-            for (id, row) in ids.iter().zip(&column.rows) {
-                if let Some(target) = row[0].as_i64() {
-                    let record = format!("{{{name}:\"{target}\"}}");
-                    self.write("update", &recipe.into, Some(*id), &record)?;
-                }
-            }
-        }
-        Ok((inserted, ids.len() - inserted))
+        Ok((ids, inserted))
+    }
+
+    /// Replaces the keys in a column with ids. A link to a record without a known id is an error, also
+    /// with `or empty`: the person must decide to lose it.
+    fn resolve(&self, table: &mut Source, link: &Link) -> Result<()> {
+        self.keys.resolve(self.catalog, table, link)?;
+        let at = table.column(&link.column)?;
+        let is_unknown = |row: &Vec<Json>| row[at].as_u64().is_some_and(|id| id >= UNKNOWN);
+        let Some(row) = table.rows.iter().position(is_unknown) else { return Ok(()) };
+        let error = format!("row {}: {} links to a new record of this file", row + 1, link.column);
+        Err(InputError::new(error)
+            .hint(format!(
+                "your role cannot do this. Leave the column out with 'drop {}', or ask a person \
+                 whose account has the role write to import the file",
+                link.column
+            ))
+            .into())
     }
 
     /// The field that finds the record of a row, and the records.
@@ -310,6 +401,18 @@ impl Fill<'_> {
         }
         record.push('}');
         let old = update.as_ref().map(|(_, known)| known.find(&key)).transpose()?.flatten();
+        if old.is_some_and(|id| id >= UNKNOWN) {
+            return Err(InputError::new(format!(
+                "an earlier row has the same '{key}', and is new too"
+            ))
+            .hint("your role cannot add and change a record in one import. Keep one of the rows")
+            .into());
+        }
+        if self.server_gives_ids && old.is_none() && given.is_some() {
+            return Err(InputError::new("your role cannot choose the id of a new record")
+                .hint("leave the column out with 'drop id'")
+                .into());
+        }
         if let Some(id) = old {
             self.write("update", &collection.name, Some(id), &record)?;
             return Ok((id, false));
@@ -323,7 +426,7 @@ impl Fill<'_> {
             }
             (None, None) => None,
         };
-        if let Some(id) = id {
+        if let Some(id) = id.filter(|id| *id < UNKNOWN) {
             let start = if record.len() > 2 { "," } else { "" };
             record.insert_str(1, &format!("\"id\":\"{id}\"{start}"));
         }
@@ -337,6 +440,9 @@ impl Fill<'_> {
     }
 
     fn write(&mut self, op: &str, collection: &str, id: Option<u64>, record: &str) -> Result<()> {
+        if self.is_trial {
+            return Ok(());
+        }
         let mut line = format!("{{\"op\":\"{op}\",\"collection\":");
         write_json_text(collection, &mut line);
         if let Some(id) = id {

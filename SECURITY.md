@@ -106,6 +106,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   stays after an error or a stop. Nothing is saved in the database before the person confirms it.
 - **The server does not trust the process that read a file.** It permits only the changes that the import needs, for the
   collections that the person selected. The database server checks the rights of the person again.
+- **An import never sends an id for a person with a role of the database.** The server refuses such an id, because it
+  can tell about a hidden record. So new records of one file cannot link to each other for this person. The preview says
+  it, and the check stops before a change goes to the server.
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and

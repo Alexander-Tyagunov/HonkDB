@@ -17,8 +17,8 @@ function nameOf(text) {
 
 /** A tab with the lines of its recipe. A person changes the lines, and the server reads them. */
 class Sheet {
-  constructor({ name, line, header, rows, first, recipe, table }) {
-    Object.assign(this, { name, line, rows, first, table });
+  constructor({ name, line, header, rows, first, recipe, table, limits = [] }) {
+    Object.assign(this, { name, line, rows, first, table, limits });
     this.isUsed = Boolean(recipe);
     this.found = header;
     this.header = recipe?.header ?? null;
@@ -38,6 +38,13 @@ class Sheet {
     if (this.updateBy) lines.push(`update by ${this.updateBy}`);
     lines.push(`into ${this.into}`);
     return lines.join("\n");
+  }
+
+  /** Imports the rows without a column. Its link and the steps for its type go away with it. */
+  leaveOut(column) {
+    this.links = this.links.filter((link) => !link.startsWith(`link ${column} to `));
+    this.steps = this.steps.filter((step) => !step.startsWith(`cast ${column} to `));
+    this.steps.push(`drop ${column}`);
   }
 
   /** Sets the type of a column. The last step for a column decides, so an earlier one goes away. */
@@ -177,7 +184,7 @@ export class Import {
       try {
         const { tabs } = await this.#send("look", recipe);
         if (this.#isOld || !this.#file) continue;
-        tabs.forEach(({ table, header }, i) => Object.assign(this.#sheets[i], { table, found: header }));
+        tabs.forEach(({ table, header, limits = [] }, i) => Object.assign(this.#sheets[i], { table, limits, found: header }));
         this.#isWrong = false;
         showError(this.problem, null);
       } catch (error) {
@@ -206,7 +213,7 @@ export class Import {
       const entry = make("button", { type: "button", id: `sheet-${i}` }, make("strong", { textContent: one.name }),
         make("span", { className: "note", textContent: `${plural(one.rows, "row")}, ${goal}` }));
       if (i === this.#open) entry.setAttribute("aria-current", "true");
-      if (one.isUsed && one.table?.error) entry.append(make("span", { className: "problem", textContent: "Needs a change" }));
+      if (one.isUsed && (one.table?.error || one.limits.some(({ stops }) => stops))) entry.append(make("span", { className: "problem", textContent: "Needs a change" }));
       entry.addEventListener("click", () => {
         this.#open = i;
         this.#draw();
@@ -215,7 +222,7 @@ export class Import {
     }));
     const used = this.#sheets.filter(({ isUsed }) => isUsed);
     const next = button({ text: "Check the import", look: "main", id: "import-check" }, () => this.#check(next));
-    next.disabled = !used.length || this.#isRunning || this.#isWrong || this.#added !== null || used.some(({ table }) => !table || table.error);
+    next.disabled = !used.length || this.#isRunning || this.#isWrong || this.#added !== null || used.some(({ table, limits }) => !table || table.error || limits.some(({ stops }) => stops));
     const other = button({ text: "Another file", look: "quiet" }, () => {
       unsaved.delete(this.#label);
       this.#file = null;
@@ -236,7 +243,7 @@ export class Import {
       this.#change();
     });
     const parts = [make("label", { className: "check" }, use, "Import this tab")];
-    if (sheet.isUsed) parts.push(...this.#drawGoal(sheet), ...this.#drawSteps(sheet));
+    if (sheet.isUsed) parts.push(...this.#drawGoal(sheet), ...this.#drawLimits(sheet), ...this.#drawSteps(sheet));
     parts.push(this.#drawTable(sheet));
     return make("div", { className: "sheet" }, ...parts);
   }
@@ -274,8 +281,22 @@ export class Import {
         make("datalist", { id: "collections" }, ...[...names].map((value) => make("option", { value })))),
       make("p", { className: "note", textContent: isKnown
         ? `${sheet.into} is in your database. Its records stay, and these come in addition.`
-        : `${sheet.into} is a new collection. The import makes it.` }),
+        : this.schema.caller.database_role ? `There is no collection ${sheet.into}.` : `${sheet.into} is a new collection. The import makes it.` }),
     ];
+  }
+
+  /** What this account cannot do, and the way without it. */
+  #drawLimits(sheet) {
+    return sheet.limits.map(({ text, column, stops }) => {
+      const box = make("div", { className: "offer limit" }, make("span", { className: stops ? "problem" : "", textContent: text }));
+      if (column) {
+        box.append(button({ text: `Leave out ${column}`, look: "quiet" }, () => {
+          sheet.leaveOut(column);
+          this.#change();
+        }));
+      }
+      return box;
+    });
   }
 
   #drawSteps(sheet) {

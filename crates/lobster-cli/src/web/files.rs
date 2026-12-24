@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
 use super::limits::limit;
+use super::role_limits;
 
 /// Smaller than for the own files of a person: several people can use the web server.
 pub const LIMITS: Limits =
@@ -100,7 +101,15 @@ pub struct WriteJob {
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Schema {
     pub zone: String,
+    pub caller: Caller,
     pub collections: Vec<Part>,
+}
+
+/// Who asks.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Caller {
+    /// The role of the database, which limits what an import can do.
+    pub database_role: Option<String>,
 }
 
 /// A collection.
@@ -134,6 +143,11 @@ pub struct FieldPart {
 }
 
 impl Schema {
+    /// A person with a role of the database cannot choose ids or change the structure.
+    pub fn has_role(&self) -> bool {
+        self.caller.database_role.is_some()
+    }
+
     fn catalog(&self) -> Result<Catalog> {
         let mut catalog = Catalog::default();
         for (number, part) in self.collections.iter().enumerate() {
@@ -278,9 +292,11 @@ pub fn read(mut file: File, out: &mut impl Write) -> Result<()> {
     let catalog = job.schema.catalog()?;
     let recipe = job.recipe.as_deref().map(Recipe::read).transpose()?;
     match (recipe, job.existing) {
-        (Some(recipe), Some(records)) => changes(&tabs, &catalog, &recipe, &records, out)?,
+        (Some(recipe), Some(records)) => {
+            changes(&tabs, &catalog, &recipe, &records, job.schema.has_role(), out)?
+        }
         (recipe, _) => {
-            let answer = preview(&tabs, &catalog, recipe)?;
+            let answer = preview(&tabs, &catalog, recipe, job.schema.has_role())?;
             writeln!(out, "{answer}")?;
         }
     }
@@ -294,9 +310,13 @@ fn changes(
     catalog: &Catalog,
     recipe: &Recipe,
     records: &Records,
+    has_role: bool,
     out: &mut impl Write,
 ) -> Result<()> {
     let mut existing = Existing::new(recipe);
+    if has_role {
+        existing.let_server_give_ids();
+    }
     for (collection, id) in &records.last_ids {
         existing.set_last_id(collection, *id);
     }
@@ -317,7 +337,12 @@ fn changes(
     Ok(writeln!(out, "{end}")?)
 }
 
-fn preview(tabs: &[Tab], catalog: &Catalog, recipe: Option<Recipe>) -> Result<Json> {
+fn preview(
+    tabs: &[Tab],
+    catalog: &Catalog,
+    recipe: Option<Recipe>,
+    has_role: bool,
+) -> Result<Json> {
     let mut answer = json!({});
     let recipe = match recipe {
         Some(recipe) => recipe,
@@ -333,6 +358,8 @@ fn preview(tabs: &[Tab], catalog: &Catalog, recipe: Option<Recipe>) -> Result<Js
             found.recipe
         }
     };
+    let mut limits =
+        if has_role { role_limits::find(&recipe, tabs, catalog) } else { HashMap::new() };
     let mut left = SHOWN_BYTES;
     let shown = tabs.iter().map(|tab| {
         // The recipe of a file with one tab does not name it.
@@ -348,6 +375,7 @@ fn preview(tabs: &[Tab], catalog: &Catalog, recipe: Option<Recipe>) -> Result<Js
             "first": rows(tab.first_rows(FIRST_ROWS), &mut left),
             "recipe": of.map(parts),
             "table": of.map(|of| table(of, tabs, catalog, &mut left)),
+            "limits": of.and_then(|of| limits.remove(&of.tab)).unwrap_or_default(),
         })
     });
     answer["tabs"] = shown.collect();

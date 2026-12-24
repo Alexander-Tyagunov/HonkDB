@@ -245,15 +245,38 @@ async fn a_file_has_and_changes_only_the_records_of_the_role() {
     let ways = [200, 400, 409, 422];
     assert!(ways.contains(&check.status), "{}", check.body);
 
-    // The rows link to each other, so the import selects their ids. It sees 2 as the last one, and 3
-    // belongs to a hidden order. A link to that order would be wrong, so nothing can be saved.
+    // The server refuses ids from Cleo, so a link between new rows cannot work. The preview says it,
+    // and the file process stops the check and the save before a change goes to the server.
     let (web, cleo) = &two.all;
     let rows = "title,owner,follows\nfive,cleo,\nsix,cleo,five\n";
     let recipe = "link follows to orders by title\ninto orders";
-    let save = web.import(cleo, "save", Some(recipe), rows).await;
-    assert!([409, 422].contains(&save.status), "{}", save.body);
-    assert!(!save.body.contains(HIDDEN), "{}", save.body);
+    let limits = async |recipe: &str| {
+        let look = web.import(cleo, "look", Some(recipe), rows).await;
+        assert_eq!(look.status, 200, "{}", look.body);
+        look.json()["tabs"][0]["limits"].clone()
+    };
+    let limit = limits(recipe).await;
+    assert_eq!((&limit[0]["column"], &limit[0]["stops"]), (&json!("follows"), &json!(false)));
+    for act in ["check", "save"] {
+        let answer = web.import(cleo, act, Some(recipe), rows).await;
+        assert_eq!(answer.status, 422, "{}", answer.body);
+        assert!(answer.body.contains("links to a new record"), "{}", answer.body);
+        assert!(!answer.body.contains(HIDDEN), "{}", answer.body);
+    }
+    assert_eq!(limits("into others").await[0]["stops"], json!(true));
+    // The server itself refuses an id.
+    let chosen = json!({ "op": "insert", "collection": "orders",
+        "record": { "id": "9", "title": "x", "owner": "cleo" } });
+    let answer = web.call(cleo, "/api/write", &json!({ "changes": [chosen] })).await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
     assert_eq!(web.rows(cleo, "orders | agg count()").await, json!([["2"]]));
+
+    // Without the column, the import works.
+    let recipe = "drop follows\ninto orders";
+    assert_eq!(limits(recipe).await, json!([]));
+    let save = web.import(cleo, "save", Some(recipe), rows).await;
+    assert_eq!(save.status, 200, "{}", save.body);
+    assert_eq!(web.rows(cleo, "orders | agg count()").await, json!([["4"]]));
 
     let anna = web.sign_in("anna").await;
     let query =

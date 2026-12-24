@@ -87,6 +87,10 @@ can set a `json` field only in a new record.
 A column with numbers as text stays text until you select **Change to a number**. Codes with a zero at the start, such as
 `0017`, always stay text unless you change the type yourself.
 
+**An account with a role of the database can do less.** The server gives the ids of its new records. So a new record of
+the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
+this before anything is sent. Leave out the column, or ask a person whose account has the role `write`.
+
 With a new collection and more than about 4 MiB of data, the check covers only the structure. The records are checked
 during the save: when one is wrong, no record is saved, and the new collections stay empty.
 

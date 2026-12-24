@@ -113,6 +113,42 @@ test("codes keep their zeros, and a wrong step stops the import", async () => {
   assert.equal(await page.run(() => document.querySelector(".import > .problem").hidden), true);
 });
 
+test("a person with a role sees what the import cannot do, and goes on without it", async () => {
+  const page = await signIn("anna");
+  // The server decides this from the role, so a changed answer is sufficient for the page.
+  await page.run(() => {
+    const real = window.fetch;
+    window.sent = [];
+    window.fetch = async (path, options) => {
+      const answer = await real(path, options);
+      if (path !== "/api/import") return answer;
+      const job = JSON.parse((await options.body.text()).split("\n")[0]);
+      window.sent.push(job);
+      const content = await answer.json();
+      const has = (column) => !job.recipe?.includes(`drop ${column}`);
+      const limit = (column, stops) => ({ text: `Your account cannot use ${column}.`, column, stops });
+      for (const tab of content.tabs ?? []) {
+        tab.limits = [...(has("id") ? [limit("id", true)] : []), ...(has("boss") ? [limit("boss", false)] : [])];
+      }
+      return new Response(JSON.stringify(content), { status: answer.status });
+    };
+  });
+  await bring(page, "customers.csv", "id,name,email,boss\n7,Lia,lia@import.test,\n");
+  await page.wait(".limit .problem");
+  assert.match(await page.text(".limit"), /cannot use id/);
+  assert.equal(await page.run(isReady), false);
+  await press(page, "Leave out id");
+  // The other limit is only a warning.
+  await expect(page, isReady, true);
+  assert.match(await page.text(".limit"), /cannot use boss/);
+  await press(page, "Leave out boss");
+  await expect(page, () => document.querySelectorAll(".limit").length, 0);
+  await expect(page, isReady, true);
+  const jobs = await page.run(() => window.sent);
+  assert.ok(jobs.every(({ act }) => act === "look"));
+  assert.match(jobs.at(-1).recipe, /drop id\ndrop boss/);
+});
+
 test("a save without an answer says that the data can be there", async () => {
   const page = await signIn("anna");
   await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");

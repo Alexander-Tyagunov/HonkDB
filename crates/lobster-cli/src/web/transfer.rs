@@ -199,7 +199,9 @@ impl App {
         // Only names from the schema go into a query, so a recipe cannot add to it.
         let known = |name: &str| schema.collections.iter().find(|part| part.name == name);
         let mut records = Records::default();
-        for part in existing.ids().into_iter().filter_map(known) {
+        // The server refuses the ids of a person with a role.
+        let ids = if schema.has_role() { HashSet::new() } else { existing.ids() };
+        for part in ids.into_iter().filter_map(known) {
             let query = format!("{} | sort -id | take 1 | select id", part.name);
             let body = json!({ "query": query }).to_string();
             let answer: Json = self.ask(Call::Query, from, body.as_bytes()).await?;
