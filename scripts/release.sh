@@ -13,8 +13,11 @@ cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=target/release-$version
-# Debian 12 is old enough for the libraries of most Linux systems from 2023 on.
-image=rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
+# Debian 12 is old enough for the libraries of most Linux systems from 2023 on. Each platform has its
+# own number, because Docker keeps only one platform for the number of the complete image.
+image=rust:1.100.1-slim-bookworm
+arm64=$image@sha256:032561515e852b73703d9195de6fcbfb134a29048eaa822950c67df83c1453a3
+amd64=$image@sha256:58a798b00ab7ecb28e321b8ecab332730417120762c88fcaf145b7fe9ccf9abc
 signer=lobsterdb-release
 
 fail() {
@@ -46,9 +49,10 @@ macos() {
 }
 
 linux() {
+    case $1 in arm64) from=$arm64 ;; amd64) from=$amd64 ;; *) fail "unknown platform $1" ;; esac
     mkdir -p "$out/$1"
     git archive HEAD | docker run --rm -i --platform "linux/$1" -v "$PWD/$out/$1:/out" \
-        -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 "$image" \
+        -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 "$from" \
         sh -euc 'mkdir /src && cd /src && tar -x
             cargo build --release --locked -p lobster-cli && cp target/release/lobster /out/'
     pack "linux-$1" "$out/$1/lobster"
@@ -83,7 +87,8 @@ build() {
         echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "sha256 of Cargo.lock: $(shasum -a 256 Cargo.lock | cut -d' ' -f1)"
         echo "command: scripts/release.sh build"
-        echo "image for Linux: $image"
+        echo "image for Linux on ARM: $arm64"
+        echo "image for Linux on Intel and AMD: $amd64"
         echo "compiler for macOS: $(rustc --version), macOS $(sw_vers -productVersion)"
         echo "sha256 of each program:"
         for archive in "$out"/*.tar.gz; do
