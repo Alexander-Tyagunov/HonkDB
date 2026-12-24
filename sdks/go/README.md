@@ -1,6 +1,9 @@
 # LobsterDB for Go
 
-A client for a [LobsterDB server](../../docs/server.md). It uses only the standard library and needs Go 1.26.
+A client for a [LobsterDB server](../../docs/server.md). It uses only the standard library.
+
+It needs Go 1.26.12, or 1.27.5 for Go 1.27. The protection of TLS and HTTP comes from the standard library, and
+older versions have known defects there. So build your program with one of these versions or a later patch.
 
 There is no release yet. The names can change until the API contract of the server is final, and a query cannot
 take parameters yet. Do not put text from a person into a query until then.
@@ -112,6 +115,9 @@ Each error is an `*Error`. Compare its kind with `errors.Is`:
 The text of an error has no value and no token. `ServerMessage` returns the text of the server, which can have
 values. Do not log it.
 
+`fmt` and `log/slog` show only a summary of a query, a record, a result and an error. JSON shows the values, because a
+program needs them. So a log that writes a struct of yours as JSON also writes a `Result` in it.
+
 ## Limits
 
 | Limit | Value |
@@ -121,7 +127,7 @@ values. Do not log it.
 | A call with a file | 150 s, or `WithTimeout` |
 | A request | 4 MiB |
 | A file | 25 MiB |
-| An answer | 42 MiB |
+| An answer | 17 MiB, 100,000 rows and 4,000,000 values |
 | Connections at the same time | 64 |
 
 The client repeats `Describe`, `Query`, `History`, `DownloadFile` and `Health` at most twice after a broken
@@ -134,5 +140,5 @@ It ignores the variables for a proxy, such as `HTTPS_PROXY`, and has no option f
 `LOBSTER_BIN` is the `lobster` program for the tests with a real server. Without it, they are skipped.
 
 ```bash
-LOBSTER_BIN="$PWD/../../target/release/lobster" go test -race ./...
+LOBSTER_BIN="$PWD/../../target/release/lobster" go test -race .
 ```
