@@ -246,8 +246,7 @@ async fn a_float_comes_back_with_the_same_bits() {
 async fn a_value_that_is_not_in_a_list_gets_a_quick_answer() {
     let server = Server::start().await;
     let names: Vec<_> = (0..1000).map(|i| format!("{}{i:04}", "a".repeat(96))).collect();
-    let fields =
-        json!([{ "name": "state", "type": format!("choice [{}]", names.join(", ")) }]);
+    let fields = json!([{ "name": "state", "type": format!("choice [{}]", names.join(", ")) }]);
     let new = json!({ "op": "create_collection", "collection": "long", "fields": fields });
     let body = json!({ "changes": [new] }).to_string();
     let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
