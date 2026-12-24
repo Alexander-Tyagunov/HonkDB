@@ -114,9 +114,8 @@ For Claude Code, with the complete path of your file:
 claude mcp add shop -- lobster mcp /home/me/my.lobster
 ```
 
-The agent reads the complete database, and what it reads goes to the service that runs its model. So do not connect it
-to data that must stay on your computer. It cannot change anything. It can also write after you add `--allow-writes`
-before the path. For other agents, use the command `lobster mcp` with the path as a local MCP server.
+The agent can read the complete database, and what it reads goes to the service that runs its model. So do not connect
+it to data that must stay on your computer. It can change data only after you add `--allow-writes` before the path. For other agents, use the command `lobster mcp` with the path as a local MCP server.
 
 ## Go on
 
