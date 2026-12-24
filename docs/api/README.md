@@ -326,21 +326,26 @@ An `update` or a `delete` in `/v1/write` can have `expected`: the values that th
 
 - The server compares inside the transaction of the write. When one value is different, it saves nothing of the request. The answer is
   `409 record_changed` with the `position` of the change.
-- `expected` has at least one field, and only stored fields, not computed ones. A field with the type `file` or `json` is `400 invalid_value`.
+- `expected` has at least one field, and only stored fields, not computed ones. A field with the type `file` or `json`
+  is `400 invalid_value`, but only for a client that can read this field.
 - Before it compares, the server checks that the client can **read** the record and each field in `expected`. A record that does not exist, or that
   the client can write but not see, is `404 record_not_found`. A field that does not exist, or that it can write but not see, is `400 unknown_name`.
-  Without these checks, a client could guess hidden values one by one.
+  This is the same answer for each type of the field. Without these checks, a client could guess hidden values one by one.
+- These checks and those of the rights are for **all** changes of the request. When one change is refused, the answer is its error and never
+  `record_changed`, also when an earlier change has a different value. So a `409` never tells something next to a refused change.
 - The answer never has a value, the name of a field that differs, or the record. `detail` does not have them either, and they never go to a log.
 - A value must be exactly the same, and have the type of its field. The formats are those of [Values](#values), and a wrong one is `400 invalid_value`.
-  `null` is only the same as a field without a value. A field that is not in `expected` is not compared.
-  Texts are compared byte by byte, without a change of capital letters or of Unicode forms. A `decimal` has no memory of its zeros: `"1.0"` and `"1.00"` are the
-  same number. A `timestamp` is a moment, so two offsets can name the same one. An `appointment` must have the same local time and the same zone.
+  `null` is the same as a field that never got a value, and different from each value, also from `""` and `"0"`. A field that is not in `expected` is not compared.
+  Texts are compared byte by byte, without a change of capital letters or of Unicode forms. A `decimal` is compared as an exact number, never as a float: `"1"`, `"1.0"` and `"1.00"` are
+  the same. For an `int` field, `"1.0"` is not a whole number and gets `400 invalid_value`. An amount has the currency of its field. The text cannot name another one, and
+  amounts of different currencies are never the same. A `timestamp` is a moment, so two offsets can name the same one. An `appointment` must have the same local time and the same zone.
   A `float` must have the same bits, but `-0` is the same as `0`.
 - The server compares each change with the state after the changes before it in the same request, and with what their triggers did.
 - The values count for the [limits](#limits) of a request. A name can be in `expected` only once.
-- With `dry_run`, the server compares too, and can answer `409 record_changed`.
-- With an [`Idempotency-Key`](#the-key-for-a-safe-write), the server stores only the answer of a write that it saved. It never stores or repeats a `409 record_changed`: the
-  same request with the same key is compared again with the record as it is then, and can succeed.
+- A dry run compares too, and can answer `409 record_changed`. It needs the same rights as the write.
+- With an [`Idempotency-Key`](#the-key-for-a-safe-write), the server looks for the key first, and compares only when it does not know the key. So a write that was
+  saved, but whose answer got lost, gives its stored answer and not a `409` because of its own change. The server never stores a `409 record_changed`. The same
+  request with the same key after a `409` is a new try, and it can succeed later.
 
 An SDK MUST NOT send the write again on its own after `record_changed`. The program reads the record again and decides.
 
@@ -377,6 +382,7 @@ fixed and the server gives a time there.
 - The database saves the key in the same commit as the write, so there is never one without the other. A key also survives a new start.
 - A key belongs to a token, by the hash of the token and not by its name, and to the method, the address, the body and the headers of its request that matter. The same key with another request is `409 key_reused`. For
   another token, the key does not exist, and nothing tells that somebody uses it.
+- Only a write that was saved uses its key. An error does not, and a dry run does not look for the key and does not store it.
 - Of two requests with the same key at the same time, one writes. The other one waits for it, or gets `409 in_progress`.
 - Before the server repeats an answer, it checks the token and its rights again. A client whose rights are smaller now does not get the old answer. A repeated answer has
   the header `Lobster-Replayed: yes`.
