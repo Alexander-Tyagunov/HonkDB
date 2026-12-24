@@ -43,6 +43,7 @@ mod role_guard;
 mod roles;
 mod rules;
 mod schedules;
+mod seen;
 mod sha256;
 mod shared;
 mod time;

@@ -15,6 +15,7 @@ use crate::numbers::{self, Numbers};
 use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
+use crate::seen::LastChanges;
 use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, keys};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
@@ -61,10 +62,11 @@ pub struct Writer<'s> {
     pub(crate) change: OpenChange,
     /// JSON numbers for decimals are errors.
     needs_exact: bool,
+    last_changes: LastChanges,
 }
 
 impl<'s> Writer<'s> {
-    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog) -> Self {
+    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog, last_changes: LastChanges) -> Self {
         Self {
             txn,
             catalog,
@@ -80,6 +82,7 @@ impl<'s> Writer<'s> {
             formulas: BTreeMap::new(),
             change: OpenChange::default(),
             needs_exact: false,
+            last_changes,
         }
     }
 
@@ -328,6 +331,9 @@ impl<'s> Writer<'s> {
             self.txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes)?;
             self.txn.put(SCHEMA_TREE, VERSION_KEY, &self.catalog.version.to_le_bytes())?;
         }
+        let changed = self.catalog.collections.iter();
+        let changed = changed.filter(|c| self.txn.has_changed(&c.records_tree()));
+        self.last_changes.add(changed.map(|c| c.number), self.txn.next_txid());
         Ok(self.txn.commit()?)
     }
 

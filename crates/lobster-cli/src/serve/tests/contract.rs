@@ -428,3 +428,70 @@ async fn the_version_of_the_schema_is_about_what_the_client_sees() {
     assert!(shown[0] != hidden[0] && shown[1] != hidden[1]);
     server.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_has_a_sign_that_changes_with_its_data() {
+    let server = Server::start().await;
+    let write = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{answer}");
+    };
+    let insert = |collection: &str, record: Json| json!({ "op": "insert", "collection": collection, "record": record });
+    write(json!([
+        { "op": "create_collection", "collection": "makers",
+          "fields": [{ "name": "name", "type": "string" }] },
+        { "op": "create_collection", "collection": "parts",
+          "fields": [{ "name": "maker", "type": "link makers" }] },
+        insert("makers", json!({ "name": "a" })),
+        insert("parts", json!({ "maker": "1" })),
+        { "op": "keep_history", "days": 30 },
+        { "op": "set_roles", "roles": [{ "name": "all", "rule": "read makers, parts" }] },
+    ]))
+    .await;
+    let state = async |query: &str| {
+        let body = json!({ "query": query }).to_string();
+        let (status, answer) = server.send(Role::Write, "POST", "/v1/query", &body).await;
+        assert_eq!(status, 200, "{answer}");
+        let answer: Json = serde_json::from_str(&answer).unwrap();
+        answer.get("state").map(|state| state.as_str().unwrap().to_owned())
+    };
+    let queries = ["items", "makers", "parts | select maker.name", "makers | where has(parts)"];
+    let all = async || {
+        let mut found = Vec::new();
+        for query in queries {
+            let state = state(query).await.unwrap();
+            assert_eq!(state.len(), 32);
+            found.push(state);
+        }
+        found
+    };
+    let mut last = all().await;
+    assert_eq!(all().await, last);
+    let steps = [
+        (insert("items", json!({ "name": "x" })), [true, false, false, false]),
+        (insert("makers", json!({ "name": "b" })), [false, true, true, true]),
+        (insert("parts", json!({ "maker": "2" })), [false, false, true, true]),
+        (json!({ "op": "create_index", "collection": "items", "field": "name" }), [true; 4]),
+    ];
+    for (change, expected) in steps {
+        write(json!([change])).await;
+        let now = all().await;
+        let changed: Vec<_> = now.iter().zip(&last).map(|(a, b)| a != b).collect();
+        assert_eq!(changed, expected, "{change}");
+        last = now;
+    }
+    // A failed write and a dry run change nothing.
+    let failed = json!({ "changes": [insert("items", json!({}))] }).to_string();
+    assert_eq!(server.send(Role::Write, "POST", "/v1/write", &failed).await.0, 422);
+    assert_eq!(all().await, last);
+    // Earlier data has no sign, and a role would learn that somebody changed a hidden record.
+    assert_eq!(state("items as of today()").await, None);
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Read, Some("all"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let query = request("POST", "/v1/query", &head, r#"{"query": "makers"}"#);
+    let (status, answer) = exchange(server.connect().await, query).await;
+    assert!(status == 200 && !answer.contains("state"), "{answer}");
+    server.stop().await;
+}

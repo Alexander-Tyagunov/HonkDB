@@ -5,12 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
+use aws_lc_rs::hmac;
+use aws_lc_rs::rand::SystemRandom;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, StatusCode};
-use lobster_core::{Database, Error, QueryOptions, StoreError, Timestamp, Zone};
+use lobster_core::{Database, Error, QueryOptions, Snapshot, StoreError, Timestamp, Zone};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
@@ -46,6 +48,8 @@ pub struct App {
     pub hosts: Hosts,
     /// Another one after each start.
     pub(super) instance: String,
+    /// Makes the sign of a change. It is never in a file.
+    state_key: Option<hmac::Key>,
     pub limits: Limits,
     pub(super) metrics: Metrics,
     backup_dir: Option<PathBuf>,
@@ -100,6 +104,7 @@ impl App {
             logins: Logins::default(),
             hosts: Hosts::default(),
             instance: random_id(),
+            state_key: hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok(),
             limits,
             metrics,
             backup_dir,
@@ -319,7 +324,13 @@ impl App {
         reply
     }
 
-    fn query(&self, body: &[u8], client: &Client) -> Step<Reply> {
+    /// Reads the body of a query. Without `rows`, the number of rows is not a member of it.
+    pub(super) fn asked(
+        &self,
+        body: &[u8],
+        client: &Client,
+        rows: Option<usize>,
+    ) -> Step<(Snapshot, String, QueryOptions)> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -330,6 +341,10 @@ impl App {
             params: serde_json::Map<String, serde_json::Value>,
         }
         let args: Args = parse(body)?;
+        if rows.is_none() && args.max_rows.is_some() {
+            let message = "max_rows is only for /v1/query: use take in the query";
+            return Err(Reply::error(Code::INVALID_REQUEST, message));
+        }
         let zone = args.zone.map(|name| Zone::find(&name)).transpose();
         let zone = zone.map_err(|error| self.failed(error.into()))?;
         let access = client.author.access.as_ref();
@@ -339,17 +354,42 @@ impl App {
             zone,
             params: params.map_err(|error| self.failed(error))?,
             cancel: Some(Arc::clone(&client.cancel)),
-            max_rows: args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS),
+            max_rows: args.max_rows.or(rows).unwrap_or(usize::MAX).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),
             can_read_history: client.role >= Role::Write,
         };
-        let result = view.query(&args.query, &options);
-        let result = result.map_err(|error| self.failed(error))?;
-        result.into_exact_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
+        Ok((view, args.query, options))
+    }
+
+    fn query(&self, body: &[u8], client: &Client) -> Step<Reply> {
+        let (view, text, options) = self.asked(body, client, Some(DEFAULT_ROWS))?;
+        let result = view.query(&text, &options);
+        let mut result = result.map_err(|error| self.failed(error))?;
+        let state = result.versions.take().and_then(|all| self.sign_of(&text, &all));
+        let mut answer = result.into_exact_json_within(MAX_RESPONSE).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
             Reply::error(Code::RESULT_TOO_LARGE, message)
-        })
+        })?;
+        if let Some(state) = state {
+            answer.pop();
+            answer.push_str(&format!(",\"state\":\"{state}\"}}"));
+        }
+        Ok(Reply::json(answer))
+    }
+
+    /// A text that is another one when the query reads other data. A client cannot calculate it, or
+    /// it would tell how much others write.
+    fn sign_of(&self, query: &str, versions: &[u64]) -> Option<String> {
+        let mut context = hmac::Context::with_key(self.state_key.as_ref()?);
+        // The count comes first, so no text can stand for a number.
+        context.update(&(versions.len() as u64).to_be_bytes());
+        for version in versions {
+            context.update(&version.to_be_bytes());
+        }
+        context.update(query.as_bytes());
+        let tag = context.sign();
+        Some(tag.as_ref()[..16].iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
     /// The server makes the name, so a client cannot choose a place on the disk.

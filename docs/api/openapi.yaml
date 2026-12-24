@@ -530,7 +530,7 @@ components:
         state:
           description: >-
             A text that changes when a commit touches a collection of the query. It is no proof that a record is
-            unchanged. A token with a role of the database and a token with --can do not get it. No server has it yet.
+            unchanged. A token with a role of the database and a token with --can (not built yet) do not get it.
           x-state: draft
           x-hidden-from-database-roles: true
           type: string
