@@ -29,6 +29,7 @@ impl App {
             "idempotency": null,
             "limits": {
                 "request_bytes": MAX_REQUEST,
+                "mcp_request_bytes": MAX_REQUEST,
                 "response_bytes": MAX_RESPONSE,
                 "file_bytes": MAX_FILE,
                 "rows": MAX_ROWS,
