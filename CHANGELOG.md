@@ -13,8 +13,9 @@ New in the server, see [the API](docs/api/README.md):
 - `Idempotency-Key`: a client that got no answer to `/v1/write` or `/v1/load` can send it again, and it runs only once.
 - `/v1/load` can create a collection with `create` in its first line, and `ref` gives a new record a label for links in the same load. Both are drafts.
 - An error of `/v1/load` about a broken link has the `position` of its line, and never an id.
-- `Lobster-Request-Check`, with `"request_check": true` in `/v1/info`. Some builds with the number 0.1.0 have it too, so look at `/v1/info` and not
-  at the number.
+- `Lobster-Request-Check`: the server sends the value of this header back. Some builds with the number 0.1.0 do that already. An SDK always sends the
+  header. When the value in the answer is missing or wrong, the result is unknown, whatever the version is. `request_check` in `/v1/info` is only
+  information.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.
