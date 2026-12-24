@@ -227,6 +227,9 @@ microseconds.
 `read products; write orders where owner = me()`. It needs the feature `roles`, because an older program
 would show all records. A file with a rule that is not valid does not open.
 
+A saved rule or expression can have a number with an exponent, such as `1.5e-7`, from LobsterDB 0.2.0. For 0.1.0, such a rule is not valid, so
+it needs 0.2.0. No feature in the header shows this.
+
 `zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
 the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so
 another zone does not change the records. A program that does not know the name does not open the file.

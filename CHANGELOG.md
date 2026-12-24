@@ -31,6 +31,9 @@ Corrected:
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.
 
+A saved rule with an exponent, such as `1.5e-7` in a trigger, a role, a schedule, a check, a default or a calculated field, also needs 0.2.0. LobsterDB
+0.1.0 does not open a file with such a trigger or role. Write the number without an exponent when you perhaps need 0.1.0 again.
+
 ## Not released: 0.1.0
 
 The first version. It has:
