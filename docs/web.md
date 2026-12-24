@@ -41,6 +41,9 @@ select another port with `--listen 127.0.0.1:PORT`. With port 0, `lobster web` f
 Google Chrome is the only supported browser. The tests ran in Chrome 159. Safari and Firefox are not tested. A browser
 without WebCrypto gets no form for the sign-in.
 
+An older version of LobsterDB can fail to open a database file after a newer one has used it. Before you change the
+version, make a [backup](backup.md) and read the [changelog](../CHANGELOG.md).
+
 ### Use a port and a certificate for the server
 
 A server that other programs reach over a port can serve the web app too. `lobster web` then needs the certificate of the
