@@ -1,0 +1,191 @@
+// Tests of the plots and of the chart files, in Chrome and with the real programs. The files stay in the
+// page: a test reads them there and writes nothing to the disk.
+
+import assert from "node:assert/strict";
+import { after, afterEach, before, test } from "node:test";
+
+import { allCharts, chrome, end, shop, sleep, web } from "./chrome.mjs";
+
+let app;
+let browser;
+
+before(async () => {
+  const data = await shop();
+  [app, browser] = await Promise.all([web(data), chrome()]);
+});
+after(end);
+
+// A page that stays open after a failure can hide the next one, and a hidden page draws nothing.
+const pages = new Set();
+afterEach(async () => {
+  for (const page of pages) await page.close();
+  pages.clear();
+});
+
+async function signIn(name) {
+  const page = await browser.open(app.found, await browser.newContext());
+  pages.add(page);
+  await page.send("Page.bringToFront");
+  await page.signIn(name);
+  await page.wait(".grid-row:not(.waiting)");
+  return page;
+}
+
+/** Opens the page as anna, and waits for the records. */
+async function open(collection) {
+  const page = await signIn("anna");
+  await show(page, collection);
+  return page;
+}
+
+async function show(page, collection) {
+  await page.click(`[data-collection="${collection}"]`);
+  await page.wait(`[aria-label="Records of ${collection}"] .grid-row:not(.waiting)`);
+}
+
+/** Waits until a function in the page returns the expected value. */
+async function expect(page, work, expected) {
+  let found;
+  for (let i = 0; i < 200; i++) {
+    found = await page.run(work);
+    if (found === expected) return;
+    await sleep(25);
+  }
+  assert.equal(found, expected);
+}
+
+/** Opens the charts of a collection and waits until all of them are there. */
+async function charts(collection) {
+  const page = await open(collection);
+  await page.click(".stage > header .tabs button:nth-of-type(2)");
+  await page.wait(".first .chart");
+  await page.wait(".analysis:not([aria-busy]) .charts article");
+  return page;
+}
+
+const in3d = (page) => page.click(".first .tabs button:last-child");
+/** The picture is complete when its texts are visible. */
+const isOpen = () => document.querySelector(".labels")?.style.opacity === "1";
+
+/** Keeps the files that the page gives to the browser, and does not write them to the disk. */
+const catchFiles = (page) => page.run(() => {
+  window.files = [];
+  const make = URL.createObjectURL;
+  URL.createObjectURL = (content) => {
+    window.content = content;
+    return make.call(URL, content);
+  };
+  HTMLAnchorElement.prototype.click = function () {
+    window.files.push({ name: this.download, content: window.content });
+  };
+});
+
+/** Saves one kind of file in the open window, and returns its name, its type and its text. */
+async function saved(page, kind) {
+  const last = () => window.files.length;
+  const count = await page.run(last);
+  await page.click(`.share [data-name="${kind}"]`);
+  await page.wait(".share footer .main:not([disabled])");
+  await page.click(".share footer .main");
+  await expect(page, last, count + 1);
+  await expect(page, () => document.querySelectorAll("dialog").length, 0);
+  return page.run(async () => {
+    const { name, content } = window.files.at(-1);
+    return { name, type: content.type, size: content.size, text: await content.text() };
+  });
+}
+
+async function plot(collection) {
+  const page = await open(collection);
+  await page.click(".stage > header .tabs button:nth-of-type(3)");
+  await page.wait(".plotting:not([aria-busy]) .plot");
+  return page;
+}
+
+const select = async (page, control, i) => {
+  await page.run((name, at) => {
+    const box = document.querySelector(`[data-control="${name}"]`);
+    box.selectedIndex = at;
+    box.dispatchEvent(new Event("change"));
+  }, control, i);
+  await page.wait(".plotting:not([aria-busy])");
+};
+
+test("each kind of plot has a picture, numbers and a query", async () => {
+  const page = await plot("orders");
+  const kinds = await page.run(() => document.querySelector('[data-control="Kind"]').length);
+  assert.ok(kinds >= 13, `${kinds} kinds`);
+  for (let i = 0; i < kinds; i++) {
+    await select(page, "Kind", i);
+    const found = await page.run(() => ({
+      kind: document.querySelector('[data-control="Kind"]').value,
+      marks: document.querySelectorAll(".plot [class^=mark-]").length,
+      problem: document.querySelector(".plotting .problem:not([hidden])")?.textContent ?? "",
+    }));
+    assert.ok(found.marks > 0 && !found.problem, JSON.stringify(found));
+  }
+  await page.click('[title="Show the numbers"]');
+  await page.wait(".plotting .numbers td");
+  await page.click('[title="Show the plot"]');
+  await page.wait(".plot");
+  await page.click('.plotting [title="Open as a query"]');
+  await page.wait(".grid-row");
+  assert.ok((await page.run(() => document.querySelector("#query").value)).startsWith("orders"));
+  assert.deepEqual(page.console, []);
+});
+
+test("the pointer and the keyboard show the numbers of a plot", async () => {
+  const page = await plot("orders");
+  const [x, y] = await page.run(() => {
+    const box = document.querySelector(".places > *").getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  });
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await expect(page, () => document.querySelector(".tip")?.hidden, false);
+  await page.run(() => document.querySelector(".plot").focus());
+  const arrow = { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 };
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", ...arrow });
+  await expect(page, () => /\d/.test(document.querySelector(".said").textContent), true);
+});
+
+test("a query result can become a plot", async () => {
+  const page = await open("orders");
+  await page.click(".side button:nth-of-type(2)");
+  await page.wait("#query");
+  await page.type("#query", "orders | where total > 100 | select status, total");
+  await page.click('[title="Makes a plot from the result of this query."]');
+  await page.wait(".plotting:not([aria-busy]) .plot");
+  assert.equal(await page.text("#title"), "Plot of a query");
+});
+
+test("all visuals have an export, and the page never opens a file", async () => {
+  const page = await charts("orders");
+  await catchFiles(page);
+  await allCharts(page);
+  const [count, exports] = await page.run(() => (
+    ["article", 'article [title="Export this chart"]'].map((name) => document.querySelectorAll(`.analysis ${name}`).length)));
+  assert.equal(exports, count);
+  for (let i = 0; i < count; i++) {
+    await page.run((at) => document.querySelectorAll('[title="Export this chart"]')[at].click(), i);
+    const file = await saved(page, "svg");
+    assert.match(file.text, /^<svg /);
+    assert.doesNotMatch(file.text, /<script|foreignObject|href/);
+  }
+  const ask = () => page.click('.first [title="Export this chart"]');
+  await ask();
+  const html = await saved(page, "html");
+  assert.match(html.name, /\.html$/);
+  assert.match(html.text, /default-src 'none'/);
+  assert.doesNotMatch(html.text, /<script|127\.0\.0\.1|localhost|anna/);
+  await ask();
+  assert.equal((await saved(page, "csv")).type, "text/csv");
+  await in3d(page);
+  await expect(page, isOpen, true);
+  await ask();
+  const kinds = () => [...document.querySelectorAll(".share .tabs button")].map((one) => one.dataset.name);
+  assert.deepEqual(await page.run(kinds), ["png", "csv"]);
+  const png = await saved(page, "png");
+  assert.ok(png.type === "image/png" && png.size > 10_000, `${png.type} ${png.size}`);
+  assert.equal(await page.run(() => document.querySelectorAll("iframe, object, embed").length), 0);
+  assert.deepEqual(page.console, []);
+});

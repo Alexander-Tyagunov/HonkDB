@@ -173,6 +173,20 @@ export async function chrome(extra = []) {
   return { ...program, send, open, newContext, product };
 }
 
+/** A chart reads its numbers when it comes near the view, so this goes down until all are there. */
+export async function allCharts(page) {
+  for (let i = 0; i < 100; i++) {
+    const left = await page.run(() => {
+      const list = document.querySelector(".analysis");
+      list.scrollTop = list.scrollHeight;
+      return document.querySelectorAll(".waiting-chart").length;
+    });
+    if (!left) return page.wait(".analysis:not([aria-busy])");
+    await sleep(100);
+  }
+  throw new Error("some charts do not come");
+}
+
 /** Stops all that this module started, and removes its directories. */
 export async function end() {
   for (const socket of sockets) socket.close();

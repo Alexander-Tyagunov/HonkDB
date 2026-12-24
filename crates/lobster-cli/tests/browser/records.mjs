@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 
-import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+import { allCharts, chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
 
 let app;
 let browser;
@@ -193,7 +193,7 @@ test("a person who can only read sees records without the history", async () => 
 /** Opens the charts of a collection and waits until all of them are there. */
 async function charts(collection) {
   const page = await open(collection);
-  await page.click(".stage > header .tabs button:last-child");
+  await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".first .chart");
   await page.wait(".analysis:not([aria-busy]) .charts article");
   return page;
@@ -395,8 +395,9 @@ test("WEB-15: names of categories in the charts are only text", async () => {
     const changes = [5, 6].map((id) => ({ op: "update", collection: "orders", id, record: { status: name } }));
     await call("/api/write", { changes });
   }, hostile);
-  await page.click(".stage > header .tabs button:last-child");
+  await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".analysis:not([aria-busy]) .charts article");
+  await allCharts(page);
   assert.ok((await page.text(".charts")).includes(hostile));
   await in3d(page);
   await expect(page, isOpen, true);

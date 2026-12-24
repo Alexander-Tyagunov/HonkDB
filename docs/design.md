@@ -145,6 +145,11 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - A PNG file is the chart in the window, with the angle of a 3D view. During the picture, the chart
   has no buttons and no hint. The app waits until its light is clean and nothing is over it. A chart
   that is larger than the window has no picture, and the dialog says so before the choice of a name.
+- The web app gets its plots and its chart files from the web server, which uses `lobster-plot` too. The
+  browser only paints, and a PNG file comes from the same places on a canvas. The page downloads a
+  file and never opens one.
+- The Charts page of the web app reads a chart when it comes near the view, and draws it when its
+  answer is there.
 - A drawing has one form for each kind of numbers: upright bars, a line, or a table of colors. The
   dialog shows it before the export.
 - A web page has no script. It has the drawing with its rounded numbers at the pointer, a table, and
