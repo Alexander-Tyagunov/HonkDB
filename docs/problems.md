@@ -10,7 +10,7 @@ number. No step here deletes data.
 | `the database is open in another process` | the app, an agent or the server has the file | close that program. For more than one program at a time, use [the server](server.md) |
 | `No such file or directory` | there is no file with this name | look at the path. `lobster new` makes a new one |
 | `failed to fill whole buffer`, or `the file is damaged or is not a database` | the file is not a database, is not complete, or is damaged | see [A damaged file](#a-damaged-file) |
-| `file format version ... is not supported`, or `the file uses '...'` | a newer version wrote the file | install that version |
+| `file format version ... is not supported`, or `the file uses '...'` | a newer version wrote the file | install that version, or use the backup from before, see [Before you use a newer version](backup.md#before-you-use-a-newer-version) |
 | `the file has an old format without '...'` | an older version wrote the file | `lobster upgrade` writes it again, and keeps the old one |
 | `the database is encrypted, give its password or key` | the command has no key | add `--key-file` or `--password-file`, see [Encryption](encryption.md) |
 | `this is not the password or the key of the database, or somebody changed the file` | the key is wrong, or the file is not as LobsterDB wrote it | look for the correct key. Then try the last copy |
@@ -46,6 +46,7 @@ number. No step here deletes data.
 | `... exists already`, or `File exists` | no command replaces a file that you did not name for it | choose another name. `lobster restore` has `--replace`, which keeps the old file |
 | `an Excel file needs a name` | an Excel file cannot go to the screen | add `--output FILE.xlsx` |
 | `the history has no change ...` | the number is wrong, or the change is older than the history | see the numbers with `lobster history` |
+| `nothing was changed or purged: ...` | the file is damaged, so the record is still there | see [When a file is damaged](backup.md#when-a-file-is-damaged) |
 | `there is a token '...' already` | each name can have one token | remove the old one, or choose another name |
 
 ## An import stops
@@ -93,5 +94,10 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | 503 | wait for the time in `Retry-After`, then try again |
 | 507 | the disk is almost full, see [Watch it](server.md#watch-it) |
 
-When a connection breaks before the answer to a write, look at the data before you send it again. The server can have
-saved it.
+When a connection breaks before the answer to a write, the server can have saved it. See
+[A write without an answer](parallel-use.md#a-write-without-an-answer).
+
+| Code with status 409 | What to do |
+| --- | --- |
+| `record_changed` | another client changed the record after you read it. Read it again and decide |
+| `key_reused` | the same `Idempotency-Key` came with another request, and this one was not saved. Make a new random key for each write |
