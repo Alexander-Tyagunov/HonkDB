@@ -92,7 +92,7 @@ account.
 | X3 | T | TLS 1.2 and 1.3 with `rustls`, and no other version | the features of `rustls` in `Cargo.toml`, and `serve/tests.rs` | done |
 | X4 | T | An admin who lost the token makes a new one on the machine, while the server is stopped | `token.rs` and `serve/tests.rs` | done |
 | X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | [encryption.md](encryption.md), the vectors of RFC 8452 and RFC 9106, power cuts and changed bytes in `crypt/tests.rs` | part: the code is there and says "experimental". Another AI agent [looked for mistakes](reviews/encryption.md), but no person who knows cryptography has reviewed it |
-| X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` on each push and each day | part: 4 libraries have no maintainer. Each has an end date in `deny.toml` |
+| X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` in `check-all.sh code`, which a person runs before each push | part: 4 libraries have no maintainer. Each has an end date in `deny.toml` |
 | X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
 | X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes before a release (`FUZZ_SECONDS=600 scripts/check-all.sh fuzz`), and one run until 30 minutes give no new coverage | December 2026, 30 minutes for each target without a finding: 3.2 million files, 18.2 million queries, 1.4 million imports, 9.7 million lists of changes | part: coverage still grew at the end |
 | X9 | T | An independent review of the network protocol, the tokens and each cryptographic design | [review of the server](reviews/server.md), by an AI agent that did not write the code | part: no person from outside |
@@ -214,7 +214,7 @@ An independent critic read the first version, the engine and the tests in Decemb
 | P5 counted commits and not requests | P5 |
 | A memory limit of 1 GiB on a machine with 1 GB | S12 |
 | Speed lines were `done` without a check that repeats | Now a test with the limits, for one computer |
-| D5 had no check, daily `cargo deny` did not exist | D5 and X6 are `part` |
+| D5 had no check, daily `cargo deny` did not exist | D5 has a check now. X6 is `part` |
 | Constant-time comparison and slower answers do not help a token of 256 bits | Removed. X4 is now the lost admin token |
 | Nobody owned the upload of the backup | Section 2 |
 | The file never becomes smaller, a full disk stops everything | D9, S13 |
