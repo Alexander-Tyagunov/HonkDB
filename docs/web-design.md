@@ -26,6 +26,17 @@ Differences:
 Each account stores its algorithm, memory, passes and lanes. The program refuses an account that asks for more than
 128 MiB, 10 passes or 4 lanes, so a changed file cannot use up the memory.
 
+Measured with a debug build on a Mac with other work running, where `argon2` itself was optimized:
+
+| Sign-ins at the same time | Median time | Slowest | Memory of `lobster web` |
+| --- | --- | --- | --- |
+| 1 | 0.11 s | 0.12 s | 79 MiB |
+| 8 from new browsers | 0.32 s | 0.43 s | 144 MiB |
+| 8 from known and 8 from new browsers | 0.33 s | 0.45 s | 273 MiB |
+
+At most 4 checks run at one time, so the memory does not grow with more sign-ins. The system does not take it back
+at once after the last check.
+
 Each password makes a new salt and thus a new key, so a key encrypts only one value. A nonce cannot repeat under it.
 
 ## A new password
