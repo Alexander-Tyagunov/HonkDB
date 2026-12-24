@@ -291,8 +291,8 @@ the earlier file as `.before-repair`, which only its owner can read. No record c
 
 A purge does not change your backups. Free pages of the file can also have the values until
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`. To erase the data there too, do
-step 4 of [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged) with your
-database. Then delete the old files as in step 5, but keep the database itself.
+step 7 of [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged) with your
+database. Then delete the old files as in step 8, but keep the database itself.
 
 ## Connect an agent
 

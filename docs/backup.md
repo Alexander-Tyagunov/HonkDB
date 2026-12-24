@@ -83,7 +83,9 @@ for each collection: a collection without damage can still be read.
 ### Erase a record when the file is damaged
 
 A damaged file can refuse `lobster purge`. Then nothing was purged. The newest data can be only in this file, so **do
-not delete anything before step 5**. In this example, the record is number 7 of `customers`.
+not delete anything before step 8**. Until step 7 is done, use the new database only for these steps, and do not start
+`lobster serve` with it. The server would run its scheduled actions. In this example, the record is number 7 of
+`customers`.
 
 1. **Export each collection from the damaged file**, without the record:
 
@@ -101,27 +103,63 @@ not delete anything before step 5**. In this example, the record is number 7 of 
    lobster restore shop-copy.lobster restored.lobster
    ```
 
-   Without a good copy, make a new database with `lobster new restored.lobster`, and [import](import.md) the exports
-   into it. If this is not possible either, stop here and delete nothing.
-3. **Purge the record in the restored copy**, then add the newer data. A new database from the exports needs neither.
+   Without a good copy, make a new database with `lobster new restored.lobster`. Empty the links to lost records in the
+   exports, and [import](import.md) them. Set the rules again, and go on with step 7. If this is not possible either,
+   stop here and delete nothing.
+3. **Stop the triggers and the automatic numbers.** The exports already have the results of the triggers, so a trigger
+   would do its work twice. Show all triggers, and save this text:
+
+   ```bash
+   lobster trigger restored.lobster
+   ```
+
+   Each line has the collection, the name, a colon and the rule. Remove each trigger:
+
+   ```bash
+   lobster trigger restored.lobster orders pay --remove
+   ```
+
+   For each field with automatic numbers, open the database in the app. Under **Rules**, **Fields**, write down the
+   text in **Numbers look like**. Then change the type from **Automatic number** to **Text**, save the rules, and close
+   the app. An agent with `lobster mcp restored.lobster --allow-writes` can do the same with the tool `write`:
+
+   ```json
+   {"changes": [{"op": "set_numbers", "collection": "bills", "field": "number"}]}
+   ```
+4. **Purge the record.** LobsterDB refuses this while another record links to it. Change these links first.
 
    ```bash
    lobster purge restored.lobster customers 7
    ```
+5. **Import the newer data**, one collection at a time. Begin with the collections that others link to:
 
    ```bash
    lobster import restored.lobster customers.jsonl --into customers --update-by id
    ```
 
-   LobsterDB refuses the purge while another record links to this one, or when the record has an automatic number.
-   Change the links first. For a record with a number, make a new database as in step 2.
+   Each record keeps its id, so links stay correct. For this, the export must have its column `id`. An import cannot
+   write files and computed fields: leave them out of the export with `--step 'drop NAME'`. A record that you deleted
+   after the last backup is there again.
 
-   Import a collection before the ones that link to it. LobsterDB refuses an import with a link to the purged record,
-   and saves nothing of it: correct the export first. The import into the restored copy runs its triggers. It cannot
-   write files, computed fields and the automatic number of a new record. Leave them out of the export with
-   `--step 'drop NAME'`. A new record then gets the next number. A record that you deleted after the last backup is
-   there again.
-4. **Write the file again, check it, and look at the data:**
+   LobsterDB refuses an import with a link to a record that does not exist, and saves nothing of it. This can be the
+   purged record, or a lost one that the last backup does not have. Empty such links in the export first.
+6. **Start the numbers and the triggers again**, after all imports. In the app, change the type back to **Automatic
+   number**, with the same text as before. Or use the tool `write`:
+
+   ```json
+   {"changes": [{"op": "set_numbers", "collection": "bills", "field": "number", "auto": "INV-{year}-{0000}"}]}
+   ```
+
+   The next number comes after the highest one in the records. In a new year, a template with `{year}` starts again
+   at 1. When the purged record or a lost one had the highest number, LobsterDB uses that number again.
+
+   Add the triggers in the order of the saved text. Put the rule, without the part before it, between single quotes. If
+   the rule itself has a single quote, write `'\''` in its place:
+
+   ```bash
+   lobster trigger restored.lobster orders pay 'on update when status = "paid" do insert payments { order: id }'
+   ```
+7. **Write the file again, check it, and look at the data:**
 
    ```bash
    lobster upgrade restored.lobster
@@ -133,13 +171,12 @@ not delete anything before step 5**. In this example, the record is number 7 of 
 
    After a purge, free pages can still have the data. The upgrade writes a file without them, and the check then reads
    the file that you keep. It cannot know what is missing, so compare the number of records and look for the newest
-   ones. Then make a new backup:
+   ones. Rules that you changed after the last backup are missing too. Then make a new backup:
 
    ```bash
    lobster backup restored.lobster shop-new.lobster
    ```
-
-5. **Only when all of this is good, delete the old files.** Nobody can undo this. Delete the damaged file and each
+8. **Only when all of this is good, delete the old files.** Nobody can undo this. Delete the damaged file and each
    copy of it, the exports, and all old backups that have the record, in each place where you keep them. Also delete
    the backup from step 2, and the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and
    the new database. [Saved answers](format.md#saved-answers) has the complete list of files.
