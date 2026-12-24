@@ -148,8 +148,8 @@ fn import_keeps_the_data_and_export_gives_it_back() {
     let people = lobster(&dir, &["export", "a.lobster", "people"]);
     assert_eq!(
         people,
-        "{\"id\":7,\"full_name\":\"Ann\",\"zip\":\"02134\",\"due\":10.5}\n\
-         {\"id\":9,\"full_name\":\"Bo\",\"zip\":\"10001\",\"due\":null}\n"
+        "{\"id\":\"7\",\"full_name\":\"Ann\",\"zip\":\"02134\",\"due\":\"10.5\"}\n\
+         {\"id\":\"9\",\"full_name\":\"Bo\",\"zip\":\"10001\",\"due\":null}\n"
     );
     let visits = lobster(&dir, &["query", "a.lobster", "visits | select id, person.zip, on"]);
     let visits: Value = serde_json::from_str(&visits).unwrap();
