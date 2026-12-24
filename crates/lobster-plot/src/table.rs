@@ -52,6 +52,8 @@ impl Shape {
     /// One row for each number of the plot. The groups inside `Other` are not there, because a
     /// [`Shape`] has no names for them.
     pub fn table(&self, numbers: Numbers) -> Table<'_> {
+        // The picture of one number has all its digits.
+        let numbers = if self.kind == Kind::Number { Numbers::Exact } else { numbers };
         let number = |ty: &Type| if numbers == Numbers::Exact { ty.clone() } else { Type::Float };
         let column = |name: &str, ty| Column { name: name.to_owned(), ty };
         let mut columns = match self.axis {

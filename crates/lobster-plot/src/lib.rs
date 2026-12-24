@@ -2,7 +2,8 @@
 //!
 //! 1. [`check()`] says whether a [`Plot`] fits its [`Fields`]. [`suggest`] gives a first plot.
 //!    [`controls`] has what a person can select, in the words of both apps.
-//! 2. [`first_query`] is `None` for most kinds. A scatter plot and a histogram need its answer.
+//! 2. [`first_query`] is `None` for many plots. Groups of dates, a scatter plot and a histogram need its
+//!    answer.
 //! 3. [`query()`] gives the text to run with at most [`MAX_ROWS`] rows. The database does the sums.
 //! 4. [`shape()`] makes the finished series, or an error. It never makes a part of a plot.
 //! 5. [`picture()`] gives each mark its place, for a program that paints it. [`svg()`], [`page()`],

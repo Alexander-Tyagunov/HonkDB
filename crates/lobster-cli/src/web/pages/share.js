@@ -7,6 +7,7 @@ import { download } from "./export.js";
 import { percent, short } from "./numbers.js";
 import { onCanvas, paint } from "./paint.js";
 import { Requests } from "./session.js";
+import { cut } from "./stage.js";
 import { button, make, makeProblem, showError } from "./ui.js";
 
 const KINDS = {
@@ -34,12 +35,9 @@ export function shownNumbers(chart, zone) {
     case "table":
       return { ...about, kind: "heatmap", split_name: chart.split, groups: chart.values[0].map((_, c) => chart.columnName(c)),
         series: chart.names.map((name, r) => ({ name: orEmpty(name), values: chart.values[r] })) };
-    case "time": {
-      const last = chart.values.length - 1;
-      const isPart = (i) => (i === 0 && chart.partial[0]) || (i === last && chart.partial[1]);
-      return { ...about, kind: "line", series: one(chart.values),
-        groups: chart.values.map((_, i) => chart.columnName(i) + (isPart(i) ? " (a part)" : "")) };
-    }
+    case "time":
+      return { ...about, kind: "line", series: one(chart.values), parts: chart.partial,
+        groups: chart.values.map((_, i) => chart.columnName(i)) };
     case "days":
       return { ...about, kind: "bars", groups: chart.names, series: one(chart.values) };
     case "steps":
@@ -52,6 +50,23 @@ export function shownNumbers(chart, zone) {
       return { ...about, kind: "bars", groups: chart.bars.map(({ name }) => orEmpty(name)),
         series: one(chart.bars.map((bar) => bar.value)) };
   }
+}
+
+/** The same picture with its title above, on a canvas of its own. A view in 3D has no title of its own. */
+function withTitle(picture, title) {
+  const scale = devicePixelRatio || 1;
+  const room = Math.round(44 * scale);
+  const canvas = make("canvas", { width: picture.width, height: picture.height + room });
+  const pen = canvas.getContext("2d");
+  const look = getComputedStyle(document.body);
+  pen.fillStyle = look.backgroundColor;
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.drawImage(picture, 0, room);
+  pen.fillStyle = look.color;
+  pen.font = `600 ${16 * scale}px ${look.fontFamily}`;
+  pen.textBaseline = "middle";
+  pen.fillText(cut(pen, title, canvas.width - 32 * scale), 16 * scale, room / 2);
+  return canvas;
 }
 
 /** A choice between a few things, with one of them pressed. */
@@ -79,6 +94,8 @@ export async function askChart(title, job, life, view, note = "") {
   // The picture is the one that the person saw when the window opened.
   const seen = view?.();
   if (seen) job = { ...job, is_solid: true };
+  /** The same with the title of the other files, which the server made short. */
+  let titled = null;
   const kinds = Object.keys(seen ? SOLID : KINDS);
   let files = null;
   let kind = "png";
@@ -143,7 +160,11 @@ export async function askChart(title, job, life, view, note = "") {
       requests.check();
       files = answer;
       // The person sees the numbers that the files have, also when the data changed a moment ago.
-      if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
+      if (seen) {
+        if (titled) titled.width = 0;
+        titled = withTitle(seen, files.title);
+        preview.replaceChildren(titled);
+      } else preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
       fields.textContent = files.fields.join(", ");
       warning.textContent = files.warning ?? "";
       warning.hidden = !files.warning;
@@ -162,9 +183,9 @@ export async function askChart(title, job, life, view, note = "") {
     try {
       let content;
       if (kind === "png") {
-        const canvas = seen ?? onCanvas(files.picture);
+        const canvas = titled ?? onCanvas(files.picture);
         content = await new Promise((done) => canvas.toBlob(done, "image/png"));
-        if (canvas !== seen) canvas.width = 0;
+        if (canvas !== titled) canvas.width = 0;
         requests.check();
         if (!content) throw new Error("The browser could not make the picture.");
       } else {
@@ -201,7 +222,7 @@ export async function askChart(title, job, life, view, note = "") {
     // The browser can hold a closed window until the next frame, and with it all that this function knows.
     files = job = view = null;
     // A canvas without a size has no picture.
-    if (seen) seen.width = 0;
+    for (const canvas of [seen, titled]) if (canvas) canvas.width = 0;
     dialog.replaceChildren();
     dialog.remove();
     hideTip();

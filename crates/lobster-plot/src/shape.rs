@@ -1,6 +1,6 @@
 //! The finished numbers of a plot.
 
-use lobster_core::{InputError, QueryResult, Type};
+use lobster_core::{Date, InputError, QueryResult, Type, Value};
 
 use crate::grid::{Grid, Line, fold, total};
 use crate::linked::Names;
@@ -66,6 +66,8 @@ pub(crate) struct Known {
     pub count: u64,
     pub without_x: u64,
     pub bins: Option<Bins>,
+    /// The first and the last day of the x axis.
+    pub days: Option<(Date, Date)>,
 }
 
 impl Known {
@@ -74,13 +76,22 @@ impl Known {
         fields: &Fields<'_>,
         first: Option<&QueryResult>,
     ) -> Result<Self> {
-        if !matches!(plot.kind, Kind::Scatter { .. } | Kind::Histogram) {
+        let has_points = matches!(plot.kind, Kind::Scatter { .. } | Kind::Histogram);
+        if !has_points && plot.bucket.is_none() {
             return Ok(Self::default());
         }
         let wrong = || InputError::new("the plot needs the answer to its first query");
         let row = first.and_then(|first| first.rows.first()).ok_or_else(wrong)?;
+        if !has_points {
+            let days = match row.as_slice() {
+                [Value::Date(first), Value::Date(last)] => Some((*first, *last)),
+                [Value::Null, Value::Null] => None,
+                _ => return Err(wrong()),
+            };
+            return Ok(Self { days, ..Self::default() });
+        }
         let count = |i: usize| match row.get(i) {
-            Some(lobster_core::Value::Int(count)) => u64::try_from(*count).map_err(|_| wrong()),
+            Some(Value::Int(count)) => u64::try_from(*count).map_err(|_| wrong()),
             _ => Err(wrong()),
         };
         if plot.kind != Kind::Histogram {
@@ -95,7 +106,8 @@ impl Known {
             _ => None,
         };
         let known = count(1)?;
-        Ok(Self { count: known, without_x: count(0)?.saturating_sub(known), bins })
+        let without_x = count(0)?.saturating_sub(known);
+        Ok(Self { count: known, without_x, bins, days: None })
     }
 }
 
@@ -132,7 +144,7 @@ pub fn shape(
         Kind::Number => number(shape, answer)?,
         Kind::Scatter { .. } => scatter(shape, answer, &known)?,
         Kind::Histogram => histogram(shape, answer, &known)?,
-        _ => with_names(groups(shape, plot, answer, &names)?, &names),
+        _ => with_names(groups(shape, plot, answer, &names, known.days)?, &names),
     };
     Ok(shape.with_short_names())
 }
@@ -259,11 +271,7 @@ fn histogram(shape: Shape, answer: &QueryResult, known: &Known) -> Result<Shape>
         return Err(changed());
     }
     let edge = |i: usize| scale::with_separators(&bins.edge(i).show(&shape.x_type));
-    let group = |i: usize| Group {
-        label: format!("{} to {}", edge(i), edge(i + 1)),
-        kind: GroupKind::Value,
-        number: None,
-    };
+    let group = |i: usize| Group::new(format!("{} to {}", edge(i), edge(i + 1)), GroupKind::Value);
     let groups: Vec<Group> = (0..bins.count()).map(group).collect();
     let shown = groups.len() as u64;
     Ok(Shape {
@@ -291,6 +299,7 @@ fn groups(
     plot: &Plot,
     answer: &QueryResult,
     names: &[Option<Names>; 2],
+    days: Option<(Date, Date)>,
 ) -> Result<Shape> {
     let is_sum = plot.measure.is_sum();
     let Grid { series, mut lines } =
@@ -300,6 +309,9 @@ fn groups(
     {
         return Err(InputError::new(format!("{} cannot show negative numbers", plot.kind.name()))
             .hint("select bars, grouped bars or a line"));
+    }
+    if let Some(bucket) = plot.bucket {
+        mark_parts(&mut lines, bucket, days)?;
     }
     let mut without_x = Vec::new();
     // A null comes first in an answer.
@@ -337,6 +349,21 @@ fn groups(
     let shown = lines.len() as u64;
     let groups = lines.into_iter().map(|line| line.group).collect();
     Ok(Shape { groups, series, shown, of, without_x, ..shape })
+}
+
+/// Finds the first and the last group of dates, and marks each one with only a part of its days.
+fn mark_parts(lines: &mut [Line], bucket: Bucket, days: Option<(Date, Date)>) -> Result<()> {
+    let places = || lines.iter().filter_map(|line| line.place);
+    let ends = days.map(|(first, last)| bucket.ends(first, last));
+    let found = places().min().zip(places().max());
+    if ends.map(|[(first, _), (last, _)]| (first, last)) != found {
+        return Err(changed());
+    }
+    let parts = ends.into_iter().flatten().filter(|(_, is_part)| *is_part);
+    let parts: Vec<i64> = parts.map(|(place, _)| place).collect();
+    let is_part = |line: &&mut Line| line.place.is_some_and(|place| parts.contains(&place));
+    lines.iter_mut().filter(is_part).for_each(|line| line.group.mark_part());
+    Ok(())
 }
 
 /// The largest slices, and one for the rest.
@@ -398,7 +425,7 @@ fn without_gaps(
     for place in first..=last {
         let label = bucket.label(place).unwrap_or_default();
         all.push(Line {
-            group: Group { label, kind: GroupKind::Value, number: None },
+            group: Group::new(label, GroupKind::Value),
             place: Some(place),
             values: vec![missing; series],
         });

@@ -189,6 +189,30 @@ async fn the_files_of_a_plot_are_safe_to_share() {
     assert_eq!(web.file(&bo, &body, "png", &Json::Null).await.status, 400);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn incomplete_months_and_values_of_single_records_are_marked() {
+    let web = Web::start_of(program(), fill).await;
+    let bo = web.sign_in("bo").await;
+    // Each month has only its tenth day.
+    let shown = web.call(&bo, "/api/plot", &draw(&settings("line"))).await.json();
+    let names = shown["table"]["names"].to_string();
+    for (month, is_part) in [("2026-01", true), ("2026-02", false), ("2026-06", true)] {
+        assert_eq!(names.contains(&format!("{month} (a part)")), is_part, "{names}");
+    }
+    let chart = json!({ "act": "shown", "kind": "line", "title": "x", "x_name": "month",
+        "value_name": "n", "zone": "UTC", "groups": ["May", "June"], "parts": [false, true],
+        "series": [{ "name": null, "values": [2, 1] }] });
+    let csv = web.file(&bo, &chart, "shown", &Json::Null).await.json();
+    assert_eq!(csv["file"], "month,n\nMay,2\nJune (a part),1\n");
+
+    let mut plot = settings("number");
+    (plot["measure"], plot["field"]) = ("max".into(), "total".into());
+    let body = json!({ "act": "files", "of": { "collection": "sales" }, "plot": plot });
+    let about = web.call(&bo, "/api/plot", &body).await.json();
+    let warning = about["warning"].as_str().unwrap();
+    assert!(warning.contains("the exact value of a single record: "), "{warning}");
+}
+
 /// A person reads what is in a file before the export, so it never has other numbers.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_with_other_numbers_than_the_window_is_refused() {

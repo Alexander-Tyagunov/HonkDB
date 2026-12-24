@@ -7,7 +7,7 @@ mod heatmap;
 mod round;
 
 use crate::name::is_turn;
-use crate::{Amount, Bars, GroupKind, Kind, Series, Shape, scale};
+use crate::{Amount, Bars, Group, GroupKind, Kind, Series, Shape, scale};
 
 const PAD: f64 = 16.0;
 pub(crate) const TEXT: f64 = 12.0;
@@ -221,7 +221,7 @@ impl Picture {
             if x > area.left && x + wide > area.right {
                 (x, y) = (area.left, y + 18.0);
             }
-            self.key((x, y - 8.0), Paint::Series(i));
+            self.key((x, y - 8.0), shape.paint(i));
             self.text((x + 16.0, y + 1.0), TEXT, Paint::Ink, Align::Start, name, 160.0);
             x += wide;
         }
@@ -243,6 +243,11 @@ fn notes(shape: &Shape) -> String {
         let count = |n: u64| scale::with_separators(&n.to_string());
         notes.push(format!("Shows {} of {} {what}", count(shape.shown), count(shape.of)));
     }
+    let parts = shape.groups.iter().filter(|group| group.is_part);
+    let parts: Vec<&str> = parts.map(Group::plain_label).collect();
+    if !parts.is_empty() {
+        notes.push(format!("The data does not have all days of {}", parts.join(" and ")));
+    }
     if !shape.without_x.is_empty() {
         // An average of averages would be wrong, so more series give only the fact.
         let number = match shape.without_x.as_slice() {
@@ -258,6 +263,12 @@ fn notes(shape: &Shape) -> String {
 }
 
 impl Shape {
+    /// The color of a series. The rest is not a group like the others, so it is grey in each kind.
+    pub(crate) fn paint(&self, series: usize) -> Paint {
+        let group = self.series.get(series).and_then(|series| series.group.as_ref());
+        group.map_or(Paint::Series(series), |group| group.paint(series))
+    }
+
     /// The part of a slice in its pie, or of a series in its bar when each bar is 100%. Other kinds
     /// show no parts.
     pub fn part(&self, group: usize, series: usize) -> Option<f64> {
@@ -275,6 +286,13 @@ impl Shape {
     pub fn has_other(&self) -> bool {
         let series = self.series.iter().filter_map(|series| series.group.as_ref());
         series.chain(&self.groups).any(|group| matches!(group.kind, GroupKind::Other { .. }))
+    }
+}
+
+impl Group {
+    /// The color of a group that has the color `i` when it is not the rest.
+    fn paint(&self, i: usize) -> Paint {
+        if matches!(self.kind, GroupKind::Other { .. }) { Paint::Quiet } else { Paint::Series(i) }
     }
 }
 

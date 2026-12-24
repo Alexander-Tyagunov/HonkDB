@@ -111,7 +111,7 @@ fn dates_have_no_hidden_gaps_and_sums_are_exact() {
         ..sales(kind)
     };
     let bars = shop.draw(&by_month(Kind::Bars(Bars::Plain), total()));
-    assert_eq!(labels(&bars), ["2025-01", "2025-02", "2025-03", "Empty"]);
+    assert_eq!(labels(&bars), ["2025-01", "2025-02", "2025-03 (a part)", "Empty"]);
     assert_eq!(numbers(&bars, 0), ["0.3", "0", "11", "7"]);
 
     let line = shop.draw(&by_month(Kind::Line, Measure::Avg("total".into())));
@@ -123,7 +123,7 @@ fn dates_have_no_hidden_gaps_and_sums_are_exact() {
 
     let weeks = Plot { bucket: Some(Bucket::Week), ..by_month(Kind::Line, Measure::Count) };
     let weeks = shop.draw(&weeks);
-    assert_eq!((labels(&weeks)[0], labels(&weeks)[8]), ("2025-W01", "2025-W09"));
+    assert_eq!((labels(&weeks)[0], labels(&weeks)[8]), ("2025-W01 (a part)", "2025-W09"));
     assert_eq!(numbers(&weeks, 0), ["1", "0", "0", "0", "1", "0", "0", "0", "2"]);
 }
 

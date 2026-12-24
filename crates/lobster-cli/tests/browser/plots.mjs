@@ -213,6 +213,25 @@ test("all visuals have an export, and the page never opens a file", async () => 
   assert.deepEqual(await page.run(kinds), ["png", "html", "csv"]);
   const png = await saved(page, "png");
   assert.ok(png.type === "image/png" && png.size > 10_000, `${png.type} ${png.size}`);
+  // The title is in the pixels above the view, and not in a text part of the file.
+  const { parts, size, stage, inks } = await page.run(async () => {
+    const { content } = window.files.at(-1);
+    const bytes = new DataView(await content.arrayBuffer());
+    const names = new Set();
+    // After 8 bytes, each part has its length, its name, its data and a checksum.
+    for (let at = 8; at < bytes.byteLength; at += bytes.getUint32(at) + 12) {
+      names.add(String.fromCharCode(...[4, 5, 6, 7].map((i) => bytes.getUint8(at + i))));
+    }
+    const image = await createImageBitmap(content);
+    const pen = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    pen.drawImage(image, 0, 0);
+    const above = pen.getImageData(0, 0, image.width, Math.round(44 * devicePixelRatio)).data;
+    const canvas = document.querySelector(".stage3d canvas");
+    return { parts: [...names], size: [image.width, image.height], stage: [canvas.width, canvas.height],
+      inks: new Set(new Uint32Array(above.buffer)).size };
+  });
+  for (const part of ["tEXt", "zTXt", "iTXt", "eXIf"]) assert.ok(!parts.includes(part), parts.join(" "));
+  assert.ok(size[0] === stage[0] && size[1] > stage[1] && inks > 1, `${size} ${stage} ${inks}`);
   assert.equal(await page.run(() => document.querySelectorAll("iframe, object, embed").length), 0);
   await ask();
   await worksAlone((await saved(page, "html")).text);

@@ -329,6 +329,8 @@ fn a_picture_has_the_chart_and_nothing_around_it() {
         assert_eq!(shop.count("Export this chart"), buttons - 1);
         assert!(!shop.has("These fields leave the database"));
         assert!(!shop.has("Back to the first view"));
+        // The records have no title on the screen, and their picture has one.
+        assert!(mode != Mode::Records || shop.has("Records of orders"));
         let end = Instant::now() + Duration::from_secs(20);
         while !path.exists() {
             assert!(Instant::now() < end, "there is no file");

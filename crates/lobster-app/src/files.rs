@@ -22,12 +22,7 @@ pub fn of_chart(chart: &Chart) -> Shape {
             (bars, list.iter().map(|(name, value)| (or_empty(name).to_owned(), *value)).collect())
         }
         Kind::Time(time) => {
-            let last = time.values.len() - 1;
-            let month = |(i, value): (usize, &f64)| {
-                let is_part = (i == 0 && time.partial[0]) || (i == last && time.partial[1]);
-                let name = month_name(time.first + i as i64);
-                (if is_part { format!("{name} (a part)") } else { name }, *value)
-            };
+            let month = |(i, value): (usize, &f64)| (month_name(time.first + i as i64), *value);
             (PlotKind::Line, time.values.iter().enumerate().map(month).collect())
         }
         Kind::Share { points, .. } => {
@@ -44,6 +39,9 @@ pub fn of_chart(chart: &Chart) -> Shape {
     let (names, values) = groups.into_iter().unzip();
     let axes = (chart.axes.0.as_str(), chart.axes.1.as_str());
     let mut shape = Shape::of_numbers(kind, &chart.title, axes, names, vec![(None, values)]);
+    if let Kind::Time(time) = &chart.kind {
+        shape = shape.with_parts(time.partial);
+    }
     if let Kind::Share { points, .. } = &chart.kind {
         // The parts of the records are numbers, so the line has their real distances.
         shape.axis = Axis::Numbers;

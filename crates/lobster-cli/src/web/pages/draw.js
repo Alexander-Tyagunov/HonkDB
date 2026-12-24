@@ -32,11 +32,11 @@ export function showTip(x, y, value, ...lines) {
 
 /** The numbers of a place in a plot. With more than one series, each one has its color. */
 export function showNumbers(x, y, { group, values }, color) {
-  const lines = values.map(([number, name, series]) => {
+  const lines = values.map(([number, name, ink]) => {
     const text = make("strong", { textContent: number });
-    if (series === null) return [text, ...(name ? [make("span", { textContent: name })] : [])];
+    if (!ink) return [text, ...(name ? [make("span", { textContent: name })] : [])];
     const dot = make("i", {});
-    dot.style.background = color([`s${series}`]);
+    dot.style.background = color(ink);
     return [make("span", { className: "series" }, dot, make("span", { textContent: name ?? "" }), text)];
   });
   putTip(x, y, ...(group ? [make("span", { textContent: group })] : []), ...lines.flat());

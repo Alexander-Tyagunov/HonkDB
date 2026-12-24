@@ -8,7 +8,7 @@ use lobster_core::{Date, Value};
 use crate::svg::{add, escaped, slice_start, write_marks};
 use crate::text::Text;
 use crate::{
-    MAX_FILE, MAX_SERIES, Numbers, Paint, Place, Result, Series, Shape, Spot, picture, scale,
+    Kind, MAX_FILE, MAX_SERIES, Numbers, Paint, Place, Result, Series, Shape, Spot, picture, scale,
 };
 
 /// The size of the drawing. A browser makes it smaller or larger.
@@ -39,7 +39,7 @@ const STYLE_HASH: &str = "J4vTfQxIDZV9xqyq8bfUv2JcoapncGtL6z/hR6O3q4c=";
 
 /// Makes a web page with the drawing, its numbers at the pointer and a table of them.
 ///
-/// It has only the rounded numbers of [`Numbers::Shown`]. `day` is the date of the export, because
+/// It has only the numbers of [`Numbers::Shown`]. `day` is the date of the export, because
 /// the numbers in the page never change. The colors follow the light or dark mode of the reader.
 ///
 /// # Errors
@@ -130,8 +130,16 @@ fn theme_color(paint: Paint) -> String {
     }
 }
 
-/// The rounded numbers of a place, one on each line.
+/// The numbers of a place as the picture has them, one on each line.
 fn numbers_at(shape: &Shape, spot: &Spot) -> Vec<String> {
+    if shape.kind == Kind::Number {
+        let tip = shape.tip(spot);
+        return tip
+            .group
+            .into_iter()
+            .chain(tip.values.into_iter().map(|value| value.text))
+            .collect();
+    }
     let number = |value: f64| scale::exact(scale::rounded(value));
     if let Some((x, y)) = shape.points.get(spot.group) {
         return vec![
@@ -170,8 +178,12 @@ fn table(out: &mut Text, shape: &Shape) {
             return;
         }
         out.push_str("<tr>");
-        for value in row {
+        for (value, column) in row.iter().zip(&table.columns) {
             out.push_str(&match value {
+                Value::Int(_) | Value::Decimal(_) if shape.kind == Kind::Number => {
+                    let number = scale::with_separators(&value.show(&column.ty));
+                    format!("<td class=\"n\">{}</td>", escaped(&number))
+                }
                 Value::Null => "<td></td>".to_owned(),
                 Value::Float(number) => format!("<td class=\"n\">{}</td>", scale::exact(*number)),
                 other => format!("<td>{}</td>", escaped(&other.to_string())),

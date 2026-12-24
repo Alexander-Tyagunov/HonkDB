@@ -2,7 +2,7 @@
 
 use lobster_core::Type;
 
-use super::{Align, Area, Mark, Paint, Picture, Place, Scale, Spot, TEXT, number, range};
+use super::{Align, Area, Mark, Paint, Picture, Place, Point, Scale, Spot, TEXT, number, range};
 use crate::plot::Bars;
 use crate::scale::Tick;
 use crate::{Amount, Axis, Kind, Shape, scale};
@@ -14,6 +14,19 @@ pub(super) const GAP: f64 = 2.0;
 const DOT: f64 = 4.0;
 /// With more points than this, the edges of the dots would hide the points under them.
 const FEW: usize = 200;
+/// The length of a dash, and of the space after it.
+const DASH: f64 = 4.0;
+
+/// The line to a group with only a part of its days. It looks like a fall, and it is not one.
+fn dashes((x, y): Point, (to_x, to_y): Point) -> impl Iterator<Item = Vec<Point>> {
+    let length = (to_x - x).hypot(to_y - y).max(f64::MIN_POSITIVE);
+    let at = move |far: f64| {
+        let part = (far / length).min(1.0);
+        (x + (to_x - x) * part, y + (to_y - y) * part)
+    };
+    let starts = (0..(length / (2.0 * DASH)).ceil() as usize).map(|i| i as f64 * 2.0 * DASH);
+    starts.map(move |from| vec![at(from), at(from + DASH)])
+}
 
 /// The start and the end of each part when all series are on top of each other.
 fn stacked(shape: &Shape, is_share: bool) -> Vec<Vec<(f64, f64)>> {
@@ -85,7 +98,8 @@ impl Picture {
     pub(super) fn names(&mut self, shape: &Shape, area: &Area, at: impl Fn(usize) -> f64) {
         let count = shape.groups.len().max(1);
         let slot = area.width() / count as f64;
-        let longest = shape.groups.iter().map(|group| super::text_width(&group.label, TEXT));
+        let width = |text: &str| super::text_width(text, TEXT);
+        let longest = shape.groups.iter().map(|group| width(group.plain_label()));
         // Half of a step tells nothing, but the start of a long name does.
         let most = if matches!(shape.axis, Axis::Steps(_)) { 240.0 } else { 120.0 };
         let wanted = (longest.fold(0.0, f64::max) + 12.0).min(most);
@@ -93,7 +107,10 @@ impl Picture {
         let room = slot * each as f64 - 6.0;
         for (i, group) in shape.groups.iter().enumerate().step_by(each) {
             let place = (at(i), area.bottom + 18.0);
-            self.text(place, TEXT, Paint::Quiet, Align::Middle, &group.label, room);
+            // The note below says it too when these words have no room.
+            let label =
+                if width(&group.label) <= room { &group.label } else { group.plain_label() };
+            self.text(place, TEXT, Paint::Quiet, Align::Middle, label, room);
         }
     }
 
@@ -136,7 +153,7 @@ impl Picture {
                 let space =
                     if s > 0 && !parts.is_empty() { gap.min((bottom - top) / 2.0) } else { 0.0 };
                 let bar = Area { left: x, top, right: x + wide - gap, bottom: bottom - space };
-                self.marks.push(Mark::Rect(bar, Paint::Series(s)));
+                self.marks.push(Mark::Rect(bar, shape.paint(s)));
             }
         }
         let zero = y.at(0.0);
@@ -150,33 +167,30 @@ impl Picture {
     fn lines(&mut self, shape: &Shape, area: &Area, y: &Scale, parts: &[Vec<(f64, f64)>]) {
         let x = self.places(shape, area);
         for (s, series) in shape.series.iter().enumerate() {
-            let paint = Paint::Series(s);
-            // A gap ends a line, and the next number starts a new one.
-            let mut runs: Vec<Vec<(f64, f64, f64)>> = vec![Vec::new()];
+            let paint = shape.paint(s);
+            // A gap ends a line, and the next number starts a new one. Each line has the position of its
+            // first group.
+            let mut runs: Vec<(usize, Vec<(f64, f64, f64)>)> = vec![(0, Vec::new())];
             for (i, value) in series.values.iter().enumerate() {
-                let ends = match parts.get(s) {
+                let part = match parts.get(s) {
                     Some(part) => Some(part[i]),
                     None => value.map(|value| (0.0, value.to_f64())),
                 };
-                if let Some((start, end)) = ends {
-                    if let Some(run) = runs.last_mut() {
+                if let Some((start, end)) = part {
+                    if let Some((_, run)) = runs.last_mut() {
                         run.push((x[i], y.at(end), y.at(start)));
                     }
                 } else {
-                    runs.push(Vec::new());
+                    runs.push((i + 1, Vec::new()));
                 }
             }
-            for run in runs.into_iter().filter(|run| !run.is_empty()) {
+            for (first, run) in runs.into_iter().filter(|(_, run)| !run.is_empty()) {
                 let top: Vec<_> = run.iter().map(|(x, top, _)| (*x, *top)).collect();
                 if shape.kind == Kind::Area {
                     let opacity = if parts.is_empty() { 0.15 } else { 0.7 };
                     self.marks.push(Mark::Band(run, paint, opacity));
                 }
-                if let [only] = top.as_slice() {
-                    self.marks.push(Mark::Dot(*only, DOT, paint));
-                } else {
-                    self.marks.push(Mark::Curve(top, paint));
-                }
+                self.line(shape, first, &top, paint);
             }
         }
         for (i, at) in x.iter().enumerate() {
@@ -184,6 +198,25 @@ impl Picture {
             let left = i.checked_sub(1).map_or(area.left, |before| f64::midpoint(x[before], *at));
             let right = x.get(i + 1).map_or(area.right, |after| f64::midpoint(*at, *after));
             self.strip(i, area, left, right);
+        }
+    }
+
+    /// One line without a gap. `first` is the position of its first group.
+    fn line(&mut self, shape: &Shape, first: usize, points: &[Point], paint: Paint) {
+        let last = points.len() - 1;
+        if last == 0 {
+            self.marks.push(Mark::Dot(points[0], DOT, paint));
+            return;
+        }
+        let is_part = |i: usize| shape.groups.get(first + i).is_some_and(|group| group.is_part);
+        let (from, to) = (usize::from(is_part(0)), last - usize::from(is_part(last)));
+        if from < to {
+            self.marks.push(Mark::Curve(points[from..=to].to_vec(), paint));
+        }
+        let ends = [(is_part(0), 0), (is_part(last), last - 1)];
+        for (_, i) in ends.into_iter().filter(|(is_part, _)| *is_part) {
+            let dashes = dashes(points[i], points[i + 1]);
+            self.marks.extend(dashes.map(|dash| Mark::Curve(dash, paint)));
         }
     }
 

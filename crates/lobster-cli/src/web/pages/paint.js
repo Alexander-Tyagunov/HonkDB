@@ -65,7 +65,7 @@ export function paint({ size: [width, height], marks, names, spots: all }, title
   // The answer has each name one time, and the places have only its number.
   const named = (at) => (at === null ? null : names[at]);
   const spots = all.map(({ group, values, ...place }) => (
-    { ...place, group: named(group), values: values.map(([number, name, series]) => [number, named(name), series]) }));
+    { ...place, group: named(group), values: values.map(([number, name, ink]) => [number, named(name), ink]) }));
   const light = shape("g");
   const places = shape("g", { class: "places" });
   // The last place is on top, so the browser finds the nearest one.

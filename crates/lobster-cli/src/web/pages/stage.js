@@ -22,7 +22,7 @@ const PAD = { top: 76, bottom: 44 };
 const KEYS = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] };
 
 /** Cuts a text as the page does it. */
-function cut(pen, text, room) {
+export function cut(pen, text, room) {
   let letters = [...text];
   if (pen.measureText(text).width <= room + 1) return text;
   while (letters.length > 1 && pen.measureText(`${letters.join("")}…`).width > room) letters = letters.slice(0, -1);

@@ -1,7 +1,8 @@
 //! One large number, and pies.
 
 use super::{Align, Area, Mark, Paint, Picture, Place, Slice, Spot, TEXT, number, text_width};
-use crate::{GroupKind, Shape, scale};
+use crate::tip::digits;
+use crate::{Shape, scale};
 
 impl Picture {
     pub(super) fn number(&mut self, shape: &Shape, area: &Area) {
@@ -11,6 +12,15 @@ impl Picture {
         let size = (area.height() * 0.5).clamp(24.0, 96.0);
         let at = (x, y + size / 3.0);
         self.text(at, size, Paint::Ink, Align::Middle, &text, area.width());
+        // The large number is a round one, and there is room for all its digits.
+        let exact = digits(value, &shape.value_type);
+        if exact != text {
+            // A number that loses its end would be another one, so it gets smaller.
+            let fits = area.width() * 0.98 / text_width(&exact, 1.0).max(1.0);
+            let small = (size * 0.25).clamp(12.0, 20.0).min(fits);
+            let at = (x, at.1 + size * 0.1 + small * 1.4);
+            self.text(at, small, Paint::Quiet, Align::Middle, &exact, area.width());
+        }
         self.spots.push(Spot { place: Place::Area(*area), group: 0, series: Some(0) });
     }
 
@@ -33,9 +43,7 @@ impl Picture {
         let mut starts = Vec::new();
         for (i, (value, group)) in values.iter().zip(&shape.groups).enumerate() {
             let part = value / sum;
-            // The rest is not a group like the others, and it is often the largest slice.
-            let is_rest = matches!(group.kind, GroupKind::Other { .. });
-            let paint = if is_rest { Paint::Quiet } else { Paint::Series(i) };
+            let paint = group.paint(i);
             let slice = Slice { middle, radius, turn: (start, (start + part).min(1.0)) };
             if part > 0.0 {
                 self.marks.push(Mark::Slice(slice, paint));

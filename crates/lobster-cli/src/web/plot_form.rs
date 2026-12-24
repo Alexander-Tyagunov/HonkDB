@@ -134,6 +134,9 @@ pub struct Shown {
     value_name: String,
     split_name: Option<String>,
     groups: Vec<String>,
+    /// The first and the last group have only a part of their days.
+    #[serde(default)]
+    parts: [bool; 2],
     /// The places of the groups on an axis of numbers.
     places: Option<Vec<f64>>,
     series: Vec<ShownSeries>,
@@ -179,7 +182,8 @@ impl Shown {
             (series.name, values.collect())
         });
         let names = (self.x_name.as_str(), self.value_name.as_str());
-        let mut shape = Shape::of_numbers(kind, self.title, names, self.groups, series.collect());
+        let mut shape = Shape::of_numbers(kind, self.title, names, self.groups, series.collect())
+            .with_parts(self.parts);
         if let Some(name) = self.split_name {
             shape.split_name = Some(short_name(&name));
         }
@@ -235,7 +239,8 @@ pub fn drawing(shape: &Shape, size: (f64, f64), has_title: bool) -> Json {
         let tip = shape.tip(spot);
         let group = number(&tip.group);
         let values = tip.values.iter();
-        let values = values.map(|value| json!([value.text, number(&value.name), value.series]));
+        let values =
+            values.map(|value| json!([value.text, number(&value.name), value.paint.map(paint)]));
         let mut shown = json!({ "group": group, "values": values.collect::<Json>() });
         match &spot.place {
             Place::Slice(slice) => shown["path"] = slice.path().into(),

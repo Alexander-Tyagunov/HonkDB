@@ -5,7 +5,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, Snapshot, Type};
-use lobster_plot::Plot;
+use lobster_plot::{Plot, short_name};
 
 use crate::app::Action;
 use crate::charts::{self, Chart, Fact, Kind, Measure, Page};
@@ -271,7 +271,8 @@ fn show_head(
     let head = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.set_max_width(ui.available_width() - 120.0);
-        ui.label(title(text, size));
+        // The title is in the picture of a chart too, so it is the one of the other files.
+        ui.label(title(&short_name(text), size));
         ui.label(note(what, p));
     });
     let id = picture_id(text, query);

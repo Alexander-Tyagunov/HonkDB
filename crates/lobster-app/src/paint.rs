@@ -174,8 +174,8 @@ fn tip(response: &Response, plot: &Plot, spot: &Spot) {
         if let Some(group) = &tip.group {
             ui.label(note(group, p));
         }
-        for TipValue { text, name, series } in &tip.values {
-            let Some(series) = series else {
+        for TipValue { text, name, paint } in &tip.values {
+            let Some(paint) = paint else {
                 ui.label(title(text, 16.0));
                 if let Some(name) = name {
                     ui.label(note(name, p));
@@ -184,7 +184,7 @@ fn tip(response: &Response, plot: &Plot, spot: &Spot) {
             };
             ui.horizontal(|ui| {
                 let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, p.series[series % p.series.len()]);
+                ui.painter().circle_filled(dot.center(), 4.0, color(*paint, p));
                 ui.label(note(name.as_deref().unwrap_or_default(), p));
                 ui.label(title(text, 14.0));
             });
