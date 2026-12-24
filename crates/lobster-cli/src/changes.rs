@@ -354,7 +354,8 @@ impl Changes {
                     | Change::RemoveHistory
             )
         };
-        self.dry_run || self.changes.iter().all(removes)
+        // Without a change, the file can still get the answer to a key.
+        self.dry_run || (!self.changes.is_empty() && self.changes.iter().all(removes))
     }
 
     /// Saves all changes, or none of them. Returns the answer as JSON.

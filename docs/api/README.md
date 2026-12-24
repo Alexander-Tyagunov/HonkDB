@@ -427,12 +427,14 @@ write. It is `null` for a database that has the first file format.
   that somebody uses it.
 - Only a write that was saved uses its key. An error does not, and a dry run does not look for the key and does not store it.
 - Of two requests with the same key at the same time, one writes. The other one waits for it and gets its answer.
-- Before the server repeats an answer, it checks the token and its rights again. A client whose rights are smaller now gets the error of a new write, and not the
-  old answer. A repeated answer has the header `Lobster-Replayed: yes`.
+- Before the server repeats an answer, it checks the token and its right to each collection and field of the request again. When one of these rights is gone, the client gets the
+  error of a new write, and not the old answer. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
+  role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
 - A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
   has no `triggers`. `purge` of a record also removes its id from the stored answers: a repeated answer has `"0"` in its place, so the other ids keep their order.
-- `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server never removes a key earlier. When a token has
-  200,000 keys, its next write with a key gets `503 busy`, and nothing is saved.
+- `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server keeps it for 10 minutes more, and never removes it earlier to make place.
+  **Known limit:** the time comes from the clock of the computer. When that clock jumps forward by more than 10 minutes, a key can end before `seconds`.
+- When a token has 200,000 keys, its next write with a key gets `503 busy`, and nothing is saved. In 70 minutes, this is about 47 writes in a second.
 - A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
 
 **An error of a second try tells only about the second try.** The first one can be saved. For example, the token can end between the two, and then the second

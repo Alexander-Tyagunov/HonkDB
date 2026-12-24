@@ -348,6 +348,7 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
+        self.forget_purged()?;
         self.finish_change()?;
         self.check_file_uses()
     }

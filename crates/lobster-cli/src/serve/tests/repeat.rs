@@ -137,10 +137,20 @@ async fn a_client_with_fewer_rights_gets_no_old_answer() {
         let other = write(&server, &secret, KEY, "/v1/write", &changed).await;
         assert_eq!((other.status, &other.body), (fresh.status, &fresh.body), "{rule}");
     }
+    // A client that cannot read the record any more does not get its id. It is the same when the
+    // record is gone.
+    let hidden = short.replace("[\"1\"]", "[\"0\"]");
+    let roles = orders("write orders where status = \"paid\"");
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &roles).await.0, 200);
+    let old = write(&server, &secret, KEY, "/v1/write", &body).await;
+    assert!(old.is_replay && old.body == hidden, "{}", old.body);
     // With its right back, the client gets the answer again.
     let roles = orders("write orders where owner = me()");
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &roles).await.0, 200);
-    assert!(write(&server, &secret, KEY, "/v1/write", &body).await.is_replay);
+    assert_eq!(write(&server, &secret, KEY, "/v1/write", &body).await.body, short);
+    let delete = json!({ "changes": [{ "op": "delete", "collection": "orders", "id": "1" }] });
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &delete.to_string()).await.0, 200);
+    assert_eq!(write(&server, &secret, KEY, "/v1/write", &body).await.body, hidden);
     // Without the token, nobody gets it.
     let path = server.dir.join("shop.lobster");
     token::run(token::Command::Remove { db: path, name: "anna".into() }).unwrap();

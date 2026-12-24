@@ -62,8 +62,9 @@ export. The app has no web view, does not use the network and never executes the
 - An error has the values of a request or a record only when the client asks for them with a header.
   It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
 - A write with an `Idempotency-Key` runs once. The key belongs to one token, and nothing tells another token that it exists. Before the
-  server repeats an answer, it checks the token and its rights again. The file has only hashes of the token, the key and
-  the request, and no value of a record in the answer.
+  server repeats an answer, it checks the token and its right to each collection again, and a client with a role gets no id of a
+  record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
+  HMAC-SHA256 of the request with the key as its secret. This holds only for a random key: somebody with the file can test guesses of a key such as a number.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
 ### Roles

@@ -1,10 +1,12 @@
 //! The key of a write, so that a client without an answer can send the same write again.
 //!
-//! The file gets only hashes. Nobody can use them as a token or as a key.
+//! The file gets only hashes. Nobody can use them as a token or as a key. The hash of the request also
+//! needs the key, so nobody can test a guess of the request.
 
 use std::time::Duration;
 
 use aws_lc_rs::digest::{Context, SHA256};
+use aws_lc_rs::hmac;
 use hyper::header::{HeaderMap, HeaderName};
 use lobster_core::RequestKey;
 
@@ -21,10 +23,11 @@ const MAX_KEY: usize = 64;
 const FULL_WAIT: Duration = Duration::from_secs(60);
 
 /// The key of a request, before the server has its body.
-#[derive(Clone, Copy)]
 pub struct Key {
     client: [u8; 16],
     key: [u8; 16],
+    /// The random text of the client. It is never in the file.
+    secret: hmac::Key,
 }
 
 impl Key {
@@ -56,13 +59,21 @@ impl Key {
         Ok(Some(Self {
             client: half(&[b"client", token.sha256.as_bytes()]),
             key: half(&[b"key", value.as_bytes()]),
+            secret: hmac::Key::new(hmac::HMAC_SHA256, value.as_bytes()),
         }))
     }
 
     /// Adds the request to the key. No other header changes what a write does.
     pub fn of(self, route: Route, body: &[u8]) -> RequestKey {
-        let Self { client, key } = self;
-        RequestKey { client, key, request: hash(&[route.rules().0.as_bytes(), body]) }
+        let Self { client, key, secret } = self;
+        let mut context = hmac::Context::with_key(&secret);
+        // An address has no zero byte.
+        for part in [route.rules().0.as_bytes(), &[0], body] {
+            context.update(part);
+        }
+        let mut request = [0; 32];
+        request.copy_from_slice(context.sign().as_ref());
+        RequestKey { client, key, request }
     }
 }
 
@@ -157,12 +168,20 @@ mod tests {
     #[test]
     fn each_part_changes_the_hash() {
         let text = "a".repeat(22);
-        let one = read(&[&text], Route::Write, &token("12")).unwrap().unwrap();
-        let two = read(&[&text], Route::Write, &token("13")).unwrap().unwrap();
+        let of = |text: &str, sha256: &str, route: Route, body: &[u8]| {
+            read(&[text], Route::Write, &token(sha256)).unwrap().unwrap().of(route, body)
+        };
+        let one = of(&text, "12", Route::Write, b"{}");
+        assert_eq!(one, of(&text, "12", Route::Write, b"{}"));
+        let two = of(&text, "13", Route::Write, b"{}");
         assert!(one.client != two.client && one.key == two.key);
-        let request = one.of(Route::Write, b"{}");
-        assert_eq!(request, one.of(Route::Write, b"{}"));
-        assert_ne!(request.request, one.of(Route::Write, b"{} ").request);
-        assert_ne!(request.request, one.of(Route::Load, b"{}").request);
+        assert_ne!(one.request, of(&text, "12", Route::Write, b"{} ").request);
+        assert_ne!(one.request, of(&text, "12", Route::Load, b"{}").request);
+        // Without the key, nobody can compute the hash of a request that they guess.
+        let other = of(&"b".repeat(22), "12", Route::Write, b"{}");
+        assert!(one.key != other.key && one.request != other.request);
+        for guess in [&[&b"{}"[..]][..], &[Route::Write.rules().0.as_bytes(), b"{}"]] {
+            assert_ne!(one.request, hash(guess));
+        }
     }
 }

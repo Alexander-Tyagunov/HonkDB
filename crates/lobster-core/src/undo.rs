@@ -206,7 +206,9 @@ impl Writer<'_> {
             }
             self.txn.put(&tree, &key, &[PURGED])?;
         }
-        self.forget_in_answers(c, id)
+        // The end of the change removes the id from the saved answers.
+        self.change.purged.insert((self.catalog.collections[c].number, id));
+        Ok(())
     }
 
     pub(crate) fn exists(&self, c: usize, id: u64) -> Result<bool> {

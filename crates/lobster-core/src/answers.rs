@@ -3,6 +3,7 @@
 //! The client gives each write a random key. The file keeps the key and a short answer in the commit
 //! of the write, so there is never one without the other. An answer has no values of records.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use lobster_store::{Direction, Error as StoreError, Feature, Tree};
@@ -35,7 +36,8 @@ pub struct RequestKey {
     pub client: [u8; 16],
     /// A hash of the random key that the client chose for this write.
     pub key: [u8; 16],
-    /// A hash of the complete request.
+    /// A hash of the complete request that also needs the random key. With a plain hash, somebody with
+    /// the file could test guesses of a short request.
     pub request: [u8; 32],
 }
 
@@ -104,23 +106,32 @@ impl SavedAnswer {
     }
 
     fn add(&mut self, of: u32, id: u64) {
-        match self.ids.last_mut() {
-            Some(last) if last.of == of && last.first + last.count == id => last.count += 1,
-            _ => self.ids.push(Ids { of, first: id, count: 1 }),
-        }
+        push(&mut self.ids, Ids { of, first: id, count: 1 });
     }
 
-    /// Puts a 0 in the place of an id. The other ids must keep their places.
-    fn forget(&mut self, of: u32, id: u64) -> bool {
-        let has_it = |ids: &Ids| {
-            ids.of == of && ids.first > 0 && (ids.first..ids.first + ids.count).contains(&id)
-        };
-        let Some(i) = self.ids.iter().position(has_it) else { return false };
-        let Ids { first, count, .. } = self.ids[i];
-        let parts = [(first, id - first), (0, 1), (id + 1, first + count - id - 1)];
-        let parts = parts.into_iter().filter(|(_, count)| *count > 0);
-        self.ids.splice(i..=i, parts.map(|(first, count)| Ids { of, first, count }));
-        true
+    /// Puts a 0 in the place of each id that `keep` refuses. The other ids keep their places.
+    fn keep_only(&mut self, mut keep: impl FnMut(u32, u64) -> Result<bool>) -> Result<()> {
+        let mut kept = Vec::with_capacity(self.ids.len());
+        for ids in &self.ids {
+            if ids.first == 0 {
+                push(&mut kept, *ids);
+                continue;
+            }
+            for id in ids.first..ids.first + ids.count {
+                let first = if keep(ids.of, id)? { id } else { 0 };
+                push(&mut kept, Ids { of: ids.of, first, count: 1 });
+            }
+        }
+        self.ids = kept;
+        Ok(())
+    }
+
+    /// Returns `true` when the answer has one of these records.
+    fn has_one_of(&self, records: &BTreeSet<(u32, u64)>) -> bool {
+        self.ids.iter().filter(|ids| ids.first > 0).any(|ids| {
+            let run = (ids.of, ids.first)..(ids.of, ids.first + ids.count);
+            records.range(run).next().is_some()
+        })
     }
 
     fn is_valid(&self) -> bool {
@@ -130,6 +141,18 @@ impl SavedAnswer {
             left = fits.unwrap_or(0);
             fits.is_some() && ids.count > 0 && ids.first.checked_add(ids.count).is_some()
         })
+    }
+}
+
+/// Adds a run, or makes the last one longer.
+fn push(all: &mut Vec<Ids>, new: Ids) {
+    let joins = |last: &Ids| {
+        let next = if last.first == 0 { 0 } else { last.first + last.count };
+        last.of == new.of && next == new.first
+    };
+    match all.last_mut() {
+        Some(last) if joins(last) => last.count += new.count,
+        _ => all.push(new),
     }
 }
 
@@ -247,21 +270,40 @@ impl Writer<'_> {
         self.txn.use_feature(Feature::SavedAnswers)?;
         self.remove_old_answers(&key.client, oldest(now))?;
         // The same key can have an old answer.
-        self.remove_answer(&key.place())?;
+        if let Some(bytes) = self.txn.tree(ANSWERS_TREE)?.get(&key.place())? {
+            let at = u64::from_be_bytes(*bytes.first_chunk().ok_or_else(damaged)?);
+            self.remove_answer(&key.time(at))?;
+        }
         let entry = Entry { at: micros(now), request: key.request, answer };
         self.txn.put(ANSWERS_TREE, &key.place(), &entry.write()?)?;
         self.txn.put(TIMES_TREE, &key.time(entry.at), &[])?;
         Ok(())
     }
 
-    fn remove_answer(&mut self, place: &[u8]) -> Result<()> {
-        let Some(bytes) = self.txn.tree(ANSWERS_TREE)?.get(place)? else { return Ok(()) };
-        let at = bytes.first_chunk::<8>().ok_or_else(damaged)?;
-        let (client, key) = place.split_at_checked(16).ok_or_else(damaged)?;
-        let time = [client, at, key].concat();
-        self.txn.delete(TIMES_TREE, &time)?;
-        self.txn.delete(ANSWERS_TREE, place)?;
+    /// Removes a key of [`TIMES_TREE`] and its answer. The time goes away in any case, so an entry of
+    /// a damaged file cannot stop the next ones.
+    fn remove_answer(&mut self, time: &[u8]) -> Result<()> {
+        self.txn.delete(TIMES_TREE, time)?;
+        let (client, rest) = time.split_at_checked(16).ok_or_else(damaged)?;
+        let (at, key) = rest.split_at_checked(8).ok_or_else(damaged)?;
+        let place = [client, key].concat();
+        let answer = self.txn.tree(ANSWERS_TREE)?.get(&place)?;
+        if answer.is_some_and(|bytes| bytes.starts_with(at)) {
+            self.txn.delete(ANSWERS_TREE, &place)?;
+        }
         Ok(())
+    }
+
+    /// The answer for a client that perhaps has other rights now. It has a 0 in the place of each
+    /// record that a client with a role cannot read, also when the record is gone.
+    pub fn answer_for_client(&self, mut answer: SavedAnswer) -> Result<SavedAnswer> {
+        if self.change.limits.is_some() {
+            answer.keep_only(|of, id| {
+                let c = self.catalog.collections.iter().position(|c| c.number == of);
+                c.map_or(Ok(false), |c| Ok(!self.is_hidden(c, id)?))
+            })?;
+        }
+        Ok(answer)
     }
 
     /// Removes some old answers: first those of this client, then those of clients that do not come
@@ -280,18 +322,23 @@ impl Writer<'_> {
             }
             from = keys::successor(other.to_vec());
         }
-        old.iter().try_for_each(|place| self.remove_answer(place))
+        old.iter().try_for_each(|time| self.remove_answer(time))
     }
 
-    /// Removes the id of a record from all answers.
-    pub(crate) fn forget_in_answers(&mut self, c: usize, id: u64) -> Result<()> {
-        let number = self.catalog.collections[c].number;
+    /// Removes the ids of the purged records from all answers. It reads each answer, so it runs one
+    /// time at the end of a change. Then it also finds the answer to this change.
+    pub(crate) fn forget_purged(&mut self) -> Result<()> {
+        let purged = std::mem::take(&mut self.change.purged);
+        if purged.is_empty() {
+            return Ok(());
+        }
         let mut changed = Vec::new();
         let answers = self.txn.tree(ANSWERS_TREE)?;
         let mut range = answers.range(&[], None, Direction::Forward)?;
         while let Some(found) = range.next_entry()? {
             let mut entry = Entry::read(&found.value()?)?;
-            if entry.answer.forget(number, id) {
+            if entry.answer.has_one_of(&purged) {
+                entry.answer.keep_only(|of, id| Ok(!purged.contains(&(of, id))))?;
                 changed.push((found.key().to_vec(), entry.write()?));
             }
         }
@@ -302,7 +349,7 @@ impl Writer<'_> {
     }
 }
 
-/// Adds the places of old answers of one client, until there are [`MAX_REMOVED`].
+/// Adds the keys of [`TIMES_TREE`] of old answers of one client, until there are [`MAX_REMOVED`].
 fn find_old(
     times: &Tree<'_>,
     client: &[u8; 16],
@@ -314,8 +361,7 @@ fn find_old(
     while old.len() < MAX_REMOVED
         && let Some(entry) = range.next_entry()?
     {
-        let key = entry.key().get(24..).ok_or_else(damaged)?;
-        old.push([client, key].concat());
+        old.push(entry.key().to_vec());
     }
     Ok(())
 }

@@ -80,6 +80,7 @@ impl Changes {
                     Once::New(saved.json(&defaults, form, has_role))
                 }
                 Some(Once::New(answer) | Once::Repeated(answer)) => {
+                    let answer = writer.answer_for_client(answer)?;
                     let mut json = start_of(&answer, form, has_role);
                     if answer.had_defaults {
                         json.push_str(r#","defaults_complete":false"#);

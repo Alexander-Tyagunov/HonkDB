@@ -276,14 +276,19 @@ first one in `schema` can still have states, which no program shows.
 ### Saved answers
 
 A client can give a write a random key. The commit of the write then also has an entry in the two trees with the feature
-`saved_answers`. `client` and `key` are 16 bytes each, and the hash of the request has 32. All three are hashes, so
-the file has no token and no key. The time is a big-endian u64, in microseconds from 1970-01-01.
+`saved_answers`. The feature is a required one: **after the first write with a key, an older program without it cannot open the file**, because it
+would not keep the promise to run each write once. The feature stays when all entries are gone.
+
+`client` and `key` are 16 bytes each, and the hash of the request has 32. The first two are the start of a SHA-256. The hash of the
+request is an HMAC-SHA256 with the random key as its secret, so somebody with only the file cannot test guesses of a request. The file has no token
+and no key. The time is a big-endian u64, in microseconds from 1970-01-01.
 
 The answer is JSON after the first 40 bytes of the value: the new ids, the counts, the number of the change, and if the server
-added values. It has no value of a record. The ids are runs of the position of the collection, the first id and the count. A purge
+added values. It has no value of a record. The ids are runs of the number of the collection in the catalog, the first id and the count. A purge
 of a record puts 0 in the place of its id.
 
-An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. Each new entry removes at most 8 that are too old. One
+An entry lives for 70 minutes by the clock of the computer, and `lobster serve` promises 60 to its clients. The 10 minutes are for a clock that jumps
+forward. Each new entry removes at most 8 that are too old. One
 client can have 200,000 entries, and then its next write with a key fails.
 
 ### Index keys

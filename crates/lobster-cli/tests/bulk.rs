@@ -131,40 +131,61 @@ fn a_crash_leaves_all_of_a_load_or_nothing() {
 /// sends the write again with the same key, and it must be there one time.
 #[test]
 fn a_write_with_a_key_survives_a_crash_one_time() {
+    /// So many records make the write long enough to stop it in the middle.
+    const LINES: usize = 500;
+    /// The most rounds until there are enough kills in the middle.
+    const MOST: usize = 120;
     let (dir, db, token) = new_db("key");
     let (mut server, mut address) = start(&db, &[]);
     add_collection(&address, &token);
-    let mut seen = [0; 2];
-    for round in 0..24 {
+    let mut time = Duration::ZERO;
+    // The kills before the first page of the write, those in the middle, and those after the answer.
+    let mut seen = [0; 3];
+    for round in 0..MOST {
+        if round >= 24 && seen[1] >= 3 {
+            break;
+        }
         let key = format!("Idempotency-Key: a-key-only-for-this-test-{round}\r\n");
-        let line = line(round);
+        let lines: Vec<_> = (0..LINES).map(|i| line(round * LINES + i)).collect();
         let (to, body) = if round % 2 == 0 {
-            ("POST /v1/write", format!(r#"{{"changes":[{}]}}"#, line.trim()))
+            ("POST /v1/write", format!(r#"{{"changes":[{}]}}"#, lines.join(",")))
         } else {
-            ("POST /v1/load", format!("{{}}\n{line}"))
+            ("POST /v1/load", format!("{{}}\n{}", lines.concat()))
         };
+        let before = fs::read(&db).unwrap();
         let first = thread::scope(|scope| {
+            let begin = Instant::now();
             let client = scope.spawn(|| send_with(&address, &token, to, &key, &body));
             // The first two rounds wait for the answer, so their writes are there in any case.
-            let answer = (round < 2).then(|| client.join().unwrap());
-            thread::sleep(Duration::from_micros(round as u64 * 500));
-            server.kill().unwrap();
+            let answer = if round < 2 {
+                let answer = client.join().unwrap();
+                time = begin.elapsed();
+                answer
+            } else {
+                thread::sleep(time * (round as u32 % 24) / 20);
+                server.kill().unwrap();
+                client.join().unwrap()
+            };
+            let _ = server.kill();
             server.wait().unwrap();
             answer
         });
+        let is_answered = first.is_some_and(|answer| answer.contains("\"committed\":true"));
+        let has_begun = fs::read(&db).unwrap() != before;
         (server, address) = start(&db, &[]);
         let answer = send_with(&address, &token, to, &key, &body).unwrap();
         assert!(answer.starts_with("HTTP/1.1 200"), "round {round}: {answer}");
         let is_replay = answer.to_lowercase().contains("lobster-replayed: yes");
-        assert!(is_replay || first.is_none(), "round {round}: {answer}");
-        seen[usize::from(is_replay)] += 1;
+        assert!(is_replay || !is_answered, "round {round}: {answer}");
+        seen[if is_answered { 2 } else { usize::from(has_begun) }] += 1;
         server.kill().unwrap();
         server.wait().unwrap();
         lobster(&["check"], &db, &[]);
-        assert_eq!(count(&db), round + 1, "round {round}, a replay: {is_replay}");
+        assert_eq!(count(&db), (round + 1) * LINES, "round {round}, a replay: {is_replay}");
         (server, address) = start(&db, &[]);
     }
-    println!("{} tries were not saved, and {} were", seen[0], seen[1]);
+    println!("kills before, in and after the write: {seen:?}");
+    assert!(seen[1] >= 3, "too few kills in the middle of a write: {seen:?}");
     server.kill().unwrap();
     server.wait().unwrap();
     fs::remove_dir_all(dir).unwrap();

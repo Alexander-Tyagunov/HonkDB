@@ -167,6 +167,45 @@ fn a_purge_leaves_no_id_in_an_answer() {
     }
 }
 
+/// The answer is in the file after the purge, and it must not have the id either.
+#[test]
+fn a_change_can_purge_its_own_new_records() {
+    let db = database(&Disk::default());
+    db.change(|writer| {
+        let mut answer = SavedAnswer::default();
+        for _ in 0..5 {
+            let id = writer.insert_json("items", &serde_json::Map::new())?;
+            writer.add_to_answer(&mut answer, "items", id)?;
+        }
+        for id in [2, 3, 5] {
+            writer.purge("items", id)?;
+        }
+        writer.keep_answer(&key(1, 1), at(0), answer)
+    })
+    .unwrap();
+    let known = db.read().unwrap().known(&key(1, 1), at(0)).unwrap();
+    let Known::Saved(answer) = known else { panic!("{known:?}") };
+    assert_eq!(answer.ids(), [1, 0, 0, 4, 0]);
+    assert_eq!(answer.ids.len(), 4);
+    assert_eq!((count(&db), answers(&db)), (2, 1));
+}
+
+/// A time without its answer is damage. It must not stop the removal of the others.
+#[test]
+fn a_time_without_an_answer_goes_away() {
+    let db = database(&Disk::default());
+    let mut writer = db.write().unwrap();
+    writer.txn.use_feature(Feature::SavedAnswers).unwrap();
+    for i in 0..9 {
+        writer.txn.put(TIMES_TREE, &key(1, i).time(5), &[]).unwrap();
+    }
+    writer.commit().unwrap();
+    for i in 20..22 {
+        save(&db, key(1, i), at(0)).unwrap();
+    }
+    assert_eq!(answers(&db), 2);
+}
+
 #[test]
 fn a_damaged_answer_is_an_error_and_takes_no_memory() {
     let good = Entry { at: 5, request: [1; 32], answer: SavedAnswer::default() }.write().unwrap();
