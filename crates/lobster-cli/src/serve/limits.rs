@@ -46,8 +46,12 @@ pub fn open_size(bytes: usize, values: usize) -> usize {
 pub enum Kind {
     /// Requests from the check of the token to the answer.
     Requests,
-    /// KiB of bodies that arrive. A slow client has only these.
+    /// KiB of bodies that arrive, for the bytes that are here. A slow client has only these.
     Arriving,
+    /// KiB for the rest of a body that found no place in [`Kind::Arriving`].
+    Rest,
+    /// Like [`Kind::Arriving`], for files. The rest of a file needs a place in [`Kind::Transfers`].
+    ArrivingFiles,
     /// KiB of [`open_size`] for complete bodies.
     Open,
     Queries,
@@ -59,7 +63,7 @@ pub enum Kind {
     /// KiB of answers, until the client has them.
     Responses,
 }
-const KINDS: usize = 8;
+const KINDS: usize = 10;
 
 /// The places of one kind.
 struct Room {
@@ -79,15 +83,47 @@ impl Room {
 
 /// The places of one request. They are free after the drop.
 pub struct Place {
-    _own: OwnedSemaphorePermit,
-    _others: Option<OwnedSemaphorePermit>,
-    _all: OwnedSemaphorePermit,
+    own: OwnedSemaphorePermit,
+    others: Option<OwnedSemaphorePermit>,
+    all: OwnedSemaphorePermit,
+}
+
+impl Place {
+    /// Adds places of the same kind and token.
+    fn merge(&mut self, more: Self) {
+        self.own.merge(more.own);
+        if let (Some(others), Some(more)) = (&mut self.others, more.others) {
+            others.merge(more);
+        }
+        self.all.merge(more.all);
+    }
+}
+
+/// The memory for a body, which grows with the bytes that arrive. So a client that only promises
+/// many bytes takes nothing from the others.
+pub struct Growing {
+    is_file: bool,
+    /// The most bytes that this body can have.
+    most: usize,
+    kib: usize,
+    place: Option<Place>,
+    /// With this, the memory is enough for all of the body. One body of a token can have it, so the
+    /// bodies of one token never wait for each other without an end.
+    rest: Option<(OwnedSemaphorePermit, Place)>,
+}
+
+impl Growing {
+    pub fn new(is_file: bool, most: usize) -> Self {
+        Self { is_file, most, kib: 0, place: None, rest: None }
+    }
 }
 
 /// What one token uses now.
 pub struct User {
     is_admin: bool,
     own: [Arc<Semaphore>; KINDS],
+    /// For [`Growing::rest`]: one for requests and one for files.
+    turns: [Arc<Semaphore>; 2],
     bucket: Mutex<Bucket>,
 }
 
@@ -123,13 +159,20 @@ impl Limits {
         let file_places = (memory / 16 / (FILE_WORK + file)).clamp(1, 8);
         // One token has a file on its way, and another one can still send its own.
         let transfers = file_places + 1;
-        let missing = (file_places * FILE_WORK + transfers * file).saturating_sub(memory / 16);
+        let arriving_files = (memory / 64).clamp(8 * MIB, 4 * file);
+        let missing = file_places * FILE_WORK + transfers * file + arriving_files;
+        let missing = missing.saturating_sub(memory / 16);
         let for_queries = for_queries.saturating_sub(missing).max(16 * MIB);
         let query_memory = (for_queries / query_places as u64).min(256 * MIB) as usize;
 
         let kib = |bytes: u64| (bytes / 1024).min(1 << 22) as usize;
         let (request, response) = (MAX_REQUEST / KIB, MAX_RESPONSE / KIB);
-        let arriving = kib(memory / 16).max(4 * request);
+        // Both together have a sixteenth.
+        let arriving = kib(memory / 64 * 3).max(2 * request);
+        let rest = kib(memory / 64).max(2 * request);
+        let arriving_files = kib(arriving_files);
+        // Four tokens can fill the places of the others, but not those of an admin.
+        let quarter = |all: usize| Room::new(all, all / 8 * 7, all / 32 * 7);
         let open = kib(memory / 256 * 3).max(request);
         let responses = kib(memory / 8).max(2 * response);
         let (queries, transfers) = (query_places, transfers as usize);
@@ -137,7 +180,9 @@ impl Limits {
         // In the order of `Kind`.
         let rooms = [
             Room::new(MAX_CONNECTIONS, MAX_CONNECTIONS - 32, MAX_CONNECTIONS / 4),
-            Room::new(arriving, arriving - request, request.max((arriving - request) / 2)),
+            quarter(arriving),
+            Room::new(rest, rest - request, request),
+            quarter(arriving_files),
             Room::new(open + request / 8, open, request.max(open / 2)),
             Room::new(queries, for_others, (for_others - 1).max(1)),
             Room::new(MAX_WRITES, MAX_WRITES - 8, MAX_WRITES / 2),
@@ -173,7 +218,8 @@ impl Limits {
         }
         let bucket = Bucket::new(self.burst(), Instant::now());
         let own = std::array::from_fn(|i| Arc::new(Semaphore::new(self.rooms[i].share)));
-        let user = Arc::new(User { is_admin, own, bucket: Mutex::new(bucket) });
+        let turns = std::array::from_fn(|_| Arc::new(Semaphore::new(1)));
+        let user = Arc::new(User { is_admin, own, turns, bucket: Mutex::new(bucket) });
         users.insert(hash.to_owned(), Arc::clone(&user));
         user
     }
@@ -203,9 +249,47 @@ impl Limits {
                 false => Some(Arc::clone(&room.others).acquire_many_owned(count).await.ok()?),
             };
             let all = Arc::clone(&room.all).acquire_many_owned(count).await.ok()?;
-            Some(Place { _own: own, _others: others, _all: all })
+            Some(Place { own, others, all })
         };
         tokio::time::timeout(WAIT, all).await.ok()?
+    }
+
+    /// Takes places only when they are free now.
+    fn try_take(&self, user: &User, kind: Kind, count: usize) -> Option<Place> {
+        let count = u32::try_from(count).ok()?;
+        let room = &self.rooms[kind as usize];
+        let take = |places: &Arc<Semaphore>| Arc::clone(places).try_acquire_many_owned(count).ok();
+        let own = take(&user.own[kind as usize])?;
+        let others = if user.is_admin { None } else { Some(take(&room.others)?) };
+        Some(Place { own, others, all: take(&room.all)? })
+    }
+
+    /// Makes the memory of a body enough for `bytes`. It can wait. Returns `false` when there is no
+    /// place for them.
+    pub async fn grow(&self, user: &User, growing: &mut Growing, bytes: usize) -> bool {
+        let kib = bytes.div_ceil(KIB);
+        if kib <= growing.kib || growing.rest.is_some() {
+            return true;
+        }
+        let is_file = growing.is_file;
+        let kind = if is_file { Kind::ArrivingFiles } else { Kind::Arriving };
+        if let Some(more) = self.try_take(user, kind, kib - growing.kib) {
+            match &mut growing.place {
+                Some(place) => place.merge(more),
+                None => growing.place = Some(more),
+            }
+            growing.kib = kib;
+            return true;
+        }
+        let turn = Arc::clone(&user.turns[usize::from(is_file)]).acquire_owned();
+        let Ok(Ok(turn)) = tokio::time::timeout(WAIT, turn).await else { return false };
+        let rest = if is_file {
+            self.take(user, Kind::Transfers, 1).await
+        } else {
+            self.take_bytes(user, Kind::Rest, growing.most).await
+        };
+        growing.rest = rest.map(|rest| (turn, rest));
+        growing.rest.is_some()
     }
 
     /// Takes places for bytes, in KiB.
@@ -296,7 +380,8 @@ mod tests {
             let user = |name: &str| limits.user(name, name == "admin");
             for (kind, one) in [
                 (Kind::Requests, 1),
-                (Kind::Arriving, MAX_REQUEST / KIB),
+                (Kind::Arriving, 64),
+                (Kind::ArrivingFiles, 64),
                 (Kind::Writes, 1),
                 (Kind::Transfers, 1),
                 (Kind::Queries, 1),
@@ -319,6 +404,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Bodies of one token that arrive at the same time all find memory, one after the other.
+    #[tokio::test(start_paused = true)]
+    async fn large_bodies_of_one_token_do_not_block_each_other() {
+        for (is_file, most) in [(false, MAX_REQUEST), (true, MAX_FILE)] {
+            let limits = Arc::new(Limits::new(256 * MIB));
+            let bodies = (0..8).map(|_| {
+                let limits = Arc::clone(&limits);
+                tokio::spawn(async move {
+                    let user = limits.user("a", false);
+                    let mut growing = Growing::new(is_file, most);
+                    for part in 1..=16 {
+                        assert!(limits.grow(&user, &mut growing, most / 16 * part).await);
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+            });
+            for body in bodies.collect::<Vec<_>>() {
+                body.await.unwrap();
+            }
+        }
+    }
+
+    /// Bodies that only started take almost nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_promise_of_bytes_takes_no_memory() {
+        let limits = Limits::new(256 * MIB);
+        let mut open = Vec::new();
+        for i in 0..400 {
+            let mut growing = Growing::new(i % 2 == 0, MAX_FILE);
+            assert!(limits.grow(&limits.user(&format!("{}", i % 4), false), &mut growing, 1).await);
+            open.push(growing);
+        }
+        let start = tokio::time::Instant::now();
+        for (is_file, most) in [(false, MAX_REQUEST), (true, MAX_FILE)] {
+            let mut growing = Growing::new(is_file, most);
+            assert!(limits.grow(&limits.user("other", false), &mut growing, most).await);
+        }
+        assert_eq!(start.elapsed(), Duration::ZERO);
     }
 
     #[test]

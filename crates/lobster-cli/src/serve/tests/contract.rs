@@ -143,27 +143,39 @@ async fn an_error_has_values_only_on_request() {
 }
 
 /// A client that uploads slowly has only its own share of the memory.
+/// Several tokens promise large bodies and send almost nothing. Another token must not notice it.
 #[tokio::test(flavor = "multi_thread")]
-async fn slow_uploads_of_one_token_do_not_stop_the_others() {
+async fn slow_uploads_of_some_tokens_do_not_stop_the_others() {
     let server = Server::start().await;
-    let mut open = Vec::new();
-    for _ in 0..40 {
-        let mut stream = server.connect().await;
-        let head = format!(
-            "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Content-Length: 4194304\r\n\r\n{{",
-            server.login(Role::Read)
-        );
-        stream.write_all(head.as_bytes()).await.unwrap();
-        open.push(stream);
+    add_paper(&server.db);
+    let path = server.dir.join("shop.lobster");
+    let slow = ["a", "b", "c", "d"]
+        .map(|name| token::add(&path, name, Role::Write, None, Some(1)).unwrap());
+    let file = "/v1/file?collection=papers&id=1&field=scan";
+    for (method, path, size) in
+        [("POST", "/v1/query", 4 << 20), ("POST", "/mcp", 4 << 20), ("PUT", file, MAX_FILE)]
+    {
+        let mut open = Vec::new();
+        for i in 0..100 {
+            let mut stream = server.connect().await;
+            let head = format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\n\
+                 Lobster-File-Name: a.txt\r\nContent-Length: {size}\r\n\r\n{{",
+                slow[i % slow.len()]
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            open.push(stream);
+        }
+        sleep(Duration::from_millis(100)).await;
+        for role in [Role::Write, Role::Admin] {
+            let start = Instant::now();
+            let query = server.send(role, "POST", "/v1/query", r#"{"query": "items"}"#).await;
+            let saved = server.send(role, "PUT", file, "small").await;
+            assert_eq!((query.0, saved.0), (200, 200), "{path} {role:?}");
+            let time = start.elapsed();
+            assert!(time < Duration::from_millis(700), "{path} {role:?} {time:?}");
+        }
     }
-    sleep(Duration::from_millis(100)).await;
-    let query = r#"{"query": "items"}"#;
-    for role in [Role::Write, Role::Admin] {
-        let start = Instant::now();
-        assert_eq!(server.send(role, "POST", "/v1/query", query).await.0, 200);
-        assert!(start.elapsed() < Duration::from_millis(500), "{role:?}");
-    }
-    drop(open);
     server.stop().await;
 }
 

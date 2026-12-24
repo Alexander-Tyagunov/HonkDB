@@ -492,7 +492,7 @@ Until the value formats are the same, the tools write `int`, `decimal`, `money` 
 | Limit | Value | Error |
 | --- | --- | --- |
 | A body | 4 MiB; a message to `/mcp` 1 MiB; a file 25 MiB; a load up to 256 MiB | 413 |
-| The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). 10 s without a new byte | 408 |
+| The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
 | An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |

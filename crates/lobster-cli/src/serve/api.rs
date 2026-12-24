@@ -150,7 +150,7 @@ impl App {
 
     /// Answers a request that passed all checks.
     pub async fn run(self: Arc<Self>, route: Route, ready: Ready) -> Step<Reply> {
-        let Ready { parts, body, held, user, client } = ready;
+        let Ready { parts, body, held, file, user, client } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
@@ -247,7 +247,7 @@ impl App {
                 .await
             }
             Route::PutFile => {
-                let places = (held, take(Kind::Files).await?, take(Kind::Queries).await?);
+                let places = (file, take(Kind::Files).await?, take(Kind::Queries).await?);
                 self.blocking(places, move |app| {
                     let place = address(&parts)?;
                     let file = files::from_request(&parts.headers, &body);

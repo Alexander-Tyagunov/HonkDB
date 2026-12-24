@@ -16,7 +16,7 @@ use lobster_core::{MAX_FILE, Timestamp};
 use super::api::App;
 use super::errors::{self, Code, wants_values};
 use super::held::Held;
-use super::limits::{self, Kind, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
+use super::limits::{self, Growing, Kind, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
@@ -27,8 +27,9 @@ use crate::token::{Role, Token};
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 /// The time for the body of a request with a file.
 const FILE_TIME: Duration = Duration::from_secs(120);
-/// The time for the next bytes of a body.
-const QUIET_TIME: Duration = Duration::from_secs(10);
+/// In this time, a body must bring [`MIN_PART`] or its end.
+const PART_TIME: Duration = Duration::from_secs(10);
+const MIN_PART: usize = 32 << 10;
 /// What the server takes of a body that it refused, so that the client can read the answer.
 const MAX_REST: usize = 32 << 20;
 const REST_TIME: Duration = Duration::from_secs(5);
@@ -47,8 +48,10 @@ pub struct Peer {
 pub struct Ready {
     pub parts: Parts,
     pub body: Bytes,
-    /// The memory for the body, or the place for a file on its way.
+    /// The memory for the body.
     pub held: Option<Place>,
+    /// The memory for a file.
+    pub file: Option<Growing>,
     pub user: Option<Arc<User>>,
     pub client: Option<Client>,
 }
@@ -211,8 +214,8 @@ async fn check_and_run(
         client = Some(Client { author, role, token: Some(Arc::new(token)), cancel });
     }
     let user = seen.user.clone();
-    let (bytes, held) = read_body(app, route, body, user.as_deref()).await?;
-    let ready = Ready { parts, body: bytes, held, user, client };
+    let (bytes, held, file) = read_body(app, route, body, user.as_deref()).await?;
+    let ready = Ready { parts, body: bytes, held, file, user, client };
     // A client that goes away must not stop a request halfway: its place would be free too early.
     let app = Arc::clone(app);
     let task = tokio::spawn(async move {
@@ -263,12 +266,12 @@ async fn read_body(
     route: Route,
     slot: &mut Option<Incoming>,
     user: Option<&User>,
-) -> Step<(Bytes, Option<Place>)> {
+) -> Step<(Bytes, Option<Place>, Option<Growing>)> {
     let Some(body) = slot.as_mut() else { return Err(Reply::crashed()) };
     // Without this check, a client without a token could take the memory for all requests.
     let Some(user) = user.filter(|_| route.has_body()) else {
         if body.is_end_stream() {
-            return Ok((Bytes::new(), None));
+            return Ok((Bytes::new(), None, None));
         }
         return Err(Reply::error(Code::REQUEST_TOO_LARGE, "this request has no body"));
     };
@@ -293,31 +296,38 @@ async fn read_body(
     if size.lower() > max as u64 {
         return Err(too_large());
     }
-    // Without a length in the head, reserve the maximum.
     let most = size.upper().map_or(max, |n| n.min(max as u64) as usize);
-    let arriving = if is_file {
-        app.limits.take(user, Kind::Transfers, 1).await
-    } else {
-        app.limits.take_bytes(user, Kind::Arriving, most).await
-    };
-    let arriving = arriving.ok_or_else(Reply::busy)?;
-    let read = async {
-        let mut bytes = Vec::with_capacity(size.exact().map_or(0, |n| n as usize));
-        loop {
-            let frame = tokio::time::timeout(QUIET_TIME, body.frame()).await;
-            let Some(frame) = frame.map_err(|_| late())? else { return Ok(bytes) };
-            let broken = |_| Reply::error(Code::INVALID_REQUEST, "the body is not complete");
-            let Ok(data) = frame.map_err(broken)?.into_data() else { continue };
-            if bytes.len() + data.len() > most {
-                return Err(too_large());
-            }
-            bytes.extend_from_slice(&data);
+    let mut memory = Growing::new(is_file, most);
+    // The system gives the memory of this list only when the bytes arrive.
+    let mut bytes = Vec::with_capacity(size.exact().map_or(0, |n| n as usize));
+    let mut end = tokio::time::Instant::now() + time;
+    let mut part_end = tokio::time::Instant::now() + PART_TIME;
+    let mut part_start = 0;
+    loop {
+        let frame = tokio::time::timeout_at(part_end.min(end), body.frame()).await;
+        let Some(frame) = frame.map_err(|_| late())? else { break };
+        let broken = |_| Reply::error(Code::INVALID_REQUEST, "the body is not complete");
+        let Ok(data) = frame.map_err(broken)?.into_data() else { continue };
+        let len = bytes.len() + data.len();
+        if len > most {
+            return Err(too_large());
         }
-    };
-    let bytes = tokio::time::timeout(time, read).await.map_err(|_| late())??;
+        let wait = tokio::time::Instant::now();
+        if !app.limits.grow(user, &mut memory, len).await {
+            return Err(Reply::busy());
+        }
+        // The client is not late when it waited for the server.
+        let now = tokio::time::Instant::now();
+        end += now - wait;
+        part_end += now - wait;
+        bytes.extend_from_slice(&data);
+        if len - part_start >= MIN_PART {
+            (part_start, part_end) = (len, now + PART_TIME);
+        }
+    }
     *slot = None;
     if is_file {
-        return Ok((bytes.into(), Some(arriving)));
+        return Ok((bytes.into(), None, Some(memory)));
     }
     // Only a complete request gets the memory that its JSON needs.
     let size = if route == Route::Mcp {
@@ -326,7 +336,7 @@ async fn read_body(
         limits::open_size(bytes.len(), errors::check(&bytes)?)
     };
     let open = app.limits.take_bytes(user, Kind::Open, size).await;
-    Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?)))
+    Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?), None))
 }
 
 fn late() -> Reply {

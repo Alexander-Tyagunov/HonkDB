@@ -356,7 +356,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | --- | --- |
 | Connections | 512, and 256 from one address. For IPv6, a /64 network is one address |
 | Time for the head of a request, a TLS handshake, or an idle connection | 10 s |
-| Time for the body of a request | 30 s, and 120 s for a file |
+| Time for the body of a request | 30 s, and 120 s for a file. In each 10 s, 32 KiB or the end of the body must arrive |
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
