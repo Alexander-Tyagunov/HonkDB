@@ -184,8 +184,8 @@ Each error is an `*Error` and has one kind. Compare the kind with `errors.Is`:
 - `ServerMessage()` and `ServerHint()` return the text of the server. It can have names of collections, fields and
   choices, and names from your request. Do not log it, and do not show it to other people.
 
-A log with `fmt` or `log/slog` shows only a summary of a query, a record or a result. **JSON shows the values.** So a log
-that writes your own struct as JSON also writes a `Result` in it.
+A log with `fmt` or `log/slog` shows only a summary of a query, a record or a result. **JSON shows the values.** So a
+log that writes your own struct as JSON also writes a `Result` in it.
 
 ## Connection
 
