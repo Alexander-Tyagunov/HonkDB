@@ -92,7 +92,10 @@ pub(super) fn unify(left: Typed, right: Typed, span: &Span, zone: Zone) -> Resul
     } else if a == "string" || b == "string" {
         error = error.hint(match a == b || a.starts_with("link") || b.starts_with("link") {
             true => "a link is an id; compare a field of it: customer.name = \"Ada\"",
-            false => "use quotes for text, and no quotes for numbers, true and false",
+            false => {
+                "use quotes for text, and no quotes for numbers, true and false; in params, give the \
+                 type: {\"type\": \"int\", \"value\": \"7\"}"
+            }
         });
     }
     Err(error.at(span.clone()))
