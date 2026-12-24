@@ -22,8 +22,8 @@ type Decimal struct {
 func ParseDecimal(text string) (Decimal, error) {
 	digits, isNegative := strings.CutPrefix(text, "-")
 	whole, part, hasPoint := strings.Cut(digits, ".")
-	if !isDigits(whole) || hasPoint && !isDigits(part) || len(whole) > 30 || len(part) > 9 {
-		return Decimal{}, refuse("a decimal has at most 30 digits before the point and 9 after it")
+	if !isDigits(whole) || hasPoint && !isDigits(part) || len(whole) > 29 || len(part) > 9 {
+		return Decimal{}, refuse("a decimal has at most 29 digits before the point and 9 after it")
 	}
 	whole, part = strings.TrimLeft(whole, "0"), strings.TrimRight(part, "0")
 	if whole == "" && part == "" {
@@ -77,13 +77,13 @@ func (d Date) String() string { return fmt.Sprintf("%04d-%02d-%02d", d.Year, int
 
 // Appointment is a local time with its own time zone.
 type Appointment struct {
-	// Local is what a clock on the wall shows, such as "2027-05-03T09:00:00".
+	// Local is what a clock on the wall shows, such as "2027-05-03T09:00".
 	Local string
 	// Zone is a name such as "Europe/Paris".
 	Zone string
 }
 
-// String returns the appointment as 2027-05-03T09:00:00[Europe/Paris].
+// String returns the appointment as 2027-05-03T09:00[Europe/Paris].
 func (a Appointment) String() string { return a.Local + "[" + a.Zone + "]" }
 
 func parseAppointment(text string) (Appointment, bool) {

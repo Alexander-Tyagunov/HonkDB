@@ -128,3 +128,26 @@ func TestSDK01_NoPlainTextOnATLSClient(t *testing.T) {
 	_, err := newClient(t, strings.Replace(server.URL, "http:", "https:", 1)).Describe(t.Context())
 	checkError(t, "plain server", err, ErrConnection)
 }
+
+// TestSDK03_NameLocalhost has https, where the name must stay for the check of the certificate.
+func TestSDK03_NameLocalhost(t *testing.T) {
+	trusted := newAuthority(t)
+	for name, isGood := range map[string]bool{"localhost": true, "a.localhost": false} {
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.Host, "localhost:") {
+				t.Errorf("the header Host is %q", r.Host)
+			}
+			answerText(w, "ok")
+		}))
+		der, key := sign(t, &x509.Certificate{DNSNames: []string{name}}, &trusted)
+		server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+		server.Config.ErrorLog = log.New(io.Discard, "", 0)
+		server.StartTLS()
+		_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
+		_, err := newClient(t, "https://localhost:"+port, WithRootCAs(trusted.pem)).Describe(t.Context())
+		if isGood != (err == nil) {
+			t.Errorf("a certificate for %s gave %v", name, err)
+		}
+		server.Close()
+	}
+}

@@ -19,11 +19,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -97,7 +95,7 @@ func WithRootCAs(pem []byte) Option {
 }
 
 // New makes a client. It does not connect yet. The address is https://HOST[:PORT], or http:// with
-// 127.0.0.1 or [::1]. The name localhost is 127.0.0.1.
+// 127.0.0.1 or [::1]. For http, the name localhost is 127.0.0.1.
 func New(address, token string, options ...Option) (*Client, error) {
 	scheme, host, err := parseAddress(address)
 	if err != nil {
@@ -129,26 +127,35 @@ func (c *Client) Describe(ctx context.Context) (string, error) {
 
 // Query runs a query.
 func (c *Client) Query(ctx context.Context, query Query) (*Result, error) {
-	if len(query.Params) > 0 {
-		return nil, ErrParamsNotSupported
-	}
 	if query.MaxRows < 0 {
 		return nil, refuse("MaxRows must not be negative")
 	}
 	request := map[string]any{"query": query.Text}
+	if len(query.Params) > 0 {
+		params, err := encodeParams(query.Params)
+		if err != nil {
+			return nil, err
+		}
+		request["params"] = params
+	}
 	if query.MaxRows > 0 {
 		request["max_rows"] = query.MaxRows
 	}
 	if query.Zone != "" {
 		request["zone"] = query.Zone
 	}
-	body, err := c.postJSON(ctx, call{
+	got, err := c.postJSON(ctx, call{
 		op: "query", path: "/v1/query", isRead: true, canRepeat: true,
 	}, request)
 	if err != nil {
 		return nil, err
 	}
-	return decodeResult(body)
+	result, err := decodeResult(got.body)
+	if err != nil {
+		return nil, err
+	}
+	result.RequestID = got.requestID()
+	return result, nil
 }
 
 // Write saves all changes, or none of them. It returns when they are on the disk. options can be nil.
@@ -159,7 +166,7 @@ func (c *Client) Write(
 	if err != nil {
 		return nil, err
 	}
-	body, err := c.postJSON(ctx, call{op: "write", path: "/v1/write"}, request)
+	got, err := c.postJSON(ctx, call{op: "write", path: "/v1/write"}, request)
 	if err != nil {
 		return nil, err
 	}
@@ -167,17 +174,29 @@ func (c *Client) Write(
 		Committed   bool            `json:"committed"`
 		InsertedIDs json.RawMessage `json:"inserted_ids"`
 		Change      int64           `json:"change"`
+		Types       json.RawMessage `json:"types"`
 		Defaults    json.RawMessage `json:"defaults"`
+		IsComplete  *bool           `json:"defaults_complete"`
 		Triggers    json.RawMessage `json:"triggers"`
 	}
-	if decode("write", body, &answer) != nil || !answer.Committed {
+	if decode("write", got.body, &answer) != nil || !answer.Committed {
 		return nil, unknown(notLobster("write"))
 	}
-	ids, ok := list[int64](answer.InsertedIDs, len(changes))
-	if !ok {
+	saved := &WriteResult{
+		Change: answer.Change, Triggers: answer.Triggers, RequestID: got.requestID(),
+		AreDefaultsCut: answer.IsComplete != nil && !*answer.IsComplete,
+	}
+	ids, hasIDs := list(answer.InsertedIDs, len(changes), readInt)
+	records, hasTypes := newRecordReader(answer.Types)
+	hasDefaults := true
+	if answer.Defaults != nil {
+		saved.Defaults, hasDefaults = list(answer.Defaults, len(changes), records.defaults)
+	}
+	if !hasIDs || !hasTypes || !hasDefaults {
 		return nil, unknown(notLobster("write"))
 	}
-	return &WriteResult{ids, answer.Change, answer.Defaults, answer.Triggers}, nil
+	saved.InsertedIDs = ids
+	return saved, nil
 }
 
 // DryRun checks the changes and shows what they would do. It saves nothing. options can be nil.
@@ -188,26 +207,28 @@ func (c *Client) DryRun(
 	if err != nil {
 		return nil, err
 	}
-	body, err := c.postJSON(ctx, call{op: "dry run", path: "/v1/write", isRead: true}, request)
+	got, err := c.postJSON(ctx, call{op: "dry run", path: "/v1/write", isRead: true}, request)
 	if err != nil {
 		return nil, err
 	}
 	var answer struct {
 		Committed bool            `json:"committed"`
 		DryRun    bool            `json:"dry_run"`
+		Types     json.RawMessage `json:"types"`
 		Records   json.RawMessage `json:"records"`
 		More      int64           `json:"more"`
 		Triggers  json.RawMessage `json:"triggers"`
 	}
-	if decode("dry run", body, &answer) != nil || answer.Committed || !answer.DryRun {
+	if decode("dry run", got.body, &answer) != nil || answer.Committed || !answer.DryRun {
 		// This server perhaps does not know dry_run, and saved the changes.
 		return nil, unknown(notLobster("dry run"))
 	}
-	records, ok := list[RecordChange](answer.Records, maxEntries)
-	if !ok {
+	reader, hasTypes := newRecordReader(answer.Types)
+	records, ok := list(answer.Records, maxEntries, reader.change)
+	if !ok || !hasTypes {
 		return nil, notLobster("dry run")
 	}
-	return &DryRunResult{records, answer.More, answer.Triggers}, nil
+	return &DryRunResult{records, answer.More, answer.Triggers, got.requestID()}, nil
 }
 
 func writeRequest(changes []Change, options *WriteOptions, isDryRun bool) (map[string]any, error) {
@@ -247,67 +268,63 @@ func (c *Client) History(ctx context.Context, part HistoryRequest) (*History, er
 			request[name] = number
 		}
 	}
-	body, err := c.postJSON(ctx, call{
+	got, err := c.postJSON(ctx, call{
 		op: "history", path: "/v1/history", isRead: true, canRepeat: true,
 	}, request)
 	if err != nil {
 		return nil, err
 	}
-	if part.Change > 0 {
-		var answer struct {
-			HistoryEntry
-			States json.RawMessage `json:"states"`
-			More   int64           `json:"more"`
-		}
-		if err := decode("history", body, &answer); err != nil {
-			return nil, err
-		}
-		states, ok := list[RecordChange](answer.States, maxEntries)
-		if !ok {
-			return nil, notLobster("history")
-		}
-		return &History{[]HistoryEntry{answer.HistoryEntry}, states, answer.More}, nil
-	}
 	var answer struct {
+		Types   json.RawMessage `json:"types"`
 		Changes json.RawMessage `json:"changes"`
+		States  json.RawMessage `json:"states"`
 		More    int64           `json:"more"`
 	}
-	if err := decode("history", body, &answer); err != nil {
+	if err := decode("history", got.body, &answer); err != nil {
 		return nil, err
 	}
-	changes, ok := list[HistoryEntry](answer.Changes, maxEntries)
-	if !ok {
+	reader, hasTypes := newRecordReader(answer.Types)
+	history := &History{More: answer.More, RequestID: got.requestID()}
+	ok, isEntry := false, true
+	if part.Change > 0 {
+		var entry HistoryEntry
+		entry, isEntry = reader.entry("", got.body)
+		history.Changes = []HistoryEntry{entry}
+		history.Records, ok = list(answer.States, maxEntries, reader.change)
+	} else {
+		history.Changes, ok = list(answer.Changes, maxEntries, func(raw []byte) (HistoryEntry, bool) {
+			return reader.entry(part.Collection, raw)
+		})
+	}
+	if !ok || !hasTypes || !isEntry {
 		return nil, notLobster("history")
 	}
-	return &History{Changes: changes, More: answer.More}, nil
+	return history, nil
 }
 
 // UploadFile saves a file in a record that exists. It returns the number of the change in the history,
-// or 0 when the database keeps none.
-//
-// This call can change: the server takes the name of the file in the address now, and a proxy can write
-// addresses to its log.
+// as [WriteResult.Change].
 func (c *Client) UploadFile(ctx context.Context, place FilePlace, file NewFile) (int64, error) {
 	query, err := placeQuery(place)
 	if err != nil {
 		return 0, err
 	}
-	if !isFileName(file.Name) {
+	if !isNewFileName(file.Name) {
 		return 0, refuse("the name of the file is not valid")
 	}
 	if len(file.Content) > maxFile {
 		return 0, refuse("a file can have at most 25 MiB")
 	}
-	query.Set("name", file.Name)
+	// The server takes the type from the name when it gets this one.
+	kind := typeFile
 	if file.Type != "" {
-		if !isPlain(file.Type) {
+		if kind = file.Type; !isMediaType(kind) {
 			return 0, refuse("the media type is not valid")
 		}
-		query.Set("type", file.Type)
 	}
 	answer, err := c.calls.do(ctx, call{
 		op: "upload", method: http.MethodPut, path: "/v1/file", query: query, body: file.Content,
-		sends: typeFile, want: typeJSON, max: maxResponse, isFile: true,
+		fileName: encodeFileName(file.Name), sends: kind, want: typeJSON, max: maxResponse, isFile: true,
 	})
 	if err != nil {
 		return 0, err
@@ -336,11 +353,11 @@ func (c *Client) DownloadFile(ctx context.Context, place FilePlace) (*File, erro
 	if err != nil {
 		return nil, err
 	}
-	_, parts, err := mime.ParseMediaType(answer.header.Get("Content-Disposition"))
-	if err != nil || !isFileName(parts["filename"]) {
+	name, err := url.PathUnescape(downloadName(answer.header))
+	if err != nil || !isFileName(name) {
 		return nil, protocolError("download", "the answer has no valid file name")
 	}
-	return &File{parts["filename"], answer.body}, nil
+	return &File{name, answer.body, answer.requestID()}, nil
 }
 
 func placeQuery(place FilePlace) (url.Values, error) {
@@ -352,11 +369,6 @@ func placeQuery(place FilePlace) (url.Values, error) {
 		"id":         {strconv.FormatInt(place.ID, 10)},
 		"field":      {place.Field},
 	}, nil
-}
-
-// isFileName refuses names that could be a path when somebody saves the file.
-func isFileName(name string) bool {
-	return isPlain(name) && !strings.ContainsAny(name, `/\:`) && strings.Trim(name, " .") != ""
 }
 
 // Backup makes a complete copy on the server. It needs a token with the role admin.
@@ -371,6 +383,7 @@ func (c *Client) Backup(ctx context.Context) (*Backup, error) {
 	if decode("backup", answer.body, &backup) != nil || backup.File == "" {
 		return nil, unknown(notLobster("backup"))
 	}
+	backup.RequestID = answer.requestID()
 	return &backup, nil
 }
 
@@ -396,27 +409,29 @@ func (c *Client) Ready(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-func (c *Client) postJSON(ctx context.Context, call call, request map[string]any) ([]byte, error) {
+func (c *Client) postJSON(ctx context.Context, call call, request map[string]any) (answer, error) {
 	if !isText(request) {
-		return nil, refuse("a text is not valid UTF-8")
+		return answer{}, refuse("a text is not valid UTF-8")
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		// The error of the library can have a part of a value.
-		return nil, refuse("the request is not valid JSON")
+		return answer{}, refuse("the request is not valid JSON")
 	}
 	if len(body) > maxRequest {
-		return nil, refuse("a request can have at most 4 MiB")
+		return answer{}, refuse("a request can have at most 4 MiB")
+	}
+	if !isShallow(body, maxRequestDepth) {
+		return answer{}, refuse("a value has too many levels")
 	}
 	call.method, call.body, call.max = http.MethodPost, body, maxResponse
 	call.sends, call.want = typeJSON, typeJSON
-	answer, err := c.calls.do(ctx, call)
-	return answer.body, err
+	return c.calls.do(ctx, call)
 }
 
 // decode reads JSON. The error does not have a part of it.
 func decode(op string, body []byte, into any) error {
-	if !utf8.Valid(body) || !isShallow(body) || json.Unmarshal(body, into) != nil {
+	if !utf8.Valid(body) || !isShallow(body, maxAnswerDepth) || json.Unmarshal(body, into) != nil {
 		return notLobster(op)
 	}
 	return nil

@@ -46,6 +46,10 @@ func parseAddress(text string) (scheme, host string, err error) {
 		if !isLoopbackHost(name) {
 			return "", "", refuseConfig("plain http is only for this computer. Use https")
 		}
+		// With plain http, this name is always this address, without a lookup.
+		if strings.EqualFold(name, "localhost") {
+			name = "127.0.0.1"
+		}
 		if port == "" {
 			port = "80"
 		}
@@ -70,17 +74,18 @@ func isHost(name string) bool {
 	return name != "" && len(name) <= 253
 }
 
-// isLoopbackHost accepts only 127.0.0.0/8, ::1 and localhost, each in its usual form.
+// isLoopbackHost accepts only 127.0.0.0/8, ::1 and localhost, each in its usual form. A name with more, such
+// as "localhost." or "a.localhost", needs a lookup, so it is not one of them.
 func isLoopbackHost(name string) bool {
-	if name == "localhost" {
+	if strings.EqualFold(name, "localhost") {
 		return true
 	}
 	ip, err := netip.ParseAddr(name)
 	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.IsLoopback()
 }
 
-// newDialer returns the function that makes connections. With onlyLoopback, localhost is 127.0.0.1 without
-// a lookup of the name, and each address is checked before the connection.
+// newDialer returns the function that makes connections. With onlyLoopback, it checks each address before
+// the connection.
 func newDialer(timeout time.Duration, onlyLoopback bool) func(context.Context, string, string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: keepAliveProbe}
 	if !onlyLoopback {
@@ -93,12 +98,7 @@ func newDialer(timeout time.Duration, onlyLoopback bool) func(context.Context, s
 		}
 		return nil
 	}
-	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		if port, isLocalhost := strings.CutPrefix(address, "localhost:"); isLocalhost {
-			address = "127.0.0.1:" + port
-		}
-		return dialer.DialContext(ctx, network, address)
-	}
+	return dialer.DialContext
 }
 
 func checkToken(token string) error {

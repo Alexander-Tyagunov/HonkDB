@@ -8,8 +8,12 @@ import (
 	"unicode/utf8"
 )
 
-// maxDepth is more than the server can store, and far below what fills a stack.
-const maxDepth = 160
+const (
+	// maxRequestDepth is the limit of the server.
+	maxRequestDepth = 64
+	// An answer has the values of a request inside its own lists and objects.
+	maxAnswerDepth = 128
+)
 
 func encodeChange(change Change) (map[string]any, error) {
 	if change.op == "" {
@@ -36,7 +40,7 @@ func encodeChange(change Change) (map[string]any, error) {
 // encodeValue returns a value that the JSON library writes without a loss. An error has the name of the
 // type and never the value.
 func encodeValue(value any, depth int) (any, error) {
-	if depth > maxDepth {
+	if depth > maxRequestDepth {
 		return nil, refuse("a value has too many levels")
 	}
 	switch v := value.(type) {
@@ -73,12 +77,15 @@ func encodeValue(value any, depth int) (any, error) {
 		}
 		return v.Format("2006-01-02T15:04:05.999999Z"), nil
 	case json.RawMessage:
-		if !isShallow(v) || !json.Valid(v) {
-			return nil, refuse("a json.RawMessage is not valid JSON")
+		if !isShallow(v, maxRequestDepth) || !json.Valid(v) {
+			return nil, refuse("a json.RawMessage is not valid JSON, or it has too many levels")
+		}
+		if !hasUniqueNames(v) {
+			return nil, refuse("an object in a json.RawMessage has a name twice")
 		}
 		return v, nil
 	case NewFile:
-		if !isFileName(v.Name) {
+		if !isNewFileName(v.Name) {
 			return nil, refuse("the name of the file is not valid")
 		}
 		// The library writes []byte as base64, but nil as null.
@@ -138,7 +145,7 @@ func isText(value any) bool {
 }
 
 // isShallow returns false for JSON with too many levels. The library permits 10,000.
-func isShallow(data []byte) bool {
+func isShallow(data []byte, maxDepth int) bool {
 	depth, isInText := 0, false
 	for i := 0; i < len(data); i++ {
 		switch c := data[i]; {
@@ -156,4 +163,22 @@ func isShallow(data []byte) bool {
 		}
 	}
 	return true
+}
+
+// hasUniqueNames is for valid JSON. Two programs can read a name that is there twice in different ways, so
+// a check of one says nothing about what the other one saves.
+func hasUniqueNames(raw []byte) bool {
+	switch raw[afterSpace(raw, 0)] {
+	case '{':
+		seen := map[string]bool{}
+		return members(raw, func(name string, value []byte) bool {
+			isNew := !seen[name]
+			seen[name] = true
+			return isNew && hasUniqueNames(value)
+		})
+	case '[':
+		return items(raw, hasUniqueNames)
+	default:
+		return true
+	}
 }

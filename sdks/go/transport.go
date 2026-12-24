@@ -14,6 +14,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -65,6 +66,7 @@ type call struct {
 	query            url.Values
 	body             []byte
 	sends, want      string
+	fileName         string
 	max              int64
 	isFile           bool
 	// isRead: it changes nothing, so a lost answer is not an unknown outcome.
@@ -78,6 +80,17 @@ type call struct {
 type answer struct {
 	header http.Header
 	body   []byte
+}
+
+func (a answer) requestID() string { return requestID(a.header) }
+
+// requestID returns nothing for a text of another form, because it can come into a log.
+func requestID(header http.Header) string {
+	id := header.Get("Lobster-Request-Id")
+	if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
+		return ""
+	}
+	return id
 }
 
 // do sends a call, and sends a read again after an error that can go away.
@@ -155,6 +168,9 @@ func (t *transport) once(ctx context.Context, call call) (_ answer, again time.D
 	if call.sends != "" {
 		request.Header.Set("Content-Type", call.sends)
 	}
+	if call.fileName != "" {
+		request.Header.Set("Lobster-File-Name", call.fileName)
+	}
 	if !call.isPublic {
 		t.authorize(request.Header)
 	}
@@ -166,6 +182,9 @@ func (t *transport) once(ctx context.Context, call call) (_ answer, again time.D
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return refused(call, response)
+	}
+	if !isFromAPI(response.Header) {
+		return fail(-1, protocolError(call.op, notFromAPI))
 	}
 	kind, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil || kind != call.want || response.Header.Get("Content-Encoding") != "" {
@@ -200,27 +219,40 @@ func readAll(response *http.Response, max int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(response.Body, max+1))
 }
 
+const notFromAPI = "the answer does not come from the API of LobsterDB"
+
+// isFromAPI is false for an answer of a proxy, and of the HTTP library of the server.
+func isFromAPI(header http.Header) bool {
+	version := header["Lobster-Api-Version"]
+	return len(version) == 1 && version[0] == "1"
+}
+
 // refused makes the error for a status other than 200.
 func refused(call call, response *http.Response) (answer, time.Duration, *Error) {
 	status := response.StatusCode
-	failed := &Error{Kind: kindOf(status), Op: call.op, Status: status}
+	failed := &Error{Kind: kindOf(status), Op: call.op, Status: status, reason: notFromAPI}
 	// Below 400 there is no error in the body. After 101, the body is the connection itself: it has no
 	// end, and the context does not stop it.
-	if status >= 400 {
+	if status >= 400 && isFromAPI(response.Header) {
 		body, err := io.ReadAll(io.LimitReader(response.Body, maxErrorBody+1))
 		if err == nil && len(body) <= maxErrorBody {
-			failed.details = parseError(body)
+			failed.addDetails(body)
 		}
+		failed.RequestID = requestID(response.Header)
 	}
-	// With these, the server refused the request before it saved something. A proxy can send 408
-	// after it passed the request on.
-	isClear := status >= 400 && status < 500 && status != http.StatusRequestTimeout
-	if !isClear && !call.isRead {
+	// Only an answer of the API with a code tells that a write saved nothing. A proxy can send each of
+	// these after it passed the request on.
+	savedNothing := false
+	if failed.Code != "" {
+		failed.reason = ""
+		savedNothing = status < 500 && failed.Code != "in_progress" ||
+			status == http.StatusServiceUnavailable || status == http.StatusInsufficientStorage
+	}
+	if !savedNothing && !call.isRead {
 		return answer{}, -1, unknown(failed)
 	}
 	switch status {
-	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable,
-		http.StatusGatewayTimeout:
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
 		seconds, err := strconv.ParseUint(response.Header.Get("Retry-After"), 10, 16)
 		if err != nil {
 			seconds = 0
@@ -246,26 +278,6 @@ func kindOf(status int) Kind {
 		// Also a redirect: the client follows none.
 		return ErrProtocol
 	}
-}
-
-func parseError(body []byte) *serverText {
-	var parsed struct {
-		Error struct {
-			Message string `json:"message"`
-			Hint    string `json:"hint"`
-			Start   *int   `json:"start"`
-			End     *int   `json:"end"`
-		} `json:"error"`
-	}
-	if decode("", body, &parsed) != nil {
-		return nil
-	}
-	text := &serverText{message: parsed.Error.Message, hint: parsed.Error.Hint}
-	start, end := parsed.Error.Start, parsed.Error.End
-	if start != nil && end != nil && *start >= 0 && *end >= *start {
-		text.start, text.end, text.hasPosition = *start, *end, true
-	}
-	return text
 }
 
 // lost makes the error for a missing or broken answer. The text of an error of the library can have a

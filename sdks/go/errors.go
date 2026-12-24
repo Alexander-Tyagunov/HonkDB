@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 )
 
 // The names in this file can change until the API contract of the server is final.
@@ -40,9 +41,6 @@ const (
 // Error lets a Kind be the target of errors.Is.
 func (k Kind) Error() string { return "lobsterdb: " + string(k) }
 
-// ErrParamsNotSupported tells that the server cannot take parameters yet.
-var ErrParamsNotSupported error = refuse("the server does not support query parameters yet")
-
 // Error is each error of this package. Its text has the operation, the status, the code and a fixed
 // reason of this package. It never has a value, a token, an address or a text of the server.
 type Error struct {
@@ -51,8 +49,10 @@ type Error struct {
 	Op string
 	// Status is the HTTP status, or 0 without an answer.
 	Status int
-	// Code and RequestID are empty until the server sends them.
-	Code      string
+	// Code is the reason for programs, such as "not_unique". It is empty when the answer does not come
+	// from the API. The server can have codes that are not in its documentation yet.
+	Code string
+	// RequestID finds the request in the log of the server. It can be empty.
 	RequestID string
 
 	reason string
@@ -65,7 +65,8 @@ type Error struct {
 type serverText struct {
 	message, hint string
 	start, end    int
-	hasPosition   bool
+	hasSpan       bool
+	position      int
 }
 
 func (e *Error) Error() string { return e.summary() }
@@ -102,18 +103,22 @@ func (e *Error) Is(target error) bool {
 // Unwrap returns [context.Canceled], [context.DeadlineExceeded] or nil.
 func (e *Error) Unwrap() error { return e.cause }
 
-// ServerMessage returns the text of the server. It can have values of the database and of the
-// request. Do not log it or show it to other persons.
+// ServerMessage returns the text of the server. It can have names of collections, fields and choices, and
+// names from the request. Do not log it or show it to other persons.
 func (e *Error) ServerMessage() string { return e.text().message }
 
 // ServerHint returns how to correct the input. It can have data, as [Error.ServerMessage].
 func (e *Error) ServerHint() string { return e.text().hint }
 
-// Position returns the bytes of Query.Text that are wrong. ok is false when the server sent none.
-func (e *Error) Position() (start, end int, ok bool) {
+// Span returns the bytes of Query.Text that are wrong. ok is false when the server sent none.
+func (e *Error) Span() (start, end int, ok bool) {
 	text := e.text()
-	return text.start, text.end, text.hasPosition
+	return text.start, text.end, text.hasSpan
 }
+
+// Position returns the number of the change that is the reason, starting with 1. It is 0 when no single
+// change is.
+func (e *Error) Position() int { return e.text().position }
 
 func (e *Error) text() serverText {
 	if e.details == nil {
@@ -143,4 +148,32 @@ func unknown(e *Error) *Error {
 func notSent(e *Error) *Error {
 	e.reason += ", nothing was sent"
 	return e
+}
+
+// addDetails reads the error of the API. Without a code it is not one, and nothing changes.
+func (e *Error) addDetails(body []byte) {
+	var parsed struct {
+		Error struct {
+			Code     string `json:"code"`
+			Message  string `json:"message"`
+			Hint     string `json:"hint"`
+			Start    *int   `json:"start"`
+			End      *int   `json:"end"`
+			Position int    `json:"position"`
+		} `json:"error"`
+	}
+	if decode("", body, &parsed) != nil || !isCode(parsed.Error.Code) {
+		return
+	}
+	read := parsed.Error
+	text := &serverText{message: read.Message, hint: read.Hint, position: max(read.Position, 0)}
+	if read.Start != nil && read.End != nil && *read.Start >= 0 && *read.End >= *read.Start {
+		text.start, text.end, text.hasSpan = *read.Start, *read.End, true
+	}
+	e.Code, e.details = read.Code, text
+}
+
+// isCode accepts only letters and _, because the code is in the text of an error.
+func isCode(text string) bool {
+	return text != "" && len(text) <= 40 && strings.Trim(text, "abcdefghijklmnopqrstuvwxyz_") == ""
 }

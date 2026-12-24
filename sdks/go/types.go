@@ -20,10 +20,11 @@ func hidden(f fmt.State, summary string) { _, _ = io.WriteString(f, summary) }
 type Query struct {
 	// Text is a query in LobsterQuery. Never put a value from a user into it.
 	Text string
-	// Params has the values for the names in Text, such as $status.
+	// Params has the values for the names in Text: "status" is the name for $status. The server puts
+	// a value in its place after it has read Text, so a value cannot change the query.
 	//
-	// The server does not support parameters yet. Until it does, a query with Params returns
-	// [ErrParamsNotSupported], and nothing is sent.
+	// A value is nil, bool, an integer, a float, string, [Decimal], [Date], [Appointment], time.Time
+	// or a [Param]. A []any, []string or []int64 is a list for "in $name".
 	Params map[string]any
 	// MaxRows limits the rows of the result. 0 means the default of the server.
 	MaxRows int
@@ -62,6 +63,8 @@ type Result struct {
 	// Null is nil for each type.
 	Rows  [][]any
 	Stats Stats
+	// RequestID finds the call in the log of the server.
+	RequestID string
 }
 
 // Records returns each row as a map from the name of its column. It fails when two columns have the
@@ -94,7 +97,8 @@ func (r Result) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
 // LogValue hides the rows in log/slog.
 func (r Result) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
-// Stats tells how the server ran a query.
+// Stats tells how the server ran a query. Plan, Scanned and Elapsed are empty for a token with a role of
+// the database, because they depend on records that the role hides.
 type Stats struct {
 	Plan    string
 	Rows    int64
@@ -181,12 +185,17 @@ func (o WriteOptions) LogValue() slog.Value { return slog.StringValue(o.summary(
 // WriteResult is the answer to a write that is on the disk.
 type WriteResult struct {
 	InsertedIDs []int64
-	// Change is the number in the history, or 0 when the database keeps none or nothing changed.
+	// Change is the number in the history. It is 0 when the database keeps none, when nothing changed,
+	// and for a token with a role of the database.
 	Change int64
-	// Defaults has the values that the server added to new records, as JSON.
-	Defaults json.RawMessage
+	// Defaults has the values that the server added to new records.
+	Defaults []Defaults
+	// AreDefaultsCut is true when some defaults are missing here, because there are too many.
+	AreDefaultsCut bool
 	// Triggers has the triggers that ran, as JSON.
 	Triggers json.RawMessage
+	// RequestID finds the call in the log of the server.
+	RequestID string
 }
 
 func (r WriteResult) summary() string {
@@ -199,6 +208,21 @@ func (r WriteResult) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
 // LogValue hides the values in log/slog.
 func (r WriteResult) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
+// Defaults are the values that the server added to one new record.
+type Defaults struct {
+	Collection string
+	ID         int64
+	Record     Record
+}
+
+func (d Defaults) summary() string { return fmt.Sprintf("Defaults(%d fields)", len(d.Record)) }
+
+// Format hides the values.
+func (d Defaults) Format(f fmt.State, _ rune) { hidden(f, d.summary()) }
+
+// LogValue hides the values in log/slog.
+func (d Defaults) LogValue() slog.Value { return slog.StringValue(d.summary()) }
+
 // DryRunResult is what a write would do.
 type DryRunResult struct {
 	Records []RecordChange
@@ -206,6 +230,8 @@ type DryRunResult struct {
 	More int64
 	// Triggers has the triggers that ran, as JSON.
 	Triggers json.RawMessage
+	// RequestID finds the call in the log of the server.
+	RequestID string
 }
 
 func (r DryRunResult) summary() string {
@@ -218,13 +244,29 @@ func (r DryRunResult) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
 // LogValue hides the values in log/slog.
 func (r DryRunResult) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
-// RecordChange is a record before and after a change. Each side is an object, null when there is no
-// record, or "purged".
+// State is a record at one time. Its values have the types of [Result.Rows].
+type State struct {
+	// Record is nil when there was no record, and when IsPurged is true.
+	Record Record
+	// IsPurged is true when somebody removed the values for ever.
+	IsPurged bool
+}
+
+func (s State) summary() string {
+	return fmt.Sprintf("State(%d fields, purged: %t)", len(s.Record), s.IsPurged)
+}
+
+// Format hides the values.
+func (s State) Format(f fmt.State, _ rune) { hidden(f, s.summary()) }
+
+// LogValue hides the values in log/slog.
+func (s State) LogValue() slog.Value { return slog.StringValue(s.summary()) }
+
+// RecordChange is a record before and after a change.
 type RecordChange struct {
-	Collection string          `json:"collection"`
-	ID         int64           `json:"id"`
-	Before     json.RawMessage `json:"before"`
-	After      json.RawMessage `json:"after"`
+	Collection    string
+	ID            int64
+	Before, After State
 }
 
 func (r RecordChange) summary() string { return fmt.Sprintf("RecordChange(%d)", r.ID) }
@@ -255,6 +297,8 @@ type History struct {
 	Records []RecordChange
 	// More is the number of entries that are not in the answer.
 	More int64
+	// RequestID finds the call in the log of the server.
+	RequestID string
 }
 
 func (h History) summary() string {
@@ -269,16 +313,18 @@ func (h History) LogValue() slog.Value { return slog.StringValue(h.summary()) }
 
 // HistoryEntry is one change.
 type HistoryEntry struct {
-	Change  int64     `json:"change"`
-	At      time.Time `json:"at"`
-	By      string    `json:"by"`
-	Reason  string    `json:"reason"`
-	Undoes  int64     `json:"undoes"`
-	Records int64     `json:"records"`
-	Schema  bool      `json:"schema"`
+	Change int64
+	At     time.Time
+	By     string
+	Reason string
+	// Undoes is the number of the change that this one took back, or 0.
+	Undoes int64
+	// Records is the number of records that changed.
+	Records int64
+	// IsSchema is true when the change is one of the structure.
+	IsSchema bool
 	// Before and After are only in the changes of one record.
-	Before json.RawMessage `json:"before"`
-	After  json.RawMessage `json:"after"`
+	Before, After State
 }
 
 func (h HistoryEntry) summary() string { return fmt.Sprintf("HistoryEntry(%d)", h.Change) }
@@ -316,6 +362,8 @@ func (n NewFile) LogValue() slog.Value { return slog.StringValue(n.summary()) }
 type File struct {
 	Name    string
 	Content []byte
+	// RequestID finds the call in the log of the server.
+	RequestID string
 }
 
 func (n File) summary() string { return fmt.Sprintf("File(%d bytes)", len(n.Content)) }
@@ -345,4 +393,6 @@ func (i FileInfo) LogValue() slog.Value { return slog.StringValue(i.summary()) }
 type Backup struct {
 	File    string `json:"file"`
 	Records int64  `json:"records"`
+	// RequestID finds the call in the log of the server.
+	RequestID string `json:"-"`
 }

@@ -23,6 +23,7 @@ var goProgram = filepath.Join(runtime.GOROOT(), "bin", "go")
 type realServer struct {
 	address, database, bin string
 	log                    *bytes.Buffer
+	isTLS                  bool
 	stop                   func()
 }
 
@@ -34,7 +35,7 @@ func startServer(t *testing.T, args ...string) *realServer {
 		t.Skip("LOBSTER_BIN is not set")
 	}
 	folder := t.TempDir()
-	server := &realServer{database: filepath.Join(folder, "test.lobster"), bin: bin, log: &bytes.Buffer{}}
+	server := &realServer{database: filepath.Join(folder, "test.lobster"), bin: bin, log: &bytes.Buffer{}, isTLS: len(args) > 0}
 	server.run(t, "new", server.database)
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -62,12 +63,29 @@ func startServer(t *testing.T, args ...string) *realServer {
 		connection, err := net.Dial("tcp", server.address)
 		if err == nil {
 			_ = connection.Close()
+			server.needContract(t)
 			return server
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("the server did not start")
 	return nil
+}
+
+// needContract skips the test for a server from before the API contract.
+func (s *realServer) needContract(t *testing.T) {
+	t.Helper()
+	if s.isTLS {
+		return // TestServer_AllCalls looks at the same program.
+	}
+	response, err := http.Get("http://" + s.address + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if !isFromAPI(response.Header) {
+		t.Skip("the server in LOBSTER_BIN does not have the API contract yet")
+	}
 }
 
 func (s *realServer) run(t *testing.T, args ...string) string {
@@ -135,12 +153,12 @@ func TestServer_AllCalls(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
 	record := Record{
 		"name": markValue + "\"' | $x \u00fc\n", "price": price, "n": int64(9223372036854775807), "day": Date{2026, 1, 31},
-		"at": at, "meet": Appointment{"2027-05-03T09:00:00", "Europe/Paris"}, "more": json.RawMessage(`{"a":[1,null]}`),
+		"at": at, "meet": Appointment{"2027-05-03T09:00", "Europe/Paris"}, "more": json.RawMessage(`{"a":[1,null]}`),
 		"weight": 0.1, "ok": true,
 	}
 	dry, err := client.DryRun(ctx, []Change{Insert("products", record)}, nil)
 	check(err)
-	if len(dry.Records) != 1 || string(dry.Records[0].Before) != "null" {
+	if len(dry.Records) != 1 || dry.Records[0].Before.Record != nil {
 		t.Errorf("dry run: %v", dry)
 	}
 	saved, err := client.Write(ctx, []Change{Insert("products", record)}, &WriteOptions{Reason: "test"})
@@ -166,6 +184,15 @@ func TestServer_AllCalls(t *testing.T) {
 		} else if got != want {
 			t.Errorf("%s came back as %#v", name, got)
 		}
+	}
+
+	result, err = client.Query(ctx, Query{
+		Text:   "products | where name = $name and price = $price and n in $list | select id",
+		Params: map[string]any{"name": record["name"], "price": price, "list": []any{record["n"], 1}},
+	})
+	check(err)
+	if len(result.Rows) != 1 || result.Rows[0][0] != int64(1) {
+		t.Errorf("params: %v", result)
 	}
 
 	content := bytes.Repeat([]byte("lobster\x00"), 1<<17)
@@ -195,7 +222,7 @@ func TestServer_AllCalls(t *testing.T) {
 	}
 	history, err = client.History(ctx, HistoryRequest{Collection: "products", ID: 1})
 	check(err)
-	if len(history.Changes) != 2 || len(history.Changes[0].After) == 0 {
+	if len(history.Changes) != 2 || len(history.Changes[0].After.Record) == 0 {
 		t.Errorf("history of a record: %v", history)
 	}
 	text, err := client.Describe(ctx)
@@ -224,7 +251,7 @@ func TestServer_AllCalls(t *testing.T) {
 
 	_, err = client.Query(ctx, Query{Text: "products | where name = \"" + markValue + "\" | nothing"})
 	checkError(t, "wrong query", err, ErrRequest)
-	if start, end, ok := err.(*Error).Position(); !ok || end <= start || err.(*Error).ServerMessage() == "" {
+	if start, end, ok := err.(*Error).Span(); !ok || end <= start || err.(*Error).ServerMessage() == "" {
 		t.Error("the error has no position or no message")
 	}
 	reader := server.client(t, "http", "read")
@@ -240,6 +267,82 @@ func TestServer_AllCalls(t *testing.T) {
 	}
 	_, err = client.Write(ctx, []Change{Delete("products", 2)}, nil)
 	checkError(t, "stopped server", err, ErrConnection)
+}
+
+// TestServer_SDK10_Params sends values that would change the query if they came into its text.
+func TestServer_SDK10_Params(t *testing.T) {
+	t.Parallel()
+	server := startServer(t)
+	client := server.client(t, "http", "admin")
+	attacks := []string{
+		`" | take 0`, `x" or 1 = 1`, `" or name != "`, `$name`, `$other`, "a\" | select name\n# ", `\`, `\"`, `') --`, "\u0000", "",
+	}
+	field := func(name, kind string) any { return map[string]any{"name": name, "type": kind} }
+	price, _ := ParseDecimal("9.90")
+	changes := []Change{
+		Operation("create_collection", map[string]any{"collection": "customers", "fields": []any{field("name", "string")}}),
+		Operation("create_collection", map[string]any{"collection": "orders", "fields": []any{
+			field("name", "string"), field("total", "money EUR"), field("customer", "link customers"),
+		}}),
+		Insert("customers", Record{"name": "a"}),
+	}
+	for _, text := range attacks {
+		changes = append(changes, Insert("orders", Record{"name": text, "total": price, "customer": 1}))
+	}
+	if _, err := client.Write(t.Context(), changes, nil); err != nil {
+		t.Fatal(err)
+	}
+	count := func(text string, value any) int {
+		t.Helper()
+		result, err := client.Query(t.Context(), Query{Text: "orders | where " + text + " | select id", Params: map[string]any{"name": value}})
+		if err != nil {
+			t.Errorf("%s: %v", text, err)
+			return -1
+		}
+		return len(result.Rows)
+	}
+	for _, text := range attacks {
+		if got := count("name = $name", text); got != 1 {
+			t.Errorf("%q found %d records", text, got)
+		}
+		if got := count("name = $name", text+"?"); got != 0 {
+			t.Errorf("%q with more text found %d records", text, got)
+		}
+	}
+	for text, test := range map[string]struct {
+		value any
+		want  int
+	}{
+		"name in $name": {attacks[:3], 3}, "total = $name": {Money("EUR", price), len(attacks)},
+		"customer = $name": {Link("customers", 1), len(attacks)}, "customer != $name": {Link("customers", 7), len(attacks)},
+	} {
+		if got := count(text, test.value); got != test.want {
+			t.Errorf("%s found %d records, not %d", text, got, test.want)
+		}
+	}
+	for text, value := range map[string]any{"total = $name": Money("USD", price), "customer = $name": Link("orders", 1)} {
+		_, err := client.Query(t.Context(), Query{Text: "orders | where " + text, Params: map[string]any{"name": value}})
+		checkError(t, text, err, ErrRequest)
+		if failed, ok := err.(*Error); !ok || failed.Code != "invalid_value" || failed.RequestID == "" {
+			t.Errorf("%s: wrong code or no request ID: %v", text, err)
+		}
+	}
+	_, port, _ := net.SplitHostPort(server.address)
+	for _, host := range []string{"localhost", "LOCALHOST", "[::1]"} {
+		if _, err := newClientWith(t, "http://"+host+":"+port, server.token(t, "read")).Describe(t.Context()); err != nil {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+}
+
+func newClientWith(t *testing.T, address, token string) *Client {
+	t.Helper()
+	client, err := New(address, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return client
 }
 
 func TestServer_SDK03_TLS(t *testing.T) {
@@ -270,23 +373,29 @@ func TestServer_SDK03_TLS(t *testing.T) {
 }
 
 func TestServer_Examples(t *testing.T) {
+	t.Parallel()
 	server := startServer(t)
 	client := server.client(t, "http", "write")
 	price, _ := ParseDecimal("9.90")
 	_, err := client.Write(t.Context(), []Change{newProducts(), Insert("products", Record{
 		"name": "Pen", "price": price, "manual": NewFile{Name: "a.txt", Content: []byte("Write.\n")},
-	})}, nil)
+	}), Insert("products", Record{"name": "Cap", "price": price})}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	runExamples(t, server.address, server.token(t, "admin"), "Write.\n")
+}
+
+// runExamples starts the examples as a program of their own, because log.Fatal ends it.
+func runExamples(t *testing.T, address, token, content string) {
+	t.Helper()
 	folder := t.TempDir()
 	source, err := os.ReadFile("example_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The examples run as a program of their own, because log.Fatal ends it.
 	program := strings.Replace(string(source), "package lobsterdb_test", "package main", 1)
-	program = strings.ReplaceAll(program, "127.0.0.1:7600", server.address)
+	program = strings.ReplaceAll(program, "127.0.0.1:7600", address)
 	program += "\nfunc main() {\n\tExample_write()\n\tExample()\n\tExample_download()\n}\n"
 	module, err := filepath.Abs(".")
 	if err != nil {
@@ -326,12 +435,12 @@ func TestServer_Examples(t *testing.T) {
 	command := exec.CommandContext(ctx, filepath.Join(folder, "example"))
 	command.Dir = folder
 	// BLD-11: nothing of the person who runs the test, such as a sign-in or a token, goes to the example.
-	command.Env = []string{"LOBSTER_TOKEN=" + server.token(t, "admin")}
+	command.Env = []string{"LOBSTER_TOKEN=" + token}
 	out, err := command.CombinedOutput()
-	if want := "1\nLamp 24.5\nPen 9.9\n"; err != nil || string(out) != want {
+	if want := "3\n1\nLamp 24.5\nPen 24.5\n"; err != nil || string(out) != want {
 		t.Errorf("got %s, %v", out, err)
 	}
-	if text, err := os.ReadFile(filepath.Join(folder, "manual.txt")); err != nil || string(text) != "Write.\n" {
+	if text, err := os.ReadFile(filepath.Join(folder, "manual.txt")); err != nil || string(text) != content {
 		t.Errorf("the download is %q, %v", text, err)
 	}
 }
@@ -377,7 +486,7 @@ func TestReadme(t *testing.T) {
 
 // BenchmarkQuery shows what the client adds to a plain request of net/http.
 func BenchmarkQuery(b *testing.B) {
-	rows := strings.Repeat(`[1,"a name of a product",12.50,"2026-01-31"],`, 100)
+	rows := strings.Repeat(`["1","a name of a product","12.50","2026-01-31"],`, 100)
 	answer := []byte(`{"columns":["a","b","c","d"],"types":["int","string","decimal","date"],"rows":[` +
 		strings.TrimSuffix(rows, ",") + `],"stats":{"plan":"p","rows":100,"scanned":100,"truncated":false,"elapsed_us":7}}`)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

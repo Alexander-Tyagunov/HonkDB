@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,7 @@ import (
 const (
 	markToken = "MARKTOKEN-0123456789"
 	markValue = "MARKVALUE-9876543210"
+	markID    = "0123456789abcdef0123456789abcdef"
 )
 
 func newClient(t *testing.T, address string, options ...Option) *Client {
@@ -84,7 +86,8 @@ func checkError(t *testing.T, name string, err error, want Kind) {
 func TestSDK01_SDK08_Addresses(t *testing.T) {
 	good := []string{
 		"https://db.example.com", "https://db.example.com/", "https://db.example.com:7600", "https://[2001:db8::1]:1",
-		"http://127.0.0.1:7600", "http://127.9.9.9", "http://[::1]:7600", "http://localhost:7600",
+		"http://127.0.0.1:7600", "http://127.9.9.9", "http://[::1]:7600", "http://localhost:7600", "http://LOCALHOST:7600",
+		"https://localhost", "https://localhost.",
 	}
 	for _, address := range good {
 		if _, err := New(address, "x"); err != nil {
@@ -94,7 +97,7 @@ func TestSDK01_SDK08_Addresses(t *testing.T) {
 	bad := []string{
 		"", "db.example.com", "ftp://127.0.0.1", "HTTPS//x", "https://", "https://:7600", "https:127.0.0.1",
 		"http://db.example.com", "http://localhost.example.com", "http://127.0.0.1.example.com",
-		"http://localhost.", "http://LOCALHOST.evil", "http://0.0.0.0", "http://[::]", "http://10.0.0.1",
+		"http://localhost.", "http://localhost.:7600", "http://a.localhost", "http://localhost.localdomain", "http://LOCALHOST.evil", "http://0.0.0.0", "http://[::]", "http://10.0.0.1",
 		"http://[::ffff:127.0.0.1]", "http://127.1", "http://2130706433", "http://0x7f.0.0.1", "http://[::1%25lo0]",
 		"https://" + markValue + "@db.example.com", "https://user:" + markValue + "@db.example.com",
 		"https://@db.example.com", "http://127.0.0.1@evil.example.com", "http://evil.example.com#@127.0.0.1",
@@ -148,9 +151,11 @@ func TestSDK06_SDK07_NoTokenOrValueInText(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer "+markToken {
 			t.Error("the token did not arrive")
 		}
+		w.Header().Set("Lobster-Api-Version", "1")
+		w.Header().Set("Lobster-Request-Id", markID)
 		w.WriteHeader(status)
-		_, _ = fmt.Fprintf(w, `{"error":{"message":"%s %s","hint":"%s","start":2,"end":5}}`,
-			markValue, markToken, markValue)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":"some_code","detail":"%[1]s","message":"%[1]s %[2]s","hint":"%[1]s","start":2,"end":5,"position":3}}`,
+			markValue, markToken)
 	})
 	client := newClient(t, server.URL)
 	noMarks(t, "client", client)
@@ -173,17 +178,18 @@ func TestSDK06_SDK07_NoTokenOrValueInText(t *testing.T) {
 			!strings.Contains(failed.ServerMessage(), markValue) || failed.ServerHint() != markValue {
 			t.Errorf("%d: the accessors do not have the text", code)
 		}
-		if start, end, ok := failed.Position(); start != 2 || end != 5 || !ok {
-			t.Errorf("%d: wrong position", code)
+		if start, end, ok := failed.Span(); start != 2 || end != 5 || !ok || failed.Position() != 3 ||
+			failed.Code != "some_code" || failed.RequestID != markID {
+			t.Errorf("%d: wrong details", code)
 		}
-		if code >= 500 {
+		if code == 500 {
 			kind = ErrUnknownOutcome
 		}
 		_, err = client.Write(t.Context(), insertMark(), nil)
 		checkError(t, "write", err, kind)
 	}
 	// JSON is for data that the caller asked for, so only fmt must hide it here.
-	for _, object := range append(dataObjects(), insertMark(), []RecordChange{{After: json.RawMessage(`"` + markValue + `"`)}}) {
+	for _, object := range append(dataObjects(), insertMark(), []RecordChange{{After: State{Record: Record{"a": markValue}}}}) {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
 			if text := fmt.Sprintf(verb, object); strings.Contains(text, markValue) ||
 				strings.Contains(text, fmt.Sprint([]byte(markValue))) {
@@ -218,16 +224,17 @@ func TestSDK09_Tokens(t *testing.T) {
 func TestSDK03_SDK10_PublicFunctions(t *testing.T) {
 	// A new function must be looked at here: no option may turn a check off, and nothing may put a
 	// value into the text of a query.
-	want := strings.Fields(`Appointment.String Change.Format Change.LogValue Client.Backup Client.Close Client.Describe
+	want := strings.Fields(`Appointment.String Change.Format Change.LogValue Choice Client.Backup Client.Close Client.Describe
 		Client.DownloadFile Client.DryRun Client.Format Client.Health Client.History Client.LogValue
 		Client.Query Client.Ready Client.UploadFile Client.Write Date.String Decimal.Rat Decimal.String
-		Delete DryRunResult.Format DryRunResult.LogValue Error.Error Error.Format Error.Is Error.LogValue
-		Error.Position Error.ServerHint Error.ServerMessage Error.Unwrap File.Format File.LogValue
-		FileInfo.Format FileInfo.LogValue History.Format History.LogValue HistoryEntry.Format
-		HistoryEntry.LogValue Insert Kind.Error New NewFile.Format NewFile.LogValue Operation ParseDate
-		ParseDecimal Query.Format Query.LogValue Record.Format Record.LogValue RecordChange.Format
-		RecordChange.LogValue Result.Format Result.LogValue Result.Records Stats.Format Stats.LogValue Undo
-		Update WithConnectTimeout WithRootCAs WithTimeout WriteOptions.Format WriteOptions.LogValue
+		Defaults.Format Defaults.LogValue Delete DryRunResult.Format DryRunResult.LogValue Error.Error
+		Error.Format Error.Is Error.LogValue Error.Position Error.ServerHint Error.ServerMessage Error.Span
+		Error.Unwrap File.Format File.LogValue FileInfo.Format FileInfo.LogValue History.Format
+		History.LogValue HistoryEntry.Format HistoryEntry.LogValue Insert Kind.Error Link Money New
+		NewFile.Format NewFile.LogValue Operation Param.Format Param.LogValue ParseDate ParseDecimal
+		Query.Format Query.LogValue Record.Format Record.LogValue RecordChange.Format RecordChange.LogValue
+		Result.Format Result.LogValue Result.Records State.Format State.LogValue Stats.Format Stats.LogValue
+		Undo Update WithConnectTimeout WithRootCAs WithTimeout WriteOptions.Format WriteOptions.LogValue
 		WriteResult.Format WriteResult.LogValue`)
 	var got []string
 	for _, file := range sources(t) {
@@ -261,29 +268,21 @@ func TestSDK03_SDK10_PublicFunctions(t *testing.T) {
 	}
 }
 
-func TestSDK10_ParamsAreNotDropped(t *testing.T) {
-	server := serve(t, func(http.ResponseWriter, *http.Request) { t.Error("the query was sent") })
-	_, err := newClient(t, server.URL).Query(t.Context(),
-		Query{Text: "notes | where text = $text", Params: map[string]any{"text": markValue}})
-	checkError(t, "params", err, ErrRequest)
-	if !errors.Is(err, ErrParamsNotSupported) {
-		t.Errorf("got %v", err)
-	}
-}
-
 func TestSDK11_PartsOfAnAddress(t *testing.T) {
 	var got []string
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		got = []string{r.URL.EscapedPath(), q.Get("collection"), q.Get("field"), q.Get("id")}
-		if len(q) > 5 {
-			t.Errorf("a name became a parameter: %v", q)
+		if len(q) != 3 {
+			t.Errorf("the address has %v", q)
 		}
 		if r.Method == http.MethodPut {
-			got = append(got, q.Get("name"))
+			name, _ := url.PathUnescape(r.Header.Get("Lobster-File-Name"))
+			got = append(got, name)
 			answerJSON(w, `{"committed":true,"change":null}`)
 			return
 		}
+		w.Header().Set("Lobster-Api-Version", "1")
 		w.Header().Set("Content-Type", typeFile)
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''a%20b.txt")
 	})
@@ -310,7 +309,7 @@ func TestSDK11_PartsOfAnAddress(t *testing.T) {
 		_, err = client.UploadFile(t.Context(), FilePlace{"c", 1, "f"}, NewFile{Name: name})
 		checkError(t, "name", err, ErrRequest)
 	}
-	for _, name := range []string{"..", ".", "../a", `..\a`, "/etc/a", "C:a", " . "} {
+	for _, name := range []string{"..", ".", "../a", `..\a`, "/etc/a", "C:a", " . ", "a\u202egnp.exe", "a\u200b"} {
 		_, err = client.UploadFile(t.Context(), FilePlace{"c", 1, "f"}, NewFile{Name: name})
 		checkError(t, "name that is a path", err, ErrRequest)
 	}
@@ -324,11 +323,12 @@ func TestSDK11_PartsOfAnAddress(t *testing.T) {
 func TestSDK15_NameOfADownload(t *testing.T) {
 	header := ""
 	server := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Lobster-Api-Version", "1")
 		w.Header().Set("Content-Type", typeFile)
 		w.Header().Set("Content-Disposition", header)
 	})
 	client := newClient(t, server.URL)
-	for _, name := range []string{"..%2F..%2Fa", "%2Fetc%2Fpasswd", "..%5Ca", "C%3Aa", "..", "a%00b", "a%0Ab", "", "%FF"} {
+	for _, name := range []string{"..%2F..%2Fa", "%2Fetc%2Fpasswd", "..%5Ca", "C%3Aa", "..", "a%00b", "a%0Ab", "", "%FF", "a%", "a;b", "a\"", "a~"} {
 		header = "attachment; filename*=UTF-8''" + name
 		_, err := client.DownloadFile(t.Context(), FilePlace{"c", 1, "f"})
 		checkError(t, name, err, ErrProtocol)
@@ -376,8 +376,8 @@ func sources(t *testing.T) []string {
 }
 
 func TestSDK17_BLD01_BLD06_FilesOfTheModule(t *testing.T) {
-	want := strings.Fields(`README.md address.go client.go decode.go encode.go errors.go example_test.go go.mod
-		http_test.go proxy_test.go review_test.go security_test.go server_test.go tls_test.go transport.go types.go values.go values_test.go`)
+	want := strings.Fields(`README.md address.go client.go contract_test.go decode.go encode.go errors.go example_test.go files.go go.mod
+		http_test.go params.go proxy_test.go records.go review_test.go security_test.go server_test.go tls_test.go transport.go types.go values.go values_test.go`)
 	files := sources(t)
 	slices.Sort(files)
 	if !slices.Equal(files, want) {
@@ -402,11 +402,14 @@ func TestSDK17_BLD01_BLD06_FilesOfTheModule(t *testing.T) {
 }
 
 func answerText(w http.ResponseWriter, text string) {
+	w.Header().Set("Lobster-Api-Version", "1")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(text))
 }
 
 func answerJSON(w http.ResponseWriter, text string) {
+	w.Header().Set("Lobster-Request-Id", markID)
+	w.Header().Set("Lobster-Api-Version", "1")
 	w.Header().Set("Content-Type", typeJSON)
 	_, _ = w.Write([]byte(text))
 }
@@ -414,12 +417,15 @@ func answerJSON(w http.ResponseWriter, text string) {
 // dataObjects has one object of each type with data.
 func dataObjects() []any {
 	raw := json.RawMessage(`"` + markValue + `"`)
+	state := State{Record: Record{"a": markValue}}
 	return []any{
 		Query{Text: markValue, Params: map[string]any{"a": markValue}}, Record{"a": markValue}, insertMark()[0],
 		WriteOptions{markValue}, &WriteOptions{markValue}, NewFile{markValue, markValue, []byte(markValue)},
-		File{markValue, []byte(markValue)}, FileInfo{Name: markValue}, Stats{Plan: markValue},
-		Result{Rows: [][]any{{markValue}}}, &Result{Rows: [][]any{{markValue}}}, WriteResult{Defaults: raw},
-		DryRunResult{Triggers: raw}, RecordChange{Before: raw},
-		History{Changes: []HistoryEntry{{Reason: markValue}}}, HistoryEntry{Before: raw},
+		File{Name: markValue, Content: []byte(markValue)}, FileInfo{Name: markValue}, Stats{Plan: markValue},
+		Result{Rows: [][]any{{markValue}}}, &Result{Rows: [][]any{{markValue}}}, WriteResult{Triggers: raw},
+		WriteResult{Defaults: []Defaults{{Record: Record{"a": markValue}}}}, Defaults{Record: Record{"a": markValue}}, state,
+		Choice(markValue), Param{reason: markValue},
+		DryRunResult{Triggers: raw}, RecordChange{Before: state},
+		History{Changes: []HistoryEntry{{Reason: markValue}}}, HistoryEntry{Before: state},
 	}
 }

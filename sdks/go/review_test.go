@@ -28,9 +28,9 @@ func TestSDK12_ConnectionStaysOpen(t *testing.T) {
 		"chunk":               jsonHead + "Transfer-Encoding: chunked\r\n\r\n100\r\n{",
 		"redirect body":       "HTTP/1.1 302 Found\r\nLocation: /\r\n" + length + "a",
 		"body of another 2xx": "HTTP/1.1 201 Created\r\n" + length + "a",
-		"error body":          "HTTP/1.1 400 Bad Request\r\n" + length + "a",
-		"error chunk":         "HTTP/1.1 500 Error\r\nTransfer-Encoding: chunked\r\n\r\n100\r\na",
-		"error, no length":    "HTTP/1.1 500 Error\r\n\r\na",
+		"error body":          "HTTP/1.1 400 Bad Request\r\nLobster-Api-Version: 1\r\n" + length + "a",
+		"error chunk":         "HTTP/1.1 500 Error\r\nLobster-Api-Version: 1\r\nTransfer-Encoding: chunked\r\n\r\n100\r\na",
+		"error, no length":    "HTTP/1.1 500 Error\r\nLobster-Api-Version: 1\r\n\r\na",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -174,7 +174,12 @@ func TestSDK12_ManySmallValues(t *testing.T) {
 		"columns":      {fill(`{"columns":[`, `""`, `],"types":[],"rows":[`+stats), query},
 		"history":      {fill(`{"more":0,"changes":[`, "{}", "]}"), history},
 		"dry run":      {fill(`{"committed":false,"dry_run":true,"more":0,"records":[`, "{}", "]}"), dryRun},
-		"inserted ids": {fill(`{"committed":true,"inserted_ids":[`, "1", "]}"), write},
+		"inserted ids": {fill(`{"committed":true,"inserted_ids":[`, `"1"`, "]}"), write},
+		"defaults":     {fill(`{"committed":true,"inserted_ids":[],"defaults":[`, "{}", "]}"), write},
+		"types":        {fill(`{"more":0,"changes":[],"types":{"a":{`, `"a":"int"`, "}}}"), history},
+		"collections":  {fill(`{"more":0,"changes":[],"types":{`, `"a":{}`, "}}"), history},
+		"fields": {fill(`{"committed":false,"dry_run":true,"more":0,"records":[{"collection":"a","id":"1","before":null,"after":{`,
+			`"a":1`, "}}]}"), dryRun},
 	} {
 		text = test.text
 		var err error
@@ -244,14 +249,16 @@ func listenOnBoth(t *testing.T) (v4, v6 net.Listener) {
 func TestSDK02_AddressOfLocalhost(t *testing.T) {
 	for name, test := range map[string]struct {
 		host         string
+		header       string
 		hasV4, hasV6 bool
 		want         [2]int32
 	}{
-		"localhost":                {"localhost", true, true, [2]int32{1, 0}},
-		"localhost, no server":     {"localhost", false, true, [2]int32{0, 0}},
-		"127.0.0.1, no server":     {"127.0.0.1", false, true, [2]int32{0, 0}},
-		"the other one":            {"[::1]", true, true, [2]int32{0, 1}},
-		"the other one, no server": {"[::1]", true, false, [2]int32{0, 0}},
+		"localhost":                {"localhost", "127.0.0.1", true, true, [2]int32{1, 0}},
+		"capital letters":          {"LocalHost", "127.0.0.1", true, true, [2]int32{1, 0}},
+		"localhost, no server":     {"localhost", "", false, true, [2]int32{0, 0}},
+		"127.0.0.1, no server":     {"127.0.0.1", "", false, true, [2]int32{0, 0}},
+		"the other one":            {"[::1]", "[::1]", true, true, [2]int32{0, 1}},
+		"the other one, no server": {"[::1]", "", true, false, [2]int32{0, 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v4, v6 := listenOnBoth(t)
@@ -270,7 +277,7 @@ func TestSDK02_AddressOfLocalhost(t *testing.T) {
 						}
 					},
 					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if r.Host != test.host+":"+port {
+						if r.Host != test.header+":"+port {
 							t.Errorf("the header Host is %q", r.Host)
 						}
 						answerText(w, "ok")

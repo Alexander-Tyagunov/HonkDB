@@ -33,8 +33,8 @@ func decodeResult(body []byte) (*Result, error) {
 	if err := decode("query", body, &answer); err != nil {
 		return nil, err
 	}
-	columns, hasColumns := list[string](answer.Columns, maxColumns)
-	types, hasTypes := list[string](answer.Types, maxColumns)
+	columns, hasColumns := list(answer.Columns, maxColumns, readText)
+	types, hasTypes := list(answer.Types, maxColumns, readText)
 	stats := answer.Stats
 	if !hasColumns || !hasTypes || len(columns) != len(types) || stats == nil || stats.Truncated == nil ||
 		stats.Rows < 0 || stats.Rows > maxRows || stats.Rows*int64(len(columns)) > maxValues {
@@ -75,28 +75,18 @@ func decodeResult(body []byte) (*Result, error) {
 }
 
 // list reads an array with at most max items. ok is false also when there is no array.
-func list[T any](raw []byte, max int) (read []T, ok bool) {
-	read = []T{}
+func list[T any](raw []byte, max int, read func([]byte) (T, bool)) (all []T, ok bool) {
+	all = []T{}
 	ok = items(raw, func(raw []byte) bool {
-		if len(read) == max {
+		if len(all) == max {
 			return false
 		}
-		var item T
-		read = append(read, item)
-		if string(raw) == "null" || json.Unmarshal(raw, &read[len(read)-1]) != nil {
-			return false
-		}
-		complete, ok := any(read[len(read)-1]).(interface{ isComplete() bool })
-		return !ok || complete.isComplete()
+		one, ok := read(raw)
+		all = append(all, one)
+		return ok
 	})
-	return read, ok
+	return all, ok
 }
-
-func (r RecordChange) isComplete() bool {
-	return r.Collection != "" && r.Before != nil && r.After != nil
-}
-
-func (h HistoryEntry) isComplete() bool { return h.Change > 0 && !h.At.IsZero() }
 
 // items gives each item of an array to visit, without a copy. The JSON library already checked raw. It
 // stops when visit returns false.
@@ -161,8 +151,8 @@ func decoderOf(name string) decoder {
 	switch kind {
 	case "int", "link":
 		return func(raw []byte) (any, bool) {
-			v, err := strconv.ParseInt(string(raw), 10, 64)
-			return v, err == nil
+			v, ok := readInt(raw)
+			return v, ok
 		}
 	case "float":
 		return func(raw []byte) (any, bool) {
@@ -170,20 +160,17 @@ func decoderOf(name string) decoder {
 			return v, err == nil
 		}
 	case "decimal", "money":
-		return func(raw []byte) (any, bool) {
-			v, err := ParseDecimal(string(raw))
+		return textAs(func(s string) (any, bool) {
+			v, err := ParseDecimal(s)
 			return v, err == nil
-		}
+		})
 	case "bool":
 		return func(raw []byte) (any, bool) {
 			isTrue := string(raw) == "true"
 			return isTrue, isTrue || string(raw) == "false"
 		}
 	case "string", "choice":
-		return func(raw []byte) (any, bool) {
-			v, ok := readText(raw)
-			return v, ok
-		}
+		return textAs(func(s string) (any, bool) { return s, true })
 	case "date":
 		return textAs(func(s string) (any, bool) {
 			v, err := ParseDate(s)
@@ -210,9 +197,22 @@ func decoderOf(name string) decoder {
 	}
 }
 
+// readInt reads an integer, which is a string in an answer: many languages lose digits of a JSON number.
+func readInt(raw []byte) (int64, bool) {
+	text, ok := readText(raw)
+	if !ok || !isDigits(strings.TrimPrefix(text, "-")) {
+		return 0, false
+	}
+	number, err := strconv.ParseInt(text, 10, 64)
+	return number, err == nil
+}
+
 func readText(raw []byte) (string, bool) {
+	if len(raw) == 0 || raw[0] != '"' {
+		return "", false
+	}
 	// Most texts have no escape. Then the bytes between the quotes are the text.
-	if raw[0] == '"' && bytes.IndexByte(raw, '\\') < 0 {
+	if bytes.IndexByte(raw, '\\') < 0 {
 		return string(raw[1 : len(raw)-1]), true
 	}
 	var v string
