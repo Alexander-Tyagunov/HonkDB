@@ -114,6 +114,7 @@ test("a deletion asks first, and also sees the change of another person", async 
   await page.click("#delete");
   await page.wait("dialog.ask");
   assert.equal(await read(page, id), "Ben|ben@edit.test|PT");
+  assert.doesNotMatch(await page.text("dialog"), /can have changed/);
   await press(page, "dialog", "Delete");
   await page.wait("dialog .problem:not([hidden])");
   assert.equal(await read(page, id), "Ben|ben@edit.test|PT");
@@ -124,6 +125,50 @@ test("a deletion asks first, and also sees the change of another person", async 
   await press(page, "dialog", "Delete");
   await expect(page, () => document.querySelector(".panel").hidden, true);
   assert.equal(await read(page, id), null);
+});
+
+test("a record without a field to compare can be deleted, and the question says what is not checked", async () => {
+  const page = await signIn("anna");
+  const id = await page.run(async () => {
+    const { call } = await import("/session.js");
+    const fields = [{ name: "data", type: "json" }, { name: "scan", type: "file" }];
+    const answer = await call("/api/write", { changes: [
+      { op: "create_collection", collection: "papers", fields },
+      { op: "insert", collection: "papers", record: { data: { page: 1 } } },
+    ] });
+    return answer.inserted_ids[0];
+  });
+  await page.reload();
+  await page.wait('[data-collection="papers"]');
+  await page.click('[data-collection="papers"]');
+  await page.wait('[aria-label="Records of papers"] .grid-row:not(.waiting)');
+  await page.run(() => document.querySelector(".grid-row > div").click());
+  await page.wait("#edit");
+  await page.click("#edit");
+  await page.wait("#delete");
+  await page.run(() => {
+    const { fetch } = window;
+    window.writes = [];
+    window.fetch = (path, options) => {
+      if (path === "/api/write") window.writes.push(JSON.parse(options.body).changes[0]);
+      return fetch(path, options);
+    };
+  });
+  // There is nothing to save, also not with the Enter key.
+  assert.equal(await page.run(() => document.querySelector("#save").disabled), true);
+  await page.run(() => document.querySelector(".edit").dispatchEvent(new Event("submit", { cancelable: true })));
+  await page.click("#delete");
+  await page.wait("dialog.ask");
+  assert.match(await page.text("dialog"), /can have changed since you opened it/);
+  await press(page, "dialog", "Delete");
+  await expect(page, () => document.querySelector("dialog .problem:not([hidden])")?.textContent
+    ?? document.querySelector(".panel").hidden, true);
+  assert.deepEqual(await page.run(() => window.writes), [{ op: "delete", collection: "papers", id }]);
+  const rows = await page.run(async () => {
+    const { call } = await import("/session.js");
+    return (await call("/api/query", { query: "papers | select id" })).rows.length;
+  });
+  assert.equal(rows, 0);
 });
 
 test("an edit does not get lost without a question", async () => {

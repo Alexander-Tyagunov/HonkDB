@@ -125,7 +125,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
-  the database server refuses it when one of them is different now.
+  the database server refuses it when one of them is different now. A deletion does the same. **Limit:** the server cannot
+  compare `json` and `file` fields. In a collection with only such fields, a deletion compares nothing, and its question says so.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
   answer that confirms the end, it says that the person is not signed out yet, and can try again. The sign-out needs
   neither the accounts file nor the database server.

@@ -89,7 +89,8 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
-can set a `json` field only in a new record.
+can set a `json` field only in a new record. A deletion makes the same comparison. When a collection has only fields of
+these two types, there is nothing to compare, and the question before the deletion says so.
 
 ### Import a file
 

@@ -202,8 +202,10 @@ export class Editor {
       || (this.id !== null && !isChanged);
   }
 
-  /** All values that the person saw, because a decision can come from another field. */
+  /** All values that the person saw, because a decision can come from another field. Without a field to
+   * compare, it is undefined, so the request does not have it: the server refuses an empty one. */
   get #expected() {
+    if (!this.fields.length) return undefined;
     return Object.fromEntries(this.fields.map(({ name, value }) => [name, value]));
   }
 
@@ -276,6 +278,8 @@ export class Editor {
     });
     const dialog = make("dialog", { className: "ask" }, make("h2", { id: "ask-title", textContent: `Delete ${this.name}?` }),
       make("p", { className: "note", textContent: "History keeps it when your database has one, and there you can take the deletion back." }),
+      ...(this.fields.length ? [] : [make("p", { className: "note",
+        textContent: "This record can have changed since you opened it. The app cannot check that for this collection." })]),
       problem, make("footer", {}, cancel, confirm));
     dialog.setAttribute("aria-labelledby", "ask-title");
     dialog.addEventListener("close", () => dialog.remove());
