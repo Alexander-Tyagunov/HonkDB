@@ -19,15 +19,6 @@ const MANY: u64 = 10_000;
 /// The answer names at most this many texts that it cut.
 const MAX_CUT: usize = 20;
 
-/// Which part of the texts to show.
-#[derive(Clone, Copy, Default)]
-pub struct Part {
-    /// The number of characters to leave out at the start.
-    pub from: usize,
-    /// A client with a role must not learn what the query read.
-    pub hides_work: bool,
-}
-
 struct Writer {
     out: String,
     /// The row, the column and the number of characters of each text that is not complete.
@@ -36,10 +27,11 @@ struct Writer {
     max_text: usize,
 }
 
-/// Writes the rows that fit. Returns an error when not even one row fits.
-pub fn text(result: &QueryResult, part: Part) -> Result<String, &'static str> {
+/// Writes the rows that fit. Returns an error when not even one row fits. `from` is the number of
+/// characters to leave out at the start of a text.
+pub fn text(result: &QueryResult, from: usize) -> Result<String, &'static str> {
     let count = result.rows.len();
-    if part.from > 0 && count != 1 {
+    if from > 0 && count != 1 {
         return Err("text_from needs a query with one row: use where id = N");
     }
     // Some characters need six bytes, so a shorter part can fit when a long one does not.
@@ -47,7 +39,7 @@ pub fn text(result: &QueryResult, part: Part) -> Result<String, &'static str> {
         if count == 1 { &[MAX_ANSWER / 2, MAX_ANSWER / 8, MAX_TEXT] } else { &[MAX_TEXT] };
     let mut best = None;
     for &max_text in sizes {
-        let (writer, shown) = rows(result, part.from, max_text);
+        let (writer, shown) = rows(result, from, max_text);
         if writer.out.len() > MAX_ANSWER - RESERVE {
             return Err(
                 "the names of the columns are too long for one answer: select fewer fields",
@@ -74,7 +66,7 @@ pub fn text(result: &QueryResult, part: Part) -> Result<String, &'static str> {
             writer.cut.len()
         ));
     }
-    if result.stats.scanned >= MANY && !part.hides_work {
+    if result.stats.scanned >= MANY && !result.stats.is_hidden {
         out.push_str(&format!(",\"scanned\":{},\"plan\":", result.stats.scanned));
         let plan: String = result.stats.plan.chars().take(200).collect();
         write_json_text(&plan, &mut out);
@@ -148,7 +140,7 @@ impl Writer {
                 }
                 other => {
                     let mut text = String::new();
-                    other.write_json(&mut text);
+                    other.write_exact_json(&mut text);
                     self.out.push_str(&visible::json(text));
                 }
             }

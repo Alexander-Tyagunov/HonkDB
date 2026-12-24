@@ -80,6 +80,24 @@ fn probes() -> Vec<(&'static str, Json)> {
     ] {
         all.push(("query", json!({ "query": query })));
     }
+    let customer = |id: &str| json!({ "c": { "type": "link customers", "value": id } });
+    for (query, params) in [
+        ("orders | where note = $n", json!({ "n": "HIDDEN1" })),
+        ("orders | where note starts_with $n", json!({ "n": "HIDDEN" })),
+        ("orders | where note in $n | agg count()", json!({ "n": ["HIDDEN1", "HIDDEN2222222"] })),
+        ("orders | where total = $n", json!({ "n": 7 })),
+        ("orders | where total = $n", json!({ "n": { "type": "int", "value": "7" } })),
+        ("orders | where id = $n", json!({ "n": "2" })),
+        ("orders | where owner = $n", json!({ "n": "bob" })),
+        ("orders | where customer = $c", customer("1")),
+        ("orders | where customer = $c", customer("9")),
+        ("orders | where customer.name = $n", json!({ "n": "HIDDEN1" })),
+        ("orders | select n = 100 / (total - $n)", json!({ "n": 7 })),
+        ("customers | where name = $n", json!({ "n": "HIDDEN1" })),
+        ("orders", json!({ "n": 7 })),
+    ] {
+        all.push(("query", json!({ "query": query, "params": params })));
+    }
     all.push(("query", json!({ "query": "orders", "max_rows": 1 })));
     all.push(("query", json!({ "query": "orders | select note", "text_from": 1 })));
     all.push(("describe", json!({ "collection": "orders" })));
@@ -101,6 +119,9 @@ fn probes() -> Vec<(&'static str, Json)> {
         json!({ "op": "update", "collection": "orders", "id": 1, "record": { "customer": 1 } }),
         json!({ "op": "update", "collection": "orders", "id": 1, "record": { "customer": 9 } }),
         json!({ "op": "delete", "collection": "orders", "id": 2 }),
+        json!({ "op": "delete", "collection": "orders", "id": "2" }),
+        json!({ "op": "delete", "collection": "orders", "id": "3" }),
+        json!({ "op": "insert", "collection": "orders", "record": { "id": "2", "owner": "anna" } }),
         json!({ "op": "delete", "collection": "customers", "id": 1 }),
         json!({ "op": "insert", "collection": "customers", "record": { "name": "HIDDEN1" } }),
         json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } }),
@@ -356,7 +377,6 @@ async fn a_query_ends_at_its_time_and_one_client_cannot_take_all_places() {
     let dir = new_dir();
     let db = Database::create(dir.join("shop.lobster")).unwrap();
     let mut limits = Limits::new(1 << 30);
-    let places = limits.queries.available_permits();
     limits.query_time = Duration::from_millis(1500);
     let server = Arc::new(Server::start_within(dir, db, None, limits).await);
     let mut writer = server.db.write().unwrap();
@@ -369,7 +389,8 @@ async fn a_query_ends_at_its_time_and_one_client_cannot_take_all_places() {
     let words: Vec<String> = (0..450).map(|i| format!("name contains \"x{i}\"")).collect();
     let slow = json!({ "query": format!("items | where {}", words.join(" or ")) });
     let start = Instant::now();
-    let calls: Vec<_> = (0..places)
+    // These are more than one client can run at once, so some of them wait.
+    let calls: Vec<_> = (0..8)
         .map(|_| {
             let (server, slow) = (Arc::clone(&server), slow.clone());
             tokio::spawn(async move { ask(&server, &server.tokens[0], "query", &slow).await.1 })
@@ -381,16 +402,120 @@ async fn a_query_ends_at_its_time_and_one_client_cannot_take_all_places() {
     let (_, body) = ask(&server, &server.tokens[1], "query", &quick).await;
     assert!(body.contains("60000"), "{body}");
     let running = calls.iter().filter(|call| !call.is_finished()).count();
-    assert!(places == 1 || running > 0, "the slow queries ended before the other client");
+    assert!(running > 0, "the slow queries ended before the other client");
     let mut answers = Vec::new();
     for call in calls {
         answers.push(call.await.unwrap());
     }
     let late = answers.iter().filter(|body| body.contains("took more than")).count();
-    let refused = answers.iter().filter(|body| body.contains("running calls")).count();
-    assert_eq!((late, refused), (places.div_ceil(2), places / 2), "{answers:?}");
-    assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
+    let busy = answers.iter().filter(|body| body.contains("\"busy\"")).count();
+    assert!(late > 0 && late + busy == 8, "{answers:?}");
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     Arc::into_inner(server).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_known_host_reaches_the_tools() {
+    let server = Server::start().await;
+    assert_eq!(server.insert(Role::Admin, MARK).await.0, 200);
+    let call = rpc("tools/call", &json!({ "name": "query", "arguments": { "query": "items" } }));
+    let login = server.login(Role::Read);
+    let ask = async |hosts: &[&str], path: &str| {
+        let hosts: String = hosts.iter().map(|host| format!("Host: {host}\r\n")).collect();
+        let text = format!(
+            "POST {path} HTTP/1.1\r\n{hosts}Connection: close\r\n{login}\
+             Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+             Content-Length: {}\r\n\r\n{call}",
+            call.len()
+        );
+        raw(&server, &text).await
+    };
+    let port = server.address.rsplit(':').next().unwrap();
+    for host in [format!("127.0.0.1:{port}"), format!("[::1]:{port}")] {
+        let answer = ask(&[&host], "/mcp").await;
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains(MARK), "{host}: {answer}");
+    }
+    let good = server.address.as_str();
+    let below = format!("a.localhost:{port}");
+    let rebound = format!("127.0.0.1.a.example:{port}");
+    for hosts in [
+        &[][..],
+        &[""],
+        &["a.example"],
+        &[&rebound],
+        &["a.localhost"],
+        &[&below],
+        &[good, good],
+        &[good, "a.example"],
+    ] {
+        let answer = ask(hosts, "/mcp").await;
+        assert!(answer.starts_with("HTTP/1.1 421"), "{hosts:?}: {answer}");
+        assert!(answer.contains("wrong_host") && !answer.contains(MARK), "{hosts:?}: {answer}");
+        assert!(!answer.contains("a.example"), "{answer}");
+    }
+    let answer = ask(&[good], "http://a.example/mcp").await;
+    assert!(answer.starts_with("HTTP/1.1 421") && !answer.contains(MARK), "{answer}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_comes_two_times_is_an_error() {
+    let server = Server::start().await;
+    let login = server.login(Role::Write);
+    let insert = r#"{"op":"insert","collection":"items","record":{"name":"a"}}"#;
+    let call = |params: &str| {
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{params}}}"#)
+    };
+    let write = |args: &str| call(&format!(r#"{{"name":"write","arguments":{args}}}"#));
+    for body in [
+        write(&format!(r#"{{"changes":[{insert}],"dry_run":true,"dry_run":false}}"#)),
+        write(&format!(r#"{{"changes":[{insert}],"dry_run":true,"dry\u005frun":false}}"#)),
+        write(&format!(r#"{{"changes":[],"changes":[{insert}]}}"#)),
+        write(
+            r#"{"changes":[{"op":"insert","collection":"items","record":{"name":"a","name":"b"}}]}"#,
+        ),
+        call(&format!(r#"{{"name":"query","name":"write","arguments":{{"changes":[{insert}]}}}}"#)),
+        call(r#"{"name":"query","arguments":{"query":"items","query":"items | take 1"}}"#),
+        call(
+            r#"{"name":"query","arguments":{"query":"items | where name = $a","params":{"a":"1","a":"2"}}}"#,
+        ),
+        format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"tools/call","params":{{"name":"write","arguments":{{"changes":[{insert}]}}}}}}"#
+        ),
+    ] {
+        let answer = raw(&server, &request("POST", "/mcp", &login, &body)).await;
+        assert!(answer.starts_with("HTTP/1.1 400"), "{body}: {answer}");
+        assert!(answer.contains("invalid_request"), "{body}: {answer}");
+    }
+    assert_eq!(server.count(), "0");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rate_of_one_token_does_not_stop_another() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let mut limits = Limits::new(256 << 20);
+    limits.rate = 5;
+    let server = Server::start_within(dir, db, None, limits).await;
+    let list = rpc("tools/list", &json!({}));
+    let mut limited = 0;
+    for _ in 0..30 {
+        let answer = raw(&server, &request("POST", "/mcp", &server.login(Role::Read), &list)).await;
+        if answer.starts_with("HTTP/1.1 429") {
+            assert!(answer.to_lowercase().contains("retry-after: 1"), "{answer}");
+            limited += 1;
+        }
+    }
+    assert!(limited >= 10, "{limited}");
+    for _ in 0..40 {
+        let wrong = request("POST", "/mcp", "Authorization: Bearer lob_0\r\n", &list);
+        let answer = raw(&server, &wrong).await;
+        assert!(answer.starts_with("HTTP/1.1 401") || answer.starts_with("HTTP/1.1 429"));
+    }
+    let answer = raw(&server, &request("POST", "/mcp", &server.login(Role::Write), &list)).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    server.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -413,7 +538,7 @@ async fn there_are_no_sessions_and_no_large_bodies() {
     }
     // The server says no before it reads the body.
     let head = format!("{login}Content-Length: {}\r\n", 5 << 20);
-    let large = format!("POST /mcp HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{head}\r\n");
+    let large = format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{head}\r\n");
     let answer = raw(&server, &large).await;
     assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
     let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));

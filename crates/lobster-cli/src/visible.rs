@@ -5,15 +5,17 @@
 
 use std::fmt::Write;
 
-/// Returns `true` for a character that shows nothing, or that changes how the others look.
+use crate::term;
+
+/// Returns `true` for a character that shows nothing, or that changes how the others look. These are
+/// more than a terminal needs, because an agent also reads what a terminal leaves out.
 fn is_hidden(c: char) -> bool {
-    c.is_control()
+    term::is_hidden(c)
         || matches!(
             c,
-            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
                 | '\u{180b}'..='\u{180f}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
+                | '\u{200b}'..='\u{200d}'
                 | '\u{2060}'..='\u{206f}'
                 | '\u{3164}'
                 // U+FE0F stays, because many emoji have it.
@@ -49,15 +51,6 @@ pub fn json(text: String) -> String {
     out
 }
 
-/// Writes them as `\n` or `\u{202e}`, so that a text cannot make a line that looks like another one.
-pub fn line(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if is_hidden(c) { out.extend(c.escape_default()) } else { out.push(c) }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
@@ -73,6 +66,5 @@ mod tests {
         assert!(clean.contains(r"\u202e") && clean.contains(r"\udb40\udc41"), "{clean}");
         assert!(!clean.contains(is_hidden) && clean.contains("ü✈\u{fe0f}"), "{clean}");
         assert_eq!(serde_json::from_str::<[String; 1]>(&clean).unwrap()[0], text);
-        assert_eq!(line("a\nrole x\u{202e}ü"), "a\\nrole x\\u{202e}ü");
     }
 }

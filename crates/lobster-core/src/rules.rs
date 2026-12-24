@@ -7,7 +7,7 @@ use serde_json::Value as Json;
 
 use crate::choice::quoted;
 use crate::database::damaged_schema;
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::record::Reader;
 use crate::writer::Writer;
 use crate::{Collection, Field, Result, Timestamp, Type, Value, Zone, keys};
@@ -140,10 +140,9 @@ impl Field {
             ))
             .hint("the second record with the default value would always fail"));
         }
-        let value = self.default_now(Zone::UTC).map_err(|mut error| {
-            error.message = format!("the default of '{name}': {}", error.message);
-            error
-        })?;
+        let value = self
+            .default_now(Zone::UTC)
+            .map_err(|error| error.context(format!("the default of '{name}'")))?;
         if value.is_null() || !value.fits(&self.ty) {
             return Err(InputError::new(format!("the default of '{name}' is not a {}", self.ty)));
         }
@@ -331,12 +330,14 @@ impl Writer<'_> {
                         // A trigger wrote it.
                         "another record has a value that only one can have".to_owned()
                     };
-                    return Err(InputError::new(error).into());
+                    return Err(InputError::new(error).code(ErrorCode::NotUnique).into());
                 }
                 let value = collection.values_in(f, &self.load(c, first)?)?;
                 return Err(InputError::new(format!(
                     "{from} {first} and {from} {second} have the same '{field}': {value}"
                 ))
+                .public(format!("{from} {first} and {from} {second} have the same '{field}'"))
+                .code(ErrorCode::NotUnique)
                 .hint(format!("only one record can have it: change this one or {from} {first}"))
                 .into());
             }
@@ -365,6 +366,7 @@ pub(crate) fn check_required(collection: &Collection, values: &[Value<'_>]) -> R
         Some((field, _)) => {
             let (field, name) = (&field.name, &collection.name);
             Err(InputError::new(format!("the field '{field}' of {name} is required"))
+                .code(ErrorCode::Required)
                 .hint(format!("give '{field}' a value that is not null"))
                 .into())
         }

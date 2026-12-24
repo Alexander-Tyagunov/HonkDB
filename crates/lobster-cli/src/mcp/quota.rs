@@ -1,7 +1,7 @@
 //! How often and how much at the same time one client can call.
 //!
-//! A query that nobody waits for any more still runs until its time ends. Without a quota, a client
-//! that asks and goes away again and again could use all threads.
+//! The server also counts the requests of each token. An agent needs far fewer calls than a program,
+//! so a loop that goes wrong stops earlier here.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -16,7 +16,7 @@ use lobster_store::{Bytes, Direction, Error as StoreError};
 use serde_json::{Map, Value as Json};
 
 use crate::base64::decode_base64;
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::history::{State, is_run};
 use crate::record::Reader;
 use crate::sha256::sha256;
@@ -99,6 +99,7 @@ impl File {
         let media_type = media_type.unwrap_or_else(|| media_type_of(name));
         if !is_media_type(media_type) {
             return Err(InputError::new("the media type of the file is not valid")
+                .code(ErrorCode::InvalidValue)
                 .hint("write it as application/pdf, or leave it out"));
         }
         if content.len() > MAX_FILE {
@@ -162,7 +163,7 @@ impl File {
     /// place of `content`. No error has the content, because it can be long.
     pub(crate) fn from_json(json: &Json) -> std::result::Result<Self, InputError> {
         let wrong = |what: &str| {
-            InputError::new(format!("a file {what}")).hint(
+            InputError::new(format!("a file {what}")).code(ErrorCode::InvalidValue).hint(
                 "write {\"name\": \"a.pdf\", \"content\": \"<base64>\"} or {\"name\": \"a.txt\", \
                  \"text\": \"...\"}; leave the field out to keep its file",
             )
@@ -208,9 +209,9 @@ fn check_name(name: &str) -> std::result::Result<(), InputError> {
     if is_valid {
         return Ok(());
     }
-    Err(InputError::new("the name of the file is not valid").hint(format!(
-        "use a name such as invoice.pdf, without a path, with at most {MAX_NAME} bytes"
-    )))
+    Err(InputError::new("the name of the file is not valid").code(ErrorCode::InvalidValue).hint(
+        format!("use a name such as invoice.pdf, without a path, with at most {MAX_NAME} bytes"),
+    ))
 }
 
 fn is_media_type(text: &str) -> bool {
@@ -377,11 +378,15 @@ impl Snapshot {
                 .into());
         }
         let bytes = self.stored(source, id)?;
-        let bytes =
-            bytes.ok_or_else(|| InputError::new(format!("{collection} has no record {id}")))?;
+        let bytes = bytes.ok_or_else(|| {
+            InputError::new(format!("{collection} has no record {id}"))
+                .code(ErrorCode::RecordNotFound)
+        })?;
         match Reader::new(&bytes, 0).nth(f)? {
             Value::File(file) => Ok(*file),
-            _ => Err(InputError::new(format!("{collection} {id} has no {field}")).into()),
+            _ => Err(InputError::new(format!("{collection} {id} has no {field}"))
+                .code(ErrorCode::RecordNotFound)
+                .into()),
         }
     }
 }

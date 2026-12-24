@@ -8,10 +8,12 @@ mod quota;
 mod tools;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
-use lobster_core::{Access, Database, Error, InputError, QueryOptions, Snapshot, Zone};
+use lobster_core::{Access, Database, Error, Params, QueryOptions, Snapshot, Zone};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -23,14 +25,14 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use self::answer::{MAX_ANSWER, Part, short};
+use self::answer::{MAX_ANSWER, short};
 pub use self::quota::Quota;
 
 use crate::changes::{Author, Changes};
 use crate::files::Place;
 use crate::pool::Pool;
 use crate::serve::place::{Disk, full_disk};
-use crate::token::Role;
+use crate::token::{Role, Token};
 use crate::{describe, error_json, history, log, visible};
 
 const DEFAULT_ROWS: usize = 100;
@@ -44,8 +46,9 @@ const MAX_MEMORY: usize = 256 << 20;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// The number of calls that run at the same time.
 const MAX_CALLS: usize = 4;
-/// The number of calls on the standard input that run or wait at the same time.
-const MAX_WAITING: usize = 32;
+/// The number of calls of one client that run or wait at the same time. Over HTTP, the places for
+/// queries are a smaller limit.
+pub const MAX_WAITING: usize = 32;
 
 #[derive(Clone)]
 pub struct Server {
@@ -65,6 +68,9 @@ pub struct Server {
 pub struct Client {
     pub author: Author,
     pub role: Role,
+    pub token: Option<Arc<Token>>,
+    /// The query of this client stops soon after this is `true`.
+    pub cancel: Arc<AtomicBool>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +80,31 @@ struct QueryArgs {
     max_rows: Option<usize>,
     zone: Option<String>,
     text_from: Option<usize>,
+    #[serde(default)]
+    params: JsonObject,
+}
+
+/// The values for the names in a query. A local time is in the zone of the query.
+pub fn params(
+    json: &JsonObject,
+    zone: Option<Zone>,
+    view: &Snapshot,
+) -> lobster_core::Result<Params> {
+    if json.is_empty() {
+        return Ok(Params::default());
+    }
+    let zone = zone.map_or_else(|| view.catalog().zone(), Ok)?;
+    Ok(Params::from_json(json, zone)?)
+}
+
+/// Stops the query when nobody waits for its answer any more.
+pub struct StopOnDrop(pub Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        // It is one independent value, so the order of other memory does not matter.
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 #[derive(Deserialize)]
@@ -125,7 +156,8 @@ impl Server {
         let access = self.access.clone();
         let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
         // An agent never is the owner, so it cannot hide what it did.
-        Ok(Client { author: Author { name, is_owner: false, access }, role })
+        let author = Author { name, is_owner: false, access };
+        Ok(Client { author, role, token: None, cancel: Arc::default() })
     }
 
     /// The tools that the client can use, always in the same order.
@@ -142,7 +174,8 @@ impl Server {
         list
     }
 
-    fn call(&self, name: &str, args: JsonObject, client: Client) -> Result<String, Failure> {
+    fn call(&self, name: &str, mut args: JsonObject, client: Client) -> Result<String, Failure> {
+        read_ids(&mut args);
         let access = client.author.access.clone();
         let view = || self.db.read_as(access.as_ref());
         let author = (client.role >= Role::Write).then_some(client.author);
@@ -154,20 +187,20 @@ impl Server {
             "query" => {
                 let args: QueryArgs = parse(args)?;
                 let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
+                let view = view()?;
+                let zone =
+                    args.zone.map(|name| Zone::find(&name)).transpose().map_err(Error::from)?;
                 let options = QueryOptions {
                     max_rows,
                     max_memory: self.max_memory,
                     timeout: Some(self.max_time),
                     can_read_history: author.is_some(),
-                    zone: args
-                        .zone
-                        .map(|name| Zone::find(&name))
-                        .transpose()
-                        .map_err(Error::from)?,
+                    zone,
+                    params: params(&args.params, zone, &view)?,
+                    cancel: Some(client.cancel),
                 };
-                let part = Part { from: args.text_from.unwrap_or(0), hides_work: access.is_some() };
-                let result = view()?.query(&args.query, &options)?;
-                answer::text(&result, part).map_err(Failure::tool)
+                let result = view.query(&args.query, &options)?;
+                answer::text(&result, args.text_from.unwrap_or(0)).map_err(Failure::tool)
             }
             "read_file" => {
                 let FileArgs { collection, id, field, from } = parse(args)?;
@@ -182,15 +215,39 @@ impl Server {
                     {
                         return Err(Failure::tool(reason));
                     }
-                    Ok(answer::saved(changes.save_within(&self.db, author, MAX_ANSWER / 2)?))
+                    Ok(answer::saved(changes.save_as(&self.db, author, FORM)?))
                 }
                 None => Err(Failure::UnknownTool),
             },
             "history" if author.as_ref().is_some_and(|author| author.access.is_none()) => {
                 let request = parse::<history::Request>(args)?;
-                Ok(visible::json(request.answer_within(&view()?, MAX_ANSWER / 2)?))
+                Ok(visible::json(request.answer_as(&view()?, FORM)?))
             }
             _ => Err(Failure::UnknownTool),
+        }
+    }
+}
+
+/// How `write` and `history` show records. The other half is for the characters that get longer.
+const FORM: history::Form = history::Form { max: MAX_ANSWER / 2, is_exact: true };
+
+/// A result has the id of a record as a text, so a call can have the same text.
+fn read_ids(args: &mut JsonObject) {
+    let read = |object: &mut JsonObject| {
+        if let Some(id) = object.get_mut("id")
+            && let Some(text) = id.as_str().filter(|text| !text.starts_with('+'))
+            && let Ok(number) = text.parse::<u64>()
+        {
+            *id = number.into();
+        }
+    };
+    read(args);
+    if let Some(Json::Array(changes)) = args.get_mut("changes") {
+        for change in changes.iter_mut().filter_map(Json::as_object_mut) {
+            read(change);
+            if let Some(Json::Object(record)) = change.get_mut("record") {
+                read(record);
+            }
         }
     }
 }
@@ -198,15 +255,15 @@ impl Server {
 /// Returns the complete schema, or only the names when it is too long.
 fn schema(view: &Snapshot, collection: Option<&str>) -> Result<String, Failure> {
     if let Some(name) = collection {
-        let text = describe::collection(view, name)?;
+        let text = visible::json(describe::collection(view, name)?);
         return Ok(answer::within(text, "the rest of this collection is not shown"));
     }
-    let text = describe::text(view)?;
+    let text = visible::json(describe::text(view)?);
     if text.len() <= MAX_ANSWER {
         return Ok(text);
     }
     let help = "The schema is long, so these are only the names. Call describe with a collection.";
-    let names = describe::names(view)?.join("\n");
+    let names = visible::json(describe::names(view)?.join("\n"));
     Ok(answer::within(format!("{help}\n{names}\n"), "the other names are not shown"))
 }
 
@@ -236,11 +293,11 @@ impl Failure {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         match error {
-            Error::Input(input) => Self::Tool(visible::json(error_json(&InputError {
-                message: short(&input.message, MAX_ERROR),
-                hint: input.hint.map(|hint| short(&hint, MAX_ERROR)),
-                ..input
-            }))),
+            Error::Input(mut input) => {
+                input.message = short(&input.message, MAX_ERROR);
+                input.hint = input.hint.map(|hint| short(&hint, MAX_ERROR));
+                Self::Tool(visible::json(error_json(&input)))
+            }
             // The text can name files, which are for the owner and not for the client.
             other => {
                 log::error(&other.to_string());
@@ -283,17 +340,26 @@ impl ServerHandler for Server {
             Ok(call) => call,
             Err(reason) => return Ok(Failure::tool(&reason).into_result().into()),
         };
-        let is_cancelled = context.ct.clone();
+        let cancel = Arc::clone(&client.cancel);
+        let stop = StopOnDrop(Arc::clone(&cancel));
         // A long query must not stop the protocol loop.
         let work = move || {
             // It counts until the work ends, also when the client does not wait for it.
             let _call = call;
-            if is_cancelled.is_cancelled() {
+            if cancel.load(Ordering::Relaxed) {
                 return Err(Failure::tool("the client cancelled this call"));
             }
             server.call(&request.name, request.arguments.unwrap_or_default(), client)
         };
-        let result = self.pool.run(work).await;
+        let call = self.pool.run(work);
+        tokio::pin!(call);
+        let result = tokio::select! {
+            result = &mut call => result,
+            () = context.ct.cancelled() => {
+                drop(stop);
+                call.await
+            }
+        };
         match result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))? {
             Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
             // The error does not repeat the name, which can be any text.

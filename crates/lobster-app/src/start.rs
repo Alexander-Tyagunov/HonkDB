@@ -17,7 +17,7 @@ use crate::theme::{palette, title};
 use crate::ui::{Look, button, problem};
 use crate::unlock::{Answer, Unlock};
 
-type Opened = Result<(Database, PathBuf), (PathBuf, Choice, lobster_core::Error)>;
+type Opened = Result<(Database, PathBuf), (PathBuf, Choice, Box<lobster_core::Error>)>;
 
 /// A query on the demo shop, with the rows after each stage.
 pub const EXAMPLE: [(&str, u64); 4] =
@@ -174,7 +174,7 @@ impl Start {
         self.opening =
             Some(Task::start(ui.ctx(), move || match open(&path, choice, secret.as_ref()) {
                 Ok(db) => Ok((db, path)),
-                Err(error) => Err((path, choice, error)),
+                Err(error) => Err((path, choice, error.into())),
             }));
     }
 }

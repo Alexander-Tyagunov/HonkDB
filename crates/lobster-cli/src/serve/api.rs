@@ -1,50 +1,49 @@
-//! The requests: who can make them, what they do, and what the client gets.
+//! What each address of the server does.
 
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Body, Bytes, Incoming};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
-use hyper::{Request, Response, StatusCode};
-use lobster_core::{Access, Database, Error, MAX_FILE, QueryOptions, StoreError, Timestamp, Zone};
+use hyper::{Request, StatusCode};
+use lobster_core::{Database, Error, QueryOptions, StoreError, Timestamp, Zone};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
-use tokio::sync::{OwnedSemaphorePermit, watch};
+use tokio::sync::watch;
 
 use super::State;
-use super::held::Held;
-use super::limits::{self, Limits, MAX_REQUEST, MAX_RESPONSE};
+use super::errors::{Code, Problem, parse};
+use super::guard::{Hosts, Logins};
+use super::limits::{Kind, Limits, MAX_REQUEST, MAX_RESPONSE};
 use super::metrics::Metrics;
 use super::place::{self, Disk};
-use super::route::{Reply, Route, Step};
-use crate::changes::Author;
+use super::request::{Ready, random_id};
+use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Changes;
-use crate::files::{Address, disposition};
+use crate::files::{self, disposition};
 use crate::history;
 use crate::mcp::Client;
-use crate::token::{Role, Token, Tokens};
-use crate::{describe, error_json, log, mcp};
+use crate::token::{Role, Tokens};
+use crate::{describe, log, mcp, names};
 
 const DEFAULT_ROWS: usize = 1000;
-const MAX_ROWS: usize = 100_000;
-/// The time for the body of a request.
-const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
-/// The time for the body of a request with a file.
-const FILE_TIME: Duration = Duration::from_secs(120);
+pub(super) const MAX_ROWS: usize = 100_000;
 const TOOL_ERROR: &[u8] = b"\"isError\":true";
 
 pub struct App {
     pub(super) db: Database,
     path: PathBuf,
     pub(super) disk: Disk,
-    tokens: Tokens,
+    pub(super) tokens: Tokens,
+    pub(super) logins: Logins,
+    pub hosts: Hosts,
+    /// Another one after each start.
+    pub(super) instance: String,
     pub limits: Limits,
     pub(super) metrics: Metrics,
     backup_dir: Option<PathBuf>,
@@ -75,11 +74,9 @@ impl App {
             max_time: limits.query_time,
             disk: disk.clone(),
             pool: limits.pool.clone(),
-            // One client leaves places for the others.
-            quota: mcp::Quota::new(limits.queries.available_permits().div_ceil(2)),
+            quota: mcp::Quota::new(mcp::MAX_WAITING),
         };
-        // Each request has a token, which a browser on another page does not add. Thus the name of
-        // the host is not a protection here. `check_and_run` refuses all requests with an origin.
+        // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_json_response(true)
@@ -93,29 +90,38 @@ impl App {
         }
         let state = watch::Sender::new(State::Running);
         let is_ready = AtomicBool::new(true);
-        Self { db, path, disk, tokens, limits, metrics, backup_dir, mcp, state, is_ready }
+        Self {
+            db,
+            path,
+            disk,
+            tokens,
+            logins: Logins::default(),
+            hosts: Hosts::default(),
+            instance: random_id(),
+            limits,
+            metrics,
+            backup_dir,
+            mcp,
+            state,
+            is_ready,
+        }
     }
 
     pub fn can_read(&self) -> bool {
         self.db.read().is_ok()
     }
 
-    fn failed(&self, error: &Error) -> Reply {
+    fn failed(&self, error: Error) -> Reply {
         match error {
-            Error::Input(input) => {
-                Reply::new(StatusCode::BAD_REQUEST, "application/json", error_json(input))
-            }
+            Error::Input(input) => Reply::problem(Problem::of(input)),
             // The text can name files and pages, which are for the owner and not for the client.
             error => {
                 log::error(&error.to_string());
                 self.stop_after_failed_sync();
-                if let Some(message) = place::full_disk(error) {
-                    return Reply::error(StatusCode::INSUFFICIENT_STORAGE, message);
+                if let Some(message) = place::full_disk(&error) {
+                    return Reply::error(Code::DISK_FULL, message);
                 }
-                Reply::error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "the server cannot use its file, see its log",
-                )
+                Reply::error(Code::INTERNAL, "the server cannot use its file, see its log")
             }
         }
     }
@@ -124,65 +130,6 @@ impl App {
         if matches!(self.db.write(), Err(Error::Store(StoreError::CommitUnknown))) {
             self.state.send_replace(State::Failed);
         }
-    }
-
-    fn allow(&self, parts: &Parts, needed: Role) -> Step<Token> {
-        let value = parts.headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
-        let secret = value.and_then(|value| {
-            let (scheme, secret) = value.split_once(' ')?;
-            scheme.eq_ignore_ascii_case("bearer").then_some(secret.trim())
-        });
-        let found = secret.and_then(|secret| {
-            self.tokens.find(secret).unwrap_or_else(|error| {
-                log::error(&format!("{error:#}"));
-                None
-            })
-        });
-        let Some(token) = found else {
-            let message = "send a valid token: Authorization: Bearer lob_...";
-            return Err(Reply::error(StatusCode::UNAUTHORIZED, message));
-        };
-        if token.role < needed {
-            let message = format!("this needs a token with the role {needed:?}").to_lowercase();
-            return Err(Reply::error(StatusCode::FORBIDDEN, &message));
-        }
-        Ok(token)
-    }
-
-    /// Reads the body, and reserves its place in the memory.
-    async fn read_body(&self, route: Route, body: Incoming) -> Step<(Bytes, OwnedSemaphorePermit)> {
-        // Without this check, a client without a token could take the memory for all requests.
-        let has_body = matches!(
-            route,
-            Route::Query | Route::Write | Route::History | Route::PutFile | Route::Mcp
-        );
-        if !has_body && !body.is_end_stream() {
-            let message = "this request has no body";
-            return Err(Reply::error(StatusCode::PAYLOAD_TOO_LARGE, message));
-        }
-        let is_file = route == Route::PutFile;
-        let max = if is_file { MAX_FILE } else { MAX_REQUEST };
-        let too_large = || {
-            let message = format!("a request can have {} MiB", max >> 20);
-            Reply::error(StatusCode::PAYLOAD_TOO_LARGE, &message)
-        };
-        let size = body.size_hint();
-        if size.lower() > max as u64 {
-            return Err(too_large());
-        }
-        // Without a length in the head, reserve the maximum.
-        let most = size.upper().map_or(max, |n| n.min(max as u64) as usize);
-        let (held, time) = if is_file {
-            (limits::place(&self.limits.files).await, FILE_TIME)
-        } else {
-            (self.limits.request(most).await, BODY_TIME)
-        };
-        let held = held.ok_or_else(Reply::busy)?;
-        let read = tokio::time::timeout(time, Limited::new(body, most).collect()).await;
-        let read = read.map_err(|_| {
-            Reply::error(StatusCode::REQUEST_TIMEOUT, "the request did not arrive in time")
-        })?;
-        Ok((read.map_err(|_| too_large())?.to_bytes(), held))
     }
 
     /// Runs a function that waits for the disk or uses a processor for long. `held` is free when
@@ -200,127 +147,140 @@ impl App {
         task.await.unwrap_or_else(|_| Err(Reply::crashed()))
     }
 
-    async fn run(
-        self: Arc<Self>,
-        route: Route,
-        parts: Parts,
-        (body, held): (Bytes, OwnedSemaphorePermit),
-    ) -> Step<Reply> {
+    /// Answers a request that passed all checks.
+    pub async fn run(self: Arc<Self>, route: Route, ready: Ready) -> Step<Reply> {
+        let Ready { parts, body, held, user, client } = ready;
         match route {
-            Route::Health => Ok(Reply::text("ok\n")),
+            Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
                 let is_running = *self.state.borrow() == State::Running;
                 let is_ready = is_running && self.is_ready.load(Ordering::Relaxed);
-                if is_ready { Ok(Reply::text("ok\n")) } else { Err(Reply::busy()) }
+                return if is_ready { Ok(Reply::text("ok\n")) } else { Err(Reply::busy()) };
             }
+            _ => {}
+        }
+        // Without a client there is no answer, so nobody gets all of the data by mistake.
+        let (Some(user), Some(client)) = (user, client) else { return Err(Reply::crashed()) };
+        let take = async |kind| self.limits.take(&user, kind, 1).await.ok_or_else(Reply::busy);
+        let access = client.author.access.clone();
+        match route {
+            Route::Health | Route::Ready => Err(Reply::crashed()),
+            Route::Info => Ok(self.info(&client)),
             Route::Metrics => {
-                self.blocking(held, |app| {
+                self.blocking((), |app| {
                     let space = place::free_space(&app.path);
                     Ok(Reply::text(app.metrics.text(&app.db.usage(), space)))
                 })
                 .await
             }
             Route::Describe => {
-                let access = access(&parts)?;
-                self.blocking(held, move |app| {
+                self.blocking(take(Kind::Queries).await?, move |app| {
                     let text = app
                         .db
                         .read_as(access.as_ref())
                         .and_then(|snapshot| describe::text(&snapshot));
-                    text.map(Reply::text).map_err(|error| app.failed(&error))
+                    text.map(Reply::text).map_err(|error| app.failed(error))
                 })
                 .await
             }
             Route::Query => {
-                let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
+                let place = take(Kind::Queries).await?;
                 let app = Arc::clone(&self);
-                let role = parts.extensions.get::<Client>().map(|client| client.role);
-                let access = access(&parts)?;
                 let query = move || {
                     let _held = (held, place);
-                    app.query(&body, role >= Some(Role::Write), access.as_ref())
+                    app.query(&body, &client)
                 };
                 self.limits.pool.run(query).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
             Route::Write => {
-                let place = limits::place(&self.limits.writes).await.ok_or_else(Reply::busy)?;
-                let author = parts.extensions.get::<Client>().map(|client| client.author.clone());
-                let author = author.ok_or_else(Reply::crashed)?;
-                self.blocking((held, place), move |app| {
+                let place = take(Kind::Writes).await?;
+                self.blocking(place, move |app| {
                     let changes: Changes = parse(&body)?;
                     if !changes.only_remove()
                         && let Some(reason) = app.disk.refusal(&app.db, body.len())
                     {
-                        return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, reason));
+                        return Err(Reply::error(Code::DISK_FULL, reason));
                     }
-                    changes
-                        .save(&app.db, author)
-                        .map(Reply::json)
-                        .map_err(|error| app.failed(&error))
+                    let is_saved = !changes.is_dry_run();
+                    let saved = changes.save(&app.db, client.author);
+                    let reply = saved.map(Reply::json).map_err(|error| app.failed(error))?;
+                    Ok(match held {
+                        Some(held) if is_saved => reply.memory(Memory::Saved(held)),
+                        _ => reply,
+                    })
                 })
                 .await
             }
             Route::History => {
-                let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
-                let access = access(&parts)?;
-                self.blocking((held, place), move |app| {
+                self.blocking((held, take(Kind::Queries).await?), move |app| {
                     let request: history::Request = parse(&body)?;
                     let answer = app
                         .db
                         .read_as(access.as_ref())
                         .and_then(|snapshot| request.answer(&snapshot));
-                    answer.map(Reply::json).map_err(|error| app.failed(&error))
+                    answer.map(Reply::json).map_err(|error| app.failed(error))
                 })
                 .await
             }
             Route::Backup => {
                 let Ok(place) = Arc::clone(&self.limits.backups).try_acquire_owned() else {
-                    return Err(Reply::error(StatusCode::CONFLICT, "a backup runs already"));
+                    return Err(Reply::error(Code::BACKUP_RUNNING, "a backup runs already"));
                 };
-                self.blocking((held, place), Self::backup).await
+                self.blocking(place, Self::backup).await
             }
             Route::GetFile => {
-                let file_place = limits::place(&self.limits.files).await;
-                let file_place = file_place.ok_or_else(Reply::busy)?;
-                let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
-                let access = access(&parts)?;
-                self.blocking((held, place), move |app| {
-                    let address = Address::parse(parts.uri.query().unwrap_or_default());
-                    let file = address
-                        .and_then(|address| address.place.read(&app.db.read_as(access.as_ref())?));
-                    let (file, content) = file.map_err(|error| app.failed(&error))?;
+                let transfer = take(Kind::Transfers).await?;
+                let places = (take(Kind::Files).await?, take(Kind::Queries).await?);
+                self.blocking(places, move |app| {
+                    let place = address(&parts)?;
+                    let view = app.db.read_as(access.as_ref());
+                    let file = view.and_then(|view| place.read(&view));
+                    let (file, content) = file.map_err(|error| app.failed(error))?;
                     let name = HeaderValue::try_from(disposition(file.name()));
                     let name = name.map_err(|_| Reply::crashed())?;
                     // The type comes from the person who wrote the file, so a browser does not get it.
                     let mut reply = Reply::new(StatusCode::OK, "application/octet-stream", content);
-                    reply.file = Some(Box::new((name, file_place)));
-                    Ok(reply)
+                    reply.extra.file_name = Some(name);
+                    Ok(reply.memory(Memory::Has(transfer)))
                 })
                 .await
             }
             Route::PutFile => {
-                let place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
-                let author = parts.extensions.get::<Client>().map(|client| client.author.clone());
-                let author = author.ok_or_else(Reply::crashed)?;
-                self.blocking((held, place), move |app| {
+                let places = (held, take(Kind::Files).await?, take(Kind::Queries).await?);
+                self.blocking(places, move |app| {
+                    let place = address(&parts)?;
+                    let file = files::from_request(&parts.headers, &body);
+                    let file = file.map_err(|error| Reply::problem(Problem::of_head(error)))?;
+                    drop(body);
                     if let Some(reason) = app.disk.refusal(&app.db, app.limits.new_file_bytes()) {
-                        return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, reason));
+                        return Err(Reply::error(Code::DISK_FULL, reason));
                     }
-                    let address = Address::parse(parts.uri.query().unwrap_or_default());
-                    let change = address.and_then(|address| {
-                        let file = address.file(&body)?;
-                        drop(body);
-                        address.place.save(&app.db, file, author)
-                    });
-                    let change = change.map_err(|error| app.failed(&error))?;
-                    let answer = serde_json::json!({ "committed": true, "change": change });
+                    let change = place.save(&app.db, file, client.author);
+                    let change = change.map_err(|error| app.failed(error))?;
+                    let mut answer = serde_json::json!({ "committed": true });
+                    if let Some(change) = change {
+                        answer["change"] = change.into();
+                    }
                     Ok(Reply::json(answer.to_string()))
                 })
                 .await
             }
             Route::Mcp => {
-                let _place = limits::place(&self.limits.queries).await.ok_or_else(Reply::busy)?;
-                let reply = self.mcp(Request::from_parts(parts, Full::new(body))).await;
+                names::check(&body).map_err(|error| {
+                    Reply::error(
+                        Code::INVALID_REQUEST,
+                        &format!("the request is not valid JSON: {error}"),
+                    )
+                })?;
+                let _places = (held, take(Kind::Queries).await?);
+                // A tool can write, so the answer has its memory before the tool runs. It has at
+                // most the ids for this body, and one text of 1 MiB with each quote as `\"`.
+                let bytes = body.len() + (2 << 20);
+                let memory = self.limits.take_bytes(&user, Kind::Responses, bytes).await;
+                let memory = memory.ok_or_else(Reply::busy)?;
+                let mut request = Request::from_parts(parts, Full::new(body));
+                request.extensions_mut().insert(client);
+                let reply = self.mcp(request).await;
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.
                 if reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR) {
@@ -328,7 +288,7 @@ impl App {
                     let check = tokio::task::spawn_blocking(move || app.stop_after_failed_sync());
                     let _ = check.await;
                 }
-                Ok(reply)
+                Ok(reply.memory(Memory::Has(memory)))
             }
         }
     }
@@ -337,36 +297,41 @@ impl App {
         let (parts, answer) = self.mcp.handle(request).await.into_parts();
         let Ok(answer) = answer.collect().await;
         let kind = parts.headers.get(header::CONTENT_TYPE).cloned();
-        Reply {
-            status: parts.status,
-            kind: kind.unwrap_or(HeaderValue::from_static("text/plain")),
-            body: answer.to_bytes(),
-            file: None,
-        }
+        let mut reply = Reply::new(parts.status, "text/plain", answer.to_bytes());
+        reply.kind = kind.unwrap_or(reply.kind);
+        reply
     }
 
-    fn query(&self, body: &[u8], can_read_history: bool, access: Option<&Access>) -> Step<Reply> {
+    fn query(&self, body: &[u8], client: &Client) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
             query: String,
             max_rows: Option<usize>,
             zone: Option<String>,
+            #[serde(default)]
+            params: serde_json::Map<String, serde_json::Value>,
         }
         let args: Args = parse(body)?;
         let zone = args.zone.map(|name| Zone::find(&name)).transpose();
+        let zone = zone.map_err(|error| self.failed(error.into()))?;
+        let access = client.author.access.as_ref();
+        let view = self.db.read_as(access).map_err(|error| self.failed(error))?;
+        let params = mcp::params(&args.params, zone, &view);
         let options = QueryOptions {
-            zone: zone.map_err(|error| self.failed(&error.into()))?,
+            zone,
+            params: params.map_err(|error| self.failed(error))?,
+            cancel: Some(Arc::clone(&client.cancel)),
             max_rows: args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),
-            can_read_history,
+            can_read_history: client.role >= Role::Write,
         };
-        let result = self.db.read_as(access).and_then(|view| view.query(&args.query, &options));
-        let result = result.map_err(|error| self.failed(&error))?;
+        let result = view.query(&args.query, &options);
+        let result = result.map_err(|error| self.failed(error))?;
         result.into_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
-            Reply::error(StatusCode::BAD_REQUEST, message)
+            Reply::error(Code::RESULT_TOO_LARGE, message)
         })
     }
 
@@ -374,35 +339,27 @@ impl App {
     fn backup(&self) -> Step<Reply> {
         let Some(dir) = &self.backup_dir else {
             let message = "the server has no directory for backups, start it with --backup-dir";
-            return Err(Reply::error(StatusCode::CONFLICT, message));
+            return Err(Reply::error(Code::NO_BACKUP_DIR, message));
         };
         // When the database is on the same disk, a full one would also stop its commits.
         let needed = self.db.usage().bytes / 4 * 5;
         if place::free_space(dir).is_some_and(|free| free < needed) {
             let message = "the disk has not enough free space for a backup";
-            return Err(Reply::error(StatusCode::INSUFFICIENT_STORAGE, message));
+            return Err(Reply::error(Code::DISK_FULL, message));
         }
         let time = Timestamp::now().to_string();
         let time: String = time.chars().filter(char::is_ascii_alphanumeric).collect();
         let name = format!("{}-{time}.lobster", stem(&self.path));
-        let report = self.db.backup(dir.join(&name)).map_err(|error| self.failed(&error))?;
+        let report = self.db.backup(dir.join(&name)).map_err(|error| self.failed(error))?;
         self.metrics.backup_done(SystemTime::now());
         let answer = serde_json::json!({ "file": name, "records": report.records });
         Ok(Reply::json(answer.to_string()))
     }
 }
 
-/// The role that limits the client. Without a client there is no answer, so nobody gets all of the
-/// data by mistake.
-fn access(parts: &Parts) -> Step<Option<Access>> {
-    let client = parts.extensions.get::<Client>().ok_or_else(Reply::crashed)?;
-    Ok(client.author.access.clone())
-}
-
-fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
-    serde_json::from_slice(body).map_err(|error| {
-        Reply::error(StatusCode::BAD_REQUEST, &format!("the request is not valid: {error}"))
-    })
+fn address(parts: &Parts) -> Step<files::Place> {
+    let place = files::Place::parse(parts.uri.query().unwrap_or_default());
+    place.map_err(|error| Reply::problem(Problem::of_head(error)))
 }
 
 fn stem(path: &Path) -> String {
@@ -419,84 +376,4 @@ fn newest_backup(dir: &Path, db: &Path) -> Option<SystemTime> {
         name.starts_with(&start) && name.ends_with(".lobster")
     });
     ours.filter_map(|file| file.metadata().ok()?.modified().ok()).max()
-}
-
-/// Checks and runs one request, and writes one line to the log.
-pub async fn answer(app: Arc<App>, from: IpAddr, request: Request<Incoming>) -> Response<Held> {
-    let start = Instant::now();
-    let route = Route::find(request.method(), request.uri().path());
-    let mut user = None;
-    let reply = match route {
-        Some(route) => check_and_run(&app, route, request, &mut user).await,
-        None => Err(Reply::error(StatusCode::NOT_FOUND, "there is nothing at this address")),
-    };
-    let mut reply = reply.unwrap_or_else(|reply| reply);
-    let bytes = reply.body.len();
-    let (name_of_file, mut held) = match reply.file.take().map(|file| *file) {
-        Some((name, place)) => (Some(name), Some(place)),
-        None => (None, app.limits.response(bytes).await),
-    };
-    if held.is_none() {
-        reply = Reply::busy();
-        held = app.limits.response(reply.body.len()).await;
-    }
-    let name = route.map_or("other", |route| route.rules().0);
-    let time = start.elapsed();
-    app.metrics.add(name, reply.status.as_u16(), time);
-    // The log has no text that the client chose.
-    log::line(&serde_json::json!({
-        "time": Timestamp::now().to_string(),
-        "from": from.to_canonical().to_string(),
-        "route": name,
-        "status": reply.status.as_u16(),
-        "ms": (time.as_secs_f64() * 1e5).round() / 100.0,
-        "token": user,
-        "bytes": reply.body.len(),
-    }));
-    let mut response = Response::new(Held::new(reply.body, held));
-    *response.status_mut() = reply.status;
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, reply.kind);
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    if let Some(name) = name_of_file {
-        headers.insert(header::CONTENT_DISPOSITION, name);
-        let policy = HeaderValue::from_static("default-src 'none'; sandbox");
-        headers.insert(header::CONTENT_SECURITY_POLICY, policy);
-    }
-    if reply.status == StatusCode::UNAUTHORIZED {
-        headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-    }
-    if reply.status == StatusCode::SERVICE_UNAVAILABLE {
-        headers.insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
-    }
-    response
-}
-
-async fn check_and_run(
-    app: &Arc<App>,
-    route: Route,
-    request: Request<Incoming>,
-    user: &mut Option<String>,
-) -> Step<Reply> {
-    let (_, method, role) = route.rules();
-    if request.method() != method {
-        return Err(Reply::error(StatusCode::METHOD_NOT_ALLOWED, &format!("use {method}")));
-    }
-    // Only a browser sends an origin. No page of a browser has a reason to be here.
-    if request.headers().contains_key(header::ORIGIN) {
-        return Err(Reply::error(StatusCode::FORBIDDEN, "a web page cannot use this server"));
-    }
-    let (mut parts, body) = request.into_parts();
-    if let Some(role) = role {
-        let token = app.allow(&parts, role)?;
-        let is_owner = token.role == Role::Admin;
-        let author = Author { name: token.name.clone(), is_owner, access: token.access() };
-        parts.extensions.insert(Client { author, role: token.role });
-        *user = Some(token.name);
-    }
-    let body = app.read_body(route, body).await?;
-    // A client that goes away must not stop a request halfway: its place would be free too early.
-    let task = tokio::spawn(Arc::clone(app).run(route, parts, body));
-    task.await.unwrap_or_else(|_| Err(Reply::crashed()))
 }

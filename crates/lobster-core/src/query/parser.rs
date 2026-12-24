@@ -1,7 +1,10 @@
 //! Builds the syntax tree. It accepts common SQL spellings when their meaning is clear.
 
+use std::sync::Arc;
+
 use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Span, Stage};
 use super::lexer::{Token, tokenize};
+use super::params::Params;
 use crate::Value;
 use crate::error::InputError;
 
@@ -17,8 +20,8 @@ pub(super) const AS_OF: &str =
     "for example: orders as of \"2026-12-01\", as of today() - 7, or as of change 12";
 const MAX_LEN: usize = 64 * 1024;
 
-pub(crate) fn parse(text: &str) -> Result<Query> {
-    whole(text, Parser::query, "'|' and the next stage")
+pub(crate) fn parse(text: &str, params: &Params) -> Result<Query> {
+    read_all(text, Parser::query, "'|' and the next stage", Some(params))
 }
 
 /// Reads only an expression, as after `where`.
@@ -27,10 +30,23 @@ pub(crate) fn formula(text: &str) -> Result<Expr> {
 }
 
 pub(super) fn whole<T>(text: &str, read: fn(&mut Parser) -> Result<T>, next: &str) -> Result<T> {
+    read_all(text, read, next, None)
+}
+
+fn read_all<T>(
+    text: &str,
+    read: fn(&mut Parser) -> Result<T>,
+    next: &str,
+    params: Option<&Params>,
+) -> Result<T> {
     if text.len() > MAX_LEN {
         return Err(InputError::new(format!("the query is longer than {MAX_LEN} bytes")));
     }
-    let mut parser = Parser { tokens: tokenize(text)?, at: 0, depth: 0, operators: 0 };
+    let mut tokens = tokenize(text)?;
+    if let Some(params) = params {
+        params.fill(&mut tokens)?;
+    }
+    let mut parser = Parser { tokens, at: 0, depth: 0, operators: 0 };
     let whole = read(&mut parser)?;
     parser.eat(";");
     match parser.peek() {
@@ -94,6 +110,14 @@ impl Parser {
         if self.is_word(0, "change")
             && let Some((Token::Number(digits), _)) = self.tokens.get(self.at + 1)
             && let Ok(change) = digits.parse()
+        {
+            self.at += 2;
+            return Ok(AsOf::Change(change));
+        }
+        if self.is_word(0, "change")
+            && let Some((Token::Value(literal), _)) = self.tokens.get(self.at + 1)
+            && let Value::Int(change) = literal.value
+            && let Ok(change) = u64::try_from(change)
         {
             self.at += 2;
             return Ok(AsOf::Change(change));
@@ -174,6 +198,13 @@ impl Parser {
     fn count(&mut self) -> Result<u64> {
         if let Token::Number(digits) = self.peek()
             && let Ok(n) = digits.parse()
+        {
+            self.at += 1;
+            return Ok(n);
+        }
+        if let Token::Value(literal) = self.peek()
+            && let Value::Int(n) = literal.value
+            && let Ok(n) = u64::try_from(n)
         {
             self.at += 1;
             return Ok(n);
@@ -259,6 +290,16 @@ impl Parser {
     fn in_list(&mut self, left: Expr) -> Result<Expr> {
         let negated = self.eat_word("not");
         self.at += 1;
+        if let Token::List(values) = self.peek() {
+            let (values, span) = (Arc::clone(values), self.span());
+            self.at += 1;
+            let item = |literal: &Arc<_>| Expr {
+                kind: ExprKind::Literal(Arc::clone(literal)),
+                span: span.clone(),
+            };
+            let items = values.iter().map(item).collect();
+            return Ok(is_in(left, items, negated, span.end));
+        }
         let close = if self.eat("[") {
             "]"
         } else if self.eat("(") {
@@ -268,10 +309,7 @@ impl Parser {
         };
         let items = self.list(Self::expr)?;
         self.expect(close)?;
-        let span = left.span.start..self.previous_end();
-        let kind = ExprKind::In(Box::new(left), items);
-        let inside = Expr { kind, span: span.clone() };
-        Ok(if negated { Expr { kind: ExprKind::Not(Box::new(inside)), span } } else { inside })
+        Ok(is_in(left, items, negated, self.previous_end()))
     }
 
     fn unary(&mut self) -> Result<Expr> {
@@ -292,10 +330,11 @@ impl Parser {
 
     fn primary(&mut self) -> Result<Expr> {
         let span = self.span();
-        let literal = |value| ExprKind::Literal(value);
+        let literal = |value: Value<'static>| ExprKind::Literal(Arc::new(value.into()));
         let kind = match self.peek().clone() {
             Token::Text(text) => literal(Value::Str(text.into())),
             Token::Number(digits) => literal(number(&digits, &span)?),
+            Token::Value(literal) => ExprKind::Literal(literal),
             Token::Word(word) => match word.to_lowercase().as_str() {
                 "true" => literal(Value::Bool(true)),
                 "false" => literal(Value::Bool(false)),
@@ -390,13 +429,31 @@ impl Parser {
 
     pub(super) fn unexpected(&self, expected: &str) -> InputError {
         let found = match self.peek() {
+            Token::Param(name) => {
+                let error = InputError::new(format!("${name} works only as a value in a query"));
+                return error.at(self.span());
+            }
+            Token::Value(..) => "a parameter".to_owned(),
+            Token::List(_) => "a parameter with a list".to_owned(),
             Token::Word(w) | Token::Number(w) => format!("'{w}'"),
             Token::Text(t) => format!("text '{t}'"),
             Token::Symbol(s) => format!("'{s}'"),
             Token::End => "the end of the query".to_owned(),
         };
-        InputError::new(format!("expected {expected}, found {found}")).at(self.span())
+        let error = InputError::new(format!("expected {expected}, found {found}"));
+        match self.peek() {
+            Token::Text(_) => error.public(format!("expected {expected}, found a text")),
+            Token::Number(_) => error.public(format!("expected {expected}, found a number")),
+            _ => error,
+        }
+        .at(self.span())
     }
+}
+
+fn is_in(left: Expr, items: Vec<Expr>, negated: bool, end: usize) -> Expr {
+    let span = left.span.start..end;
+    let inside = Expr { kind: ExprKind::In(Box::new(left), items), span: span.clone() };
+    if negated { Expr { kind: ExprKind::Not(Box::new(inside)), span } } else { inside }
 }
 
 fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
@@ -408,7 +465,8 @@ fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
         digits.parse().ok().map(Value::Int)
     };
     value.ok_or_else(|| {
-        InputError::new(format!("the number {digits} is too large")).at(span.clone())
+        let error = InputError::new(format!("the number {digits} is too large"));
+        error.public("a number is too large").at(span.clone())
     })
 }
 

@@ -30,7 +30,8 @@ EXPR: + - * /  lower(x) upper(x) round(x, 2) today() now() date(t) year(d)
   quarter(d) "2025-Q1"  month(d) "2025-03"  week(d) "2025-W09"  weekday(d) 1 is Monday
   d + 14 adds days  add_months(d, 1)  workdays(d, 3) adds days from Monday to Friday
 VALUES: "text" 12.5 true false null; dates are text: "2025-01-31"
-Times in results are UTC, others in the zone that describe shows.
+  $name takes a value from params, in $list a list. Put each value there that you did not write
+Whole numbers and decimals in results are texts. Times are UTC, others in the zone that describe shows.
 more: do what next says, with id last in sort. cut lists shortened texts.
 \u200b in an answer is a hidden character: filter by id.
 Examples:
@@ -61,6 +62,10 @@ pub fn query() -> Tool {
             "max_rows": {
                 "type": "integer", "minimum": 1, "maximum": MAX_ROWS, "default": DEFAULT_ROWS
             },
+            "params": {
+                "type": "object",
+                "description": "Such as {\"status\": \"paid\", \"ids\": [1, 2], \"least\": {\"type\": \"decimal\", \"value\": \"12.50\"}}"
+            },
             "zone": {
                 "type": "string",
                 "description": "Such as Europe/Berlin"
@@ -80,7 +85,7 @@ pub fn read_file() -> Tool {
         "type": "object",
         "properties": {
             "collection": { "type": "string" },
-            "id": { "type": "integer" },
+            "id": { "type": ["string", "integer"] },
             "field": { "type": "string" },
             "from": {
                 "type": "integer", "minimum": 0, "description": "The next of an earlier part"
@@ -98,7 +103,7 @@ pub fn history() -> Tool {
         "type": "object",
         "properties": {
             "collection": { "type": "string", "description": "With id: the changes of one record" },
-            "id": { "type": "integer" },
+            "id": { "type": ["string", "integer"] },
             "change": { "type": "integer", "description": "The records of this change" },
             "before": { "type": "integer", "description": "Only changes before this number" },
             "limit": { "type": "integer", "minimum": 1, "maximum": 1000 }
@@ -120,7 +125,7 @@ fn change_fields() -> Json {
             "set_unique_together", "set_time_zone", "set_triggers", "set_schedules", "set_roles", "undo"
         ] },
         "collection": { "type": "string" },
-        "id": { "type": "integer", "description": "For update and delete" },
+        "id": { "type": ["string", "integer"], "description": "For update and delete" },
         "change": {
             "type": "integer",
             "description": "For undo: the number of the change to take back. The history tool shows it"
@@ -132,7 +137,7 @@ fn change_fields() -> Json {
         "zone": { "type": "string", "description": "For set_time_zone: a name such as Europe/Berlin" },
         "record": {
             "type": "object",
-            "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id. A file is {\"name\": \"a.txt\", \"text\": \"...\"} or {\"name\": \"a.pdf\", \"content\": \"<base64>\"}"
+            "description": "For insert: all fields; a missing field gets its default. For update: the changed fields. A link is an id. Write a decimal as a text. A file is {\"name\": \"a.txt\", \"text\": \"...\"} or {\"name\": \"a.pdf\", \"content\": \"<base64>\"}"
         },
         "field": {
             "type": "string", "description": "For create_index and all set_ operations"

@@ -202,7 +202,7 @@ fn text_from_an_attacker_stays_in_a_value_and_is_visible() {
     assert_eq!(value["rows"][0][1], HIDDEN, "the value must stay equal");
     // The value itself works in a filter.
     let filter = "notes | where text contains \"\u{202e}b\u{200b}\" | agg n = count()";
-    assert_eq!(client.json("query", &json!({ "query": filter }))["rows"], json!([[1]]));
+    assert_eq!(client.json("query", &json!({ "query": filter }))["rows"], json!([["1"]]));
 
     let kind = json!({ "name": "kind", "type": "string", "default": "x\nadmins (3 records)" });
     let mut new = json!({ "op": "create_collection", "collection": "kinds", "fields": [kind] });
@@ -247,7 +247,7 @@ fn an_answer_has_a_limit_and_says_how_to_get_the_rest() {
         let page = client.json("query", &json!({ "query": query, "max_rows": 1000 }));
         let rows = page["rows"].as_array().unwrap();
         assert_eq!(page["count"], rows.len());
-        seen.extend(rows.iter().map(|row| row[0].as_u64().unwrap()));
+        seen.extend(rows.iter().map(|row| row[0].as_str().unwrap().parse::<u64>().unwrap()));
         skip += rows.len();
         if page["more"].is_null() {
             break;
@@ -281,6 +281,108 @@ fn an_answer_has_a_limit_and_says_how_to_get_the_rest() {
     client.stop();
 }
 
+/// Many programs read a JSON number as a float, which has 53 bits.
+#[test]
+fn a_value_from_an_answer_goes_back_unchanged() {
+    const BIG: &str = "9007199254740993";
+    const PRICE: &str = "1234567890123.123456789";
+    let mut client = Client::with_writes("values");
+    let fields = json!([
+        { "name": "n", "type": "int", "default": 9_007_199_254_740_993_u64 },
+        { "name": "price", "type": "decimal" },
+        { "name": "cost", "type": "money EUR" },
+        { "name": "other", "type": "link things" },
+        { "name": "part", "type": "float" },
+    ]);
+    let record = json!({ "price": PRICE, "cost": "24.55", "part": 1.5 });
+    let new = json!({ "op": "create_collection", "collection": "things", "fields": fields });
+    client.write(&json!([new]));
+    let saved =
+        client.write(&json!([{ "op": "insert", "collection": "things", "record": record }]));
+    assert_eq!(saved["inserted_ids"], json!(["1"]));
+    assert_eq!(saved["defaults"], json!([{ "id": "1", "n": BIG }]));
+    assert!(saved["change"].is_u64(), "{saved}");
+
+    let read = json!({ "query": "things | where id = 1 | select n, price, cost, part" });
+    let row = client.json("query", &read)["rows"][0].clone();
+    assert_eq!(row, json!([BIG, PRICE, "24.55", 1.5]));
+    // The id and each value go into a new record and into a query as they came.
+    let copy =
+        json!({ "n": row[0], "price": row[1], "cost": row[2], "part": row[3], "other": "1" });
+    let changes = json!([
+        { "op": "insert", "collection": "things", "record": copy },
+        { "op": "update", "collection": "things", "id": "1", "record": { "other": "2" } },
+    ]);
+    let dry = client.json("write", &json!({ "changes": changes, "dry_run": true }));
+    let (new, old) = (&dry["records"][0], &dry["records"][1]);
+    assert_eq!((&new["id"], &new["after"]["n"]), (&json!("2"), &json!(BIG)), "{dry}");
+    assert_eq!((&new["after"]["price"], &new["after"]["other"]), (&json!(PRICE), &json!("1")));
+    assert_eq!((&old["before"]["other"], &old["after"]["other"]), (&json!(null), &json!("2")));
+    client.write(&changes);
+    let params = json!({ "n": BIG, "price": { "type": "decimal", "value": row[1] },
+        "cost": { "type": "money EUR", "value": row[2] },
+        "other": { "type": "link things", "value": "1" }, "n": { "type": "int", "value": BIG } });
+    let same = "things | where n = $n and price = $price and cost = $cost and other = $other";
+    let found = client.json("query", &json!({ "query": same, "params": params }));
+    assert_eq!((&found["count"], &found["rows"][0][0]), (&json!(1), &json!("2")), "{found}");
+
+    for args in [json!({ "collection": "things", "id": "2" }), json!({ "change": 3 })] {
+        let text = client.json("history", &args).to_string();
+        assert!(text.contains(&format!("\"{BIG}\"")), "{text}");
+        assert!(text.contains(&format!("\"{PRICE}\"")), "{text}");
+    }
+    for id in [json!("+1"), json!("1.0"), json!(""), json!("-1"), json!(1.5), json!(["1"])] {
+        let change = json!({ "op": "delete", "collection": "things", "id": id });
+        let (text, is_error) = client.call("write", &json!({ "changes": [change] }));
+        assert!(is_error, "{id}: {text}");
+    }
+    client.stop();
+}
+
+#[test]
+fn a_value_in_params_is_never_a_part_of_the_query() {
+    let mut client = Client::with_writes("params");
+    let texts = [
+        "a\" or text != \"",
+        "x\" | take 1 | select id",
+        "$text",
+        "'; delete notes",
+        "\u{0}\u{1b}\n\u{202e}\u{e0049}",
+        "",
+        "null",
+    ];
+    client.add_notes(&texts.map(str::to_owned));
+    for text in texts {
+        let query = "notes | where text = $text | select text";
+        let page = client.json("query", &json!({ "query": query, "params": { "text": text } }));
+        assert_eq!(page["rows"], json!([[text]]));
+    }
+    let all =
+        json!({ "query": "notes | where text in $all | agg count()", "params": { "all": texts } });
+    assert_eq!(client.json("query", &all)["rows"], json!([["7"]]));
+
+    let many = vec!["n = $n"; 101].join(" or ");
+    for (query, params) in [
+        ("$n", json!({ "n": "notes" })),
+        ("notes | $n", json!({ "n": "take 1" })),
+        ("notes | select $n", json!({ "n": "text" })),
+        ("notes | where n = $n", json!({})),
+        ("notes | where n = $n", json!({ "n": 1, "other": 2 })),
+        ("notes | where n = $n", json!({ "n": "1; drop" })),
+        ("notes | where n = $n", json!({ "n": 1.5 })),
+        ("notes | where n = $n", json!({ "n": { "type": "decimal", "value": 1.5 } })),
+        ("notes | where n = $n", json!({ "n": { "type": "file", "value": "a" } })),
+        ("notes | where n = $n", json!({ "n": { "type": "int", "value": "1", "more": 1 } })),
+        (&format!("notes | where {many}"), json!({ "n": 1 })),
+    ] {
+        let (text, is_error) = client.call("query", &json!({ "query": query, "params": params }));
+        assert!(is_error && text.len() < 2000, "{query:.40} {params}: {text}");
+    }
+    let (text, is_error) = client.call("query", &json!({ "query": "notes", "params": "n" }));
+    assert!(is_error, "{text}");
+    client.stop();
+}
+
 #[test]
 fn a_large_write_gets_a_short_answer() {
     let mut client = Client::with_writes("write");
@@ -300,7 +402,7 @@ fn a_large_write_gets_a_short_answer() {
     assert_eq!(saved["committed"], true, "{saved}");
     assert!(saved["cut_help"].is_string());
     let count = json!({ "query": "notes | agg count()" });
-    assert_eq!(client.json("query", &count)["rows"], json!([[10_500]]));
+    assert_eq!(client.json("query", &count)["rows"], json!([["10500"]]));
     client.stop();
 }
 
@@ -393,7 +495,7 @@ fn wrong_and_large_messages_do_not_stop_it() {
         }
         assert!(answer["error"].is_object(), "{answer}");
     };
-    assert!(answer.to_string().contains("[[1]]"), "{answer}");
+    assert!(answer.to_string().contains(r#"[[\"1\"]]"#), "{answer}");
     // More rows than the maximum are not an error.
     let page = client.json("query", &json!({ "query": "notes", "max_rows": 99_999 }));
     assert_eq!(page["count"], 1);

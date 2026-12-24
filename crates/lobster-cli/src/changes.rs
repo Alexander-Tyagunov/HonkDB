@@ -4,16 +4,18 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use lobster_core::{
-    Access, Check, Computed, Database, Error, Field, History, InputError, Replace, Result, Role,
-    Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
+    Access, Check, Computed, Database, Error, ErrorCode, Field, History, InputError, Replace,
+    Result, Role, Rules, Schedule, State, Trigger, TriggerRun, Writer, Zone,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-use super::history::{Lines, MAX_BYTES, difference};
+use super::history::{Form, Lines, difference};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
+/// The most bytes of the defaults in an answer.
+const MAX_DEFAULTS: usize = 1 << 20;
 /// The triggers of one request can use this time. All other writers wait for it.
 pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 
@@ -168,33 +170,37 @@ fn insert(
     collection: &str,
     record: &Map<String, Json>,
     saved: &mut Saved,
+    form: Form,
 ) -> Result<()> {
     let id = writer.insert_json(collection, record)?;
     saved.ids.push(id);
     saved.records.push((collection.to_owned(), id));
     let mut defaults = Map::new();
     for (name, value) in writer.defaults_of(collection, id, |name| record.contains_key(name))? {
-        let mut text = String::new();
-        value.write_json(&mut text);
-        defaults.insert(name, serde_json::from_str(&text).unwrap_or_default());
+        defaults.insert(name, serde_json::from_str(&form.value(&value)).unwrap_or_default());
     }
     if defaults.is_empty() {
         return Ok(());
     }
-    let shown: Map<_, _> = [("id".to_owned(), id.into())].into_iter().chain(defaults).collect();
+    let shown: Map<_, _> = [("id".to_owned(), form.id(id))].into_iter().chain(defaults).collect();
     saved.defaults.push(shown.into());
     Ok(())
 }
 
-fn runs_json(runs: &[TriggerRun]) -> Json {
-    let one = |run: &TriggerRun| match &run.collection {
-        Some(collection) => serde_json::json!({
-            "trigger": run.trigger, "collection": collection, "times": run.times,
-            "writes": run.writes, "changed": run.changed,
-        }),
-        None => serde_json::json!({
-            "schedule": run.trigger, "writes": run.writes, "changed": run.changed,
-        }),
+fn runs_json(runs: &[TriggerRun], form: Form) -> Json {
+    let one = |run: &TriggerRun| {
+        let ids = |ids: &Vec<u64>| ids.iter().map(|id| form.id(*id)).collect::<Json>();
+        let changed: Map<_, _> =
+            run.changed.iter().map(|(name, list)| (name.clone(), ids(list))).collect();
+        match &run.collection {
+            Some(collection) => serde_json::json!({
+                "trigger": run.trigger, "collection": collection, "times": run.times,
+                "writes": run.writes, "changed": changed,
+            }),
+            None => serde_json::json!({
+                "schedule": run.trigger, "writes": run.writes, "changed": changed,
+            }),
+        }
     };
     runs.iter().map(one).collect()
 }
@@ -222,34 +228,50 @@ impl Changes {
     }
 
     /// Saves all changes, or none of them. Returns the answer as JSON.
-    pub fn save(self, db: &Database, author: Author) -> Result<String> {
-        self.save_within(db, author, MAX_BYTES)
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn is_dry_run(&self) -> bool {
+        self.dry_run
     }
 
-    /// The same, but a dry run shows at most `max` bytes of records.
-    pub fn save_within(self, db: &Database, author: Author, max: usize) -> Result<String> {
+    pub fn save(self, db: &Database, author: Author) -> Result<String> {
+        self.save_as(db, author, Form::default())
+    }
+
+    pub fn save_as(self, db: &Database, author: Author, form: Form) -> Result<String> {
         if self.dry_run {
-            return self.show(db, &author, max);
+            return self.show(db, &author, form);
         }
-        let saved = db.change(move |writer| self.apply(writer, &author))?;
-        let mut answer = serde_json::json!({ "committed": true, "inserted_ids": saved.ids });
+        let mut saved = db.change(move |writer| self.apply(writer, &author, form))?;
+        let ids: Vec<_> = saved.ids.iter().map(|id| form.id(*id)).collect();
+        let mut answer = serde_json::json!({ "committed": true, "inserted_ids": ids });
         if let Some(change) = saved.change {
             answer["change"] = change.into();
         }
         // The caller did not write these values, so it must see them.
+        let mut left = MAX_DEFAULTS;
+        let count = saved.defaults.iter().take_while(|record| {
+            let size = record.to_string().len();
+            left = left.saturating_sub(size);
+            left > 0
+        });
+        let count = count.count();
+        if count < saved.defaults.len() {
+            answer["defaults_complete"] = false.into();
+            saved.defaults.truncate(count);
+        }
         if !saved.defaults.is_empty() {
             answer["defaults"] = saved.defaults.into();
         }
         if !saved.triggers.is_empty() {
-            answer["triggers"] = runs_json(&saved.triggers);
+            answer["triggers"] = runs_json(&saved.triggers, form);
         }
         Ok(answer.to_string())
     }
 
     /// Returns each record before and after the changes, and saves nothing.
-    fn show(&self, db: &Database, author: &Author, max: usize) -> Result<String> {
+    fn show(&self, db: &Database, author: &Author, form: Form) -> Result<String> {
         db.dry_run_as(author.access.as_ref(), |before, writer| {
-            let saved = self.apply(writer, author)?;
+            let saved = self.apply(writer, author, form)?;
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
             };
@@ -258,7 +280,7 @@ impl Changes {
                 touched.extend(ids.iter().map(|id| (collection.clone(), *id)));
             }
             let mut seen = HashSet::new();
-            let mut lines = Lines::within(max);
+            let mut lines = Lines::within(form.max);
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
@@ -267,21 +289,24 @@ impl Changes {
                 if old.is_none() && new.is_none() {
                     continue;
                 }
-                lines.add(difference(collection, *id, state(old), state(new)), MAX_SHOWN);
+                lines.add(difference(collection, *id, state(old), state(new), form), MAX_SHOWN);
             }
             let records = &lines.answer("records")[1..];
             let triggers = match saved.triggers.as_slice() {
                 [] => String::new(),
-                runs => format!(r#""triggers":{},"#, runs_json(runs)),
+                runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             Ok(format!(r#"{{"committed":false,"dry_run":true,{triggers}{records}"#))
         })
     }
 
-    fn apply(&self, writer: &mut Writer<'_>, author: &Author) -> Result<Saved> {
+    fn apply(&self, writer: &mut Writer<'_>, author: &Author, form: Form) -> Result<Saved> {
         writer.sign(&author.name, self.reason.as_deref());
         if let Some(access) = &author.access {
             writer.limit_to(access)?;
+        }
+        if !author.is_owner {
+            writer.keep_roles();
         }
         writer.limit_triggers(TRIGGER_TIME);
         let mut saved = Saved::default();
@@ -290,7 +315,7 @@ impl Changes {
                 // The writer refuses these too, but only at the end, after errors with data.
                 _ if author.access.is_some() && !change.is_for_records() => {
                     let error = "a client with a role can only insert, update and delete records";
-                    Err(InputError::new(error).into())
+                    Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
                 }
                 Change::CreateCollection {
                     collection,
@@ -314,7 +339,8 @@ impl Changes {
                 }
                 // They run later without this client, so a client can only try them.
                 Change::SetRoles { .. } if !author.is_owner => {
-                    let error = InputError::new("only the owner can set roles");
+                    let error =
+                        InputError::new("only the owner can set roles").code(ErrorCode::NotAllowed);
                     Err(error.hint("use lobster role, or a token with the role admin").into())
                 }
                 Change::SetRoles { roles } => writer.set_roles(roles.clone()),
@@ -322,6 +348,7 @@ impl Changes {
                     if !(author.is_owner || self.dry_run) =>
                 {
                     Err(InputError::new("only the owner can save triggers and scheduled actions")
+                        .code(ErrorCode::NotAllowed)
                         .hint(
                             "try it with dry_run, then give the owner the rule for: lobster \
                              trigger, or lobster schedule",
@@ -364,7 +391,7 @@ impl Changes {
                     writer.set_choices(collection, field, choices, replace)
                 }
                 Change::Insert { collection, record } => {
-                    insert(writer, collection, record, &mut saved)
+                    insert(writer, collection, record, &mut saved, form)
                 }
                 Change::Update { collection, id, record } => {
                     saved.records.push((collection.clone(), *id));
@@ -381,6 +408,7 @@ impl Changes {
                     if !author.is_owner =>
                 {
                     Err(InputError::new("only the owner can remove a part of the history")
+                        .code(ErrorCode::NotAllowed)
                         .hint("use the lobster command, or a token with the role admin")
                         .into())
                 }
@@ -395,11 +423,7 @@ impl Changes {
                 }
             };
             result.map_err(|error| match error {
-                Error::Input(mut input) => {
-                    input.message =
-                        format!("change {}: {}; nothing was saved", i + 1, input.message);
-                    Error::Input(input)
-                }
+                Error::Input(input) => input.in_change(i as u32 + 1).into(),
                 other => other,
             })?;
         }

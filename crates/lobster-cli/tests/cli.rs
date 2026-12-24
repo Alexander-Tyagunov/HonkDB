@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -147,8 +148,8 @@ fn import_keeps_the_data_and_export_gives_it_back() {
     let people = lobster(&dir, &["export", "a.lobster", "people"]);
     assert_eq!(
         people,
-        "{\"id\":7,\"full_name\":\"Ann\",\"zip\":\"02134\",\"due\":10.5}\n\
-         {\"id\":9,\"full_name\":\"Bo\",\"zip\":\"10001\",\"due\":null}\n"
+        "{\"id\":\"7\",\"full_name\":\"Ann\",\"zip\":\"02134\",\"due\":\"10.5\"}\n\
+         {\"id\":\"9\",\"full_name\":\"Bo\",\"zip\":\"10001\",\"due\":null}\n"
     );
     let visits = lobster(&dir, &["query", "a.lobster", "visits | select id, person.zip, on"]);
     let visits: Value = serde_json::from_str(&visits).unwrap();
@@ -388,7 +389,7 @@ fn an_agent_writes_only_with_permission_and_only_whole_batches() {
     assert_eq!(results[1]["result"]["isError"], true, "{results:?}");
     let text = results[2]["result"]["content"][0]["text"].as_str().unwrap();
     let rows = &serde_json::from_str::<Value>(text).unwrap()["rows"];
-    assert_eq!(*rows, json!([[1]]));
+    assert_eq!(*rows, json!([["1"]]));
 }
 
 #[test]
@@ -451,4 +452,84 @@ fn a_recipe_and_an_excel_export_work() {
     // An export never replaces a file.
     let again = Command::new(LOBSTER).current_dir(&dir).args(export).output().unwrap();
     assert!(!again.status.success());
+}
+
+/// Other programs start escape sequences with these characters.
+#[test]
+fn the_data_cannot_control_the_terminal() {
+    let dir = directory("terminal");
+    lobster(&dir, &["new", "a.lobster"]);
+    let bad = "a\u{1b}[31mb\u{7f}c\u{9b}2Jd\u{9d}0;x\u{7}";
+    let changes = json!([
+        { "op": "create_collection", "collection": "notes", "fields": [
+            { "name": "text", "type": "string", "default": bad },
+            { "name": "kind", "type": "string" }
+        ] },
+        { "op": "insert", "collection": "notes", "record": { "kind": bad } }
+    ]);
+    lobster(&dir, &["history", "a.lobster", "--keep", "30"]);
+    mcp(&dir, &["--allow-writes"], &[("write", json!({ "changes": changes }))]);
+    let is_clean = |text: &str| !text.chars().any(|c| c.is_control() && c != '\n');
+    for args in [
+        &["query", "a.lobster", "notes"][..],
+        &["describe", "a.lobster"],
+        &["history", "a.lobster", "notes", "1"],
+    ] {
+        let output = lobster(&dir, args);
+        assert!(output.contains("9b2J"), "{args:?}: {output:?}");
+        assert!(is_clean(&output), "{args:?}: {output:?}");
+    }
+    let rows: Value =
+        serde_json::from_str(&lobster(&dir, &["query", "a.lobster", "notes | select kind"]))
+            .unwrap();
+    assert_eq!(rows["rows"], json!([[bad]]));
+    let output = Command::new(LOBSTER).args(["query", bad, "x"]).output().unwrap();
+    assert!(is_clean(&String::from_utf8_lossy(&output.stderr)), "{output:?}");
+}
+
+#[test]
+fn an_agent_can_cancel_a_query() {
+    let dir = directory("cancel");
+    lobster(&dir, &["new", "a.lobster"]);
+    let create = json!({ "op": "create_collection", "collection": "notes",
+        "fields": [{ "name": "text", "type": "string" }] });
+    let insert = json!({ "op": "insert", "collection": "notes", "record": { "text": "Some" } });
+    let mut changes = vec![insert; 50_000];
+    changes.insert(0, create);
+    mcp(&dir, &["--allow-writes"], &[("write", json!({ "changes": changes }))]);
+
+    let mut server = Command::new(LOBSTER)
+        .current_dir(&dir)
+        .args(["mcp", "a.lobster"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+    let mut send = |message: Value| writeln!(input, "{message}").unwrap();
+    let query = |id: u32, text: &str| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": "query", "arguments": { "query": text } } })
+    };
+    let client = json!({ "name": "test", "version": "1" });
+    send(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params":
+        { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client } }));
+    lines.next().unwrap().unwrap();
+    // They need all places, and much more time than this test permits.
+    let slow = vec!["lower(text) != \"b\""; 400].join(" and ");
+    for id in 1..=4 {
+        send(query(id, &format!("notes | where {slow} | agg count()")));
+    }
+    for id in 1..=4 {
+        send(json!({ "jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": { "requestId": id } }));
+    }
+    let start = Instant::now();
+    send(query(5, "notes | take 1"));
+    let is_answer = |line: &String| line.contains("\"id\":5,");
+    assert!(lines.map(Result::unwrap).any(|line| is_answer(&line)));
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    drop(input);
+    server.wait().unwrap();
 }

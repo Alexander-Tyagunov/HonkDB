@@ -1,6 +1,8 @@
 //! Splits query text into tokens.
 
-use super::ast::Span;
+use std::sync::Arc;
+
+use super::ast::{Literal, Span};
 use crate::error::InputError;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10,6 +12,11 @@ pub(crate) enum Token {
     /// Digits with an optional fraction. The parser selects the type.
     Number(String),
     Symbol(&'static str),
+    /// `$name`, a value that comes with the query.
+    Param(String),
+    /// The value of a parameter.
+    Value(Arc<Literal>),
+    List(Arc<[Arc<Literal>]>),
     End,
 }
 
@@ -39,6 +46,15 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {
             let len = number_len(rest);
             at += len;
             Token::Number(rest[..len].replace('_', ""))
+        } else if c == '$' {
+            let name = &rest[1..];
+            let len = name.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(name.len());
+            if len == 0 {
+                let error = InputError::new("$ needs the name of a parameter");
+                return Err(error.hint("for example: status = $status").at(at..at + 1));
+            }
+            at += 1 + len;
+            Token::Param(name[..len].to_owned())
         } else if c == '"' || c == '\'' {
             let (value, len) = quoted(rest, c).ok_or_else(|| {
                 InputError::new("the text has no closing quote").at(start..text.len())

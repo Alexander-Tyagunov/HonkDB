@@ -99,6 +99,13 @@ impl Shop {
         Ok(format!("{:?}", result.rows))
     }
 
+    /// The complete answer, so also what it tells about the work of the query.
+    fn answer(&self, user: &str, query: &str) -> Result<String, String> {
+        let snapshot = self.0.db.read_as(Some(&access(user))).map_err(|error| error.to_string())?;
+        let result = snapshot.query(query, &options()).map_err(|error| error.to_string())?;
+        Ok(result.into_json())
+    }
+
     fn change<T: Send + 'static>(
         &self,
         user: &str,
@@ -154,7 +161,7 @@ fn a_query_gives_the_same_as_a_database_with_only_the_visible_records() {
             "products | select id, name",
         ] {
             let query = query.replace("sort -count, name", "sort -count, customer.name");
-            assert_eq!(all.ask(user, &query), seen.ask(user, &query), "{user}: {query}");
+            assert_eq!(all.answer(user, &query), seen.answer(user, &query), "{user}: {query}");
         }
     }
     let nobody = shop("roles-nobody", Some("zoe"));
@@ -185,7 +192,7 @@ fn a_client_cannot_learn_about_other_records() {
     assert!(!anna.sees_all(orders) && anna.count(orders).is_err() && anna.can_write());
     assert_eq!(anna.count(anna.catalog().collection("products").unwrap()).unwrap(), 5);
     let stats = anna.query("orders | where total = 7", &options()).unwrap().stats;
-    assert!(stats.scanned == 0 && !stats.plan.contains("index"), "{stats:?}");
+    assert!(stats.scanned == 0 && stats.plan.is_empty() && stats.elapsed.is_zero(), "{stats:?}");
 
     // A role that is gone, or that is not there yet, gives nothing.
     let other = Access { role: "boss".into(), user: "anna".into() };
@@ -411,4 +418,101 @@ fn a_wrong_rule_is_refused() {
     writer.set_choices("orders", "owner", &choices, &Default::default()).unwrap();
     assert!(writer.commit().unwrap_err().to_string().contains("the role 'sales'"));
     shop.0.db.check().unwrap();
+}
+
+/// The databases differ only in the values of records that the client cannot see.
+#[test]
+fn the_values_of_hidden_records_change_nothing_in_an_answer() {
+    let make = |name: &str, hidden: &str, count: u64| {
+        let shop = shop(name, None);
+        let mut writer = shop.0.db.write().unwrap();
+        for i in 0..count {
+            let record = json!({ "owner": "bob", "code": format!("{hidden}{i}"), "total": i });
+            writer.insert_json("orders", &object(record)).unwrap();
+        }
+        writer.commit().unwrap();
+        shop
+    };
+    let (one, other) = (make("roles-hidden-1", "x", 5), make("roles-hidden-2", "secret", 900));
+    for query in [
+        "orders",
+        "orders | agg count()",
+        "orders | where code = \"secret1\" | select id",
+        "orders | where code starts_with \"s\" | agg count()",
+        "orders | sort -total | take 3",
+        "orders | where total > 40 | group owner | agg count(), max(total)",
+        "customers | where has(orders) | select id",
+        "products | where not has(orders)",
+        "orders | where nothing = 1",
+    ] {
+        assert_eq!(one.answer("anna", query), other.answer("anna", query), "{query}");
+    }
+}
+
+#[test]
+fn only_the_owner_changes_what_a_role_shows() {
+    let test = TestDb::new("roles-guard");
+    let mut writer = test.db.write().unwrap();
+    let fields = json!([
+        { "name": "private", "type": "bool" },
+        { "name": "kind", "type": "choice [low, high]" },
+        { "name": "price", "type": "decimal" },
+        { "name": "free", "type": "decimal" }
+    ]);
+    writer.create_collection("notes", serde_json::from_value(fields).unwrap()).unwrap();
+    let computed = |name: &str, expression: &str| Computed {
+        name: name.into(),
+        expression: expression.into(),
+    };
+    let own = vec![computed("open", "not private"), computed("more", "price + 1")];
+    writer.set_computed("notes", own.clone()).unwrap();
+    writer.insert_json("notes", &object(json!({ "private": true }))).unwrap();
+    writer
+        .set_roles(vec![role("read notes where open and kind < \"high\" and price > 0")])
+        .unwrap();
+    writer.commit().unwrap();
+
+    type Change = Box<dyn Fn(&mut Writer<'_>) -> lobster_core::Result<()> + Send>;
+    let wrong: Vec<(&str, Change)> = vec![
+        ("'open'", {
+            let new = vec![computed("open", "true"), own[1].clone()];
+            Box::new(move |w| w.set_computed("notes", new.clone()))
+        }),
+        // Through the formula of the computed field, and for each other part of the condition.
+        ("'kind'", {
+            let choices = ["high".to_owned(), "low".to_owned()];
+            Box::new(move |w| w.set_choices("notes", "kind", &choices, &Default::default()))
+        }),
+        ("'price'", Box::new(|w| w.set_currency("notes", "price", "EUR"))),
+        ("the time zone", Box::new(|w| w.set_zone(Zone::find("Asia/Tokyo")?))),
+        ("the roles", Box::new(|w| w.set_roles(vec![role("read notes")]))),
+    ];
+    for (what, change) in wrong {
+        let change = std::sync::Arc::new(std::sync::Mutex::new(change));
+        let run = |is_owner: bool| {
+            let change = std::sync::Arc::clone(&change);
+            test.db.change(move |writer| {
+                if !is_owner {
+                    writer.keep_roles();
+                }
+                change.lock().unwrap()(writer)
+            })
+        };
+        let lobster_core::Error::Input(error) = run(false).unwrap_err() else { panic!("{what}") };
+        assert_eq!(error.code, lobster_core::ErrorCode::NotAllowed);
+        assert!(error.message.contains(what), "{what}: {error}");
+    }
+    // The other parts of the schema are free.
+    test.db
+        .change(move |writer| {
+            writer.keep_roles();
+            let more = vec![own[0].clone(), computed("more", "price + 2"), computed("new", "free")];
+            writer.set_computed("notes", more)?;
+            writer.set_currency("notes", "free", "EUR")?;
+            writer.create_index("notes", "price")
+        })
+        .unwrap();
+    let access = Access { role: "sales".into(), user: "anna".into() };
+    let view = test.db.read_as(Some(&access)).unwrap();
+    assert!(view.query("notes", &options()).unwrap().rows.is_empty());
 }
