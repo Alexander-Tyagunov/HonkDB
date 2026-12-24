@@ -269,7 +269,7 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 
 When a database of an earlier version has a rule with too many levels, the program refuses it and names
 the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
-the earlier file as `.before-repair`. No record changes.
+the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
 A purge does not change your backups. Free pages of the file can also have the values until
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
