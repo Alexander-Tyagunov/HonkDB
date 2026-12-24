@@ -41,6 +41,8 @@ pub enum Call {
     Look,
     Describe,
     Query,
+    /// Explains a pattern, and counts the values that fit.
+    Pattern,
     Write,
     History,
     /// The limits of the server.
@@ -58,6 +60,7 @@ impl Call {
             Self::Look => ("GET", "/metrics"),
             Self::Describe => ("GET", "/v1/describe"),
             Self::Query => ("POST", "/v1/query"),
+            Self::Pattern => ("POST", "/v1/pattern"),
             Self::Write => ("POST", "/v1/write"),
             Self::History => ("POST", "/v1/history"),
             Self::Info => ("GET", "/v1/info"),

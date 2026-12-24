@@ -166,6 +166,9 @@ impl App {
                 query["max_rows"] = rows.min(MOST_ROWS).into();
                 self.call(Call::Query, &from, query.to_string().as_bytes()).await
             }
+            Route::Pattern => {
+                self.call(Call::Pattern, &from, object(&body)?.to_string().as_bytes()).await
+            }
             Route::History => {
                 self.call(Call::History, &from, object(&body)?.to_string().as_bytes()).await
             }
