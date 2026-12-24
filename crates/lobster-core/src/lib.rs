@@ -29,6 +29,7 @@ mod decimal;
 mod defaults;
 mod dry_run;
 mod error;
+mod expected;
 mod file;
 mod history;
 mod history_read;

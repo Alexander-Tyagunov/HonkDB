@@ -40,6 +40,8 @@ pub enum ErrorCode {
     BrokenLink,
     /// A record breaks a check of its collection.
     CheckFailed,
+    /// A record does not have the values any more that the client read.
+    RecordChanged,
     /// The client has no right to do this.
     NotAllowed,
     /// The query needs too much memory.
@@ -63,6 +65,7 @@ impl ErrorCode {
             Self::Required => "required",
             Self::BrokenLink => "broken_link",
             Self::CheckFailed => "check_failed",
+            Self::RecordChanged => "record_changed",
             Self::NotAllowed => "not_allowed",
             Self::QueryTooLarge => "query_too_large",
             Self::QueryTimeout => "query_timeout",

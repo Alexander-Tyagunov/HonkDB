@@ -46,9 +46,10 @@ impl Code {
             }
             ErrorCode::NotAllowed => StatusCode::FORBIDDEN,
             ErrorCode::RecordNotFound => StatusCode::NOT_FOUND,
-            ErrorCode::IdExists | ErrorCode::NotUnique | ErrorCode::BrokenLink => {
-                StatusCode::CONFLICT
-            }
+            ErrorCode::IdExists
+            | ErrorCode::NotUnique
+            | ErrorCode::BrokenLink
+            | ErrorCode::RecordChanged => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed
             | ErrorCode::QueryTooLarge

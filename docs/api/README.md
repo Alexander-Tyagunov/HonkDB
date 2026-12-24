@@ -320,7 +320,7 @@ Cache-Control: no-store
 
 ### A change only when the record is still the same
 
-**This part is a draft, and no server has it.** Until then, `expected` is an unknown member and gets `400 invalid_request`.
+**This part is a draft.** It works in `/v1/write`, and not in `/mcp` or in the `lobster` command.
 
 An `update` or a `delete` in `/v1/write` can have `expected`: the values that the client read before.
 
@@ -330,7 +330,7 @@ An `update` or a `delete` in `/v1/write` can have `expected`: the values that th
 
 - The server compares inside the transaction of the write. When one value is different, it saves nothing of the request. The answer is
   `409 record_changed` with the `position` of the change.
-- `expected` has at least one field, and only stored fields.
+- `expected` has at least one field, and only stored fields. An empty object is `400 invalid_input`.
 - **Before it compares anything**, the server checks each `expected` of the request, in this order:
   1. The client can **read** the record. A record that does not exist, or that the client can write but not see, is `404 record_not_found`. This is about
      the time before the request, so it is also `404` when an earlier change of the request would make the record visible.
@@ -345,7 +345,7 @@ An `update` or a `delete` in `/v1/write` can have `expected`: the values that th
 
   | Type | Rule |
   | --- | --- |
-  | each type | `null` is the same as a field that never got a value. It is different from each value, also from `""` and `"0"` |
+  | each type | `null` is the same as a field that never got a value. It is different from each value, also from `""` and `"0"`. An empty text is `400 invalid_value`, but not for a `string` |
   | `string`, `choice` | byte by byte, without a change of capital letters or of Unicode forms |
   | `int` | `"24.0"` is `400 invalid_value` |
   | `decimal` | an exact number, never a float: `"24"` and `"24.00"` are the same. A JSON number is `400 invalid_value` |

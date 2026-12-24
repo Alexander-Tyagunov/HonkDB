@@ -1,0 +1,64 @@
+//! A comparison with the values that a client read before, so that it does not overwrite a change
+//! of somebody else.
+
+use serde_json::{Map, Value as Json};
+
+use crate::writer::no_record;
+use crate::{ErrorCode, ID, InputError, Result, Type, Value, Writer};
+
+fn wrong(message: String) -> InputError {
+    InputError::new(message).code(ErrorCode::InvalidValue)
+}
+
+impl Writer<'_> {
+    /// Returns `true` when the record has exactly these values now. Fields that are not in
+    /// `expected` do not matter.
+    ///
+    /// The client must have the right to write to the collection and to read the record. These
+    /// errors come before each error about the values, so they tell nothing about a hidden record.
+    pub fn is_same(&self, collection: &str, id: u64, expected: &Map<String, Json>) -> Result<bool> {
+        let c = self.writable(collection)?;
+        if self.is_hidden(c, id)? {
+            return Err(no_record(collection, id).into());
+        }
+        let record = self.load(c, id)?;
+        let source = &self.catalog.collections[c];
+        if expected.is_empty() {
+            return Err(InputError::new("expected needs at least one field").into());
+        }
+        // All names come before the first value.
+        let mut fields = Vec::with_capacity(expected.len());
+        for name in expected.keys() {
+            let is_calculated =
+                name == ID || source.computed.iter().any(|field| field.name == *name);
+            fields.push(if is_calculated { None } else { Some(source.field(name)?) });
+        }
+        let zone = self.catalog.zone()?;
+        let mut is_same = true;
+        for (field, (name, json)) in fields.into_iter().zip(expected) {
+            let Some(f) = field else {
+                let hint = "use fields that a person writes";
+                return Err(wrong(format!("expected cannot have '{name}'")).hint(hint).into());
+            };
+            let ty = &source.fields[f].ty;
+            if matches!(ty, Type::File | Type::Json) {
+                return Err(wrong(format!("expected cannot have '{name}', which is a {ty}")).into());
+            }
+            // Elsewhere, an empty text can mean null. Here it is not the same.
+            if *ty != Type::String && json.as_str() == Some("") {
+                return Err(wrong(format!("expected '{name}': an empty text is not a {ty}")).into());
+            }
+            let now = &record[f];
+            // An old record can have a choice that is not in the list any more.
+            if let (Type::Choice(_), Value::Str(old), Json::String(text)) = (ty, now, json)
+                && old == text
+            {
+                continue;
+            }
+            let value = self.check_exact(ty, json).and_then(|()| Value::from_json(json, ty, zone));
+            let value = value.map_err(|error| error.context(format!("expected '{name}'")))?;
+            is_same &= value == *now;
+        }
+        Ok(is_same)
+    }
+}
