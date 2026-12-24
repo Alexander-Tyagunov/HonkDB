@@ -33,6 +33,17 @@ curl -sI https://YOUR-HOST/
 
 `README.md` and `_headers` are for the people who work on the page. The host does not need to serve them.
 
+Publish from a clean checkout of the reviewed commit. The check reads the files on the disk and not the commit, so it
+cannot see that they differ. These commands must print nothing before you build `lobster` and run the check:
+
+```bash
+git status --porcelain --ignored
+git ls-files -v | grep '^[a-zS]'
+```
+
+The check also refuses files in the root of the repository that a host can read, such as `netlify.toml`,
+`wrangler.toml` and `functions/`. They can change the headers or run code.
+
 ## Check the page
 
 Before a commit that changes the page, the demo shop or a query of the page:
@@ -50,6 +61,10 @@ A change of any file that a visitor loads needs a new SHA-256 in the script, and
 first: the content policy does not stop a script that sends a visitor to another site. The check compares `orders.bin`
 with the demo shop instead. It also looks for tokens, keys, home folders and downloads that go into a shell, and the
 first view must stay below 400 kB.
+
+Two rules catch simple mistakes only: the one for a download that goes into a shell, and the one for addresses of
+other hosts in CSS, JavaScript and SVG. Another spelling can pass them. The real protection is the SHA-256 together
+with a careful review of the change.
 
 The times in the table come from [docs/release-ready.md](../docs/release-ready.md).
 

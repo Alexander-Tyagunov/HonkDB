@@ -19,7 +19,11 @@ import sys
 import tempfile
 import urllib.parse
 
-SITE = pathlib.Path(__file__).resolve().parent.parent / "site"
+if not __debug__:
+    sys.exit("site.py cannot check anything here: `python3 -O` and PYTHONOPTIMIZE switch off its rules")
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SITE = ROOT / "site"
 STATUS = ["open", "paid", "shipped", "refunded"]
 COUNTRIES = ["BR", "DE", "ES", "FR", "JP", "SE", "UK", "US"]
 STORY = 'orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue'
@@ -30,6 +34,14 @@ POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
     "connect-src 'self'; base-uri 'none'; form-action 'none'"
 )
+# The first lines of the page. A browser ignores a policy that comes after the start of the body.
+START = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{POLICY}">
+<meta name="referrer" content="no-referrer">
+"""
 HEADERS = {
     "Content-Security-Policy": f"{POLICY}; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
@@ -45,6 +57,11 @@ SERVED = {
     *(f"img/step-{step}-{scheme}.webp" for step in range(5) for scheme in ("dark", "light")),
 }  # fmt: skip
 FILES = SERVED | {"README.md", "_headers"}
+# A host can read these in the root of the repository, and then change the headers or run code.
+HOST_FILES = {
+    "_headers", "_redirects", "_routes.json", "_worker.js", "functions", "netlify", "netlify.toml", "vercel.json",
+    "wrangler.json", "wrangler.jsonc", "wrangler.toml",
+}  # fmt: skip
 LINKS = {"https://rustup.rs"}
 # Every file that a visitor loads needs a new SHA-256 here after a review of its change. The other checks read the page
 # with Python, and a browser can read the same page in another way. `check` compares orders.bin with the demo shop.
@@ -75,18 +92,18 @@ HASHES = {
     "scene.js": "1399b07f751cff9ffa60934ce18f4cc24fddaa138d777ad951055a265d614e93",
     "style.css": "20a39c8ee0e68108e7253a8557938b437a9251b12fd25285dd5cc0e9992dd218",
 }
-# The elements of the page, and the attributes that each of them may have.
+# The elements of the page after START, and the attributes that each of them may have.
 ELEMENTS = {
     "a": "class href", "button": "class type", "div": "aria-hidden class id", "dl": "class", "header": "class",
-    "html": "lang", "img": "alt height loading src width", "li": "class", "link": "as crossorigin href rel type",
-    "main": "id", "meta": "charset content http-equiv media name", "nav": "aria-label", "ol": "class", "p": "class",
+    "img": "alt height loading src width", "li": "class", "link": "as crossorigin href rel type",
+    "main": "id", "meta": "content media name", "nav": "aria-label", "ol": "class", "p": "class",
     "picture": "class", "pre": "class", "script": "src type", "section": "class id", "source": "media srcset",
     "span": "", "table": "class", "th": "scope",
     **dict.fromkeys(
-        "body canvas caption code dd dt footer h1 h2 head mark strong tbody td thead title tr ul".split(), ""
+        "body canvas caption code dd dt footer h1 h2 mark strong tbody td thead title tr ul".split(), ""
     ),
 }  # fmt: skip
-# These may stand in the page with any value. The page needs the exact values of the others: see `check`.
+# The names that a meta element may have after START.
 METAS = {"color-scheme", "description", "theme-color", "viewport"}
 # Tokens, keys, home folders, and code that can run text or keep data about a visitor.
 FORBIDDEN = [
@@ -128,7 +145,7 @@ class Page(html.parser.HTMLParser):
     def __init__(self):
         super().__init__()
         self.text, self.loads, self.ids, self.anchors = [], [], set(), []
-        self.metas, self.links = [], set()
+        self.links = set()
 
     def handle_starttag(self, tag, attrs):
         names = [name for name, _ in attrs]
@@ -139,10 +156,7 @@ class Page(html.parser.HTMLParser):
         assert len(names) == len(set(names)), f"<{tag}> has an attribute two times"
         attrs = dict(attrs)
         self.ids.add(attrs.get("id"))
-        free = names == ["charset"] or ("http-equiv" not in attrs and attrs.get("name") in METAS)
-        if tag == "meta" and not free:
-            assert not self.loads, "the policy must come before the first file that the page loads"
-            self.metas.append((attrs.get("http-equiv") or attrs.get("name"), attrs.get("content")))
+        assert tag != "meta" or attrs.get("name") in METAS, f"a meta element is a {attrs.get('name')}"
         assert tag != "script" or attrs.get("src"), "the policy refuses a script inside the page"
         assert tag != "link" or attrs["rel"] in {"icon", "preload", "stylesheet"}, f"a link is a {attrs['rel']}"
         if tag == "a":
@@ -166,9 +180,9 @@ def read_page():
     """Parses index.html. It refuses each `<` that does not start a tag, such as a comment, because Python and a
     browser can disagree on where such a part ends."""
     text = (SITE / "index.html").read_text(encoding="utf-8")
-    start = "<!DOCTYPE html>"
-    assert text.startswith(start), f"the page must start with {start}"
-    odd = re.search(r"<(?!/?[a-z]).{0,20}", text[len(start) :], flags=re.S)
+    assert text.startswith(START), "the page must start with the lines of START in this script"
+    text = text[len(START) :]
+    odd = re.search(r"<(?!/?[a-z]).{0,20}", text, flags=re.S)
     assert not odd, f"the page has a `<` that does not start a tag: {odd[0]!r}"
     page = Page()
     page.feed(text)
@@ -177,6 +191,8 @@ def read_page():
 
 
 def check_files():
+    host = sorted(path.name for path in ROOT.iterdir() if path.name.lower() in HOST_FILES)
+    assert not host, f"a host can read these files and change the website: {host}"
     found = {str(path.relative_to(SITE)) for path in SITE.rglob("*") if path.is_symlink() or not path.is_dir()}
     assert found == FILES, f"site/ and the list of files differ: {sorted(found ^ FILES)}"
     assert HASHES.keys() == SERVED - {"orders.bin"}, "each served file needs a SHA-256"
@@ -230,8 +246,6 @@ def check(query):
     for anchor in page.anchors:
         assert anchor in page.ids, f"nothing has the id {anchor}"
 
-    metas = [("Content-Security-Policy", POLICY), ("referrer", "no-referrer")]
-    assert page.metas == metas, f"the page does not have exactly the policy of this script: {page.metas}"
     assert page.links == LINKS, f"the links to other sites differ from the list: {page.links ^ LINKS}"
 
     first = ["index.html", "style.css", "boot.js", "main.js", "scene.js", "lobster.js", "orders.bin"]
