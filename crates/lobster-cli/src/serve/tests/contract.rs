@@ -457,6 +457,23 @@ async fn the_version_of_the_schema_is_about_what_the_client_sees() {
     write(json!([{ "op": "create_index", "collection": "bills", "field": "owner" }])).await;
     let shown = versions().await;
     assert!(shown[0] != hidden[0] && shown[1] != hidden[1]);
+    // Only the condition is another one, so the rest of the answer is the same.
+    let rules = |own: &str, other: &str| {
+        json!([{ "op": "set_roles", "roles": [
+            { "name": "own", "rule": own }, { "name": "other", "rule": other }] }])
+    };
+    let (own, wider) =
+        ("write bills where owner = me()", "write bills where owner = me() or owner = \"bob\"");
+    write(rules(wider, "read bills")).await;
+    let changed = versions().await;
+    assert_ne!(changed[0], shown[0]);
+    assert_eq!(changed[1], shown[1]);
+    assert_eq!(versions().await, changed);
+    // The rule of another role is hidden.
+    write(rules(wider, "read secrets")).await;
+    assert_eq!(versions().await, changed);
+    write(rules(own, "read secrets")).await;
+    assert_eq!(versions().await, shown);
     server.stop().await;
 }
 

@@ -52,7 +52,7 @@ pub struct App {
     pub hosts: Hosts,
     /// Another one after each start.
     pub(super) instance: String,
-    /// Makes the sign of a change. It is never in a file.
+    /// Makes the sign of a change, and the version of the schema for a role. It is never in a file.
     state_key: Option<hmac::Key>,
     pub limits: Limits,
     pub(super) metrics: Metrics,
@@ -218,7 +218,8 @@ impl App {
             Route::Schema => {
                 self.blocking(take(Kind::Queries).await?, move |app| {
                     let view = app.db.read_as(access.as_ref());
-                    let text = view.and_then(|view| schema::text(&view, &client));
+                    let key = app.state_key.as_ref();
+                    let text = view.and_then(|view| schema::text(&view, &client, key));
                     let text = text.map_err(|error| app.failed(error))?;
                     if text.len() > MAX_RESPONSE {
                         let message = "the schema is larger than 16 MiB";

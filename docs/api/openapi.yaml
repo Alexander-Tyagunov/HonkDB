@@ -912,7 +912,11 @@ components:
       type: object
       required: [version, zone, caller, collections]
       properties:
-        version: { type: string, description: Changes with each part of this answer except count. }
+        version:
+          type: string
+          description: >-
+            Changes with each part of this answer except count. For a token with a role of the database, it also changes
+            with the rule of this role and after each start of the server.
         zone: { type: string }
         history:
           description: Missing for a token with a role of the database

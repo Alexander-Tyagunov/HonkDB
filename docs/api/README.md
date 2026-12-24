@@ -140,7 +140,8 @@ These rules are for tokens with a role of the database, on each route, in MCP an
   this id gives the same error as for a record that does not exist. An error calls it "a new record", without its id.
   [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
 - A cursor works only with the token that got it, and it has no information in it.
-- The `version` of `/v1/schema` does not change when only hidden parts of the schema change.
+- The `version` of `/v1/schema` does not change when only hidden parts of the schema change. It changes when the rule of the role of this token
+  changes, but it tells nothing about the rule.
 
 ## Errors
 
@@ -502,6 +503,8 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 
 - It has only the collections that the token can see. A field with a link has the name of its collection, also when the token cannot see that one. `is_filtered` is `true` when a role shows only some records. Then `count` is `null`.
 - `version` is a text that changes when something in this answer changes, apart from `count`. The server makes it only from the parts that the token can see.
+  For a token with a role of the database, it also changes when the rule of this role changes, because the token can then see other records, and after
+  each start of the server.
 - `history` is `null` when the database keeps none. `days` is `null` when it keeps it forever. A token with a role of the database does not get the member
   `history`.
 - A field can also have `default`, `default_expression` and `auto`. `default` has the format of [Values](#values). For a date it can be

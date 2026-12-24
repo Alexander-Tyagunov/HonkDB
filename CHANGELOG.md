@@ -29,6 +29,8 @@ Corrected:
   an exponent or more digits than 64 bits was rounded to a float. An import of a file and a `default` still round it.
 - A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
   neighbour of it, and find nothing.
+- The `version` of `/v1/schema` for a token with a role of the database also changes when the rule of this role changes. It is another one after each
+  start of the server.
 - A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
