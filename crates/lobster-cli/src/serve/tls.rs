@@ -155,4 +155,69 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// The first message of a client that knows at most this version, such as `[3, 2]` for TLS 1.1.
+    /// `listed` are the versions in the newer list, which TLS 1.3 brought.
+    fn hello(version: [u8; 2], listed: &[[u8; 2]]) -> Vec<u8> {
+        let mut extensions = Vec::new();
+        let mut add = |kind: u8, data: &[u8]| {
+            extensions.extend([0, kind, 0, data.len() as u8]);
+            extensions.extend(data);
+        };
+        // The curve P-256, plain points, and signatures with P-256, P-384 and Ed25519.
+        add(10, &[0, 2, 0, 23]);
+        add(11, &[1, 0]);
+        add(13, &[0, 6, 4, 3, 5, 3, 8, 7]);
+        if !listed.is_empty() {
+            add(43, &[&[2 * listed.len() as u8], listed.concat().as_slice()].concat());
+        }
+        let mut body = version.to_vec();
+        body.extend([7; 32]);
+        // No session, two methods (ECDHE with ECDSA: AES-128-GCM and AES-128-CBC), no compression.
+        body.extend([0, 0, 4, 0xc0, 0x2b, 0xc0, 0x09, 1, 0, 0, extensions.len() as u8]);
+        body.extend(extensions);
+        let message = [&[1, 0, 0, body.len() as u8], body.as_slice()].concat();
+        [&[22, 3, 1, 0, message.len() as u8], message.as_slice()].concat()
+    }
+
+    #[test]
+    fn a_client_with_an_old_version_of_tls_gets_nothing() {
+        let dir = std::env::temp_dir().join(format!("lobster-tls-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [dir.join("cert.pem"), dir.join("key.pem")];
+        let made = rcgen::generate_simple_self_signed(["db.example".to_owned()]).unwrap();
+        std::fs::write(&files[0], made.cert.pem()).unwrap();
+        std::fs::write(&files[1], made.signing_key.serialize_pem()).unwrap();
+        let config = config(&files[0], &files[1]).unwrap().0;
+        let answer = |hello: Vec<u8>| {
+            let mut server = rustls::ServerConnection::new(Arc::clone(&config)).unwrap();
+            server.read_tls(&mut hello.as_slice()).unwrap();
+            let is_good = server.process_new_packets().is_ok();
+            let mut out = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut out).unwrap();
+            }
+            (is_good, out)
+        };
+        // The same message with TLS 1.2 works, so only the version makes the difference.
+        for listed in [&[][..], &[[3, 3]]] {
+            let (is_good, out) = answer(hello([3, 3], listed));
+            assert!(is_good && out[0] == 22, "{listed:?} {out:?}");
+        }
+        let old: [([u8; 2], &[[u8; 2]]); 5] = [
+            ([3, 0], &[]),
+            ([3, 1], &[]),
+            ([3, 2], &[]),
+            ([3, 3], &[[3, 2]]),
+            ([3, 3], &[[3, 2], [3, 1], [3, 0]]),
+        ];
+        for (version, listed) in old {
+            let (is_good, out) = answer(hello(version, listed));
+            // One alert, and nothing of the certificate: a fatal error (2), the version (70).
+            assert!(!is_good, "{version:?} {listed:?}");
+            assert!(out[0] == 21 && out.ends_with(&[2, 70]), "{version:?} {listed:?} {out:?}");
+            assert_eq!(out.len(), 7);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
