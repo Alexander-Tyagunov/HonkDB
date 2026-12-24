@@ -21,8 +21,8 @@ lobster serve shop.lobster
 
 The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the
 same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, the
-server does not start. On a computer without IPv6, the log says so. Always use the address and not the
-name `localhost`. While the server
+server does not start. On a computer without IPv6, the log says so. If IPv6 comes
+later, the server takes that address too, or stops. Use the address and not the name `localhost`. While the server
 runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
 running requests first.
 
@@ -106,13 +106,16 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
+Decimals and amounts of money must be texts such as `"19.90"`, because many programs round a JSON number. In an
+answer, whole numbers, links and ids are texts too, and `types` has the type of each field.
+
 Add `"dry_run": true` beside `changes` to see the result before you save it. The server checks all
 rules, saves nothing, and returns each record before and after. A changed record shows only the
 fields that differ, and the computed fields are included:
 
 ```json
-{"committed": false, "dry_run": true, "records": [
-  {"collection": "products", "id": 7, "before": {"price": 19.9}, "after": {"price": 24.5}}
+{"committed": false, "dry_run": true, "types": {"products": {"price": "decimal"}}, "records": [
+  {"collection": "products", "id": "7", "before": {"price": "19.9"}, "after": {"price": "24.5"}}
 ], "more": 0}
 ```
 
@@ -267,6 +270,10 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 | `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
 | `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all of it |
 
+When a database of an earlier version has a rule with too many levels, the program refuses it and names
+the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
+the earlier file as `.before-repair`, which only its owner can read. No record changes.
+
 A purge does not change your backups. Free pages of the file can also have the values until
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
 
@@ -290,7 +297,8 @@ lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-
 The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. If a proxy on the
 same computer or in the same private network adds TLS, use `--without-tls`.
 
-Clients can use the server under its own address or a name that you give. The server refuses all
+Clients can use the server under its own address, a name in its certificate or a name that you give
+with `--host`. If the certificate has `*.example.com`, give the whole name with `--host`. The server refuses all
 others with the status 421, because a web page can make its own name point to your computer:
 
 ```bash
@@ -356,6 +364,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
+| Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
@@ -367,6 +376,8 @@ there without an error. Use a local disk or a block volume of the cloud.
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
 for the rows and groups of queries, and one sixteenth for files. One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
+With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
+that the program gave back. Give such a container a limit of 512 MiB or more.
 
 One token can use only a part of the connections, the memory for requests and answers, and the places for queries,
 writes and files. So a client that sends its request slowly, or many of them, does not stop the others. Some places are

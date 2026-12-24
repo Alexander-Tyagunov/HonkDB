@@ -81,7 +81,7 @@ struct Done {
     error: Option<String>,
 }
 
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     format!("schedule/{name}")
 }
 

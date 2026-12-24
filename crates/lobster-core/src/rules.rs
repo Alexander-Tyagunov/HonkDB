@@ -200,6 +200,9 @@ impl Writer<'_> {
         let indexed = old.indexed || unique;
         // A null in JSON means that there is no default.
         let default = default.filter(|value| !value.is_null());
+        if let Some(default) = &default {
+            self.check_exact(&old.ty, default)?;
+        }
         let new = Field { required, unique, default, default_expression, indexed, ..old.clone() };
         crate::catalog::check_indexable(&new)?;
         new.check_rules()?;

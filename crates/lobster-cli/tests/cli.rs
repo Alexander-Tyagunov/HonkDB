@@ -2,15 +2,15 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-
-const LOBSTER: &str = env!("CARGO_BIN_EXE_lobster");
 
 /// An empty directory for one test.
 fn directory(name: &str) -> PathBuf {
@@ -21,7 +21,7 @@ fn directory(name: &str) -> PathBuf {
 }
 
 fn lobster(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new(LOBSTER).current_dir(dir).args(args).output().unwrap();
+    let output = common::lobster().current_dir(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap()
 }
@@ -30,7 +30,7 @@ fn lobster(dir: &Path, args: &[&str]) -> String {
 fn an_encrypted_database_opens_only_with_its_secret() {
     let dir = directory("key");
     let run = |args: &[&str], variable: &str, input: &str| {
-        let mut child = Command::new(LOBSTER)
+        let mut child = common::lobster()
             .current_dir(&dir)
             .args(args)
             .env("LOBSTER_KEY_FILE", variable)
@@ -122,7 +122,7 @@ fn a_file_goes_in_a_record_and_comes_back() {
     lobster(&dir, &get);
     assert_eq!(fs::read(dir.join("b.pdf")).unwrap(), [0, 1, 255]);
     // It never replaces a file.
-    let output = Command::new(LOBSTER).current_dir(&dir).args(&get).output().unwrap();
+    let output = common::lobster().current_dir(&dir).args(&get).output().unwrap();
     assert!(!output.status.success());
     put(&["März.pdf", "--name", "other", "--type", "text/html"]);
     let shown = lobster(&dir, &["query", "a.lobster", "bills | select scan"]);
@@ -190,7 +190,7 @@ fn check_reports_damage_and_a_lost_meta_page() {
     let check = |file: &[u8]| {
         fs::write(&path, file).unwrap();
         let args = ["check", "a.lobster"];
-        let output = Command::new(LOBSTER).current_dir(&dir).args(args).output().unwrap();
+        let output = common::lobster().current_dir(&dir).args(args).output().unwrap();
         (output.status.success(), String::from_utf8(output.stderr).unwrap())
     };
     let mut lost = good.clone();
@@ -207,7 +207,7 @@ fn check_reports_damage_and_a_lost_meta_page() {
 
 /// Runs a command that must fail, and returns its message.
 fn refused(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new(LOBSTER).current_dir(dir).args(args).output().unwrap();
+    let output = common::lobster().current_dir(dir).args(args).output().unwrap();
     assert!(!output.status.success(), "{args:?}");
     String::from_utf8(output.stderr).unwrap()
 }
@@ -335,7 +335,7 @@ fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
 }
 
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
-    let mut server = Command::new(LOBSTER)
+    let mut server = common::lobster()
         .current_dir(dir)
         .args(["mcp", "a.lobster"])
         .args(flags)
@@ -450,7 +450,7 @@ fn a_recipe_and_an_excel_export_work() {
     let best = lobster(&dir, &["export", "a.lobster", "best", "--format", "csv"]);
     assert_eq!(best, "id,buyer,total,day,year\n1,ann@x.org,1234.5,2026-12-31,2026\n");
     // An export never replaces a file.
-    let again = Command::new(LOBSTER).current_dir(&dir).args(export).output().unwrap();
+    let again = common::lobster().current_dir(&dir).args(export).output().unwrap();
     assert!(!again.status.success());
 }
 
@@ -483,7 +483,7 @@ fn the_data_cannot_control_the_terminal() {
         serde_json::from_str(&lobster(&dir, &["query", "a.lobster", "notes | select kind"]))
             .unwrap();
     assert_eq!(rows["rows"], json!([[bad]]));
-    let output = Command::new(LOBSTER).args(["query", bad, "x"]).output().unwrap();
+    let output = common::lobster().args(["query", bad, "x"]).output().unwrap();
     assert!(is_clean(&String::from_utf8_lossy(&output.stderr)), "{output:?}");
 }
 
@@ -494,11 +494,15 @@ fn an_agent_can_cancel_a_query() {
     let create = json!({ "op": "create_collection", "collection": "notes",
         "fields": [{ "name": "text", "type": "string" }] });
     let insert = json!({ "op": "insert", "collection": "notes", "record": { "text": "Some" } });
-    let mut changes = vec![insert; 50_000];
-    changes.insert(0, create);
-    mcp(&dir, &["--allow-writes"], &[("write", json!({ "changes": changes }))]);
+    let many = ("write", json!({ "changes": vec![insert; 25_000] }));
+    let answers = mcp(
+        &dir,
+        &["--allow-writes"],
+        &[("write", json!({ "changes": [create] })), many.clone(), many],
+    );
+    assert!(answers.iter().all(|answer| answer["result"]["isError"] == false));
 
-    let mut server = Command::new(LOBSTER)
+    let mut server = common::lobster()
         .current_dir(&dir)
         .args(["mcp", "a.lobster"])
         .stdin(Stdio::piped())

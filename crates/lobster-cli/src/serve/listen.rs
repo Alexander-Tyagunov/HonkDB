@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::task::Poll;
 
 use anyhow::{Context, Result, bail};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 
 const V4: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
@@ -16,7 +16,7 @@ const TRIES: usize = 20;
 
 pub struct Listeners {
     all: Vec<TcpListener>,
-    /// This computer has no IPv6, so the server has only the address of IPv4.
+    /// This computer had no IPv6 yet, so the server has only the address of IPv4.
     pub is_without_ipv6: bool,
 }
 
@@ -27,7 +27,7 @@ impl Listeners {
 
     /// Takes the port on both addresses of this computer itself, or on none. `bind` is another one
     /// in a test.
-    async fn with<F>(address: SocketAddr, bind: impl Fn(SocketAddr) -> F) -> Result<Self>
+    pub(super) async fn with<F>(address: SocketAddr, bind: impl Fn(SocketAddr) -> F) -> Result<Self>
     where
         F: Future<Output = io::Result<TcpListener>>,
     {
@@ -63,6 +63,21 @@ impl Listeners {
         }
     }
 
+    /// Takes the address of IPv6 when the computer has it now. An error means that another program
+    /// can have it, and then the server must stop.
+    pub fn take_ipv6(&mut self) -> Result<Option<SocketAddr>> {
+        let address = SocketAddr::new(V6, self.all[0].local_addr()?.port());
+        match listen_now(address) {
+            Ok(listener) => {
+                self.all.push(listener);
+                self.is_without_ipv6 = false;
+                Ok(Some(address))
+            }
+            Err(error) if is_missing(&error) => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("cannot listen on {address}")),
+        }
+    }
+
     pub fn addresses(&self) -> io::Result<Vec<SocketAddr>> {
         self.all.iter().map(TcpListener::local_addr).collect()
     }
@@ -78,6 +93,16 @@ impl Listeners {
         })
         .await
     }
+}
+
+/// As `TcpListener::bind`, without a wait.
+fn listen_now(address: SocketAddr) -> io::Result<TcpListener> {
+    let socket = TcpSocket::new_v6()?;
+    // On Windows, this option would share the port.
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    socket.listen(1024)
 }
 
 /// The computer does not have this kind of address. Each other error is a reason to stop.
@@ -137,6 +162,26 @@ mod tests {
         let _other = TcpListener::bind(at(V6, port)).await.unwrap();
         let all = SocketAddr::from(([0, 0, 0, 0], port));
         assert!(Listeners::new(all).await.is_err());
+    }
+
+    /// A server for a network does not open a port on this computer itself.
+    #[tokio::test]
+    async fn only_a_local_address_brings_the_other_one() {
+        let asked = async |listen: &str| {
+            let all = std::sync::Mutex::new(Vec::new());
+            let bind = |address: SocketAddr| {
+                all.lock().unwrap().push(address.ip().to_string());
+                TcpListener::bind(at(V4, 0))
+            };
+            Listeners::with(listen.parse().unwrap(), bind).await.unwrap();
+            all.into_inner().unwrap()
+        };
+        assert_eq!(asked("192.0.2.1:7600").await, ["192.0.2.1"]);
+        assert_eq!(asked("[2001:db8::1]:7600").await, ["2001:db8::1"]);
+        assert_eq!(asked("127.0.0.1:7600").await, ["127.0.0.1", "::1"]);
+        assert_eq!(asked("[::1]:7600").await, ["::1", "127.0.0.1"]);
+        assert_eq!(asked("127.0.0.2:7600").await, ["127.0.0.2", "127.0.0.1", "::1"]);
+        assert_eq!(asked("0.0.0.0:7600").await, ["0.0.0.0", "::1"]);
     }
 
     #[tokio::test]

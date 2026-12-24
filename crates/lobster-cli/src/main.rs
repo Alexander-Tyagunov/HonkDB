@@ -10,6 +10,7 @@ mod files;
 mod history;
 mod import;
 mod key;
+mod lines;
 mod log;
 mod mcp;
 mod names;
@@ -20,6 +21,7 @@ mod shell;
 mod table;
 mod term;
 mod token;
+mod values;
 mod web;
 
 use std::io::{self, Write};
@@ -82,6 +84,15 @@ enum Command {
     #[command(visible_alias = "compact")]
     Upgrade {
         db: PathBuf,
+    },
+    /// Show the definitions of an earlier version that this one refuses, or remove them
+    ///
+    /// Only for a database that does not open because an expression has too many levels.
+    Repair {
+        db: PathBuf,
+        /// Remove them. The earlier file is kept as DB.before-repair
+        #[arg(long)]
+        remove: bool,
     },
     /// Run one query and print JSON
     Query {
@@ -200,6 +211,7 @@ fn run(command: Command) -> Result<ExitCode> {
             backup::restore(&open(&backup)?, &db, replace)?;
         }
         Command::Upgrade { db } => backup::upgrade(&db)?,
+        Command::Repair { db, remove } => backup::repair(&db, remove)?,
         Command::Query { db, query, max_rows, zone, params, access } => {
             let zone = zone.map(|name| Zone::find(&name)).transpose()?;
             let view = open(&db)?.read_as(access.access().as_ref())?;

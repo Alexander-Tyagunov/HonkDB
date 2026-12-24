@@ -157,14 +157,14 @@ fn a_check_can_use_a_computed_field_without_the_clock() {
 #[test]
 fn a_query_cannot_grow_without_a_limit() {
     let test = bills("computed-growth");
-    let long = format!("net{}", " + net".repeat(160));
+    let long = format!("net{}", " + net".repeat(99));
     set(&test, &[("long", &long)]).unwrap();
-    let many = vec!["long > 0"; 300].join(" or ");
+    let many = vec!["long > 0"; 500].join(" or ");
     let error = test.error(&format!("bills | where {many}"));
     assert!(error.contains("too many times"), "{error}");
     // The deepest expression that a query can have now.
     let deep = format!("{}long{}", "(".repeat(60), " + 1)".repeat(60));
-    let deep = format!("bills | where {deep}{} > 0", " + 1".repeat(900));
+    let deep = format!("bills | where {deep}{} > 0", " + 1".repeat(38));
     assert_eq!(test.rows(&format!("{deep} | agg count()")), "[[4]]");
 }
 

@@ -13,7 +13,6 @@ use rmcp::model::{
     ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
-use rmcp::transport::stdio;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, object};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -24,7 +23,7 @@ use crate::files::Place;
 use crate::pool::Pool;
 use crate::serve::place::{Disk, full_disk};
 use crate::token::{Role, Token};
-use crate::{describe, error_json, history, log};
+use crate::{describe, error_json, history, lines, log};
 
 const DEFAULT_ROWS: usize = 100;
 /// More rows than this fill the context of an agent and help nobody.
@@ -138,8 +137,10 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
             disk: Disk::new(path),
             pool: Pool::new(MAX_CALLS),
         };
-        let service = service.serve(stdio()).await?;
+        let (input, output, writer) = lines::checked(tokio::io::stdin(), tokio::io::stdout());
+        let service = service.serve((input, output)).await?;
         service.waiting().await?;
+        writer.await?;
         Ok(())
     })
 }

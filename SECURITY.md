@@ -13,9 +13,9 @@ repository. Please do not open a public issue. Add the file or the query that ca
 
 | Input | Threat | Protection |
 | --- | --- | --- |
-| A database file | Crash, endless loop, full memory, changed pages | The engine checks each page before it uses it: the kind, all cell bounds, the key order, the lists of ids, the free pages and the large values. It does not depend on the checksum, because an attacker can compute it. The schema follows the same name rules as a new one. |
+| A database file | Crash, endless loop, full memory, changed pages | The engine checks each page before it uses it: the kind, all cell bounds, the key order, the lists of ids, the free pages and the large values. It does not depend on the checksum, because an attacker can compute it. The schema follows the same rules as a new one, also the limits for the levels of an expression. |
 | An encrypted file | Endless work to make the key, a wrong key, changed pages | At most 256 MiB, 16 passes and 16 lanes for the password. A wrong secret and a changed page in use give an error. The program refuses a secret for a file that is not encrypted, because somebody can have replaced it. |
-| A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the operators (1000), the memory (1 GiB by default) and, when the caller sets it, the time. |
+| A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the levels of an expression (100), the operators (1000), the stages (100), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
@@ -47,6 +47,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   `Origin`) get an error, and so do requests for a host that the server does not know. This stops
   attacks through a browser, also when a page makes its own name point to this computer.
 - Time, size, connections, queries and memory have limits, so one client cannot stop the others.
+- Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
+  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory for the
+  number of values, not only for the bytes.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
@@ -135,7 +138,7 @@ A role such as `write orders where owner = me()` limits a client to some collect
 engine applies it to each read and write, so no address of the server can forget it. A token with a role
 that does not exist can do nothing. Hidden records do not come into a result, a total, a link, `has()`,
 a file, a dry run or an error text, and the client cannot read the history, the plan of a query or
-the triggers.
+the triggers. The answer to its write has no number of the change and does not name a trigger.
 
 A client with a role can still learn this:
 
@@ -150,9 +153,10 @@ A client with a role can still learn this:
 
 The name of a token is the result of `me()`. Only the owner of the file can make a token.
 
-It does not limit the number of requests of one client, and it does not stop an attack that fills
-your network. Let only the addresses in that you need. A client with a token can use all places for
-queries and files, for example with a slow upload. Others then get "503" after 10 seconds.
+It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
+512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
+others there. They then get "503" after 10 seconds. Several tokens together can also delay the requests of
+others for some seconds with bodies that arrive slowly. An `admin` token does not wait for them.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at

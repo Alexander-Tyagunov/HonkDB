@@ -29,7 +29,8 @@ use crate::files::{self, disposition};
 use crate::history;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
-use crate::{describe, log, mcp, names};
+use crate::values::Form;
+use crate::{describe, log, mcp};
 
 const DEFAULT_ROWS: usize = 1000;
 pub(super) const MAX_ROWS: usize = 100_000;
@@ -201,7 +202,7 @@ impl App {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
                     let is_saved = !changes.is_dry_run();
-                    let saved = changes.save(&app.db, client.author);
+                    let saved = changes.save_as(&app.db, client.author, Form::EXACT);
                     let reply = saved.map(Reply::json).map_err(|error| app.failed(error))?;
                     Ok(match held {
                         Some(held) if is_saved => reply.memory(Memory::Saved(held)),
@@ -216,7 +217,7 @@ impl App {
                     let answer = app
                         .db
                         .read_as(access.as_ref())
-                        .and_then(|snapshot| request.answer(&snapshot));
+                        .and_then(|snapshot| request.answer_as(&snapshot, Form::EXACT));
                     answer.map(Reply::json).map_err(|error| app.failed(error))
                 })
                 .await
@@ -254,10 +255,11 @@ impl App {
                     if let Some(reason) = app.disk.refusal(&app.db, app.limits.new_file_bytes()) {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
+                    let has_role = client.author.access.is_some();
                     let change = place.save(&app.db, file, client.author);
                     let change = change.map_err(|error| app.failed(error))?;
                     let mut answer = serde_json::json!({ "committed": true });
-                    if let Some(change) = change {
+                    if let Some(change) = change.filter(|_| !has_role) {
                         answer["change"] = change.into();
                     }
                     Ok(Reply::json(answer.to_string()))
@@ -265,12 +267,6 @@ impl App {
                 .await
             }
             Route::Mcp => {
-                names::check(&body).map_err(|error| {
-                    Reply::error(
-                        Code::INVALID_REQUEST,
-                        &format!("the request is not valid JSON: {error}"),
-                    )
-                })?;
                 let _places = (held, take(Kind::Queries).await?);
                 // A tool can write, so the answer has its memory before the tool runs. It has at
                 // most the ids for this body, and one text of 1 MiB with each quote as `\"`.
@@ -328,7 +324,7 @@ impl App {
         };
         let result = view.query(&args.query, &options);
         let result = result.map_err(|error| self.failed(error))?;
-        result.into_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
+        result.into_exact_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
             Reply::error(Code::RESULT_TOO_LARGE, message)
         })

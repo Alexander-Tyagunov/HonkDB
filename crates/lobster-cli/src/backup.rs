@@ -77,6 +77,26 @@ pub fn upgrade(db: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn repair(db: &Path, remove: bool) -> Result<()> {
+    let (refused, copy) = Database::repair(db, key::secret(), remove)
+        .with_context(|| format!("cannot repair {}", db.display()))?;
+    for one in &refused {
+        term::line(format_args!("{one}"))?;
+        term::line(format_args!("  refused: {}", one.reason))?;
+    }
+    match copy {
+        _ if refused.is_empty() => term::line(format_args!("there is nothing to repair")),
+        None => {
+            term::line(format_args!("to remove them: lobster repair --remove {}", db.display()))
+        }
+        Some(copy) => term::line(format_args!(
+            "removed. No record changed. The earlier database is {}",
+            copy.display()
+        )),
+    }?;
+    Ok(())
+}
+
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);

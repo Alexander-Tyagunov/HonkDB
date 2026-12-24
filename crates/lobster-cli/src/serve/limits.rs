@@ -34,6 +34,13 @@ pub const SMALL_RESPONSE: usize = 16 << 10;
 pub const RATE: u32 = 1000;
 const BURST: f64 = 2.0;
 
+/// The part of [`Kind::Open`] for a request, which has 16 bytes of memory for each byte here. The
+/// text can be there two times and more, and a value with its name needs up to 200 bytes, also when
+/// it has only two bytes in the text. `/mcp` needs twice as much: its library makes more copies.
+pub fn open_size(bytes: usize, values: usize) -> usize {
+    ((bytes * 4 + values * 240) / 16).max(bytes / 2)
+}
+
 /// What requests share.
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
@@ -41,7 +48,7 @@ pub enum Kind {
     Requests,
     /// KiB of bodies that arrive. A slow client has only these.
     Arriving,
-    /// KiB of complete bodies that the server reads. The parts of JSON need more memory.
+    /// KiB of [`open_size`] for complete bodies.
     Open,
     Queries,
     Writes,
@@ -271,6 +278,14 @@ mod tests {
         assert!(from("2001:db8::1").is_some());
         drop((held, other));
         assert!(limits.addresses.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_largest_request_finds_a_place() {
+        assert!(open_size(MAX_REQUEST, crate::names::MAX_VALUES) <= MAX_REQUEST);
+        assert!(open_size(2 * MAX_REQUEST, 2 * crate::names::MAX_AGENT_VALUES) <= MAX_REQUEST);
+        // A small body with many values counts for what it needs.
+        assert!(open_size(400_000, 200_000) > 7 * 400_000);
     }
 
     /// Whatever the other tokens do, an admin and a new token find a place.

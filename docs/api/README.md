@@ -29,15 +29,21 @@ MUST and MUST NOT are requirements.
 
 - The server speaks HTTP/1.1. By default it listens on `127.0.0.1:7600`. On a loopback address, it always has the same
   port on `127.0.0.1` and on `[::1]`, or it does not start. Only a computer without IPv6 has the first one alone, and
-  the log says so. A client MUST use the address, such as `http://127.0.0.1:7600`, and not a name for it. For another address, it needs TLS
+  the log says so. When the computer gets IPv6 later, the server takes `[::1]` too, or stops. A client uses the
+  address, such as `http://127.0.0.1:7600`, and not a name for it. For another address, the server needs TLS
   1.2 or 1.3, or the option `--without-tls` for a proxy in front of it. A client MUST refuse `http://` for
   an address that is not a loopback address.
 - `lobster serve DB --socket DIR` listens on the Unix socket `DIR/lobster.sock` and on no port. A client
   MUST check the user of the other side before it sends a byte.
   The security rules (SRV-24) have the details. The `Host` is `lobster.sock`. (Draft)
-- **`Host` has a list of permitted names.** They are each loopback address (`127.0.0.1`, `[::1]`), the address on which the
-  connection arrived, and each name from `--host NAME`. The port does not matter, and neither do capital letters.
-  Another name, a missing `Host` or two of them get `421 wrong_host`. An absolute address in the request line
+- **`Host` has a list of permitted names.** They are:
+  - each loopback address, such as `127.0.0.1` and `[::1]`, and the address on which the connection arrived,
+  - each name from `--host NAME`, and with TLS each whole name in the certificate of the server. A name that
+    only fits `*.example.com` in the certificate needs `--host`,
+  - `localhost:PORT`, only when the server listens on a loopback address, and only with its exact port.
+
+  For the first two, the port does not matter. Capital letters never matter. All others get `421 wrong_host`, also
+  `localhost.`, `a.localhost`, a missing `Host` and two of them. An absolute address in the request line
   (`GET http://name/v1/info`) needs a permitted name too. The server does not repeat the name in the answer.
   Only `/healthz` and `/readyz` accept each host.
 - A request with an `Origin`, whatever its value, gets `403 forbidden`. No answer has a CORS header. A web page
@@ -427,7 +433,12 @@ the tools write `int`, `decimal`, `money` and `link` as JSON numbers.
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |
 | Wrong tokens from one network | 20 at once and 1 in a second. A valid token always works. After that, a wait that doubles up to 60 s | 429 |
 | An export | 10 minutes, and 30 s without progress | the last line is not there |
-| The depth of JSON | 128 | 400 |
+| The depth of JSON | 64 lists or objects inside each other | 400 |
+| The values in one list of JSON | 100,000 | 413 |
+| The names in one object of JSON | 2,000 | 413 |
+| The values in the JSON of one request | 200,000. Each list, object and simple value counts. A message to `/mcp` can have 50,000 | 413 |
+| The levels of an expression in a query or a rule | 100. A chain of `and`, or one of `or`, needs only a few | 400 |
+| The stages of a query | 100 | 400 |
 
 - One token can take only a part of the places for requests, bodies, queries, files and answers, and some places are only for
   `admin`. A request without a free place waits for 10 s and then gets `503 busy`.
