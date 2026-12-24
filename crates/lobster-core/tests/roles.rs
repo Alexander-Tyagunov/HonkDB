@@ -259,6 +259,14 @@ fn a_client_cannot_learn_the_next_id() {
         format!("{} ({})", error.message, error.hint.unwrap_or_default())
     };
     let nothing = |_: &mut Writer<'_>| Ok(());
+    // The computed field `less` is the total minus one. It fails in a dry run and in a write.
+    let mut small = order("new");
+    small.insert("total".into(), json!(i64::MIN));
+    let start = "a new record of orders, the computed field 'less': ";
+    let written = shop.insert("orders", Json::Object(small.clone())).unwrap_err();
+    for error in [try_with(small, &nothing), written] {
+        assert!(error.starts_with(start) && !error.contains("60"), "{error}");
+    }
     let mut link = order("new");
     link.insert("customer".into(), json!(77));
     let errors = [

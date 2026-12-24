@@ -159,6 +159,10 @@ impl<'s> Writer<'s> {
             used = self.next_numbers(c, &mut with_numbers)?;
             values = &with_numbers;
         }
+        if id >= next {
+            // Before the first check, because an error must not have the new id.
+            self.change.added_from.entry(c).or_insert(next);
+        }
         check_values(&self.catalog.collections[c], values)?;
         self.check_new(c, id, None, values)?;
         self.check_conditions(c, id, values)?;
@@ -180,7 +184,6 @@ impl<'s> Writer<'s> {
         self.change_groups(c, id, None, Some(values))?;
         if id >= next {
             self.next_ids.insert(c, id + 1);
-            self.change.added_from.entry(c).or_insert(next);
         }
         self.use_numbers(c, used);
         if self.has_triggers(c) {
