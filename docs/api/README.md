@@ -109,7 +109,8 @@ These rules are for tokens with a role of the database, on each route, in MCP an
   client can measure the time of a request itself.
 - The answer to a write or an upload has no `change` and no `triggers`. The number of a change tells how much others write, and a trigger can
   touch hidden records. Both members are missing, also when the database keeps a history and has triggers. The answer does not say why.
-- `inserted_ids` can have gaps, and a value of a unique field can be taken by a hidden record (`409 not_unique`).
+- Gaps in `inserted_ids` can show how many records other clients added in between, also hidden ones. A value of
+  a unique field can be taken by a hidden record (`409 not_unique`).
   [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
 - A cursor works only with the token that got it, and it has no information in it.
 - The `version` of `/v1/schema` does not change when only hidden parts of the schema change.
@@ -165,7 +166,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | Type | In an answer | In a request |
 | --- | --- | --- |
 | `bool` | `true` | the same |
-| `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction |
+| `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction. `"01"`, `"+1"` and `"-0"` are `400 invalid_value`, also for a `link` and an id |
 | `float` | `1.5`, a JSON number | a JSON number or a string |
 | `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `400 invalid_value` |
 | `money EUR` | `"24.50"`, a string. The currency is in the type | only a string |
