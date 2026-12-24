@@ -53,6 +53,7 @@ would lose the last commit.
 | `triggers` | writes that follow a write |
 | `schedules` | writes at planned times |
 | `roles` | which records a client can read and write |
+| `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
 
 ## Versions
 
@@ -204,6 +205,8 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `history/<collection>`     | number of the change, id     | the record before the change |
 | `created/<collection>`     | first id of a run            | number of the change, number of ids |
 | `index/<collection>/2000`  | id, number of the change     | empty, as lists of ids       |
+| `saved_answers`            | client, key                  | the time, the hash of the request and the answer |
+| `saved_answer_times`       | client, time, key            | empty                        |
 
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 
@@ -269,6 +272,19 @@ A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `r
 The state after a change is the state before the next change of the record, or the record of today.
 A commit removes the changes that are too old, at most 1000 states in one commit. Changes before the
 first one in `schema` can still have states, which no program shows.
+
+### Saved answers
+
+A client can give a write a random key. The commit of the write then also has an entry in the two trees with the feature
+`saved_answers`. `client` and `key` are 16 bytes each, and the hash of the request has 32. All three are hashes, so
+the file has no token and no key. The time is a big-endian u64, in microseconds from 1970-01-01.
+
+The answer is JSON after the first 40 bytes of the value: the new ids, the counts, the number of the change, and if the server
+added values. It has no value of a record. The ids are runs of the position of the collection, the first id and the count. A purge
+of a record puts 0 in the place of its id.
+
+An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. Each new entry removes at most 8 that are too old. One
+client can have 200,000 entries, and then its next write with a key fails.
 
 ### Index keys
 

@@ -16,6 +16,7 @@
 //! # }
 //! ```
 
+mod answers;
 mod appointment;
 mod base64;
 mod catalog;
@@ -55,6 +56,7 @@ mod value;
 mod writer;
 mod zone;
 
+pub use answers::{Known, RequestKey, SavedAnswer};
 pub use appointment::Appointment;
 pub use base64::encode_base64;
 pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
