@@ -127,6 +127,10 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
+- **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
+  When it jumps forward, scheduled actions run early, so one that deletes old records can delete newer ones, and the history loses its old changes too
+  soon. This is an open point for a later version.
+- **An export checks its token only at the start.** When you remove the token, an export that runs already goes on to its end. This is an open point too.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.
