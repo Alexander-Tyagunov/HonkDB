@@ -30,8 +30,9 @@ pub struct RecordPanel {
     draft: Option<Vec<String>>,
     /// The record as the form knows it. A new record has nothing here.
     start: Start,
-    /// The record changed while the user edited, so the form also shows what is saved now.
-    is_changed: bool,
+    /// The positions of the fields that somebody else changed before the last save, which was refused.
+    /// The form marks them.
+    changed: Vec<usize>,
     /// The new files of the draft by the position of the field. `None` removes the file.
     files: HashMap<usize, Option<File>>,
     /// The file that the user wants to save on the disk.
@@ -57,7 +58,7 @@ impl RecordPanel {
             trail: Vec::new(),
             draft: None,
             start: Start::new(),
-            is_changed: false,
+            changed: Vec::new(),
             files: HashMap::new(),
             wanted: None,
             asks_delete: false,
@@ -101,7 +102,7 @@ impl RecordPanel {
         let field = |value: &Value<'_>| (grid::text(value, zone), value.clone().into_owned());
         self.start = values.iter().map(field).collect();
         self.draft = Some(self.start.iter().map(|(text, _)| text.clone()).collect());
-        self.is_changed = false;
+        self.changed.clear();
         self.files.clear();
         self.error = None;
     }
@@ -115,8 +116,10 @@ impl RecordPanel {
                 text.clone_from(new);
             }
         }
+        // A file can have the same text and another content, so this compares the values.
+        let is_new = |f: &usize| self.start.get(*f).map(|(_, old)| old) != Some(&now[*f].1);
+        self.changed = (0..now.len()).filter(is_new).collect();
         self.start = now;
-        self.is_changed = true;
     }
 
     /// Tells the user why another record does not open.
@@ -352,12 +355,17 @@ impl RecordPanel {
             let label =
                 format!("{}  ({}{needed})", field.name, type_name(&field.ty).to_lowercase());
             let label = ui.label(RichText::new(label).small().color(p.muted));
-            if self.is_changed
-                && is_edited(f, text, &self.start, &self.files)
+            if self.changed.contains(&f)
                 && let Some((now, _)) = self.start.get(f)
             {
-                let now = if now.is_empty() { "nothing" } else { now.as_str() };
-                ui.colored_label(p.muted, format!("Saved now: {now}"));
+                let mark = if !is_edited(f, text, &self.start, &self.files) {
+                    NEW_VALUE.to_owned()
+                } else if now.is_empty() {
+                    "Saved now: nothing".to_owned()
+                } else {
+                    format!("Saved now: {now}")
+                };
+                ui.colored_label(p.muted, mark);
             }
             if field.auto.is_some() {
                 let number = if text.is_empty() { "Gets the next number" } else { text.as_str() };
@@ -479,6 +487,7 @@ fn choice_picker(ui: &mut Ui, name: &str, choices: &Choices, text: &mut String) 
     picker.selected_text(shown).show_ui(ui, options).response
 }
 
-const CHANGED: &str = "Nothing was saved: this record changed while you edited it. The form shows \
-    what is saved now. Save again to replace it with your edits, or discard them.";
+const CHANGED: &str = "Nothing was saved: this record changed while you edited it. The form marks \
+    each field that changed. Save again to replace it with your edits, or discard them.";
+const NEW_VALUE: &str = "Changed while you edited. This is the new value.";
 const GONE: &str = "Nothing was saved: this record was deleted while you edited it.";

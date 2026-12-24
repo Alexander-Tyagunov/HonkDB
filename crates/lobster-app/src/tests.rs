@@ -277,6 +277,11 @@ fn an_edit_does_not_replace_a_change_that_the_user_did_not_see() {
     let position = |name: &str| customers.field(name).unwrap();
     let (name, email, country) = (position("name"), position("email"), position("country"));
     let text = |text: &'static str| Value::Str(text.into());
+    // The numbers of marks at edited fields and at the other ones.
+    let marks = |shop: &Shop| {
+        ["Saved now: ", "Changed while you edited."]
+            .map(|mark| shop.ui.query_all_by_label_contains(mark).count())
+    };
     let mut values = vec![Value::Null; customers.fields.len()];
     values[name] = text("Ada");
     values[email] = text("ada@example.com");
@@ -302,20 +307,30 @@ fn an_edit_does_not_replace_a_change_that_the_user_did_not_see() {
     shop.click("Save changes");
     assert!(shop.has("Nothing was saved: this record changed while you edited it."));
     assert_eq!(saved(&mut shop), ["Bo", "ada@example.com", "FR"]);
-    // The edit stays, with the saved value beside it. The other fields have the new values.
-    assert!(shop.has_input("AdaX") && shop.has("Saved now: Bo"));
-    assert!(shop.has_input("FR") && !shop.has("Saved now: FR"));
+    // The edit stays, with the saved value beside it. The country has its new value and a mark. The
+    // email did not change, so it has no mark.
+    assert!(shop.has_input("AdaX") && shop.has("Saved now: Bo") && shop.has_input("FR"));
+    assert_eq!(marks(&shop), [1, 1]);
 
     change(vec![(email, text("bo@example.com"))]);
     shop.click("Save changes");
     assert_eq!(saved(&mut shop), ["Bo", "bo@example.com", "FR"]);
     assert!(shop.has_input("AdaX") && shop.has_input("bo@example.com"));
+    // Only the email changed since the last message.
+    assert_eq!(marks(&shop), [0, 1]);
 
     shop.click("Save changes");
     assert_eq!(saved(&mut shop), ["AdaX", "bo@example.com", "FR"]);
     assert!(shop.has(&format!("Saved record {id} in customers")));
 
     shop.click("Edit");
+    assert_eq!(marks(&shop), [0, 0]);
+    change(vec![(country, text("DE"))]);
+    shop.click("Save changes");
+    assert_eq!(marks(&shop), [0, 1]);
+    shop.click("Discard");
+    shop.click("Edit");
+    assert_eq!(marks(&shop), [0, 0]);
     db.change(move |w| w.delete("customers", id)).unwrap();
     shop.click("Save changes");
     assert!(shop.has("Nothing was saved: this record was deleted while you edited it."));

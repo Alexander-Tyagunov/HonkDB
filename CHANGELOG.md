@@ -54,8 +54,8 @@ New in LobsterQuery:
 
 New in the desktop app:
 
-- When a record changed while a person edited it, the form saves nothing and shows the value that is saved now beside each edited field. The person can
-  save again or discard the edits. A save writes only the fields that the person changed.
+- When a record changed while a person edited it, the form saves nothing and marks each field that changed. An edited field shows the value that is
+  saved now, and each other field gets its new value. The person can save again or discard the edits. A save writes only the fields that the person changed.
 
 Corrected:
 
