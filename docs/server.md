@@ -443,7 +443,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
-| Writes with an `Idempotency-Key` | 200,000 of one token in 70 minutes, which is about 47 in a second. More get "503", and nothing is saved. Keys from before a start of the server count until it has run for 70 minutes |
+| Writes with an `Idempotency-Key` | 200,000 of one token in 70 minutes, which is about 47 in a second. More get "503", and nothing is saved. Keys from before a start of the server count until it has run for 70 minutes, or until they are 7 days old |
 | Wrong tokens of one address | 20, and then 1 in a second. After that, the address waits for 1 s, and up to 60 s. A valid token always works |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |

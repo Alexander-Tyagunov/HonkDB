@@ -293,7 +293,8 @@ of a record puts 0 in the place of its id.
 
 An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
 one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the
-file. So a clock that jumps forward ends no entry, and a program that never runs for 70 minutes removes none. Each new entry removes at most 8 that are too old. One
+file. An entry that is older than 7 days by the clock of the computer ends in any case, because a program can always run for less than 70 minutes. So a clock that
+jumps forward ends an entry early only when the jump makes it older than 7 days. Each new entry removes at most 8 that are too old. One
 client can have 200,000 entries, and then its next write with a key fails.
 
 A purge reads all answers. When one of them is not valid, the purge fails with an error about a damaged file and changes nothing, because the answer can have the

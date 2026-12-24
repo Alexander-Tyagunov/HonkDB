@@ -136,11 +136,12 @@ fn a_clock_that_jumps_ends_no_key() {
     let disk = Disk::default();
     let db = database(&disk);
     save(&db, key(1, 1), at(0)).unwrap();
-    for now in [71, 100_000, -100_000] {
+    // All of these answers are younger than 7 days.
+    for now in [71, 5_000, -5_000] {
         assert!(matches!(save(&db, key(1, 1), at(now)).unwrap().0, Known::Saved(_)), "{now}");
         // A new write must not remove it either. Its own time can be a wrong one.
         assert_eq!(save(&db, key(now as u8, 2), at(now)).unwrap(), (Known::New, true));
-        assert!(is_saved(&db, key(1, 1), 100_000) && is_saved(&db, key(now as u8, 2), 100_000));
+        assert!(is_saved(&db, key(1, 1), 5_000) && is_saved(&db, key(now as u8, 2), 5_000));
     }
     assert_eq!((count(&db), answers(&db)), (4, 4));
 
@@ -148,14 +149,36 @@ fn a_clock_that_jumps_ends_no_key() {
     drop(db);
     let db = open(&disk);
     pass(&db, 69);
-    assert!(is_saved(&db, key(1, 1), 100_000));
+    assert!(is_saved(&db, key(1, 1), 5_000));
     save(&db, key(1, 3), at(50)).unwrap();
     pass(&db, 3);
     // Now this program ran for more than 70 minutes, and only the last answer is younger.
-    assert!(!is_saved(&db, key(1, 1), 100_000) && is_saved(&db, key(1, 3), 100_000));
+    assert!(!is_saved(&db, key(1, 1), 5_000) && is_saved(&db, key(1, 3), 5_000));
     // By the clock of the computer, it is not old yet.
     assert!(is_saved(&db, key(1, 1), 60));
-    assert_eq!(save(&db, key(1, 1), at(100_000)).unwrap(), (Known::New, true));
+    assert_eq!(save(&db, key(1, 1), at(5_000)).unwrap(), (Known::New, true));
+}
+
+/// A program that never runs for 70 minutes also removes old answers.
+#[test]
+fn a_short_program_removes_answers_after_a_week() {
+    const DAY: i64 = 24 * 60;
+    let disk = Disk::default();
+    let db = database(&disk);
+    // This client has its limit.
+    for i in 0..20 {
+        save(&db, key(1, i), at(0)).unwrap();
+    }
+    drop(db);
+    let db = open(&disk);
+    assert!(matches!(save(&db, key(1, 1), at(6 * DAY)).unwrap().0, Known::Saved(_)));
+    assert_eq!(save(&db, key(1, 20), at(6 * DAY)).unwrap(), (Known::New, false));
+    drop(db);
+    let db = open(&disk);
+    assert_eq!(db.read().unwrap().known(&key(1, 1), at(8 * DAY)).unwrap(), Known::New);
+    assert_eq!(save(&db, key(1, 20), at(8 * DAY)).unwrap(), (Known::New, true));
+    // One write removes 8 of them.
+    assert_eq!((count(&db), answers(&db)), (21, 13));
 }
 
 #[test]

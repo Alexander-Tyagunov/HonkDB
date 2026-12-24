@@ -11,7 +11,7 @@ program never writes a file that it does not know, and `lobster upgrade` keeps t
 New in the server, see [the API](docs/api/README.md):
 
 - `Idempotency-Key`: a client that got no answer to `/v1/write` or `/v1/load` can send it again, and it runs only once.
-  A clock of the computer that jumps forward does not end a key early.
+  A clock of the computer that jumps forward by less than about 7 days does not end a key early.
 - `/v1/load` can create a collection with `create` in its first line, and `ref` gives a new record a label for links in the same load. Both are drafts.
 - An error of `/v1/load` about a broken link has the `position` of its line, and never an id.
 - `Lobster-Request-Check`: the server sends the value of this header back. Some builds with the number 0.1.0 do that already. An SDK always sends the
