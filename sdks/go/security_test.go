@@ -1,0 +1,417 @@
+package lobsterdb
+
+import (
+	"bytes"
+	"context"
+	"encoding/gob"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The names of the tests have the IDs of the rules in docs/security/rules.md.
+
+const (
+	markToken = "MARKTOKEN-0123456789"
+	markValue = "MARKVALUE-9876543210"
+)
+
+func newClient(t *testing.T, address string, options ...Option) *Client {
+	t.Helper()
+	client, err := New(address, markToken, options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return client
+}
+
+func serve(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func insertMark() []Change { return []Change{Insert("notes", Record{"text": markValue})} }
+
+// noMarks looks for the token and the value in each form of an object.
+func noMarks(t *testing.T, name string, object any) {
+	t.Helper()
+	texts := []string{}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
+		texts = append(texts, fmt.Sprintf(verb, object))
+	}
+	if text, err := json.Marshal(object); err == nil {
+		texts = append(texts, string(text))
+	}
+	var binary bytes.Buffer
+	_ = gob.NewEncoder(&binary).Encode(object)
+	texts = append(texts, binary.String())
+	for _, text := range texts {
+		for _, mark := range []string{markToken, markValue} {
+			if strings.Contains(text, mark) || strings.Contains(text, fmt.Sprintf("%x", mark)) {
+				t.Errorf("%s shows %s: %s", name, mark, text)
+			}
+		}
+	}
+}
+
+func checkError(t *testing.T, name string, err error, want Kind) {
+	t.Helper()
+	if !errors.Is(err, want) {
+		t.Errorf("%s: want %q, got %v", name, string(want), err)
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		noMarks(t, name, err)
+	}
+}
+
+func TestSDK01_SDK08_Addresses(t *testing.T) {
+	good := []string{
+		"https://db.example.com", "https://db.example.com/", "https://db.example.com:7600", "https://[2001:db8::1]:1",
+		"http://127.0.0.1:7600", "http://127.9.9.9", "http://[::1]:7600", "http://localhost:7600",
+	}
+	for _, address := range good {
+		if _, err := New(address, "x"); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+	bad := []string{
+		"", "db.example.com", "ftp://127.0.0.1", "HTTPS//x", "https://", "https://:7600", "https:127.0.0.1",
+		"http://db.example.com", "http://localhost.example.com", "http://127.0.0.1.example.com",
+		"http://localhost.", "http://LOCALHOST.evil", "http://0.0.0.0", "http://[::]", "http://10.0.0.1",
+		"http://[::ffff:127.0.0.1]", "http://127.1", "http://2130706433", "http://0x7f.0.0.1", "http://[::1%25lo0]",
+		"https://" + markValue + "@db.example.com", "https://user:" + markValue + "@db.example.com",
+		"https://@db.example.com", "http://127.0.0.1@evil.example.com", "http://evil.example.com#@127.0.0.1",
+		"https://db.example.com?token=" + markValue, "https://db.example.com?", "https://db.example.com#" + markValue,
+		"https://db.example.com/" + markValue, "https://db.example.com/..", "https://db.example.com:0",
+		"https://db.example.com:65536", "https://db.example.com:x", "https://db_.example.com", "https://db.example.com\r\nX: y",
+		"https://db%2eexample.com/%2e", "https://exa mple.com", "https://b\u00fccher.example",
+	}
+	for _, address := range bad {
+		_, err := New(address, markToken)
+		if err == nil {
+			t.Errorf("%q was accepted", address)
+			continue
+		}
+		checkError(t, address, err, ErrConfig)
+		if len(address) > 12 && strings.Contains(err.Error(), address) {
+			t.Errorf("the error shows the address: %v", err)
+		}
+	}
+}
+
+func TestSDK02_NameThatGivesAnotherAddress(t *testing.T) {
+	// 192.0.2.1 is for documents, so nobody answers. Without the check, this ends with a timeout.
+	client := newClient(t, "http://localhost:7600", WithConnectTimeout(time.Second))
+	client.calls.host = "192.0.2.1:7600"
+	_, err := client.Describe(t.Context())
+	checkError(t, "another address", err, ErrConnection)
+	if err == nil || !strings.Contains(err.Error(), "the name gives another one") {
+		t.Errorf("the check did not run: %v", err)
+	}
+}
+
+func TestSDK04_Redirect(t *testing.T) {
+	second := serve(t, func(http.ResponseWriter, *http.Request) { t.Error("the second server got a request") })
+	for _, status := range []int{300, 301, 302, 303, 304, 307, 308} {
+		server := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", second.URL+"/v1/describe")
+			w.WriteHeader(status)
+		})
+		client := newClient(t, server.URL)
+		_, err := client.Describe(t.Context())
+		checkError(t, "read", err, ErrProtocol)
+		_, err = client.Write(t.Context(), insertMark(), nil)
+		checkError(t, "write", err, ErrUnknownOutcome)
+	}
+}
+
+func TestSDK06_SDK07_NoTokenOrValueInText(t *testing.T) {
+	status := 400
+	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+markToken {
+			t.Error("the token did not arrive")
+		}
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"error":{"message":"%s %s","hint":"%s","start":2,"end":5}}`,
+			markValue, markToken, markValue)
+	})
+	client := newClient(t, server.URL)
+	noMarks(t, "client", client)
+	noMarks(t, "client in a struct", struct{ C *Client }{client})
+	noMarks(t, "client in a private field", struct{ c *Client }{client})
+	noMarks(t, "copy of the client", *client)
+	kinds := map[int]Kind{
+		400: ErrRequest, 401: ErrAuth, 403: ErrAuth, 404: ErrRequest, 409: ErrRequest, 413: ErrRequest,
+		500: ErrServer, 507: ErrServer,
+	}
+	for code, kind := range kinds {
+		status = code
+		_, err := client.Query(t.Context(), Query{Text: markValue})
+		checkError(t, "query", err, kind)
+		noMarks(t, "wrapped error", fmt.Errorf("more: %w", err))
+		noMarks(t, "error in a struct", struct{ E error }{err})
+		noMarks(t, "error in a private field", struct{ e *Error }{err.(*Error)})
+		var failed *Error
+		if !errors.As(err, &failed) || failed.Status != code ||
+			!strings.Contains(failed.ServerMessage(), markValue) || failed.ServerHint() != markValue {
+			t.Errorf("%d: the accessors do not have the text", code)
+		}
+		if start, end, ok := failed.Position(); start != 2 || end != 5 || !ok {
+			t.Errorf("%d: wrong position", code)
+		}
+		if code >= 500 {
+			kind = ErrUnknownOutcome
+		}
+		_, err = client.Write(t.Context(), insertMark(), nil)
+		checkError(t, "write", err, kind)
+	}
+	raw := json.RawMessage(`"` + markValue + `"`)
+	// JSON is for data that the caller asked for, so only fmt must hide it here.
+	for _, object := range []any{
+		Query{Text: markValue, Params: map[string]any{"a": markValue}}, Record{"a": markValue}, insertMark()[0],
+		insertMark(), WriteOptions{markValue}, &WriteOptions{markValue}, NewFile{markValue, markValue, []byte(markValue)},
+		File{markValue, []byte(markValue)}, FileInfo{Name: markValue}, Stats{Plan: markValue},
+		Result{Rows: [][]any{{markValue}}}, &Result{Rows: [][]any{{markValue}}}, WriteResult{Defaults: raw},
+		DryRunResult{Triggers: raw}, RecordChange{Before: raw}, []RecordChange{{After: raw}},
+		History{Changes: []HistoryEntry{{Reason: markValue}}}, HistoryEntry{Before: raw},
+	} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+			if text := fmt.Sprintf(verb, object); strings.Contains(text, markValue) ||
+				strings.Contains(text, fmt.Sprint([]byte(markValue))) {
+				t.Errorf("%T with %s shows the value: %s", object, verb, text)
+			}
+		}
+	}
+}
+
+func TestSDK06_TraceOfTheCallerSeesNoToken(t *testing.T) {
+	server := serve(t, func(w http.ResponseWriter, _ *http.Request) { answerText(w, "ok") })
+	seen := false
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		WroteHeaderField: func(string, []string) { seen = true },
+		Got1xxResponse:   func(int, textproto.MIMEHeader) error { return nil },
+	})
+	if _, err := newClient(t, server.URL).Describe(ctx); err != nil || seen {
+		t.Errorf("the trace saw the headers: %t, %v", seen, err)
+	}
+}
+
+func TestSDK09_Tokens(t *testing.T) {
+	for _, token := range []string{
+		"", " ", markToken + "\n", markToken + "\r\nX: y", "\x00" + markToken, markToken + " ", markToken + "\t",
+		markToken + "\x7f", markToken + "\u00e9", strings.Repeat(markToken, 60),
+	} {
+		_, err := New("https://db.example.com", token)
+		checkError(t, "token", err, ErrConfig)
+	}
+}
+
+func TestSDK03_SDK10_PublicFunctions(t *testing.T) {
+	// A new function must be looked at here: no option may turn a check off, and nothing may put a
+	// value into the text of a query.
+	want := strings.Fields(`Appointment.String Change.Format Client.Backup Client.Close Client.Describe
+		Client.DownloadFile Client.DryRun Client.Format Client.Health Client.History Client.Query Client.Ready
+		Client.UploadFile Client.Write Date.String Decimal.Rat Decimal.String Delete DryRunResult.Format
+		Error.Error Error.Format Error.Is Error.Position Error.ServerHint Error.ServerMessage Error.Unwrap
+		File.Format FileInfo.Format History.Format HistoryEntry.Format Insert Kind.Error New NewFile.Format
+		Operation ParseDate ParseDecimal Query.Format Record.Format RecordChange.Format Result.Format
+		Result.Records Stats.Format Undo Update WithConnectTimeout WithRootCAs WithTimeout WriteOptions.Format
+		WriteResult.Format`)
+	var got []string
+	for _, file := range sources(t) {
+		if strings.HasSuffix(file, "_test.go") || !strings.HasSuffix(file, ".go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || !function.Name.IsExported() {
+				continue
+			}
+			name := function.Name.Name
+			if function.Recv != nil {
+				owner := function.Recv.List[0].Type
+				if star, ok := owner.(*ast.StarExpr); ok {
+					owner = star.X
+				}
+				name = owner.(*ast.Ident).Name + "." + name
+			}
+			got = append(got, name)
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the public functions changed:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestSDK10_ParamsAreNotDropped(t *testing.T) {
+	server := serve(t, func(http.ResponseWriter, *http.Request) { t.Error("the query was sent") })
+	_, err := newClient(t, server.URL).Query(t.Context(),
+		Query{Text: "notes | where text = $text", Params: map[string]any{"text": markValue}})
+	checkError(t, "params", err, ErrRequest)
+	if !errors.Is(err, ErrParamsNotSupported) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestSDK11_PartsOfAnAddress(t *testing.T) {
+	var got []string
+	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		got = []string{r.URL.EscapedPath(), q.Get("collection"), q.Get("field"), q.Get("id")}
+		if len(q) > 5 {
+			t.Errorf("a name became a parameter: %v", q)
+		}
+		if r.Method == http.MethodPut {
+			got = append(got, q.Get("name"))
+			answerJSON(w, `{"committed":true,"change":null}`)
+			return
+		}
+		w.Header().Set("Content-Type", typeFile)
+		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''a%20b.txt")
+	})
+	client := newClient(t, server.URL)
+	for _, name := range []string{
+		"/", "..", ".", "a/../b", "a&id=9", "a#b", "a%2e%2e", "a?b", "a=b", "a;b", "a+b c", "\u00fc\u4e16", `"'\`,
+	} {
+		_, err := client.DownloadFile(t.Context(), FilePlace{name, 7, name})
+		if want := []string{"/v1/file", name, name, "7"}; err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q arrived as %q, %v", name, got, err)
+		}
+	}
+	name := "a&b=#%..\u00fc?.txt"
+	_, err := client.UploadFile(t.Context(), FilePlace{"c", 1, "f"}, NewFile{Name: name})
+	if err != nil || got[4] != name {
+		t.Errorf("%q arrived as %q, %v", name, got, err)
+	}
+	got = nil
+	for _, name := range []string{"", "a\nb", "a\r\nX: y", "a\x00", "a\x7f", "a\u0085", "\xff", strings.Repeat("a", 256)} {
+		_, err := client.DownloadFile(t.Context(), FilePlace{name, 1, "f"})
+		checkError(t, "collection", err, ErrRequest)
+		_, err = client.DownloadFile(t.Context(), FilePlace{"c", 1, name})
+		checkError(t, "field", err, ErrRequest)
+		_, err = client.UploadFile(t.Context(), FilePlace{"c", 1, "f"}, NewFile{Name: name})
+		checkError(t, "name", err, ErrRequest)
+	}
+	for _, name := range []string{"..", ".", "../a", `..\a`, "/etc/a", "C:a", " . "} {
+		_, err = client.UploadFile(t.Context(), FilePlace{"c", 1, "f"}, NewFile{Name: name})
+		checkError(t, "name that is a path", err, ErrRequest)
+	}
+	_, err = client.UploadFile(t.Context(), FilePlace{"c", 1, "f"}, NewFile{Name: "a", Type: "a\r\nb"})
+	checkError(t, "type", err, ErrRequest)
+	if got != nil {
+		t.Error("a wrong name was sent")
+	}
+}
+
+func TestSDK15_NameOfADownload(t *testing.T) {
+	header := ""
+	server := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", typeFile)
+		w.Header().Set("Content-Disposition", header)
+	})
+	client := newClient(t, server.URL)
+	for _, name := range []string{"..%2F..%2Fa", "%2Fetc%2Fpasswd", "..%5Ca", "C%3Aa", "..", "a%00b", "a%0Ab", "", "%FF"} {
+		header = "attachment; filename*=UTF-8''" + name
+		_, err := client.DownloadFile(t.Context(), FilePlace{"c", 1, "f"})
+		checkError(t, name, err, ErrProtocol)
+	}
+	header = "attachment; filename*=UTF-8''%C3%BC%20a.txt"
+	file, err := client.DownloadFile(t.Context(), FilePlace{"c", 1, "f"})
+	if err != nil || file.Name != "\u00fc a.txt" {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestSDK18_OnlyOneHost(t *testing.T) {
+	server := serve(t, func(w http.ResponseWriter, _ *http.Request) { answerText(w, "ok") })
+	client := newClient(t, server.URL)
+	dial := client.calls.http.DialContext
+	var hosts []string
+	client.calls.http.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		hosts = append(hosts, address)
+		return dial(ctx, network, address)
+	}
+	for range 3 {
+		if _, err := client.Describe(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := strings.TrimPrefix(server.URL, "http://"); !slices.Equal(hosts, []string{want}) {
+		t.Errorf("connections to %v", hosts)
+	}
+}
+
+// sources are all files that a user of the module gets.
+func sources(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(".", func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			files = append(files, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestSDK17_BLD01_BLD06_FilesOfTheModule(t *testing.T) {
+	want := strings.Fields(`README.md address.go client.go decode.go encode.go errors.go example_test.go go.mod
+		http_test.go proxy_test.go security_test.go server_test.go tls_test.go transport.go types.go values.go values_test.go`)
+	files := sources(t)
+	slices.Sort(files)
+	if !slices.Equal(files, want) {
+		t.Errorf("the files changed: %v", files)
+	}
+	// In two parts, so this file does not have them.
+	secrets := []string{"lob" + "_", "PRIVATE " + "KEY-----", "/Use" + "rs/", "/ho" + "me/", "Bearer" + " ey"}
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range secrets {
+			if bytes.Contains(content, []byte(secret)) {
+				t.Errorf("%s has %q", file, secret)
+			}
+		}
+		if file == "go.mod" && bytes.Contains(content, []byte("require")) {
+			t.Error("the module has a dependency")
+		}
+	}
+}
+
+func answerText(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(text))
+}
+
+func answerJSON(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", typeJSON)
+	_, _ = w.Write([]byte(text))
+}

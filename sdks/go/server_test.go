@@ -1,0 +1,394 @@
+package lobsterdb
+
+import (
+	"bytes"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type realServer struct {
+	address, database, bin string
+	log                    *bytes.Buffer
+	stop                   func()
+}
+
+// startServer runs the program in LOBSTER_BIN with an empty database.
+func startServer(t *testing.T, args ...string) *realServer {
+	t.Helper()
+	bin := os.Getenv("LOBSTER_BIN")
+	if bin == "" {
+		t.Skip("LOBSTER_BIN is not set")
+	}
+	folder := t.TempDir()
+	server := &realServer{database: filepath.Join(folder, "test.lobster"), bin: bin, log: &bytes.Buffer{}}
+	server.run(t, "new", server.database)
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.address = free.Addr().String()
+	_ = free.Close()
+	args = append([]string{"serve", server.database, "--listen", server.address, "--backup-dir", folder}, args...)
+	command := exec.Command(bin, args...)
+	command.Stdout, command.Stderr = server.log, server.log
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	server.stop = func() {
+		if !stopped {
+			stopped = true
+			_ = command.Process.Signal(os.Interrupt)
+			_ = command.Wait()
+		}
+	}
+	t.Cleanup(server.stop)
+	for range 200 {
+		connection, err := net.Dial("tcp", server.address)
+		if err == nil {
+			_ = connection.Close()
+			return server
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("the server did not start")
+	return nil
+}
+
+func (s *realServer) run(t *testing.T, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	command := exec.Command(s.bin, args...)
+	command.Stdout = &out
+	if err := command.Run(); err != nil {
+		t.Fatalf("%s: %v", args[0], err)
+	}
+	return out.String()
+}
+
+func (s *realServer) token(t *testing.T, role string) string {
+	t.Helper()
+	for _, word := range strings.Fields(s.run(t, "token", "add", s.database, role, "--role", role)) {
+		if strings.HasPrefix(word, "lob"+"_") {
+			return word
+		}
+	}
+	t.Fatal("there is no token in the output")
+	return ""
+}
+
+func (s *realServer) client(t *testing.T, scheme, role string, options ...Option) *Client {
+	t.Helper()
+	client, err := New(scheme+"://"+s.address, s.token(t, role), options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return client
+}
+
+func newProducts() Change {
+	field := func(name, kind string) any { return map[string]any{"name": name, "type": kind} }
+	return Operation("create_collection", map[string]any{"collection": "products", "fields": []any{
+		field("name", "string"), field("price", "decimal"), field("manual", "file"), field("n", "int"),
+		field("day", "date"), field("at", "timestamp"), field("meet", "appointment"), field("more", "json"),
+		field("weight", "float"), field("ok", "bool"),
+	}})
+}
+
+func TestServer_AllCalls(t *testing.T) {
+	t.Parallel()
+	server := startServer(t)
+	client := server.client(t, "http", "admin")
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(client.Health(ctx))
+	if ready, err := client.Ready(ctx); !ready || err != nil {
+		t.Fatalf("ready: %t, %v", ready, err)
+	}
+	_, err := client.Write(ctx, []Change{newProducts()}, nil)
+	check(err)
+
+	price, err := ParseDecimal("12345678901234567890.123456789")
+	check(err)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
+	record := Record{
+		"name": markValue + "\"' | $x \u00fc\n", "price": price, "n": int64(9223372036854775807), "day": Date{2026, 1, 31},
+		"at": at, "meet": Appointment{"2027-05-03T09:00:00", "Europe/Paris"}, "more": json.RawMessage(`{"a":[1,null]}`),
+		"weight": 0.1, "ok": true,
+	}
+	dry, err := client.DryRun(ctx, []Change{Insert("products", record)}, nil)
+	check(err)
+	if len(dry.Records) != 1 || string(dry.Records[0].Before) != "null" {
+		t.Errorf("dry run: %v", dry)
+	}
+	saved, err := client.Write(ctx, []Change{Insert("products", record)}, &WriteOptions{Reason: "test"})
+	check(err)
+	if len(saved.InsertedIDs) != 1 || saved.InsertedIDs[0] != 1 || saved.Change == 0 {
+		t.Fatalf("write: %v", saved)
+	}
+	result, err := client.Query(ctx, Query{
+		Text: "products | select name, price, n, day, at, meet, more, weight, ok, manual", MaxRows: 5, Zone: "Europe/Berlin",
+	})
+	check(err)
+	records, err := result.Records()
+	check(err)
+	if len(records) != 1 || records[0]["manual"] != nil {
+		t.Fatalf("query: %v", result)
+	}
+	for name, want := range record {
+		got := records[0][name]
+		if raw, ok := want.(json.RawMessage); ok {
+			if string(got.(json.RawMessage)) != string(raw) {
+				t.Errorf("%s came back as %s", name, got)
+			}
+		} else if got != want {
+			t.Errorf("%s came back as %#v", name, got)
+		}
+	}
+
+	content := bytes.Repeat([]byte("lobster\x00"), 1<<17)
+	place := FilePlace{"products", 1, "manual"}
+	change, err := client.UploadFile(ctx, place, NewFile{Name: "a & b \u00fc.txt", Content: content})
+	check(err)
+	file, err := client.DownloadFile(ctx, place)
+	check(err)
+	if change == 0 || file.Name != "a & b \u00fc.txt" || !bytes.Equal(file.Content, content) {
+		t.Errorf("download: %v, change %d", file, change)
+	}
+	result, err = client.Query(ctx, Query{Text: "products | select manual"})
+	check(err)
+	if info, ok := result.Rows[0][0].(FileInfo); !ok || info.Size != int64(len(content)) {
+		t.Errorf("file: %#v", result.Rows[0][0])
+	}
+
+	history, err := client.History(ctx, HistoryRequest{})
+	check(err)
+	if len(history.Changes) < 2 || history.Changes[1].Reason != "test" || history.Changes[1].By != "admin" {
+		t.Errorf("history: %v", history)
+	}
+	history, err = client.History(ctx, HistoryRequest{Change: saved.Change})
+	check(err)
+	if len(history.Records) != 1 || history.Records[0].Collection != "products" {
+		t.Errorf("history of a change: %v", history)
+	}
+	history, err = client.History(ctx, HistoryRequest{Collection: "products", ID: 1})
+	check(err)
+	if len(history.Changes) != 2 || len(history.Changes[0].After) == 0 {
+		t.Errorf("history of a record: %v", history)
+	}
+	text, err := client.Describe(ctx)
+	check(err)
+	if !strings.Contains(text, "products") {
+		t.Error("describe has no products")
+	}
+	backup, err := client.Backup(ctx)
+	check(err)
+	if backup.Records != 1 {
+		t.Errorf("backup: %d records", backup.Records)
+	}
+	_, err = client.Write(ctx, []Change{Update("products", 1, Record{"ok": false}), Undo(saved.Change)}, nil)
+	if err == nil {
+		t.Error("an undo of a changed record worked")
+	}
+	_, err = client.Write(ctx, []Change{Delete("products", 1)}, nil)
+	check(err)
+
+	// The connection is older than the time that the server permits, and nothing breaks.
+	for range 2 {
+		time.Sleep(5500 * time.Millisecond)
+		_, err = client.Write(ctx, []Change{Insert("products", Record{"n": 1})}, nil)
+		check(err)
+	}
+
+	_, err = client.Query(ctx, Query{Text: "products | where name = \"" + markValue + "\" | nothing"})
+	checkError(t, "wrong query", err, ErrRequest)
+	if start, end, ok := err.(*Error).Position(); !ok || end <= start || err.(*Error).ServerMessage() == "" {
+		t.Error("the error has no position or no message")
+	}
+	reader := server.client(t, "http", "read")
+	_, err = reader.Write(ctx, []Change{Delete("products", 2)}, nil)
+	checkError(t, "read token", err, ErrAuth)
+	stranger := newClient(t, "http://"+server.address)
+	_, err = stranger.Describe(ctx)
+	checkError(t, "wrong token", err, ErrAuth)
+
+	server.stop()
+	if strings.Contains(server.log.String(), markValue) || strings.Contains(server.log.String(), markToken) {
+		t.Error("the log of the server has the value or the token")
+	}
+	_, err = client.Write(ctx, []Change{Delete("products", 2)}, nil)
+	checkError(t, "stopped server", err, ErrConnection)
+}
+
+func TestServer_SDK03_TLS(t *testing.T) {
+	trusted := newAuthority(t)
+	der, key := sign(t, &x509.Certificate{IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}, &trusted)
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	write := func(name, kind string, content []byte) string {
+		path := filepath.Join(folder, name)
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: content}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	server := startServer(t, "--tls-cert", write("cert.pem", "CERTIFICATE", der),
+		"--tls-key", write("key.pem", "PRIVATE"+" KEY", private))
+	client := server.client(t, "https", "write", WithRootCAs(trusted.pem))
+	if _, err := client.Write(t.Context(), []Change{newProducts()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err = newClient(t, "https://"+server.address).Describe(t.Context())
+	checkError(t, "unknown authority", err, ErrConnection)
+	_, err = newClient(t, "http://"+server.address).Describe(t.Context())
+	checkError(t, "plain http to TLS", err, ErrConnection)
+}
+
+func TestServer_Examples(t *testing.T) {
+	server := startServer(t)
+	client := server.client(t, "http", "write")
+	price, _ := ParseDecimal("9.90")
+	_, err := client.Write(t.Context(), []Change{newProducts(), Insert("products", Record{
+		"name": "Pen", "price": price, "manual": NewFile{Name: "a.txt", Content: []byte("Write.\n")},
+	})}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	source, err := os.ReadFile("example_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The examples run as a program of their own, because log.Fatal ends it.
+	program := strings.Replace(string(source), "package lobsterdb_test", "package main", 1)
+	program = strings.ReplaceAll(program, "127.0.0.1:7600", server.address)
+	program += "\nfunc main() {\n\tExample_write()\n\tExample()\n\tExample_download()\n}\n"
+	module, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "github.com/Alexander-Tyagunov/LobsterDB/sdks/go"
+	version := "go " + strings.TrimPrefix(goVersion(t), "go")
+	files := map[string]string{
+		"main.go":    program,
+		"go.mod":     "module example\n\n" + version + "\n\nrequire " + name + " v0.0.0\n\nreplace " + name + " => ./sdk\n",
+		"sdk/go.mod": "module " + name + "\n\n" + version + "\n",
+	}
+	for _, file := range sources(t) {
+		if strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") {
+			content, err := os.ReadFile(filepath.Join(module, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files["sdk/"+file] = string(content)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(folder, "sdk"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for file, content := range files {
+		if err := os.WriteFile(filepath.Join(folder, file), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := exec.Command("go", "run", ".")
+	command.Dir = folder
+	command.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "LOBSTER_TOKEN="+server.token(t, "admin"))
+	out, err := command.CombinedOutput()
+	if want := "1\nLamp 24.5\nPen 9.9\n"; err != nil || string(out) != want {
+		t.Errorf("got %s, %v", out, err)
+	}
+	if text, err := os.ReadFile(filepath.Join(folder, "manual.txt")); err != nil || string(text) != "Write.\n" {
+		t.Errorf("the download is %q, %v", text, err)
+	}
+}
+
+func goVersion(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOVERSION").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestReadme(t *testing.T) {
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	examples, err := os.ReadFile("example_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := strings.Split(string(readme), "```go\n")[1:]
+	for _, block := range blocks {
+		block, _, _ = strings.Cut(block, "```")
+		block = "\t" + strings.ReplaceAll(strings.TrimSuffix(block, "\n"), "\n", "\n\t")
+		if !strings.Contains(string(examples), "{\n"+block+"\n}") {
+			t.Errorf("no example has this text:\n%s", block)
+		}
+	}
+	if len(blocks) != 3 {
+		t.Errorf("the README has %d examples", len(blocks))
+	}
+}
+
+// BenchmarkQuery shows what the client adds to a plain request of net/http.
+func BenchmarkQuery(b *testing.B) {
+	rows := strings.Repeat(`[1,"a name of a product",12.50,"2026-01-31"],`, 100)
+	answer := []byte(`{"columns":["a","b","c","d"],"types":["int","string","decimal","date"],"rows":[` +
+		strings.TrimSuffix(rows, ",") + `],"stats":{"plan":"p","rows":100,"scanned":100,"truncated":false,"elapsed_us":7}}`)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		b.Fatal(err)
+	}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { answerJSON(w, string(answer)) })}
+	go func() { _ = server.Serve(listener) }()
+	defer func() { _ = server.Close() }()
+	address := "http://" + listener.Addr().String()
+	b.Run("client", func(b *testing.B) {
+		client, err := New(address, "x")
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer client.Close()
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := client.Query(b.Context(), Query{Text: "a"}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("net/http", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			response, err := http.Post(address, typeJSON, strings.NewReader(`{"query":"a"}`))
+			if err != nil {
+				b.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, response.Body)
+			_ = response.Body.Close()
+		}
+	})
+}
