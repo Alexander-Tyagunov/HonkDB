@@ -20,6 +20,9 @@ pub const MAX_FIELDS: usize = 1000;
 const RESERVED: [&str; 11] =
     [ID, "and", "or", "not", "in", "contains", "starts_with", "true", "false", "null", "desc"];
 
+/// A query that starts with one of these words is SQL, so no collection can have the name.
+pub(crate) const SQL_WORDS: [&str; 2] = ["select", "from"];
+
 /// A field of a collection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -263,6 +266,10 @@ impl Catalog {
         };
         collection.validate()?;
         validate_new_name(name)?;
+        if SQL_WORDS.iter().any(|word| word.eq_ignore_ascii_case(name)) {
+            return Err(InputError::new(format!("'{name}' is a reserved name"))
+                .hint("a query cannot start with this word: use another name"));
+        }
         collection.fields.iter().try_for_each(|field| validate_new_name(&field.name))?;
         collection.check_patterns()?;
         self.default_formulas(&collection)?;
@@ -357,6 +364,9 @@ mod tests {
             // Earlier versions accepted these names.
             w.catalog.collections[0].fields[0].name = "True".into();
             w.catalog.collections[0].fields[1].name = "matches".into();
+            w.catalog.add("select", vec![Field::new("a", Type::Int)]).unwrap_err();
+            w.create_collection("other", vec![Field::new("a", Type::Int)])?;
+            w.catalog.collections[1].name = "Select".into();
             w.change_schema();
             Ok(())
         })
@@ -365,6 +375,7 @@ mod tests {
         let db = Database::open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         let computed = |name: &str| vec![Computed { name: name.into(), expression: "id".into() }];
+        assert!(db.query("Select", &crate::QueryOptions::default()).is_err());
         // The other parts of the schema can still change.
         db.change(move |w| w.set_computed("old", computed("same"))).unwrap();
         assert!(db.change(move |w| w.set_computed("old", computed("Not"))).is_err());

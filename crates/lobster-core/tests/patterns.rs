@@ -336,6 +336,10 @@ fn a_new_name_is_not_a_word_of_the_language() {
             "{name}"
         );
     }
+    for name in ["select", "From", "SELECT"] {
+        let error = writer.create_collection(name, vec![Field::new("a", Type::Int)]).unwrap_err();
+        assert!(error.to_string().contains("reserved"), "{name}: {error}");
+    }
     // Each other word works as a field.
     let names = ["Matches", "matches", "asc", "ID", "where", "select", "sum", "today", "has", "as"];
     let fields = names.map(|name| Field::new(name, Type::Int)).to_vec();

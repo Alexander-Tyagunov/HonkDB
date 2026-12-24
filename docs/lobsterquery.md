@@ -60,7 +60,7 @@ items  | where order.customer.country = "DE" | agg sum(quantity)
 customers | where not has(orders) | select name, email
 orders as of "2025-01-31" | group status | agg count(), sum(total)
 customers | where email starts_with "ada" or name contains "Ada"
-customers | where phone != null and not phone matches "\+\d{8,15}"
+customers | where email matches "[^@ ]+@[^@ ]+" and not name matches "A.*"
 ```
 
 ## Rules

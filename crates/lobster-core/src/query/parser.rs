@@ -6,6 +6,7 @@ use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Spa
 use super::lexer::{Token, tokenize};
 use super::params::Params;
 use crate::Value;
+use crate::catalog::SQL_WORDS;
 use crate::error::InputError;
 
 type Result<T> = std::result::Result<T, InputError>;
@@ -91,7 +92,7 @@ impl Parser {
     fn query(&mut self) -> Result<Query> {
         const EXAMPLE: &str = "start with a collection: orders | where total > 100 | take 10";
         let source = match self.name() {
-            Ok(name) if !["select", "from"].contains(&name.text.to_lowercase().as_str()) => name,
+            Ok(name) if !SQL_WORDS.contains(&name.text.to_lowercase().as_str()) => name,
             Ok(name) => {
                 return Err(InputError::new("this is SQL, not LobsterQuery")
                     .hint(EXAMPLE)
