@@ -138,6 +138,16 @@ pub fn check(body: &[u8]) -> Step<usize> {
     })
 }
 
+/// The same for a server where one request can have only `most` values.
+pub fn check_request(body: &[u8], most: usize) -> Step<usize> {
+    let values = check(body)?;
+    if values > most {
+        let why = format!("too many values: one request to this server can have {most}");
+        return Err(too_many(&why));
+    }
+    Ok(values)
+}
+
 /// The same for a message to `/mcp`, which can have fewer values.
 pub fn check_agent(body: &[u8]) -> Step<usize> {
     let values = check(body)?;

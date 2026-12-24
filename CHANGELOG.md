@@ -41,6 +41,9 @@ Corrected:
 - A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.
 - One token can use at most half of the memory for answers that the tokens without the role `admin` share, and an agent uses less of it. For this, a
   server with less than 384 MiB keeps 48 MiB for answers, and a query there has less memory: with 256 MiB, about 6 MiB in place of 10 MiB.
+- One token can use at most half of the memory for complete requests too. A server with less than 512 MiB of memory therefore takes requests of
+  1 MiB with 120,000 values, in place of 4 MiB with 200,000. `request_bytes` in `/v1/info` has the number of the server. With 512 to 682 MiB, a query has less
+  memory: with 512 MiB, about 24 MiB in place of 30 MiB.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.

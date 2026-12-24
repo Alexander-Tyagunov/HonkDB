@@ -33,6 +33,7 @@ mod export;
 mod labels;
 mod load;
 mod mcp;
+mod memory;
 mod queries;
 mod repeat;
 #[cfg(unix)]
@@ -885,8 +886,8 @@ async fn a_query_that_needs_too_much_memory_fails_alone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_does_not_read_loses_its_connection() {
     let server = Server::start().await;
-    let text = "x".repeat(1 << 20);
-    for _ in 0..8 {
+    let text = "x".repeat(1_000_000);
+    for _ in 0..12 {
         assert_eq!(server.insert(Role::Write, &text).await.0, 200);
     }
     let mut stream = server.connect().await;

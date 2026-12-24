@@ -47,6 +47,9 @@ with the role `admin` writes, and `tokens` with their roles. A file can add its 
 `other` needs a second server: its database gets these changes too, and **each case must give the same answer
 on both**. That shows that hidden data changes nothing.
 
+The server needs `--memory 512` or more, or a computer or container with 732 MiB. With less, its largest request is smaller, and the
+case "the limits for a client" fails.
+
 ## A case
 
 The cases of a file run in their order on one database.

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::api::{App, MAX_ROWS};
 use super::labels::MAX_LABELS;
-use super::limits::{MAX_REQUEST, MAX_RESPONSE};
+use super::limits::MAX_RESPONSE;
 use super::load::MAX_HEAD;
 use super::route::Reply;
 use crate::changes::MAX_WORK;
@@ -36,7 +36,7 @@ impl App {
             "load_create": true,
             "load_refs": true,
             "limits": {
-                "request_bytes": MAX_REQUEST,
+                "request_bytes": self.limits.request_bytes,
                 "mcp_request_bytes": MAX_MESSAGE,
                 "response_bytes": MAX_RESPONSE,
                 "write_work_bytes": MAX_WORK,

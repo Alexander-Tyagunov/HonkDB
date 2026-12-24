@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The bytes of the large note, less than one request can have.
+/// The bytes of the large note. A server with 512 MiB of memory or more takes it in one request.
 const LARGE: usize = 3_500_000;
 
 /// A server with a large note and a small one.

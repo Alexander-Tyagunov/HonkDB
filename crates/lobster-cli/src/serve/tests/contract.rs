@@ -182,8 +182,8 @@ async fn an_error_has_only_the_start_of_a_long_name() {
         ("/v1/query", json!({ "query": text, "params": params }).to_string())
     };
     // Each second byte is in the middle of a character. The other one looks like a text of the library.
-    let expected = format!("a, expected {}", "b".repeat(1 << 20));
-    for long in ["é".repeat(1 << 19) + "a", expected] {
+    let expected = format!("a, expected {}", "b".repeat(1_000_000));
+    for long in ["é".repeat(500_000) + "a", expected] {
         // The text of a query has a lower limit than the request.
         let word = "é".repeat(20_000);
         let requests = [
@@ -219,7 +219,8 @@ async fn an_error_has_only_the_start_of_a_long_name() {
         ];
         for (n, (path, body)) in requests.iter().enumerate() {
             let (status, answer) = send(path, body).await;
-            assert!((400..500).contains(&status), "{n}: {status} {answer:.500}");
+            // With 413, the server would not look at the name.
+            assert!((400..500).contains(&status) && status != 413, "{n}: {status} {answer:.500}");
             let error: Json = serde_json::from_str(&answer).unwrap();
             for part in ["message", "detail", "hint"] {
                 let text = error["error"][part].as_str().unwrap_or_default();
@@ -241,7 +242,7 @@ async fn slow_uploads_of_some_tokens_do_not_stop_the_others() {
         .map(|name| token::add(&path, name, Role::Write, None, Some(1)).unwrap());
     let file = "/v1/file?collection=papers&id=1&field=scan";
     for (method, path, size) in
-        [("POST", "/v1/query", 4 << 20), ("POST", "/mcp", 4 << 20), ("PUT", file, MAX_FILE)]
+        [("POST", "/v1/query", 1 << 20), ("POST", "/mcp", 1 << 20), ("PUT", file, MAX_FILE)]
     {
         let mut open = Vec::new();
         for i in 0..100 {

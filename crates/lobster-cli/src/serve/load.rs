@@ -15,7 +15,7 @@ use tokio::time::{Instant, timeout_at};
 use super::api::App;
 use super::errors::{self, Code, parse};
 use super::labels::{Count, IN_JUMPS, Labels, MAX_LABELS};
-use super::limits::{Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, open_size};
+use super::limits::{Kind, Load, Place, SMALL_RESPONSE, User, open_size};
 use super::repeat::{self, Key};
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::{self, Author, Change, MAX_WORK, Once, Run};
@@ -66,6 +66,8 @@ struct Create {
 /// The lines of a body. Each one is correct JSON.
 #[derive(Default)]
 pub struct Lines {
+    /// The most bytes and values of one line, without the first one.
+    limit: (usize, usize),
     bytes: Vec<u8>,
     head: Option<Head>,
     count: usize,
@@ -89,6 +91,11 @@ struct Found {
 }
 
 impl Lines {
+    /// One line can have as many bytes and values as a request.
+    fn new(bytes: usize, values: usize) -> Self {
+        Self { limit: (bytes, values), ..Self::default() }
+    }
+
     /// Adds bytes and looks at each line that is complete now.
     fn add(&mut self, data: &[u8]) -> Step<()> {
         let mut from = self.bytes.len();
@@ -120,7 +127,7 @@ impl Lines {
         }
         self.count += 1;
         let count = self.count;
-        let values = errors::check(line).map_err(|reply| reply.at(count))?;
+        let values = errors::check_request(line, self.limit.1).map_err(|reply| reply.at(count))?;
         if count == 1 {
             self.head = Some(parse(line).map_err(|reply| reply.at(count))?);
         } else {
@@ -136,7 +143,7 @@ impl Lines {
 
     /// The most bytes of the next line.
     fn most(&self) -> usize {
-        if self.count == 0 { MAX_HEAD } else { MAX_REQUEST }
+        if self.count == 0 { MAX_HEAD } else { self.limit.0 }
     }
 
     /// The memory for the largest line, the table of the labels and the ids of the lines, for
@@ -174,7 +181,7 @@ pub async fn read(app: &App, user: &User, body: &mut Incoming) -> Step<(Lines, L
         return Err(too_large());
     }
     let mut place = app.limits.start_load(user).await.ok_or_else(Reply::busy)?;
-    let mut lines = Lines::default();
+    let mut lines = Lines::new(app.limits.request_bytes, app.limits.request_values);
     // The system gives the memory only when the bytes arrive.
     let most = size.upper().map_or(max, |bytes| bytes.min(max as u64) as usize);
     lines.bytes.try_reserve_exact(most).map_err(|_| Reply::busy())?;
@@ -387,6 +394,10 @@ mod tests {
 
     use super::*;
 
+    fn new() -> Lines {
+        Lines::new(1000, 100)
+    }
+
     fn code(result: Step<()>) -> &'static str {
         result.err().unwrap().extra.problem.unwrap().code.0
     }
@@ -396,7 +407,7 @@ mod tests {
         let text = b"{}\n{\"a\": 1}\r\n[2]\n";
         for size in 1..=text.len() {
             for text in [&text[..], &text[..text.len() - 1]] {
-                let mut lines = Lines::default();
+                let mut lines = new();
                 for part in text.chunks(size) {
                     lines.add(part).map_err(|_| "refused").unwrap();
                 }
@@ -409,13 +420,16 @@ mod tests {
 
     #[test]
     fn the_first_wrong_line_stops_the_load() {
-        assert_eq!(code(Lines::default().end()), "invalid_request");
+        assert_eq!(code(new().end()), "invalid_request");
         for text in ["\n", "[]\n", "{\"other\": 1}\n", "{}\n\n", "{}\n{\"a\": 1, \"a\": 2}\n"] {
-            assert_eq!(code(Lines::default().add(text.as_bytes())), "invalid_request", "{text}");
+            assert_eq!(code(new().add(text.as_bytes())), "invalid_request", "{text}");
         }
-        // It has no end yet, and it is too long already.
-        let mut lines = Lines::default();
-        lines.add(b"{}\n").map_err(|_| "refused").unwrap();
-        assert_eq!(code(lines.add(&vec![b' '; MAX_REQUEST + 1])), "request_too_large");
+        let many = format!("[{}1]\n", "1,".repeat(99));
+        // The first one has no end yet, and it is too long already.
+        for text in [" ".repeat(1001), many] {
+            let mut lines = new();
+            lines.add(b"{}\n").map_err(|_| "refused").unwrap();
+            assert_eq!(code(lines.add(text.as_bytes())), "request_too_large");
+        }
     }
 }

@@ -909,7 +909,8 @@ components:
           description: >-
             load_bytes, mcp_request_bytes and write_work_bytes are missing in a version that does not have these limits. A
             client MUST NOT guess them. write_work_bytes is the most bytes of records that the changes of one write can read
-            and write. Draft: a server with load_create or load_refs also has load_labels, the most labels of a load (100000),
+            and write. request_bytes and load_bytes depend on the memory of the server, so a client MUST read them here.
+            Draft: a server with load_create or load_refs also has load_labels, the most labels of a load (100000),
             and load_head_bytes, the most bytes of its first line (1048576).
           required: [request_bytes, response_bytes, file_bytes, rows, requests_per_second]
           additionalProperties: { $ref: "#/components/schemas/Count" }

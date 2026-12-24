@@ -133,7 +133,7 @@ Over a limit of calls, the answer is an error that says so, and nothing runs.
 
 A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
 of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a
-request can have 4 MiB.
+request can have 4 MiB, or 1 MiB when the server has less than 512 MiB of memory. `request_bytes` in `/v1/info` has the number.
 
 ## Text in a record can lie
 

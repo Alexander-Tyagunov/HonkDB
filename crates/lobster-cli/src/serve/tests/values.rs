@@ -254,7 +254,7 @@ async fn a_value_that_is_not_in_a_list_gets_a_quick_answer() {
     let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
     assert_eq!(status, 200, "{answer:.500}");
     // One is very long, one is similar to no name, and one is similar to all of them.
-    for value in ["a".repeat(1 << 20), "b".repeat(100), "a".repeat(96) + "zzzz"] {
+    for value in ["a".repeat(1_000_000), "b".repeat(100), "a".repeat(96) + "zzzz"] {
         let start = Instant::now();
         let param = json!({ "query": "long | where state = $v", "params": { "v": value } });
         let (status, answer) = send(&server, "query", &param).await;

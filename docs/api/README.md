@@ -516,8 +516,8 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line
 is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one `insert`, `update` or `delete` as in `/v1/write`.
 
-- The checks, roles and limits are those of `/v1/write`. A line has at most 4 MiB, and the body at most `load_bytes` of `/v1/info`. With 256 MiB of memory for
-  the server, this is 2 MiB. With 1 GiB it is 14 MiB, with 8 GiB 126 MiB, and never more than 256 MiB.
+- The checks, roles and limits are those of `/v1/write`. A line has at most `request_bytes` of `/v1/info`, and the body at most `load_bytes`. With 256 MiB of memory for
+  the server, a load can have 2 MiB. With 1 GiB it is 14 MiB, with 8 GiB 126 MiB, and never more than 256 MiB.
 - The server takes the complete body and looks at all lines before it starts to write, so a slow client does not stop other writers. A token can send one load at a
   time, and the server writes one load at a time. Others wait for 10 s, and then get `503 busy`.
 - Other writes wait while the server writes the load. On a laptop with an M-series processor, a small write waited at most 0.1 s for a load of 2 MiB, 0.4 s
@@ -612,6 +612,9 @@ git repository. It is only information: a client MUST NOT choose what it does by
 
 `commit`, `request_check`, `load_bytes`, `mcp_request_bytes` and `write_work_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
 
+`request_bytes` and `load_bytes` depend on the memory of the server. `request_bytes` is 4194304, or 1048576 with less than 512 MiB. A client that
+divides its writes MUST read them here, and not use a fixed number.
+
 ## Agents: `/mcp`
 
 `POST /mcp` speaks the Model Context Protocol. The tools have the same rights and checks as `/v1`.
@@ -619,8 +622,8 @@ These parts differ, because the reader of an answer is a model:
 
 | | `/mcp` | `/v1` |
 | --- | --- | --- |
-| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write`. A line for `lobster mcp` has at most 16 MiB | 4 MiB |
-| Values in the JSON of a message | 50,000, also for `lobster mcp` | 200,000 |
+| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write`. A line for `lobster mcp` has at most 16 MiB | see [the limits](#limits) |
+| Values in the JSON of a message | 50,000, also for `lobster mcp` | see [the limits](#limits) |
 | Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
 | Bytes of an answer | at most 40,000 | see [the limits](#limits) |
 | Calls of one token. For `lobster mcp`, which has no token, it is one running program | 10 in a second, and 60 at once | see [the limits](#limits) |
@@ -632,7 +635,7 @@ The [formats of values](#values) are the same.
 
 | Limit | Value | Error |
 | --- | --- | --- |
-| A body | 4 MiB; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
+| A body | `request_bytes` of `/v1/info`: 4 MiB, or 1 MiB when the server has less than 512 MiB of memory; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
 | An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
 | The work of one write | `write_work_bytes` of `/v1/info`: 128 MiB of records that its changes read and write. A record counts each time, also for `expected`, a trigger, a role and the history. No new change starts after 30 s. One change of a very large record is still possible. A load can have 64 bytes more for each byte of its body, and has no limit for the time | 422 `write_too_large`. Nothing is saved. Send fewer changes in one request |
@@ -644,7 +647,7 @@ The [formats of values](#values) are the same.
 | The depth of JSON | 64 lists or objects inside each other | 400 |
 | The values in one list of JSON | 100,000 | 413 |
 | The names in one object of JSON | 2,000 | 413 |
-| The values in the JSON of one request | 200,000. Each list, object and simple value counts. A message to `/mcp` can have 50,000 | 413 |
+| The values in the JSON of one request | 200,000, or 120,000 when the server has less than 512 MiB of memory. Each list, object and simple value counts. A message to `/mcp` can have 50,000 | 413 |
 | The levels of an expression in a query or a rule | 100. A chain of `and`, or one of `or`, needs only a few | 400 |
 | The stages of a query | 100 | 400 |
 

@@ -437,9 +437,9 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time for the body of a request | 30 s, and 120 s for a file. In each 10 s, 32 KiB or the end of the body must arrive |
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
-| Size of a request | 4 MiB, and 25 MiB for a file. A load of many records can have 2 MiB with 256 MiB of memory, 14 MiB with 1 GiB, 126 MiB with 8 GiB, and at most 256 MiB |
+| Size of a request | 4 MiB, or 1 MiB with less than 512 MiB of memory. 1 MiB for `/mcp`, and 25 MiB for a file. A load of many records can have 2 MiB with 256 MiB of memory, 14 MiB with 1 GiB, 126 MiB with 8 GiB, and at most 256 MiB |
 | Work of the changes in one request | 128 MiB of records that they read and write, and no new change after 30 s. A load can have 64 bytes more for each of its bytes, and has no limit for the time. Then the answer is `write_too_large`, and nothing is saved |
-| Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
+| Values in the JSON of a request | 200,000, or 120,000 with less than 512 MiB of memory. At most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
@@ -460,8 +460,12 @@ give. With 256 MiB, one query then has about 6 MiB for its rows and groups. A qu
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
 that the program gave back. Give such a container a limit of 512 MiB or more.
 
+In the table, "memory" is this value of the server. A container with 512 MiB and no `--memory` gives the server 358 MiB, so
+its largest request has 1 MiB. `request_bytes` in `/v1/info` shows the number of a server.
+
 One token can use only a part of the connections, the memory for requests and answers, and the places for queries,
-writes and files. So a client that sends its request slowly, or many of them, does not stop the others. Some places are
+writes and files. Of the memory for complete requests and for answers, it is at most half of what the tokens without the
+role `admin` share. So a client that sends its request slowly, or many of them, does not stop the others. Some places are
 only for tokens with the role `admin`. With less than 512 MiB of memory, there is one place for queries and
 one for files, and then a client can still delay the others.
 
