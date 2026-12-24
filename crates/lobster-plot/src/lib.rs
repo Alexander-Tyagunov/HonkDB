@@ -14,6 +14,7 @@ mod bins;
 mod buckets;
 mod check;
 mod fields;
+mod finished;
 mod grid;
 mod name;
 mod picture;

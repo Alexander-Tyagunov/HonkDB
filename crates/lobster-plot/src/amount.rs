@@ -37,6 +37,11 @@ impl Amount {
         Ok(Some(Self(number)))
     }
 
+    /// Makes an amount from a float. A number that is not finite gives `None`.
+    pub fn from_f64(value: f64) -> Option<Self> {
+        value.is_finite().then_some(Self(Number::Float(value)))
+    }
+
     pub(crate) fn from_count(count: u64) -> Self {
         Self(Number::Exact(i128::from(count) * ONE))
     }
