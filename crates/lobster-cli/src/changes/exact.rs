@@ -41,12 +41,14 @@ pub fn text_of(json: &[u8]) -> Option<Cow<'_, str>> {
 pub fn compact(value: &[u8]) -> Option<String> {
     let mut out = Vec::with_capacity(value.len());
     let mut rest = value;
-    while let Some(first) = rest.first() {
-        let (part, after) = rest.split_at(if *first == b'"' { string_length(rest) } else { 1 });
-        if !first.is_ascii_whitespace() {
-            out.extend_from_slice(part);
-        }
-        rest = after;
+    // It copies long parts, because a call for each byte is slow.
+    while !rest.is_empty() {
+        let is_end = |byte: &u8| *byte == b'"' || byte.is_ascii_whitespace();
+        let end = rest.iter().position(is_end).unwrap_or(rest.len());
+        let is_string = rest.get(end) == Some(&b'"');
+        let end = if is_string { end + string_length(&rest[end..]) } else { end };
+        out.extend_from_slice(&rest[..end]);
+        rest = rest[end..].trim_ascii_start();
     }
     String::from_utf8(out).ok()
 }
