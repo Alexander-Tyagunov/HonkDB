@@ -1,7 +1,7 @@
 // Ask a query: an editor, the result, and how the database found it.
 
 import { call } from "./session.js";
-import { button, make, plural, separated, showError } from "./ui.js";
+import { button, make, plural, separated, shortened, showError } from "./ui.js";
 import { Grid } from "./grid.js";
 import { FixedRows } from "./rows.js";
 import { askExport } from "./export.js";
@@ -126,7 +126,7 @@ export class Query {
     const word = error.hint?.match(/^did you mean '(.+)'\?$/)?.[1];
     if (!word || error.start === undefined || error.end === undefined) return;
     const text = replaced(query, error.start, error.end, word);
-    this.error.append(button({ text: `Use ${word}`, look: "quiet" }, () => this.set(text)));
+    this.error.append(button({ text: `Use ${shortened(word)}`, look: "quiet" }, () => this.set(text)));
   }
 
   stop() {
