@@ -31,7 +31,8 @@ fn record(listener: UnixListener) -> Arc<Mutex<Vec<u8>>> {
             let mut bytes = vec![0; 4096];
             while let Ok(n @ 1..) = stream.read(&mut bytes).await {
                 all.lock().unwrap().extend_from_slice(&bytes[..n]);
-                let _ = stream.write_all(b"HTTP/1.1 403 F\r\ncontent-length: 0\r\n\r\n").await;
+                let answer = "HTTP/1.1 403 F\r\ncontent-length: 0\r\n\r\n";
+                let _ = stream.write_all(with_check(answer, &bytes[..n]).as_bytes()).await;
             }
         }
     });
@@ -126,7 +127,7 @@ async fn tls(
             let mut bytes = vec![0; 4096];
             if let Ok(n) = stream.read(&mut bytes).await {
                 all.lock().unwrap().extend_from_slice(&bytes[..n]);
-                let _ = stream.write_all(text.as_bytes()).await;
+                let _ = stream.write_all(with_check(&text, &bytes[..n]).as_bytes()).await;
                 let _ = stream.shutdown().await;
             }
         }

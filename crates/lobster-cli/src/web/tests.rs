@@ -30,6 +30,7 @@ use super::upload::Files;
 use super::upstream::Upstream;
 use crate::token::{self, hex};
 
+mod answers;
 mod files;
 mod identity;
 mod requests;
@@ -262,7 +263,7 @@ async fn bridge(
             false_answer.count.fetch_add(1, Ordering::Relaxed);
             let mut bytes = [0; 4096];
             assert_ne!(from.read(&mut bytes).await.unwrap(), 0);
-            from.write_all(text.as_bytes()).await.unwrap();
+            from.write_all(with_check(&text, &bytes).as_bytes()).await.unwrap();
             // An end with bytes that nobody read could throw the answer away.
             tokio::spawn(async move { from.read_to_end(&mut Vec::new()).await });
             continue;
@@ -274,6 +275,18 @@ async fn bridge(
             let _ = copy_bidirectional(&mut from, &mut to).await;
         });
     }
+}
+
+/// Adds the two headers with which the server shows that an answer is for this request. An answer
+/// that has one of them already stays as it is.
+fn with_check(answer: &str, request: &[u8]) -> String {
+    if answer.contains("Lobster-") {
+        return answer.to_owned();
+    }
+    let request = String::from_utf8_lossy(request);
+    let check = request.split("Lobster-Request-Check: ").nth(1).unwrap().get(..32).unwrap();
+    let head = format!("\r\nLobster-Api-Version: 1\r\nLobster-Request-Check: {check}\r\n");
+    answer.replacen("\r\n", &head, 1)
 }
 
 /// What a new connection gets in place of the answer of the database server.

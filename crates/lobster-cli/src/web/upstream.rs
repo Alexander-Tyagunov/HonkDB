@@ -1,6 +1,9 @@
 //! The connection to `lobster serve`. All requests with a token go through this module.
 //!
 //! The address comes only from the start of the program. A redirect is an error.
+//!
+//! Each request has a new random value, and the answer must repeat it. So one person never gets the
+//! answer to a request of another one, also when a connection has one answer too many.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,6 +20,7 @@ use super::identity::{Server, Stream};
 use super::memory::Memory;
 use super::secret::ServerToken;
 use crate::serve::limits::MAX_RESPONSE;
+use crate::token::{hex, random};
 
 const MAX_HEAD: usize = 16 << 10;
 /// The answer of the server can have a little more than the rows.
@@ -146,8 +150,9 @@ impl Upstream {
             return Ok(None);
         }
         let work = async {
-            self.write(&mut stream, Call::Export, token, body).await?;
-            let (head, rest) = read_head(&mut stream).await?;
+            let check = hex(&random::<16>()?);
+            self.write(&mut stream, Call::Export, token, &check, body).await?;
+            let (head, rest) = read_head(&mut stream, &check).await?;
             match head.length {
                 Length::Parts if head.status == StatusCode::OK => {
                     Ok(Opened::Lines(Chunks::new(stream, rest)))
@@ -169,12 +174,13 @@ impl Upstream {
         stream: &mut Stream,
         call: Call,
         token: &ServerToken,
+        check: &str,
         body: &[u8],
     ) -> Result<()> {
         let (method, path) = call.address();
         let head = Zeroizing::new(format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
-             Content-Type: {}\r\nContent-Length: {}\r\n\r\n",
+             Lobster-Request-Check: {check}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
             self.server.host(),
             token.expose(),
             call.kind(),
@@ -198,10 +204,11 @@ impl Upstream {
             return Ok(None);
         }
         let work = async {
+            let check = hex(&random::<16>()?);
             // An early refusal comes before the server read all of a load. Then the write fails, and
             // the answer has the reason.
-            let written = self.write(&mut stream, call, token, body).await;
-            let (head, rest) = match read_head(&mut stream).await {
+            let written = self.write(&mut stream, call, token, &check, body).await;
+            let (head, rest) = match read_head(&mut stream, &check).await {
                 Ok(read) => read,
                 Err(error) => return Err(written.err().unwrap_or(error)),
             };
@@ -219,8 +226,8 @@ impl Upstream {
 }
 
 /// Reads the head of an answer, and returns the bytes that came after it. It accepts only the form
-/// that `lobster serve` sends.
-async fn read_head(stream: &mut Stream) -> Result<(Head, Vec<u8>)> {
+/// that `lobster serve` sends, and only the answer to the request with the value `check`.
+async fn read_head(stream: &mut Stream, check: &str) -> Result<(Head, Vec<u8>)> {
     let mut bytes = Vec::with_capacity(4096);
     let end = loop {
         if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
@@ -232,6 +239,14 @@ async fn read_head(stream: &mut Stream) -> Result<(Head, Vec<u8>)> {
     };
     let head = std::str::from_utf8(&bytes[..end]).context("the answer is not HTTP")?;
     let head = parse(head)?;
+    // The HTTP library of the server answers some requests before the API sees them. After a write,
+    // such an answer does not tell what was saved, so it is an error like no answer.
+    if !head.is_from_api {
+        bail!("the answer {} does not come from the API of the database server", head.status);
+    }
+    if head.check.as_deref() != Some(check) {
+        bail!("the database server sent the answer to another request");
+    }
     Ok((head, bytes.split_off(end + 4)))
 }
 
@@ -263,6 +278,9 @@ struct Head {
     length: Length,
     stays_open: bool,
     wait: Option<u32>,
+    is_from_api: bool,
+    /// The value of the request.
+    check: Option<String>,
 }
 
 /// How the body ends.
@@ -281,7 +299,7 @@ fn parse(head: &str) -> Result<Head> {
         bail!("the database server answered {status}, which it never does");
     }
     let (mut size, mut stays_open, mut wait) = (None, true, None);
-    let mut has_parts = false;
+    let (mut has_parts, mut is_from_api, mut check) = (false, false, None);
     for line in lines {
         let (name, value) = line.split_once(':').context("a header has no value")?;
         let value = value.trim();
@@ -300,6 +318,12 @@ fn parse(head: &str) -> Result<Head> {
             stays_open = !value.eq_ignore_ascii_case("close");
         } else if name.eq_ignore_ascii_case("retry-after") {
             wait = value.parse().ok();
+        } else if name.eq_ignore_ascii_case("lobster-api-version") {
+            is_from_api = value == "1";
+        } else if name.eq_ignore_ascii_case("lobster-request-check")
+            && check.replace(value.to_owned()).is_some()
+        {
+            bail!("the answer has two check values");
         }
     }
     // Both together are a known attack: two programs can see different ends.
@@ -309,7 +333,7 @@ fn parse(head: &str) -> Result<Head> {
         None if has_parts => Length::Parts,
         None => bail!("the answer has no length"),
     };
-    Ok(Head { status, length, stays_open, wait })
+    Ok(Head { status, length, stays_open, wait, is_from_api, check })
 }
 
 #[cfg(test)]
@@ -321,9 +345,17 @@ mod tests {
     /// WEB-19
     #[test]
     fn only_a_plain_answer_with_one_length_is_good() {
-        let good = parse("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nX: y").unwrap();
-        let length = Length::Bytes(7);
-        let expected = Head { status: StatusCode::OK, length, stays_open: true, wait: None };
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nX: y\r\nLobster-Api-Version: 1\r\n\
+                    Lobster-Request-Check: ab";
+        let good = parse(head).unwrap();
+        let expected = Head {
+            status: StatusCode::OK,
+            length: Length::Bytes(7),
+            stays_open: true,
+            wait: None,
+            is_from_api: true,
+            check: Some("ab".into()),
+        };
         assert_eq!(good, expected);
         let parts = parse("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked").unwrap();
         assert_eq!(parts.length, Length::Parts);
@@ -338,6 +370,8 @@ mod tests {
             "HTTP/1.1 200 OK\r\ncontent-length: 1\r\ntransfer-encoding: chunked",
             "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked",
             "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ntransfer-encoding: chunked",
+            "HTTP/1.1 200 OK\r\ncontent-length: 1\r\nlobster-request-check: a\r\n\
+             lobster-request-check: a",
             "HTTP/1.1 200 OK\r\ncontent-length: +1",
             "HTTP/1.1 200 OK\r\ncontent-length: 99999999999999999999999",
             "HTTP/1.1 é",
