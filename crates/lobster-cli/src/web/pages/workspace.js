@@ -7,6 +7,7 @@ import { Query } from "./query.js";
 import { History } from "./history.js";
 import { Charts } from "./charts.js";
 import { askNewPassword } from "./password.js";
+import { Scene } from "./scene.js";
 
 const IS_MAC = navigator.platform.startsWith("Mac");
 
@@ -135,8 +136,9 @@ export class Workspace {
 
   #showEmpty() {
     this.title.textContent = "No collections yet";
-    this.content.replaceChildren(make("div", { className: "empty" },
-      make("img", { src: "/mascot.svg", alt: "", width: 220, height: 220 }),
+    // It stops like a screen, when another one replaces it.
+    this.#screen = new Scene();
+    this.content.replaceChildren(make("div", { className: "empty" }, this.#screen.element,
       make("p", { textContent: "This database has no collection that you can see." })));
   }
 

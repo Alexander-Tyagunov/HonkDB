@@ -392,6 +392,29 @@ test("WEB-15: names of categories in the charts are only text", async () => {
   await expect(page, () => document.querySelector("#count").textContent, "2 records");
 });
 
+test("the picture of the first page stops, and it leaves with the page", async () => {
+  const page = await browser.open(app.found, await browser.newContext());
+  pages.add(page);
+  await page.send("Page.bringToFront");
+  await page.wait(".scene canvas");
+  await sleep(1500);
+  const frames = await page.run(async () => {
+    window.canvas = document.querySelector(".scene canvas");
+    let count = 0;
+    const real = requestAnimationFrame;
+    window.requestAnimationFrame = (work) => {
+      count++;
+      return real(work);
+    };
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return count;
+  });
+  assert.equal(frames, 0);
+  await page.signIn("anna");
+  await page.wait("#who");
+  assert.equal(await page.run(() => window.canvas.getContext("webgl2").isContextLost()), true);
+});
+
 test("after a session ends, the same person comes back to the same place", async () => {
   const page = await open("orders");
   const endSession = () => page.run(async () => {

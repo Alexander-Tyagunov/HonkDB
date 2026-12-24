@@ -1,16 +1,21 @@
 import { call, canSignIn, forget, resume, signIn, signOut } from "./session.js";
+import { Scene } from "./scene.js";
 import { make } from "./ui.js";
 import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
 let workspace = null;
+/** The picture of a page without data. */
+let scene = null;
 /** Who was here and where, when a session ended. Only the same person comes back to this place. */
 let earlier = null;
 
-/** Replaces everything on the page. */
-function put(element) {
+/** Replaces everything on the page. `picture` is the scene in the new page. */
+function put(element, picture = null) {
   workspace?.stop();
   workspace = null;
+  scene?.stop();
+  scene = picture;
   document.querySelectorAll("dialog:not(#lost)").forEach((dialog) => dialog.remove());
   app.replaceChildren(element);
 }
@@ -18,10 +23,6 @@ function put(element) {
 /** A page without data, in the middle of the window. */
 function gate(...children) {
   return make("div", { className: "gate" }, make("div", {}, ...children));
-}
-
-function mascot() {
-  return make("img", { src: "/mascot.svg", alt: "", width: 180, height: 180 });
 }
 
 /** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
@@ -76,10 +77,11 @@ function showSignIn(message = "") {
   });
   const error = make("p", { id: "error", role: "alert", textContent: message });
   const button = make("button", { textContent: "Sign in" });
+  const picture = new Scene();
   const form = make(
     "form",
     { className: "sign-in" },
-    mascot(),
+    picture.element,
     make("h1", { textContent: "LobsterDB" }),
     make("label", { htmlFor: "name", textContent: "Name" }),
     name,
@@ -102,7 +104,7 @@ function showSignIn(message = "") {
       password.value = "";
     }
   });
-  put(make("div", { className: "gate" }, form));
+  put(make("div", { className: "gate" }, form), picture);
   name.focus();
 }
 
@@ -147,7 +149,9 @@ async function leave() {
 try {
   if (!canSignIn()) {
     const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
-    put(gate(mascot(), make("h1", { textContent: "LobsterDB" }), make("p", { id: "no-key", textContent: text })));
+    const picture = new Scene();
+    put(gate(picture.element, make("h1", { textContent: "LobsterDB" }),
+      make("p", { id: "no-key", textContent: text })), picture);
   } else if (await resume()) {
     await showHome();
   } else {

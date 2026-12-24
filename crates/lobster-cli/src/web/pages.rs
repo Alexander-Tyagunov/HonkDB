@@ -27,7 +27,7 @@ macro_rules! page {
     };
 }
 
-pub static PAGES: [Page; 24] = [
+pub static PAGES: [Page; 26] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
@@ -47,6 +47,8 @@ pub static PAGES: [Page; 24] = [
     page!("/draw.js", "text/javascript; charset=utf-8", "draw.js"),
     page!("/stage.js", "text/javascript; charset=utf-8", "stage.js"),
     page!("/light.js", "text/javascript; charset=utf-8", "light.js"),
+    page!("/camera.js", "text/javascript; charset=utf-8", "camera.js"),
+    page!("/scene.js", "text/javascript; charset=utf-8", "scene.js"),
     page!("/workspace.js", "text/javascript; charset=utf-8", "workspace.js"),
     page!("/inter.ttf", "font/ttf", in "../../../lobster-app/assets/", "InterVariable.ttf"),
     page!("/mono.ttf", "font/ttf", in "../../../lobster-app/assets/", "JetBrainsMonoVariable.ttf"),
