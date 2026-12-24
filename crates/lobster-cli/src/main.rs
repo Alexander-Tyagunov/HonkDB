@@ -43,25 +43,28 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Create an empty database
-    New { db: PathBuf },
-    /// Create a database with about 100,000 records of a shop
-    Demo { db: PathBuf },
-    /// Import a .csv, .json or .jsonl file as one transaction
-    Import(import::Args),
-    /// Write a collection as JSON lines
-    Export {
+    New {
         db: PathBuf,
-        collection: String,
-        /// Write to this file, which must not exist, and not to the standard output
-        #[arg(short, long)]
-        output: Option<PathBuf>,
     },
+    /// Create a database with about 100,000 records of a shop
+    Demo {
+        db: PathBuf,
+    },
+    Import(import::Args),
+    Export(export::Args),
     /// Show the collections, fields, links and indexes
-    Describe { db: PathBuf },
+    Describe {
+        db: PathBuf,
+    },
     /// Read the complete file and report damage in pages, records, indexes and links
-    Check { db: PathBuf },
+    Check {
+        db: PathBuf,
+    },
     /// Copy the database to a new file and check the copy
-    Backup { db: PathBuf, to: PathBuf },
+    Backup {
+        db: PathBuf,
+        to: PathBuf,
+    },
     /// Check a backup and make a database from it
     Restore {
         backup: PathBuf,
@@ -74,7 +77,9 @@ enum Command {
     ///
     /// The earlier file does not change. It is kept as DB.before-upgrade.
     #[command(visible_alias = "compact")]
-    Upgrade { db: PathBuf },
+    Upgrade {
+        db: PathBuf,
+    },
     /// Run one query and print JSON
     Query {
         db: PathBuf,
@@ -89,7 +94,10 @@ enum Command {
         access: owner::AccessArgs,
     },
     /// Show the time zone of the database, or set it, for example Europe/Berlin
-    Zone { db: PathBuf, zone: Option<String> },
+    Zone {
+        db: PathBuf,
+        zone: Option<String>,
+    },
     /// Show the triggers, or set or remove one. A trigger writes after a write, in the same change
     Trigger(owner::TriggerArgs),
     /// Show the scheduled actions, or set, try or remove one. Only lobster serve runs them
@@ -99,14 +107,23 @@ enum Command {
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
-    Undo { db: PathBuf, change: u64 },
+    Undo {
+        db: PathBuf,
+        change: u64,
+    },
     /// Delete a record for ever, with all its earlier states in the history
-    Purge { db: PathBuf, collection: String, id: u64 },
+    Purge {
+        db: PathBuf,
+        collection: String,
+        id: u64,
+    },
     /// Put a file in a record, or save the one of a record
     #[command(subcommand)]
     File(files::Command),
     /// Query a database interactively
-    Shell { db: PathBuf },
+    Shell {
+        db: PathBuf,
+    },
     /// Serve a database to an agent over MCP on the standard input and output
     Mcp {
         db: PathBuf,
@@ -157,9 +174,7 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Demo { db } => create_demo(&db)?,
         Command::Import(args) => import::run(&args)?,
-        Command::Export { db, collection, output } => {
-            export::run(&open(&db)?, &collection, output.as_deref())?;
-        }
+        Command::Export(args) => export::run(&args)?,
         Command::Describe { db } => {
             write!(io::stdout(), "{}", describe::text(&open(&db)?.read()?)?)?;
         }

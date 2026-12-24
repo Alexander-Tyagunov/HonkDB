@@ -17,6 +17,8 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An encrypted file | Endless work to make the key, a wrong key, changed pages | At most 256 MiB, 16 passes and 16 lanes for the password. A wrong secret and a changed page in use give an error. The program refuses a secret for a file that is not encrypted, because somebody can have replaced it. |
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the operators (1000), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
+| An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. |
+| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it. In Excel, all texts have the type text. The file is only for its owner, and an export never replaces a file. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
@@ -96,6 +98,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
   write only when you trust the data.
+- **An old `.xls` file can need much memory.** The library that reads it has no limit for the texts. So the import
+  takes at most 32 MiB and 10 million cells. Save a file from somebody you do not know as `.xlsx`.
 - **A deleted record stays in the history** until its days are over. `lobster purge` removes it with its
   earlier values and files. It cannot change your backups. Only a client that can write reads the history, also
   with `as of` in a query.
@@ -110,8 +114,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
-- Six fuzz targets take any file, query, import, list of changes, list of ids and change of an encrypted
-  file. They need a nightly compiler and `cargo-fuzz`:
+- Eight fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids and
+  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`:
 
   ```bash
   cargo +nightly fuzz run file

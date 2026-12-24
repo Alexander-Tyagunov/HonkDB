@@ -1,11 +1,9 @@
 //! The content of a file as columns and rows.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-use lobster_core::{Choices, ID, MAX_FIELDS, Type, clean_name};
+use lobster_core::{Choices, ID, InputError, MAX_FIELDS, Type, clean_name};
 use serde_json::{Map, Value as Json};
 
 use crate::detect::{self, positive_id};
@@ -13,61 +11,53 @@ use crate::error::{Error, Result};
 
 /// The import keeps the file in memory. A small part of a prepared file can need many times its
 /// size, so the limits are for the file and for the cells.
-const MAX_FILE: u64 = 256 << 20;
-const MAX_CELLS: usize = 50_000_000;
+pub(crate) const MAX_FILE: u64 = 256 << 20;
+/// The most bytes of a name, with room for a number after it.
+const MAX_NAME: usize = 90;
+pub(crate) const MAX_CELLS: usize = 50_000_000;
 
 /// The rows of a file. CSV cells are text, and JSON cells keep their type.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Source {
     /// The column names, as valid field names.
     pub names: Vec<String>,
     /// Each row has one cell for each column.
     pub rows: Vec<Vec<Json>>,
-    text_only: bool,
+    /// The types that a step set, or `None` to find the type from the cells.
+    pub(crate) types: Vec<Option<Type>>,
+    pub(crate) text_only: bool,
 }
 
 impl Source {
-    /// Reads a `.csv`, `.json` or `.jsonl` file.
+    /// Reads the first table of a file, see [`crate::read_tabs`].
     pub fn read(path: &Path) -> Result<Self> {
-        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
-        match extension.to_lowercase().as_str() {
-            "csv" => Self::read_csv(open(path)?),
-            "json" => match serde_json::from_reader(open(path)?)? {
-                Json::Array(records) => Self::from_records(records),
-                record @ Json::Object(_) => Self::from_records(vec![record]),
-                _ => Err(Error::Content("the file must contain an array of objects".into())),
-            },
-            "jsonl" | "ndjson" => {
-                let mut records = Vec::new();
-                for (i, line) in open(path)?.lines().enumerate() {
-                    let line = line?;
-                    if !line.trim().is_empty() {
-                        let record = serde_json::from_str(&line);
-                        records.push(record.map_err(|e| Error::Line { number: i + 1, source: e })?);
-                    }
-                }
-                Self::from_records(records)
+        let tabs = crate::read_tabs(path)?;
+        tabs[0].source(tabs[0].header)
+    }
+
+    /// Makes a table. Each row must have one cell for each title.
+    pub(crate) fn new<'t>(
+        titles: impl Iterator<Item = &'t str>,
+        rows: Vec<Vec<Json>>,
+        text_only: bool,
+    ) -> Self {
+        let mut names: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        for title in titles {
+            let name = column_name(title);
+            let mut unique = name.clone();
+            let mut number = 1;
+            while !seen.insert(unique.clone()) {
+                number += 1;
+                unique = format!("{name}_{number}");
             }
-            _ => Err(Error::Content("the file name must end with .csv, .json or .jsonl".into())),
+            names.push(unique);
         }
+        let types = vec![None; names.len()];
+        Self { names, rows, types, text_only }
     }
 
-    fn read_csv(file: impl Read) -> Result<Self> {
-        let mut reader = csv::Reader::from_reader(file);
-        let headers = reader.headers()?.clone();
-        check_size(headers.len(), 0)?;
-        // Some programs write a byte order mark before the first name.
-        let names = headers.iter().map(|h| column_name(h.trim_start_matches('\u{feff}'))).collect();
-        let cell = |text: &str| if text.is_empty() { Json::Null } else { Json::from(text) };
-        let mut rows = Vec::new();
-        for record in reader.records() {
-            rows.push(record?.iter().map(cell).collect());
-            check_size(headers.len(), rows.len())?;
-        }
-        Self { names, rows, text_only: true }.checked()
-    }
-
-    fn from_records(records: Vec<Json>) -> Result<Self> {
+    pub(crate) fn from_records(records: Vec<Json>) -> Result<Self> {
         let mut objects = Vec::with_capacity(records.len());
         for (i, record) in records.into_iter().enumerate() {
             let Json::Object(object) = record else {
@@ -76,36 +66,59 @@ impl Source {
             objects.push(object);
         }
         let mut positions: HashMap<String, usize> = HashMap::new();
-        let mut names = Vec::new();
         for key in objects.iter().flat_map(Map::keys) {
             if !positions.contains_key(key) {
-                positions.insert(key.clone(), names.len());
-                names.push(column_name(key));
-                check_size(names.len(), objects.len())?;
+                positions.insert(key.clone(), positions.len());
+                check_size(positions.len(), objects.len())?;
             }
         }
+        let mut titles = vec![""; positions.len()];
+        for (key, position) in &positions {
+            titles[*position] = key;
+        }
         let to_row = |object: Map<String, Json>| {
-            let mut row = vec![Json::Null; names.len()];
+            let mut row = vec![Json::Null; positions.len()];
             for (key, value) in object {
                 row[positions[&key]] = value;
             }
             row
         };
         let rows = objects.into_iter().map(to_row).collect();
-        Self { names, rows, text_only: false }.checked()
+        Ok(Self::new(titles.into_iter(), rows, false))
     }
 
-    fn checked(self) -> Result<Self> {
-        for (i, name) in self.names.iter().enumerate() {
-            if self.names[..i].contains(name) {
-                return Err(Error::Content(format!("two columns have the name '{name}'")));
-            }
+    /// Finds a column by name.
+    pub fn column(&self, name: &str) -> Result<usize> {
+        let found = self.names.iter().position(|known| known == name);
+        found.ok_or_else(|| {
+            InputError::unknown("column", name, self.names.iter().map(String::as_str)).into()
+        })
+    }
+
+    /// A table with only one of the columns.
+    pub(crate) fn clone_column(&self, name: &str) -> Result<Self> {
+        let column = self.column(name)?;
+        Ok(Self {
+            names: vec![name.to_owned()],
+            rows: self.rows.iter().map(|row| vec![row[column].clone()]).collect(),
+            types: vec![self.types[column].clone()],
+            text_only: self.text_only,
+        })
+    }
+
+    pub(crate) fn clear_column(&mut self, name: &str) -> Result<()> {
+        let column = self.column(name)?;
+        for row in &mut self.rows {
+            row[column] = Json::Null;
         }
-        Ok(self)
+        Ok(())
     }
 
     /// Finds the most exact type that can hold all cells of a column without a loss.
     pub fn detect_type(&self, column: usize) -> Type {
+        if let Some(ty) = &self.types[column] {
+            return ty.clone();
+        }
         detect::detect_type(self.rows.iter().map(|row| &row[column]), self.text_only)
     }
 
@@ -133,23 +146,8 @@ impl Source {
     }
 }
 
-fn open(path: &Path) -> Result<BufReader<impl Read>> {
-    let file = File::open(path)?;
-    let info = file.metadata()?;
-    // A device or a pipe can give data without an end.
-    if !info.is_file() {
-        return Err(Error::Content("this is not a normal file".into()));
-    }
-    if info.len() > MAX_FILE {
-        let limit = MAX_FILE >> 20;
-        return Err(Error::Content(format!("the file is larger than {limit} MiB, split it first")));
-    }
-    // The file can grow after the check.
-    Ok(BufReader::new(file.take(MAX_FILE)))
-}
-
 /// Stops before the rows need too much memory. Each JSON record can add new columns to all rows.
-fn check_size(columns: usize, rows: usize) -> Result<()> {
+pub(crate) fn check_size(columns: usize, rows: usize) -> Result<()> {
     if columns > MAX_FIELDS {
         return Err(Error::Content(format!("the file has more than {MAX_FIELDS} columns")));
     }
@@ -161,5 +159,17 @@ fn check_size(columns: usize, rows: usize) -> Result<()> {
 
 /// Changes a column name of a file to a field name.
 pub fn column_name(text: &str) -> String {
-    if text.trim().eq_ignore_ascii_case(ID) { ID.to_owned() } else { clean_name(text) }
+    if text.trim().eq_ignore_ascii_case(ID) {
+        return ID.to_owned();
+    }
+    let mut name = clean_name(text);
+    // Excel often has a sentence as a title, and a field name has at most 100 bytes.
+    while name.len() > MAX_NAME {
+        name.pop();
+    }
+    name.trim_end_matches('_').to_owned()
+}
+
+pub(crate) fn is_empty_row(row: &[Json]) -> bool {
+    row.iter().all(Json::is_null)
 }

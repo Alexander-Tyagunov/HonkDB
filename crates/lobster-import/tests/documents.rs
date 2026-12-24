@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
 use lobster_core::{Database, Field, History, QueryOptions, Schedule, Trigger, Type};
-use lobster_import::demo;
+use lobster_import::{Recipe, STEPS, Step, demo};
 
 /// All lines in the code blocks of the documents, with their place.
 fn examples() -> Vec<(String, String)> {
@@ -109,4 +109,22 @@ fn the_triggers_and_schedules_in_the_documents_work() {
     }
     assert!(count[0] >= 3 && count[1] >= 3, "{count:?}");
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn the_steps_and_the_recipe_in_the_guide_work() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/import.md");
+    // Git on Windows can change the line ends.
+    let text = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    let recipe = text.split("```").find(|block| block.starts_with("text\ntab ")).unwrap();
+    let recipe = recipe.strip_prefix("text\n").unwrap();
+    assert_eq!(Recipe::read(recipe).unwrap().to_string(), recipe);
+
+    let lines = text.lines().filter_map(|line| line.strip_prefix("| `")?.split_once("` |"));
+    let mut steps = 0;
+    for (line, _) in lines {
+        Recipe::read(&format!("{line}\ninto a")).unwrap();
+        steps += usize::from(Step::read(line).is_ok());
+    }
+    assert_eq!(steps, STEPS.len());
 }

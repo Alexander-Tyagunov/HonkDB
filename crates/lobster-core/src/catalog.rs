@@ -99,6 +99,19 @@ pub struct Collection {
 }
 
 impl Collection {
+    /// A collection without a name and fields, for an expression that needs no record.
+    pub(crate) fn empty() -> Self {
+        Self {
+            number: 0,
+            name: String::new(),
+            fields: Vec::new(),
+            checks: Vec::new(),
+            computed: Vec::new(),
+            together: Vec::new(),
+            triggers: Vec::new(),
+        }
+    }
+
     /// Finds a field position by name.
     pub fn field(&self, name: &str) -> Result<usize, InputError> {
         self.fields.iter().position(|f| f.name == name).ok_or_else(|| {

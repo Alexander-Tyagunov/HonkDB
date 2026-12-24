@@ -425,3 +425,30 @@ fn the_owner_can_read_the_history_and_take_back_what_an_agent_did() {
     assert!(lobster(&dir, &["history", "a.lobster", "--keep", "7"]).contains("for 7 days"));
     lobster(&dir, &["check", "a.lobster"]);
 }
+
+#[test]
+fn a_recipe_and_an_excel_export_work() {
+    let dir = directory("recipe");
+    let sales = "Sales of the year;;\nBuyer;Total;Day\n\
+        ann@x.org;1.234,50 \u{20ac};31.12.2026\nbo@x.org;2,00 \u{20ac};1.1.2027\n";
+    fs::write(dir.join("sales.csv"), sales).unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    let recipe = lobster(&dir, &["import", "a.lobster", "sales.csv"]);
+    assert!(recipe.contains("number total with comma\ndate day as day.month.year"), "{recipe}");
+    assert!(!lobster(&dir, &["describe", "a.lobster"]).contains("sales"));
+
+    fs::write(dir.join("a.recipe"), recipe + "update by buyer\n").unwrap();
+    for _ in 0..2 {
+        lobster(&dir, &["import", "a.lobster", "sales.csv", "--recipe", "a.recipe"]);
+    }
+    let query = "sales | where total > 100";
+    let steps = ["--step", "drop id", "--step", "set year = year(day)"];
+    let export = [&["export", "a.lobster", query, "-o", "a.xlsx"], &steps[..]].concat();
+    lobster(&dir, &export);
+    lobster(&dir, &["import", "a.lobster", "a.xlsx", "--into", "best"]);
+    let best = lobster(&dir, &["export", "a.lobster", "best", "--format", "csv"]);
+    assert_eq!(best, "id,buyer,total,day,year\n1,ann@x.org,1234.5,2026-12-31,2026\n");
+    // An export never replaces a file.
+    let again = Command::new(LOBSTER).current_dir(&dir).args(export).output().unwrap();
+    assert!(!again.status.success());
+}

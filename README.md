@@ -44,7 +44,10 @@ The full language is in [docs/lobsterquery.md](docs/lobsterquery.md).
 
 ## Import and analyze
 
-Drop a CSV, JSON or JSON lines file on the window. LobsterDB finds the types and suggests links.
+Drop an Excel, CSV or JSON file on the window. LobsterDB finds the tabs, the names and the types, and suggests
+which tab goes to which collection. It cleans dates, money and names on the way, and keeps the steps as a
+recipe for the next file. See [docs/import.md](docs/import.md).
+
 **Charts** draws the charts of a collection without any setup. The same page can show the first chart
 as blocks in 3D, and each record as a point. `Cmd+K` (`Ctrl+K`) goes to any place.
 

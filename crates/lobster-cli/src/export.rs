@@ -1,53 +1,64 @@
-//! Export of a collection as JSON lines.
+//! The `export` command.
 
-use std::fs::OpenOptions;
-use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufWriter};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
-use lobster_core::{Database, QueryOptions, Value, write_json_text};
+use anyhow::{Context, Result, bail};
+use lobster_import::{Export, FileKind, Step};
 
-const BATCH: usize = 10_000;
+/// Write a collection, or the result of a query, as an Excel, CSV or JSON file
+#[derive(clap::Args)]
+pub struct Args {
+    db: PathBuf,
+    /// The name of a collection, or a query such as 'orders | where status = "paid"'
+    query: String,
+    /// Write to this file, which must not exist, and not to the standard output
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// The kind of file: xlsx, csv, json or jsonl. The default is the end of the file name, or jsonl
+    #[arg(short, long)]
+    format: Option<FileKind>,
+    /// Change the data first, for example --step 'drop notes'. The database does not change
+    #[arg(long)]
+    step: Vec<String>,
+}
 
-/// Writes all records in id order. One snapshot gives a consistent file.
-pub fn run(db: &Database, collection: &str, output: Option<&Path>) -> Result<()> {
-    let snapshot = db.read()?;
-    // This check also keeps other query text out of the collection name.
-    snapshot.catalog().collection(collection)?;
-    let mut out: Box<dyn Write> = match output {
-        Some(path) => {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            // Other users of the computer must not read the data.
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let file = options.open(path);
-            Box::new(file.with_context(|| format!("cannot create {}", path.display()))?)
-        }
-        None => Box::new(io::stdout()),
+pub fn run(args: &Args) -> Result<()> {
+    let db = crate::open(&args.db)?;
+    let kind = match (args.format, &args.output) {
+        (Some(kind), _) => kind,
+        (None, Some(path)) => FileKind::of(path).unwrap_or(FileKind::JsonLines),
+        (None, None) => FileKind::JsonLines,
     };
-    let mut out = BufWriter::new(&mut out);
-    let mut last = 0;
-    loop {
-        let query = format!("{collection} | where id > {last} | sort id | take {BATCH}");
-        let result = snapshot.query(&query, &QueryOptions::default())?;
-        let mut line = String::new();
-        for row in &result.rows {
-            line.clear();
-            for (column, value) in result.columns.iter().zip(row) {
-                line.push(if line.is_empty() { '{' } else { ',' });
-                write_json_text(&column.name, &mut line);
-                line.push(':');
-                value.write_json(&mut line);
-            }
-            line.push_str("}\n");
-            out.write_all(line.as_bytes())?;
+    let steps: Vec<Step> =
+        args.step.iter().map(|step| Step::read(step)).collect::<Result<_, _>>()?;
+    let export = Export { query: args.query.clone(), steps, kind };
+    let snapshot = db.read()?;
+    let Some(path) = &args.output else {
+        if kind == FileKind::Excel {
+            bail!("an Excel file needs a name, use --output FILE.xlsx");
         }
-        match result.rows.last().map(|row| &row[0]) {
-            Some(Value::Int(id)) if result.rows.len() == BATCH => last = *id,
-            _ => break,
-        }
+        export.run(&snapshot, BufWriter::new(io::stdout()), |_| true)?;
+        return Ok(());
+    };
+    // A wrong query must not leave an empty file.
+    export.preview(&snapshot, 1)?;
+    let file = create(path).with_context(|| format!("cannot create {}", path.display()))?;
+    let result = export.run(&snapshot, BufWriter::new(file), |_| true);
+    if result.is_err() {
+        // This command made the file, and a part of the data looks like all of it.
+        let _ = fs::remove_file(path);
     }
-    out.flush()?;
+    result?;
     Ok(())
+}
+
+/// Other users of the computer must not read the data.
+fn create(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }

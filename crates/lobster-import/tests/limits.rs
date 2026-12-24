@@ -2,9 +2,11 @@
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 use std::fs::{self, File};
+use std::io::Write;
 use std::path::PathBuf;
 
-use lobster_import::Source;
+use lobster_import::{Source, read_tabs};
+use zip::write::{SimpleFileOptions, ZipWriter};
 
 fn read(name: &str, content: &str) -> Result<usize, String> {
     let path = path(name);
@@ -50,4 +52,49 @@ fn a_large_file_or_a_device_is_refused() {
         fs::remove_file(&link).unwrap();
         assert!(error.contains("not a normal file"), "{error}");
     }
+}
+
+#[test]
+fn a_small_excel_file_cannot_unpack_to_a_large_one() {
+    let path = path("bomb.xlsx");
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    zip.start_file("xl/sharedStrings.xml", SimpleFileOptions::default()).unwrap();
+    let part = vec![b' '; 1 << 20];
+    for _ in 0..257 {
+        zip.write_all(&part).unwrap();
+    }
+    zip.finish().unwrap();
+    assert!(fs::metadata(&path).unwrap().len() < 1 << 20);
+    let error = read_tabs(&path).unwrap_err().to_string();
+    fs::remove_file(&path).unwrap();
+    assert!(error.contains("unpacks to too much data"), "{error}");
+}
+
+#[test]
+fn a_cell_that_covers_the_sheet_does_not_fill_the_memory() {
+    let path = path("merged.xlsx");
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
+    let links = format!(
+        r#"<Relationships><Relationship Id="r1" Type="{kind}" Target="worksheets/a.xml"/></Relationships>"#
+    );
+    let start =
+        links.replace("worksheet\"", "officeDocument\"").replace("worksheets/a", "xl/workbook");
+    let book = r#"<workbook xmlns:r="r"><sheets><sheet name="A" sheetId="1" r:id="r1"/></sheets></workbook>"#;
+    let sheet = r#"<worksheet><sheetData><row r="1"><c r="A1"><v>7</v></c><c r="XFD1"><v>1</v></c></row>
+        <row r="1048576"><c r="A1048576"><v>1</v></c></row></sheetData>
+        <mergeCells><mergeCell ref="A1:XFC1048575"/></mergeCells></worksheet>"#;
+    for (name, text) in [
+        ("_rels/.rels", &start[..]),
+        ("xl/_rels/workbook.xml.rels", &links),
+        ("xl/workbook.xml", book),
+        ("xl/worksheets/a.xml", sheet),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let error = read_tabs(&path).unwrap_err().to_string();
+    fs::remove_file(&path).unwrap();
+    assert!(error.contains("too many cells"), "{error}");
 }

@@ -20,6 +20,7 @@ memory.
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
 | Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |
-| A file to import | 256 MiB and 50 million cells. Divide a larger one | `limits.rs` of the import |
+| A file to import | 256 MiB and 50 million cells. An `.xls` file: 32 MiB. Divide a larger one | `limits.rs` of the import |
+| A sheet to export | 1,048,575 records and 16,384 columns, as in Excel. CSV and JSON have no limit | |
 
 An import is one commit: all of the file is saved, or nothing.

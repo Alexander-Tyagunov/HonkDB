@@ -46,11 +46,8 @@ impl InputError {
     }
 
     /// Reports a name that does not exist. The hint gives the nearest name or all names.
-    pub(crate) fn unknown<'a>(
-        what: &str,
-        name: &str,
-        known: impl IntoIterator<Item = &'a str>,
-    ) -> Self {
+    /// An error for a name that is not there, with the most similar known name.
+    pub fn unknown<'a>(what: &str, name: &str, known: impl IntoIterator<Item = &'a str>) -> Self {
         let known: Vec<&str> = known.into_iter().collect();
         let nearest = known
             .iter()

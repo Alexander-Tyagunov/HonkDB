@@ -48,6 +48,9 @@ lobster import my.lobster orders.csv --into orders --link customer=customers --c
 
 `lobster describe my.lobster` shows the result.
 
+For an Excel file with several tabs, `lobster import my.lobster shop.xlsx` suggests what to do with each tab.
+See [Import and export](import.md).
+
 ## Ask
 
 A query reads from left to right, and a dot follows a link:

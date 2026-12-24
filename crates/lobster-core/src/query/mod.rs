@@ -22,6 +22,7 @@ mod parser;
 mod past;
 mod plan;
 mod positions;
+mod row_formula;
 mod types;
 
 use std::time::{Duration, Instant};
@@ -32,6 +33,7 @@ pub(crate) use every::{Plan, plan};
 pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
 pub use parser::stages;
+pub use row_formula::{RowFormula, RowRunner};
 
 use crate::database::Snapshot;
 use crate::{InputError, Result, Type, Value, Zone, write_json_text};

@@ -1,0 +1,126 @@
+# Import and export
+
+LobsterDB reads Excel files (`.xlsx`, `.xlsm` and `.xls`), `.csv`, `.tsv`, `.json` and `.jsonl`. It writes
+Excel, CSV, JSON and JSON lines. The app and the `lobster` command do the same.
+
+## Import a file
+
+Look at the file first. This changes nothing:
+
+```text
+lobster import my.lobster shop.xlsx
+```
+
+The answer is a recipe. It says for each tab of the file how to clean it, what it links to, and to which
+collection it goes:
+
+```text
+tab "Customers"
+into customers
+
+tab "Orders 2026"
+header 3
+trim
+number total
+cast status to choice
+link customer to customers by email
+into orders_2026
+```
+
+LobsterDB finds this by itself:
+
+- the tabs with data. Hidden sheets are left out;
+- the row with the names, when a title is above the table;
+- the separator and the encoding of a CSV file;
+- the type of each column, also in texts such as `$1,234.50`, `(12.00)` or `24 Dec 2026`;
+- links between tabs, when each value of a column is a key in another tab;
+- an existing collection with the same name or the same columns.
+
+When a date such as `1/2/2026` can have two meanings, the recipe has a remark. Check these first.
+
+Import with the recipe as it is:
+
+```text
+lobster import my.lobster shop.xlsx --yes
+```
+
+Or save it, change it, and use it again for the file of the next month:
+
+```text
+lobster import my.lobster shop.xlsx > shop.recipe
+lobster import my.lobster shop.xlsx --recipe shop.recipe
+```
+
+An import is one transaction. After an error, the database is as before, and the error names the tab, the
+step and the row.
+
+## The lines of a recipe
+
+A name can be the title in the file, such as `"Order No"`, or the name of the field, `order_no`. A line that
+starts with `#` is a remark.
+
+| Line | What it does |
+|---|---|
+| `tab "Orders"` | Starts the part for a tab. A file with one table needs no such line |
+| `header 3` | The names are in row 3 |
+| `into orders` | The collection. It is created when it does not exist |
+| `link customer to customers by email` | The column has emails, and becomes a link to the customer with this email |
+| `link customer to customers` | The column has record ids |
+| `index status` | Makes filters and sorts on this field fast |
+| `update by email` | Changes the record with the same email, and adds the others. `update by id` works too |
+
+The steps run in their order:
+
+| Step | What it does |
+|---|---|
+| `trim` | Removes spaces around all texts |
+| `rename "Order No" to number` | Gives a column another name |
+| `drop notes, internal_code` | Removes columns |
+| `keep name, email` | Removes all other columns |
+| `split name by " " into first, last` | Makes columns from the parts of a text |
+| `join street, city by ", " into address` | Makes one column from several |
+| `date placed as day.month.year` | Reads dates. Also `month/day/year` and `year-month-day` |
+| `number total with comma` | Reads money and numbers. `with comma` is for `1.234,50` |
+| `cast quantity to int` | Sets the type. `cast status to choice` makes a list of choices |
+| `replace status "Pd" with "paid"` | Changes one value. `""` stands for an empty cell |
+| `where total > 0` | Keeps only these rows |
+| `set net = round(total / 1.19, 2)` | Calculates a column |
+| `dedupe by email` | Keeps the first of the rows with the same email |
+
+`where` and `set` use the expressions of [LobsterQuery](lobsterquery.md). `date`, `number`, `cast` and
+`link` stop at a value that they cannot read. With `or empty` at the end, the value becomes empty.
+
+A column with two currencies is an error, because $5 and €5 are not the same. Import each one alone.
+
+## Export
+
+```text
+lobster export my.lobster customers --output customers.xlsx
+lobster export my.lobster 'orders | where status = "paid" | select id, customer.name, total' --output paid.csv
+lobster export my.lobster orders --output orders.xlsx --step 'drop notes' --step 'set year = year(placed)'
+```
+
+The end of the file name selects the kind of file. The steps are the same as in an import, and they do not
+change the database. The file must not exist, and only you can read it.
+
+An exported file has the ids of the records. So you can change it in Excel, and import it with
+`update by id`.
+
+In a CSV file, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, because Excel would run it as
+a formula. Phone numbers such as `+46 70 123` stay as they are. An Excel file keeps all texts as they are,
+because it knows that they are text.
+
+A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer number becomes a text.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| A file | 256 MiB. An `.xls` file: 32 MiB |
+| Cells | 50 million. An `.xls` file: 10 million |
+| Columns | 1000 |
+| An Excel file, unpacked | 2 GiB, and 256 MiB for the list of texts |
+
+Formulas are not calculated: the import takes the last result that Excel saved. A cell with an error such as
+`#N/A` becomes empty, and the recipe has a remark. For `.ods`, `.xlsb` and Numbers, save the file as `.xlsx`
+first. A workbook with a password must be saved without it.

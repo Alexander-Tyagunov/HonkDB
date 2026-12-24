@@ -1,6 +1,6 @@
 [package]
 name = "lobster-import"
-description = "Reads CSV, JSON and JSON lines, detects the types and fills a LobsterDB collection"
+description = "Reads and writes CSV, Excel and JSON files, and cleans the data on its way"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,9 +10,16 @@ repository.workspace = true
 
 [dependencies]
 lobster-core.workspace = true
+calamine.workspace = true
 csv.workspace = true
+encoding_rs.workspace = true
+rust_xlsxwriter.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+cfb.workspace = true
 
 [lints]
 workspace = true

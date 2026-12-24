@@ -36,6 +36,32 @@ pub enum Error {
         /// The reason.
         source: lobster_core::Error,
     },
+    /// A step cannot change the table.
+    #[error("step {number}, `{step}`: {source}")]
+    Step {
+        /// The first step is 1.
+        number: usize,
+        /// The text of the step.
+        step: String,
+        /// The reason.
+        source: Box<Self>,
+    },
+    /// A line of a recipe is wrong.
+    #[error("line {number} of the recipe: {source}")]
+    Recipe {
+        /// The first line is 1.
+        number: usize,
+        /// The reason.
+        source: Box<Self>,
+    },
+    /// A tab cannot be imported.
+    #[error("tab '{name}': {source}")]
+    Tab {
+        /// The name of the tab.
+        name: String,
+        /// The reason.
+        source: Box<Self>,
+    },
     /// The database refused the collection or the commit.
     #[error(transparent)]
     Database(#[from] lobster_core::Error),

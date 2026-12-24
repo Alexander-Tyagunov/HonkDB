@@ -1,95 +1,158 @@
 //! The `import` command.
 
+use std::fs;
+use std::io::{self, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use lobster_core::Type;
-use lobster_import::{Plan, Source, Target, column_name, suggest_link};
+use lobster_core::Database;
+use lobster_import::{Link, Otherwise, Recipe, Step, TabRecipe, column_name, read_tabs, suggest};
 
-/// The most names in a list of choices.
-const MAX_CHOICES: usize = 1000;
-
+/// Import an Excel, CSV or JSON file as one transaction
+///
+/// Without --into, --recipe or --yes, the command changes nothing. It prints a recipe for the
+/// file: which tab goes to which collection, the steps that clean it, and the links. Save the
+/// recipe, change it, and import with --recipe.
 #[derive(clap::Args)]
 pub struct Args {
     db: PathBuf,
-    /// A .csv, .json or .jsonl file
+    /// A .xlsx, .xlsm, .xls, .csv, .tsv, .json or .jsonl file
     file: PathBuf,
-    /// The collection. It is created from the file when it does not exist
-    #[arg(long)]
-    into: String,
-    /// Make a column a link to another collection
-    #[arg(long, value_name = "COLUMN=COLLECTION", value_parser = parse_link)]
-    link: Vec<(String, String)>,
+    /// Import with the recipe in this file
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["yes", "into"])]
+    recipe: Option<PathBuf>,
+    /// Import with the suggested recipe
+    #[arg(long, conflicts_with = "into")]
+    yes: bool,
+    /// Import one tab to this collection. It is created when it does not exist
+    #[arg(long, value_name = "COLLECTION")]
+    into: Option<String>,
+    /// The tab for --into, when the file has several
+    #[arg(long, requires = "into")]
+    tab: Option<String>,
+    /// A step for --into, for example --step 'number total with comma'
+    #[arg(long, requires = "into")]
+    step: Vec<String>,
+    /// Make a column a link to another collection. With .FIELD, the column has the values of this
+    /// field, and not record ids
+    #[arg(long, requires = "into", value_name = "COLUMN=COLLECTION[.FIELD]", value_parser = parse_link)]
+    link: Vec<Link>,
     /// Make a column a choice. The texts in the file become its list
-    #[arg(long, value_name = "COLUMN")]
+    #[arg(long, requires = "into", value_name = "COLUMN")]
     choice: Vec<String>,
     /// Add an index to a column
-    #[arg(long, value_name = "COLUMN")]
+    #[arg(long, requires = "into", value_name = "COLUMN")]
     index: Vec<String>,
+    /// Change the records that have the same value in this column, and add the others
+    #[arg(long, requires = "into", value_name = "COLUMN")]
+    update_by: Option<String>,
 }
 
-fn parse_link(text: &str) -> Result<(String, String), String> {
+fn parse_link(text: &str) -> Result<Link, String> {
     let (column, target) = text.split_once('=').ok_or("write COLUMN=COLLECTION")?;
-    Ok((column_name(column), target.to_owned()))
+    let (to, by) = match target.split_once('.') {
+        Some((to, by)) => (to, Some(by.to_owned()).filter(|by| by != "id")),
+        None => (target, None),
+    };
+    Ok(Link { column: column_name(column), to: to.to_owned(), by, or: Otherwise::Error })
 }
 
 pub fn run(args: &Args) -> Result<()> {
-    let source =
-        Source::read(&args.file).with_context(|| format!("cannot read {}", args.file.display()))?;
+    let file = args.file.display();
+    let tabs = read_tabs(&args.file).with_context(|| format!("cannot read {file}"))?;
     let db = crate::open(&args.db)?;
+    let mut out = io::stdout().lock();
+    let recipe = if let Some(path) = &args.recipe {
+        let text = fs::read_to_string(path);
+        Recipe::read(&text.with_context(|| format!("cannot read {}", path.display()))?)?
+    } else if let Some(into) = &args.into {
+        if tabs.len() > 1 && args.tab.is_none() {
+            let names: Vec<_> = tabs.iter().map(|tab| format!("'{}'", tab.name)).collect();
+            bail!("the file has several tabs, select one with --tab: {}", names.join(", "));
+        }
+        args.recipe_for(into, &db)?
+    } else {
+        let suggestion = suggest(&tabs, db.read()?.catalog())?;
+        for note in &suggestion.notes {
+            writeln!(out, "# {}: {}", note.tab, note.text)?;
+        }
+        if !args.yes {
+            writeln!(
+                out,
+                "# Nothing is imported yet. Save this recipe and use --recipe, or use --yes."
+            )?;
+            write!(out, "{}", suggestion.recipe)?;
+            return Ok(());
+        }
+        suggestion.recipe
+    };
+    import(&db, &recipe, &tabs, &mut out)
+}
+
+impl Args {
+    fn recipe_for(&self, into: &str, db: &Database) -> Result<Recipe> {
+        let mut steps = Vec::new();
+        for step in &self.step {
+            steps.push(Step::read(step)?);
+        }
+        for column in &self.choice {
+            if db.read()?.catalog().collection(into).is_ok() {
+                bail!("--choice works only for a new collection, and '{into}' exists");
+            }
+            steps.push(Step::Cast { column: column_name(column), ty: None, or: Otherwise::Error });
+        }
+        let tab = TabRecipe {
+            tab: self.tab.clone().unwrap_or_default(),
+            header: None,
+            steps,
+            links: self.link.clone(),
+            indexes: self.index.iter().map(|column| column_name(column)).collect(),
+            update_by: self.update_by.as_deref().map(column_name),
+            into: into.to_owned(),
+        };
+        Ok(Recipe { tabs: vec![tab] })
+    }
+}
+
+fn import(
+    db: &Database,
+    recipe: &Recipe,
+    tabs: &[lobster_import::Tab],
+    out: &mut impl Write,
+) -> Result<()> {
     let before = db.read()?;
-    let catalog = before.catalog();
-    let is_new = catalog.collection(&args.into).is_err();
-    if !is_new && !(args.link.is_empty() && args.choice.is_empty()) {
-        bail!("--link and --choice work only for a new collection, and '{}' exists", args.into);
-    }
-
-    let mut plan = Plan::new(&source, &args.into, catalog);
-    for (column, target) in &args.link {
-        field(&mut plan, column)?.ty = Type::Link(target.clone());
-    }
-    for column in &args.choice {
-        let column = column_name(column);
-        let field = field(&mut plan, &column)?;
-        let i = source.names.iter().position(|name| *name == column);
-        let choices = i.and_then(|i| source.choices(i, MAX_CHOICES));
-        field.ty = Type::Choice(choices.with_context(|| {
-            format!(
-                "'{column}' cannot be a choice: it needs 1 to {MAX_CHOICES} different texts, each \
-                 with at most 100 bytes"
-            )
-        })?);
-    }
-    for column in &args.index {
-        field(&mut plan, &column_name(column))?.indexed = true;
-    }
-    if plan.targets.iter().any(|t| matches!(t, Target::Field(f) if f.name == "ext_id")) {
-        println!("note: the ids in the file are not positive integers, so they go to 'ext_id'");
-    }
-    let count = plan.run(&db, &source, |_| true)?;
-
-    println!("imported {count} records into {}", args.into);
-    if is_new {
-        print!("{}", crate::describe::text(&db.read()?)?);
-        for target in &plan.targets {
-            if let Target::Field(field) = target
-                && let Some(link) = suggest_link(catalog, field)
+    let tables = recipe.tables(tabs, before.catalog().zone()?)?;
+    let has_text_ids = |table: &lobster_import::Source| {
+        table.column("id").is_ok_and(|column| !table.has_valid_ids(column))
+    };
+    let mut hints = Vec::new();
+    for (tab, table) in recipe.tabs.iter().zip(&tables) {
+        if has_text_ids(table) {
+            let note = "the ids in the file are not positive integers, so they go to 'ext_id'";
+            writeln!(out, "note: {note}")?;
+        }
+        if before.catalog().collection(&tab.into).is_ok() {
+            continue;
+        }
+        for column in table.typed_columns() {
+            let is_link = tab.links.iter().any(|link| link.column == column.name);
+            let field = lobster_core::Field::new(column.name, column.ty);
+            if let Some(to) = lobster_import::suggest_link(before.catalog(), &field)
+                && !is_link
             {
-                println!("hint: '{0}' can be a link: import with --link {0}={link}", field.name);
+                hints.push(format!("'{0}' can be a link: import with --link {0}={to}", field.name));
             }
         }
     }
+    let imported = recipe.run(db, tables, |_| true)?;
+    for tab in &imported {
+        writeln!(out, "imported {} records into {}", tab.records, tab.into)?;
+    }
+    if imported.iter().any(|tab| before.catalog().collection(&tab.into).is_err()) {
+        write!(out, "{}", crate::describe::text(&db.read()?)?)?;
+    }
+    for hint in hints {
+        writeln!(out, "hint: {hint}")?;
+    }
     Ok(())
-}
-
-/// The field that a column of the file goes to.
-fn field<'p>(plan: &'p mut Plan, column: &str) -> Result<&'p mut lobster_core::Field> {
-    let fields = plan.targets.iter_mut().filter_map(|target| match target {
-        Target::Field(field) => Some(field),
-        _ => None,
-    });
-    let mut fields = fields;
-    fields
-        .find(|field| field.name == column)
-        .with_context(|| format!("there is no column '{column}' in the file"))
 }
