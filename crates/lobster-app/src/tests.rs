@@ -321,6 +321,40 @@ fn an_edit_does_not_replace_a_change_that_the_user_did_not_see() {
     assert!(shop.has("Nothing was saved: this record was deleted while you edited it."));
 }
 
+/// The save starts while another writer works, and that writer changes the record. A form that compared
+/// before it waited would replace the change.
+#[test]
+fn a_save_compares_after_it_waited_for_another_writer() {
+    let mut shop = Shop::new("waits");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let country = db.read().unwrap().catalog().collection("customers").unwrap().field("country");
+    let country = country.unwrap();
+    shop.show("customers", 3);
+    shop.click("Edit");
+    shop.ui.get_by_label_contains("name  (").focus();
+    shop.settle();
+    shop.ui.get_by_label_contains("name  (").type_text("X");
+    shop.settle();
+    let query = "customers | where id = 3 | select name";
+    let old = shop.value(query);
+
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    let other = std::thread::spawn(move || {
+        let mut writer = db.write().unwrap();
+        ready.send(()).unwrap();
+        // Time for the click. A later click makes the test weaker, but never wrong.
+        std::thread::sleep(Duration::from_millis(500));
+        writer.update("customers", 3, &[(country, Value::Str("XX".into()))]).unwrap();
+        writer.commit().unwrap();
+    });
+    is_ready.recv().unwrap();
+    shop.click("Save changes");
+    other.join().unwrap();
+    assert!(shop.has("Nothing was saved: this record changed while you edited it."));
+    assert_eq!(shop.value(query), old);
+    assert_eq!(shop.value("customers | where id = 3 | select country"), "XX");
+}
+
 #[test]
 fn a_collection_with_choices_gets_a_record_from_the_menu() {
     let mut shop = Shop::new("choices");
