@@ -127,6 +127,9 @@ pub enum Change {
     },
     Insert {
         collection: String,
+        /// A name for the new record, only in a load.
+        #[serde(rename = "ref")]
+        label: Option<String>,
         record: Map<String, Json>,
     },
     Update {
@@ -183,12 +186,17 @@ fn insert(
     writer: &mut Writer<'_>,
     collection: &str,
     record: &Map<String, Json>,
+    own: &[String],
     saved: &mut Saved,
-) -> Result<()> {
-    let id = writer.insert_json(collection, record)?;
+) -> Result<u64> {
+    let id = if own.is_empty() {
+        writer.insert_json(collection, record)?
+    } else {
+        writer.insert_with_own(collection, record, own)?
+    };
     saved.answer.inserted += 1;
     if saved.only_counts {
-        return Ok(());
+        return Ok(id);
     }
     writer.add_to_answer(&mut saved.answer, collection, id)?;
     saved.touch(collection, id);
@@ -197,15 +205,24 @@ fn insert(
         saved.answer.had_defaults = true;
         saved.defaults.push((collection.to_owned(), id, defaults));
     }
-    Ok(())
+    Ok(id)
 }
 
 /// Adds the position of the change to an error.
-fn at(error: Error, i: usize) -> Error {
+pub fn at(error: Error, i: usize) -> Error {
     match error {
         Error::Input(input) => input.in_change(i as u32 + 1).into(),
         other => other,
     }
+}
+
+/// Refuses a client that can only write records.
+pub fn check_schema(author: &Author) -> Result<()> {
+    if author.access.is_none() {
+        return Ok(());
+    }
+    let error = "a client with a role can only insert, update and delete records";
+    Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
 }
 
 /// Returns `true` when the client has no right to do this, or the disk failed.
@@ -307,9 +324,7 @@ impl Change {
         let refuse = |what: &str| InputError::new(what).code(ErrorCode::NotAllowed);
         Err(match self {
             // The writer refuses these too, but only at the end, after errors with data.
-            _ if author.access.is_some() && !self.is_for_records() => {
-                refuse("a client with a role can only insert, update and delete records")
-            }
+            _ if author.access.is_some() && !self.is_for_records() => return check_schema(author),
             _ if author.is_owner => return Ok(()),
             Self::SetRoles { .. } => refuse("only the owner can set roles")
                 .hint("use lobster role, or a token with the role admin"),
@@ -487,6 +502,10 @@ impl<'a> Run<'a> {
 
     /// Looks at the right to compare the record with earlier values, and at these values.
     pub fn check(&self, writer: &Writer<'_>, i: usize, change: &Change) -> Result<()> {
+        let is_load = self.saved.only_counts;
+        if !is_load && matches!(change, Change::Insert { label: Some(_), .. }) {
+            return Err(at(InputError::new("ref works only in /v1/load").into(), i));
+        }
         if change.has_expected() && !self.form.is_exact {
             // A number of JSON can have other digits than the value that the client read.
             let error = InputError::new("expected works only in /v1/write");
@@ -496,6 +515,19 @@ impl<'a> Run<'a> {
     }
 
     pub fn add(&mut self, writer: &mut Writer<'_>, i: usize, change: &Change) -> Result<()> {
+        self.add_with_own(writer, i, change, &[]).map(drop)
+    }
+
+    /// The same, but the links in the fields `own` can go to records that the client added before.
+    /// Returns the id of a new record.
+    pub fn add_with_own(
+        &mut self,
+        writer: &mut Writer<'_>,
+        i: usize,
+        change: &Change,
+        own: &[String],
+    ) -> Result<Option<u64>> {
+        let mut new = None;
         let Self { author, saved, stale, is_dry, .. } = self;
         let is_current = change.is_current(writer).map_err(|error| at(error, i))?;
         if !is_current && stale.is_none() {
@@ -558,11 +590,17 @@ impl<'a> Run<'a> {
             Change::SetChoices { collection, field, choices, replace } => {
                 writer.set_choices(collection, field, choices, replace)
             }
-            Change::Insert { collection, record } => insert(writer, collection, record, saved),
+            Change::Insert { collection, record, .. } => {
+                insert(writer, collection, record, own, saved).map(|id| new = Some(id))
+            }
             Change::Update { collection, id, record, .. } => {
                 saved.touch(collection, *id);
                 saved.answer.updated += 1;
-                writer.update_json(collection, *id, record)
+                if own.is_empty() {
+                    writer.update_json(collection, *id, record)
+                } else {
+                    writer.update_with_own(collection, *id, record, own)
+                }
             }
             Change::Delete { collection, id, .. } => {
                 saved.touch(collection, *id);
@@ -587,7 +625,7 @@ impl<'a> Run<'a> {
             let stale = stale.take().filter(|_| !is_refusal(&error));
             return Err(stale.unwrap_or_else(|| at(error, i)));
         }
-        Ok(())
+        Ok(new)
     }
 
     pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {

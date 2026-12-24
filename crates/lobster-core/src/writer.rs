@@ -51,7 +51,7 @@ pub struct Writer<'s> {
     /// Values of unique fields that were in two records. The commit checks them again.
     pub(crate) doubts: BTreeSet<(usize, usize, Vec<u8>)>,
     /// Records that got a new link or were deleted. The commit checks them.
-    link_targets: HashSet<RecordRef>,
+    pub(crate) link_targets: HashSet<RecordRef>,
     pub(crate) numbers: Numbers,
     /// The files that records and the history begin or stop to use.
     pub(crate) file_uses: FileUses,
@@ -351,46 +351,6 @@ impl<'s> Writer<'s> {
         self.forget_purged()?;
         self.finish_change()?;
         self.check_file_uses()
-    }
-
-    /// Checks the links that changed since the last call.
-    pub(crate) fn check_links(&mut self) -> Result<()> {
-        for (target, id) in std::mem::take(&mut self.link_targets) {
-            let target = &self.catalog.collections[target];
-            if self.txn.tree(&target.records_tree())?.get(&keys::record(id))?.is_some() {
-                continue;
-            }
-            let name = target.name.clone();
-            for (c, f) in self.catalog.links_to(&name) {
-                self.write_index(c, f)?;
-                if let Some(from_id) = self.find_link(c, f, id)? {
-                    if self.is_hidden(c, from_id)? {
-                        // A trigger can have deleted the target, so its name can be a secret too.
-                        let error = "a record that you cannot read links to a deleted record";
-                        return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
-                    }
-                    if self.is_added(self.catalog.position(&name)?, id) {
-                        // Only a trigger can make this link, and the client must not learn the id.
-                        let from = self.name_of(c, from_id);
-                        let error =
-                            format!("{from} links to a new record of {name} that is deleted");
-                        return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
-                    }
-                    return Err(self.missing_link(c, from_id, &name, id).into());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Finds a record whose link field `f` has the value `id`.
-    fn find_link(&self, c: usize, f: usize, id: u64) -> Result<Option<u64>> {
-        let mut start = Vec::new();
-        keys::encode(&Value::Int(id as i64), &mut start);
-        let end = keys::successor(start.clone());
-        let tree = self.txn.tree(&self.catalog.collections[c].index_tree(f))?;
-        let mut range = tree.range(&start, end.as_deref(), Direction::Forward)?;
-        Ok(range.next_entry()?.and_then(|entry| keys::id_of(entry.key())))
     }
 
     fn next_id(&self, c: usize) -> Result<u64> {

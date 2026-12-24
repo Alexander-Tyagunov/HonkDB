@@ -9,6 +9,7 @@ mod guard;
 mod held;
 mod info;
 mod io;
+mod labels;
 pub mod limits;
 mod listen;
 mod load;

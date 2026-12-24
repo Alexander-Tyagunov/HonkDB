@@ -256,7 +256,7 @@ impl App {
             Route::Load => {
                 let Some((lines, memory)) = lines else { return Err(Reply::crashed()) };
                 self.blocking((held, memory, take(Kind::Writes).await?), move |app| {
-                    load::save(app, &lines, &client.author, key).map_err(Reply::without_values)
+                    load::save(app, lines, &client.author, key).map_err(Reply::without_values)
                 })
                 .await
             }

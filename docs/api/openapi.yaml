@@ -719,8 +719,8 @@ components:
         reason: { type: string }
         create:
           description: >-
-            A new collection in the transaction of the load, with the members of the operation create_collection. No server has it
-            until /v1/info has load_create.
+            A new collection in the transaction of the load, with the members of the operation create_collection. A server
+            that has it says so with load_create in /v1/info.
           x-state: draft
           type: object
           additionalProperties: false
@@ -766,7 +766,7 @@ components:
         default_expression: { type: string }
         auto: { type: string, description: "A template for automatic numbers, such as INV-{year}-{0000}" }
     LoadLabel:
-      description: A name for a new record, only in this load. No server has it until /v1/info has load_refs.
+      description: A name for a new record, only in this load. A server that has labels says so with load_refs in /v1/info.
       x-state: draft
       type: string
       pattern: "^[A-Za-z0-9_-]{1,64}$"

@@ -1,19 +1,23 @@
 //! `/v1/load`: many records in one transaction. The body has one JSON value in each line.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
-use lobster_core::{InputError, RequestKey, SavedAnswer, Timestamp, Writer};
+use lobster_core::{
+    Check, Computed, Field, InputError, RequestKey, SavedAnswer, Timestamp, Writer,
+};
 use serde::Deserialize;
-use serde_json::json;
+use serde::de::IgnoredAny;
 use tokio::time::{Instant, timeout_at};
 
 use super::api::App;
 use super::errors::{self, Code, parse};
-use super::limits::{Load, MAX_REQUEST, User, open_size};
+use super::labels::{Count, Labels, MAX_LABELS};
+use super::limits::{Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, open_size};
 use super::repeat::{self, Key};
-use super::route::{Reply, Route, Step};
+use super::route::{Memory, Reply, Route, Step};
 use crate::changes::{self, Author, Change, Once, Run};
 use crate::values::Form;
 
@@ -23,6 +27,9 @@ const PER_SECOND: usize = 512 << 10;
 /// The time without a new byte.
 const IDLE: Duration = Duration::from_secs(10);
 
+/// The most bytes of the first line.
+pub const MAX_HEAD: usize = 1 << 20;
+
 /// The first line.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +37,28 @@ struct Head {
     #[serde(default)]
     dry_run: bool,
     reason: Option<String>,
+    /// [`NewCollection`] reads it later, after the check of the right.
+    create: Option<IgnoredAny>,
+}
+
+/// The new collection in the first line.
+#[derive(Deserialize)]
+struct NewCollection {
+    create: Create,
+}
+
+/// The members of the operation `create_collection`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    collection: String,
+    fields: Vec<Field>,
+    #[serde(default)]
+    checks: Vec<Check>,
+    #[serde(default)]
+    computed: Vec<Computed>,
+    #[serde(default)]
+    unique_together: Vec<Vec<String>>,
 }
 
 /// The lines of a body. Each one is correct JSON.
@@ -40,8 +69,21 @@ pub struct Lines {
     count: usize,
     /// The start of the last line, which can be incomplete.
     start: usize,
-    /// The memory of the largest line when it is open, for [`super::limits::Kind::Open`].
-    pub open: usize,
+    /// The memory of the largest line when it is open, for [`Kind::Open`].
+    open: usize,
+    labels: Count,
+    /// The memory for the answer.
+    answer: Option<Place>,
+}
+
+/// What a load found while it ran.
+#[derive(Default)]
+struct Found {
+    labels: Labels,
+    /// The member `refs` of the answer.
+    refs: String,
+    /// The engine has its own errors, so an answer about a line waits here.
+    refused: RefCell<Option<Reply>>,
 }
 
 impl Lines {
@@ -55,7 +97,7 @@ impl Lines {
             self.start = from;
         }
         // A line without an end must not fill the memory first.
-        if self.bytes.len() - self.start > MAX_REQUEST { Err(self.too_long()) } else { Ok(()) }
+        if self.bytes.len() - self.start > self.most() { Err(self.too_long()) } else { Ok(()) }
     }
 
     fn end(&mut self) -> Step<()> {
@@ -71,7 +113,7 @@ impl Lines {
 
     fn check(&mut self, end: usize) -> Step<()> {
         let line = &self.bytes[self.start..end];
-        if line.len() > MAX_REQUEST {
+        if line.len() > self.most() {
             return Err(self.too_long());
         }
         self.count += 1;
@@ -79,14 +121,36 @@ impl Lines {
         let values = errors::check(line).map_err(|reply| reply.at(count))?;
         if count == 1 {
             self.head = Some(parse(line).map_err(|reply| reply.at(count))?);
+        } else {
+            self.labels.add(line);
+            if self.labels.labels > MAX_LABELS {
+                let message = format!("a load can have {MAX_LABELS} labels");
+                return Err(Reply::error(Code::REQUEST_TOO_LARGE, &message).at(count));
+            }
         }
         self.open = self.open.max(open_size(line.len(), values));
         Ok(())
     }
 
+    /// The most bytes of the next line.
+    fn most(&self) -> usize {
+        if self.count == 0 { MAX_HEAD } else { MAX_REQUEST }
+    }
+
+    /// The memory for the largest line and for the table of the labels, for [`Kind::Open`]. That kind has
+    /// 16 bytes for each byte here.
+    pub fn open(&self) -> usize {
+        self.open + self.labels.table().div_ceil(16)
+    }
+
     fn too_long(&self) -> Reply {
-        let message = format!("a line can have {} MiB", MAX_REQUEST >> 20);
+        let which = if self.count == 0 { "the first line" } else { "a line" };
+        let message = format!("{which} can have {} MiB", self.most() >> 20);
         Reply::error(Code::REQUEST_TOO_LARGE, &message).at(self.count + 1)
+    }
+
+    fn first(&self) -> &[u8] {
+        self.bytes.split(|byte| *byte == b'\n').next().unwrap_or_default()
     }
 
     /// The changes with their positions from 0. The first line has the position 0 and is no change.
@@ -137,6 +201,19 @@ pub async fn read(app: &App, user: &User, body: &mut Incoming) -> Step<(Lines, L
         idle_end = Instant::now() + IDLE;
     }
     lines.end()?;
+    if lines.open() > app.limits.most_open() {
+        let message = "the load has too many labels beside a line with many values";
+        return Err(
+            Reply::error(Code::REQUEST_TOO_LARGE, message).hint("send it in more than one load")
+        );
+    }
+    // After the commit, the client must get its answer. So the memory comes before the turn to write.
+    let has_refs = lines.labels.labels > 0 && lines.head.as_ref().is_some_and(|head| !head.dry_run);
+    let answer = lines.labels.answer();
+    if has_refs && answer > SMALL_RESPONSE {
+        let memory = app.limits.take_bytes(user, Kind::Responses, answer).await;
+        lines.answer = Some(memory.ok_or_else(Reply::busy)?);
+    }
     if !app.limits.open_load(user, &mut place).await {
         return Err(Reply::busy());
     }
@@ -144,7 +221,16 @@ pub async fn read(app: &App, user: &User, body: &mut Incoming) -> Step<(Lines, L
 }
 
 /// Saves all lines or none of them. Only the line that runs now is open in the memory.
-pub fn save(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step<Reply> {
+pub fn save(app: &App, mut lines: Lines, author: &Author, key: Option<Key>) -> Step<Reply> {
+    let memory = lines.answer.take();
+    let reply = save_all(app, &lines, author, key)?;
+    Ok(match memory {
+        Some(memory) => reply.memory(Memory::Has(memory)),
+        None => reply,
+    })
+}
+
+fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step<Reply> {
     let Some(head) = &lines.head else { return Err(Reply::crashed()) };
     let key = key.filter(|_| !head.dry_run).map(|key| key.of(Route::Load, &lines.bytes));
     let new = lines.bytes.len().saturating_mul(4);
@@ -153,10 +239,9 @@ pub fn save(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
     {
         return Err(Reply::error(Code::DISK_FULL, reason));
     }
-    // The engine has its own errors, so an answer about a line waits here.
-    let mut refused = None;
+    let mut found = Found::default();
     let mut run =
-        |writer: &mut Writer<'_>| run_all(lines, head, author, key.as_ref(), writer, &mut refused);
+        |writer: &mut Writer<'_>| run_all(lines, head, author, key.as_ref(), writer, &mut found);
     let saved = if head.dry_run {
         app.db.dry_run_as(author.access.as_ref(), |_, writer| run(writer))
     } else {
@@ -168,24 +253,41 @@ pub fn save(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
             Ok(saved)
         })
     };
-    let saved = match (saved, refused) {
-        (_, Some(reply)) => return Err(reply),
-        (saved, None) => saved.map_err(|error| app.failed(error))?,
-    };
+    let Found { labels, refs, refused } = found;
+    if let Some(reply) = refused.into_inner() {
+        return Err(reply);
+    }
+    let saved = saved.map_err(|error| {
+        let open = |(i, line)| Some((i, parse::<Change>(line).ok()?));
+        app.failed(labels.place(error, lines.changes().filter_map(open)))
+    })?;
     repeat::reply(saved, |saved| {
-        let mut answer = json!({
-            "committed": !head.dry_run,
-            "inserted": saved.inserted,
-            "updated": saved.updated,
-            "deleted": saved.deleted,
-        });
+        let mut start = format!(
+            r#"{{"committed":{},"inserted":{},"updated":{},"deleted":{}"#,
+            !head.dry_run, saved.inserted, saved.updated, saved.deleted
+        );
         if head.dry_run {
-            answer["dry_run"] = true.into();
+            start.push_str(r#","dry_run":true"#);
         } else if let Some(change) = saved.change.filter(|_| author.access.is_none()) {
-            answer["change"] = change.into();
+            start.push_str(&format!(r#","change":{change}"#));
         }
-        Reply::json(answer.to_string())
+        // `refs` has room for the start already.
+        let mut answer = refs;
+        if answer.is_empty() && lines.labels.labels > 0 && !head.dry_run {
+            // The file does not keep them for a repeated answer.
+            answer.push_str(r#","refs_complete":false"#);
+        }
+        answer.insert_str(0, &start);
+        answer.push('}');
+        Reply::json(answer)
     })
+}
+
+/// Reads the new collection of the first line.
+fn new_collection(line: &[u8]) -> Step<Change> {
+    let NewCollection { create } = parse(line)?;
+    let Create { collection, fields, checks, computed, unique_together } = create;
+    Ok(Change::CreateCollection { collection, fields, checks, computed, unique_together })
 }
 
 fn run_all(
@@ -194,9 +296,15 @@ fn run_all(
     author: &Author,
     key: Option<&RequestKey>,
     writer: &mut Writer<'_>,
-    refused: &mut Option<Reply>,
+    found: &mut Found,
 ) -> lobster_core::Result<Once<SavedAnswer>> {
-    let mut open = |i: usize, line: &[u8]| -> lobster_core::Result<Change> {
+    let Found { labels, refs, refused } = found;
+    let refuse = |reply: Reply, i: usize| -> lobster_core::Error {
+        refused.replace(Some(reply.at(i + 1)));
+        // Nobody sees this one.
+        InputError::new("a line is not valid").into()
+    };
+    let open = |i: usize, line: &[u8]| -> lobster_core::Result<Change> {
         let change = parse::<Change>(line).and_then(|change| {
             if change.is_for_records() {
                 return Ok(change);
@@ -204,14 +312,14 @@ fn run_all(
             let message = "a load can only insert, update and delete records";
             Err(Reply::error(Code::INVALID_REQUEST, message))
         });
-        change.map_err(|reply| {
-            *refused = Some(reply.at(i + 1));
-            // Nobody sees this one.
-            InputError::new("a line is not valid").into()
-        })
+        change.map_err(|reply| refuse(reply, i))
     };
     let mut run = Run::start(writer, author, head.reason.as_deref(), Form::EXACT)?.count();
     run.is_dry = head.dry_run;
+    if head.create.is_some() {
+        // Before the name and the definition, so the answer tells nothing about other collections.
+        changes::check_schema(author).map_err(|error| changes::at(error, 0))?;
+    }
     // As in `/v1/write`, the rights and the formats of all comparisons come first.
     let compared = || lines.changes().filter(|(_, line)| has_expected(line));
     let now = Timestamp::now();
@@ -224,23 +332,39 @@ fn run_all(
             return Ok(found);
         }
     }
+    if head.create.is_some() {
+        let create = new_collection(lines.first()).map_err(|reply| refuse(reply, 0))?;
+        run.add(writer, 0, &create)?;
+    }
     for (i, line) in compared() {
         run.check(writer, i, &open(i, line)?)?;
     }
     for (i, line) in lines.changes() {
-        run.add(writer, i, &open(i, line)?)?;
+        let mut change = open(i, line)?;
+        let label = labels.take(&mut change).map_err(|error| changes::at(error, i))?;
+        let own = labels.resolve(writer, &mut change).map_err(|error| changes::at(error, i))?;
+        if let Some(id) = run.add_with_own(writer, i, &change, &own)? {
+            labels.add(i, &change, label, id);
+        }
     }
     let answer = run.end(writer)?.answer;
     if let Some(key) = key {
         writer.keep_answer(key, now, answer.clone())?;
     }
+    if lines.labels.labels > 0 && !head.dry_run {
+        *refs = labels.json(writer, &lines.labels)?;
+    }
     Ok(Once::New(answer))
 }
 
-/// Returns `false` only when the line has no member `expected`. A name can also be written with
-/// `\u`, so each line with a backslash is a maybe.
 fn has_expected(line: &[u8]) -> bool {
-    line.contains(&b'\\') || line.windows(10).any(|part| part == b"\"expected\"")
+    has_name(line, b"\"expected\"")
+}
+
+/// Returns `false` only when the line has no member with this name, which comes with its quotes. A name
+/// can also be written with `\u`, so each line with a backslash is a maybe.
+pub fn has_name(line: &[u8], name: &[u8]) -> bool {
+    line.contains(&b'\\') || line.windows(name.len()).any(|part| part == name)
 }
 
 #[cfg(test)]

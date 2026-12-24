@@ -1,6 +1,8 @@
 use std::num::NonZeroU32;
 use std::ops::Range;
 
+use crate::links::BrokenLink;
+
 /// The result type of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -90,6 +92,8 @@ pub struct InputError {
     pub position: Option<NonZeroU32>,
     /// The message without the values of records, when the message has some.
     pub(crate) public: Option<Box<str>>,
+    /// The link that goes to no record, only for the program. Its ids can be a secret.
+    pub link: Option<Box<BrokenLink>>,
 }
 
 impl InputError {
@@ -102,6 +106,7 @@ impl InputError {
             code: ErrorCode::default(),
             position: None,
             public: None,
+            link: None,
         }
     }
 
@@ -123,6 +128,11 @@ impl InputError {
     #[must_use]
     pub(crate) fn public(mut self, message: impl Into<String>) -> Self {
         self.public = Some(message.into().into_boxed_str());
+        self
+    }
+
+    pub(crate) fn link(mut self, link: BrokenLink) -> Self {
+        self.link = Some(Box::new(link));
         self
     }
 

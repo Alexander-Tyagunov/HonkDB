@@ -267,7 +267,7 @@ async fn check_and_run(
         let (lines, place) =
             load::read(app, user, arriving).await.map_err(Reply::without_values)?;
         *body = None;
-        let open = app.limits.take_bytes(user, Kind::Open, lines.open).await;
+        let open = app.limits.take_bytes(user, Kind::Open, lines.open()).await;
         ready.held = Some(open.ok_or_else(Reply::busy)?);
         ready.load = Some((lines, place));
     } else {

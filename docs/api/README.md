@@ -478,18 +478,20 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
   time, and the server writes one load at a time. Others wait for 10 s, and then get `503 busy`.
 - Other writes wait while the server writes the load. On a laptop with an M-series processor, a small write waited at most 0.1 s for a load of 2 MiB, 0.4 s
   for 14 MiB and 3.4 s for 126 MiB. Send smaller loads when other writes must not wait.
-- An error has the number of its line in `position`, and never `detail`. One line that the token may not write refuses the complete load.
+- An error has the number of its line in `position`, and never `detail`. Some links are wrong only at the end of the load. Their error is `409 broken_link` with the line
+  that wrote the link or deleted its record, and it has no id, for each token. When a trigger made the link, there is no `position`. One line that the token may not write refuses the complete load.
 - The body is **only in memory**, in a part that the server keeps for this, and never in a file. A file would be a copy of the data without the
   encryption of the database, and it could stay after a crash. This is why `load_bytes` depends on the memory of the server.
 - The time for the body is 30 s, and 1 s more for each 512 KiB that arrived. After 10 s without a new byte it ends too, with `408`. The server checks each line when it
   arrives, and stops at the first line that is not correct.
 - The answer is `{"committed": true, "change": 41, "inserted": 1000, "updated": 0, "deleted": 0}`. It has no ids. If you need them, send your own `id`
-  in each record.
+  in each record, or use [labels](#a-new-collection-and-labels-in-a-load).
 
 ### A new collection and labels in a load
 
-**This part is a draft, and no server has it yet.** A server that has it says so with `"load_create": true` and `"load_refs": true` in
-`/v1/info`. Another server refuses these members with `400`, and saves nothing.
+**This part is a draft:** its shape can still change. A server that has it says so with `"load_create": true` and `"load_refs": true` in
+`/v1/info`. Another server refuses these members with `400`, and saves nothing. In `limits`, `load_labels` is the most labels of a load, and
+`load_head_bytes` is the most bytes of its first line.
 
 **A new collection.** The first line can have `create`, with the members of the operation `create_collection`:
 
@@ -531,7 +533,8 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 - A dry run has no `refs`, for each token. For a token with a role of the database, no error and no answer of a load has the id of a record that was
   not saved, and an id that the client guesses gives the same error as a record that does not exist.
 - With an `Idempotency-Key`, the server does not store the labels or `refs`. A repeated answer has `"refs_complete": false` in place of `refs`, also when
-  the load had only one label. The client finds its records with a query, for example with a field that has its own number for each record.
+  the load had only one label. The load was saved: the answer still has `committed: true` and the counts. After such an answer, a client can match its labels
+  to ids only through a field that has a different value for each record. The documentation of an SDK MUST say this.
 
 `POST /v1/export` takes `query`, `params` and `zone`, with the same rules and rights as `/v1/query`: `as of` needs the role `write`. It gives all rows as NDJSON from one snapshot:
 
@@ -552,8 +555,9 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 ```json
 {"name": "lobsterdb", "version": "0.2.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": {"seconds": 3600}, "request_check": true,
+ "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true,
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 14680064,
+            "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}
 ```
 
