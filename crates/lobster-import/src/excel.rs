@@ -15,14 +15,11 @@ use serde_json::{Number, Value as Json};
 use zip::ZipArchive;
 
 use crate::error::{Error, Result};
-use crate::source::MAX_CELLS;
+use crate::limits::Limits as Most;
 use crate::tab::Tab;
 
-/// The most unpacked bytes of the complete file, and of the part that stays in memory.
-const MAX_UNPACKED: u64 = 2 << 30;
+/// The most unpacked bytes of the part that stays in memory.
 const MAX_SHARED: u64 = 256 << 20;
-/// The most bytes of text in all cells. Many cells can use the same text of the file.
-const MAX_TEXT: usize = 1 << 30;
 /// The old format has no limit for its texts, so its file must be small.
 const MAX_XLS: u64 = 32 << 20;
 const MAX_XLS_CELLS: usize = 10_000_000;
@@ -111,7 +108,7 @@ fn sheets<R: Read + Seek>(book: &impl Reader<R>) -> Vec<String> {
 
 /// Unpacks all parts and throws them away. The sizes that the file tells can be wrong.
 fn measure(archive: &mut ZipArchive<&mut Input>) -> Result<()> {
-    let mut left = MAX_UNPACKED;
+    let mut left = Most::now().unpacked;
     for i in 0..archive.len() {
         let part = archive.by_index(i).map_err(failed)?;
         // The reader streams a sheet, and keeps the other parts.
@@ -140,7 +137,8 @@ struct Limits {
 impl Limits {
     fn text(&mut self, text: &str) -> Result<Json> {
         self.text = self.text.saturating_add(text.len());
-        if self.text > MAX_TEXT {
+        // Many cells can use the same text of the file.
+        if self.text > Most::now().text {
             return Err(Error::Content("the file has too much text, split it first".into()));
         }
         Ok(if text.is_empty() { Json::Null } else { Json::from(text) })
@@ -166,7 +164,7 @@ impl Limits {
     /// Adds the cells that a row needs. Empty ones use memory too.
     fn grow(&mut self, cells: usize) -> Result<()> {
         self.cells = self.cells.saturating_add(cells);
-        if self.cells > MAX_CELLS {
+        if self.cells > Most::now().cells {
             return Err(Error::Content("the file has too many cells, split it first".into()));
         }
         Ok(())

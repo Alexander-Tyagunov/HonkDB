@@ -8,7 +8,8 @@ use serde_json::Value as Json;
 
 use crate::error::{Error, Result};
 use crate::excel;
-use crate::source::{MAX_FILE, Source, check_size, is_empty_row};
+use crate::limits::Limits;
+use crate::source::{Source, check_size, is_empty_row};
 use crate::text::{self, usual_length};
 
 /// The names are in one of the first rows.
@@ -45,15 +46,22 @@ enum Content {
 
 /// Reads all tabs of a file.
 pub fn read_tabs(path: &Path) -> Result<Vec<Tab>> {
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
-    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let tabs = match extension.as_str() {
-        "xlsx" | "xlsm" => excel::read_xlsx(open(path)?)?,
-        "xls" => excel::read_xls(open(path)?)?,
-        "csv" | "txt" => vec![text::read_csv(name, bytes(path)?, None)?],
-        "tsv" => vec![text::read_csv(name, bytes(path)?, Some(b'\t'))?],
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    read_tabs_of(File::open(path)?, &name, extension)
+}
+
+/// Reads all tabs of an open file. `extension` selects the format, and `name` is the name of the tab
+/// when the format has no names. Neither of them is used as a path.
+pub fn read_tabs_of(file: File, name: &str, extension: &str) -> Result<Vec<Tab>> {
+    let name = name.to_owned();
+    let tabs = match extension.to_lowercase().as_str() {
+        "xlsx" | "xlsm" => excel::read_xlsx(check(file)?)?,
+        "xls" => excel::read_xls(check(file)?)?,
+        "csv" | "txt" => vec![text::read_csv(name, bytes(file)?, None)?],
+        "tsv" => vec![text::read_csv(name, bytes(file)?, Some(b'\t'))?],
         "json" => {
-            let records = match serde_json::from_str(&text::decode(bytes(path)?)?)? {
+            let records = match serde_json::from_str(&text::decode(bytes(file)?)?)? {
                 Json::Array(records) => records,
                 record @ Json::Object(_) => vec![record],
                 _ => return Err(content("the file must contain an array of objects")),
@@ -62,7 +70,7 @@ pub fn read_tabs(path: &Path) -> Result<Vec<Tab>> {
         }
         "jsonl" | "ndjson" => {
             let mut records = Vec::new();
-            for (i, line) in open(path)?.take(MAX_FILE).lines().enumerate() {
+            for (i, line) in check(file)?.take(Limits::now().file).lines().enumerate() {
                 let line = line?;
                 if !line.trim().is_empty() {
                     let record = serde_json::from_str(&line);
@@ -89,24 +97,24 @@ fn content(text: &str) -> Error {
     Error::Content(text.to_owned())
 }
 
-fn open(path: &Path) -> Result<BufReader<File>> {
-    let file = File::open(path)?;
+fn check(file: File) -> Result<BufReader<File>> {
     let info = file.metadata()?;
     // A device or a pipe can give data without an end.
     if !info.is_file() {
         return Err(content("this is not a normal file"));
     }
-    if info.len() > MAX_FILE {
-        let limit = MAX_FILE >> 20;
+    let most = Limits::now().file;
+    if info.len() > most {
+        let limit = most >> 20;
         return Err(Error::Content(format!("the file is larger than {limit} MiB, split it first")));
     }
     Ok(BufReader::new(file))
 }
 
-fn bytes(path: &Path) -> Result<Vec<u8>> {
+fn bytes(file: File) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     // The file can grow after the check.
-    open(path)?.take(MAX_FILE).read_to_end(&mut bytes)?;
+    check(file)?.take(Limits::now().file).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
