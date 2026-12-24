@@ -64,9 +64,10 @@ read the record again and decide. `expected` works in `/v1/write` and in the too
 [an agent](mcp.md#change-a-record-only-when-it-is-still-the-same), and not in `/v1/load`.
 [The contract](api/README.md#a-change-only-when-the-record-is-still-the-same) has all rules.
 
-The client for [JavaScript and TypeScript](sdk/javascript.md#change-a-record-without-a-lost-change) has `edit`, which
-does these steps for you: it reads, runs your function and writes with `expected`. When one of the fields changed in the
-meantime, it starts again, with at most 5 runs in total.
+The clients for [JavaScript and TypeScript](sdk/javascript.md#change-a-record-without-a-lost-change),
+[Go](sdk/go.md#change-a-record-without-a-lost-change) and [Java](sdk/java.md#change-a-record-without-a-lost-change) have
+`edit` (`Edit` in Go), which does these steps for you: it reads, runs your function and writes with `expected`. When one
+of the fields changed in the meantime, it starts again, with at most 5 runs in total.
 
 This request is an example of the form. The demo shop has no collection `bills`, and no test runs this exact text. Tests
 send similar requests to the server, one after the other.

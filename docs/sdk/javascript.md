@@ -72,6 +72,7 @@ Two programs can read the same record, calculate and write. Then the later write
   anything else outside of the database.
 - Name each field that the function uses. `edit` does not notice a change of another field.
 - After the 5th run without success, you get an error, and nothing is saved.
+- All runs together have the time limit of one call. This is 45 s, unless you set another one.
 - When no answer to the write arrives, `edit` stops and does not run the function again. The change can be saved or not,
   so look at the data first.
 
