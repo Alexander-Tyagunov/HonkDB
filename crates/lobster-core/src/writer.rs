@@ -368,6 +368,13 @@ impl<'s> Writer<'s> {
                         let error = "a record that you cannot read links to a deleted record";
                         return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
                     }
+                    if self.is_added(self.catalog.position(&name)?, id) {
+                        // Only a trigger can make this link, and the client must not learn the id.
+                        let from = self.name_of(c, from_id);
+                        let error =
+                            format!("{from} links to a new record of {name} that is deleted");
+                        return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
+                    }
                     return Err(self.missing_link(c, from_id, &name, id).into());
                 }
             }
