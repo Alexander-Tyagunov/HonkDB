@@ -170,9 +170,11 @@ export class Workspace {
     this.title.textContent = "No collections yet";
     // It stops like a screen, when another one replaces it.
     this.#screen = new Scene();
+    const ways = make("div", { className: "tools" },
+      button({ name: "import", text: "Import a file", look: "main" }, () => this.#import()));
+    if (canMake(this.#schema)) ways.append(button({ name: "plus", text: "New collection", look: "quiet" }, () => this.#make()));
     this.content.replaceChildren(make("div", { className: "empty" }, this.#screen.element,
-      make("p", { textContent: "This database has no collection that you can see." }),
-      button({ name: "import", text: "Import a file", look: "main" }, () => this.#import())));
+      make("p", { textContent: "This database has no collection that you can see." }), ways));
   }
 
   #put(screen, title, current) {
