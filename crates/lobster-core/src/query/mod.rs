@@ -122,6 +122,8 @@ pub(crate) fn run(
     mut sink: Option<&mut dyn RowSink>,
 ) -> Result<QueryResult> {
     let start = Instant::now();
+    // The time to read the query and to build its patterns counts too.
+    let budget = budget::Budget::new(options);
     let query = parser::parse(text, &options.params)?;
     let zone = options.zone.map_or_else(|| snapshot.catalog().zone(), Ok)?;
     let limits = snapshot.limits.as_ref();
@@ -142,6 +144,17 @@ pub(crate) fn run(
         // It is the first filter, so no other expression sees a record that it refuses.
         bound.stages.insert(0, bind::Stage::Filter(condition.filter(zone)));
     }
+    let mut work = budget::Work::new(budget.clone());
+    let mut patterns = bound.pattern_memory();
+    if let Some(limits) = limits {
+        let others = bound.linked.iter().chain(bound.reverse.iter().map(|(c, _)| c));
+        let conditions = others.filter_map(|c| limits.condition(c));
+        patterns += conditions.map(Formula::pattern_memory).sum::<usize>();
+    }
+    if patterns > 0 {
+        work.budget.take_patterns(patterns)?;
+        work.budget.look()?;
+    }
     let trees =
         bound.linked.iter().map(|c| Ok((*c, snapshot.records(c)?))).collect::<Result<_>>()?;
     let reverse = bound.reverse.iter().map(|(c, field)| snapshot.tree(&c.index_tree(*field)));
@@ -150,8 +163,7 @@ pub(crate) fn run(
         let from = bound.reverse.iter().map(|(c, _)| Ok((*c, snapshot.records(c)?)));
         links.limits = Some((limits, from.collect::<Result<_>>()?));
     }
-    *links.budget.get_mut() = budget::Budget::new(options);
-    let mut work = budget::Work::new(options);
+    *links.budget.get_mut() = budget;
     if let Some(moment) = &bound.moment {
         links.past = Some(past::Past::read(snapshot, &bound, moment, &mut work.budget)?);
     }

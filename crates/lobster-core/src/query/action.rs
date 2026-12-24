@@ -296,11 +296,12 @@ impl Action {
         limit: usize,
         options: &QueryOptions,
     ) -> crate::Result<Write> {
+        let budget = Budget::new(options);
         let BoundAction { target, values, records } = self.bind(catalog, zone, event)?;
         let name = target.name.clone();
         let Some(mut records) = records else {
-            let end = Deadline::within(options.timeout);
-            let (row, links) = (NewRecord { id: 0, values: &[] }, no_links_until(zone, end));
+            let links = no_links_until(zone, budget.deadline);
+            let row = NewRecord { id: 0, values: &[] };
             let one = |(f, expr): (usize, Expr)| {
                 let value = expr.eval(&row, &links)?.into_owned();
                 Ok((f, target.fields[f].take(value, zone)?))
@@ -312,8 +313,9 @@ impl Action {
         let trees = trees.collect::<crate::Result<_>>()?;
         let reverse = records.reverse.iter().map(|(c, field)| view.tree(&c.index_tree(*field)));
         let mut links = Links::new(trees, reverse.collect::<crate::Result<_>>()?, zone);
-        *links.budget.get_mut() = Budget::new(options);
-        let mut work = Work::new(options);
+        let mut work = Work::new(budget.clone());
+        work.budget.take_patterns(records.pattern_memory())?;
+        *links.budget.get_mut() = budget;
         let (access, _) = plan::plan(view, &mut records, &links, &mut work)?;
         let filters: Vec<Expr> = records
             .stages

@@ -304,9 +304,19 @@ impl Snapshot {
 
     /// The bytes of a record, or `None` when it does not exist for this client.
     pub(crate) fn stored(&self, collection: &Collection, id: u64) -> Result<Option<Bytes>> {
+        self.stored_until(collection, id, Deadline::for_one_record())
+    }
+
+    /// The same, when the condition of a role must stop at a time.
+    pub(crate) fn stored_until(
+        &self,
+        collection: &Collection,
+        id: u64,
+        end: Deadline,
+    ) -> Result<Option<Bytes>> {
         let bytes = self.records(collection)?.get(&keys::record(id))?;
         if let (Some(limits), Some(bytes)) = (&self.limits, &bytes)
-            && !limits.shows(collection, id, bytes, Deadline::NONE)?
+            && !limits.shows(collection, id, bytes, end)?
         {
             return Ok(None);
         }

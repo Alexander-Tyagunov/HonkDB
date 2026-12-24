@@ -418,7 +418,8 @@ impl Changes {
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
-                let old = if is_old { before.full_record(collection, *id)? } else { None };
+                let old =
+                    if is_old { writer.full_record_before(before, collection, *id)? } else { None };
                 let mut new = writer.full_record(collection, *id)?;
                 if old.is_none() && new.is_none() {
                     continue;

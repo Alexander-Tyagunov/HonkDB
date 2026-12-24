@@ -22,8 +22,6 @@ use crate::record::{Reader, stored_text_is};
 use crate::roles::Limits;
 use crate::{Choices, Collection, Decimal, Result, Value, Zone, keys};
 
-/// A pattern can need 10 ms for a text of this many bytes, so each such text looks at the clock.
-const LONG_TEXT: usize = 1 << 10;
 /// Linked records to keep in memory during one query.
 const MAX_LINKS: usize = 1 << 16;
 /// The most bytes of linked records to keep in memory.
@@ -140,7 +138,7 @@ impl<'s> Links<'s> {
                 let mut range = index.range(&start, end.as_deref(), Direction::Forward)?;
                 let mut found = false;
                 while !found && let Some(entry) = range.next_entry()? {
-                    self.budget.borrow_mut().step()?;
+                    self.budget.borrow().look()?;
                     let from = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
                     let bytes = records.get(&keys::record(from))?.ok_or_else(damaged_schema)?;
                     found = limits.shows(collection, from, &bytes, self.end())?;
@@ -176,10 +174,11 @@ impl<'s> Links<'s> {
             None => records.get(&keys::record(id as u64))?,
         };
         let mut found = found;
-        if let (Some((limits, _)), Some(bytes)) = (&self.limits, &found)
-            && !limits.shows(collection, id as u64, bytes, self.end())?
-        {
-            found = None;
+        if let (Some((limits, _)), Some(bytes)) = (&self.limits, &found) {
+            self.budget.borrow().look()?;
+            if !limits.shows(collection, id as u64, bytes, self.end())? {
+                found = None;
+            }
         }
         let found = found.map(Rc::new);
         let mut cache = self.cache.borrow_mut();
@@ -224,10 +223,8 @@ impl Expr {
             }
             Self::Matches(inner, pattern) => {
                 let value = inner.eval(row, links)?;
-                if let Value::Str(text) = &value
-                    && text.len() > LONG_TEXT
-                {
-                    links.budget.borrow().look()?;
+                if let Value::Str(text) | Value::Choice(_, text) = &value {
+                    links.budget.borrow_mut().read(text.len())?;
                 }
                 Value::Bool(matches(&value, pattern)?)
             }
@@ -236,9 +233,11 @@ impl Expr {
                 move_date(*step, &date.eval(row, links)?, &n.eval(row, links)?, links.zone)?
             }
             Self::InZone(inner, zone) => {
-                let mut own = no_links(*zone);
-                own.budget = links.budget.clone();
-                Value::Bool(inner.is_true(row, &own)?)
+                let own = no_links(*zone);
+                own.budget.swap(&links.budget);
+                let result = inner.is_true(row, &own);
+                own.budget.swap(&links.budget);
+                Value::Bool(result?)
             }
             Self::OrHidden(inner) => Value::Bool(match inner.is_true(row, links) {
                 // Without time, nobody knows the answer, and the query must not go on.
@@ -301,6 +300,23 @@ impl Expr {
             Self::Binary(_, l, r) | Self::Move(_, l, r) => {
                 l.columns(visit);
                 r.columns(visit);
+            }
+        }
+    }
+
+    /// The most bytes that the patterns in the expression use.
+    pub(super) fn pattern_memory(&self) -> usize {
+        match self {
+            Self::Const(_) | Self::Column(..) | Self::Has(_) => 0,
+            Self::Matches(e, pattern) => e.pattern_memory().saturating_add(pattern.memory()),
+            Self::Not(e)
+            | Self::Negate(e)
+            | Self::In(e, _)
+            | Self::Call(_, e)
+            | Self::InZone(e, _)
+            | Self::OrHidden(e) => e.pattern_memory(),
+            Self::Binary(_, l, r) | Self::Move(_, l, r) => {
+                l.pattern_memory().saturating_add(r.pattern_memory())
             }
         }
     }

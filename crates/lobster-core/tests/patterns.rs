@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use common::TestDb;
@@ -99,6 +101,44 @@ fn a_pattern_keeps_its_backslashes() {
 }
 
 #[test]
+fn only_a_text_or_a_parameter_can_follow_matches() {
+    let test = people("pattern-brackets");
+    // In brackets, `\d` would become `d` and nobody would see it.
+    let conditions = [
+        r#"code matches ("\d+")"#,
+        r#"code matches (("\d+"))"#,
+        r#"code matches name"#,
+        r#"code matches lower("\d+")"#,
+        r#"code matches -"\d+""#,
+    ];
+    for condition in conditions {
+        let is_right = |error: String| assert!(error.contains("needs a pattern"), "{error}");
+        is_right(test.error(&format!("people | where {condition}")));
+        is_right(test.error(&format!("people | select x = not {condition}")));
+        let mut writer = test.db.write().unwrap();
+        let check = Check { condition: condition.into(), message: None };
+        is_right(writer.set_checks("people", vec![check]).unwrap_err().to_string());
+        let computed = Computed { name: "x".into(), expression: condition.into() };
+        is_right(writer.set_computed("people", vec![computed]).unwrap_err().to_string());
+        let rule = format!("read people where not {condition}");
+        let role = Role { name: "some".into(), rule };
+        is_right(writer.set_roles(vec![role]).unwrap_err().to_string());
+        let rule =
+            format!("on update when {condition} do update people where id = 1 set name = code");
+        let trigger = Trigger { name: "x".into(), rule };
+        is_right(writer.set_triggers("people", vec![trigger]).unwrap_err().to_string());
+    }
+    for (wrong, value) in [("($p)", serde_json::json!("a")), ("$p", serde_json::json!(["a"]))] {
+        let json = serde_json::Map::from_iter([("p".to_owned(), value)]);
+        let params = Params::from_json(&json, Zone::UTC).unwrap();
+        let options = QueryOptions { params, ..QueryOptions::default() };
+        let query = format!("people | where code matches {wrong}");
+        let error = test.db.query(&query, &options).unwrap_err().to_string();
+        assert!(error.contains("needs a pattern"), "{error}");
+    }
+}
+
+#[test]
 fn a_field_can_have_the_name_matches() {
     let test = TestDb::new("matches-field");
     let mut writer = test.db.write().unwrap();
@@ -185,6 +225,133 @@ fn a_slow_pattern_obeys_the_time_of_the_query() {
     }
     // `not` must not find a text that nobody tested.
     assert!(test.error(r#"texts | where not text matches "b""#).contains("too long"));
+}
+
+/// Twenty different slow patterns, each on `text`.
+fn slow_conditions(text: &str) -> String {
+    let one = |i: usize| format!(r"not {text} matches '(.*[a-m].{{12,{}}}){{3}}\d'", 40 + i);
+    (0..20).map(one).collect::<Vec<_>>().join(" and ")
+}
+
+/// Records with 1000 bytes each.
+fn short_texts(name: &str) -> TestDb {
+    let test = TestDb::new(name);
+    let mut writer = test.db.write().unwrap();
+    writer.create_collection("texts", vec![Field::new("text", Type::String)]).unwrap();
+    let text = slow_text();
+    for i in 0..250 {
+        let part = &text[i * 200..i * 200 + 1000];
+        writer.insert("texts", None, &[Value::Str(part.into())]).unwrap();
+    }
+    writer.commit().unwrap();
+    test
+}
+
+#[test]
+fn many_short_texts_obey_the_time_too() {
+    let test = short_texts("short-texts");
+    let limit = Duration::from_millis(200);
+    let options = QueryOptions { timeout: Some(limit), ..QueryOptions::default() };
+    let within = |start: Instant| {
+        // A debug build is slow. Without a look at the clock, it needs much more.
+        assert!(start.elapsed() < limit + Duration::from_secs(4), "{:?}", start.elapsed());
+    };
+    let start = Instant::now();
+    let query = format!("texts | where {} | agg count()", slow_conditions("text"));
+    assert!(is_timeout(&test.db.query(&query, &options).unwrap_err()));
+    within(start);
+
+    // The flag that stops a query works in the same places.
+    let start = Instant::now();
+    let cancel = Arc::new(AtomicBool::new(true));
+    let options = QueryOptions { cancel: Some(cancel), ..QueryOptions::default() };
+    let error = test.db.query(&query, &options).unwrap_err();
+    assert!(matches!(&error, Error::Input(e) if e.code == ErrorCode::Canceled), "{error}");
+    within(start);
+
+    let start = Instant::now();
+    let mut writer = test.db.write().unwrap();
+    writer.limit_rules(limit);
+    let check = Check { condition: slow_conditions("text"), message: None };
+    writer.set_checks("texts", vec![check]).unwrap();
+    assert!(is_timeout(&writer.commit().unwrap_err()));
+    within(start);
+}
+
+#[test]
+fn a_pattern_on_a_fixed_text_obeys_the_time() {
+    let test = people("fixed-text");
+    let json = serde_json::json!({ "text": slow_text() });
+    let params = Params::from_json(json.as_object().unwrap(), Zone::UTC).unwrap();
+    let limit = Duration::from_millis(100);
+    let options = QueryOptions { params, timeout: Some(limit), ..QueryOptions::default() };
+    let query = format!("people | where {}", slow_conditions("$text"));
+    assert!(is_timeout(&test.db.query(&query, &options).unwrap_err()));
+
+    // The values of the record are fixed for a trigger.
+    let mut writer = test.db.write().unwrap();
+    let rule = format!(
+        "on update when {} do update people where id = 2 set name = 'x'",
+        slow_conditions("name")
+    );
+    writer.set_triggers("people", vec![Trigger { name: "slow".into(), rule }]).unwrap();
+    writer.commit().unwrap();
+    let mut writer = test.db.write().unwrap();
+    writer.limit_triggers(limit);
+    let error = writer.update("people", 1, &[(0, Value::Str(slow_text().into()))]).unwrap_err();
+    assert!(error.to_string().contains("time") || is_timeout(&error), "{error}");
+}
+
+#[test]
+fn a_dry_run_reads_records_in_the_time_of_the_rules() {
+    let test = TestDb::new("slow-dry-run");
+    let mut writer = test.db.write().unwrap();
+    writer.create_collection("texts", vec![Field::new("text", Type::String)]).unwrap();
+    writer.insert("texts", None, &[Value::Str(slow_text()[..1000].into())]).unwrap();
+    let expression = format!("text matches '{SLOW}'");
+    writer.set_computed("texts", vec![Computed { name: "slow".into(), expression }]).unwrap();
+    writer.commit().unwrap();
+    for is_before in [true, false] {
+        let result = test.db.dry_run(|before, writer| {
+            writer.limit_rules(Duration::from_millis(100));
+            for _ in 0..100_000 {
+                if is_before {
+                    writer.full_record_before(before, "texts", 1)?;
+                } else {
+                    writer.full_record("texts", 1)?;
+                }
+            }
+            Ok(())
+        });
+        assert!(is_timeout(&result.unwrap_err()));
+    }
+}
+
+#[test]
+fn patterns_use_the_memory_of_the_query() {
+    let test = people("pattern-memory");
+    let mut writer = test.db.write().unwrap();
+    let rule = r#"read people where name matches ".*" and not name matches "X.*""#.to_owned();
+    writer.set_roles(vec![Role { name: "some".into(), rule }]).unwrap();
+    writer.commit().unwrap();
+    let options = QueryOptions { max_memory: 4 << 20, ..QueryOptions::default() };
+    let all = test.db.read().unwrap();
+    let access = Access { role: "some".into(), user: "me".into() };
+    let some = test.db.read_as(Some(&access)).unwrap();
+    let query =
+        |n: usize| format!("people | where {}", vec![r#"code matches "a""#; n].join(" or "));
+    assert!(all.query(&query(3), &options).is_ok());
+    assert!(some.query(&query(1), &options).is_ok());
+    // The patterns of the role count too, also for a linked record.
+    for (view, query) in [
+        (&all, query(4)),
+        (&some, query(2)),
+        (&some, r#"people | where boss.code matches "a" or code matches "a""#.to_owned()),
+    ] {
+        let error = view.query(&query, &options).unwrap_err();
+        assert!(matches!(&error, Error::Input(e) if e.code == ErrorCode::QueryTooLarge), "{error}");
+        assert!(error.to_string().contains("patterns"), "{error}");
+    }
 }
 
 #[test]

@@ -58,6 +58,11 @@ impl Formula {
         if zone == self.1 { condition } else { Expr::InZone(Box::new(condition), self.1) }
     }
 
+    /// The most bytes that its patterns use.
+    pub(super) fn pattern_memory(&self) -> usize {
+        self.0.pattern_memory()
+    }
+
     /// The value of a computed field, and its type.
     pub(crate) fn computed(
         catalog: &Catalog,
@@ -112,7 +117,7 @@ impl Formula {
         found
     }
 
-    /// Only a text of more than 1 KiB for a pattern looks at `end`: other work is short.
+    /// Only patterns look at `end`: other work is short.
     pub(crate) fn is_true(
         &self,
         id: u64,

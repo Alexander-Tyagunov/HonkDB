@@ -2,8 +2,9 @@
 
 use super::action::Event;
 use super::ast::{self, BinaryOp, ExprKind, Literal, Name, Span};
-use super::expr::{Expr, Hop, matches};
+use super::expr::{Expr, Hop};
 use super::functions::{self, Step, move_date};
+use super::parser::no_pattern;
 use super::past::{self, Moment};
 use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::InputError;
@@ -53,6 +54,25 @@ pub(crate) struct Agg {
     pub(crate) func: AggFunc,
     /// The argument. `count()` has none.
     pub(crate) arg: Option<Expr>,
+}
+
+impl Bound<'_> {
+    /// The most bytes that the patterns in the stages use.
+    pub(super) fn pattern_memory(&self) -> usize {
+        let of = |stage: &Stage| -> usize {
+            match stage {
+                Stage::Filter(expr) => expr.pattern_memory(),
+                Stage::Project(all) => all.iter().map(Expr::pattern_memory).sum(),
+                Stage::Sort(keys) => keys.iter().map(|(expr, _)| expr.pattern_memory()).sum(),
+                Stage::Take(_) | Stage::Skip(_) => 0,
+                Stage::Aggregate { keys, aggs } => {
+                    let args = aggs.iter().filter_map(|agg| agg.arg.as_ref());
+                    keys.iter().chain(args).map(Expr::pattern_memory).sum()
+                }
+            }
+        };
+        self.stages.iter().map(of).sum()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -372,12 +392,8 @@ impl<'c> Binder<'c> {
             let place = place.map(|p| at.start + 1 + p.start..at.start + 1 + p.end);
             InputError { span: Some(place.unwrap_or_else(|| at.clone())), ..error }
         })?;
-        let expr = match left.0 {
-            Expr::Const(value) => Expr::Const(Value::Bool(
-                matches(&value, &pattern).map_err(|error| error.at(span.clone()))?,
-            )),
-            left => Expr::Matches(Box::new(left), pattern),
-        };
+        // Also a fixed text waits for the calculation, because only that has a time limit.
+        let expr = Expr::Matches(Box::new(left.0), pattern);
         Ok((expr, Some(Type::Bool)))
     }
 
@@ -625,10 +641,4 @@ fn quote_hint(error: InputError, expr: &ast::Expr) -> InputError {
         }
         _ => error,
     }
-}
-
-fn no_pattern(at: &Span) -> InputError {
-    InputError::new("matches needs a pattern in quotes")
-        .hint("for example: code matches \"[A-Z]{2}\\d+\"")
-        .at(at.clone())
 }

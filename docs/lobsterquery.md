@@ -111,8 +111,9 @@ expression.
 - Null has no form, so `phone matches ".*"` is false for it. A choice uses the text of its name.
 - Look-ahead, look-behind, back-references and `\p{...}` do not exist. Without them, the time for a value
   grows only with its length and with the size of the pattern.
-- A pattern has at most 1000 bytes and is a text in the query or a parameter. A query can use 20
-  patterns. A text of more than 64 KiB gives an error, because `not` would make a "no" true.
+- A pattern has at most 1000 bytes. It is a text in quotes or a parameter, directly after `matches` and
+  without brackets. A query can use 20 patterns, and each one counts as 1 to 2 MiB of its memory.
+  A text of more than 64 KiB gives an error, because `not` would make a "no" true.
 - `lobster pattern '[A-Z]{2}-\d+' DE-1` explains a pattern and tries it, also on all values of a field.
 - A pattern uses no index. Put a filter with an index before it.
 

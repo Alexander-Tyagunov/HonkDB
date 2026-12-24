@@ -247,6 +247,11 @@ impl Parser {
             };
             self.count_operator()?;
             self.at += 1;
+            if op == BinaryOp::Matches && !matches!(self.peek(), Token::Text(_) | Token::Value(_)) {
+                // The lexer keeps the backslashes only in a text directly after the word, and the
+                // limit for patterns counts only these texts.
+                return Err(no_pattern(&self.span()));
+            }
             let right = self.binary(level + 1)?;
             if matches!(op, BinaryOp::And | BinaryOp::Or) {
                 let mut all = vec![left, right];
@@ -523,6 +528,12 @@ fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
         let error = InputError::new(format!("the number {digits} is too large"));
         error.public("a number is too large").at(span.clone())
     })
+}
+
+pub(super) fn no_pattern(at: &Span) -> InputError {
+    InputError::new("matches needs a pattern in quotes directly after it")
+        .hint("for example: code matches \"[A-Z]{2}\\d+\"")
+        .at(at.clone())
 }
 
 #[cfg(test)]

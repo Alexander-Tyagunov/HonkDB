@@ -68,7 +68,8 @@ impl Snapshot {
         let fields = collection.fields.iter();
         let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
         let values = values.collect::<Result<Vec<_>>>()?;
-        formulas.iter().map(|(formula, _)| formula.value(id, &values, Deadline::NONE)).collect()
+        let end = Deadline::for_one_record();
+        formulas.iter().map(|(formula, _)| formula.value(id, &values, end)).collect()
     }
 }
 

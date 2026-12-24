@@ -102,6 +102,11 @@ impl Pattern {
         &self.text
     }
 
+    /// The most bytes that the pattern and its search use together.
+    pub(crate) fn memory(&self) -> usize {
+        self.regex.memory_usage() + MAX_CACHE + MAX_BUILT
+    }
+
     /// Returns `true` when the complete value fits. A value that is too long is an error and not
     /// `false`, because `not` would make it true.
     pub fn fits(&self, value: &str) -> Result<bool, InputError> {
@@ -503,6 +508,26 @@ mod tests {
             assert_eq!(error.span, Some(place), "{text}: {error}");
         }
         assert!(Pattern::new(r"\p{L}").is_err());
+    }
+
+    #[test]
+    fn a_search_uses_only_the_memory_that_a_query_counts() {
+        let mut random = 1_u32;
+        let mut letter = || {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            char::from(b'a' + (random >> 24) as u8 % 26)
+        };
+        let text: String = (0..20_000).map(|_| letter()).collect();
+        for pattern in
+            ["a", ".*", r"(.*[a-m].{12,60}){3}\d", r".*\b(\w{1,80} ?){1,9}x", "(a|b)*c[a-z]{900}"]
+        {
+            let pattern = Pattern::new(pattern).unwrap();
+            let mut cache = pattern.regex.create_cache();
+            let input = regex_automata::Input::new(&text);
+            pattern.regex.search_half_with(&mut cache, &input);
+            let used = pattern.regex.memory_usage() + cache.memory_usage();
+            assert!(used <= pattern.memory(), "{}: {used} {}", pattern.text, pattern.memory());
+        }
     }
 
     #[test]
