@@ -15,12 +15,35 @@ lobster demo shop.lobster
 lobster serve shop.lobster
 ```
 
-The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the
-same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, the
-server does not start. On a computer without IPv6, the log says so. If IPv6 comes
-later, the server takes that address too, or stops. Use the address and not the name `localhost`. While the server
-runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
-running requests first.
+The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the same port
+on `[::1]`, the address of this computer in IPv6. If another program has the port on one of the two, or answers there,
+the server does not start, see [Problems](problems.md#the-server-does-not-start). On a computer without IPv6, it uses
+the first address alone, and the log says so. If IPv6 comes later, the server takes that address too, or stops. In a
+client, write the literal address, such as `127.0.0.1`.
+
+While the server runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the running
+requests first.
+
+### A socket and no port
+
+On Linux and macOS, the server can use a Unix socket:
+
+```bash
+lobster serve shop.lobster --socket ~/.lobster-run
+```
+
+The socket is the file `lobster.sock` in this folder. The server then has a port only when you add `--listen` too.
+
+A port does not tell a client which program answers. While your server does not run, another user of the same computer can take
+the port and wait for a token. Only programs of your own user can use the socket, and a client can check the user of the
+server before it sends a token. Use the socket when other people have an account on the computer.
+
+- The server makes the folder when it is not there. A folder that other users can open, that belongs to another user or that is a link is an error.
+- The server closes a connection of another user without an answer. This is also so for `root`.
+- After a crash, the next server removes the old socket. It never removes another kind of file, and never a socket on which a program answers.
+- The name for `Host` is `lobster.sock`. The API, the tokens and the limits are the same as with a port.
+- The path of the socket can have at most 103 bytes.
+- With `--socket` and `--listen` together, 64 connections are only for the socket, and 448 for the port.
 
 ## Tokens
 
@@ -43,9 +66,11 @@ The command says "This is the only time that you see this token:" and shows no t
 file exists already, the command prints nothing, stops with an error, makes no token and leaves the file as it is.
 
 ```bash
-curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"
 ```
 
+- `-q` must be the first option. Then `curl` does not read the file `.curlrc`, whose settings could write the token to
+  another file.
 - `--noproxy 127.0.0.1` is necessary when your computer uses a proxy. Without it, `curl` sends also this request to the
   proxy, with the token in clear text.
 - A token with the role `read` reads the complete database. For less, use a role of the database, see below.
@@ -104,6 +129,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | --- | --- | --- | --- |
 | `GET /v1/info` | read | | the version of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
+| `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
@@ -116,7 +142,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /readyz` | | | `ok` when it can answer queries |
 
 ```bash
-curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.lobster/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.lobster/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
 ```
 
 ### Values in a query
@@ -159,74 +185,8 @@ It shows at most 100 records or 256 KiB, and `more` counts the others. Ids and a
 numbers can be different later if another client writes first. Other writes wait during a dry run. A
 schema change is checked, but its effect on existing records is not in the list.
 
-`create_collection`, `create_index`, `set_rules`, `set_choices`, `set_numbers` and
-`set_currency` change the schema:
-
-```json
-{"changes": [
-  {"op": "create_collection", "collection": "users", "fields": [
-    {"name": "email", "type": "string", "required": true, "unique": true},
-    {"name": "plan", "type": "string", "default": "free"},
-    {"name": "joined", "type": "date", "default": "today()"}
-  ]},
-  {"op": "set_rules", "collection": "products", "field": "name", "required": true}
-]}
-```
-
-- `required` refuses null. `unique` refuses a value that another record has, and it makes an index.
-  Records without a value do not conflict.
-- A new record without a field gets its `default`, and the answer shows these values. A null that you
-  write stays null.
-- `set_rules` replaces all rules of the field. If records break the new rule, nothing changes, and the
-  error gives their number and the first ids.
-- `"type": "choice [draft, sent, paid]"` accepts only these texts. A sort uses the order of the list.
-- `set_choices` changes the list, or gives a list to a text field. `choices` is the complete new list.
-  `replace` gives a new choice, or null, for each old one that is not in the list:
-  `{"op": "set_choices", "collection": "bills", "field": "status", "choices": ["open", "paid"], "replace": {"draft": "open"}}`.
-  If a record has a value without a place in the list, nothing changes, and the error names the value.
-- `"auto": "INV-{year}-{0000}"` gives each new record of a string field the next number, and the answer
-  shows it. The numbers start again each year, or each month with `{month}`. A write that fails leaves
-  no gap. Nobody can write or change a number, and a record that has one cannot be deleted.
-- `set_numbers` starts this for an existing field, after the highest number in its records:
-  `{"op": "set_numbers", "collection": "bills", "field": "number", "auto": "INV-{year}-{0000}"}`. Without
-  `auto`, it stops the numbers. Then a client with a `write` token can change and delete the records.
-- `"type": "money EUR"` is an exact amount. An amount with more digits than the currency has is an error.
-  `{"op": "set_currency", "collection": "bills", "field": "total", "currency": "EUR"}` changes a decimal
-  field to this type.
-- `"type": "file"` stores a file such as a PDF or a photo. A small one can be in the record:
-  `{"name": "a.pdf", "content": "<base64>"}` or `{"name": "a.txt", "text": "..."}`. For a large one, see
-  [files](#files). An update without the field keeps its file, and null removes it.
-- `checks` are conditions for each record, written as after `where`:
-  `{"op": "set_checks", "collection": "bills", "checks": [{"condition": "total >= 0", "message": "the total cannot be negative"}]}`.
-  `set_checks` replaces all of them, and `create_collection` also takes `checks`. A check uses only the
-  fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null: write
-  `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
-- `default_expression` calculates a default from the other fields of a new record:
-  `{"op": "set_rules", "collection": "bills", "field": "due", "default_expression": "issued + 14"}`. It
-  can use `today()`, and stored fields that are not calculated themselves. A later change of `issued`
-  does not change `due`. The answer to the insert has the value.
-- `computed` are fields that a query computes, and nobody can write them:
-  `{"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}`.
-  `set_computed` replaces all of them, and `create_collection` also takes `computed`. The expression
-  uses only stored fields of its record.
-- `{"op": "set_time_zone", "zone": "Europe/Berlin"}` sets the time zone of the database. It decides when a
-  day starts, for `today()`, for the months of a report and for the year in automatic numbers. Saved
-  times do not change. The rules of all zones are in the program: it never reads those of the computer.
-- `unique_together` are groups of fields. Two records cannot have the same values in all fields of a
-  group: `{"op": "set_unique_together", "collection": "budgets", "unique_together": [["customer", "month"]]}`.
-  This replaces all groups, and `create_collection` also takes `unique_together`. A record with an
-  empty field in the group does not conflict.
-- `triggers` are writes that follow a write, see [lobsterquery.md](lobsterquery.md#triggers):
-  `{"op": "set_triggers", "collection": "orders", "triggers": [{"name": "pay", "rule": "on update when …"}]}`.
-  Only a token with the role admin can save them. The answer has `triggers` with what they did.
-- `schedules` are writes at planned times, see [lobsterquery.md](lobsterquery.md#scheduled-actions):
-  `{"op": "set_schedules", "schedules": [{"name": "late", "rule": "every day at 09:00 do …"}]}`. It replaces
-  all of them, and only a token with the role admin can save them. The log has a line for each run, and
-  `/metrics` has `lobster_schedule_runs_total`.
-- `roles` limit clients to some records, see [Tokens](#tokens):
-  `{"op": "set_roles", "roles": [{"name": "sales", "rule": "write orders where owner = me()"}]}`. It replaces all
-  of them, and only a token with the role admin can save them.
-- The server checks `unique` after the last change in the list, so two records can exchange a value.
+The same request changes the schema: `create_collection`, `create_index`, and operations for rules, choices, automatic
+numbers, checks and computed fields. [Fields and rules](fields.md) shows each of them.
 
 An error has a code for programs, a message, and often a hint:
 `{"error": {"code": "not_unique", "message": "...", "hint": "..."}}`. [The contract](api/README.md#errors) lists all
@@ -261,11 +221,11 @@ second token for it, which ends after one day:
 Send the bytes, and get them back with the token that only reads:
 
 ```bash
-curl --noproxy 127.0.0.1 -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H "Lobster-File-Name: invoice.pdf" -H @"$HOME/.lobster/shop-write.header"
+curl -q --noproxy 127.0.0.1 -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H "Lobster-File-Name: invoice.pdf" -H @"$HOME/.lobster/shop-write.header"
 ```
 
 ```bash
-curl --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H @"$HOME/.lobster/shop.header"
+curl -q --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H @"$HOME/.lobster/shop.header"
 ```
 
 When you are done, stop the second token and delete its file:
@@ -280,7 +240,8 @@ and `%`, needs its `%` code as UTF-8. The ending of the name gives the media typ
 name, so treat a file as you treat one from an e-mail. The answer always is a download of the type
 `application/octet-stream`, also for HTML and SVG.
 
-An agent has the tool `read_file` for files up to 256 KiB. Without a server, use
+An agent has the tool `read_file` for files up to 256 KiB. A long file comes in parts, and each part fits into an answer
+of 40,000 bytes, see [the tools of the MCP server](mcp.md#tools). Without a server, use
 `lobster file put DB bills 7 scan invoice.pdf` and `lobster file get DB bills 7 scan copy.pdf`.
 
 ## History and undo
@@ -332,13 +293,59 @@ A purge does not change your backups. Free pages of the file can also have the v
 itself, so there is no port and no token. It only reads, unless you add `--allow-writes`, and `--role sales` limits it to a
 role of the database.
 
-When the server runs, an agent uses the address `/mcp` with a token. An agent with a `read` token does not see the
-tools `write` and `history`. The address belongs in your own configuration of the agent, and not in a file of a project that
-other people can change.
+[The MCP server](mcp.md) has the tools, the rights and the limits for both ways.
 
-- Give the agent a role with only the collections that it needs. A token with `--role read` reads the complete database.
-- An agent that can read your files can also read a token in them. So the role is the limit of what it can do.
-- If your computer uses a proxy, exclude `127.0.0.1` from it, or the agent sends the token to the proxy in clear text.
+When the server runs, an agent uses the address `/mcp` with a token. An agent with a `read` token does not see the
+tools `write` and `history`.
+
+### Claude Code with a server
+
+These steps are for Claude Code on the same computer as the server.
+
+**1. Make a role** with only the collections that the agent needs, see [Tokens](#tokens). This example uses the role
+`sales`. A token with `--role read` reads the complete database, so use it only for an agent that needs everything.
+
+**2. Write the token to a file** that only you can read, in the folder `~/.lobster` from [Tokens](#tokens):
+
+```bash
+(umask 077 && set -C && f=~/.lobster/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster token add shop.lobster claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
+```
+
+**3. Exclude the server from your proxy**, if your computer uses one. Without this step, Claude Code sends the token
+to the proxy in clear text. Do it in the terminal before you start Claude Code:
+
+```bash
+export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}${no_proxy:+,$no_proxy}" && export no_proxy="$NO_PROXY"
+```
+
+Many programs prefer the name in small letters, so this sets both. It keeps the names that either of them has now. To
+keep the setting, add this to the `settings.json` of Claude Code. It can replace the names that you have now, so write
+them there too, in both values:
+
+```json
+{"env": {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}}
+```
+
+**4. Add the server** to your own configuration:
+
+```bash
+claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7600/mcp","headersHelper":"cat ~/.lobster/shop.json"}'
+```
+
+- Do not put the server in the `.mcp.json` of a project. Each person who can change that file can send your token to
+  another server.
+- Read the `.mcp.json` of a project before you trust the project or approve its servers. A server there can run
+  commands on your computer, and such a command can read your token.
+- An agent that can read your files can also read the token. So the role is the limit of what it can do.
+- The token stops after 90 days, or after `--days N`. To stop it at once, use `lobster token remove shop.lobster
+  claude`, and then delete the file.
+- Use `http://` only for `127.0.0.1`. Another address needs [TLS](#open-it-to-other-computers).
+
+**What was tested:** these steps ran by hand, and not in an automated test, on macOS 27.2 with Claude Code 2.1.356.
+Claude Code connected and showed the tools. A complete run with queries used the same settings through `--mcp-config`,
+and not through `--scope local`. A proxy was tried only with `NO_PROXY` as `127.0.0.1,localhost` alone. The
+line that sets both names did not run in this form, and nobody tested `no_proxy` in Claude Code. Nobody tried the steps
+on Linux, on Windows or with other agents.
 
 ## Open it to other computers
 
@@ -353,16 +360,18 @@ same computer adds TLS, keep the address `127.0.0.1`. The option `--without-tls`
 it only where nothing but that proxy can reach the address. A private network is not sufficient, because other computers
 in it can read the token. For a proxy on another computer, use TLS here too.
 
-Clients can use the server under its own address, a name in its certificate or a name that you give
-with `--host`. If the certificate has `*.example.com`, give the whole name with `--host`. The server refuses all
-others with the status 421, because a web page can make its own name point to your computer:
+A client can use the server under the literal address on which it listens, such as `127.0.0.1`, under a name in its
+certificate, or under a name that you give with `--host`. If the certificate has `*.example.com`, give the whole name
+with `--host`. The server refuses all others with the status 421 and the code `wrong_host`, because a web page can make
+its own name point to your computer. Then use the address, or start the server with the name:
 
 ```bash
 lobster serve shop.lobster --listen 0.0.0.0:7600 --host db.example.com --tls-cert fullchain.pem --tls-key privkey.pem
 ```
 
-Repeat `--host` for more names. A proxy or a container can hide the address that a client used: then give this
-address as a name too. `/healthz` and `/readyz` work with each name.
+Repeat `--host` for more names. A proxy or a container can hide the address that a client used: then give this address
+as a name too. Through an SSH tunnel to `127.0.0.1`, no `--host` is necessary. `/healthz` and `/readyz` work with each
+name.
 
 ## Backups
 
@@ -416,12 +425,12 @@ there without an error. Use a local disk or a block volume of the cloud.
 
 | Limit | Value |
 | --- | --- |
-| Connections | 512, and 256 from one address. For IPv6, a /64 network is one address |
+| Connections | 512, and 256 from one address. For IPv6, a /64 network is one address. With a socket, 64 of them are only for it |
 | Time for the head of a request, a TLS handshake, or an idle connection | 10 s |
-| Time for the body of a request | 30 s, and 120 s for a file |
+| Time for the body of a request | 30 s, and 120 s for a file. In each 10 s, 32 KiB or the end of the body must arrive |
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
-| Size of a request | 4 MiB, and 25 MiB for a file |
+| Size of a request | 4 MiB, and 25 MiB for a file. A load of many records can have 2 MiB with 256 MiB of memory, 14 MiB with 1 GiB, 126 MiB with 8 GiB, and at most 256 MiB |
 | Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
@@ -430,9 +439,13 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
+| Exports at the same time | two, or one with less than 512 MiB of memory or 4 processors. A token can have one. An export ends after 10 minutes, or after 30 s without progress |
+| Loads at the same time | one. A token can also send only one. Others wait for 10 s |
+
+While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries, and one sixteenth for files. One file
+for the rows and groups of queries, for exports and for loads, and one sixteenth for files. One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
 that the program gave back. Give such a container a limit of 512 MiB or more.

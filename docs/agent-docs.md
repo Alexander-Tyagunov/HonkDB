@@ -69,6 +69,13 @@ scripts/docs.py check
 ```
 
 The check finds old files, dead links in the repository, headings that skip a level, words from the
-[writing guide](writing-guide.md), and unsafe examples: a token in an argument or an address, `http://` to another
-computer, and a certificate that nobody checks. It does not open links to the web. The search for unsafe
-examples knows only the common forms, so a page without a message can still have one: read each example yourself.
+[writing guide](writing-guide.md), and unsafe examples: a token in an argument, an address or a file of a project,
+`http://` to an address other than `127.0.0.1`, a download that goes directly to a shell, and a certificate that nobody
+checks. It looks in the complete text of a page, also outside of code blocks. It does not open links to the web.
+
+**The search for unsafe examples knows only the common forms.** A page without a message can still have one, so read
+each example yourself. `scripts/test_docs.py` has the forms that it knows. After a change of the rules, run it:
+
+```bash
+python3 scripts/test_docs.py
+```

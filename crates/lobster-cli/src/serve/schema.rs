@@ -1,0 +1,94 @@
+//! `/v1/schema`: the structure of the database for a program. `/v1/describe` is for a reader.
+
+use lobster_core::{Collection, Field, Snapshot, Type, Value, Zone};
+use serde_json::{Map, Value as Json, json};
+
+use crate::mcp::Client;
+use crate::token::{self, Role};
+
+/// The answer has only what the snapshot shows, so a role sees nothing of the other collections.
+pub(super) fn text(view: &Snapshot, client: &Client) -> lobster_core::Result<String> {
+    let catalog = view.catalog();
+    let zone = catalog.zone()?;
+    let mut answer = json!({
+        "version": "",
+        "zone": zone.name(),
+        "caller": {
+            "name": client.author.name,
+            "role": client.role,
+            "database_role": client.author.access.as_ref().map(|access| &access.role),
+        },
+    });
+    if client.author.access.is_none() {
+        answer["history"] = catalog.history.map_or(Json::Null, |kept| json!({ "days": kept.days }));
+    }
+    let collections = catalog.collections.iter().map(|of| collection(view, client, of, zone));
+    answer["collections"] = collections.collect::<lobster_core::Result<_>>()?;
+    // The version is about this answer, so a change of something hidden does not change it.
+    answer["version"] = token::hash(&answer.to_string())[..16].into();
+    let shown = answer["collections"].as_array_mut().into_iter().flatten();
+    for (shown, of) in shown.zip(&catalog.collections) {
+        if view.sees_all(of) {
+            shown["count"] = view.count(of)?.into();
+        }
+    }
+    Ok(answer.to_string())
+}
+
+fn collection(
+    view: &Snapshot,
+    client: &Client,
+    of: &Collection,
+    zone: Zone,
+) -> lobster_core::Result<Json> {
+    let can_write = client.role >= Role::Write && view.can_write_to(of);
+    let fields = of.fields.iter().map(|of| field(of, zone));
+    let columns = view.catalog().computed_columns(of)?;
+    let computed = of.computed.iter().zip(columns).map(|(computed, column)| {
+        json!({
+            "name": computed.name, "type": column.ty.short_name(), "expression": computed.expression,
+        })
+    });
+    Ok(json!({
+        "name": of.name,
+        "access": if can_write { "write" } else { "read" },
+        "is_filtered": !view.sees_all(of),
+        "count": null,
+        "fields": fields.collect::<lobster_core::Result<Json>>()?,
+        "computed": computed.collect::<Json>(),
+        "checks": of.checks,
+        "unique_together": of.together.iter().map(|group| &group.fields).collect::<Vec<_>>(),
+    }))
+}
+
+fn field(of: &Field, zone: Zone) -> lobster_core::Result<Json> {
+    let mut shown = Map::new();
+    shown.insert("name".into(), of.name.clone().into());
+    shown.insert("type".into(), of.ty.short_name().into());
+    if let Type::Choice(choices) = &of.ty {
+        shown.insert("choices".into(), choices.names().collect());
+    }
+    for (name, is_on) in [("indexed", of.indexed), ("required", of.required), ("unique", of.unique)]
+    {
+        shown.insert(name.into(), is_on.into());
+    }
+    if let Some(default) = &of.default {
+        shown.insert("default".into(), exact(default, &of.ty, zone)?);
+    }
+    for (name, text) in [("default_expression", &of.default_expression), ("auto", &of.auto)] {
+        if let Some(text) = text {
+            shown.insert(name.into(), text.clone().into());
+        }
+    }
+    Ok(shown.into())
+}
+
+/// A default in the form of all other values in `/v1`. The schema can have it as a JSON number.
+fn exact(default: &Json, ty: &Type, zone: Zone) -> lobster_core::Result<Json> {
+    if !matches!(ty, Type::Int | Type::Decimal | Type::Money(_) | Type::Link(_)) {
+        return Ok(default.clone());
+    }
+    let mut text = String::new();
+    Value::from_json(default, ty, zone)?.write_exact_json(ty, &mut text);
+    Ok(serde_json::from_str(&text).unwrap_or(Json::Null))
+}

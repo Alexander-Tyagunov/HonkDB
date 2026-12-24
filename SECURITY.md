@@ -36,7 +36,12 @@ export. The app has no web view, does not use the network and never executes the
 
 `lobster serve` is the only part that uses the network. [docs/server.md](docs/server.md) has all limits.
 
-- It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. Another address needs TLS, or a flag that says what is wrong with it.
+- It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
+- A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
+  the port and get the token of a client. With `--socket DIR`, the server uses a Unix socket in a folder that only its user can open. It closes
+  connections of other users, and a client can check the user of the server first.
+- The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
+  take all connections of the port without a token. A socket has 64 connections that no port can take.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. An address that
@@ -48,8 +53,8 @@ export. The app has no web view, does not use the network and never executes the
   attacks through a browser, also when a page makes its own name point to this computer.
 - Time, size, connections, queries and memory have limits, so one client cannot stop the others.
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
-  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory for the
-  number of values, not only for the bytes.
+  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
+  for the number of values and for the bytes.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
@@ -70,8 +75,9 @@ A client with a role can still learn this:
 - The names of all fields in its collections, and the names of the collections that they link to.
 - That a hidden record exists: a value of a `unique` field is taken, a hidden record links to a record
   that the client wants to delete, or a trigger stops a change.
-- How many records others made between two of its own: the `id` and an automatic number count for all
-  clients.
+- About how many records a collection has or had, from the `id` of the first record that it makes: a new one gets
+  the highest `id` plus one, and hidden records count too. From two of its own, it learns how many others made
+  between them. An automatic number shows the same. A dry run shows neither of them for a new record.
 - About how much hidden data there is, from the time of a query.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
@@ -80,8 +86,9 @@ The name of a token is the result of `me()`. Only the owner of the file can make
 
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
-others there. They then get "503" after 10 seconds. Several tokens together can also delay the requests of
-others for some seconds with bodies that arrive slowly. An `admin` token does not wait for them.
+others there. They then get "503" after 10 seconds. A body that arrives slowly has no place for a
+query, a write or a file yet, and takes only the memory for the bytes that are here. Four tokens or more that send
+large bodies at the same time can still delay the others. An `admin` token has its own places.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at

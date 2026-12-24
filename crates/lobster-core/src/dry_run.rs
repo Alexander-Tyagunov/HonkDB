@@ -55,6 +55,21 @@ impl Writer<'_> {
         let bytes = self.stored(c, id)?;
         bytes.map(|bytes| full_record(&self.catalog, collection, id, &bytes)).transpose()
     }
+
+    /// The fields of a new record that tell how many records there are: the automatic numbers, and
+    /// the computed fields that use one of them or the id.
+    pub fn counting_fields(&self, collection: &str) -> Result<Vec<String>> {
+        let collection = self.catalog.collection(collection)?;
+        let counts = |field: &&crate::Field| field.auto.is_some();
+        let mut found: Vec<_> =
+            collection.fields.iter().filter(counts).map(|field| field.name.clone()).collect();
+        for (formula, column) in self.catalog.computed(collection)? {
+            if formula.uses_a_count(collection) {
+                found.push(column.name);
+            }
+        }
+        Ok(found)
+    }
 }
 
 fn full_record(

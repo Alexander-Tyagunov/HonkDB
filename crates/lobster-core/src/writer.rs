@@ -15,6 +15,7 @@ use crate::numbers::{self, Numbers};
 use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
+use crate::seen::LastChanges;
 use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, keys};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
@@ -61,10 +62,11 @@ pub struct Writer<'s> {
     pub(crate) change: OpenChange,
     /// JSON numbers for decimals are errors.
     needs_exact: bool,
+    last_changes: LastChanges,
 }
 
 impl<'s> Writer<'s> {
-    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog) -> Self {
+    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog, last_changes: LastChanges) -> Self {
         Self {
             txn,
             catalog,
@@ -80,6 +82,7 @@ impl<'s> Writer<'s> {
             formulas: BTreeMap::new(),
             change: OpenChange::default(),
             needs_exact: false,
+            last_changes,
         }
     }
 
@@ -177,6 +180,7 @@ impl<'s> Writer<'s> {
         self.change_groups(c, id, None, Some(values))?;
         if id >= next {
             self.next_ids.insert(c, id + 1);
+            self.change.added_from.entry(c).or_insert(next);
         }
         self.use_numbers(c, used);
         if self.has_triggers(c) {
@@ -328,6 +332,9 @@ impl<'s> Writer<'s> {
             self.txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes)?;
             self.txn.put(SCHEMA_TREE, VERSION_KEY, &self.catalog.version.to_le_bytes())?;
         }
+        let changed = self.catalog.collections.iter();
+        let changed = changed.filter(|c| self.txn.has_changed(&c.records_tree()));
+        self.last_changes.add(changed.map(|c| c.number), self.txn.next_txid());
         Ok(self.txn.commit()?)
     }
 
@@ -358,8 +365,7 @@ impl<'s> Writer<'s> {
                         let error = "a record that you cannot read links to a deleted record";
                         return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
                     }
-                    let from = &self.catalog.collections[c].name;
-                    return Err(missing_link(from, from_id, &name, id).into());
+                    return Err(self.missing_link(c, from_id, &name, id).into());
                 }
             }
         }
@@ -455,12 +461,6 @@ impl<'s> Writer<'s> {
 
 pub(crate) fn no_record(collection: &str, id: u64) -> InputError {
     InputError::new(format!("{collection} has no record {id}")).code(ErrorCode::RecordNotFound)
-}
-
-pub(crate) fn missing_link(from: &str, from_id: u64, to: &str, id: u64) -> InputError {
-    InputError::new(format!("{from} {from_id} links to {to} {id}, which does not exist"))
-        .code(ErrorCode::BrokenLink)
-        .hint(format!("add {to} {id} in this transaction, or change {from} {from_id}"))
 }
 
 fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {

@@ -6,7 +6,7 @@ use serde_json::json;
 use super::api::{App, MAX_ROWS};
 use super::limits::{MAX_REQUEST, MAX_RESPONSE};
 use super::route::Reply;
-use crate::mcp::Client;
+use crate::mcp::{Client, MAX_MESSAGE};
 
 impl App {
     pub(super) fn info(&self, client: &Client) -> Reply {
@@ -27,10 +27,13 @@ impl App {
                 "last_day": last_day,
             },
             "idempotency": null,
+            "request_check": true,
             "limits": {
                 "request_bytes": MAX_REQUEST,
+                "mcp_request_bytes": MAX_MESSAGE,
                 "response_bytes": MAX_RESPONSE,
                 "file_bytes": MAX_FILE,
+                "load_bytes": self.limits.load_bytes,
                 "rows": MAX_ROWS,
                 "requests_per_second": self.limits.rate,
             },

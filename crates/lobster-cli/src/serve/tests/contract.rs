@@ -4,6 +4,7 @@ use std::net::{Ipv6Addr, SocketAddr};
 
 use tokio::net::TcpListener;
 
+use super::super::limits::{Kind, MAX_RESPONSE};
 use super::*;
 
 /// Returns the head in small letters, and the body.
@@ -143,27 +144,39 @@ async fn an_error_has_values_only_on_request() {
 }
 
 /// A client that uploads slowly has only its own share of the memory.
+/// Several tokens promise large bodies and send almost nothing. Another token must not notice it.
 #[tokio::test(flavor = "multi_thread")]
-async fn slow_uploads_of_one_token_do_not_stop_the_others() {
+async fn slow_uploads_of_some_tokens_do_not_stop_the_others() {
     let server = Server::start().await;
-    let mut open = Vec::new();
-    for _ in 0..40 {
-        let mut stream = server.connect().await;
-        let head = format!(
-            "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Content-Length: 4194304\r\n\r\n{{",
-            server.login(Role::Read)
-        );
-        stream.write_all(head.as_bytes()).await.unwrap();
-        open.push(stream);
+    add_paper(&server.db);
+    let path = server.dir.join("shop.lobster");
+    let slow = ["a", "b", "c", "d"]
+        .map(|name| token::add(&path, name, Role::Write, None, Some(1)).unwrap());
+    let file = "/v1/file?collection=papers&id=1&field=scan";
+    for (method, path, size) in
+        [("POST", "/v1/query", 4 << 20), ("POST", "/mcp", 4 << 20), ("PUT", file, MAX_FILE)]
+    {
+        let mut open = Vec::new();
+        for i in 0..100 {
+            let mut stream = server.connect().await;
+            let head = format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\n\
+                 Lobster-File-Name: a.txt\r\nContent-Length: {size}\r\n\r\n{{",
+                slow[i % slow.len()]
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            open.push(stream);
+        }
+        sleep(Duration::from_millis(100)).await;
+        for role in [Role::Write, Role::Admin] {
+            let start = Instant::now();
+            let query = server.send(role, "POST", "/v1/query", r#"{"query": "items"}"#).await;
+            let saved = server.send(role, "PUT", file, "small").await;
+            assert_eq!((query.0, saved.0), (200, 200), "{path} {role:?}");
+            let time = start.elapsed();
+            assert!(time < Duration::from_millis(700), "{path} {role:?} {time:?}");
+        }
     }
-    sleep(Duration::from_millis(100)).await;
-    let query = r#"{"query": "items"}"#;
-    for role in [Role::Write, Role::Admin] {
-        let start = Instant::now();
-        assert_eq!(server.send(role, "POST", "/v1/query", query).await.0, 200);
-        assert!(start.elapsed() < Duration::from_millis(500), "{role:?}");
-    }
-    drop(open);
     server.stop().await;
 }
 
@@ -218,36 +231,36 @@ async fn wrong_tokens_never_stop_a_valid_one() {
     server.stop().await;
 }
 
-/// The memory for answers is full, so the server has no place for a large one.
+/// The memory for answers and the only place for an export are taken.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_saved_write_never_answers_busy() {
-    let server = Server::start().await;
-    let text = "x".repeat(4000);
-    for _ in 0..4 {
-        let changes = vec![insert(&text)["changes"][0].clone(); 1000];
-        let body = json!({ "changes": changes }).to_string();
-        assert_eq!(server.send(Role::Write, "POST", "/v1/write", &body).await.0, 200);
+async fn a_busy_server_says_so_but_never_after_a_write() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let limits = Limits::new(256 << 20);
+    let mut taken = Vec::new();
+    for (name, kind, count) in [
+        ("a", Kind::Responses, MAX_RESPONSE >> 10),
+        ("b", Kind::Responses, MAX_RESPONSE >> 10),
+        ("c", Kind::Exports, 1),
+    ] {
+        let user = limits.user(name, true);
+        taken.push(limits.take(&user, kind, count).await.unwrap());
     }
-    // These clients of the writer do not read their answers.
-    let mut slow = Vec::new();
-    for role in [Role::Read, Role::Write, Role::Admin] {
-        for _ in 0..2 {
-            let mut stream = server.connect().await;
-            let query = r#"{"query": "items", "max_rows": 4000}"#;
-            let query = request("POST", "/v1/query", &server.login(role), query);
-            stream.write_all(query.as_bytes()).await.unwrap();
-            slow.push(stream);
-        }
-    }
-    sleep(Duration::from_millis(700)).await;
+    let server = Server::start_within(dir, db, None, limits).await;
     let changes = vec![insert("a")["changes"][0].clone(); 5000];
     let body = json!({ "changes": changes }).to_string();
-    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+    let write = server.send(Role::Write, "POST", "/v1/write", &body);
+    let check = format!("lobster-request-check: {}\r\n", "0a".repeat(16));
+    let head = format!("{}{check}", server.login(Role::Read));
+    let export = whole(&server, request("POST", "/v1/export", &head, r#"{"query": "items"}"#));
+    let ((status, answer), (busy, _)) = tokio::join!(write, export);
+    // Also this answer tells to which request it belongs.
+    assert!(busy.starts_with("http/1.1 503") && busy.contains(check.trim_end()), "{busy}");
     assert_eq!(status, 200, "{answer}");
     let answer: Json = serde_json::from_str(&answer).unwrap();
     assert_eq!(answer["inserted_ids"].as_array().unwrap().len(), 5000);
-    assert_eq!(server.count(), "9000");
-    drop(slow);
+    assert_eq!(server.count(), "5000");
+    drop(taken);
     server.stop().await;
 }
 
@@ -281,7 +294,10 @@ async fn a_client_can_read_why_its_large_request_failed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_backup_tells_only_its_name() {
     let server = Server::start().await;
-    let answer = server.send(Role::Admin, "POST", "/v1/backup", "").await.1;
+    let check = format!("lobster-request-check: {}\r\n", "0a".repeat(16));
+    let head = format!("{}{check}", server.login(Role::Admin));
+    let (head, answer) = whole(&server, request("POST", "/v1/backup", &head, "")).await;
+    assert!(head.contains(check.trim_end()), "{head}");
     let answer: Json = serde_json::from_str(&answer).unwrap();
     let name = answer["file"].as_str().unwrap();
     assert!(name.starts_with("shop-") && !name.contains(['/', '\\']), "{name}");
@@ -324,4 +340,190 @@ async fn the_server_takes_the_address_of_ipv6_later_or_stops() {
     let state = timeout(Duration::from_secs(10), server.task).await.unwrap();
     assert_eq!(state.unwrap(), State::Taken);
     fs::remove_dir_all(&server.dir).unwrap();
+}
+
+/// The next id and the next number count hidden records too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dry_run_does_not_tell_a_role_how_many_records_there_are() {
+    let server = Server::start().await;
+    let changes = json!({ "changes": [
+        { "op": "create_collection", "collection": "bills",
+          "fields": [
+            { "name": "number", "type": "string", "auto": "B-{0000}" },
+            { "name": "owner", "type": "string" }],
+          "computed": [
+            { "name": "label", "expression": "number" },
+            { "name": "is_late", "expression": "id > 3" },
+            { "name": "is_mine", "expression": "owner = \"anna\"" }] },
+        { "op": "insert", "collection": "bills", "record": { "owner": "bob" } },
+        { "op": "insert", "collection": "bills", "record": { "owner": "anna" } },
+        { "op": "set_roles", "roles": [
+            { "name": "own", "rule": "write bills where owner = me()" }] },
+    ] });
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let dry_run = json!({ "dry_run": true, "changes": [
+        { "op": "insert", "collection": "bills", "record": { "owner": "anna" } },
+        { "op": "update", "collection": "bills", "id": 2, "record": { "owner": "anna" } },
+    ] })
+    .to_string();
+    let limited = exchange(server.connect().await, request("POST", "/v1/write", &head, &dry_run));
+    let (status, limited) = limited.await;
+    assert_eq!(status, 200, "{limited}");
+    let new = r#"{"collection":"bills","before":null,"after":{"owner":"anna","is_mine":true}}"#;
+    assert!(limited.contains(new), "{limited}");
+    // An old record of the client has its id.
+    assert!(limited.contains(r#""id":"2""#), "{limited}");
+    let (_, full) = server.send(Role::Write, "POST", "/v1/write", &dry_run).await;
+    for part in [r#""id":"3""#, r#""number":"B-0003""#, r#""label":"B-0003""#, "is_late"] {
+        assert!(full.contains(part) && !limited.contains(part), "{part}: {full} {limited}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dry_run_of_a_role_that_sees_nothing_does_not_count_the_others() {
+    let server = Server::start().await;
+    let field = json!([{ "name": "owner", "type": "string" }]);
+    let mut changes = vec![
+        json!({ "op": "create_collection", "collection": "bills", "fields": field }),
+        json!({ "op": "set_roles", "roles": [
+            { "name": "own", "rule": "write bills where owner = me()" }] }),
+    ];
+    let of = |owner| json!({ "op": "insert", "collection": "bills", "record": { "owner": owner } });
+    changes.extend((0..41).map(|_| of("bob")));
+    let changes = json!({ "changes": changes }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &changes).await.0, 200);
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let write = json!({ "dry_run": true, "changes": [of("anna")] });
+    let call = rpc("tools/call", &json!({ "name": "write", "arguments": write }));
+    for (path, body) in [("/v1/write", write.to_string()), ("/mcp", call)] {
+        let request = request("POST", path, &head, &body);
+        let (status, answer) = exchange(server.connect().await, request).await;
+        assert!(status == 200 && answer.contains("anna"), "{path}: {answer}");
+        // It would be the record 42.
+        assert!(!answer.contains("42"), "{path}: {answer}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_version_of_the_schema_is_about_what_the_client_sees() {
+    let server = Server::start().await;
+    let field = json!([{ "name": "owner", "type": "string" }]);
+    let write = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{answer}");
+    };
+    write(json!([
+        { "op": "create_collection", "collection": "bills", "fields": field },
+        { "op": "set_roles", "roles": [
+            { "name": "own", "rule": "write bills where owner = me()" }] },
+    ]))
+    .await;
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let versions = async || {
+        let limited = exchange(server.connect().await, request("GET", "/v1/schema", &head, ""));
+        let limited = limited.await.1;
+        assert!(!limited.contains("secret"), "{limited}");
+        let full = server.send(Role::Write, "GET", "/v1/schema", "").await.1;
+        [limited, full].map(|text| {
+            let answer: Json = serde_json::from_str(&text).unwrap();
+            answer["version"].as_str().unwrap().to_owned()
+        })
+    };
+    let start = versions().await;
+    let insert =
+        |collection: &str| json!({ "op": "insert", "collection": collection, "record": {} });
+    write(json!([insert("bills")])).await;
+    assert_eq!(versions().await, start);
+    // A role does not learn that somebody works on a collection that it cannot see.
+    write(json!([
+        { "op": "create_collection", "collection": "secrets", "fields": field },
+        insert("secrets"),
+        { "op": "set_checks", "collection": "secrets", "checks": [{ "condition": "id > 0" }] },
+    ]))
+    .await;
+    let hidden = versions().await;
+    assert_eq!(hidden[0], start[0]);
+    assert_ne!(hidden[1], start[1]);
+    write(json!([{ "op": "create_index", "collection": "bills", "field": "owner" }])).await;
+    let shown = versions().await;
+    assert!(shown[0] != hidden[0] && shown[1] != hidden[1]);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_has_a_sign_that_changes_with_its_data() {
+    let server = Server::start().await;
+    let write = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{answer}");
+    };
+    let insert = |collection: &str, record: Json| json!({ "op": "insert", "collection": collection, "record": record });
+    write(json!([
+        { "op": "create_collection", "collection": "makers",
+          "fields": [{ "name": "name", "type": "string" }] },
+        { "op": "create_collection", "collection": "parts",
+          "fields": [{ "name": "maker", "type": "link makers" }] },
+        insert("makers", json!({ "name": "a" })),
+        insert("parts", json!({ "maker": "1" })),
+        { "op": "keep_history", "days": 30 },
+        { "op": "set_roles", "roles": [{ "name": "all", "rule": "read makers, parts" }] },
+    ]))
+    .await;
+    let state = async |query: &str| {
+        let body = json!({ "query": query }).to_string();
+        let (status, answer) = server.send(Role::Write, "POST", "/v1/query", &body).await;
+        assert_eq!(status, 200, "{answer}");
+        let answer: Json = serde_json::from_str(&answer).unwrap();
+        answer.get("state").map(|state| state.as_str().unwrap().to_owned())
+    };
+    let queries = ["items", "makers", "parts | select maker.name", "makers | where has(parts)"];
+    let all = async || {
+        let mut found = Vec::new();
+        for query in queries {
+            let state = state(query).await.unwrap();
+            assert_eq!(state.len(), 32);
+            found.push(state);
+        }
+        found
+    };
+    let mut last = all().await;
+    assert_eq!(all().await, last);
+    let steps = [
+        (insert("items", json!({ "name": "x" })), [true, false, false, false]),
+        (insert("makers", json!({ "name": "b" })), [false, true, true, true]),
+        (insert("parts", json!({ "maker": "2" })), [false, false, true, true]),
+        (json!({ "op": "create_index", "collection": "items", "field": "name" }), [true; 4]),
+    ];
+    for (change, expected) in steps {
+        write(json!([change])).await;
+        let now = all().await;
+        let changed: Vec<_> = now.iter().zip(&last).map(|(a, b)| a != b).collect();
+        assert_eq!(changed, expected, "{change}");
+        last = now;
+    }
+    // A failed write and a dry run change nothing.
+    let failed = json!({ "changes": [insert("items", json!({}))] }).to_string();
+    assert_eq!(server.send(Role::Write, "POST", "/v1/write", &failed).await.0, 422);
+    assert_eq!(all().await, last);
+    // Earlier data has no sign, and a role would learn that somebody changed a hidden record.
+    assert_eq!(state("items as of today()").await, None);
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Read, Some("all"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let query = request("POST", "/v1/query", &head, r#"{"query": "makers"}"#);
+    let (status, answer) = exchange(server.connect().await, query).await;
+    assert!(status == 200 && !answer.contains("state"), "{answer}");
+    server.stop().await;
 }

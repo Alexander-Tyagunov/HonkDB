@@ -77,7 +77,7 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | Message | Reason | What to do |
 | --- | --- | --- |
 | `... is open to other computers` | another address than `127.0.0.1` needs TLS | see [Open it to other computers](server.md#open-it-to-other-computers) |
-| `cannot listen on ...` | another program has the port, or the address is not of this computer | stop that program, or choose another port with `--listen` |
+| `cannot listen on ...`, or `another program answers on ... already` | another program has the port on `127.0.0.1` or on `[::1]`, or the address is not of this computer. The server needs the port on both | stop that program, or choose another port with `--listen` |
 | `... where a lock or a sync may not work` | the file is on a network disk | move the file to a local disk |
 | `the certificate and the key do not fit` | the two files are not a pair | give the certificate and the key from the same request |
 
@@ -88,6 +88,8 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | 400 | read `message` and `hint` in the answer. Nothing was saved |
 | 401 | the token is wrong, was removed or ended. `lobster token list` shows the last days |
 | 403 | the role of the token does not permit this. Do not use an admin token for it: make a role that fits |
+| 421 | the server does not know the name in the address. Use its literal address, or start it with [`--host`](server.md#open-it-to-other-computers) |
+| 429 | too many requests, or too many wrong tokens. Wait for the time in `Retry-After`. A valid token still works after wrong ones |
 | 503 | wait for the time in `Retry-After`, then try again |
 | 507 | the disk is almost full, see [Watch it](server.md#watch-it) |
 

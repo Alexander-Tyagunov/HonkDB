@@ -143,6 +143,9 @@ gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap -- -N -L 7600:127.0
 
 Copy the backup files with `gcloud compute scp --recurse deploy lobster:~ --zone=$ZONE --tunnel-through-iap`.
 
+Where [deploy.md](deploy.md) has `ssh HOST '...'`, use
+`gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap --command='...'` with the same text between the quotes.
+
 ## 7. The upload
 
 The images of Ubuntu have the gcloud CLI
@@ -151,8 +154,15 @@ nothing, install it with `sudo snap install google-cloud-cli --classic`.
 
 From 150 MiB, gcloud can upload a file in parts and then delete them, which this role does not allow
 ([source](https://docs.cloud.google.com/storage/docs/parallel-composite-uploads)). So switch that off with the
-[variable of this property](https://docs.cloud.google.com/sdk/docs/properties). Write
-`/etc/lobster/backup.conf` as root, with the name of your bucket:
+[variable of this property](https://docs.cloud.google.com/sdk/docs/properties).
+
+Make the folder for the settings, which only root can open:
+
+```bash
+sudo install -d -o root -g root -m 700 /etc/lobster
+```
+
+Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket:
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups

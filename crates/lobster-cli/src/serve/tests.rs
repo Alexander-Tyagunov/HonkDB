@@ -29,8 +29,12 @@ use crate::token::{self, Role, Tokens};
 
 mod contract;
 mod documents;
+mod export;
+mod load;
 mod mcp;
 mod queries;
+#[cfg(unix)]
+mod socket;
 mod values;
 
 struct Server {
@@ -74,12 +78,19 @@ impl Server {
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
         let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
-        let address = listeners.addresses().unwrap()[0].to_string();
+        let address = listeners.addresses().unwrap().first().map(ToString::to_string);
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
             serve(listeners, tls, app, async { drop(stopped.await) }).await.unwrap()
         });
-        Self { address, dir, db, tokens, stop: Mutex::new(Some(stop)), task }
+        Self {
+            address: address.unwrap_or_default(),
+            dir,
+            db,
+            tokens,
+            stop: Mutex::new(Some(stop)),
+            task,
+        }
     }
 
     async fn connect(&self) -> TcpStream {
@@ -178,6 +189,7 @@ async fn each_role_can_do_only_its_part() {
     let cases = [
         ("GET", "/metrics", "", Role::Admin),
         ("GET", "/v1/describe", "", Role::Read),
+        ("GET", "/v1/schema", "", Role::Read),
         ("POST", "/v1/query", query, Role::Read),
         ("POST", "/v1/write", r#"{"changes": []}"#, Role::Write),
         ("POST", "/v1/backup", "", Role::Admin),
@@ -874,7 +886,7 @@ async fn a_query_that_needs_too_much_memory_fails_alone() {
 async fn a_client_that_does_not_read_loses_its_connection() {
     let server = Server::start().await;
     let text = "x".repeat(1 << 20);
-    for _ in 0..12 {
+    for _ in 0..8 {
         assert_eq!(server.insert(Role::Write, &text).await.0, 200);
     }
     let mut stream = server.connect().await;
@@ -884,7 +896,7 @@ async fn a_client_that_does_not_read_loses_its_connection() {
     let mut bytes = Vec::new();
     let _ = stream.read_to_end(&mut bytes).await;
     assert!(bytes.starts_with(b"HTTP/1.1 200"));
-    assert!(bytes.len() < 12 << 20, "the client got all {} bytes", bytes.len());
+    assert!(bytes.len() < 8 << 20, "the client got all {} bytes", bytes.len());
     server.stop().await;
 }
 

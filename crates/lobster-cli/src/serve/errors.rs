@@ -46,9 +46,10 @@ impl Code {
             }
             ErrorCode::NotAllowed => StatusCode::FORBIDDEN,
             ErrorCode::RecordNotFound => StatusCode::NOT_FOUND,
-            ErrorCode::IdExists | ErrorCode::NotUnique | ErrorCode::BrokenLink => {
-                StatusCode::CONFLICT
-            }
+            ErrorCode::IdExists
+            | ErrorCode::NotUnique
+            | ErrorCode::BrokenLink
+            | ErrorCode::RecordChanged => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed
             | ErrorCode::QueryTooLarge
@@ -70,7 +71,7 @@ pub struct Problem {
     position: Option<NonZeroU32>,
     span: Option<std::ops::Range<usize>>,
     /// The message with the values, when it is another one.
-    detail: Option<String>,
+    pub detail: Option<String>,
 }
 
 impl Problem {
@@ -91,6 +92,12 @@ impl Problem {
         let detail = (message != error.message).then_some(error.message);
         let InputError { hint, span, position, .. } = error;
         Self { code, message, hint, position, span, detail }
+    }
+
+    /// Adds the number of the change or of the line, starting with 1.
+    pub fn at(mut self, position: usize) -> Self {
+        self.position = u32::try_from(position).ok().and_then(NonZeroU32::new);
+        self
     }
 
     /// The problem is in the address or in the headers.

@@ -8,15 +8,17 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use http_body_util::BodyExt;
 use hyper::body::{Body, Bytes, Incoming};
-use hyper::header::{self, HeaderName, HeaderValue};
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
 use lobster_core::{MAX_FILE, Timestamp};
 
 use super::api::App;
 use super::errors::{self, Code, wants_values};
+use super::guard;
 use super::held::Held;
-use super::limits::{self, Kind, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
+use super::limits::{self, Growing, Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
+use super::load::{self, Lines};
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
@@ -27,13 +29,15 @@ use crate::token::{Role, Token};
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 /// The time for the body of a request with a file.
 const FILE_TIME: Duration = Duration::from_secs(120);
-/// The time for the next bytes of a body.
-const QUIET_TIME: Duration = Duration::from_secs(10);
+/// In this time, a body must bring [`MIN_PART`] or its end.
+const PART_TIME: Duration = Duration::from_secs(10);
+const MIN_PART: usize = 32 << 10;
 /// What the server takes of a body that it refused, so that the client can read the answer.
 const MAX_REST: usize = 32 << 20;
 const REST_TIME: Duration = Duration::from_secs(5);
 const REQUEST_ID: HeaderName = HeaderName::from_static("lobster-request-id");
 const API_VERSION: HeaderName = HeaderName::from_static("lobster-api-version");
+const REQUEST_CHECK: HeaderName = HeaderName::from_static("lobster-request-check");
 
 /// The two sides of a connection.
 #[derive(Clone, Copy)]
@@ -41,14 +45,20 @@ pub struct Peer {
     pub from: IpAddr,
     /// The address of the server that the client used.
     pub local: Option<IpAddr>,
+    /// The client uses the Unix socket.
+    pub is_socket: bool,
 }
 
 /// A request whose client may make it.
 pub struct Ready {
     pub parts: Parts,
     pub body: Bytes,
-    /// The memory for the body, or the place for a file on its way.
+    /// The memory for the body.
     pub held: Option<Place>,
+    /// The memory for a file.
+    pub file: Option<Growing>,
+    /// The body of a load and the memory for it.
+    pub load: Option<(Lines, Load)>,
     pub user: Option<Arc<User>>,
     pub client: Option<Client>,
 }
@@ -70,6 +80,19 @@ pub fn random_id() -> String {
     format!("{:032x}", u128::from_be_bytes(bytes))
 }
 
+/// The value that a client chose for this request, and that its answer must repeat. With it, the client
+/// sees when an answer belongs to another request. An error means that the value has a wrong form.
+fn request_check(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
+    let mut values = headers.get_all(REQUEST_CHECK).iter();
+    let Some(value) = values.next() else { return Ok(None) };
+    let is_digit = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    if values.next().is_some() || value.len() != 32 || !value.as_bytes().iter().all(is_digit) {
+        return Err(());
+    }
+    // A clone would keep the head of the request in the memory.
+    HeaderValue::from_bytes(value.as_bytes()).map(Some).map_err(drop)
+}
+
 /// Checks and runs one request, and writes one line to the log.
 pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Response<Held> {
     let start = Instant::now();
@@ -77,6 +100,7 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
     let route = Route::find(request.method(), request.uri().path());
     let (parts, body) = request.into_parts();
     let with_values = wants_values(&parts.headers);
+    let request_check = request_check(&parts.headers).ok().flatten();
     // Such a client sends the body only when the server starts to read it.
     let is_waiting = parts.headers.contains_key(header::EXPECT);
     let (mut seen, mut body) = (Seen::default(), Some(body));
@@ -118,7 +142,7 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
         log::line(&serde_json::json!({
             "time": Timestamp::now().to_string(),
             "id": id,
-            "from": peer.from.to_canonical().to_string(),
+            "from": if peer.is_socket { "socket".into() } else { peer.from.to_canonical().to_string() },
             "route": name,
             "status": reply.status.as_u16(),
             "code": code,
@@ -127,7 +151,11 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
             "bytes": reply.body.len(),
         }));
     }
-    let mut response = Response::new(Held::new(reply.body, place));
+    let body = match reply.extra.lines.take() {
+        Some(lines) => Held::lines(lines),
+        None => Held::new(reply.body, place),
+    };
+    let mut response = Response::new(body);
     *response.status_mut() = reply.status;
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, reply.kind);
@@ -136,6 +164,9 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
     headers.insert(API_VERSION, HeaderValue::from_static("1"));
     if let Ok(id) = HeaderValue::try_from(id) {
         headers.insert(REQUEST_ID, id);
+    }
+    if let Some(value) = request_check {
+        headers.insert(REQUEST_CHECK, value);
     }
     if let Some(name) = reply.extra.file_name {
         headers.insert(header::CONTENT_DISPOSITION, name);
@@ -162,7 +193,12 @@ async fn check_and_run(
 ) -> Step<Reply> {
     let (_, method, role) = route.rules();
     // Without this check, a page in a browser could reach the server under a name of its own.
-    if role.is_some() && !app.hosts.allow(&parts.uri, &parts.headers, peer.local) {
+    let is_known = if peer.is_socket {
+        guard::is_socket_host(&parts.uri, &parts.headers)
+    } else {
+        app.hosts.allow(&parts.uri, &parts.headers, peer.local)
+    };
+    if role.is_some() && !is_known {
         let reply = Reply::error(Code::WRONG_HOST, "the server does not know this host name");
         return Err(reply.hint(
             "use the address of the server, such as http://127.0.0.1:7600. The owner can permit a \
@@ -210,9 +246,25 @@ async fn check_and_run(
         let author = Author { name: token.name.clone(), is_owner, access };
         client = Some(Client { author, role, token: Some(Arc::new(token)), cancel });
     }
+    if request_check(&parts.headers).is_err() {
+        let message =
+            "Lobster-Request-Check must be there one time, with 32 of the characters 0-9 and a-f";
+        return Err(Reply::error(Code::INVALID_REQUEST, message));
+    }
     let user = seen.user.clone();
-    let (bytes, held) = read_body(app, route, body, user.as_deref()).await?;
-    let ready = Ready { parts, body: bytes, held, user, client };
+    let mut ready =
+        Ready { parts, body: Bytes::new(), held: None, file: None, load: None, user, client };
+    if let (Route::Load, Some(user), Some(arriving)) = (route, &ready.user, body.as_mut()) {
+        let (lines, place) =
+            load::read(app, user, arriving).await.map_err(Reply::without_values)?;
+        *body = None;
+        let open = app.limits.take_bytes(user, Kind::Open, lines.open).await;
+        ready.held = Some(open.ok_or_else(Reply::busy)?);
+        ready.load = Some((lines, place));
+    } else {
+        let user = ready.user.as_deref();
+        (ready.body, ready.held, ready.file) = read_body(app, route, body, user).await?;
+    }
     // A client that goes away must not stop a request halfway: its place would be free too early.
     let app = Arc::clone(app);
     let task = tokio::spawn(async move {
@@ -221,7 +273,7 @@ async fn check_and_run(
     });
     let reply = task.await.unwrap_or_else(|_| Err(Reply::crashed()));
     reply.map_err(|reply| {
-        let is_write = matches!(route, Route::Write | Route::PutFile | Route::Mcp);
+        let is_write = matches!(route, Route::Write | Route::Load | Route::PutFile | Route::Mcp);
         if is_write && reply.status == StatusCode::INTERNAL_SERVER_ERROR {
             return reply
                 .hint("a write can be saved or not: look at the data before you repeat it");
@@ -263,12 +315,12 @@ async fn read_body(
     route: Route,
     slot: &mut Option<Incoming>,
     user: Option<&User>,
-) -> Step<(Bytes, Option<Place>)> {
+) -> Step<(Bytes, Option<Place>, Option<Growing>)> {
     let Some(body) = slot.as_mut() else { return Err(Reply::crashed()) };
     // Without this check, a client without a token could take the memory for all requests.
     let Some(user) = user.filter(|_| route.has_body()) else {
         if body.is_end_stream() {
-            return Ok((Bytes::new(), None));
+            return Ok((Bytes::new(), None, None));
         }
         return Err(Reply::error(Code::REQUEST_TOO_LARGE, "this request has no body"));
     };
@@ -293,31 +345,38 @@ async fn read_body(
     if size.lower() > max as u64 {
         return Err(too_large());
     }
-    // Without a length in the head, reserve the maximum.
     let most = size.upper().map_or(max, |n| n.min(max as u64) as usize);
-    let arriving = if is_file {
-        app.limits.take(user, Kind::Transfers, 1).await
-    } else {
-        app.limits.take_bytes(user, Kind::Arriving, most).await
-    };
-    let arriving = arriving.ok_or_else(Reply::busy)?;
-    let read = async {
-        let mut bytes = Vec::with_capacity(size.exact().map_or(0, |n| n as usize));
-        loop {
-            let frame = tokio::time::timeout(QUIET_TIME, body.frame()).await;
-            let Some(frame) = frame.map_err(|_| late())? else { return Ok(bytes) };
-            let broken = |_| Reply::error(Code::INVALID_REQUEST, "the body is not complete");
-            let Ok(data) = frame.map_err(broken)?.into_data() else { continue };
-            if bytes.len() + data.len() > most {
-                return Err(too_large());
-            }
-            bytes.extend_from_slice(&data);
+    let mut memory = Growing::new(is_file, most);
+    // The system gives the memory of this list only when the bytes arrive.
+    let mut bytes = Vec::with_capacity(size.exact().map_or(0, |n| n as usize));
+    let mut end = tokio::time::Instant::now() + time;
+    let mut part_end = tokio::time::Instant::now() + PART_TIME;
+    let mut part_start = 0;
+    loop {
+        let frame = tokio::time::timeout_at(part_end.min(end), body.frame()).await;
+        let Some(frame) = frame.map_err(|_| late())? else { break };
+        let broken = |_| Reply::error(Code::INVALID_REQUEST, "the body is not complete");
+        let Ok(data) = frame.map_err(broken)?.into_data() else { continue };
+        let len = bytes.len() + data.len();
+        if len > most {
+            return Err(too_large());
         }
-    };
-    let bytes = tokio::time::timeout(time, read).await.map_err(|_| late())??;
+        let wait = tokio::time::Instant::now();
+        if !app.limits.grow(user, &mut memory, len).await {
+            return Err(Reply::busy());
+        }
+        // The client is not late when it waited for the server.
+        let now = tokio::time::Instant::now();
+        end += now - wait;
+        part_end += now - wait;
+        bytes.extend_from_slice(&data);
+        if len - part_start >= MIN_PART {
+            (part_start, part_end) = (len, now + PART_TIME);
+        }
+    }
     *slot = None;
     if is_file {
-        return Ok((bytes.into(), Some(arriving)));
+        return Ok((bytes.into(), None, Some(memory)));
     }
     // Only a complete request gets the memory that its JSON needs.
     let size = if route == Route::Mcp {
@@ -326,7 +385,7 @@ async fn read_body(
         limits::open_size(bytes.len(), errors::check(&bytes)?)
     };
     let open = app.limits.take_bytes(user, Kind::Open, size).await;
-    Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?)))
+    Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?), None))
 }
 
 fn late() -> Reply {

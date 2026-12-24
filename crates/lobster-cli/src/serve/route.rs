@@ -7,6 +7,7 @@ use hyper::header::HeaderValue;
 use hyper::{Method, StatusCode};
 
 use super::errors::{Code, Problem};
+use super::export::Lines;
 use super::limits::Place;
 use crate::token::Role;
 
@@ -17,8 +18,11 @@ pub enum Route {
     Metrics,
     Info,
     Describe,
+    Schema,
     Query,
+    Export,
     Write,
+    Load,
     History,
     Backup,
     GetFile,
@@ -34,8 +38,11 @@ impl Route {
             "/metrics" => Self::Metrics,
             "/v1/info" => Self::Info,
             "/v1/describe" => Self::Describe,
+            "/v1/schema" => Self::Schema,
             "/v1/query" => Self::Query,
+            "/v1/export" => Self::Export,
             "/v1/write" => Self::Write,
+            "/v1/load" => Self::Load,
             "/v1/history" => Self::History,
             "/v1/backup" => Self::Backup,
             "/v1/file" if method == Method::PUT => Self::PutFile,
@@ -53,8 +60,11 @@ impl Route {
             Self::Metrics => ("metrics", Method::GET, Some(Role::Admin)),
             Self::Info => ("info", Method::GET, Some(Role::Read)),
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
+            Self::Schema => ("schema", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
+            Self::Export => ("export", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
+            Self::Load => ("load", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.
             Self::History => ("history", Method::POST, Some(Role::Write)),
             Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
@@ -66,7 +76,16 @@ impl Route {
     }
 
     pub fn has_body(self) -> bool {
-        matches!(self, Self::Query | Self::Write | Self::History | Self::PutFile | Self::Mcp)
+        matches!(
+            self,
+            Self::Query
+                | Self::Export
+                | Self::Write
+                | Self::Load
+                | Self::History
+                | Self::PutFile
+                | Self::Mcp
+        )
     }
 }
 
@@ -88,6 +107,8 @@ pub struct Extra {
     /// The time for the header `Retry-After`.
     pub wait: Option<Duration>,
     pub memory: Memory,
+    /// The body of an export, in place of `body`.
+    pub lines: Option<Lines>,
 }
 
 /// The place of an answer in the memory.
@@ -124,6 +145,20 @@ impl Reply {
 
     pub fn error(code: Code, message: &str) -> Self {
         Self::problem(Problem::new(code, message))
+    }
+
+    /// Removes the texts that can repeat a value of the client.
+    pub fn without_values(mut self) -> Self {
+        if let Some(problem) = &mut self.extra.problem {
+            problem.detail = None;
+        }
+        self
+    }
+
+    /// Tells the client which line of its body is wrong.
+    pub fn at(mut self, line: usize) -> Self {
+        self.extra.problem = self.extra.problem.map(|problem| problem.at(line));
+        self
     }
 
     /// Tells the client what to do. An earlier hint stays.
