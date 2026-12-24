@@ -12,12 +12,15 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lobster_core::{Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
+use lobster_plot::{Bars, Fields, Kind, Measure, Plot, Source};
 
 use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
 use crate::export::ExportView;
 use crate::indexes::Indexes;
 use crate::layout::Layout;
+use crate::plot::PlotView;
+use crate::plot_controls::{columns, fit};
 use crate::records::Records;
 use crate::rules::Rules;
 use crate::scene;
@@ -59,6 +62,7 @@ impl Shop {
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
+                View::Plot => workspace.plot.as_ref().is_some_and(PlotView::is_ready),
                 View::Query => workspace.query.is_ready(),
                 View::Import | View::History => workspace.import.is_ready(),
             };
@@ -818,6 +822,93 @@ fn the_history_opens_the_records_of_an_earlier_time() {
     let query = &shop.ui.state_mut().workspace().query;
     assert!(query.is_ready());
     assert_eq!(query.text(), format!("customers as of change {}", last + 1));
+}
+
+#[test]
+fn a_plot_starts_with_a_suggestion_and_shows_its_numbers() {
+    let mut shop = Shop::new("plot");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Plot");
+    let plot = shop.ui.state_mut().workspace().plot.as_ref().unwrap();
+    let shape = plot.shape().unwrap();
+    assert!(shape.groups.len() > 1);
+    let title = shape.title.clone();
+    assert!(shop.has(&title));
+    shop.click("Show the numbers");
+    assert!(shop.has("Show the plot"));
+    shop.click("Open as a query");
+    let workspace = shop.ui.state_mut().workspace();
+    assert_eq!(workspace.view, View::Query);
+    assert!(workspace.query.text().starts_with("orders"));
+    assert!(workspace.query.plot.is_none());
+}
+
+#[test]
+fn each_kind_of_plot_gets_fields_that_fit() {
+    let mut shop = Shop::new("plot-kinds");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Plot");
+    let kinds = [
+        Kind::Bars(Bars::Plain),
+        Kind::Bars(Bars::Grouped),
+        Kind::Bars(Bars::Stacked),
+        Kind::Bars(Bars::Share),
+        Kind::Line,
+        Kind::Area,
+        Kind::Progression,
+        Kind::Pie { donut: false },
+        Kind::Pie { donut: true },
+        Kind::Scatter { y: "total".into() },
+        Kind::Histogram,
+        Kind::Heatmap,
+        Kind::Number,
+    ];
+    for kind in kinds {
+        let workspace = shop.ui.state_mut().workspace();
+        let snapshot = workspace.database().read().unwrap();
+        let fields = Fields::of_collection(snapshot.catalog(), "orders").unwrap();
+        let plot = Plot::new(Source::Collection("orders".into()), kind.clone());
+        let plot = fit(&plot, &columns(&fields, snapshot.catalog()));
+        let view = workspace.plot.as_mut().unwrap();
+        view.plot = Some(plot);
+        view.reload();
+        shop.settle();
+        let view = shop.ui.state_mut().workspace().plot.as_ref().unwrap();
+        assert_eq!(view.reason, None, "{kind:?}");
+        assert_eq!(view.shape().unwrap().kind, kind);
+    }
+}
+
+#[test]
+fn a_plot_that_does_not_fit_says_why() {
+    let mut shop = Shop::new("plot-reason");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Plot");
+    let view = shop.ui.state_mut().workspace().plot.as_mut().unwrap();
+    let source = Source::Collection("orders".into());
+    view.plot = Some(Plot {
+        x: Some("status".into()),
+        measure: Measure::Avg("total".into()),
+        ..Plot::new(source, Kind::Pie { donut: false })
+    });
+    view.reload();
+    shop.settle();
+    assert!(shop.has("This plot does not fit the data"));
+    assert!(shop.has("needs numbers that make a total"));
+}
+
+#[test]
+fn the_rows_of_a_query_become_a_plot() {
+    let mut shop = Shop::new("plot-query");
+    shop.go(Action::Query(
+        "orders | group country = customer.country | agg revenue = sum(total)".into(),
+    ));
+    shop.click("Plot");
+    let query = &shop.ui.state_mut().workspace().query;
+    let shape = query.plot.as_ref().unwrap().shape().unwrap();
+    assert_eq!(shape.x_name, "country");
+    shop.click("Rows");
+    assert!(shop.ui.state_mut().workspace().query.plot.is_none());
 }
 
 #[test]

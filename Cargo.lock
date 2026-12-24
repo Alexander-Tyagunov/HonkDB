@@ -2285,6 +2285,7 @@ dependencies = [
  "jiff",
  "lobster-core",
  "lobster-import",
+ "lobster-plot",
  "rfd",
  "rust_xlsxwriter",
 ]

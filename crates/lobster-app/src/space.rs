@@ -452,7 +452,7 @@ fn morph(point: &[f32; 8], progress: f32) -> Vec3 {
 }
 
 /// The text of a picker: what it changes, and its value.
-fn named(name: &str, value: &str, p: &Palette) -> LayoutJob {
+pub fn named(name: &str, value: &str, p: &Palette) -> LayoutJob {
     let font = FontId::proportional(13.5);
     let mut job = LayoutJob::default();
     job.append(name, 0.0, TextFormat::simple(font.clone(), p.muted));
