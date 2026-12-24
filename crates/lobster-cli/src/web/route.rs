@@ -33,10 +33,12 @@ pub enum Route {
     Import,
     /// All rows of a query as a file.
     Export,
+    /// A plot that is ready to draw, or the files of a chart.
+    Plot,
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 14] = [
+pub const API: [(&str, Route); 15] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -51,6 +53,7 @@ pub const API: [(&str, Route); 14] = [
     ("/api/history", Route::History),
     ("/api/import", Route::Import),
     ("/api/export", Route::Export),
+    ("/api/plot", Route::Plot),
 ];
 
 impl Route {
@@ -80,6 +83,7 @@ impl Route {
             Self::History => "history",
             Self::Import => "import",
             Self::Export => "export",
+            Self::Plot => "plot",
         }
     }
 
@@ -92,7 +96,7 @@ impl Route {
     pub fn most(self) -> usize {
         match self {
             Self::Write => 4 << 20,
-            Self::Query | Self::History | Self::Export => 64 << 10,
+            Self::Query | Self::History | Self::Export | Self::Plot => 64 << 10,
             _ => 4 << 10,
         }
     }

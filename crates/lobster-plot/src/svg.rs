@@ -81,25 +81,20 @@ fn write(out: &mut String, mark: &Mark, color: fn(Paint) -> String) {
                 color(*paint)
             ),
         ),
-        Mark::Curve(points, paint) => add(
+        Mark::Curve(_, paint) => add(
             out,
             format_args!(
                 "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\" \
                  stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
-                path(points.iter().copied()),
+                mark.path().unwrap_or_default(),
                 color(*paint)
             ),
         ),
-        Mark::Band(places, paint, opacity) => {
-            let top = places.iter().map(|(x, top, _)| (*x, *top));
-            let floor = places.iter().rev().map(|(x, _, floor)| (*x, *floor));
-            let outline = path(top.chain(floor));
-            let color = color(*paint);
+        Mark::Band(_, paint, opacity) => {
+            let (outline, color) = (mark.path().unwrap_or_default(), color(*paint));
             add(
                 out,
-                format_args!(
-                    "<path d=\"{outline}Z\" fill=\"{color}\" fill-opacity=\"{opacity}\"/>"
-                ),
+                format_args!("<path d=\"{outline}\" fill=\"{color}\" fill-opacity=\"{opacity}\"/>"),
             );
         }
         Mark::Slice(slice, paint) => {
@@ -137,23 +132,46 @@ fn write(out: &mut String, mark: &Mark, color: fn(Paint) -> String) {
 
 /// The start of the element of a slice, without its color and its end.
 pub(crate) fn slice_start(slice: &Slice) -> String {
-    let ((x, y), radius) = (slice.middle, slice.radius);
-    let part = slice.turn.1 - slice.turn.0;
-    // An arc that ends where it starts is empty, so a full circle has two halves.
-    if part > 0.999_999 {
-        let (top, bottom) = (y - radius, y + radius);
-        return format!(
-            "<path d=\"M{x:.2} {top:.2}A{radius:.2} {radius:.2} 0 1 1 {x:.2} {bottom:.2}\
-             A{radius:.2} {radius:.2} 0 1 1 {x:.2} {top:.2}Z\""
-        );
+    format!("<path d=\"{}\"", slice.path())
+}
+
+impl Slice {
+    /// The outline, in the form of the attribute `d` of an SVG path.
+    pub fn path(&self) -> String {
+        let ((x, y), radius) = (self.middle, self.radius);
+        let part = self.turn.1 - self.turn.0;
+        // An arc that ends where it starts is empty, so a full circle has two halves.
+        if part > 0.999_999 {
+            let (top, bottom) = (y - radius, y + radius);
+            return format!(
+                "M{x:.2} {top:.2}A{radius:.2} {radius:.2} 0 1 1 {x:.2} {bottom:.2}\
+                 A{radius:.2} {radius:.2} 0 1 1 {x:.2} {top:.2}Z"
+            );
+        }
+        let (from, to) = (self.edge(self.turn.0), self.edge(self.turn.1));
+        let is_large = u8::from(part > 0.5);
+        format!(
+            "M{x:.2} {y:.2}L{:.2} {:.2}A{radius:.2} {radius:.2} 0 {is_large} 1 {:.2} {:.2}Z",
+            from.0, from.1, to.0, to.1
+        )
     }
-    let (from, to) = (slice.edge(slice.turn.0), slice.edge(slice.turn.1));
-    let is_large = u8::from(part > 0.5);
-    format!(
-        "<path d=\"M{x:.2} {y:.2}L{:.2} {:.2}A{radius:.2} {radius:.2} 0 {is_large} 1 \
-         {:.2} {:.2}Z\"",
-        from.0, from.1, to.0, to.1
-    )
+}
+
+impl Mark {
+    /// The outline of a curve, a band or a slice, in the form of the attribute `d` of an SVG path.
+    /// Other marks have elements of their own.
+    pub fn path(&self) -> Option<String> {
+        match self {
+            Self::Curve(points, _) => Some(path(points.iter().copied())),
+            Self::Band(places, ..) => {
+                let top = places.iter().map(|(x, top, _)| (*x, *top));
+                let floor = places.iter().rev().map(|(x, _, floor)| (*x, *floor));
+                Some(path(top.chain(floor)) + "Z")
+            }
+            Self::Slice(slice, _) => Some(slice.path()),
+            _ => None,
+        }
+    }
 }
 
 /// The path through points.

@@ -33,6 +33,7 @@ use crate::token::{self, hex};
 mod answers;
 mod files;
 mod identity;
+mod plots;
 mod requests;
 mod review;
 mod roles;

@@ -18,6 +18,8 @@ mod memory;
 mod pages;
 mod password;
 mod places;
+mod plot;
+mod plot_form;
 mod ports;
 mod prompt;
 mod proofs;

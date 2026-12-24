@@ -118,6 +118,17 @@ pub struct Part {
     pub name: String,
     pub access: String,
     pub fields: Vec<FieldPart>,
+    /// The file process does not need them.
+    #[serde(default, skip_serializing)]
+    pub computed: Vec<ComputedPart>,
+}
+
+/// A computed field, without its expression.
+#[derive(Clone, Deserialize)]
+pub struct ComputedPart {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
 }
 
 /// A field.
@@ -148,7 +159,8 @@ impl Schema {
         self.caller.database_role.is_some()
     }
 
-    fn catalog(&self) -> Result<Catalog> {
+    /// All that the person may see, without the expressions of computed fields.
+    pub fn catalog(&self) -> Result<Catalog> {
         let mut catalog = Catalog::default();
         for (number, part) in self.collections.iter().enumerate() {
             let fields = part.fields.iter().map(FieldPart::field).collect::<Result<Vec<_>>>()?;
@@ -484,7 +496,7 @@ pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
 }
 
 /// The server does not send the list of a choice, and sends only the description of a file.
-fn type_of(name: &str) -> Result<Type> {
+pub fn type_of(name: &str) -> Result<Type> {
     Ok(match name {
         "choice" => Type::String,
         "file" => Type::Json,

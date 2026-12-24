@@ -128,7 +128,7 @@ impl App {
     }
 
     /// Sends a request to the server with the token of the person.
-    async fn call(&self, call: Call, from: &From, body: &[u8]) -> Step<Reply> {
+    pub async fn call(&self, call: Call, from: &From, body: &[u8]) -> Step<Reply> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
         let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
@@ -160,6 +160,7 @@ impl App {
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Schema => self.call(Call::Schema, &from, b"").await,
             Route::Export => self.export(&from, &body).await,
+            Route::Plot => self.plot(&from, &body).await,
             Route::Query => {
                 let mut query = object(&body)?;
                 let rows = query.get("max_rows").and_then(Json::as_u64).unwrap_or(1000);
