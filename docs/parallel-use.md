@@ -15,8 +15,12 @@ requests or give answers that can be old. LobsterDB has one computer, so it neve
 ## What a reader sees during a write
 
 A query reads the database as it was after the last complete write. This state is a snapshot, and it stays the same
-until the query ends. So a query never sees half of a write, and it does not wait for one. A write does not wait for
-queries either.
+until the query ends. So a query never sees half of a write, and it can run while a write runs. A write does not need to
+wait for the end of a query either.
+
+On the server, all requests share the memory and a number of places. So a query can wait when many other requests are
+there. For example, on a server with 256 MB of memory, many waiting writes of agents can use all the memory for
+requests. The query then waits for a part of it. If it gets none in 10 s, the status is 503.
 
 On the server, a snapshot is for one request. Two queries, one after the other, can have different answers when
 somebody writes between them.
@@ -90,6 +94,8 @@ When the connection breaks before the answer, the write can be saved or not. The
 
 A key works for `/v1/write` and `/v1/load`, and not for `/mcp` or `/v1/file`. `GET /v1/info` has the time that a
 key lives in `idempotency`, which is one hour. Stop well before its end, because later the same request is a new write.
+The time comes from the clock of the server's computer. When that clock jumps forward by more than 10 minutes, a key can
+end earlier.
 
 An error of the second try tells only about the second try: the first one can be saved. A database that you restored
 from a backup does not have the later keys, so a repeated write can be saved a second time there.
