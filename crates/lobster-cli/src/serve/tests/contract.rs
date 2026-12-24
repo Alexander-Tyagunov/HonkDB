@@ -379,3 +379,52 @@ async fn a_dry_run_does_not_tell_a_role_how_many_records_there_are() {
     }
     server.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_version_of_the_schema_is_about_what_the_client_sees() {
+    let server = Server::start().await;
+    let field = json!([{ "name": "owner", "type": "string" }]);
+    let write = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{answer}");
+    };
+    write(json!([
+        { "op": "create_collection", "collection": "bills", "fields": field },
+        { "op": "set_roles", "roles": [
+            { "name": "own", "rule": "write bills where owner = me()" }] },
+    ]))
+    .await;
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let versions = async || {
+        let limited = exchange(server.connect().await, request("GET", "/v1/schema", &head, ""));
+        let limited = limited.await.1;
+        assert!(!limited.contains("secret"), "{limited}");
+        let full = server.send(Role::Write, "GET", "/v1/schema", "").await.1;
+        [limited, full].map(|text| {
+            let answer: Json = serde_json::from_str(&text).unwrap();
+            answer["version"].as_str().unwrap().to_owned()
+        })
+    };
+    let start = versions().await;
+    let insert =
+        |collection: &str| json!({ "op": "insert", "collection": collection, "record": {} });
+    write(json!([insert("bills")])).await;
+    assert_eq!(versions().await, start);
+    // A role does not learn that somebody works on a collection that it cannot see.
+    write(json!([
+        { "op": "create_collection", "collection": "secrets", "fields": field },
+        insert("secrets"),
+        { "op": "set_checks", "collection": "secrets", "checks": [{ "condition": "id > 0" }] },
+    ]))
+    .await;
+    let hidden = versions().await;
+    assert_eq!(hidden[0], start[0]);
+    assert_ne!(hidden[1], start[1]);
+    write(json!([{ "op": "create_index", "collection": "bills", "field": "owner" }])).await;
+    let shown = versions().await;
+    assert!(shown[0] != hidden[0] && shown[1] != hidden[1]);
+    server.stop().await;
+}

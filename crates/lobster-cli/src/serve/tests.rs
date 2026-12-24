@@ -178,6 +178,7 @@ async fn each_role_can_do_only_its_part() {
     let cases = [
         ("GET", "/metrics", "", Role::Admin),
         ("GET", "/v1/describe", "", Role::Read),
+        ("GET", "/v1/schema", "", Role::Read),
         ("POST", "/v1/query", query, Role::Read),
         ("POST", "/v1/write", r#"{"changes": []}"#, Role::Write),
         ("POST", "/v1/backup", "", Role::Admin),

@@ -429,11 +429,12 @@ All of this section is a draft.
    "unique_together": [["customer", "month"]]}]}
 ```
 
-- It has only the collections that the token can see. `is_filtered` is `true` when a role shows only some records. Then `count` is `null`.
+- It has only the collections that the token can see. A field with a link has the name of its collection, also when the token cannot see that one. `is_filtered` is `true` when a role shows only some records. Then `count` is `null`.
 - `version` is a text that changes when something in this answer changes, apart from `count`. The server makes it only from the parts that the token can see.
 - `history` is `null` when the database keeps none. `days` is `null` when it keeps it forever. A token with a role of the database does not get the member
   `history`.
-- A field can also have `default`, `default_expression` and `auto`.
+- A field can also have `default`, `default_expression` and `auto`. `default` has the format of [Values](#values). For a date it can be
+  `"today()"`, and for a timestamp `"now()"`.
 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line
 is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one `insert`, `update` or `delete` as in `/v1/write`.

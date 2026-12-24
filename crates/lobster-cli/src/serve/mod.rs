@@ -15,6 +15,7 @@ pub mod place;
 mod planned;
 mod request;
 mod route;
+mod schema;
 #[cfg(test)]
 mod tests;
 mod tls;

@@ -17,6 +17,7 @@ pub enum Route {
     Metrics,
     Info,
     Describe,
+    Schema,
     Query,
     Write,
     History,
@@ -34,6 +35,7 @@ impl Route {
             "/metrics" => Self::Metrics,
             "/v1/info" => Self::Info,
             "/v1/describe" => Self::Describe,
+            "/v1/schema" => Self::Schema,
             "/v1/query" => Self::Query,
             "/v1/write" => Self::Write,
             "/v1/history" => Self::History,
@@ -53,6 +55,7 @@ impl Route {
             Self::Metrics => ("metrics", Method::GET, Some(Role::Admin)),
             Self::Info => ("info", Method::GET, Some(Role::Read)),
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
+            Self::Schema => ("schema", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.

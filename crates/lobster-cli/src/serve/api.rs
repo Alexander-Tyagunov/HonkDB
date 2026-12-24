@@ -24,6 +24,7 @@ use super::metrics::Metrics;
 use super::place::{self, Disk};
 use super::request::{Ready, random_id};
 use super::route::{Memory, Reply, Route, Step};
+use super::schema;
 use crate::changes::Changes;
 use crate::files::{self, disposition};
 use crate::history;
@@ -181,6 +182,19 @@ impl App {
                         .read_as(access.as_ref())
                         .and_then(|snapshot| describe::text(&snapshot));
                     text.map(Reply::text).map_err(|error| app.failed(error))
+                })
+                .await
+            }
+            Route::Schema => {
+                self.blocking(take(Kind::Queries).await?, move |app| {
+                    let view = app.db.read_as(access.as_ref());
+                    let text = view.and_then(|view| schema::text(&view, &client));
+                    let text = text.map_err(|error| app.failed(error))?;
+                    if text.len() > MAX_RESPONSE {
+                        let message = "the schema is larger than 16 MiB";
+                        return Err(Reply::error(Code::RESULT_TOO_LARGE, message));
+                    }
+                    Ok(Reply::json(text))
                 })
                 .await
             }

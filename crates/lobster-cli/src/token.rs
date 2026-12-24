@@ -206,7 +206,7 @@ fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Resul
     result
 }
 
-fn hash(secret: &str) -> String {
+pub fn hash(secret: &str) -> String {
     hex(digest(&SHA256, secret.as_bytes()).as_ref())
 }
 

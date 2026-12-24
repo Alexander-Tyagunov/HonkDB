@@ -81,6 +81,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | --- | --- | --- | --- |
 | `GET /v1/info` | read | | the version of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
+| `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |

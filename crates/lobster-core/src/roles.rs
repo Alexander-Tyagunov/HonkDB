@@ -191,6 +191,12 @@ impl Snapshot {
         self.limits.as_ref().is_none_or(|limits| limits.condition(collection).is_none())
     }
 
+    /// Returns `true` when the client can write to records of this collection.
+    pub fn can_write_to(&self, collection: &Collection) -> bool {
+        let limits = self.limits.as_ref();
+        limits.is_none_or(|limits| limits.can_write(&collection.name).is_ok())
+    }
+
     /// Returns `true` when the client can write to at least one collection.
     pub fn can_write(&self) -> bool {
         self.limits
