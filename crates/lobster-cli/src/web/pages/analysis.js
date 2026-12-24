@@ -64,8 +64,13 @@ export class Reader {
   /** The first error. The other charts stay on the page. */
   failure = null;
 
-  constructor(signal) {
-    this.signal = signal;
+  /** `columns` are those of `collection`. */
+  constructor(collection, columns, signal) {
+    Object.assign(this, { collection, signal });
+    // One query reads the ranges of all fields, because all of them need the same records.
+    const isOfUse = ({ name, type }) => name !== "id" && (isDate(type) || isNumber(type));
+    this.ranged = columns.filter(isOfUse).map(({ name }) => name);
+    this.ranges = `${collection} | agg ${columns.filter(isOfUse).map(({ name, type }, i) => rangeOf(name, isDate(type), i)).join(", ")}`;
   }
 
   /** The rows, or `null` after an error or when the answer has too many rows. */
@@ -90,21 +95,28 @@ export class Reader {
     }
   }
 
-  /** The first and the last day of a date field, as texts. */
-  async days(collection, path) {
-    const rows = await this.rows(`${collection} | agg a = min(date(${path})), b = max(date(${path}))`);
-    return rows?.[0][0] ? rows[0] : null;
+  /** The number of values of a field, the lowest and the highest one. Of a date, they are days. */
+  async range(path, isTime = false) {
+    const at = this.ranged.indexOf(path);
+    const [row] = (await this.rows(at < 0 ? `${this.collection} | agg ${rangeOf(path, isTime, 0)}` : this.ranges)) ?? [];
+    if (!row) return null;
+    const [count, low, high] = row.slice(Math.max(at, 0) * 3);
+    return Number(count) ? { count: Number(count), low, high } : null;
   }
 
   /** The first and the last month, and whether each has only a part of its days. */
-  async months(collection, path) {
-    const days = await this.days(collection, path);
+  async months(path) {
+    const days = await this.range(path, true);
     if (!days) return null;
-    const [first, last] = days;
-    const later = new Date(Date.parse(last) + 3 * 86_400_000).toISOString();
-    return { first: parseMonth(first), last: parseMonth(last),
-      partial: [Number(first.slice(-2)) > 3, parseMonth(later) === parseMonth(last)] };
+    const later = new Date(Date.parse(days.high) + 3 * 86_400_000).toISOString();
+    return { first: parseMonth(days.low), last: parseMonth(days.high),
+      partial: [Number(days.low.slice(-2)) > 3, parseMonth(later) === parseMonth(days.high)] };
   }
+}
+
+function rangeOf(path, isTime, i) {
+  const value = isTime ? `date(${path})` : path;
+  return `c${i} = count(${path}), a${i} = min(${value}), b${i} = max(${value})`;
 }
 
 /** The fields of a kind, in the collection and in the records that it links to. */
@@ -124,35 +136,47 @@ export async function pathsOf(schema, collection, isKind) {
 export const isCategory = (type) => type === "string" || type === "bool" || type.startsWith("choice");
 export const isDate = (type) => type === "date" || type === "timestamp";
 
-/** The charts of a collection: `main` comes first, because it is the first on the page. */
-export function analyse(schema, collection, measure, split, signal) {
-  const reader = new Reader(signal);
-  const about = { schema, collection, measure, split, reader };
-  const main = table.select(about);
-  const rest = main.then(() => others(about));
-  // The caller waits for `main` first, and an error here must not count as an error without a handler.
-  rest.catch(() => {});
-  return { main, rest, reader };
-}
-
-async function others(about) {
-  const { schema, collection, measure, reader } = about;
+/**
+ * The charts of a collection. `main` comes first, because it is the first on the page. Each of the
+ * `parts` reads its numbers when somebody calls `load()`, and gives a chart or `null`.
+ */
+export async function analyse(schema, collection, measure, split, signal) {
   const columns = await schema.columns(collection);
+  const reader = new Reader(collection, columns, signal);
+  const about = { schema, collection, columns, measure, split, reader };
+  // One query for the total of all charts and for the numbers at the top.
+  const { field } = measure;
+  about.totals = async () => (await reader.rows(
+    `${collection} | agg n = count()${field ? `, s = sum(${field}), a = avg(${field})` : ""}`))?.[0] ?? null;
+  const main = table.select(about);
   const categories = await pathsOf(schema, collection, isCategory);
-  const [total] = (await reader.rows(`${collection} | ${measure.agg}`))?.[0] ?? [0];
-  const all = { ...about, columns, categories, total: Number(total) };
-  const dates = columns.filter(({ type }) => isDate(type));
   const links = columns.filter(({ type }) => schema.has(linkTarget(type)));
   const numbers = columns.filter(({ name, type }) => name !== "id" && isNumber(type));
-  const groups = await Promise.all([
-    ...dates.map(({ name }) => overTime(all, name)),
-    ...categories.map((path) => byCategory(all, path)),
-    ...links.map((link) => byLink(all, link)),
-    ...links.map((link) => share(all, link)),
-    ...numbers.map(({ name }) => histogram(all, name)),
-  ]);
-  const charts = groups.flat().filter(Boolean);
-  return { facts: await facts(all, charts.find(({ kind }) => kind === "time")), charts };
+  const times = columns.filter(({ type }) => isDate(type)).map(({ name }) => (
+    { name, time: once(() => overTime(about, name)) }));
+  const parts = [
+    ...times.map(({ time }) => ({ isWide: true, load: time })),
+    ...times.flatMap(({ name, time }) => [
+      { load: async () => causes(about, name, categories, await time()) },
+      { load: async () => ((await time()) ? weekdays(about, name) : null) },
+    ]),
+    ...categories.map((path) => ({ load: () => byCategory(about, path) })),
+    ...links.map((link) => ({ load: () => byLink(about, link) })),
+    ...links.map((link) => ({ load: () => share(about, link) })),
+    ...numbers.map(({ name }) => ({ load: () => histogram(about, name) })),
+  ];
+  return { main, parts, reader, facts: () => facts(about, times) };
+}
+
+/** Two charts can need the same answer. */
+function once(read) {
+  let answer = null;
+  return () => (answer ??= read());
+}
+
+async function totalOf({ measure, totals }) {
+  const row = await totals();
+  return Number(row?.[measure.field ? 1 : 0] ?? 0);
 }
 
 /** False when all bars are nearly equal, for example for the ids of orders. */
@@ -173,7 +197,8 @@ function lead(bars, total) {
   return `${first} ${percent(value / total)} of the total`;
 }
 
-async function byCategory({ collection, measure, reader, total }, path) {
+async function byCategory(about, path) {
+  const { collection, measure, reader } = about;
   const query = `${collection} | group ${path} | ${measure.agg} | sort -n`;
   const rows = await reader.rows(`${query} | take ${MAX_GROUPS + 1}`);
   if (!rows || rows.length > MAX_GROUPS) return null;
@@ -181,10 +206,12 @@ async function byCategory({ collection, measure, reader, total }, path) {
     { name: name === null ? "" : String(name), value: Number(value), filter: equals(path, name) }));
   if (bars.filter(({ name }) => name).length < 2 || !hasSignal(bars.map(({ value }) => value))) return null;
   bars.length = Math.min(bars.length, TOP);
-  return { kind: "bars", title: lead(bars, total), what: `${measure.name} by ${plain(path)}`, query, bars };
+  return { kind: "bars", title: lead(bars, await totalOf(about)), what: `${measure.name} by ${plain(path)}`,
+    by: plain(path), value: measure.name, query, bars };
 }
 
-async function byLink({ schema, collection, measure, reader, total }, { name, type }) {
+async function byLink(about, { name, type }) {
+  const { schema, collection, measure, reader } = about;
   const field = await schema.nameField(linkTarget(type));
   const group = field ? `${name}, ${name}.${field}` : name;
   const query = `${collection} | group ${group} | ${measure.agg} | sort -n | take ${TOP}`;
@@ -197,14 +224,15 @@ async function byLink({ schema, collection, measure, reader, total }, { name, ty
     return { name: text, value: Number(value), filter: `${name} = ${id}` };
   });
   if (!hasSignal(bars.map(({ value }) => value))) return null;
-  return { kind: "bars", title: lead(bars, total), what: `${measure.name} by ${plain(name)}, top ${TOP}`, query, bars };
+  return { kind: "bars", title: lead(bars, await totalOf(about)), what: `${measure.name} by ${plain(name)}, top ${TOP}`,
+    by: plain(name), value: measure.name, query, bars };
 }
 
-/** The months of a date field, the cause of the last change, and the days of the week. */
+/** The months of a date field. */
 async function overTime(about, field) {
   const { collection, measure, reader } = about;
   const query = `${collection} | where ${field} != null | group t = month(${field}) | ${measure.agg}`;
-  const [rows, months] = await Promise.all([reader.rows(query), reader.months(collection, field)]);
+  const [rows, months] = await Promise.all([reader.rows(query), reader.months(field)]);
   // More months than this do not fit on a screen, for example with one wrong year.
   if (!rows || !months || months.last - months.first < 2 || months.last - months.first >= 1200) return null;
   // A month without records has the value 0, and not no value.
@@ -214,18 +242,19 @@ async function overTime(about, field) {
   const full = values.map((_, i) => i).slice(from, to);
   if (!full.length) return null;
   const highest = full.reduce((a, b) => (values[b] >= values[a] ? b : a));
-  const time = {
-    kind: "time", query, values, first: months.first, full, highest, partial: months.partial,
+  return {
+    kind: "time", by: "month", value: measure.name, query, values, first: months.first, full, highest, partial: months.partial,
     title: `${monthName(months.first + highest)} was the highest, with ${short(values[highest])}`,
     what: `${measure.name} by month of ${field}`,
+    columnName: (i) => monthName(months.first + i),
     filter: (i) => `month(${field}) = "${monthText(months.first + i)}"`,
   };
-  return [time, await causes(about, field, time), await weekdays(about, field)];
 }
 
 /** Which groups made the change between the last two complete months. */
-async function causes({ collection, measure, reader, categories }, field, { full, values, first }) {
-  if (full.length < 2) return null;
+async function causes({ collection, measure, reader }, field, categories, time) {
+  if (!time || time.full.length < 2) return null;
+  const { full, values, first } = time;
   const [before, after] = full.slice(-2);
   if (values[before] <= 0 || Math.abs(values[after] / values[before] - 1) < LEAST_CHANGE) return null;
   const months = [first + before, first + after];
@@ -264,13 +293,13 @@ async function causes({ collection, measure, reader, categories }, field, { full
     bars = bars.sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, TOP).sort(order);
   }
   const what = `Change of ${measure.name.toLowerCase()} from ${monthName(months[0])} to ${monthName(months[1])}, by ${plain(path)}`;
-  return { kind: "changes", title, what, query, bars };
+  return { kind: "changes", title, what, by: plain(path), value: `Change of ${measure.name.toLowerCase()}`, query, bars };
 }
 
 /** The mean of each day of the week. A day without records counts as zero. */
 async function weekdays({ collection, measure, reader }, field) {
-  const days = await reader.days(collection, field);
-  const [first, last] = days.map((day) => Date.parse(day) / 86_400_000);
+  const { low, high } = await reader.range(field, true);
+  const [first, last] = [low, high].map((day) => Date.parse(day) / 86_400_000);
   const count = last - first + 1;
   // A short time says nothing about a week.
   if (count < 56) return null;
@@ -290,7 +319,7 @@ async function weekdays({ collection, measure, reader }, field) {
   const day = part.reduce((best, value, i) => (Math.abs(value) >= Math.abs(part[best]) ? i : best), 0);
   const [word, side] = part[day] > 0 ? ["strongest", "above"] : ["weakest", "below"];
   return {
-    kind: "days", query, values, names: DAYS, highest: day,
+    kind: "days", by: "weekday", value: `${measure.name} on a mean day`, query, values, names: DAYS, highest: day,
     title: `${DAYS[day]} is the ${word} day, ${percent(Math.abs(part[day]))} ${side} the mean`,
     what: `${measure.name} on a mean day, by weekday of ${plain(field)}`,
     filter: (i) => `weekday(${field}) = ${i + 1}`,
@@ -315,7 +344,7 @@ async function share({ collection, measure, reader }, { name, type }) {
   if (fifth < 0.3) return null;
   const target = plain(linkTarget(type));
   const of = measure.field ? `the sum of ${measure.field}` : "the number of records";
-  return { kind: "share", query, points, of: target,
+  return { kind: "share", by: `Top part of ${target} in %`, value: "Share of the total in %", query, points, of: target,
     title: `The top 20% of ${target} make ${percent(fifth)} of the total`,
     what: `Share of ${of}, from the largest of the ${target}` };
 }
@@ -329,15 +358,15 @@ export function at(points, part) {
 
 /** The value at some parts of a sorted field. The server sorts, so the page never reads all values. */
 export async function quantiles({ collection, reader }, path, parts) {
-  const [row] = (await reader.rows(`${collection} | agg n = count(${path}), a = min(${path}), b = max(${path})`)) ?? [];
-  const count = Number(row?.[0] ?? 0);
-  if (!count) return null;
+  const range = await reader.range(path);
+  if (!range) return null;
+  const { count, low, high } = range;
   const values = await Promise.all(parts.map(async (part) => {
     const place = Math.min(Math.floor(count * part), count - 1);
     const query = `${collection} | where ${path} != null | select v = ${path} | sort v | skip ${place} | take 1`;
     return Number((await reader.rows(query))?.[0]?.[0] ?? NaN);
   }));
-  return values.some(Number.isNaN) ? null : { count, low: Number(row[1]), high: Number(row[2]), values };
+  return values.some(Number.isNaN) ? null : { count, low: Number(low), high: Number(high), values };
 }
 
 /** The number of the step for a value. `round` with this offset rounds down. */
@@ -363,7 +392,7 @@ async function histogram(about, field) {
   // An id has the same number of records in each step, and that is no answer.
   if (!hasSignal(values.filter((value) => value > 0))) return null;
   return {
-    kind: "steps", query, values, start, step, middle, field,
+    kind: "steps", by: field, value: "Number of records", query, values, start, step, middle, field,
     title: `Half are between ${short(middle[0])} and ${short(middle[1])}`,
     what: `Records by ${field}`,
     filter: (i) => `${field} >= ${literal(start + step * i)} and ${field} < ${literal(start + step * (i + 1))}`,
@@ -371,19 +400,20 @@ async function histogram(about, field) {
 }
 
 /** The numbers at the top. The sum is exact: it is the text of the server. */
-async function facts(about, time) {
-  const { collection, measure, reader } = about;
-  const [[count]] = (await reader.rows(`${collection} | agg n = count()`)) ?? [["0"]];
+async function facts(about, times) {
+  const { collection, measure } = about;
+  const [count, sum, mean] = (await about.totals()) ?? ["0"];
   const list = [{ name: "Records", value: separated(count), note: `in ${collection}` }];
   if (measure.field) {
     const field = measure.field;
-    const [row] = (await reader.rows(`${collection} | agg s = sum(${field}), a = avg(${field})`)) ?? [];
     const half = await quantiles(about, field, [0.5]);
-    if (row && half) {
-      list.push({ name: `Sum of ${field}`, value: short(Number(row[0])), note: separated(row[0]) },
-        { name: `Typical ${field}`, value: short(half.values[0]), note: `average ${short(Number(row[1]))}` });
+    if (sum && half) {
+      list.push({ name: `Sum of ${field}`, value: short(Number(sum)), note: separated(sum) },
+        { name: `Typical ${field}`, value: short(half.values[0]), note: `average ${short(Number(mean))}` });
     }
   }
+  let time = null;
+  for (const one of times) time ??= await one.time();
   if (!time || time.full.length < 2) return list;
   const last = time.full.at(-1);
   const month = (i) => time.first + i;

@@ -21,6 +21,14 @@ const TALL = 1.05;
 const PAD = { top: 76, bottom: 44 };
 const KEYS = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] };
 
+/** Cuts a text as the page does it. */
+function cut(pen, text, room) {
+  let letters = [...text];
+  if (pen.measureText(text).width <= room + 1) return text;
+  while (letters.length > 1 && pen.measureText(`${letters.join("")}…`).width > room) letters = letters.slice(0, -1);
+  return `${letters.join("")}…`;
+}
+
 export class Stage {
   /** False when this browser cannot draw in 3D. */
   works = false;
@@ -144,6 +152,37 @@ export class Stage {
   /** Draws one frame. A picture that does not move needs no more of them. */
   #wake() {
     if (!this.#frame && this.works) this.#frame = requestAnimationFrame((now) => this.#draw(now));
+  }
+
+  /** The picture of this moment with its texts, on a canvas of its own. */
+  picture() {
+    cancelAnimationFrame(this.#frame);
+    this.#start = -OPEN;
+    this.#draw(performance.now());
+    const { canvas } = this;
+    const { clientWidth: width, clientHeight: height } = canvas;
+    const copy = make("canvas", { width: canvas.width, height: canvas.height });
+    const pen = copy.getContext("2d");
+    pen.fillStyle = getComputedStyle(document.body).backgroundColor;
+    pen.fillRect(0, 0, copy.width, copy.height);
+    // The browser keeps the pixels of WebGL only until the end of this task.
+    pen.drawImage(canvas, 0, 0);
+    pen.scale(copy.width / width, copy.height / height);
+    pen.textBaseline = "middle";
+    const area = canvas.getBoundingClientRect();
+    const texts = document.createTreeWalker(this.labels, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const { textContent, parentElement } = texts.currentNode;
+      if (parentElement.closest("[hidden]")) continue;
+      const range = document.createRange();
+      range.selectNode(texts.currentNode);
+      const text = range.getBoundingClientRect();
+      const { color, fontStyle, fontWeight, fontSize, fontFamily, maxWidth } = getComputedStyle(parentElement);
+      pen.fillStyle = color;
+      pen.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
+      pen.fillText(cut(pen, textContent, parseFloat(maxWidth) || Infinity), text.left - area.left, text.top - area.top + text.height / 2);
+    }
+    return copy;
   }
 
   /** Half of the size of the stage. It has the shape of the free area, so the rows never get too close. */

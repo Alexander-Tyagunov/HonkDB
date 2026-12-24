@@ -2,7 +2,9 @@
 
 import { analyse, firstMeasure, isCategory, Measure, pathsOf, plain } from "./analysis.js";
 import { draw, hideTip, numbersOf } from "./draw.js";
+import { tableOf } from "./plot.js";
 import { isNumber } from "./schema.js";
+import { askChart, shownNumbers } from "./share.js";
 import { Stage } from "./stage.js";
 import { button, make, showError } from "./ui.js";
 
@@ -14,11 +16,7 @@ function numbers(chart) {
   box.addEventListener("toggle", () => {
     if (!box.open || box.children.length > 1) return;
     const { head, rows } = numbersOf(chart);
-    const cell = (kind, scope) => (text) => make(kind, { textContent: text, ...(scope && { scope }) });
-    box.append(make("div", { className: "scroll" }, make("table", {},
-      make("thead", {}, make("tr", {}, ...head.map(cell("th", "col")))),
-      make("tbody", {}, ...rows.map(([name, ...values]) => (
-        make("tr", {}, cell("th", "row")(name), ...values.map(cell("td")))))))));
+    box.append(tableOf({ columns: head, rows }));
   }, { once: false });
   return box;
 }
@@ -72,29 +70,73 @@ export class Charts {
   async #read() {
     this.#abort.abort();
     const { signal } = (this.#abort = new AbortController());
+    let running = 1;
+    const isDone = () => {
+      running--;
+      if (!running && !signal.aborted) this.element.removeAttribute("aria-busy");
+    };
     this.element.setAttribute("aria-busy", "true");
     showError(this.error, null);
-    const { main, rest, reader } = analyse(this.schema, this.collection, this.measure, this.split, signal);
     try {
+      const { main, parts, reader, facts } = await analyse(this.schema, this.collection, this.measure, this.split, signal);
       const table = await main;
       if (signal.aborted) return;
       this.#showMain(table);
-      const { facts, charts } = await rest;
-      if (signal.aborted) return;
-      this.facts.replaceChildren(...facts.map(({ name, value, note }) => make("div", {},
-        make("dt", { textContent: name }), make("dd", { className: "fact", textContent: value }),
-        make("dd", { className: "note", textContent: note }))));
-      const wide = charts.filter(({ kind }) => kind === "time");
-      this.rest.replaceChildren(...[...wide, ...charts.filter((chart) => !wide.includes(chart))].map((chart) => (
-        this.#frame(chart, draw(chart, (filter) => this.#browse(filter)), chart.kind === "time" ? "wide" : ""))));
-      if (!table && !charts.length && !reader.failure) this.rest.replaceChildren(this.#empty());
+      const start = (work) => {
+        running++;
+        return work().catch((error) => signal.aborted || showError(this.error, error)).finally(isDone);
+      };
+      start(async () => this.#showFacts(await facts(), signal));
+      this.#showParts(parts, start, signal, reader, Boolean(table));
       // The charts that work stay, and the person must know that some are missing.
       if (reader.failure) showError(this.error, reader.failure);
     } catch (error) {
       if (!signal.aborted) showError(this.error, error);
     } finally {
-      if (!signal.aborted) this.element.removeAttribute("aria-busy");
+      isDone();
     }
+  }
+
+  #showFacts(facts, signal) {
+    if (signal.aborted) return;
+    this.facts.replaceChildren(...facts.map(({ name, value, note }) => make("div", {},
+      make("dt", { textContent: name }), make("dd", { className: "fact", textContent: value }),
+      make("dd", { className: "note", textContent: note }))));
+  }
+
+  /** Each chart has a place. It reads its numbers when the place comes near the view. */
+  #showParts(parts, start, signal, reader, hasMain) {
+    let left = parts.length;
+    let hasChart = hasMain;
+    const isLast = () => {
+      if (!left && !hasChart && !reader.failure) this.rest.replaceChildren(this.#empty());
+    };
+    const places = new Map(parts.map((part) => (
+      [make("div", { className: part.isWide ? "waiting-chart wide" : "waiting-chart" }), part])));
+    const watch = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        watch.unobserve(target);
+        const { load, isWide } = places.get(target);
+        start(async () => {
+          const chart = await load();
+          if (signal.aborted) return;
+          left--;
+          if (reader.failure) showError(this.error, reader.failure);
+          if (chart) {
+            hasChart = true;
+            target.replaceWith(this.#frame(chart, draw(chart, (filter) => this.#browse(filter)), isWide ? "wide" : ""));
+          } else {
+            target.remove();
+          }
+          isLast();
+        });
+      }
+    }, { root: this.element, rootMargin: "400px 0px" });
+    signal.addEventListener("abort", () => watch.disconnect());
+    this.rest.replaceChildren(...places.keys());
+    for (const place of places.keys()) watch.observe(place);
+    isLast();
   }
 
   #browse(filter) {
@@ -114,9 +156,13 @@ export class Charts {
       hideTip();
       this.go.query(chart.query);
     });
+    const save = button({ name: "export", title: "Export this chart" }, () => {
+      const view = chart.kind === "table" && this.#stage?.works ? () => this.#stage.picture() : null;
+      askChart(chart.title, shownNumbers(chart, this.schema.zone), view);
+    });
     return make("article", { className: look }, make("header", {},
       make("div", {}, make("h2", { textContent: chart.title }), make("p", { className: "note", textContent: chart.what })),
-      make("div", { className: "tools" }, ...tools, open)), picture, numbers(chart));
+      make("div", { className: "tools" }, ...tools, save, open)), picture, numbers(chart));
   }
 
   #showMain(table) {
