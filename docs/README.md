@@ -13,6 +13,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
 - [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of the language.
+- [Commands](commands.md): each command of `lobster` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Limits](limits.md): the largest file, record, query and import, each with its test.
 
