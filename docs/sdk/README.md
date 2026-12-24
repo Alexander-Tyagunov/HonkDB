@@ -10,9 +10,9 @@ The first page is written: [Go](go.md).
 
 ## One page for each language
 
-The folders are planned: `sdks/java`, `sdks/python`, `sdks/javascript` (also for TypeScript) and `sdks/go`. The folder
-for Rust is open. Each SDK has a README beside its code, with these sections in this order. A person who knows one SDK
-then finds the same thing in another one.
+The folder for Go is `sdks/go`. Planned are `sdks/java`, `sdks/python` and `sdks/javascript`, also for TypeScript. The
+folder for Rust is open. Each SDK has a README beside its code, with these sections in this order. A person who knows
+one SDK then finds the same thing in another one.
 
 | Section | What it answers |
 | --- | --- |
