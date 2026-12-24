@@ -16,9 +16,10 @@ const TEXT: &str = include_str!("../../../../docs/agent/docs.json");
 const MAX_SEARCH: usize = 200;
 const MAX_WORDS: usize = 20;
 const MAX_FOUND: usize = 5;
-/// The bytes of text that a search shows before and after a word.
+/// The most bytes that a search shows of a section, in complete lines.
+const EXCERPT: usize = 320;
+/// The bytes before the first word, when one line is longer than that.
 const BEFORE: usize = 80;
-const AFTER: usize = 240;
 
 #[derive(Deserialize)]
 struct Docs {
@@ -104,7 +105,8 @@ impl Docs {
             })
             .collect();
         let mut points = vec![0.0; sections.len()];
-        for word in &words {
+        let mut weights = Vec::with_capacity(words.len());
+        for word in words {
             let counts: Vec<_> = sections
                 .iter()
                 .map(|(_, name, text)| {
@@ -114,6 +116,7 @@ impl Docs {
             let having = counts.iter().filter(|count| **count > 0).count();
             // A word that is in most sections, such as "the", tells nothing.
             let weight = (sections.len() as f64 / having.max(1) as f64).ln();
+            weights.push((word, weight));
             for (points, count) in points.iter_mut().zip(counts) {
                 *points += weight * (count as f64).sqrt();
             }
@@ -126,7 +129,7 @@ impl Docs {
             .map(|((section, _, small), _)| {
                 json!({
                     "address": section.address, "title": section.title,
-                    "text": excerpt(&section.text, small, &words),
+                    "text": excerpt(&section.text, small, &weights),
                 })
             })
             .collect();
@@ -134,16 +137,47 @@ impl Docs {
     }
 }
 
-/// The part of the text around the longest word that is in it.
-fn excerpt(text: &str, small: &str, words: &[&str]) -> String {
-    let mut words = words.to_vec();
-    words.sort_by_key(|word| std::cmp::Reverse(word.len()));
-    let at = words.iter().find_map(|word| small.find(word)).unwrap_or(0);
-    let start = text.floor_char_boundary(at.saturating_sub(BEFORE));
-    let end = text.floor_char_boundary(at + AFTER);
-    let before = if start > 0 { "..." } else { "" };
-    let after = if end < text.len() { "..." } else { "" };
-    format!("{before}{}{after}", text[start..end].trim())
+/// The lines of the section that have the most of the words. `small` is the text in small letters.
+fn excerpt(text: &str, small: &str, words: &[(&str, f64)]) -> String {
+    let points = |has: u32| -> f64 {
+        words.iter().enumerate().filter(|(i, _)| (has >> i) & 1 == 1).map(|(_, word)| word.1).sum()
+    };
+    // Each line has its end, one bit for each word in it, and their weight.
+    let mut end = 0;
+    let lines: Vec<_> = small
+        .split_inclusive('\n')
+        .map(|line| {
+            end += line.len();
+            let has = |i: usize| u32::from(line.contains(words[i].0)) << i;
+            let has = (0..words.len()).fold(0, |all, i| all | has(i));
+            (end, has, points(has))
+        })
+        .collect();
+    let mut best = (0.0, 0.0);
+    let (mut from, mut to) = (0, 0);
+    let mut start = 0;
+    for (i, first) in lines.iter().enumerate() {
+        let next = lines[i + 1..].iter().take_while(|line| line.0 - start <= EXCERPT);
+        let (mut end, mut has, mut sum) = *first;
+        for line in next {
+            (end, has, sum) = (line.0, has | line.1, sum + line.2);
+        }
+        // Different words count first. Then more of them in the same lines are better.
+        let now = (points(has), sum);
+        if i == 0 || now > best {
+            (best, from, to) = (now, start, end);
+        }
+        start = first.0;
+    }
+    if to - from > EXCERPT {
+        let line = &small[from..to];
+        let at = words.iter().filter_map(|word| line.find(word.0)).min().unwrap_or(0);
+        from = text.floor_char_boundary(from + at.saturating_sub(BEFORE));
+        to = text.floor_char_boundary(to.min(from + EXCERPT));
+    }
+    let before = if from > 0 { "..." } else { "" };
+    let after = if to < text.len() { "..." } else { "" };
+    format!("{before}{}{after}", text[from..to].trim())
 }
 
 #[cfg(test)]
@@ -213,6 +247,39 @@ mod tests {
             let is_there = |it: &Json| it["address"].as_str().unwrap().starts_with(address);
             assert!(found.iter().any(is_there), "{words}: {answer}");
         }
+    }
+
+    fn part(text: &str, words: &[&str]) -> String {
+        let words: Vec<_> = words.iter().map(|word| (*word, 1.0)).collect();
+        excerpt(text, &text.to_ascii_lowercase(), &words)
+    }
+
+    #[test]
+    fn a_search_shows_the_lines_with_the_most_words() {
+        let row = |i: usize| format!("| Weight of box {i} | {i} kg, as a person can carry it |\n");
+        let mut rows: Vec<_> = (0..40).map(row).collect();
+        rows[25] = "| Height of a blue box | 3 m |\n".to_owned();
+        let text = rows.concat();
+        let found = part(&text, &["height", "blue", "box"]);
+        assert!(found.contains("| Height of a blue box | 3 m |"), "{found}");
+        // No row is cut, and the words of only one line do not win against more words.
+        let is_row = |line: &str| rows.iter().any(|row| row.trim() == line);
+        assert!(found.trim_matches('.').lines().all(is_row), "{found}");
+        assert!(found.len() <= EXCERPT + 6, "{found}");
+        assert!(part(&text, &["carry", "zzz"]).starts_with("| Weight of box 0 |"));
+    }
+
+    #[test]
+    fn an_excerpt_is_cut_only_between_characters() {
+        for shift in 0..4 {
+            let text =
+                format!("{}{}word {}", "a".repeat(shift), "\u{1f99e}".repeat(200), "é".repeat(900));
+            let found = part(&text, &["word"]);
+            assert!(found.contains("word") && found.len() <= EXCERPT + 6, "{found}");
+        }
+        assert_eq!(part("", &["word"]), "");
+        assert_eq!(part("one line", &[]), "one line");
+        assert_eq!(part("\n\n", &["word"]), "");
     }
 
     #[test]
