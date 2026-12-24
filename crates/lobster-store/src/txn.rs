@@ -267,6 +267,16 @@ impl<'s> WriteTxn<'s> {
         Ok(Tree { source: &self.pages, state })
     }
 
+    /// The number that the commit of this transaction gets.
+    pub fn next_txid(&self) -> u64 {
+        self.pages.state.meta.txid + 1
+    }
+
+    /// Returns `true` when this transaction wrote to the tree.
+    pub fn has_changed(&self, name: &str) -> bool {
+        self.changed.contains_key(name)
+    }
+
     /// Adds a feature to the list of the file. Call this before the first change that uses it.
     ///
     /// # Errors

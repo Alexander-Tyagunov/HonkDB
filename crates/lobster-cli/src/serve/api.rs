@@ -5,25 +5,29 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
+use aws_lc_rs::hmac;
+use aws_lc_rs::rand::SystemRandom;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, StatusCode};
-use lobster_core::{Database, Error, QueryOptions, StoreError, Timestamp, Zone};
+use lobster_core::{Database, Error, QueryOptions, Snapshot, StoreError, Timestamp, Zone};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
 use tokio::sync::watch;
 
 use super::State;
-use super::errors::{Code, Problem, parse};
+use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_REQUEST, MAX_RESPONSE};
+use super::limits::{Kind, Limits, MAX_RESPONSE};
+use super::load;
 use super::metrics::Metrics;
 use super::place::{self, Disk};
 use super::request::{Ready, random_id};
 use super::route::{Memory, Reply, Route, Step};
+use super::schema;
 use crate::changes::Changes;
 use crate::files::{self, disposition};
 use crate::history;
@@ -45,6 +49,8 @@ pub struct App {
     pub hosts: Hosts,
     /// Another one after each start.
     pub(super) instance: String,
+    /// Makes the sign of a change. It is never in a file.
+    state_key: Option<hmac::Key>,
     pub limits: Limits,
     pub(super) metrics: Metrics,
     backup_dir: Option<PathBuf>,
@@ -75,13 +81,14 @@ impl App {
             max_time: limits.query_time,
             disk: disk.clone(),
             pool: limits.pool.clone(),
+            quota: mcp::Quota::new(mcp::MAX_WAITING),
         };
         // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_json_response(true)
             .with_sse_keep_alive(None)
-            .with_max_request_body_bytes(MAX_REQUEST)
+            .with_max_request_body_bytes(mcp::MAX_REST)
             .disable_allowed_hosts();
         let mcp = StreamableHttpService::new(move || Ok(server.clone()), Arc::default(), config);
         let metrics = Metrics::default();
@@ -98,6 +105,7 @@ impl App {
             logins: Logins::default(),
             hosts: Hosts::default(),
             instance: random_id(),
+            state_key: hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok(),
             limits,
             metrics,
             backup_dir,
@@ -111,7 +119,7 @@ impl App {
         self.db.read().is_ok()
     }
 
-    fn failed(&self, error: Error) -> Reply {
+    pub(super) fn failed(&self, error: Error) -> Reply {
         match error {
             Error::Input(input) => Reply::problem(Problem::of(input)),
             // The text can name files and pages, which are for the owner and not for the client.
@@ -149,7 +157,10 @@ impl App {
 
     /// Answers a request that passed all checks.
     pub async fn run(self: Arc<Self>, route: Route, ready: Ready) -> Step<Reply> {
-        let Ready { parts, body, held, user, client } = ready;
+        if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
+            return self.export(ready, &user).await;
+        }
+        let Ready { parts, body, held, file, load: lines, user, client } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
@@ -164,7 +175,7 @@ impl App {
         let take = async |kind| self.limits.take(&user, kind, 1).await.ok_or_else(Reply::busy);
         let access = client.author.access.clone();
         match route {
-            Route::Health | Route::Ready => Err(Reply::crashed()),
+            Route::Health | Route::Ready | Route::Export => Err(Reply::crashed()),
             Route::Info => Ok(self.info(&client)),
             Route::Metrics => {
                 self.blocking((), |app| {
@@ -180,6 +191,19 @@ impl App {
                         .read_as(access.as_ref())
                         .and_then(|snapshot| describe::text(&snapshot));
                     text.map(Reply::text).map_err(|error| app.failed(error))
+                })
+                .await
+            }
+            Route::Schema => {
+                self.blocking(take(Kind::Queries).await?, move |app| {
+                    let view = app.db.read_as(access.as_ref());
+                    let text = view.and_then(|view| schema::text(&view, &client));
+                    let text = text.map_err(|error| app.failed(error))?;
+                    if text.len() > MAX_RESPONSE {
+                        let message = "the schema is larger than 16 MiB";
+                        return Err(Reply::error(Code::RESULT_TOO_LARGE, message));
+                    }
+                    Ok(Reply::json(text))
                 })
                 .await
             }
@@ -208,6 +232,13 @@ impl App {
                         Some(held) if is_saved => reply.memory(Memory::Saved(held)),
                         _ => reply,
                     })
+                })
+                .await
+            }
+            Route::Load => {
+                let Some((lines, memory)) = lines else { return Err(Reply::crashed()) };
+                self.blocking((held, memory, take(Kind::Writes).await?), move |app| {
+                    load::save(app, &lines, &client.author).map_err(Reply::without_values)
                 })
                 .await
             }
@@ -246,7 +277,7 @@ impl App {
                 .await
             }
             Route::PutFile => {
-                let places = (held, take(Kind::Files).await?, take(Kind::Queries).await?);
+                let places = (file, take(Kind::Files).await?, take(Kind::Queries).await?);
                 self.blocking(places, move |app| {
                     let place = address(&parts)?;
                     let file = files::from_request(&parts.headers, &body);
@@ -273,8 +304,15 @@ impl App {
                 let bytes = body.len() + (2 << 20);
                 let memory = self.limits.take_bytes(&user, Kind::Responses, bytes).await;
                 let memory = memory.ok_or_else(Reply::busy)?;
-                let mut request = Request::from_parts(parts, Full::new(body));
+                let (rest, arguments) = mcp::split(body).map_err(|error| errors::wrong(&error))?;
+                if rest.len() > mcp::MAX_REST {
+                    let max = mcp::MAX_REST >> 10;
+                    let message = format!("a message without its arguments can have {max} KiB");
+                    return Err(Reply::error(Code::REQUEST_TOO_LARGE, &message));
+                }
+                let mut request = Request::from_parts(parts, Full::new(rest));
                 request.extensions_mut().insert(client);
+                request.extensions_mut().insert(arguments);
                 let reply = self.mcp(request).await;
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.
@@ -297,7 +335,13 @@ impl App {
         reply
     }
 
-    fn query(&self, body: &[u8], client: &Client) -> Step<Reply> {
+    /// Reads the body of a query. Without `rows`, the number of rows is not a member of it.
+    pub(super) fn asked(
+        &self,
+        body: &[u8],
+        client: &Client,
+        rows: Option<usize>,
+    ) -> Step<(Snapshot, String, QueryOptions)> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -308,6 +352,10 @@ impl App {
             params: serde_json::Map<String, serde_json::Value>,
         }
         let args: Args = parse(body)?;
+        if rows.is_none() && args.max_rows.is_some() {
+            let message = "max_rows is only for /v1/query: use take in the query";
+            return Err(Reply::error(Code::INVALID_REQUEST, message));
+        }
         let zone = args.zone.map(|name| Zone::find(&name)).transpose();
         let zone = zone.map_err(|error| self.failed(error.into()))?;
         let access = client.author.access.as_ref();
@@ -317,17 +365,42 @@ impl App {
             zone,
             params: params.map_err(|error| self.failed(error))?,
             cancel: Some(Arc::clone(&client.cancel)),
-            max_rows: args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS),
+            max_rows: args.max_rows.or(rows).unwrap_or(usize::MAX).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),
             can_read_history: client.role >= Role::Write,
         };
-        let result = view.query(&args.query, &options);
-        let result = result.map_err(|error| self.failed(error))?;
-        result.into_exact_json_within(MAX_RESPONSE).map(Reply::json).ok_or_else(|| {
+        Ok((view, args.query, options))
+    }
+
+    fn query(&self, body: &[u8], client: &Client) -> Step<Reply> {
+        let (view, text, options) = self.asked(body, client, Some(DEFAULT_ROWS))?;
+        let result = view.query(&text, &options);
+        let mut result = result.map_err(|error| self.failed(error))?;
+        let state = result.versions.take().and_then(|all| self.sign_of(&text, &all));
+        let mut answer = result.into_exact_json_within(MAX_RESPONSE).ok_or_else(|| {
             let message = "the result is larger than 16 MiB: select fewer fields or rows";
             Reply::error(Code::RESULT_TOO_LARGE, message)
-        })
+        })?;
+        if let Some(state) = state {
+            answer.pop();
+            answer.push_str(&format!(",\"state\":\"{state}\"}}"));
+        }
+        Ok(Reply::json(answer))
+    }
+
+    /// A text that is another one when the query reads other data. A client cannot calculate it, or
+    /// it would tell how much others write.
+    fn sign_of(&self, query: &str, versions: &[u64]) -> Option<String> {
+        let mut context = hmac::Context::with_key(self.state_key.as_ref()?);
+        // The count comes first, so no text can stand for a number.
+        context.update(&(versions.len() as u64).to_be_bytes());
+        for version in versions {
+            context.update(&version.to_be_bytes());
+        }
+        context.update(query.as_bytes());
+        let tag = context.sign();
+        Some(tag.as_ref()[..16].iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
     /// The server makes the name, so a client cannot choose a place on the disk.

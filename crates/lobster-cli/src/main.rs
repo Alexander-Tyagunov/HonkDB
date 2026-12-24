@@ -22,6 +22,7 @@ mod table;
 mod term;
 mod token;
 mod values;
+mod visible;
 mod web;
 
 use std::io::{self, Write};

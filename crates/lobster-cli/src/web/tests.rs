@@ -15,7 +15,7 @@ use std::time::Duration;
 use lobster_core::{Database, History, Writer};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpListener, TcpStream, UnixListener};
+use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
 use super::accounts::{self, Accounts};
@@ -121,14 +121,15 @@ impl Web {
             accounts::add(&path, name, role, 1, PASSWORD).unwrap();
         }
         let mut tasks = JoinSet::new();
-        let (send, behind) = tokio::sync::oneshot::channel();
-        tasks.spawn(crate::serve::run_for_test(db, path.clone(), send));
-        let behind = behind.await.unwrap();
+        let (send, ready) = tokio::sync::oneshot::channel();
+        let behind = dir.join("server");
+        tasks.spawn(crate::serve::run_for_test(db, path.clone(), behind.clone(), send));
+        ready.await.unwrap();
         let socket = dir.join("run");
         let delay = Arc::new(AtomicU32::new(0));
         let false_answer = Arc::new(FalseAnswer::default());
         let (wait, other) = (Arc::clone(&delay), Arc::clone(&false_answer));
-        tasks.spawn(bridge(listen(&socket), behind, wait, other));
+        tasks.spawn(bridge(listen(&socket), behind.join(SOCKET), wait, other));
 
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
@@ -245,10 +246,11 @@ fn listen(dir: &Path) -> UnixListener {
     UnixListener::bind(dir.join(SOCKET)).unwrap()
 }
 
-/// Gives the server a socket, until `lobster serve` has its own.
+/// Passes each connection on to the socket of the server, so that a test can slow it down or give it
+/// a false answer.
 async fn bridge(
     listener: UnixListener,
-    to: std::net::SocketAddr,
+    to: PathBuf,
     delay: Arc<AtomicU32>,
     false_answer: Arc<FalseAnswer>,
 ) {
@@ -265,9 +267,10 @@ async fn bridge(
             tokio::spawn(async move { from.read_to_end(&mut Vec::new()).await });
             continue;
         }
+        let to = to.clone();
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
-            let mut to = TcpStream::connect(to).await.unwrap();
+            let mut to = UnixStream::connect(to).await.unwrap();
             let _ = copy_bidirectional(&mut from, &mut to).await;
         });
     }

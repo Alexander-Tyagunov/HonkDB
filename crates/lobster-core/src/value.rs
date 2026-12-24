@@ -317,6 +317,13 @@ impl<'a> Value<'a> {
             (Json::Number(n), Type::Int | Type::Link(_)) => {
                 n.as_i64().map(Self::Int).ok_or_else(|| mismatch(&n.to_string(), ty))
             }
+            // One number has one text, as for an id. A spreadsheet can have 01 or +1, but a program
+            // that writes them has an error.
+            (Json::String(s), Type::Int | Type::Link(_))
+                if s.parse::<i64>().is_ok_and(|v| v.to_string() != *s) =>
+            {
+                Err(mismatch(&json.to_string(), ty))
+            }
             (Json::String(s), _) => Self::from_text(s, ty, zone),
             _ => Err(mismatch(&json.to_string(), ty)),
         }

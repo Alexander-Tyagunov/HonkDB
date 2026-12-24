@@ -127,6 +127,8 @@ pub(crate) struct OpenChange {
     /// The schema before the change of a client that must not change what a role shows.
     pub(crate) guarded: Option<Box<Catalog>>,
     pub(crate) links: Vec<WrittenLink>,
+    /// For a collection: the first id of the records that this change added.
+    pub(crate) added_from: BTreeMap<usize, u64>,
     pub(crate) schema: bool,
     records: u64,
     pub(crate) log: Option<Log>,

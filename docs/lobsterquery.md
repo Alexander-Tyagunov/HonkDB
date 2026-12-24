@@ -190,12 +190,14 @@ one index is sufficient for all filters. The plan then starts with `count`.
 ```
 
 The column names occur once. This keeps large results short for an agent. `truncated` is true
-when the caller's row limit removed rows. Decimals are JSON numbers with all their digits.
+when the caller's row limit removed rows. Here, decimals are JSON numbers with all their digits.
+The [HTTP API](api/README.md#values) gives ids, whole numbers and decimals as strings, so that no program rounds them. An agent
+gets [a shorter form](mcp.md#the-answer-of-a-query) with the same strings.
 
 An error gives the message, a hint and the position:
 
 ```json
-{"error":{"message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
+{"error":{"code":"unknown_name","message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
 ```
 
 ## Computed fields
@@ -216,15 +218,16 @@ collection: `customer.overdue` is an error.
 ## Grammar
 
 ```
-query      = name [ "as" "of" ( "change" int | expr ) ] { "|" stage } [ ";" ]
-stage      = "where" expr | "select" items | "sort" keys | "take" int | "skip" int
+query      = name [ "as" "of" ( "change" count | expr ) ] { "|" stage } [ ";" ]
+stage      = "where" expr | "select" items | "sort" keys | "take" count | "skip" count
            | [ "group" items "|" ] "agg" items
 items      = item { "," item }          item = [ name "=" ] expr
 keys       = key { "," key }            key  = [ "-" ] expr [ "asc" | "desc" ]
 expr       = or-level, then: and < not < comparison < + - < * / < negative < value
 comparison = sum ( "=" | "==" | "!=" | "<>" | "<" | "<=" | ">" | ">="
-           | "contains" | "starts_with" ) sum | sum [ "not" ] "in" "[" expr { "," expr } "]"
-value      = text | number | "true" | "false" | "null" | path | call | "(" expr ")"
+           | "contains" | "starts_with" ) sum | sum [ "not" ] "in" ( "[" expr { "," expr } "]" | param )
+value      = text | number | "true" | "false" | "null" | path | call | param | "(" expr ")"
+count      = int | param                 param = "$" name
 path       = name { "." name }          call = name "(" [ expr { "," expr } ] ")"
 ```
 

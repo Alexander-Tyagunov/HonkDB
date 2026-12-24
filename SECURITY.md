@@ -19,14 +19,14 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
-| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 1 MiB of text, 256 MiB of memory and 30 seconds for each call. `lobster mcp` opens no network port. |
+| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
 | A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory, and saves nothing when it fails. The log, `/metrics` and the history show each run. |
 | A client with a role of the database | Records that it must not see or change | See [roles](#roles). |
 | A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
 | A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
-| Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. The shell removes control characters. |
+| Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. Values are only in the results of tools, and a character that nobody sees is written as its code. The shell removes control characters. |
 
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
@@ -36,7 +36,12 @@ export. The app has no web view, does not use the network and never executes the
 
 Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/server.md) has all limits.
 
-- It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. Another address needs TLS, or a flag that says what is wrong with it.
+- It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
+- A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
+  the port and get the token of a client. With `--socket DIR`, the server uses a Unix socket in a folder that only its user can open. It closes
+  connections of other users, and a client can check the user of the server first.
+- The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
+  take all connections of the port without a token. A socket has 64 connections that no port can take.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. An address that
@@ -48,8 +53,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   attacks through a browser, also when a page makes its own name point to this computer.
 - Time, size, connections, queries and memory have limits, so one client cannot stop the others.
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
-  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory for the
-  number of values, not only for the bytes.
+  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
+  for the number of values and for the bytes.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
@@ -166,8 +171,9 @@ A client with a role can still learn this:
 - The names of all fields in its collections, and the names of the collections that they link to.
 - That a hidden record exists: a value of a `unique` field is taken, a hidden record links to a record
   that the client wants to delete, or a trigger stops a change.
-- How many records others made between two of its own: the `id` and an automatic number count for all
-  clients.
+- About how many records a collection has or had, from the `id` of the first record that it makes: a new one gets
+  the highest `id` plus one, and hidden records count too. From two of its own, it learns how many others made
+  between them. An automatic number shows the same. A dry run shows neither of them for a new record.
 - About how much hidden data there is, from the time of a query.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
@@ -176,8 +182,9 @@ The name of a token is the result of `me()`. Only the owner of the file can make
 
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
-others there. They then get "503" after 10 seconds. Several tokens together can also delay the requests of
-others for some seconds with bodies that arrive slowly. An `admin` token does not wait for them.
+others there. They then get "503" after 10 seconds. A body that arrives slowly has no place for a
+query, a write or a file yet, and takes only the memory for the bytes that are here. Four tokens or more that send
+large bodies at the same time can still delay the others. An `admin` token has its own places.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
@@ -201,7 +208,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **Nobody looks for viruses in a file.** The name and the media type are only what the writer said.
   Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
-  write only when you trust the data.
+  write only when you trust the data. [docs/mcp.md](docs/mcp.md#text-in-a-record-can-lie) tells what to do.
 - **An old `.xls` file can need much memory.** The library that reads it has no limit for the texts. So the import
   takes at most 32 MiB and 10 million cells. Save a file from somebody you do not know as `.xlsx`.
 - **A deleted record stays in the history** until its days are over. `lobster purge` removes it with its

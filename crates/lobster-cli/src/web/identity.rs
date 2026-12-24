@@ -28,7 +28,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 /// The name that `lobster serve` gives its socket.
-pub const SOCKET: &str = "lobster.sock";
+pub use crate::serve::socket::HOST as SOCKET;
 /// The most bytes of a path that each system permits for a socket.
 const MOST_PATH: usize = 103;
 const MOST_CERT: u64 = 64 << 10;

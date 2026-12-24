@@ -10,7 +10,7 @@ use lobster_core::{Database, File, InputError, Snapshot, Value, encode_base64, w
 use serde::Deserialize;
 
 use crate::changes::{Author, TRIGGER_TIME};
-use crate::{term, values};
+use crate::{term, values, visible};
 
 /// The largest file that an agent can read. A larger one fills its context and helps nobody.
 const MAX_FOR_AGENT: u64 = 256 << 10;
@@ -101,8 +101,14 @@ impl Place {
         Ok((file, content))
     }
 
-    /// Returns the file as JSON for an agent: `text`, or `content` in base64 when it is not text.
-    pub fn read_json(&self, snapshot: &Snapshot) -> lobster_core::Result<String> {
+    /// Returns a part of the file as JSON for an agent: `text`, or `content` in base64 when it is
+    /// not text. The part starts at the byte `from`, and the JSON has at most `max` bytes.
+    pub fn read_json(
+        &self,
+        snapshot: &Snapshot,
+        from: usize,
+        max: usize,
+    ) -> lobster_core::Result<String> {
         let file = snapshot.file(&self.collection, self.id, &self.field)?;
         if file.size() > MAX_FOR_AGENT {
             let kib = MAX_FOR_AGENT >> 10;
@@ -114,14 +120,31 @@ impl Place {
         let mut answer = serde_json::json!({
             "name": file.name(), "type": file.media_type(), "size": file.size(), "sha256": sha256,
         });
-        // JSON needs six bytes for a control character, so such a text would be larger than an answer.
+        if from > content.len() {
+            let error = InputError::new(format!("the file has only {} bytes", content.len()));
+            return Err(error.hint("use the number of next as from").into());
+        }
+        // JSON needs six bytes for a control character, so such a file is shown as base64.
         let is_text =
             |text: &&str| !text.contains(|c: char| c.is_control() && !"\n\r\t".contains(c));
-        match str::from_utf8(&content).ok().filter(is_text) {
-            Some(text) => answer["text"] = text.into(),
-            None => answer["content"] = encode_base64(&content).into(),
+        let text = str::from_utf8(&content).ok().filter(is_text);
+        let mut size = max;
+        loop {
+            let mut end = from.saturating_add(size).min(content.len());
+            if let Some(text) = text {
+                end = text.floor_char_boundary(end);
+                answer["text"] = text[text.floor_char_boundary(from)..end].into();
+            } else {
+                answer["content"] = encode_base64(&content[from..end]).into();
+            }
+            answer["next"] = if end < content.len() { end.into() } else { serde_json::Value::Null };
+            let json = visible::json(answer.to_string());
+            if json.len() <= max || size < 64 {
+                return Ok(json);
+            }
+            // The marks of JSON and base64 need more place than the content.
+            size = size / 4 * 3;
         }
-        Ok(answer.to_string())
     }
 }
 

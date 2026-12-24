@@ -146,8 +146,8 @@ impl Writer<'_> {
     fn compute(&self, c: usize, id: u64, values: &[Value<'_>]) -> Result<()> {
         for (formula, column) in &self.formulas[&c].computed {
             formula.value(id, values).map_err(|error| {
-                let (from, name) = (&self.catalog.collections[c].name, &column.name);
-                InputError::new(format!("{from} {id}, the computed field '{name}': {error}"))
+                let (record, name) = (self.name_of(c, id), &column.name);
+                InputError::new(format!("{record}, the computed field '{name}': {error}"))
             })?;
         }
         Ok(())

@@ -62,7 +62,7 @@ as blocks in 3D, and each record as a point. `Cmd+K` (`Ctrl+K`) goes to any plac
 ## Connect an agent
 
 `lobster mcp <file>` serves a database over MCP on the standard input and output. It is read-only
-until you add `--allow-writes`.
+until you add `--allow-writes`. See [docs/mcp.md](docs/mcp.md) for the tools, rights and limits.
 
 ## Use it from other programs
 

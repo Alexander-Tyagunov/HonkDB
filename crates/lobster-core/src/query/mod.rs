@@ -89,6 +89,10 @@ pub struct QueryResult {
     pub rows: Vec<Vec<Value<'static>>>,
     /// What the query did.
     pub stats: Stats,
+    /// Numbers that are the same as long as the schema and all collections that the query reads are
+    /// the same, until the end of the program. They tell how much others write, so they are not for
+    /// a client. `None` for a client with a role and for earlier data.
+    pub versions: Option<Vec<u64>>,
 }
 
 /// What a query did. An agent can use this to write a faster query.
@@ -163,7 +167,13 @@ pub(crate) fn run(
         let elapsed = start.elapsed();
         Stats { plan, scanned: work.scanned, truncated, elapsed, is_hidden: false }
     };
-    Ok(QueryResult { columns: bound.columns, rows, stats })
+    let is_complete = limits.is_none() && bound.moment.is_none();
+    let versions = is_complete.then(|| {
+        let reached = bound.linked.iter().chain(bound.reverse.iter().map(|(c, _)| c));
+        let all = reached.map(|c| c.number).chain([bound.source.number]).collect();
+        snapshot.versions_of(&all)
+    });
+    Ok(QueryResult { columns: bound.columns, rows, stats, versions })
 }
 
 impl QueryResult {

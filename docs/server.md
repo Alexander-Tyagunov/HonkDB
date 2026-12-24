@@ -20,11 +20,32 @@ lobster serve shop.lobster
 ```
 
 The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the
-same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, the
-server does not start. On a computer without IPv6, the log says so. If IPv6 comes
+same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, or
+answers on that port, the server does not start. On a computer without IPv6, the log says so. If IPv6 comes
 later, the server takes that address too, or stops. Use the address and not the name `localhost`. While the server
 runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
 running requests first.
+
+### A socket and no port
+
+On Linux and macOS, the server can use a Unix socket:
+
+```bash
+lobster serve shop.lobster --socket ~/.lobster-run
+```
+
+The socket is the file `lobster.sock` in this folder. The server then has a port only when you add `--listen` too.
+
+A port does not tell a client which program answers. While your server does not run, another user of the same computer can take
+the port and wait for a token. Only programs of your own user can use the socket, and a client can check the user of the
+server before it sends a token. Use the socket when other people have an account on the computer.
+
+- The server makes the folder when it is not there. A folder that other users can open, that belongs to another user or that is a link is an error.
+- The server closes a connection of another user without an answer. This is also so for `root`.
+- After a crash, the next server removes the old socket. It never removes another kind of file, and never a socket on which a program answers.
+- The name for `Host` is `lobster.sock`. The API, the tokens and the limits are the same as with a port.
+- The path of the socket can have at most 103 bytes.
+- With `--socket` and `--listen` together, 64 connections are only for the socket, and 448 for the port.
 
 ## Tokens
 
@@ -81,6 +102,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | --- | --- | --- | --- |
 | `GET /v1/info` | read | | the version of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
+| `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
@@ -280,11 +302,7 @@ A purge does not change your backups. Free pages of the file can also have the v
 ## Connect an agent
 
 Give the agent the address `/mcp` and a token. An agent with a `read` token does not see the tools
-`write` and `history`. For Claude Code:
-
-```bash
-claude mcp add --transport http shop http://127.0.0.1:7600/mcp --header "Authorization: Bearer $LOBSTER_TOKEN"
-```
+`write` and `history`.
 
 ## Open it to other computers
 
@@ -358,23 +376,27 @@ there without an error. Use a local disk or a block volume of the cloud.
 
 | Limit | Value |
 | --- | --- |
-| Connections | 512, and 256 from one address. For IPv6, a /64 network is one address |
+| Connections | 512, and 256 from one address. For IPv6, a /64 network is one address. With a socket, 64 of them are only for it |
 | Time for the head of a request, a TLS handshake, or an idle connection | 10 s |
-| Time for the body of a request | 30 s, and 120 s for a file |
+| Time for the body of a request | 30 s, and 120 s for a file. In each 10 s, 32 KiB or the end of the body must arrive |
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
-| Size of a request | 4 MiB, and 25 MiB for a file |
+| Size of a request | 4 MiB, and 25 MiB for a file. A load of many records can have 2 MiB with 256 MiB of memory, 14 MiB with 1 GiB, 126 MiB with 8 GiB, and at most 256 MiB |
 | Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
-| Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
+| Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
 | Wrong tokens of one address | 20, and then 1 in a second. After that, the address waits for 1 s, and up to 60 s. A valid token always works |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
-| Rows for an agent | 100 without `max_rows`, and at most 1,000 |
+| An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
+| Exports at the same time | two, or one with less than 512 MiB of memory or 4 processors. A token can have one. An export ends after 10 minutes, or after 30 s without progress |
+| Loads at the same time | one. A token can also send only one. Others wait for 10 s |
+
+While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries, and one sixteenth for files. One file
+for the rows and groups of queries, for exports and for loads, and one sixteenth for files. One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
 that the program gave back. Give such a container a limit of 512 MiB or more.
