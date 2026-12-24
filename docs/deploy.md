@@ -163,7 +163,9 @@ Delete that file when all is well. On a new machine, make new tokens: a backup h
 You need a name in DNS that points to the machine. Give the machine a fixed address first, or the name
 is wrong after a stop. The guide of your cloud has the commands for the firewall. Port 80 must be open to
 all addresses, because Let's Encrypt looks at it from several places before it gives a free certificate
-([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Open port 7600 only for the addresses that need
+([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Only Certbot uses port 80, and only while it gets a
+certificate. At other times no program of this guide listens there. LobsterDB never does, so there is no redirect to HTTPS
+either. Install no web server on this machine. Open port 7600 only for the addresses that need
 it, and never for all addresses.
 
 Certbot asks for an e-mail address and shows its terms:

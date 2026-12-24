@@ -179,8 +179,19 @@ write their addresses after it, with a comma between them. Do not open port 7600
 gcloud compute firewall-rules create lobster-certificate --network=lobster --direction=INGRESS --action=allow --rules=tcp:80 --source-ranges=0.0.0.0/0
 ```
 
+This asks for the IPv4 address of your internet connection, and accepts only one IPv4 address:
+
 ```bash
-MY_IP=$(curl -s https://checkip.amazonaws.com) && gcloud compute firewall-rules create lobster-tls --network=lobster --direction=INGRESS --action=allow --rules=tcp:7600 --source-ranges=$MY_IP/32
+unset MY_IP
+IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
+case "$IP" in *[^0-9.]*) IP= ;; esac
+if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
+```
+
+Look at the address before you go on. Without a correct one, this command stops with an error, because of `:?`:
+
+```bash
+gcloud compute firewall-rules create lobster-tls --network=lobster --direction=INGRESS --action=allow --rules=tcp:7600 --source-ranges="${MY_IP:?}/32"
 ```
 
 ## Encrypt the database

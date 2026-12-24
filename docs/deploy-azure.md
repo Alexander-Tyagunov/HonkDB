@@ -14,8 +14,19 @@ all steps in one terminal, because they use these names. The name of a storage a
 of Azure and has 3 to 24 small letters and digits, so choose your own:
 
 ```bash
-export RG=lobster LOCATION=eastus ACCOUNT=mylobster4711 MY_IP=$(curl -s https://checkip.amazonaws.com)
+export RG=lobster LOCATION=eastus ACCOUNT=mylobster4711
 ```
+
+The firewall needs the IPv4 address of your internet connection. This asks for it, and accepts only one IPv4 address:
+
+```bash
+unset MY_IP
+IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
+case "$IP" in *[^0-9.]*) IP= ;; esac
+if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
+```
+
+Look at the address before you go on. Without a correct one, the firewall commands below stop with an error, because of `:?`.
 
 ```bash
 az group create --name $RG --location $LOCATION
@@ -32,7 +43,7 @@ az network nsg create --resource-group $RG --name lobster
 ```
 
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name ssh --priority 100 --source-address-prefixes $MY_IP/32 --destination-port-ranges 22 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name lobster --name ssh --priority 100 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 22 --protocol Tcp --access Allow
 ```
 
 ## 2. The machine
@@ -199,7 +210,7 @@ az network nsg rule create --resource-group $RG --nsg-name lobster --name certif
 ```
 
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes $MY_IP/32 --destination-port-ranges 7600 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 7600 --protocol Tcp --access Allow
 ```
 
 ## Encrypt the database
