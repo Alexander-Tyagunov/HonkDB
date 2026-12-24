@@ -170,6 +170,11 @@ reader first. `http://localhost` with a port does not have this problem.
 - **A stopped frame clears itself.** An open page asks each 30 seconds if it can stay. It becomes empty after a refusal,
   or after 60 seconds without an answer.
 
+## Browsers
+
+The pages of frames have the name `frames.localhost`. This version was tested with this name only in Chrome. Another
+browser can fail to find the name, and then the frame stays empty.
+
 ## When a frame shows nothing
 
 The page never says why. Use `lobster frames test` with the name of the frame. The usual reasons:
