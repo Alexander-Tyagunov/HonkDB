@@ -228,7 +228,7 @@ export class Workspace {
 
   async #query(text) {
     if (!this.#schema) return;
-    const screen = new Query(this.#schema);
+    const screen = new Query(this.#schema, this.#go);
     this.#put(screen, "Ask a query", this.ask);
     await screen.load();
     if (text) await screen.set(text);

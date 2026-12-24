@@ -7,6 +7,7 @@ import { FixedRows } from "./rows.js";
 import { askExport } from "./export.js";
 import { columnsOf, isNumber, show } from "./schema.js";
 import { Suggestions } from "./suggest.js";
+import { askPattern } from "./pattern.js";
 
 /** A person cannot read more, and each row needs memory in the tab. */
 const MAX_ROWS = 10_000;
@@ -31,7 +32,8 @@ function replaced(text, start, end, word) {
 export class Query {
   #request = null;
 
-  constructor(schema) {
+  /** `go.changed()` reads the collections again after a new rule. */
+  constructor(schema, go) {
     this.schema = schema;
     this.input = make("textarea", { id: "query", rows: 4, spellcheck: false, autocomplete: "off" });
     this.input.setAttribute("aria-label", "Query");
@@ -55,10 +57,12 @@ export class Query {
       const query = this.input.value.trim();
       if (query) askExport(query, query.match(/^[\p{L}\p{N}_]+/u)?.[0] ?? "result");
     });
+    const pattern = button({ name: "braces", text: "Test a pattern", id: "test-pattern", title: "Explains a pattern for texts and tries it on your records." },
+      () => askPattern(this.schema, { done: () => go.changed() }));
     this.element = make("section", { className: "records" },
       make("p", { className: "note", textContent: "Reads your data and never changes it." }),
       make("div", { className: "editor" }, this.input, this.suggestions.element),
-      make("div", { className: "filter" }, run, save, this.status), this.error, this.examples, this.grid.element);
+      make("div", { className: "filter" }, run, save, pattern, this.status), this.error, this.examples, this.grid.element);
   }
 
   async load() {

@@ -3,6 +3,7 @@
 
 import { button, make } from "./ui.js";
 import { askInSteps, sameAs } from "./confirm.js";
+import { askPattern } from "./pattern.js";
 
 /** The server cannot compare these, or their order can change, so they have no index. */
 const NO_INDEX = ["json", "file", "appointment"];
@@ -29,9 +30,9 @@ function readDefault(text, type) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** One stored field: its boxes and its default. */
+/** One stored field: its boxes and its default. `test()` opens the window for a pattern. */
 class FieldRow {
-  constructor(field) {
+  constructor(field, test) {
     this.field = field;
     const box = (key, text, title, isFixed) => {
       const input = make("input", { type: "checkbox", checked: field[key], disabled: isFixed });
@@ -46,7 +47,8 @@ class FieldRow {
       // An automatic number is always unique.
       box("unique", "Unique", "Two records cannot have the same value", Boolean(field.auto) || !canHaveIndex),
       box("indexed", "Index", "Makes filters and sorts on this field fast. Nobody can remove an index yet.", field.indexed || !canHaveIndex),
-      this.text);
+      this.text,
+      field.type === "string" ? button({ name: "braces", title: `Test a pattern for ${field.name}` }, test) : make("span", { className: "gap" }));
     this.element.dataset.field = field.name;
   }
 
@@ -82,12 +84,13 @@ class List {
   constructor({ id, title, note, hints, add }, values) {
     this.hints = hints;
     this.list = make("ul", { className: "fields", id });
-    this.add = button({ name: "plus", text: add, look: "quiet", id: `add-${id}` }, () => this.#addRow([]).focus());
+    this.add = button({ name: "plus", text: add, look: "quiet", id: `add-${id}` }, () => this.addRow([]).focus());
     this.elements = [make("h3", { textContent: title }), make("p", { className: "note", textContent: note }), this.list, make("div", {}, this.add)];
-    for (const value of values) this.#addRow(value);
+    for (const value of values) this.addRow(value);
   }
 
-  #addRow(texts) {
+  /** Adds a row and returns its first input. */
+  addRow(texts) {
     const inputs = this.hints.map(([label, placeholder], i) => {
       const input = make("input", { type: "text", value: texts[i] ?? "", placeholder, autocomplete: "off", spellcheck: false });
       input.setAttribute("aria-label", label);
@@ -139,8 +142,10 @@ function words(change) {
 /** Asks for new rules. `done()` follows after the server saved them. */
 export function askRules(schema, collection, done) {
   const old = schema.collections.find(({ name }) => name === collection);
-  const fields = old.fields.map((field) => new FieldRow(field));
-  const checks = new List(CHECKS, old.checks.map(({ condition, message }) => [condition, message ?? ""]));
+  const test = (field) => askPattern(schema, { collection, field,
+    use: (condition) => checks.addRow([condition, `This is not a valid ${field}`]).focus() });
+  const fields = old.fields.map((field) => new FieldRow(field, () => test(field.name)));
+  const checks =new List(CHECKS, old.checks.map(({ condition, message }) => [condition, message ?? ""]));
   const together = new List(TOGETHER, old.unique_together.map((group) => [group.join(", ")]));
   const computed = new List(COMPUTED, old.computed.map(({ name, expression }) => [name, expression]));
 
