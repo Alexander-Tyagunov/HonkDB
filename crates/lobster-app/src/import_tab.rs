@@ -208,9 +208,11 @@ impl TabView {
     /// The collection and the row with the names.
     fn show_target(&mut self, ui: &mut Ui, catalog: &Catalog) {
         let p = palette(ui);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Import into");
-            ui.add(TextEdit::singleline(&mut self.into).id_salt("into").desired_width(180.0));
+            // In the smallest window, all controls still fit in one row.
+            let width = (ui.available_width() - 505.0).clamp(100.0, 180.0);
+            ui.add(TextEdit::singleline(&mut self.into).id_salt("into").desired_width(width));
             if !catalog.collections.is_empty() {
                 let existing = ComboBox::from_id_salt("existing").selected_text("Existing");
                 existing.show_ui(ui, |ui| {
@@ -259,7 +261,7 @@ impl TabView {
         let mut recipe = self.recipe.clone();
         let height = ui.available_height() - 40.0;
         let names = &mut self.names;
-        let sample_width = (ui.available_width() - OTHER_WIDTH).clamp(80.0, 420.0);
+        let sample_width = (ui.available_width() - OTHER_WIDTH).clamp(56.0, 420.0);
         card(ui, |ui| {
             let area = ScrollArea::both().id_salt("columns").max_height(height);
             area.auto_shrink([false, true]).show(ui, |ui| {
