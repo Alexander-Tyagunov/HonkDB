@@ -701,6 +701,39 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     assert_eq!(status, 400);
     assert!(body.contains("unknown collection 'papers'") && !body.contains("scan"), "{body}");
     assert_eq!(send("POST", "/v1/history", "{}").await.0, 403);
+    // The database has a history and a trigger on another collection. No answer tells it.
+    let watch = json!({ "changes": [
+        { "op": "keep_history", "days": 30 },
+        { "op": "create_collection", "collection": "secret_log",
+          "fields": [{ "name": "name", "type": "string" }] },
+        { "op": "set_triggers", "collection": "items", "triggers": [
+            { "name": "watch", "rule": "on insert, update, delete do insert secret_log { name: \"x\" }" }] },
+    ] });
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &watch.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = server.insert(Role::Admin, "unseen").await;
+    assert!(body.contains(r#""change":"#) && body.contains("secret_log"), "{body}");
+    let own = |op: Json, dry_run: bool| json!({ "changes": [op], "dry_run": dry_run });
+    let record = json!({ "op": "insert", "collection": "items", "record": { "name": "anna" } });
+    let update = json!({ "op": "update", "collection": "items", "id": 2,
+        "record": { "name": "anna" } });
+    let delete = json!({ "op": "delete", "collection": "items", "id": 2 });
+    for op in [record, update, delete] {
+        for dry_run in [true, false] {
+            let body = own(op.clone(), dry_run);
+            let http = write(body.clone()).await;
+            let call = rpc("tools/call", &json!({ "name": "write", "arguments": body }));
+            let agent = if dry_run { send("POST", "/mcp", &call).await } else { http.clone() };
+            for (status, text) in [http, agent] {
+                assert_eq!(status, 200, "{text}");
+                assert!(text.contains("committed"), "{text}");
+                for hidden in ["change\\\"", "\"change\"", "trigger", "watch", "secret_log"] {
+                    assert!(!text.contains(hidden), "{hidden}: {text}");
+                }
+            }
+        }
+    }
+    assert_eq!(write(insert("anna")).await.0, 200);
     let earlier = r#"{"query": "items as of today()"}"#;
     assert_eq!(send("POST", "/v1/query", earlier).await.0, 403);
     assert_eq!(send("GET", "/metrics", "").await.0, 403);

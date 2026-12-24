@@ -254,10 +254,11 @@ impl App {
                     if let Some(reason) = app.disk.refusal(&app.db, app.limits.new_file_bytes()) {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
+                    let has_role = client.author.access.is_some();
                     let change = place.save(&app.db, file, client.author);
                     let change = change.map_err(|error| app.failed(error))?;
                     let mut answer = serde_json::json!({ "committed": true });
-                    if let Some(change) = change {
+                    if let Some(change) = change.filter(|_| !has_role) {
                         answer["change"] = change.into();
                     }
                     Ok(Reply::json(answer.to_string()))
