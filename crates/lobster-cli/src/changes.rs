@@ -14,7 +14,8 @@ use lobster_core::{
     InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State, Trigger,
     TriggerRun, Type, Writer, Zone,
 };
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value as Json};
 
 use super::history::{Lines, difference};
@@ -34,6 +35,9 @@ pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 pub const MAX_WORK: u64 = 128 << 20;
 /// No new change of a request starts after this time.
 const MAX_TIME: Duration = Duration::from_secs(30);
+/// The error about `"expected": null`.
+pub const NULL_EXPECTED: &str =
+    "leave expected out, or give it the values that you read, but not null";
 
 /// Who sends the changes. The history shows the name.
 #[derive(Clone)]
@@ -150,12 +154,14 @@ pub enum Change {
         id: u64,
         record: Map<String, Json>,
         /// The values that the client read. When one is different now, nothing is saved.
+        #[serde(default, deserialize_with = "not_null")]
         expected: Option<Map<String, Json>>,
     },
     Delete {
         collection: String,
         #[serde(with = "values::id")]
         id: u64,
+        #[serde(default, deserialize_with = "not_null")]
         expected: Option<Map<String, Json>>,
     },
     /// Takes back an earlier change.
@@ -178,6 +184,15 @@ pub enum Change {
     },
     /// Stops the history and removes all of it.
     RemoveHistory,
+}
+
+/// Reads `expected` when it is there. A client that sends `null` by mistake wants a comparison, so the
+/// change must not run without one.
+fn not_null<'de, D: Deserializer<'de>>(
+    from: D,
+) -> std::result::Result<Option<Map<String, Json>>, D::Error> {
+    let values = Option::deserialize(from)?;
+    values.map(Some).ok_or_else(|| D::Error::custom(NULL_EXPECTED))
 }
 
 /// What the writes added.

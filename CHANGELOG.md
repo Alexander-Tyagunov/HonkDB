@@ -14,6 +14,7 @@ New in the server, see [the API](docs/api/README.md):
   A clock of the computer that jumps forward does not end a key early while the server runs.
 - `/v1/load` can create a collection with `create` in its first line, and `ref` gives a new record a label for links in the same load. Both are drafts.
 - An error of `/v1/load` about a broken link has the `position` of its line, and never an id.
+- `null` as the `expected` of a change is an error now, as an empty object is. Before, the server saved such a change without a comparison.
 - `Lobster-Request-Check`: the server sends the value of this header back. Some builds with the number 0.1.0 do that already. An SDK always sends the
   header. When the value in the answer is missing or wrong, the result is unknown, whatever the version is. `request_check` in `/v1/info` is only
   information.

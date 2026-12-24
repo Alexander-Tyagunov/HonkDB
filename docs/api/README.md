@@ -398,7 +398,8 @@ An `update` or a `delete` can have `expected`: the values that the client read b
 
 - The server compares inside the transaction of the write. When one value is different, it saves nothing of the request. The answer is
   `409 record_changed` with the `position` of the change.
-- `expected` has at least one field, and only stored fields. An empty object is `400 invalid_input`.
+- `expected` has at least one field, and only stored fields. An empty object is `400 invalid_input`, and `null` is `400 invalid_request`. In both cases
+  the server saves nothing. Only a change without the member `expected` gets no comparison.
 - **Before it compares anything**, the server checks each `expected` of the request, in this order:
   1. The client can **read** the record. A record that does not exist, or that the client can write but not see, is `404 record_not_found`. This is about
      the time before the request, so it is also `404` when an earlier change of the request would make the record visible.

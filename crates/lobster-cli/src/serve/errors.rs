@@ -11,6 +11,7 @@ use lobster_core::{ErrorCode, InputError, cut, write_json_text};
 use serde::de::DeserializeOwned;
 
 use super::route::{Reply, Step};
+use crate::changes::NULL_EXPECTED;
 use crate::names;
 
 /// A client that sends this header with `yes` gets the values of an error in `detail`.
@@ -179,6 +180,7 @@ pub fn wrong(error: &serde_json::Error) -> Reply {
         "missing field",
         "duplicate field",
         "unknown variant",
+        NULL_EXPECTED,
     ]
     .iter()
     .any(|start| text.starts_with(start));

@@ -323,6 +323,36 @@ async fn expected_values_tell_nothing_about_a_hidden_record() {
     server.stop().await;
 }
 
+/// Only a missing `expected` means that the client wants no comparison.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_expected_saves_nothing() {
+    let (server, token) = shop("write orders where owner = me()", "2222222").await;
+    for op in ["update", "delete"] {
+        for is_dry in [true, false] {
+            let try_one = async |id: &str, expected: Json| {
+                let mut change =
+                    json!({ "op": op, "collection": "orders", "id": id, "expected": expected });
+                if op == "update" {
+                    change["record"] = json!({ "total": 6 });
+                }
+                let args = json!({ "changes": [change], "dry_run": is_dry });
+                ask_all(&server, &token, "write", &args).await
+            };
+            let own = try_one("1", Json::Null).await;
+            assert!(own.contains(crate::changes::NULL_EXPECTED), "{op}: {own}");
+            // Record 2 is hidden, and there is no record 99.
+            for id in ["2", "99"] {
+                assert_eq!(try_one(id, Json::Null).await, own, "{op} {id}");
+            }
+            let empty = try_one("1", json!({})).await;
+            assert!(empty.contains("invalid_input"), "{op}: {empty}");
+        }
+    }
+    let sum = server.db.query("orders | agg sum(total)", &QueryOptions::default()).unwrap();
+    assert_eq!(sum.rows[0][0].to_string(), "12");
+    server.stop().await;
+}
+
 /// The complete answer to a request, with the head.
 async fn raw(server: &Server, text: &str) -> String {
     let mut stream = server.connect().await;
