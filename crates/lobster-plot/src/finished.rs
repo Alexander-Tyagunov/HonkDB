@@ -39,6 +39,7 @@ impl Shape {
             shown: count as u64,
             of: count as u64,
             without_x: Vec::new(),
+            is_of_records: false,
         }
     }
 }

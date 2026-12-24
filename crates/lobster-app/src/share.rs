@@ -10,8 +10,8 @@ use eframe::egui::{Context, Id, Label, RichText, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::Value;
 use lobster_plot::{
-    Numbers, Shape, Table, cloud, cloud_embed_code, cloud_page, embed_code, file_name, page, scale,
-    solid_embed_code, solid_page, svg,
+    NOT_PROTECTED, Numbers, Shape, Table, cloud, cloud_embed_code, cloud_page, embed_code,
+    file_name, page, scale, solid_embed_code, solid_page, sort_rows, svg,
 };
 
 use crate::export::save_as;
@@ -100,8 +100,17 @@ impl Picture {
                         *number = scale::rounded(*number);
                     }
                 }
+                sort_rows(&mut table.rows);
                 table
             }
+        }
+    }
+
+    /// Says that a file has the values of single records.
+    fn warning(&self) -> Option<String> {
+        match &self.data {
+            Data::Flat(shape) | Data::Solid(shape) => shape.warning(),
+            Data::Points { cloud, .. } => Some(cloud.warning()),
         }
     }
 
@@ -188,7 +197,10 @@ impl ShareView {
         ui.add_space(10.0);
         caption(ui, "These fields leave the database");
         ui.label(self.fields.join(", "));
-        ui.label(note("Everyone who gets the file can read them.", p));
+        if let Some(text) = self.picture.warning() {
+            ui.label(title(text, 14.0));
+        }
+        ui.label(note(NOT_PROTECTED, p));
         // Now, and not after the choice of a file name.
         let is_too_large = self.file == FileType::Png && !shot::fits(ui.ctx(), self.picture.id);
         if is_too_large {
@@ -292,18 +304,12 @@ fn show_solid_page(ui: &mut Ui, shape: &Shape) {
     show_embedding(ui, solid_embed_code(shape));
 }
 
-/// The page of the 3D view of single records. Each point is a record, so the dialog says how many.
+/// The page of the 3D view of single records.
 fn show_cloud_page(ui: &mut Ui, cloud: &cloud::Picture) {
     ui.label(
         "A web page with the 3D view, which a reader can turn. It has a script of its own, and it \
          loads nothing from the internet.",
     );
-    let count = scale::with_separators(&cloud.count().to_string());
-    let fields = cloud.fields().join(", ");
-    ui.label(title(
-        format!("The file contains the values of {count} single records: {fields}."),
-        14.0,
-    ));
     ui.label("Numbers are rounded, dates are exact, and no record has its id in the file.");
     show_embedding(ui, cloud_embed_code(cloud));
 }

@@ -87,6 +87,8 @@ export async function askChart(title, job, life, view, note = "") {
   const preview = make("div", { className: "preview" });
   const fields = make("p", { className: "fields", textContent: "Reading the numbers" });
   fields.setAttribute("role", "status");
+  // For a file with the values of single records.
+  const warning = make("p", { className: "warning", hidden: true });
   const problem = makeProblem();
   const save = button({ name: "export", text: "Save the file", look: "main" }, () => write());
   save.disabled = true;
@@ -161,7 +163,9 @@ export async function askChart(title, job, life, view, note = "") {
     make("p", { className: "note", textContent: title }), tabs.element, about, preview, extra,
     make("p", { className: "note", textContent: note, hidden: !note }),
     make("h3", { textContent: "These fields leave the database" }), fields,
-    make("p", { className: "note", textContent: "Everyone who gets the file can read them." }), problem,
+    warning,
+    make("p", { className: "note", textContent: "Everyone who gets the file can read them, and the rights of LobsterDB do not "
+      + "protect it. A group with only one record shows the value of this record." }), problem,
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
@@ -186,6 +190,8 @@ export async function askChart(title, job, life, view, note = "") {
     // The person sees the numbers that the files have, also when the data changed a moment ago.
     if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
     fields.textContent = files.fields.join(", ");
+    warning.textContent = files.warning ?? "";
+    warning.hidden = !files.warning;
     save.disabled = false;
     draw();
   } catch (error) {

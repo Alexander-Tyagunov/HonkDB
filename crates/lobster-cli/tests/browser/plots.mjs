@@ -380,6 +380,33 @@ test("charts and a plot that are gone send no later request", async () => {
   }
 });
 
+test("each file with values of single records says so before it is saved", async () => {
+  const page = await plot("orders");
+  const warning = () => {
+    const element = document.querySelector(".share .warning");
+    return element.hidden ? null : element.textContent;
+  };
+  for (const [kind, isOfRecords] of [["Bars", false], ["Points", true]]) {
+    await page.run((name) => {
+      const control = document.querySelector('[data-control="Kind"]');
+      control.value = [...control.options].find((option) => option.textContent === name).value;
+      control.dispatchEvent(new Event("change"));
+    }, kind);
+    await page.wait(".plotting:not([aria-busy]) .plot");
+    await expect(page, () => document.querySelector('[data-control="Kind"]').selectedOptions[0].textContent, kind);
+    await page.click('.plotting [title="Export this chart"]');
+    await page.wait(".share footer .main:not([disabled])");
+    for (const file of ["png", "svg", "html", "csv"]) {
+      await page.click(`.share [data-name="${file}"]`);
+      const text = await page.run(warning);
+      if (isOfRecords) assert.match(text, /^The file contains the values of [\d,]+ single records: /);
+      else assert.equal(text, null);
+    }
+    await page.click(".share footer button");
+    await expect(page, () => document.querySelectorAll("dialog").length, 0);
+  }
+});
+
 test("a picture that is ready after a sign-out is not saved", async () => {
   const page = await plot("orders");
   await watchAddresses(page);

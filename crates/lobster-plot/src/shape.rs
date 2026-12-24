@@ -6,8 +6,8 @@ use crate::grid::{Grid, Line, fold, total};
 use crate::plot::in_words;
 use crate::query::{SPLIT, VALUE, X};
 use crate::{
-    Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES, Order,
-    Plot, Result, Series, check,
+    Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES,
+    Measure, Order, Plot, Result, Series, check,
 };
 
 /// A plot that is ready to draw. Everything in it is part of the picture or of its notes.
@@ -41,6 +41,8 @@ pub struct Shape {
     pub of: u64,
     /// The records without a place on the x axis: one number for each series, or nothing.
     pub without_x: Vec<Option<Amount>>,
+    /// Each number is the value of one record, and not of a group.
+    pub is_of_records: bool,
 }
 
 /// What the places on the x axis are.
@@ -166,6 +168,8 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         shown: 0,
         of: 0,
         without_x: Vec::new(),
+        is_of_records: matches!(plot.kind, Kind::Scatter { .. })
+            || matches!(plot.measure, Measure::Min(_) | Measure::Max(_)),
     })
 }
 
@@ -183,6 +187,8 @@ fn scatter(shape: Shape, answer: &QueryResult, known: &Known) -> Result<Shape> {
         let [x, y] = row.as_slice() else { return Err(changed()) };
         points.push((Amount::read(x)?.ok_or_else(changed)?, Amount::read(y)?.ok_or_else(changed)?));
     }
+    // The order must not tell the order of the records.
+    points.sort_by(|a, b| a.0.compare(b.0).then(a.1.compare(b.1)));
     let shown = points.len() as u64;
     if shown > known.count {
         return Err(changed());

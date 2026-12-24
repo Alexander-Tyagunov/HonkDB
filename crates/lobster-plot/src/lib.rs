@@ -33,6 +33,7 @@ mod solid;
 mod svg;
 mod table;
 mod tip;
+mod warning;
 
 pub use amount::Amount;
 pub use bins::Bins;
@@ -49,8 +50,9 @@ pub use query::{columns_query, first_query, query};
 pub use shape::{Axis, Shape, shape};
 pub use solid::{cloud_embed_code, cloud_page, solid_embed_code, solid_page};
 pub use svg::svg;
-pub use table::{Numbers, Table};
+pub use table::{Numbers, Table, sort_rows};
 pub use tip::{Tip, TipValue};
+pub use warning::NOT_PROTECTED;
 
 use lobster_core::InputError;
 

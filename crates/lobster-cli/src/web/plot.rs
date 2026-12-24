@@ -280,6 +280,7 @@ fn files(shape: &Shape, zone: Zone) -> Step<Json> {
         "embed": lobster_plot::embed_code(shape),
         "csv": { "shown": csv(Numbers::Shown)?, "exact": csv(Numbers::Exact)? },
         "note": Numbers::Exact.note(),
+        "warning": shape.warning(),
     }))
 }
 

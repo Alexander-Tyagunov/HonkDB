@@ -232,6 +232,40 @@ fn a_scatter_plot_tells_how_many_points_it_has() {
     assert!(svg(&shape, 600, 400).contains("Shows 3 of 4 points"));
 }
 
+#[test]
+fn the_order_of_points_does_not_tell_the_order_of_the_records() {
+    let points = [("12345", 2), ("12341", 3), ("7", 9), ("12349", 1)];
+    let points = points.map(|(total, items)| (None, None, total, Some(items)));
+    let shop = shop("points-order", &points);
+    let kind = Kind::Scatter { y: "items".into() };
+    let shape = shop.draw(&Plot { x: Some("total".into()), ..sales(kind) });
+    let exact = csv(&shape, Numbers::Exact);
+    let lines: Vec<&str> = exact.lines().skip(1).collect();
+    assert_eq!(lines, ["7,9", "12341,3", "12345,2", "12349,1"]);
+    // Rounded, the last three have the same total.
+    let shown = shape.table(Numbers::Shown).rows;
+    let items: Vec<f64> = shown.iter().map(|row| row[1].as_f64().unwrap()).collect();
+    assert_eq!(items, [9.0, 1.0, 2.0, 3.0], "{shown:?}");
+}
+
+#[test]
+fn a_file_with_values_of_single_records_has_a_warning() {
+    let shop = shop("warning", &THREE_MONTHS);
+    let by = |kind, x: &str, measure| Plot { x: Some(x.into()), measure, ..sales(kind) };
+    let warning = |plot: &Plot| shop.draw(plot).warning();
+    let points = by(Kind::Scatter { y: "total".into() }, "items", Measure::Count);
+    let text = "The file contains the values of 4 single records: items, total.";
+    assert_eq!(warning(&points).as_deref(), Some(text));
+    let total = || "total".to_owned();
+    for measure in [Measure::Min(total()), Measure::Max(total())] {
+        let bars = by(Kind::Bars(Bars::Plain), "status", measure);
+        assert!(warning(&bars).unwrap().contains("each number of "));
+    }
+    for measure in [Measure::Count, Measure::Sum(total()), Measure::Avg(total())] {
+        assert_eq!(warning(&by(Kind::Bars(Bars::Plain), "status", measure)), None);
+    }
+}
+
 /// A file in memory.
 #[derive(Clone, Default)]
 struct Memory(Arc<Mutex<Vec<u8>>>);

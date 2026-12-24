@@ -272,19 +272,40 @@ fn the_page_of_a_3d_view_has_one_script_and_a_frame_that_permits_only_scripts() 
 }
 
 #[test]
-fn the_page_of_single_records_says_what_it_contains() {
+fn each_file_of_single_records_says_what_it_contains() {
     let mut shop = Shop::new("export-cloud");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
     shop.click("Charts");
     shop.ui.state_mut().workspace().analysis.as_mut().unwrap().mode = Mode::Records;
     shop.settle();
     shop.export_chart();
-    shop.click("Web page");
-    assert!(shop.has("The file contains the values of"));
-    assert!(shop.has("single records: "));
+    for file in ["Picture", "Numbers", "Web page"] {
+        shop.click(file);
+        assert!(shop.has("The file contains the values of"), "{file}");
+        assert!(shop.has("single records: "), "{file}");
+    }
     assert!(shop.has("sandbox=\"allow-scripts\""));
     let web = std::fs::read_to_string(shop.save_chart(FileType::Html, "cloud.html")).unwrap();
     assert!(web.contains("script-src 'sha256-") && web.contains("\"places\":["));
+}
+
+#[test]
+fn each_file_of_a_plot_of_records_says_what_it_contains() {
+    let mut shop = Shop::new("export-points");
+    shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    shop.click("Plot");
+    for (kind, is_of_records) in
+        [(Kind::Bars(Bars::Plain), false), (Kind::Scatter { y: "total".into() }, true)]
+    {
+        shop.draw(&kind);
+        shop.export_chart();
+        for file in ["Picture", "Drawing", "Web page", "Numbers"] {
+            shop.click(file);
+            assert_eq!(shop.has("single records: "), is_of_records, "{file}");
+            assert!(shop.has("the rights of LobsterDB do not protect it"), "{file}");
+        }
+        shop.click("Cancel");
+    }
 }
 
 #[test]
