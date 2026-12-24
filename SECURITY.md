@@ -18,7 +18,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the levels of an expression (100), the operators (1000), the stages (100), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
-| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
+| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
@@ -68,7 +68,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 [docs/web.md](docs/web.md) shows how to start it.
 
 - **It works only on the same computer.** It refuses another address, also with TLS. Access from other
-  computers needs its own security review first.
+  computers needs its own security review first, the open rules of `lobster serve`, and a sandbox of the system for the
+  process that reads uploaded files.
 - **Each person has an account with an own token.** The engine thus applies the role, and the history has the
   name. An account cannot be `admin`. `DB.web-accounts` has the token encrypted with AES-256-GCM. The key
   comes from the password with Argon2id: 64 MiB of memory, 3 passes and an own salt. There is no default
@@ -107,7 +108,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
-  after the file. It cannot write a file or start a program. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
+  after the file. It cannot write a file, and it cannot make a copy of itself. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
   million cells, 60 seconds of processor time and 4 GiB of memory. When the system does not set or follow these limits,
   the process ends before it reads the file. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
@@ -152,7 +153,8 @@ What it does not protect:
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
-  could thus give an attacker the rights of this user.
+  could thus give an attacker the rights of this user. The limit for new processes stops copies of the process, but not a
+  change into another program. This is acceptable only while no other computer can connect.
 - A large import with a new collection makes the collection first. When the records are then refused, the empty collection
   stays, and the page says so.
 - An exported file has no protection. The browser puts it into its folder for downloads.

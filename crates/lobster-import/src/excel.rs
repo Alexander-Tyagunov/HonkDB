@@ -25,6 +25,9 @@ const MAX_XLS: u64 = 32 << 20;
 const MAX_XLS_CELLS: usize = 10_000_000;
 const MAX_ROWS: u32 = 1_048_576;
 const MAX_COLUMNS: u32 = 16_384;
+/// More empty rows between two cells are a mistake, or an attack: one cell in the last row makes a
+/// million rows, and each step of the import goes through all of them.
+const MAX_GAP: usize = 100_000;
 
 type Input = BufReader<Part>;
 
@@ -215,7 +218,15 @@ impl Grid {
         }
         let (row, column) = (at.0 as usize, at.1 as usize);
         if self.rows.len() <= row {
-            limits.grow(row + 1 - self.rows.len())?;
+            let gap = row - self.rows.len();
+            if gap > MAX_GAP {
+                let number = row + 1;
+                let error = format!(
+                    "row {number} is after {gap} empty rows, delete the empty rows or this row"
+                );
+                return Err(Error::Content(error));
+            }
+            limits.grow(gap + 1)?;
             self.rows.resize_with(row + 1, Vec::new);
         }
         let cells = &mut self.rows[row];

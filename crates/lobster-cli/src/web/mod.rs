@@ -128,8 +128,9 @@ pub fn run(args: Args) -> Result<()> {
     result
 }
 
-/// Other computers cannot connect, also not with TLS, until `lobster serve` follows the rules
-/// SRV-11, SRV-14, SRV-16, SRV-17 and SRV-24.
+/// Other computers cannot connect, also not with TLS, until two things are done: `lobster serve`
+/// follows the rules SRV-11, SRV-14, SRV-16, SRV-17 and SRV-24, and the process that reads uploaded
+/// files runs in a sandbox of the system.
 fn check_listen(listen: SocketAddr) -> Result<()> {
     if !cfg!(unix) {
         // Another program could share the port there.
@@ -139,7 +140,8 @@ fn check_listen(listen: SocketAddr) -> Result<()> {
         bail!(
             "{listen} is open to other computers. lobster web works only on this computer until \
              the security rules SRV-11, SRV-14, SRV-16, SRV-17 and SRV-24 are complete in lobster \
-             serve. TLS does not change this. Use 127.0.0.1"
+             serve, and the reader of uploaded files has a sandbox of the system. TLS does not \
+             change this. Use 127.0.0.1"
         );
     }
     if ![IpAddr::from(Ipv4Addr::LOCALHOST), Ipv6Addr::LOCALHOST.into()].contains(&listen.ip()) {

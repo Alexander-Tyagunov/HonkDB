@@ -28,12 +28,13 @@ pub type Set<'s> =
 pub fn limit_with(work: Work, set: Set<'_>) -> Result<()> {
     use rustix::process::{Resource, Rlimit, getrlimit};
 
-    let mut limits = vec![(Resource::Core, 0), (Resource::Cpu, CPU_TIME)];
-    match work {
-        // It writes no file and starts no process, whatever is in the uploaded file.
-        Work::Read => limits.extend([(Resource::Fsize, 0), (Resource::Nproc, 0)]),
-        Work::Write => limits.push((Resource::Fsize, MOST_EXPORT)),
-    }
+    // It starts no process, whatever is in the file. This stops only copies of this process: it can
+    // still become another program, which keeps these limits.
+    let mut limits = vec![(Resource::Core, 0), (Resource::Cpu, CPU_TIME), (Resource::Nproc, 0)];
+    limits.push(match work {
+        Work::Read => (Resource::Fsize, 0),
+        Work::Write => (Resource::Fsize, MOST_EXPORT),
+    });
     limits.push((Resource::As, used_addresses(set)? + MEMORY));
     for (resource, most) in limits {
         let most = Some(getrlimit(resource).maximum.map_or(most, |now| now.min(most)));

@@ -288,6 +288,32 @@ fn the_file_process_has_a_limit_for_its_memory() {
     assert!(output.status.success() && text.contains("limited"), "{text}");
 }
 
+/// WEB-21: neither process can start another one. The limit is for a whole process, see above.
+#[test]
+fn the_file_process_starts_no_other_process() {
+    use crate::web::files::Work;
+    use crate::web::limits::limit;
+    const NAME: &str = "web::tests::files::the_file_process_starts_no_other_process";
+    let start = || std::process::Command::new("/usr/bin/true").status();
+    if let Some(work) = std::env::var_os("LOBSTER_TEST_WORK") {
+        assert!(start().unwrap().success(), "without the limit, it works");
+        limit(if work == "read" { Work::Read } else { Work::Write }).unwrap();
+        assert!(start().is_err());
+        println!("refused");
+        return;
+    }
+    for work in ["read", "write"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--nocapture"])
+            .env_clear()
+            .env("LOBSTER_TEST_WORK", work)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && text.contains("refused"), "{work}: {text}");
+    }
+}
+
 /// WEB-21: a process without its limits must not read a file.
 #[test]
 fn a_missing_limit_stops_the_file_process() {

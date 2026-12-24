@@ -198,6 +198,7 @@ fn only_this_computer_can_connect() {
     assert!(check("[::1]:7700").is_ok());
     assert!(check("127.0.0.2:7700").is_err());
     for address in ["0.0.0.0:7700", "[::]:7700", "192.0.2.1:443", "[::ffff:192.0.2.1]:1"] {
-        assert!(check(address).unwrap_err().to_string().contains("SRV-24"), "{address}");
+        let error = check(address).unwrap_err().to_string();
+        assert!(error.contains("SRV-24") && error.contains("sandbox"), "{address}");
     }
 }
