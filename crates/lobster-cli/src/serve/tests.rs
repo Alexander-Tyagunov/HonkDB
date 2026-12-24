@@ -42,6 +42,7 @@ mod queries;
 mod repeat;
 #[cfg(unix)]
 mod socket;
+mod together;
 mod values;
 mod work;
 
