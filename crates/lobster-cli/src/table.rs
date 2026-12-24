@@ -4,6 +4,8 @@ use std::io::{self, Write};
 
 use lobster_core::{QueryResult, Type, Value};
 
+use crate::term::is_hidden;
+
 const MAX_WIDTH: usize = 40;
 
 pub fn print(result: &QueryResult, out: &mut impl Write) -> io::Result<()> {
@@ -48,7 +50,7 @@ pub fn print(result: &QueryResult, out: &mut impl Write) -> io::Result<()> {
 
 /// Keeps control characters and long text from breaking the table.
 fn shorten(text: &str) -> String {
-    let clean = |c: char| if c.is_control() { ' ' } else { c };
+    let clean = |c: char| if is_hidden(c) { ' ' } else { c };
     if text.chars().count() <= MAX_WIDTH {
         return text.chars().map(clean).collect();
     }

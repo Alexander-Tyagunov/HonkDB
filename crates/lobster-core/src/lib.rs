@@ -37,6 +37,7 @@ mod money;
 mod numbers;
 mod query;
 mod record;
+mod repair;
 mod role_guard;
 mod roles;
 mod rules;
@@ -72,6 +73,7 @@ pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
     write_columns,
 };
+pub use repair::Refused;
 pub use roles::{Access, Role};
 pub use rules::Rules;
 pub use schedules::{Schedule, ScheduleRun, ScheduleState};

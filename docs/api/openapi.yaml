@@ -350,7 +350,7 @@ components:
     RequestId:
       required: true
       description: The log of the server has the same one.
-      schema: { type: string, pattern: "^[0-9a-f]{16}$" }
+      schema: { type: string, pattern: "^[0-9a-f]{32}$" }
     ApiVersion:
       required: true
       schema: { const: "1" }
@@ -407,7 +407,7 @@ components:
               type: string
               description: A client accepts codes that are not in this list.
               x-known-codes:
-                "400": [invalid_request, invalid_query, invalid_input, unknown_name]
+                "400": [invalid_request, invalid_query, invalid_input, invalid_value, unknown_name]
                 "401": [unauthorized]
                 "403": [forbidden, not_allowed]
                 "404": [not_found, record_not_found]
@@ -416,7 +416,7 @@ components:
                 "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, in_progress]
                 "413": [request_too_large]
                 "421": [wrong_host]
-                "422": [invalid_value, required, check_failed, query_too_large, query_timeout, result_too_large]
+                "422": [required, check_failed, query_too_large, query_timeout, result_too_large]
                 "429": [rate_limited]
                 "500": [internal]
                 "503": [busy]
@@ -709,7 +709,7 @@ components:
         name: { const: lobsterdb }
         version: { type: string }
         api: { const: "1" }
-        instance: { type: string, pattern: "^[0-9a-f]{16}$" }
+        instance: { type: string, pattern: "^[0-9a-f]{32}$" }
         token:
           allOf:
             - $ref: "#/components/schemas/Caller"

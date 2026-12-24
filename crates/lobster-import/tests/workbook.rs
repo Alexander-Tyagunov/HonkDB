@@ -249,14 +249,8 @@ fn exports_can_be_imported_again() {
         let copy = Database::create(dir.0.join(format!("{kind}.lobster"))).unwrap();
         let recipe = "cast price to decimal\nreplace name \"'=1+1\" with \"=1+1\"\n\
             cast day to date\ncast at to timestamp\ncast ok to bool\ninto things";
-        // JSON numbers have no more digits than a float.
-        let rounds = matches!(kind, FileKind::Json | FileKind::JsonLines);
         import(&copy, &read_tabs(&path).unwrap(), recipe).unwrap();
-        let (mut old, mut new) = (query(&db, all), query(&copy, all));
-        if rounds {
-            old.retain(|row| !row.contains("+46"));
-            new.retain(|row| !row.contains("+46"));
-        }
+        let (old, new) = (query(&db, all), query(&copy, all));
         let trim = |rows: Vec<String>| rows.join("\n").replace("-7.00", "-7");
         assert_eq!(trim(new), trim(old), "{kind}");
     }

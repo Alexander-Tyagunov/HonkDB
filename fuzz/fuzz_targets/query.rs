@@ -1,11 +1,11 @@
-//! Runs any text as a query on a small database.
+//! Runs any text as a query on a small database. After a line with `$`, it has the parameters as JSON.
 #![no_main]
 
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, Field, History, QueryOptions, Type, Value, Zone, stages};
+use lobster_core::{Database, Field, History, Params, QueryOptions, Type, Value, Zone, stages};
 
 static DB: LazyLock<Database> = LazyLock::new(|| {
     let path = std::env::temp_dir().join(format!("lobster-fuzz-query-{}", std::process::id()));
@@ -57,15 +57,21 @@ static DB: LazyLock<Database> = LazyLock::new(|| {
 });
 
 fuzz_target!(|text: &str| {
+    let (text, params) = text.split_once("\n$\n").unwrap_or((text, "{}"));
     // Zones with a clock change, an offset of 45 minutes, and a day that did not exist.
     let zones = ["UTC", "Europe/Berlin", "Asia/Kathmandu", "Pacific/Apia"];
     let zone = Zone::find(zones[text.len() % zones.len()]).unwrap();
+    let params = serde_json::from_str(params)
+        .ok()
+        .and_then(|json| Params::from_json(&json, zone.clone()).ok());
     let options = QueryOptions {
+        params: params.unwrap_or_default(),
         max_rows: 1000,
         max_memory: 64 << 20,
         timeout: Some(Duration::from_secs(5)),
         can_read_history: true,
         zone: Some(zone),
+        cancel: None,
     };
     let _ = stages(text);
     if let Ok(result) = DB.query(text, &options) {

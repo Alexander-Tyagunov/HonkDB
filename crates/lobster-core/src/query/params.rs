@@ -4,22 +4,38 @@
 //! change the meaning of a query, whatever text it has.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::Value as Json;
 
-use super::ast::Span;
+use super::ast::{Literal, Span};
 use super::lexer::Token;
 use crate::error::{ErrorCode, InputError};
 use crate::{Type, Value, Zone};
 
 type Result<T> = std::result::Result<T, InputError>;
 
-/// The most values in one list.
+/// The most values in all lists of a query. A list counts at each place that uses it.
 const MAX_LIST: usize = 10_000;
+/// The most places that use one parameter.
+const MAX_USES: usize = 100;
+/// The most bytes of the values at all places. Later steps can copy a value at each place.
+const MAX_BYTES: usize = 4 << 20;
 /// The most parameters of one query.
 const MAX_PARAMS: usize = 1000;
-const TYPES: [&str; 8] =
-    ["string", "int", "float", "decimal", "bool", "date", "timestamp", "appointment"];
+const TYPES: [&str; 11] = [
+    "string",
+    "int",
+    "float",
+    "decimal",
+    "bool",
+    "date",
+    "timestamp",
+    "appointment",
+    "choice",
+    "money <currency>",
+    "link <collection>",
+];
 
 /// The values for the names with a `$` in a query, without the `$`.
 #[derive(Clone, Debug, Default)]
@@ -27,24 +43,27 @@ pub struct Params(BTreeMap<String, Param>);
 
 #[derive(Clone, Debug)]
 enum Param {
-    One(Value<'static>),
-    List(Vec<Value<'static>>),
+    One(Arc<Literal>),
+    List(Arc<[Arc<Literal>]>),
 }
 
 impl Params {
     /// Adds a value. An earlier value with the same name is replaced.
     pub fn set(&mut self, name: impl Into<String>, value: Value<'static>) {
-        self.0.insert(name.into(), Param::One(value));
+        self.0.insert(name.into(), Param::One(Arc::new(value.into())));
     }
 
     /// Adds a list for `field in $name`. It can be empty.
     pub fn set_list(&mut self, name: impl Into<String>, values: Vec<Value<'static>>) {
-        self.0.insert(name.into(), Param::List(values));
+        self.0.insert(
+            name.into(),
+            Param::List(values.into_iter().map(|value| Arc::new(value.into())).collect()),
+        );
     }
 
     /// Reads values from JSON. A text, a whole number, `true`, `false`, `null` and a list of them
     /// need no type. Another value is `{"type": "decimal", "value": "12.50"}`. A time without an
-    /// offset is a local time of `zone`.
+    /// offset is a local time of `zone`. The name of a type is the same as in a result.
     ///
     /// # Errors
     ///
@@ -72,13 +91,24 @@ impl Params {
 
     /// Puts the values in the places of their names.
     pub(super) fn fill(&self, tokens: &mut [(Token, Span)]) -> Result<()> {
-        let mut unused: Vec<_> = self.0.keys().collect();
+        let mut uses: BTreeMap<&str, usize> = self.0.keys().map(|name| (&**name, 0)).collect();
+        for (token, span) in tokens.iter() {
+            if let Token::Param(name) = token
+                && let Some(uses) = uses.get_mut(name.as_str())
+            {
+                *uses += 1;
+                if *uses > MAX_USES {
+                    let error = format!("the query uses ${name} more than {MAX_USES} times");
+                    return Err(InputError::new(error).at(span.clone()));
+                }
+            }
+        }
+        self.check_size(&uses)?;
         for (token, span) in tokens {
             let Token::Param(name) = token else { continue };
-            unused.retain(|other| *other != name);
             *token = match self.0.get(name) {
-                Some(Param::One(value)) => Token::Value(value.clone()),
-                Some(Param::List(values)) => Token::List(values.clone()),
+                Some(Param::One(value)) => Token::Value(Arc::clone(value)),
+                Some(Param::List(values)) => Token::List(Arc::clone(values)),
                 None => {
                     let error = InputError::new(format!("the query has no value for ${name}"));
                     let hint = "send it in the parameters of the query";
@@ -86,18 +116,50 @@ impl Params {
                 }
             };
         }
-        match unused.first() {
+        match uses.iter().find(|(_, uses)| **uses == 0) {
             None => Ok(()),
-            Some(name) => Err(InputError::new(format!("the query does not use ${name}"))
+            Some((name, _)) => Err(InputError::new(format!("the query does not use ${name}"))
                 .code(ErrorCode::UnknownName)
                 .hint("remove the parameter, or correct its name")),
         }
     }
+
+    /// Counts the values and their bytes at all places, before there is a copy of one.
+    fn check_size(&self, uses: &BTreeMap<&str, usize>) -> Result<()> {
+        let (mut listed, mut bytes) = (0_usize, 0_usize);
+        for (name, param) in &self.0 {
+            let uses = uses.get(name.as_str()).copied().unwrap_or(0);
+            let size = match param {
+                Param::One(literal) => size(literal),
+                Param::List(list) => {
+                    listed = listed.saturating_add(uses.saturating_mul(list.len()));
+                    list.iter().map(|literal| size(literal)).fold(0, usize::saturating_add)
+                }
+            };
+            bytes = bytes.saturating_add(uses.saturating_mul(size));
+        }
+        if listed > MAX_LIST {
+            let error = format!("the lists of the query have more than {MAX_LIST} values");
+            return Err(InputError::new(error).hint("each place that uses a list counts"));
+        }
+        if bytes > MAX_BYTES {
+            let error = format!("the parameters of the query have more than {MAX_BYTES} bytes");
+            return Err(InputError::new(error).hint("each place that uses a value counts"));
+        }
+        Ok(())
+    }
 }
 
-fn one(json: &Json, zone: Zone) -> Result<Value<'static>> {
+fn size(literal: &Literal) -> usize {
+    match &literal.value {
+        Value::Str(text) | Value::Json(text) => text.len(),
+        _ => size_of::<Literal>(),
+    }
+}
+
+fn one(json: &Json, zone: Zone) -> Result<Arc<Literal>> {
     let wrong = |message: &str| InputError::new(message).code(ErrorCode::InvalidValue);
-    match json {
+    let value = match json {
         Json::Null => Ok(Value::Null),
         Json::Bool(v) => Ok(Value::Bool(*v)),
         Json::String(text) => Ok(Value::Str(text.clone().into())),
@@ -115,14 +177,27 @@ fn one(json: &Json, zone: Zone) -> Result<Value<'static>> {
                     error.hint("for example {\"type\": \"date\", \"value\": \"2027-01-31\"}")
                 );
             };
-            let ty: Type = match TYPES.contains(&name.as_str()) {
-                true => name.parse()?,
-                false => return Err(InputError::unknown("type", name, TYPES)),
-            };
-            if matches!(value, Json::Number(_)) && ty == Type::Decimal {
+            let ty = type_named(name)?;
+            if matches!(value, Json::Number(_)) && matches!(ty, Type::Decimal | Type::Money(_)) {
                 return Err(wrong("a decimal must be a text, so it keeps all its digits"));
             }
-            Ok(Value::from_json(value, &ty, zone)?.into_owned())
+            let value = Value::from_json(value, &ty, zone)?.into_owned();
+            let is_partial = matches!(ty, Type::Money(_) | Type::Link(_));
+            return Ok(Arc::new(Literal { value, ty: is_partial.then_some(ty) }));
         }
+    };
+    value.map(|value| Arc::new(value.into()))
+}
+
+fn type_named(name: &str) -> Result<Type> {
+    let ty = match name {
+        // The field that the value is compared with has the list of names.
+        "choice" => Ok(Type::String),
+        _ if name.starts_with("choice") => Err(()),
+        _ => name.parse().map_err(|_| ()),
+    };
+    match ty {
+        Ok(ty) if !matches!(ty, Type::Json | Type::File) => Ok(ty),
+        _ => Err(InputError::unknown("type", name, TYPES).public("a value has an unknown type")),
     }
 }

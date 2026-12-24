@@ -19,7 +19,10 @@ lobster token add shop.lobster website --role write
 lobster serve shop.lobster
 ```
 
-The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. While it
+The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the
+same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, the
+server does not start. On a computer without IPv6, the log says so. If IPv6 comes
+later, the server takes that address too, or stops. Use the address and not the name `localhost`. While the server
 runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
 running requests first.
 
@@ -76,11 +79,12 @@ the server are encrypted with the same key. The token file is not encrypted.
 
 | Request | Role | Body | Answer |
 | --- | --- | --- | --- |
+| `GET /v1/info` | read | | the version of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary | columns, rows and statistics |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
-| `PUT /v1/file?collection=bills&id=7&field=scan&name=a.pdf` | write | the bytes of the file, at most 25 MiB | the number of the change |
+| `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Lobster-File-Name` | the number of the change |
 | `POST /v1/history` | write | `{}`, or see [the history](#history-and-undo) | who changed what, when and why |
 | `POST /v1/backup` | admin | | the name of the file and its records |
 | `GET /metrics` | admin | | numbers for Prometheus |
@@ -185,32 +189,42 @@ schema change is checked, but its effect on existing records is not in the list.
   of them, and only a token with the role admin can save them.
 - The server checks `unique` after the last change in the list, so two records can exchange a value.
 
-An error has a message, and often a hint: `{"error": {"message": "...", "hint": "..."}}`.
+An error has a code for programs, a message, and often a hint:
+`{"error": {"code": "not_unique", "message": "...", "hint": "..."}}`. [The contract](api/README.md#errors) lists all
+codes. The message does not show the values of a request or a record. To get them in `detail`, send the header
+`Lobster-Error-Values: yes`.
 
 | Status | Meaning |
 | --- | --- |
-| 400 | The query or the changes are not correct. Nothing was saved |
+| 400 | The request or the query is not correct. Nothing was saved |
 | 401, 403 | The token is not valid, or its role is not sufficient |
-| 503 | The server is busy. Try again after the time in `Retry-After` |
+| 404, 409, 422 | The record does not exist, there is a conflict, or a value or a rule refuses it. Nothing was saved |
+| 413 | The request is too large |
+| 421 | The server does not know the name in `Host`, see [below](#open-it-to-other-computers) |
+| 429 | Too many requests, or too many wrong tokens. Wait for the time in `Retry-After` |
+| 503 | The server is busy, and **it saved nothing**. Wait for the time in `Retry-After` |
+| 507 | The disk is almost full |
 | 500 | The server cannot use its file. See the log |
 
-If the connection breaks before the answer, the changes can be saved or not. Look before you send
-them again.
+If the connection breaks before the answer, or an error comes from a proxy, the changes can be saved or not. An
+answer of this server has the header `Lobster-Api-Version`. Look at the data before you send a write again.
+Each answer also has `Lobster-Request-Id`, and the log has the same `id`.
 
 ## Files
 
 A record with a field of the type `file` must exist first. Then send the bytes, and get them back:
 
 ```bash
-curl -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan&name=invoice.pdf" -H "Authorization: Bearer $LOBSTER_TOKEN"
+curl -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H "Lobster-File-Name: invoice.pdf" -H "Authorization: Bearer $LOBSTER_TOKEN"
 ```
 
 ```bash
 curl -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H "Authorization: Bearer $LOBSTER_TOKEN"
 ```
 
-A part of the address with a space or `&` needs its `%` code. The ending of the name gives the media type,
-or add `&type=application/pdf`. A name cannot have a path. Nobody checks that the content agrees with the
+The name is in a header, because proxies write addresses into their logs. In it, a character that is not ASCII,
+and `%`, needs its `%` code as UTF-8. The ending of the name gives the media type, or send it as
+`Content-Type`. A name cannot have a path. Nobody checks that the content agrees with the
 name, so treat a file as you treat one from an e-mail. The answer always is a download of the type
 `application/octet-stream`, also for HTML and SVG.
 
@@ -253,6 +267,10 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 | `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
 | `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all of it |
 
+When a database of an earlier version has a rule with too many levels, the program refuses it and names
+the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
+the earlier file as `.before-repair`. No record changes.
+
 A purge does not change your backups. Free pages of the file can also have the values until
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
 
@@ -275,6 +293,17 @@ lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-
 
 The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. If a proxy on the
 same computer or in the same private network adds TLS, use `--without-tls`.
+
+Clients can use the server under its own address, a name in its certificate or a name that you give
+with `--host`. If the certificate has `*.example.com`, give the whole name with `--host`. The server refuses all
+others with the status 421, because a web page can make its own name point to your computer:
+
+```bash
+lobster serve shop.lobster --listen 0.0.0.0:7600 --host db.example.com --tls-cert fullchain.pem --tls-key privkey.pem
+```
+
+Repeat `--host` for more names. A proxy or a container can hide the address that a client used: then give this
+address as a name too. `/healthz` and `/readyz` work with each name.
 
 ## Backups
 
@@ -332,8 +361,11 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
+| Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
+| Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
+| Wrong tokens of one address | 20, and then 1 in a second. After that, the address waits for 1 s, and up to 60 s. A valid token always works |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | Rows for an agent | 100 without `max_rows`, and at most 1,000 |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
@@ -342,11 +374,16 @@ The server divides `--memory` in MiB, or 70% of the memory of its container or c
 for the rows and groups of queries, and one sixteenth for files. One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
 
+One token can use only a part of the connections, the memory for requests and answers, and the places for queries,
+writes and files. So a client that sends its request slowly, or many of them, does not stop the others. Some places are
+only for tokens with the role `admin`. With less than 512 MiB of memory, there is one place for queries and
+one for files, and then a client can still delay the others.
+
 ## Watch it
 
 The log on the standard error has one line of JSON for each request: the time, the route, the
 status, the milliseconds, the address of the client, the name of the token and the size. It has no
-token, no query and no value. When nobody reads the log, lines are lost and the server continues:
+token, no query and no value. After 20 lines for wrong tokens in a short time, one line has the number of the others. When nobody reads the log, lines are lost and the server continues:
 `lobster_log_lines_lost_total` counts them.
 
 These metrics need an alarm:

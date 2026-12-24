@@ -131,6 +131,7 @@ impl Catalog {
         let role = role.ok_or_else(|| {
             // The other names are not for this client.
             InputError::new(format!("the database has no role '{}'", access.role))
+                .code(ErrorCode::NotAllowed)
         })?;
         let mut found: BTreeMap<String, [Option<Option<Formula>>; 2]> = BTreeMap::new();
         for grant in grants(&role.rule).map_err(|error| role.wrong(error))? {

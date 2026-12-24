@@ -13,7 +13,6 @@ use rmcp::model::{
     ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
-use rmcp::transport::stdio;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, object};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -23,8 +22,8 @@ use crate::changes::{Author, Changes};
 use crate::files::Place;
 use crate::pool::Pool;
 use crate::serve::place::{Disk, full_disk};
-use crate::token::Role;
-use crate::{describe, error_json, history, log};
+use crate::token::{Role, Token};
+use crate::{describe, error_json, history, lines, log};
 
 const DEFAULT_ROWS: usize = 100;
 /// More rows than this fill the context of an agent and help nobody.
@@ -85,6 +84,7 @@ pub struct Server {
 pub struct Client {
     pub author: Author,
     pub role: Role,
+    pub token: Option<Arc<Token>>,
     /// The query of this client stops soon after this is `true`.
     pub cancel: Arc<AtomicBool>,
 }
@@ -137,8 +137,10 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
             disk: Disk::new(path),
             pool: Pool::new(MAX_CALLS),
         };
-        let service = service.serve(stdio()).await?;
+        let (input, output, writer) = lines::checked(tokio::io::stdin(), tokio::io::stdout());
+        let service = service.serve((input, output)).await?;
         service.waiting().await?;
+        writer.await?;
         Ok(())
     })
 }
@@ -155,7 +157,7 @@ impl Server {
         let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
         // An agent never is the owner, so it cannot hide what it did.
         let author = Author { name, is_owner: false, access };
-        Ok(Client { author, role, cancel: Arc::default() })
+        Ok(Client { author, role, token: None, cancel: Arc::default() })
     }
 
     fn tools(&self, client: &Client) -> Vec<Tool> {

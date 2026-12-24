@@ -4,15 +4,17 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::available_parallelism;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lobster_core::MAX_FILE;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::guard::Bucket;
 use crate::mcp;
 use crate::pool::Pool;
 
 const MIB: u64 = 1 << 20;
+const KIB: usize = 1 << 10;
 const MAX_CONNECTIONS: usize = 512;
 /// One address cannot take all places. It gets many, because a proxy is also one address.
 const MAX_FROM_ONE_ADDRESS: usize = MAX_CONNECTIONS / 2;
@@ -24,26 +26,82 @@ pub const THREADS: usize = MAX_WRITES + 8;
 const WAIT: Duration = Duration::from_secs(10);
 pub const MAX_REQUEST: usize = 4 << 20;
 pub const MAX_RESPONSE: usize = 16 << 20;
-/// The request, the content for the hash and the pages of the commit are in the memory at one time.
-const FILE_MEMORY: u64 = 3 * MAX_FILE as u64;
+/// While the server saves or reads a file: the content for the hash and the pages of the commit.
+const FILE_WORK: u64 = 2 * MAX_FILE as u64;
 /// Answers up to this size need no reservation. With all connections, they are 8 MiB.
-const SMALL_RESPONSE: usize = 16 << 10;
+pub const SMALL_RESPONSE: usize = 16 << 10;
+/// The requests that one token can send in a second, and the number that it can send at once.
+pub const RATE: u32 = 1000;
+const BURST: f64 = 2.0;
+
+/// The part of [`Kind::Open`] for a request, which has 16 bytes of memory for each byte here. The
+/// text can be there two times and more, and a value with its name needs up to 200 bytes, also when
+/// it has only two bytes in the text. `/mcp` needs twice as much: its library makes more copies.
+pub fn open_size(bytes: usize, values: usize) -> usize {
+    ((bytes * 4 + values * 240) / 16).max(bytes / 2)
+}
+
+/// What requests share.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    /// Requests from the check of the token to the answer.
+    Requests,
+    /// KiB of bodies that arrive. A slow client has only these.
+    Arriving,
+    /// KiB of [`open_size`] for complete bodies.
+    Open,
+    Queries,
+    Writes,
+    /// Files on their way in or out, until the client has or sent all of it.
+    Transfers,
+    /// Files that the server saves or reads.
+    Files,
+    /// KiB of answers, until the client has them.
+    Responses,
+}
+const KINDS: usize = 8;
+
+/// The places of one kind.
+struct Room {
+    all: Arc<Semaphore>,
+    /// Tokens without the role admin have only these, so an admin always finds a place.
+    others: Arc<Semaphore>,
+    /// The places that one token can have.
+    share: usize,
+}
+
+impl Room {
+    fn new(all: usize, others: usize, share: usize) -> Self {
+        let count = |n| Arc::new(Semaphore::new(n));
+        Self { all: count(all), others: count(others), share }
+    }
+}
+
+/// The places of one request. They are free after the drop.
+pub struct Place {
+    _own: OwnedSemaphorePermit,
+    _others: Option<OwnedSemaphorePermit>,
+    _all: OwnedSemaphorePermit,
+}
+
+/// What one token uses now.
+pub struct User {
+    is_admin: bool,
+    own: [Arc<Semaphore>; KINDS],
+    bucket: Mutex<Bucket>,
+}
 
 pub struct Limits {
     connections: Arc<Semaphore>,
     addresses: Arc<Mutex<HashMap<IpAddr, usize>>>,
-    pub queries: Arc<Semaphore>,
-    /// It has one thread for each place in `queries`.
+    rooms: [Room; KINDS],
+    users: Mutex<HashMap<String, Arc<User>>>,
+    /// Requests of one token in a second. 0 means no limit.
+    pub rate: u32,
+    /// It has one thread for each place for a query.
     pub pool: Pool,
-    pub writes: Arc<Semaphore>,
     pub backups: Arc<Semaphore>,
-    /// Each one has [`FILE_MEMORY`].
-    pub files: Arc<Semaphore>,
     file_places: usize,
-    /// In KiB.
-    requests: Arc<Semaphore>,
-    /// In KiB.
-    responses: Arc<Semaphore>,
     /// The memory for the rows and groups of one query.
     pub query_memory: usize,
     pub query_time: Duration,
@@ -54,39 +112,105 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// Divides `memory`: a half for queries, a quarter for requests, an eighth for responses and a
-    /// sixteenth for the page cache. JSON can need 16 times its size when it is open, so the
-    /// requests can have a sixteenth of their quarter. Files get the last sixteenth. When that is
-    /// not enough for one file, the queries have less.
+    /// Divides `memory`: a half for queries, 3/16 for open requests, an eighth for responses, and a
+    /// sixteenth each for arriving requests, the page cache and files. JSON can need 16 times its
+    /// size when it is open. When a part is too small for one request or file, the queries have less.
     pub fn new(memory: u64) -> Self {
         let processors = available_parallelism().map_or(2, usize::from).clamp(2, 16);
         let for_queries = memory / 2;
         let query_places = processors.min((for_queries / (64 * MIB)).max(1) as usize);
-        let file_places = (memory / 16 / FILE_MEMORY).clamp(1, 8);
-        let missing = (file_places * FILE_MEMORY).saturating_sub(memory / 16);
-        let for_queries = for_queries.saturating_sub(missing);
+        let file = MAX_FILE as u64;
+        let file_places = (memory / 16 / (FILE_WORK + file)).clamp(1, 8);
+        // One token has a file on its way, and another one can still send its own.
+        let transfers = file_places + 1;
+        let missing = (file_places * FILE_WORK + transfers * file).saturating_sub(memory / 16);
+        let for_queries = for_queries.saturating_sub(missing).max(16 * MIB);
         let query_memory = (for_queries / query_places as u64).min(256 * MIB) as usize;
-        let kib = |bytes: u64, least: usize| {
-            let count = (bytes / 1024).max(least as u64 / 1024).min(1 << 22);
-            Arc::new(Semaphore::new(count as usize))
-        };
-        let count = |n| Arc::new(Semaphore::new(n));
+
+        let kib = |bytes: u64| (bytes / 1024).min(1 << 22) as usize;
+        let (request, response) = (MAX_REQUEST / KIB, MAX_RESPONSE / KIB);
+        let arriving = kib(memory / 16).max(4 * request);
+        let open = kib(memory / 256 * 3).max(request);
+        let responses = kib(memory / 8).max(2 * response);
+        let (queries, transfers) = (query_places, transfers as usize);
+        let for_others = queries.saturating_sub(1).max(1);
+        // In the order of `Kind`.
+        let rooms = [
+            Room::new(MAX_CONNECTIONS, MAX_CONNECTIONS - 32, MAX_CONNECTIONS / 4),
+            Room::new(arriving, arriving - request, request.max((arriving - request) / 2)),
+            Room::new(open + request / 8, open, request.max(open / 2)),
+            Room::new(queries, for_others, (for_others - 1).max(1)),
+            Room::new(MAX_WRITES, MAX_WRITES - 8, MAX_WRITES / 2),
+            Room::new(transfers, transfers, (transfers / 2).max(1)),
+            Room::new(file_places as usize, file_places as usize, file_places as usize),
+            Room::new(responses, responses - response, response.max((responses - response) / 2)),
+        ];
         Self {
-            connections: count(MAX_CONNECTIONS),
+            connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             addresses: Arc::default(),
-            queries: count(query_places),
-            writes: count(MAX_WRITES),
-            backups: count(1),
-            files: count(file_places as usize),
+            rooms,
+            users: Mutex::default(),
+            rate: RATE,
+            backups: Arc::new(Semaphore::new(1)),
             file_places: file_places as usize,
-            requests: kib(memory / 64, MAX_REQUEST),
-            responses: kib(memory / 8, MAX_RESPONSE),
             query_memory,
             query_time: mcp::TIMEOUT,
             disk_reserve: None,
             cache: (memory / 16).min(1024 * MIB) as usize,
             pool: Pool::new(query_places),
         }
+    }
+
+    /// Finds what this token uses now. `hash` is the one of the token.
+    pub fn user(&self, hash: &str, is_admin: bool) -> Arc<User> {
+        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(user) = users.get(hash) {
+            return Arc::clone(user);
+        }
+        // Only valid tokens come here. The removed ones can go when nobody uses them.
+        if users.len() >= 1024 {
+            users.retain(|_, user| Arc::strong_count(user) > 1);
+        }
+        let bucket = Bucket::new(self.burst(), Instant::now());
+        let own = std::array::from_fn(|i| Arc::new(Semaphore::new(self.rooms[i].share)));
+        let user = Arc::new(User { is_admin, own, bucket: Mutex::new(bucket) });
+        users.insert(hash.to_owned(), Arc::clone(&user));
+        user
+    }
+
+    fn burst(&self) -> f64 {
+        f64::from(self.rate) * BURST
+    }
+
+    /// Counts a request of a token. Returns the time to wait when there were too many.
+    pub fn count(&self, user: &User) -> Option<Duration> {
+        if self.rate == 0 {
+            return None;
+        }
+        let mut bucket = user.bucket.lock().unwrap_or_else(PoisonError::into_inner);
+        bucket.take(self.burst(), self.rate.into(), Instant::now()).err()
+    }
+
+    /// Waits for places, but not for long.
+    pub async fn take(&self, user: &User, kind: Kind, count: usize) -> Option<Place> {
+        let count = u32::try_from(count).ok()?;
+        let room = &self.rooms[kind as usize];
+        let all = async {
+            // First the own share, so that a token with many requests waits for itself.
+            let own = Arc::clone(&user.own[kind as usize]).acquire_many_owned(count).await.ok()?;
+            let others = match user.is_admin {
+                true => None,
+                false => Some(Arc::clone(&room.others).acquire_many_owned(count).await.ok()?),
+            };
+            let all = Arc::clone(&room.all).acquire_many_owned(count).await.ok()?;
+            Some(Place { _own: own, _others: others, _all: all })
+        };
+        tokio::time::timeout(WAIT, all).await.ok()?
+    }
+
+    /// Takes places for bytes, in KiB.
+    pub async fn take_bytes(&self, user: &User, kind: Kind, bytes: usize) -> Option<Place> {
+        self.take(user, kind, bytes.div_ceil(KIB)).await
     }
 
     /// Returns a place for a connection, or `None` when there are too many.
@@ -104,15 +228,8 @@ impl Limits {
 
     /// The most bytes that the files of the running requests can add to the disk.
     pub fn new_file_bytes(&self) -> usize {
-        (self.file_places - self.files.available_permits()) * MAX_FILE
-    }
-
-    pub async fn request(&self, bytes: usize) -> Option<OwnedSemaphorePermit> {
-        reserve(&self.requests, bytes).await
-    }
-
-    pub async fn response(&self, bytes: usize) -> Option<OwnedSemaphorePermit> {
-        reserve(&self.responses, if bytes <= SMALL_RESPONSE { 0 } else { bytes }).await
+        let free = self.rooms[Kind::Files as usize].all.available_permits();
+        (self.file_places - free) * MAX_FILE
     }
 }
 
@@ -136,21 +253,11 @@ impl Drop for Connection {
 }
 
 /// One customer of an IPv6 network usually has 2^64 addresses. They count as one.
-fn network(address: IpAddr) -> IpAddr {
+pub fn network(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
         IpAddr::V6(v6) => IpAddr::V6(((v6.to_bits() >> 64) << 64).into()),
         v4 @ IpAddr::V4(_) => v4,
     }
-}
-
-async fn reserve(from: &Arc<Semaphore>, bytes: usize) -> Option<OwnedSemaphorePermit> {
-    let kib = u32::try_from(bytes.div_ceil(1024)).ok()?;
-    tokio::time::timeout(WAIT, Arc::clone(from).acquire_many_owned(kib)).await.ok()?.ok()
-}
-
-/// Waits for one place.
-pub async fn place(places: &Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
-    tokio::time::timeout(WAIT, Arc::clone(places).acquire_owned()).await.ok()?.ok()
 }
 
 #[cfg(test)]
@@ -171,5 +278,57 @@ mod tests {
         assert!(from("2001:db8::1").is_some());
         drop((held, other));
         assert!(limits.addresses.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_largest_request_finds_a_place() {
+        assert!(open_size(MAX_REQUEST, crate::names::MAX_VALUES) <= MAX_REQUEST);
+        assert!(open_size(2 * MAX_REQUEST, 2 * crate::names::MAX_AGENT_VALUES) <= MAX_REQUEST);
+        // A small body with many values counts for what it needs.
+        assert!(open_size(400_000, 200_000) > 7 * 400_000);
+    }
+
+    /// Whatever the other tokens do, an admin and a new token find a place.
+    #[tokio::test(start_paused = true)]
+    async fn one_token_cannot_take_all_places() {
+        for memory in [256, 512, 1024, 16 << 10] {
+            let limits = Limits::new(memory * MIB);
+            let user = |name: &str| limits.user(name, name == "admin");
+            for (kind, one) in [
+                (Kind::Requests, 1),
+                (Kind::Arriving, MAX_REQUEST / KIB),
+                (Kind::Writes, 1),
+                (Kind::Transfers, 1),
+                (Kind::Queries, 1),
+                (Kind::Responses, MAX_RESPONSE / KIB),
+            ] {
+                let greedy = user("greedy");
+                let mut held = Vec::new();
+                while let Some(place) = limits.take(&greedy, kind, one).await {
+                    held.push(place);
+                }
+                assert!(!held.is_empty(), "{kind:?} with {memory} MiB");
+                let is_small = matches!(kind, Kind::Queries | Kind::Responses) && memory < 512;
+                let other = limits.take(&user("other"), kind, one).await;
+                assert!(other.is_some() || is_small, "{kind:?} with {memory} MiB");
+                let admin = limits.take(&user("admin"), kind, one).await;
+                // For files, the other token has the last place.
+                assert!(
+                    admin.is_some() || matches!(kind, Kind::Transfers),
+                    "{kind:?} with {memory} MiB"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_token_has_a_rate() {
+        let mut limits = Limits::new(256 * MIB);
+        limits.rate = 5;
+        let (one, other) = (limits.user("a", false), limits.user("b", true));
+        assert_eq!((0..100).filter(|_| limits.count(&one).is_none()).count(), 10);
+        assert!(limits.count(&other).is_none());
+        limits.rate = 0;
+        assert!(limits.count(&one).is_none());
     }
 }

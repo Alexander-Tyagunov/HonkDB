@@ -2,7 +2,7 @@
 
 use serde_json::{Value as Json, json};
 
-use super::Server;
+use super::{Server, exchange, request};
 use crate::token::Role;
 
 const DOCUMENT: &str = include_str!("../../../../../docs/server.md");
@@ -111,7 +111,11 @@ async fn the_requests_for_files_in_the_document_work() {
     for line in DOCUMENT.lines().filter(|line| line.starts_with("curl -") && line.contains('?')) {
         let path = line.split("http://127.0.0.1:7600").nth(1).unwrap().split('"').next().unwrap();
         let (method, body) = if line.contains(" -T ") { ("PUT", "new") } else { ("GET", "") };
-        let (status, answer) = server.send(Role::Admin, method, path, body).await;
+        let name = line.split("-H \"Lobster-").nth(1).and_then(|rest| rest.split('"').next());
+        let name = name.map_or(String::new(), |name| format!("Lobster-{name}\r\n"));
+        let head = format!("{}{name}", server.login(Role::Admin));
+        let answer = exchange(server.connect().await, request(method, path, &head, body));
+        let (status, answer) = answer.await;
         assert_eq!(status, 200, "{line}\n{answer}");
         assert!(method == "PUT" || answer.ends_with("new"), "{answer}");
         count += 1;

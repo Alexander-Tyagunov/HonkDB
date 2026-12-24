@@ -16,13 +16,17 @@ type Job = Box<dyn FnOnce() + Send>;
 #[derive(Clone)]
 pub struct Pool(Sender<Job>);
 
+/// An expression has a limit for its levels and needs a small part of this. The rest is a reserve.
+const STACK: usize = 8 << 20;
+
 impl Pool {
     pub fn new(threads: usize) -> Self {
         let (sender, jobs) = channel();
         let jobs = Arc::new(Mutex::new(jobs));
         for _ in 0..threads {
             let jobs = Arc::clone(&jobs);
-            thread::spawn(move || work(&jobs));
+            let thread = thread::Builder::new().name("query".into()).stack_size(STACK);
+            thread.spawn(move || work(&jobs)).expect("the system has no more threads");
         }
         Self(sender)
     }

@@ -1,10 +1,17 @@
 //! A short text form of the schema. People and agents read the same text.
 
-use std::fmt::Write;
+use std::fmt::Arguments;
 
 use lobster_core::{Snapshot, Timestamp, Zone};
 
 use crate::history;
+use crate::term::one_line;
+
+/// Adds one line. A line end in the text of a rule or an error does not start another one.
+fn add(out: &mut String, text: Arguments<'_>) {
+    out.push_str(&one_line(&text.to_string()));
+    out.push('\n');
+}
 
 /// Writes one line for each collection and one line for each field.
 pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
@@ -15,44 +22,48 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
         } else {
             "only the records that your role shows".to_owned()
         };
-        let _ = writeln!(out, "{} ({count})\n  id: int", collection.name);
+        add(&mut out, format_args!("{} ({count})", collection.name));
+        out.push_str(
+            "  id: int
+",
+        );
         for field in &collection.fields {
-            let _ = writeln!(out, "  {field}");
+            add(&mut out, format_args!("  {field}"));
         }
         let computed = snapshot.catalog().computed_columns(collection)?;
         for (field, column) in collection.computed.iter().zip(computed) {
-            let _ = writeln!(out, "  {}: {} := {}", field.name, column.ty, field.expression);
+            add(&mut out, format_args!("  {}: {} := {}", field.name, column.ty, field.expression));
         }
         for group in &collection.together {
-            let _ = writeln!(out, "  {group}");
+            add(&mut out, format_args!("  {group}"));
         }
         for check in &collection.checks {
-            let _ = writeln!(out, "  {check}");
+            add(&mut out, format_args!("  {check}"));
         }
         for trigger in &collection.triggers {
-            let _ = writeln!(out, "  {trigger}");
+            add(&mut out, format_args!("  {trigger}"));
         }
     }
     for state in snapshot.schedules(Timestamp::now())? {
-        let _ = writeln!(out, "{}", state.schedule);
+        add(&mut out, format_args!("{}", state.schedule));
         if let Some(last) = state.last {
             let result = state.error.map_or("done".into(), |error| format!("failed: {error}"));
-            let _ = writeln!(out, "  last run: {last} {result}");
+            add(&mut out, format_args!("  last run: {last} {result}"));
         }
         if let Some(next) = state.next {
-            let _ = writeln!(out, "  next run: {next}, only while lobster serve runs");
+            add(&mut out, format_args!("  next run: {next}, only while lobster serve runs"));
         }
     }
     for role in &snapshot.catalog().roles {
-        let _ = writeln!(out, "{role}");
+        add(&mut out, format_args!("{role}"));
     }
     if out.is_empty() {
         out.push_str("the database has no collections\n");
     }
     let zone = snapshot.catalog().zone()?;
-    let _ = writeln!(out, "time zone: {} (rules {})", zone.name(), Zone::rules_version());
+    add(&mut out, format_args!("time zone: {} (rules {})", zone.name(), Zone::rules_version()));
     if let Some(days) = snapshot.catalog().history {
-        let _ = writeln!(out, "{}", history::setting(Some(days)));
+        add(&mut out, format_args!("{}", history::setting(Some(days))));
     }
     Ok(out)
 }

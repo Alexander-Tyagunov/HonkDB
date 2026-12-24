@@ -60,6 +60,8 @@ fn crash_child() {
 fn run_and_kill(path: &Path, commits: usize, delay_us: u64) -> u64 {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["crash_child", "--exact", "--ignored", "--nocapture"])
+        // Nothing else of the person who runs the tests.
+        .env_clear()
         .env(CHILD_PATH, path)
         .stdout(Stdio::piped())
         .spawn()

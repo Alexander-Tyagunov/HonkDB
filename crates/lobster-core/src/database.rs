@@ -14,6 +14,7 @@ use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
 use crate::query::{self, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
+use crate::repair::is_too_deep;
 use crate::roles::{Access, Limits};
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
@@ -39,7 +40,7 @@ pub(crate) enum Protect<'a> {
 /// An open database. A clone shares the same file.
 #[derive(Clone)]
 pub struct Database {
-    store: Store,
+    pub(crate) store: Store,
     /// The last decoded schema. A snapshot uses it only when the versions agree.
     catalog: Arc<Mutex<Arc<Catalog>>>,
     pub(crate) queue: Arc<Queue>,
@@ -210,7 +211,16 @@ impl Database {
         }
         let bytes = schema.get(CATALOG_KEY)?.ok_or_else(damaged_schema)?;
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
-        if catalog.validate().is_err() || catalog.version != version {
+        let valid = catalog.validate();
+        if let Err(error) = &valid
+            && is_too_deep(error)
+        {
+            // An earlier version had a higher limit. The file is good.
+            let hint =
+                "this version permits fewer levels. To see and remove it: lobster repair FILE";
+            return Err(InputError::new(&error.message).hint(hint).into());
+        }
+        if valid.is_err() || catalog.version != version {
             return Err(damaged_schema());
         }
         let catalog = Arc::new(catalog);

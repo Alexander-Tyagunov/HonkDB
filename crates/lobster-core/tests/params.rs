@@ -257,3 +257,81 @@ fn a_sink_gets_all_rows() {
     assert_eq!(refused(view.query_into(query, &options, &mut sink)).message, "enough");
     assert_eq!(sink.1, 3);
 }
+
+#[test]
+fn a_type_of_a_result_is_also_a_type_of_a_parameter() {
+    let test = shop("a_type_of_a_");
+    let mut w = test.db.write().unwrap();
+    let link = |to: &str| Field::new("to", Type::Link(to.to_owned()));
+    w.create_collection("parts", vec![link("orders")]).unwrap();
+    w.create_collection("others", vec![link("parts")]).unwrap();
+    w.insert_json("parts", json!({"to": 3}).as_object().unwrap()).unwrap();
+    w.commit().unwrap();
+    let one = |ty: &str, value: Json| json!({"v": {"type": ty, "value": value}});
+
+    let result = test.db.query("orders | take 1", &QueryOptions::default()).unwrap();
+    for (column, value) in result.columns.iter().zip(&result.rows[0]) {
+        let ty = &column.ty;
+        let name = if matches!(ty, Type::Choice(_)) { "choice".into() } else { ty.to_string() };
+        let query = format!("orders | where {} = $v", column.name);
+        let found = ids(&test, &query, &one(&name, json!(value.to_string())));
+        assert_eq!(found[0], 1, "{query}");
+    }
+
+    let money = one("money EUR", json!("3.50"));
+    assert_eq!(ids(&test, "orders | where total = $v", &money), [3]);
+    assert_eq!(ids(&test, "orders | where total * 2 = $v * 2", &money), [3]);
+    assert_eq!(ids(&test, "orders | where total in $v", &json!({"v": [money["v"]]})), [3]);
+    let link = one("link orders", json!("3"));
+    assert_eq!(ids(&test, "parts | where to = $v", &link), [1]);
+    // A link to a record that is not there finds nothing, and it is not an error.
+    assert!(ids(&test, "parts | where to = $v", &one("link orders", json!("99"))).is_empty());
+
+    for (query, params, code) in [
+        ("orders | where total = $v", one("money USD", json!("3.50")), ErrorCode::InvalidValue),
+        ("orders | where total = $v", one("money USD", Json::Null), ErrorCode::InvalidValue),
+        ("orders | where $v > total", one("money USD", json!("3.50")), ErrorCode::InvalidValue),
+        (
+            "orders | where total in $v",
+            json!({"v": [one("money USD", json!("1"))["v"]]}),
+            ErrorCode::InvalidValue,
+        ),
+        ("orders | where total = $v", one("money EUR", json!("3.505")), ErrorCode::InvalidValue),
+        ("orders | where total = $v", one("money EUR", json!(3.5)), ErrorCode::InvalidValue),
+        ("orders | where status = $v", one("choice", json!("SECRET")), ErrorCode::InvalidValue),
+        ("others | where to = $v", link.clone(), ErrorCode::InvalidValue),
+        ("parts | where to = $v", one("link nothing", json!("3")), ErrorCode::UnknownName),
+        ("parts | where to = $v", one("link SECRET", json!("x")), ErrorCode::InvalidValue),
+        ("orders | where due = $v", one("json", json!("1")), ErrorCode::UnknownName),
+        ("orders | where due = $v", one("file", json!("1")), ErrorCode::UnknownName),
+        ("orders | where due = $v", one("choice [a]", json!("a")), ErrorCode::UnknownName),
+    ] {
+        let error = refused(run(&test, query, &params));
+        assert_eq!(error.code, code, "{query} {params}: {error}");
+        assert!(!error.public_message().contains("3.5"), "{error}");
+    }
+}
+
+/// All uses of a value share it, and the values at all places have a limit.
+#[test]
+fn a_parameter_cannot_multiply_the_memory() {
+    let test = shop("a_parameter_");
+    let long = "x".repeat(200_000);
+    let uses = |n: usize| format!("orders | where note = $v{}", " or note = $v".repeat(n - 1));
+    assert!(ids(&test, &uses(20), &json!({"v": long})).is_empty());
+    assert!(ids(&test, &uses(100), &json!({"v": "x"})).is_empty());
+    let list = |n: usize| json!({"v": (0..n).collect::<Vec<_>>()});
+    let twice = "orders | where id in $v and id in $v";
+    assert_eq!(ids(&test, twice, &list(5_000)).len(), 20);
+    for (query, params) in [
+        (uses(22), json!({"v": long})),
+        (uses(101), json!({"v": "x"})),
+        (twice.to_owned(), list(5_001)),
+        // The query is wrong too, but this must come first.
+        (format!("orders | where note = {}", "$v ".repeat(2000)), json!({"v": long})),
+    ] {
+        let error = refused(run(&test, &query, &params));
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{error}");
+        assert!(error.message.contains("more than"), "{error}");
+    }
+}

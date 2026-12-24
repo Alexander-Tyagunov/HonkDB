@@ -3,15 +3,15 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-
-const LOBSTER: &str = env!("CARGO_BIN_EXE_lobster");
+use std::process::{Output, Stdio};
 
 fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
-    let output = Command::new(LOBSTER).args(command).arg(db).args(args).output().unwrap();
+    let output = common::lobster().args(command).arg(db).args(args).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap()
 }
@@ -35,7 +35,7 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     lobster(&["new"], &db, &[]);
     let token = lobster(&["token", "add"], &db, &["backup", "--role", "admin"]);
 
-    let mut server = Command::new(LOBSTER)
+    let mut server = common::lobster()
         .arg("serve")
         .arg(&db)
         .args(["--listen", "127.0.0.1:0", "--backup-dir"])
@@ -58,7 +58,9 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     fs::write(conf.join("backup.header"), format!("Authorization: Bearer {token}")).unwrap();
     let run = || -> Output {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
-        Command::new("sh").arg(script).env("LOBSTER_CONF", &conf).output().unwrap()
+        let tools = ["curl", "sed", "cp", "ls", "grep", "sort", "tail", "rm", "false"];
+        let mut command = common::script(&script, &tools, &dir.join("bin"));
+        command.env("LOBSTER_CONF", &conf).output().unwrap()
     };
 
     fs::write(local.join("notes.txt"), "not a backup").unwrap();
@@ -95,8 +97,10 @@ fn the_key_script_keeps_only_a_complete_key() {
     let run = |load: &str| {
         fs::write(dir.join("key.conf"), format!("load() {{ {load}; }}\n")).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-key.sh");
-        let mut command = Command::new("sh");
-        command.arg(script).env("LOBSTER_CONF", &dir).env("LOBSTER_RUN", dir.join("run"));
+        let tools =
+            ["cat", "chmod", "grep", "id", "mkdir", "mv", "printf", "rm", "seq", "tr", "wc"];
+        let mut command = common::script(&script, &tools, &dir.join("bin"));
+        command.env("LOBSTER_CONF", &dir).env("LOBSTER_RUN", dir.join("run"));
         command.env("LOBSTER_TRIES", "1").output().unwrap().status.success()
     };
     let key = dir.join("run/key");
