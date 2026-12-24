@@ -59,7 +59,9 @@ fn write_all(messages: &Receiver<Message>) {
     for message in messages {
         match message {
             // Without a standard error, there is no place to report this.
-            Message::Line(line) => drop(writeln!(std::io::stderr(), "{line}")),
+            Message::Line(line) => {
+                drop(writeln!(std::io::stderr(), "{}", crate::term::clean(&line)));
+            }
             Message::Flush(done) => drop(done.send(())),
         }
     }

@@ -20,6 +20,8 @@ use lobster_core::{Access, Date, sync_parent};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::term;
+
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
 const PREFIX: &str = "lob_";
 const MAX_NAME: usize = 64;
@@ -80,7 +82,7 @@ pub enum Command {
 }
 
 pub fn run(command: Command) -> Result<()> {
-    let mut out = io::stdout();
+    let mut out = term::out();
     match command {
         Command::Add { db, name, role, days, no_end } => {
             let days = (!no_end).then_some(days);

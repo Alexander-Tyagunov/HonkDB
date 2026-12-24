@@ -11,8 +11,8 @@ use lobster_store::{
 use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::crypt::{self, Secret};
-use crate::error::InputError;
-use crate::query::{self, QueryOptions, QueryResult};
+use crate::error::{ErrorCode, InputError};
+use crate::query::{self, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
 use crate::roles::{Access, Limits};
 use crate::shared::Queue;
@@ -290,14 +290,26 @@ impl Snapshot {
     /// Fails for a client with a role.
     pub(crate) fn refuse_role(&self) -> Result<()> {
         match self.limits {
-            Some(_) => Err(InputError::new("a client with a role cannot read this").into()),
+            Some(_) => Err(InputError::new("a client with a role cannot read this")
+                .code(ErrorCode::NotAllowed)
+                .into()),
             None => Ok(()),
         }
     }
 
     /// Runs a LobsterQuery.
     pub fn query(&self, text: &str, options: &QueryOptions) -> Result<QueryResult> {
-        query::run(self, text, options)
+        query::run(self, text, options, None)
+    }
+
+    /// Runs a LobsterQuery and gives each row to `sink`. The result has no rows.
+    pub fn query_into(
+        &self,
+        text: &str,
+        options: &QueryOptions,
+        sink: &mut dyn RowSink,
+    ) -> Result<QueryResult> {
+        query::run(self, text, options, Some(sink))
     }
 
     pub(crate) fn tree(&self, name: &str) -> Result<Tree<'_>> {

@@ -18,6 +18,7 @@ mod grant;
 mod group;
 mod lexer;
 mod linked;
+mod params;
 mod parser;
 mod past;
 mod plan;
@@ -25,13 +26,18 @@ mod positions;
 mod row_formula;
 mod types;
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 pub(crate) use action::{Action, On, Rule, Write, rule};
 pub use bind::Column;
 pub(crate) use every::{Plan, plan};
+pub use exec::RowSink;
 pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
+pub(crate) use lexer::{Token, tokenize};
+pub use params::Params;
 pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
 
@@ -39,7 +45,7 @@ use crate::database::Snapshot;
 use crate::{InputError, Result, Type, Value, Zone, write_json_text};
 
 /// Limits for one query.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct QueryOptions {
     /// The result has at most this number of rows.
     pub max_rows: usize,
@@ -51,6 +57,10 @@ pub struct QueryOptions {
     pub can_read_history: bool,
     /// The time zone of this query. Without it, the query uses the zone of the database.
     pub zone: Option<Zone>,
+    /// The values for the names with a `$`. Put text from a person here and not in the query.
+    pub params: Params,
+    /// The query stops soon after this is `true`.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for QueryOptions {
@@ -63,6 +73,8 @@ impl Default for QueryOptions {
             timeout: None,
             can_read_history: true,
             zone: None,
+            params: Params::default(),
+            cancel: None,
         }
     }
 }
@@ -79,7 +91,7 @@ pub struct QueryResult {
 }
 
 /// What a query did. An agent can use this to write a faster query.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Stats {
     /// How the query read the collection, for example `index orders.total`.
     pub plan: String,
@@ -90,15 +102,25 @@ pub struct Stats {
     pub truncated: bool,
     /// The time from the text to the last row.
     pub elapsed: Duration,
+    /// `true` for a client with a role. Then the plan, the number of rows that the query read and the
+    /// time are empty, because they depend on records that the client cannot see.
+    pub is_hidden: bool,
 }
 
-pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Result<QueryResult> {
+/// Runs a query. With a `sink`, the result has no rows, because the sink got them.
+pub(crate) fn run(
+    snapshot: &Snapshot,
+    text: &str,
+    options: &QueryOptions,
+    mut sink: Option<&mut dyn RowSink>,
+) -> Result<QueryResult> {
     let start = Instant::now();
-    let query = parser::parse(text)?;
+    let query = parser::parse(text, &options.params)?;
     let zone = options.zone.map_or_else(|| snapshot.catalog().zone(), Ok)?;
     let limits = snapshot.limits.as_ref();
     if query.as_of.is_some() && !options.can_read_history {
         return Err(InputError::new("this client cannot read earlier data")
+            .code(crate::ErrorCode::NotAllowed)
             .hint("as of needs a token with the role write")
             .into());
     }
@@ -106,6 +128,9 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
         snapshot.refuse_role()?;
     }
     let mut bound = bind::bind(snapshot.catalog(), &query, zone)?;
+    if let Some(sink) = &mut sink {
+        sink.columns(&bound.columns)?;
+    }
     if let Some(condition) = limits.and_then(|limits| limits.condition(bound.source)) {
         // It is the first filter, so no other expression sees a record that it refuses.
         bound.stages.insert(0, bind::Stage::Filter(condition.filter(zone)));
@@ -125,16 +150,18 @@ pub(crate) fn run(snapshot: &Snapshot, text: &str, options: &QueryOptions) -> Re
     }
     let (access, plan) = plan::plan(snapshot, &mut bound, &links, &mut work)?;
     let max_rows = options.max_rows;
-    let output = exec::execute(snapshot, &bound, &access, &links, &mut work, max_rows)?;
+    // A shorter life for the reference, so it can end with `work`.
+    let sink = sink.map(|sink| sink as &mut dyn RowSink);
+    let output = exec::execute(snapshot, &bound, &access, &links, &mut work, max_rows, sink)?;
     let (rows, truncated) = (output.rows, output.truncated);
-    let mut stats = Stats { plan, scanned: work.scanned, truncated, elapsed: start.elapsed() };
-    let reverse = bound.reverse.iter().map(|(collection, _)| *collection);
-    let mut used = bound.linked.iter().copied().chain(reverse).chain([bound.source]);
-    if !used.all(|collection| snapshot.sees_all(collection)) {
-        // They would tell how many records the client cannot see.
-        stats.plan = "hidden, because the role shows only some records".to_owned();
-        stats.scanned = 0;
-    }
+    let stats = if limits.is_some() {
+        // A client can still measure the time itself, so this makes such a measurement less exact,
+        // and not impossible.
+        Stats { truncated, is_hidden: true, ..Stats::default() }
+    } else {
+        let elapsed = start.elapsed();
+        Stats { plan, scanned: work.scanned, truncated, elapsed, is_hidden: false }
+    };
     Ok(QueryResult { columns: bound.columns, rows, stats })
 }
 
@@ -147,15 +174,18 @@ impl QueryResult {
     /// Writes the same JSON, or returns `None` when it is longer than about `max` bytes. The
     /// memory of each row is free after the row is in the text.
     pub fn into_json_within(self, max: usize) -> Option<String> {
-        let mut out = String::from("{\"columns\":[");
-        list(&mut out, &self.columns, |out, column| write_json_text(&column.name, out));
-        out.push_str("],\"types\":[");
-        list(&mut out, &self.columns, |out, column| match &column.ty {
-            // `describe` has the list, which can be long.
-            Type::Choice(_) => out.push_str("\"choice\""),
-            ty => write_json_text(&ty.to_string(), out),
-        });
-        out.push_str("],\"rows\":[");
+        self.write(max, false)
+    }
+
+    /// The same with [`Value::write_exact_json`].
+    pub fn into_exact_json_within(self, max: usize) -> Option<String> {
+        self.write(max, true)
+    }
+
+    fn write(self, max: usize, exact: bool) -> Option<String> {
+        let mut out = String::from("{");
+        write_columns(&self.columns, &mut out);
+        out.push_str(",\"rows\":[");
         let rows = self.rows.len();
         for (i, row) in self.rows.into_iter().enumerate() {
             out.push_str(if i > 0 { ",[" } else { "[" });
@@ -163,24 +193,53 @@ impl QueryResult {
                 if i > 0 {
                     out.push(',');
                 }
-                value.write_json(&mut out);
+                if exact {
+                    value.write_exact_json(&mut out);
+                } else {
+                    value.write_json(&mut out);
+                }
                 if out.len() > max {
                     return None;
                 }
             }
             out.push(']');
         }
-        out.push_str("],\"stats\":{\"plan\":");
-        write_json_text(&self.stats.plan, &mut out);
-        out.push_str(&format!(
-            ",\"rows\":{},\"scanned\":{},\"truncated\":{},\"elapsed_us\":{}}}}}",
-            rows,
-            self.stats.scanned,
-            self.stats.truncated,
-            self.stats.elapsed.as_micros()
-        ));
+        out.push_str("],\"stats\":");
+        self.stats.write_json(rows as u64, &mut out);
+        out.push('}');
         Some(out)
     }
+}
+
+impl Stats {
+    /// Writes the object `stats` of a result with this number of rows.
+    pub fn write_json(&self, rows: u64, out: &mut String) {
+        out.push('{');
+        if !self.is_hidden {
+            out.push_str("\"plan\":");
+            write_json_text(&self.plan, out);
+            out.push(',');
+        }
+        out.push_str(&format!("\"rows\":{rows},\"truncated\":{}", self.truncated));
+        if !self.is_hidden {
+            let (scanned, time) = (self.scanned, self.elapsed.as_micros());
+            out.push_str(&format!(",\"scanned\":{scanned},\"elapsed_us\":{time}"));
+        }
+        out.push('}');
+    }
+}
+
+/// Writes `"columns":["id"],"types":["int"]`, the names and the types of columns.
+pub fn write_columns(columns: &[Column], out: &mut String) {
+    out.push_str("\"columns\":[");
+    list(out, columns, |out, column| write_json_text(&column.name, out));
+    out.push_str("],\"types\":[");
+    list(out, columns, |out, column| match &column.ty {
+        // `describe` has the list, which can be long.
+        Type::Choice(_) => out.push_str("\"choice\""),
+        ty => write_json_text(&ty.to_string(), out),
+    });
+    out.push(']');
 }
 
 /// Writes items with a comma between them.

@@ -1,6 +1,6 @@
 //! Files in records: the commands, the tool for agents, and the addresses of the server.
 
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -9,6 +9,7 @@ use lobster_core::{Database, Error, File, InputError, Snapshot, Value, encode_ba
 use serde::Deserialize;
 
 use crate::changes::{Author, TRIGGER_TIME};
+use crate::term;
 
 /// The largest file that an agent can read. A larger one fills its context and helps nobody.
 const MAX_FOR_AGENT: u64 = 256 << 10;
@@ -58,13 +59,13 @@ impl Command {
                 let shown = file.to_string();
                 let author = Author { name: "command line".into(), is_owner: true, access: None };
                 Place { collection, id, field }.save(&open(&db)?, file, author)?;
-                writeln!(io::stdout(), "saved {shown}")?;
+                writeln!(term::out(), "saved {shown}")?;
             }
             Self::Get { db, collection, id, field, to } => {
                 let (file, content) = Place { collection, id, field }.read(&open(&db)?.read()?)?;
                 write_copy(&to, &content)
                     .with_context(|| format!("cannot write {}", to.display()))?;
-                writeln!(io::stdout(), "wrote {file} to {}", to.display())?;
+                writeln!(term::out(), "wrote {file} to {}", to.display())?;
             }
         }
         Ok(())

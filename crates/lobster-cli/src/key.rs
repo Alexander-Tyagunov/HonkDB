@@ -8,6 +8,8 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use lobster_core::{Database, Secret, StoreError};
 
+use crate::term;
+
 /// The variable that names a key file, for a container.
 const KEY_FILE: &str = "LOBSTER_KEY_FILE";
 
@@ -109,7 +111,7 @@ fn read_password(file: &Path, is_new: bool) -> Result<Secret> {
 }
 
 pub fn run(command: Command) -> Result<()> {
-    let mut out = io::stdout();
+    let mut out = term::out();
     match command {
         Command::New { file } => {
             Secret::write_new_key(&file)

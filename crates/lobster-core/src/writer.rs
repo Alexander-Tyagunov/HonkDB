@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 use crate::catalog::check_indexable;
 use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::file::FileUses;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
@@ -156,6 +156,7 @@ impl<'s> Writer<'s> {
         let tree = target.records_tree();
         if id < next && self.txn.tree(&tree)?.get(&keys::record(id))?.is_some() {
             return Err(InputError::new(format!("{collection} has a record {id} already"))
+                .code(ErrorCode::IdExists)
                 .hint("use an update to change it")
                 .into());
         }
@@ -291,6 +292,7 @@ impl<'s> Writer<'s> {
     /// Checks all rules that wait for the end of a change, and writes its line in the history.
     pub(crate) fn end_change(&mut self) -> Result<()> {
         self.check_limits()?;
+        self.check_roles_are_kept()?;
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
@@ -312,7 +314,7 @@ impl<'s> Writer<'s> {
                     if self.is_hidden(c, from_id)? {
                         // A trigger can have deleted the target, so its name can be a secret too.
                         let error = "a record that you cannot read links to a deleted record";
-                        return Err(InputError::new(error).into());
+                        return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
                     }
                     let from = &self.catalog.collections[c].name;
                     return Err(missing_link(from, from_id, &name, id).into());
@@ -410,17 +412,19 @@ impl<'s> Writer<'s> {
 }
 
 pub(crate) fn no_record(collection: &str, id: u64) -> InputError {
-    InputError::new(format!("{collection} has no record {id}"))
+    InputError::new(format!("{collection} has no record {id}")).code(ErrorCode::RecordNotFound)
 }
 
 pub(crate) fn missing_link(from: &str, from_id: u64, to: &str, id: u64) -> InputError {
     InputError::new(format!("{from} {from_id} links to {to} {id}, which does not exist"))
+        .code(ErrorCode::BrokenLink)
         .hint(format!("add {to} {id} in this transaction, or change {from} {from_id}"))
 }
 
 fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
     if matches!(value, Value::Str(_)) && keys::index(value, 0).len() > lobster_store::MAX_KEY_LEN {
         return Err(InputError::new(format!("the text in '{field}' is too long for an index"))
+            .code(ErrorCode::InvalidValue)
             .hint("an indexed text has a maximum of approximately 980 bytes")
             .into());
     }
@@ -439,6 +443,8 @@ pub(crate) fn check_values(collection: &Collection, values: &[Value<'_>]) -> Res
                 "{value} is not a valid {} for field '{}'",
                 field.ty, field.name
             ))
+            .public(format!("a value is not a valid {} for field '{}'", field.ty, field.name))
+            .code(ErrorCode::InvalidValue)
             .into());
         }
         if field.indexed {
@@ -452,7 +458,10 @@ fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {
     match object.get(ID) {
         None | Some(Json::Null) => Ok(None),
         Some(id) => Ok(Some(id.as_u64().ok_or_else(|| {
-            InputError::new(format!("{id} is not a valid id")).hint("use a positive integer")
+            InputError::new(format!("{id} is not a valid id"))
+                .public("this is not a valid id")
+                .code(ErrorCode::InvalidValue)
+                .hint("use a positive integer")
         })?)),
     }
 }
@@ -465,11 +474,8 @@ fn fields_from_json<'j>(
     let mut values = Vec::with_capacity(object.len());
     for (name, json) in object.iter().filter(|(name, _)| *name != ID) {
         let f = collection.field(name)?;
-        let value =
-            Value::from_json(json, &collection.fields[f].ty, zone).map_err(|mut error| {
-                error.message = format!("field '{name}': {}", error.message);
-                error
-            })?;
+        let value = Value::from_json(json, &collection.fields[f].ty, zone)
+            .map_err(|error| error.context(format!("field '{name}'")))?;
         values.push((f, value));
     }
     Ok(values)

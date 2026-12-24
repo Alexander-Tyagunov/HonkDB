@@ -5,7 +5,7 @@ use std::ops::Range;
 use lobster_store::Direction;
 
 use crate::database::{SCHEMA_TREE, damaged_schema};
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
 use crate::history::{
     CHANGES_TREE, HISTORY_SLOT, History, LOG_KEY, Log, PURGED, State, all_of, decode_number,
     is_run, no_change, no_history, parts, read_info, two,
@@ -193,7 +193,9 @@ impl Writer<'_> {
             numbers.push(parts(entry.key())?.1);
         }
         if !exists && numbers.is_empty() {
-            return Err(InputError::new(format!("{collection} has no record {id}")).into());
+            return Err(InputError::new(format!("{collection} has no record {id}"))
+                .code(ErrorCode::RecordNotFound)
+                .into());
         }
         for number in numbers {
             let key = two(number, id);

@@ -42,6 +42,7 @@ CONDITION   = != < <= > >=   and or not   in [1, 2]   contains   starts_with   =
 EXPR        + - * /   lower upper round(x, 2)   today() now()   d + 14
             date year quarter month week weekday   add_months(d, 1)   workdays(d, 3)
 VALUES      "text"  12.5  true  false  null  dates as text: "2025-01-31"
+            $name takes a value from outside the query
 ```
 
 ## Examples
@@ -91,6 +92,26 @@ customers | where email starts_with "ada" or name contains "Ada"
 - `workdays(d, n)` moves by days from Monday to Friday. It does not know holidays. A negative `n` moves
   back in both functions. A timestamp keeps its time.
 - Keywords ignore upper and lower case. Names do not. A comment starts with `#`.
+
+### Parameters
+
+Never put text from a person or another program into the text of a query. Write a name with a `$`, and
+send the value apart from the query:
+
+```
+lobster query shop.lobster 'orders | where total > $least' --params '{"least": {"type": "decimal", "value": "99.50"}}'
+```
+
+The engine puts the value in its place after it has read the text. So a value cannot change what the
+query does, whatever it contains.
+
+- A text, a whole number, `true`, `false` and `null` need no type. For the others, send
+  `{"type": T, "value": "..."}`. `T` is `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp` or
+  `appointment`.
+- `in $list` takes a list, which can be empty. A list has at most 10,000 values.
+- `take`, `skip` and `as of change` also take a whole number: `take $n`.
+- A parameter cannot be the name of a collection, a field or a function, and not a stage.
+- A name without a value is an error, and also a value that the query does not use.
 
 ### Time zones
 

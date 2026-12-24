@@ -49,20 +49,20 @@ fn a_long_or_deep_query_gives_an_error() {
 #[test]
 fn a_query_stops_at_its_limits() {
     let test = numbers("budget", 20_000);
-    let run = |query: &str, options: QueryOptions| match test.db.query(query, &options) {
+    let run = |query: &str, options: &QueryOptions| match test.db.query(query, options) {
         Ok(result) => format!("{} rows", result.rows.len()),
         Err(error) => error.to_string(),
     };
     let small = QueryOptions { max_memory: 1 << 20, ..QueryOptions::default() };
     for query in ["rows", "rows | sort text", "rows | group text | agg count()"] {
-        assert!(run(query, small).contains("needs more than 1 MiB"), "{query}");
+        assert!(run(query, &small).contains("needs more than 1 MiB"), "{query}");
     }
     // These need little memory, because they keep only a few rows.
-    assert_eq!(run("rows | sort text | take 5", small), "5 rows");
-    assert_eq!(run("rows | agg max(text), min(text)", small), "1 rows");
+    assert_eq!(run("rows | sort text | take 5", &small), "5 rows");
+    assert_eq!(run("rows | agg max(text), min(text)", &small), "1 rows");
 
     let fast = QueryOptions { timeout: Some(Duration::ZERO), ..QueryOptions::default() };
-    assert!(run("rows | agg sum(n)", fast).contains("took more than"));
+    assert!(run("rows | agg sum(n)", &fast).contains("took more than"));
 }
 
 #[test]

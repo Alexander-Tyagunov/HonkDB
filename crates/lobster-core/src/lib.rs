@@ -37,6 +37,7 @@ mod money;
 mod numbers;
 mod query;
 mod record;
+mod role_guard;
 mod roles;
 mod rules;
 mod schedules;
@@ -62,12 +63,15 @@ pub use crypt::Secret;
 pub use database::{DEFAULT_CACHE, Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use dry_run::FullRecord;
-pub use error::{Error, InputError, Result};
+pub use error::{Error, ErrorCode, InputError, Result};
 pub use file::{File, MAX_FILE, write_copy};
 pub use history::{ChangeInfo, History, RecordChange, State};
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
-pub use query::{Column, QueryOptions, QueryResult, RowFormula, RowRunner, Stats, stages};
+pub use query::{
+    Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
+    write_columns,
+};
 pub use roles::{Access, Role};
 pub use rules::Rules;
 pub use schedules::{Schedule, ScheduleRun, ScheduleState};
