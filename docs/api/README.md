@@ -29,7 +29,7 @@ MUST and MUST NOT are requirements.
 
 - The server speaks HTTP/1.1. By default it listens on `127.0.0.1:7600`. On a loopback address, it always has the same
   port on `127.0.0.1` and on `[::1]`, or it does not start. Only a computer without IPv6 has the first one alone, and
-  the log says so. When the computer gets IPv6 later, the server takes `[::1]` too, or stops. A client uses the
+  the log says so. It also does not start when another program answers on that port already. When the computer gets IPv6 later, the server takes `[::1]` too, or stops. A client uses the
   address, such as `http://127.0.0.1:7600`, and not a name for it. For another address, the server needs TLS
   1.2 or 1.3, or the option `--without-tls` for a proxy in front of it. A client MUST refuse `http://` for
   an address that is not a loopback address.

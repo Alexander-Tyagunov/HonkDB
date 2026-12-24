@@ -20,8 +20,8 @@ lobster serve shop.lobster
 ```
 
 The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the
-same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, the
-server does not start. On a computer without IPv6, the log says so. If IPv6 comes
+same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, or
+answers on that port, the server does not start. On a computer without IPv6, the log says so. If IPv6 comes
 later, the server takes that address too, or stops. Use the address and not the name `localhost`. While the server
 runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
 running requests first.

@@ -206,7 +206,7 @@ async fn serve(
     let mut look = tokio::time::interval(LOOK_AGAIN);
     loop {
         let accepted = tokio::select! {
-            accepted = listeners.accept() => accepted,
+            accepted = listeners.accept() => Some(accepted),
             () = &mut stop => {
                 // A failed disk is the more important reason.
                 app.state.send_if_modified(|state| {
@@ -220,26 +220,27 @@ async fn serve(
             }
             _ = state.wait_for(|state| *state != State::Running) => break,
             Some(_) = connections.join_next() => continue,
-            _ = look.tick(), if listeners.is_without_ipv6 => {
-                match listeners.take_ipv6() {
-                    Ok(None) => {}
-                    Ok(Some(address)) => log::line(&serde_json::json!({
-                        "event": "IPv6", "address": show(&address)
-                    })),
-                    Err(error) => {
-                        log::error(&format!("{error:#}"));
-                        app.state.send_if_modified(|state| {
-                            let is_running = *state == State::Running;
-                            if is_running {
-                                *state = State::Taken;
-                            }
-                            is_running
-                        });
-                        break;
-                    }
+            _ = look.tick(), if listeners.is_without_ipv6 => None,
+        };
+        let Some(accepted) = accepted else {
+            match listeners.take_ipv6().await {
+                Ok(None) => {}
+                Ok(Some(address)) => log::line(&serde_json::json!({
+                    "event": "IPv6", "address": show(&address)
+                })),
+                Err(error) => {
+                    log::error(&format!("{error:#}"));
+                    app.state.send_if_modified(|state| {
+                        let is_running = *state == State::Running;
+                        if is_running {
+                            *state = State::Taken;
+                        }
+                        is_running
+                    });
+                    break;
                 }
-                continue;
             }
+            continue;
         };
         let Ok((stream, from)) = accepted else {
             // Usually there are too many open files. Some connections must end first.

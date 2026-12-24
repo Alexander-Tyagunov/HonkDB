@@ -45,7 +45,7 @@ fn the_server_does_not_share_its_port() {
     let refused = lobster(&["serve"], &db, &["--listen", &format!("127.0.0.1:{port}")]);
     assert!(!refused.status.success());
     let error = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(error.contains(&format!("cannot listen on [::1]:{port}")), "{error}");
+    assert!(error.contains(&format!("another program answers on [::1]:{port}")), "{error}");
 }
 
 #[test]
