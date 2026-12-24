@@ -175,13 +175,15 @@ impl<'s> Writer<'s> {
         self.keep(c, id, None, is_new)?;
         let target = &self.catalog.collections[c];
         let tree = target.records_tree();
-        if id < next && self.txn.tree(&tree)?.get(&keys::record(id))?.is_some() {
+        if id < next && self.exists(c, id)? {
             return Err(InputError::new(format!("{collection} has a record {id} already"))
                 .code(ErrorCode::IdExists)
                 .hint("use an update to change it")
                 .into());
         }
-        self.txn.put(&tree, &keys::record(id), &record::encode(&target.fields, values))?;
+        let bytes = record::encode(&target.fields, values);
+        self.change.work.add(bytes.len());
+        self.txn.put(&tree, &keys::record(id), &bytes)?;
         for (f, value) in values.iter().enumerate() {
             self.add_to_index(c, f, value, id)?;
         }
@@ -221,11 +223,9 @@ impl<'s> Writer<'s> {
             self.keep(c, id, Some(&old), false)?;
         }
         let target = &self.catalog.collections[c];
-        self.txn.put(
-            &target.records_tree(),
-            &keys::record(id),
-            &record::encode(&target.fields, &new),
-        )?;
+        let bytes = record::encode(&target.fields, &new);
+        self.change.work.add(bytes.len());
+        self.txn.put(&target.records_tree(), &keys::record(id), &bytes)?;
         for (f, (old, new)) in old.iter().zip(&new).enumerate() {
             if old != new {
                 self.remove_from_index(c, f, old, id)?;
@@ -403,7 +403,9 @@ impl<'s> Writer<'s> {
 
     pub(crate) fn stored(&self, c: usize, id: u64) -> Result<Option<Bytes>> {
         let tree = self.catalog.collections[c].records_tree();
-        Ok(self.txn.tree(&tree)?.get(&keys::record(id))?)
+        let bytes = self.txn.tree(&tree)?.get(&keys::record(id))?;
+        self.change.work.add(bytes.as_ref().map_or(0, |bytes| bytes.len()));
+        Ok(bytes)
     }
 
     fn add_to_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {

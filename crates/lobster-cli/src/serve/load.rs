@@ -18,7 +18,7 @@ use super::labels::{Count, IN_JUMPS, Labels, MAX_LABELS};
 use super::limits::{Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, open_size};
 use super::repeat::{self, Key};
 use super::route::{Memory, Reply, Route, Step};
-use crate::changes::{self, Author, Change, Once, Run};
+use crate::changes::{self, Author, Change, MAX_WORK, Once, Run};
 use crate::values::Form;
 
 /// The time for the body, and one second more for each [`PER_SECOND`] bytes that arrived.
@@ -29,6 +29,8 @@ const IDLE: Duration = Duration::from_secs(10);
 
 /// The most bytes of the first line.
 pub const MAX_HEAD: usize = 1 << 20;
+/// For each byte of a load: the bytes of records that it can read and write beside [`MAX_WORK`].
+const WORK_PER_BYTE: u64 = 64;
 
 /// The first line.
 #[derive(Deserialize)]
@@ -316,6 +318,8 @@ fn run_all(
     };
     let mut run = Run::start(writer, author, head.reason.as_deref(), Form::EXACT)?.count();
     run.is_dry = head.dry_run;
+    // A load can be long, so its limit grows with its size, and it has no limit for the time.
+    writer.limit_work(MAX_WORK + WORK_PER_BYTE * lines.bytes.len() as u64, None);
     if head.create.is_some() {
         // Before the name and the definition, so the answer tells nothing about other collections.
         changes::check_schema(author).map_err(|error| changes::at(error, 0))?;
@@ -339,13 +343,22 @@ fn run_all(
     for (i, line) in compared() {
         run.check(writer, i, &open(i, line)?)?;
     }
-    for (i, line) in lines.changes() {
+    let mut rest = lines.changes();
+    while let Some((i, line)) = rest.next() {
         let mut change = open(i, line)?;
         let label = labels.take(&mut change).map_err(|error| changes::at(error, i))?;
         let own = labels.resolve(writer, &mut change).map_err(|error| changes::at(error, i))?;
         let texts = change.texts(writer, || Some(line));
-        if let Some(id) = run.add_with_own(writer, i, &change, &own, &texts)? {
-            labels.add(i, &change, label, id);
+        match run.add_with_own(writer, i, &change, &own, &texts) {
+            Ok(Some(id)) => labels.add(i, &change, label, id),
+            Ok(None) => {}
+            Err(error) => {
+                // Without a role, a client can write to all collections.
+                if changes::is_old(&error) && author.access.is_some() {
+                    rest.try_for_each(|(i, line)| run.check_rest(writer, i, &open(i, line)?))?;
+                }
+                return Err(error);
+            }
         }
     }
     let answer = run.end(writer)?.answer;

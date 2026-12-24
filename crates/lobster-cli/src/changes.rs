@@ -28,6 +28,12 @@ const MAX_SHOWN: usize = 100;
 const MAX_DEFAULTS: usize = 1 << 20;
 /// The triggers of one request can use this time. All other writers wait for it.
 pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
+/// The bytes of records that the changes of one request can read and write, because all other
+/// writers wait. A record counts each time. It is far more than the bytes of a request, so only many
+/// changes of large records come near it.
+pub const MAX_WORK: u64 = 128 << 20;
+/// No new change of a request starts after this time.
+const MAX_TIME: Duration = Duration::from_secs(30);
 
 /// Who sends the changes. The history shows the name.
 #[derive(Clone)]
@@ -226,6 +232,11 @@ pub fn check_schema(author: &Author) -> Result<()> {
     }
     let error = "a client with a role can only insert, update and delete records";
     Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
+}
+
+/// Returns `true` when a record does not have the values any more that the client read.
+pub fn is_old(error: &Error) -> bool {
+    matches!(error, Error::Input(input) if input.code == ErrorCode::RecordChanged)
 }
 
 /// Returns `true` when the client has no right to do this, or the disk failed.
@@ -509,7 +520,13 @@ impl Changes {
         };
         for (i, change) in self.changes.iter().enumerate() {
             let texts = change.texts(writer, || part(i));
-            run.add_with_own(writer, i, change, &[], &texts)?;
+            if let Err(error) = run.add_with_own(writer, i, change, &[], &texts) {
+                if is_old(&error) {
+                    let mut rest = self.changes.iter().enumerate().skip(i + 1);
+                    rest.try_for_each(|(i, change)| run.check_rest(writer, i, change))?;
+                }
+                return Err(error);
+            }
         }
         run.end(writer)
     }
@@ -521,9 +538,7 @@ pub struct Run<'a> {
     form: Form,
     pub is_dry: bool,
     saved: Saved,
-    /// The first change with values that are old. It waits, because a missing right is more
-    /// important.
-    stale: Option<Error>,
+    has_begun: bool,
 }
 
 impl<'a> Run<'a> {
@@ -544,7 +559,8 @@ impl<'a> Run<'a> {
             writer.keep_roles();
         }
         writer.limit_triggers(TRIGGER_TIME);
-        Ok(Self { author, form, is_dry: false, saved: Saved::default(), stale: None })
+        writer.limit_work(MAX_WORK, Some(MAX_TIME));
+        Ok(Self { author, form, is_dry: false, saved: Saved::default(), has_begun: false })
     }
 
     /// The same, but the result has only counts.
@@ -565,11 +581,23 @@ impl<'a> Run<'a> {
             let error = "expected works only in /v1/write and in the MCP tool write";
             return Err(at(InputError::new(error).into(), i));
         }
-        change.is_current(writer).map(drop).map_err(|error| at(error, i))
+        let work = writer.check_work();
+        work.and_then(|()| change.is_current(writer)).map(drop).map_err(|error| at(error, i))
+    }
+
+    /// Looks at the right to do a change that does not run any more, because an earlier one has old
+    /// values. A missing right is more important. This reads no record.
+    pub fn check_rest(&self, writer: &Writer<'_>, i: usize, change: &Change) -> Result<()> {
+        if self.author.access.is_some() {
+            return self.check_right(writer, i, change);
+        }
+        // An earlier change could have made the collection, so its name is not an error here.
+        change.check_client(self.author, self.is_dry).map_err(|error| at(error, i))
     }
 
     /// Does a change. The links in the fields `own` can go to records that the client added before, and
-    /// `texts` comes from [`Change::texts`]. Returns the id of a new record.
+    /// `texts` comes from [`Change::texts`]. Returns the id of a new record. After an error, the caller
+    /// must not do another change or save this one.
     pub fn add_with_own(
         &mut self,
         writer: &mut Writer<'_>,
@@ -578,14 +606,13 @@ impl<'a> Run<'a> {
         own: &[String],
         texts: &JsonTexts,
     ) -> Result<Option<u64>> {
-        let mut new = None;
-        let Self { author, saved, stale, is_dry, .. } = self;
-        let is_current = change.is_current(writer).map_err(|error| at(error, i))?;
-        if !is_current && stale.is_none() {
-            let error = InputError::new("the record has other values now");
-            let error = error.code(ErrorCode::RecordChanged).hint("read the record again");
-            *stale = Some(at(error.into(), i));
+        // The first change always runs, because nobody can split it.
+        if std::mem::replace(&mut self.has_begun, true) {
+            writer.check_work().map_err(|error| at(error, i))?;
         }
+        let mut new = None;
+        let Self { author, saved, is_dry, .. } = self;
+        let is_current = change.is_current(writer).map_err(|error| at(error, i))?;
         let allowed = change.check_client(author, *is_dry);
         let result = match change {
             _ if allowed.is_err() => allowed,
@@ -667,19 +694,18 @@ impl<'a> Run<'a> {
                 Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
             }
         };
-        if let Err(error) = result {
-            // Nothing is saved now. Only a missing right is more important than old values.
-            let stale = stale.take().filter(|_| !is_refusal(&error));
-            return Err(stale.unwrap_or_else(|| at(error, i)));
+        // Only a missing right is more important than old values. The caller saves nothing.
+        if !is_current && !result.as_ref().is_err_and(is_refusal) {
+            let error = InputError::new("the record has other values now");
+            let error = error.code(ErrorCode::RecordChanged).hint("read the record again");
+            return Err(at(error.into(), i));
         }
+        result.map_err(|error| at(error, i))?;
         Ok(new)
     }
 
     pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {
-        let Self { author, mut saved, stale, .. } = self;
-        if let Some(error) = stale {
-            return Err(error);
-        }
+        let Self { author, mut saved, .. } = self;
         if author.access.is_none() && !saved.only_counts {
             // They name records that a role can hide.
             saved.triggers = writer.trigger_runs().to_vec();

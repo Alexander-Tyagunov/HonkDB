@@ -17,6 +17,7 @@ memory.
 | Groups of fields that are unique together | 20 for each collection, with 2 to 8 fields | `sizes.rs` |
 | Checks and triggers | 100 of each for each collection | `sizes.rs` |
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
+| Work of the changes in one request | 128 MiB of records that they read and write, and 30 seconds. A load can have more | `work.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
 | Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |

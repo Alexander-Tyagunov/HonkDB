@@ -17,6 +17,9 @@ New in the server, see [the API](docs/api/README.md):
   header. When the value in the answer is missing or wrong, the result is unknown, whatever the version is. `request_check` in `/v1/info` is only
   information.
 - `commit` in `/v1/info`, and in `lobster --version`: the commit of the source, or `unknown` for a build without a git repository.
+- The changes of one request can read and write 128 MiB of records, and no new change starts after 30 seconds. More get `422 write_too_large`, and
+  nothing is saved. `write_work_bytes` in `/v1/info` has the number. A load can have more. Send fewer changes in one request.
+- The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 
 New in LobsterQuery:
 

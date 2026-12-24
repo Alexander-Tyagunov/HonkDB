@@ -117,6 +117,7 @@ get a wrong query, but `query` can never write, and the rights are the same.
 | An answer | 40,000 bytes. Some clients put a longer one into a file or cut it |
 | Time of a query | 30 s |
 | Memory of a query | 256 MiB, or the part that `lobster serve` gives to a query |
+| Work of one `write` | 128 MiB of records that its changes read and write, and 30 s. Then the error has the code `write_too_large`, and nothing is saved. Send fewer changes in one call |
 | Calls of one client | 10 in a second, with bursts of up to 60 |
 | Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |

@@ -465,7 +465,7 @@ components:
                 "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, cursor_expired, key_reused, record_changed]
                 "413": [request_too_large]
                 "421": [wrong_host]
-                "422": [required, check_failed, query_too_large, query_timeout, result_too_large]
+                "422": [required, check_failed, query_too_large, query_timeout, result_too_large, write_too_large]
                 "429": [rate_limited]
                 "500": [internal]
                 "503": [busy]
@@ -907,8 +907,9 @@ components:
         limits:
           type: object
           description: >-
-            load_bytes and mcp_request_bytes are missing in a version that does not have these limits. A client MUST NOT
-            guess them. Draft: a server with load_create or load_refs also has load_labels, the most labels of a load (100000),
+            load_bytes, mcp_request_bytes and write_work_bytes are missing in a version that does not have these limits. A
+            client MUST NOT guess them. write_work_bytes is the most bytes of records that the changes of one write can read
+            and write. Draft: a server with load_create or load_refs also has load_labels, the most labels of a load (100000),
             and load_head_bytes, the most bytes of its first line (1048576).
           required: [request_bytes, response_bytes, file_bytes, rows, requests_per_second]
           additionalProperties: { $ref: "#/components/schemas/Count" }

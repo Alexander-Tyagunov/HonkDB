@@ -175,7 +175,7 @@ program asked for it.
 | 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`; `record_changed` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
-| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
+| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large` |
 | 429 | `rate_limited`, with `Retry-After` |
 | 500 | `internal`. The log of the server has the reason under the request ID. When a damaged file stops a `/v1/write` of an `admin`, `message` also has the reason, and starts with `nothing was changed or purged` |
 | 503 | `busy`, with `Retry-After` |
@@ -400,7 +400,10 @@ An `update` or a `delete` can have `expected`: the values that the client read b
   2. The client can read each field. A field that does not exist, and one that the client can write but not see, get the same `400 unknown_name`,
      whatever the type of the field and the value in the request.
   3. The fields and values are right. A computed field, a field with the type `file` or `json` and a value with a wrong format are `400 invalid_value`.
-- The rights for all changes of the request also come first. When one change is refused, the answer is its error and never `record_changed`.
+- The first change with a different value stops the request, and the changes after it do not run. An error that only a later change would find, such as
+  a record that does not exist, is then not in the answer.
+- The rights to write to the collections of all changes are more important. When the client has no right to one of them, the answer is that error and
+  never `record_changed`.
 - Just before it compares a change, the server checks again that the client can read the record, because an earlier change of the request
   can hide it. Then the answer is `404 record_not_found`.
 - The answer never has a value, the name of a field that differs, or the record. `detail` does not have them either, and they never go to a log.
@@ -599,7 +602,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 {"name": "lobsterdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
  "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true,
- "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 14680064,
+ "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "write_work_bytes": 134217728, "file_bytes": 26214400, "load_bytes": 14680064,
             "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}
 ```
@@ -607,7 +610,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 `commit` is the commit of the source. It ends with `, changed` when the source had other changes, and it is `unknown` for a build without a
 git repository. It is only information: a client MUST NOT choose what it does by the commit.
 
-`commit`, `request_check`, `load_bytes` and `mcp_request_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
+`commit`, `request_check`, `load_bytes`, `mcp_request_bytes` and `write_work_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
 
 ## Agents: `/mcp`
 
@@ -632,6 +635,7 @@ The [formats of values](#values) are the same.
 | A body | 4 MiB; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
 | An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
+| The work of one write | `write_work_bytes` of `/v1/info`: 128 MiB of records that its changes read and write. A record counts each time, also for `expected`, a trigger, a role and the history. No new change starts after 30 s. One change of a very large record is still possible. A load can have 64 bytes more for each byte of its body, and has no limit for the time | 422 `write_too_large`. Nothing is saved. Send fewer changes in one request |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |

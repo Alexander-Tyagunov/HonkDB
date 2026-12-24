@@ -8,6 +8,7 @@ use super::labels::MAX_LABELS;
 use super::limits::{MAX_REQUEST, MAX_RESPONSE};
 use super::load::MAX_HEAD;
 use super::route::Reply;
+use crate::changes::MAX_WORK;
 use crate::mcp::{Client, MAX_MESSAGE};
 
 impl App {
@@ -38,6 +39,7 @@ impl App {
                 "request_bytes": MAX_REQUEST,
                 "mcp_request_bytes": MAX_MESSAGE,
                 "response_bytes": MAX_RESPONSE,
+                "write_work_bytes": MAX_WORK,
                 "file_bytes": MAX_FILE,
                 "load_bytes": self.limits.load_bytes,
                 "load_labels": MAX_LABELS,

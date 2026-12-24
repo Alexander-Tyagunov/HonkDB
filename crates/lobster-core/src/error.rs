@@ -51,6 +51,8 @@ pub enum ErrorCode {
     QueryTooLarge,
     /// The query needs too much time.
     QueryTimeout,
+    /// The changes of one write need too much work, see [`crate::Writer::limit_work`].
+    WriteTooLarge,
     /// The caller stopped the query.
     Canceled,
 }
@@ -72,6 +74,7 @@ impl ErrorCode {
             Self::NotAllowed => "not_allowed",
             Self::QueryTooLarge => "query_too_large",
             Self::QueryTimeout => "query_timeout",
+            Self::WriteTooLarge => "write_too_large",
             Self::Canceled => "canceled",
         }
     }

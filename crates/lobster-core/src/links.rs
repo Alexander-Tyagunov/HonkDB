@@ -23,11 +23,10 @@ impl Writer<'_> {
     /// Checks the links that changed since the last call.
     pub(crate) fn check_links(&mut self) -> Result<()> {
         for (t, id) in std::mem::take(&mut self.link_targets) {
-            let target = &self.catalog.collections[t];
-            if self.txn.tree(&target.records_tree())?.get(&keys::record(id))?.is_some() {
+            if self.exists(t, id)? {
                 continue;
             }
-            let name = target.name.clone();
+            let name = self.catalog.collections[t].name.clone();
             for (c, f) in self.catalog.links_to(&name) {
                 self.write_index(c, f)?;
                 if let Some(from_id) = self.find_link(c, f, id)? {
@@ -127,7 +126,7 @@ impl Writer<'_> {
         let c = self.catalog.position(collection)?;
         match self.change.limits {
             Some(_) => Ok(!self.is_hidden(c, id)?),
-            None => Ok(self.stored(c, id)?.is_some()),
+            None => self.exists(c, id),
         }
     }
 }

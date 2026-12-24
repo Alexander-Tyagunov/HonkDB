@@ -59,6 +59,7 @@ mod triggers;
 mod undo;
 mod upgrade;
 mod value;
+mod work;
 mod writer;
 mod zone;
 

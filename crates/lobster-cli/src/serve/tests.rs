@@ -38,6 +38,7 @@ mod repeat;
 #[cfg(unix)]
 mod socket;
 mod values;
+mod work;
 
 struct Server {
     address: String,

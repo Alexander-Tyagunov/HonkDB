@@ -56,7 +56,8 @@ impl Code {
             ErrorCode::Required
             | ErrorCode::CheckFailed
             | ErrorCode::QueryTooLarge
-            | ErrorCode::QueryTimeout => StatusCode::UNPROCESSABLE_ENTITY,
+            | ErrorCode::QueryTimeout
+            | ErrorCode::WriteTooLarge => StatusCode::UNPROCESSABLE_ENTITY,
             ErrorCode::Canceled => StatusCode::REQUEST_TIMEOUT,
             // With InvalidInput, InvalidValue and UnknownName.
             _ => StatusCode::BAD_REQUEST,

@@ -377,6 +377,8 @@ impl Writer<'_> {
             self.refuse_role("change the schema")?;
         }
         for (c, id, f, to, is_own) in std::mem::take(&mut self.change.links) {
+            // Many links can go to one large record.
+            self.check_work()?;
             let from = &self.catalog.collections[c];
             let Type::Link(target) = &from.fields[f].ty else { continue };
             let t = self.catalog.position(target)?;
