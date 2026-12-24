@@ -194,7 +194,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | --- | --- | --- |
 | `bool` | `true` | the same |
 | `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction. `"01"`, `"+1"` and `"-0"` are `400 invalid_value`, also for a `link`. For an id, see [the id 0](#the-id-0) |
-| `float` | `1.5`, a JSON number | a JSON number or a string |
+| `float` | `1.5`, a JSON number | a JSON number or a string. A 64-bit float comes back as exactly the same float, perhaps in another form: `1.50` as `1.5`. A number with more digits becomes the nearest float |
 | `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `400 invalid_value` |
 | `money EUR` | `"24.50"`, a string. The currency is in the type | only a string |
 | `string`, `choice` | `"text"` | a string |

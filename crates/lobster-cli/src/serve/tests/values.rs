@@ -134,6 +134,47 @@ async fn each_type_has_the_same_form_in_all_answers() {
     server.stop().await;
 }
 
+/// Without its feature `float_roundtrip`, `serde_json` can change the last digit of a float. The test
+/// reads the texts itself, because the library would make the same error two times.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_float_comes_back_with_the_same_bits() {
+    const TEXTS: [&str; 12] = [
+        "0.9452706955539223",
+        "0.38120423768821243",
+        "968.7302436888135",
+        "952.2914367995107",
+        "0.30000000000000004",
+        "-0.9452706955539223",
+        "1.7976931348623157e308",
+        "2.2250738585072014e-308",
+        "5e-324",
+        "-0.0",
+        "1.50",
+        // More digits than a float has. The nearest float is the right one.
+        "0.94527069555392230000000000000000001",
+    ];
+    let (server, _) = server().await;
+    let insert = |text: &str| {
+        format!(r#"{{"op":"insert","collection":"things","record":{{"part":{text}}}}}"#)
+    };
+    let changes = TEXTS.map(insert).join(",");
+    let body = format!(r#"{{"changes":[{changes}]}}"#);
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+    assert_eq!(status, 200, "{answer}");
+    let query = json!({ "query": "things | select part" }).to_string();
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/query", &query).await;
+    assert_eq!(status, 200, "{answer}");
+    let (_, rows) = answer.split_once(r#""rows":[["#).unwrap();
+    let (rows, _) = rows.split_once("]]").unwrap();
+    let rows: Vec<_> = rows.split("],[").collect();
+    assert_eq!(rows.len(), TEXTS.len(), "{answer}");
+    let bits = |text: &str| text.parse::<f64>().unwrap().to_bits();
+    for (sent, got) in TEXTS.into_iter().zip(rows) {
+        assert_eq!(bits(sent), bits(got), "{sent} came back as {got}");
+    }
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_can_use_the_values_of_an_answer_and_no_rounded_number() {
     let (server, record) = server().await;
