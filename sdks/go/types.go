@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"time"
 )
 
 // The names in this file can change until the API contract of the server is final.
+
+// Each type with data has Format and LogValue, so a print or a log shows only a summary. JSON shows the
+// data, because a program needs it. So a log that writes a struct as JSON shows what is in it.
 
 // hidden writes a summary for each verb of fmt, so that %v, %+v and %#v cannot show data.
 func hidden(f fmt.State, summary string) { _, _ = io.WriteString(f, summary) }
@@ -27,10 +31,15 @@ type Query struct {
 	Zone string
 }
 
-// Format hides the text and the values.
-func (q Query) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("Query(%d bytes, %d params)", len(q.Text), len(q.Params)))
+func (q Query) summary() string {
+	return fmt.Sprintf("Query(%d bytes, %d params)", len(q.Text), len(q.Params))
 }
+
+// Format hides the text and the values.
+func (q Query) Format(f fmt.State, _ rune) { hidden(f, q.summary()) }
+
+// LogValue hides the text and the values in log/slog.
+func (q Query) LogValue() slog.Value { return slog.StringValue(q.summary()) }
 
 // Result is the answer to a query.
 type Result struct {
@@ -75,10 +84,15 @@ func (r *Result) Records() ([]Record, error) {
 	return records, nil
 }
 
-// Format hides the rows.
-func (r Result) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("Result(%d columns, %d rows)", len(r.Columns), len(r.Rows)))
+func (r Result) summary() string {
+	return fmt.Sprintf("Result(%d columns, %d rows)", len(r.Columns), len(r.Rows))
 }
+
+// Format hides the rows.
+func (r Result) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
+
+// LogValue hides the rows in log/slog.
+func (r Result) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
 // Stats tells how the server ran a query.
 type Stats struct {
@@ -90,10 +104,15 @@ type Stats struct {
 	Elapsed   time.Duration
 }
 
-// Format hides the plan, which can have names from the query.
-func (s Stats) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("Stats(%d rows, truncated: %t)", s.Rows, s.Truncated))
+func (s Stats) summary() string {
+	return fmt.Sprintf("Stats(%d rows, truncated: %t)", s.Rows, s.Truncated)
 }
+
+// Format hides the plan, which can have names from the query.
+func (s Stats) Format(f fmt.State, _ rune) { hidden(f, s.summary()) }
+
+// LogValue hides the plan in log/slog.
+func (s Stats) LogValue() slog.Value { return slog.StringValue(s.summary()) }
 
 // Record has the values of the fields of a record. A value is nil, bool, an integer, a float, string,
 // [Decimal], [Date], [Appointment], [NewFile], time.Time or json.RawMessage.
@@ -101,8 +120,13 @@ func (s Stats) Format(f fmt.State, _ rune) {
 // A float is not exact. Use [Decimal] for decimal and money fields. A time keeps its microseconds.
 type Record map[string]any
 
+func (r Record) summary() string { return fmt.Sprintf("Record(%d fields)", len(r)) }
+
 // Format hides the values.
-func (r Record) Format(f fmt.State, _ rune) { hidden(f, fmt.Sprintf("Record(%d fields)", len(r))) }
+func (r Record) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
+
+// LogValue hides the values in log/slog.
+func (r Record) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
 // Change is one operation of a write. Make it with [Insert], [Update], [Delete], [Undo] or [Operation].
 type Change struct {
@@ -110,8 +134,13 @@ type Change struct {
 	args map[string]any
 }
 
+func (c Change) summary() string { return "Change" }
+
 // Format hides the values.
-func (c Change) Format(f fmt.State, _ rune) { hidden(f, "Change") }
+func (c Change) Format(f fmt.State, _ rune) { hidden(f, c.summary()) }
+
+// LogValue hides the values in log/slog.
+func (c Change) LogValue() slog.Value { return slog.StringValue(c.summary()) }
 
 // Insert adds a record.
 func Insert(collection string, record Record) Change {
@@ -141,8 +170,13 @@ type WriteOptions struct {
 	Reason string
 }
 
+func (WriteOptions) summary() string { return "WriteOptions" }
+
 // Format hides the reason.
-func (WriteOptions) Format(f fmt.State, _ rune) { hidden(f, "WriteOptions") }
+func (o WriteOptions) Format(f fmt.State, _ rune) { hidden(f, o.summary()) }
+
+// LogValue hides the reason in log/slog.
+func (o WriteOptions) LogValue() slog.Value { return slog.StringValue(o.summary()) }
 
 // WriteResult is the answer to a write that is on the disk.
 type WriteResult struct {
@@ -155,10 +189,15 @@ type WriteResult struct {
 	Triggers json.RawMessage
 }
 
-// Format hides the values.
-func (r WriteResult) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("WriteResult(change %d, %d new records)", r.Change, len(r.InsertedIDs)))
+func (r WriteResult) summary() string {
+	return fmt.Sprintf("WriteResult(change %d, %d new records)", r.Change, len(r.InsertedIDs))
 }
+
+// Format hides the values.
+func (r WriteResult) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
+
+// LogValue hides the values in log/slog.
+func (r WriteResult) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
 // DryRunResult is what a write would do.
 type DryRunResult struct {
@@ -169,10 +208,15 @@ type DryRunResult struct {
 	Triggers json.RawMessage
 }
 
-// Format hides the values.
-func (r DryRunResult) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("DryRunResult(%d records, %d more)", len(r.Records), r.More))
+func (r DryRunResult) summary() string {
+	return fmt.Sprintf("DryRunResult(%d records, %d more)", len(r.Records), r.More)
 }
+
+// Format hides the values.
+func (r DryRunResult) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
+
+// LogValue hides the values in log/slog.
+func (r DryRunResult) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
 // RecordChange is a record before and after a change. Each side is an object, null when there is no
 // record, or "purged".
@@ -183,8 +227,13 @@ type RecordChange struct {
 	After      json.RawMessage `json:"after"`
 }
 
+func (r RecordChange) summary() string { return fmt.Sprintf("RecordChange(%d)", r.ID) }
+
 // Format hides the values.
-func (r RecordChange) Format(f fmt.State, _ rune) { hidden(f, fmt.Sprintf("RecordChange(%d)", r.ID)) }
+func (r RecordChange) Format(f fmt.State, _ rune) { hidden(f, r.summary()) }
+
+// LogValue hides the values in log/slog.
+func (r RecordChange) LogValue() slog.Value { return slog.StringValue(r.summary()) }
 
 // HistoryRequest selects a part of the history. The zero value gives the last changes.
 type HistoryRequest struct {
@@ -208,10 +257,15 @@ type History struct {
 	More int64
 }
 
-// Format hides the values.
-func (h History) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("History(%d changes, %d records)", len(h.Changes), len(h.Records)))
+func (h History) summary() string {
+	return fmt.Sprintf("History(%d changes, %d records)", len(h.Changes), len(h.Records))
 }
+
+// Format hides the values.
+func (h History) Format(f fmt.State, _ rune) { hidden(f, h.summary()) }
+
+// LogValue hides the values in log/slog.
+func (h History) LogValue() slog.Value { return slog.StringValue(h.summary()) }
 
 // HistoryEntry is one change.
 type HistoryEntry struct {
@@ -227,10 +281,13 @@ type HistoryEntry struct {
 	After  json.RawMessage `json:"after"`
 }
 
+func (h HistoryEntry) summary() string { return fmt.Sprintf("HistoryEntry(%d)", h.Change) }
+
 // Format hides the values.
-func (h HistoryEntry) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("HistoryEntry(%d)", h.Change))
-}
+func (h HistoryEntry) Format(f fmt.State, _ rune) { hidden(f, h.summary()) }
+
+// LogValue hides the values in log/slog.
+func (h HistoryEntry) LogValue() slog.Value { return slog.StringValue(h.summary()) }
 
 // FilePlace is a field of the type file in a record.
 type FilePlace struct {
@@ -247,10 +304,13 @@ type NewFile struct {
 	Content []byte
 }
 
+func (n NewFile) summary() string { return fmt.Sprintf("NewFile(%d bytes)", len(n.Content)) }
+
 // Format hides the name and the content.
-func (n NewFile) Format(f fmt.State, _ rune) {
-	hidden(f, fmt.Sprintf("NewFile(%d bytes)", len(n.Content)))
-}
+func (n NewFile) Format(f fmt.State, _ rune) { hidden(f, n.summary()) }
+
+// LogValue hides the name and the content in log/slog.
+func (n NewFile) LogValue() slog.Value { return slog.StringValue(n.summary()) }
 
 // File is a file from the database. Its name and content come from the person who saved it.
 type File struct {
@@ -258,8 +318,13 @@ type File struct {
 	Content []byte
 }
 
+func (n File) summary() string { return fmt.Sprintf("File(%d bytes)", len(n.Content)) }
+
 // Format hides the name and the content.
-func (n File) Format(f fmt.State, _ rune) { hidden(f, fmt.Sprintf("File(%d bytes)", len(n.Content))) }
+func (n File) Format(f fmt.State, _ rune) { hidden(f, n.summary()) }
+
+// LogValue hides the name and the content in log/slog.
+func (n File) LogValue() slog.Value { return slog.StringValue(n.summary()) }
 
 // FileInfo describes a file in the result of a query.
 type FileInfo struct {
@@ -268,8 +333,13 @@ type FileInfo struct {
 	Size int64  `json:"size"`
 }
 
+func (i FileInfo) summary() string { return fmt.Sprintf("FileInfo(%d bytes)", i.Size) }
+
 // Format hides the name.
-func (i FileInfo) Format(f fmt.State, _ rune) { hidden(f, fmt.Sprintf("FileInfo(%d bytes)", i.Size)) }
+func (i FileInfo) Format(f fmt.State, _ rune) { hidden(f, i.summary()) }
+
+// LogValue hides the name in log/slog.
+func (i FileInfo) LogValue() slog.Value { return slog.StringValue(i.summary()) }
 
 // Backup is a complete copy of the database on the server.
 type Backup struct {

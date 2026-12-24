@@ -2,6 +2,7 @@ package lobsterdb
 
 import (
 	"fmt"
+	"log/slog"
 	"strconv"
 )
 
@@ -67,7 +68,9 @@ type serverText struct {
 	hasPosition   bool
 }
 
-func (e *Error) Error() string {
+func (e *Error) Error() string { return e.summary() }
+
+func (e Error) summary() string {
 	text := e.Kind.Error()
 	if e.Op != "" {
 		text += ": " + e.Op
@@ -85,7 +88,10 @@ func (e *Error) Error() string {
 }
 
 // Format hides the text of the server for each verb.
-func (e *Error) Format(f fmt.State, _ rune) { hidden(f, e.Error()) }
+func (e Error) Format(f fmt.State, _ rune) { hidden(f, e.summary()) }
+
+// LogValue hides the text of the server in log/slog.
+func (e Error) LogValue() slog.Value { return slog.StringValue(e.summary()) }
 
 // Is compares the kind.
 func (e *Error) Is(target error) bool {
@@ -130,5 +136,11 @@ func notLobster(op string) *Error {
 // unknown makes an error of a write that was sent. It keeps the rest, such as the status.
 func unknown(e *Error) *Error {
 	e.Kind = ErrUnknownOutcome
+	return e
+}
+
+// notSent tells that a failed call reached no server, so nothing can be saved.
+func notSent(e *Error) *Error {
+	e.reason += ", nothing was sent"
 	return e
 }

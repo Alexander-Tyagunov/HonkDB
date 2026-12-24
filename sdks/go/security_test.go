@@ -182,16 +182,8 @@ func TestSDK06_SDK07_NoTokenOrValueInText(t *testing.T) {
 		_, err = client.Write(t.Context(), insertMark(), nil)
 		checkError(t, "write", err, kind)
 	}
-	raw := json.RawMessage(`"` + markValue + `"`)
 	// JSON is for data that the caller asked for, so only fmt must hide it here.
-	for _, object := range []any{
-		Query{Text: markValue, Params: map[string]any{"a": markValue}}, Record{"a": markValue}, insertMark()[0],
-		insertMark(), WriteOptions{markValue}, &WriteOptions{markValue}, NewFile{markValue, markValue, []byte(markValue)},
-		File{markValue, []byte(markValue)}, FileInfo{Name: markValue}, Stats{Plan: markValue},
-		Result{Rows: [][]any{{markValue}}}, &Result{Rows: [][]any{{markValue}}}, WriteResult{Defaults: raw},
-		DryRunResult{Triggers: raw}, RecordChange{Before: raw}, []RecordChange{{After: raw}},
-		History{Changes: []HistoryEntry{{Reason: markValue}}}, HistoryEntry{Before: raw},
-	} {
+	for _, object := range append(dataObjects(), insertMark(), []RecordChange{{After: json.RawMessage(`"` + markValue + `"`)}}) {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
 			if text := fmt.Sprintf(verb, object); strings.Contains(text, markValue) ||
 				strings.Contains(text, fmt.Sprint([]byte(markValue))) {
@@ -226,14 +218,17 @@ func TestSDK09_Tokens(t *testing.T) {
 func TestSDK03_SDK10_PublicFunctions(t *testing.T) {
 	// A new function must be looked at here: no option may turn a check off, and nothing may put a
 	// value into the text of a query.
-	want := strings.Fields(`Appointment.String Change.Format Client.Backup Client.Close Client.Describe
-		Client.DownloadFile Client.DryRun Client.Format Client.Health Client.History Client.Query Client.Ready
-		Client.UploadFile Client.Write Date.String Decimal.Rat Decimal.String Delete DryRunResult.Format
-		Error.Error Error.Format Error.Is Error.Position Error.ServerHint Error.ServerMessage Error.Unwrap
-		File.Format FileInfo.Format History.Format HistoryEntry.Format Insert Kind.Error New NewFile.Format
-		Operation ParseDate ParseDecimal Query.Format Record.Format RecordChange.Format Result.Format
-		Result.Records Stats.Format Undo Update WithConnectTimeout WithRootCAs WithTimeout WriteOptions.Format
-		WriteResult.Format`)
+	want := strings.Fields(`Appointment.String Change.Format Change.LogValue Client.Backup Client.Close Client.Describe
+		Client.DownloadFile Client.DryRun Client.Format Client.Health Client.History Client.LogValue
+		Client.Query Client.Ready Client.UploadFile Client.Write Date.String Decimal.Rat Decimal.String
+		Delete DryRunResult.Format DryRunResult.LogValue Error.Error Error.Format Error.Is Error.LogValue
+		Error.Position Error.ServerHint Error.ServerMessage Error.Unwrap File.Format File.LogValue
+		FileInfo.Format FileInfo.LogValue History.Format History.LogValue HistoryEntry.Format
+		HistoryEntry.LogValue Insert Kind.Error New NewFile.Format NewFile.LogValue Operation ParseDate
+		ParseDecimal Query.Format Query.LogValue Record.Format Record.LogValue RecordChange.Format
+		RecordChange.LogValue Result.Format Result.LogValue Result.Records Stats.Format Stats.LogValue Undo
+		Update WithConnectTimeout WithRootCAs WithTimeout WriteOptions.Format WriteOptions.LogValue
+		WriteResult.Format WriteResult.LogValue`)
 	var got []string
 	for _, file := range sources(t) {
 		if strings.HasSuffix(file, "_test.go") || !strings.HasSuffix(file, ".go") {
@@ -382,7 +377,7 @@ func sources(t *testing.T) []string {
 
 func TestSDK17_BLD01_BLD06_FilesOfTheModule(t *testing.T) {
 	want := strings.Fields(`README.md address.go client.go decode.go encode.go errors.go example_test.go go.mod
-		http_test.go proxy_test.go security_test.go server_test.go tls_test.go transport.go types.go values.go values_test.go`)
+		http_test.go proxy_test.go review_test.go security_test.go server_test.go tls_test.go transport.go types.go values.go values_test.go`)
 	files := sources(t)
 	slices.Sort(files)
 	if !slices.Equal(files, want) {
@@ -414,4 +409,17 @@ func answerText(w http.ResponseWriter, text string) {
 func answerJSON(w http.ResponseWriter, text string) {
 	w.Header().Set("Content-Type", typeJSON)
 	_, _ = w.Write([]byte(text))
+}
+
+// dataObjects has one object of each type with data.
+func dataObjects() []any {
+	raw := json.RawMessage(`"` + markValue + `"`)
+	return []any{
+		Query{Text: markValue, Params: map[string]any{"a": markValue}}, Record{"a": markValue}, insertMark()[0],
+		WriteOptions{markValue}, &WriteOptions{markValue}, NewFile{markValue, markValue, []byte(markValue)},
+		File{markValue, []byte(markValue)}, FileInfo{Name: markValue}, Stats{Plan: markValue},
+		Result{Rows: [][]any{{markValue}}}, &Result{Rows: [][]any{{markValue}}}, WriteResult{Defaults: raw},
+		DryRunResult{Triggers: raw}, RecordChange{Before: raw},
+		History{Changes: []HistoryEntry{{Reason: markValue}}}, HistoryEntry{Before: raw},
+	}
 }

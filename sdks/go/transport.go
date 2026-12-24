@@ -97,6 +97,15 @@ func (t *transport) do(caller context.Context, call call) (answer, error) {
 	defer cancel()
 	defer context.AfterFunc(caller, func() { stop(caller.Err()) })()
 	for attempt := 1; ; attempt++ {
+		// The library can take a free connection and send before it looks at the context.
+		if caller.Err() != nil {
+			stop(caller.Err())
+			_, failed := lost(ctx, call.op, nil)
+			if attempt == 1 {
+				failed = notSent(failed)
+			}
+			return answer{}, failed
+		}
 		got, again, failed := t.once(ctx, call)
 		if failed == nil {
 			return got, nil
@@ -126,7 +135,9 @@ func (t *transport) once(ctx context.Context, call call) (_ answer, again time.D
 	})
 	// fail makes clear that a write that was sent can be saved.
 	fail := func(again time.Duration, err *Error) (answer, time.Duration, *Error) {
-		if isSent && !call.isRead {
+		if !isSent {
+			err = notSent(err)
+		} else if !call.isRead {
 			err = unknown(err)
 		}
 		return answer{}, again, err
@@ -193,9 +204,13 @@ func readAll(response *http.Response, max int64) ([]byte, error) {
 func refused(call call, response *http.Response) (answer, time.Duration, *Error) {
 	status := response.StatusCode
 	failed := &Error{Kind: kindOf(status), Op: call.op, Status: status}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxErrorBody+1))
-	if err == nil && len(body) <= maxErrorBody {
-		failed.details = parseError(body)
+	// Below 400 there is no error in the body. After 101, the body is the connection itself: it has no
+	// end, and the context does not stop it.
+	if status >= 400 {
+		body, err := io.ReadAll(io.LimitReader(response.Body, maxErrorBody+1))
+		if err == nil && len(body) <= maxErrorBody {
+			failed.details = parseError(body)
+		}
 	}
 	// With these, the server refused the request before it saved something. A proxy can send 408
 	// after it passed the request on.

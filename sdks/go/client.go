@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -29,7 +30,7 @@ import (
 
 const (
 	maxRequest     = 4 << 20
-	maxResponse    = 42 << 20 // 16 MiB, and the value that crosses the limit: at most 25 MiB.
+	maxResponse    = 17 << 20 // The server stops at 16 MiB.
 	maxFile        = 25 << 20
 	connectTimeout = 5 * time.Second
 	// The server gives a query 30 s, and can wait 10 s for a place before it.
@@ -47,6 +48,9 @@ type Client struct{ calls *transport }
 
 // Format hides the address and the token for each verb.
 func (c *Client) Format(f fmt.State, _ rune) { hidden(f, "lobsterdb.Client") }
+
+// LogValue hides them in log/slog.
+func (c *Client) LogValue() slog.Value { return slog.StringValue("lobsterdb.Client") }
 
 type settings struct {
 	connect, call, file time.Duration
@@ -161,7 +165,7 @@ func (c *Client) Write(
 	}
 	var answer struct {
 		Committed   bool            `json:"committed"`
-		InsertedIDs []int64         `json:"inserted_ids"`
+		InsertedIDs json.RawMessage `json:"inserted_ids"`
 		Change      int64           `json:"change"`
 		Defaults    json.RawMessage `json:"defaults"`
 		Triggers    json.RawMessage `json:"triggers"`
@@ -169,7 +173,11 @@ func (c *Client) Write(
 	if decode("write", body, &answer) != nil || !answer.Committed {
 		return nil, unknown(notLobster("write"))
 	}
-	return &WriteResult{answer.InsertedIDs, answer.Change, answer.Defaults, answer.Triggers}, nil
+	ids, ok := list[int64](answer.InsertedIDs, len(changes))
+	if !ok {
+		return nil, unknown(notLobster("write"))
+	}
+	return &WriteResult{ids, answer.Change, answer.Defaults, answer.Triggers}, nil
 }
 
 // DryRun checks the changes and shows what they would do. It saves nothing. options can be nil.
@@ -187,7 +195,7 @@ func (c *Client) DryRun(
 	var answer struct {
 		Committed bool            `json:"committed"`
 		DryRun    bool            `json:"dry_run"`
-		Records   []RecordChange  `json:"records"`
+		Records   json.RawMessage `json:"records"`
 		More      int64           `json:"more"`
 		Triggers  json.RawMessage `json:"triggers"`
 	}
@@ -195,7 +203,11 @@ func (c *Client) DryRun(
 		// This server perhaps does not know dry_run, and saved the changes.
 		return nil, unknown(notLobster("dry run"))
 	}
-	return &DryRunResult{answer.Records, answer.More, answer.Triggers}, nil
+	records, ok := list[RecordChange](answer.Records, maxEntries)
+	if !ok {
+		return nil, notLobster("dry run")
+	}
+	return &DryRunResult{records, answer.More, answer.Triggers}, nil
 }
 
 func writeRequest(changes []Change, options *WriteOptions, isDryRun bool) (map[string]any, error) {
@@ -244,22 +256,30 @@ func (c *Client) History(ctx context.Context, part HistoryRequest) (*History, er
 	if part.Change > 0 {
 		var answer struct {
 			HistoryEntry
-			States []RecordChange `json:"states"`
-			More   int64          `json:"more"`
+			States json.RawMessage `json:"states"`
+			More   int64           `json:"more"`
 		}
-		if decode("history", body, &answer) != nil || answer.States == nil {
+		if err := decode("history", body, &answer); err != nil {
+			return nil, err
+		}
+		states, ok := list[RecordChange](answer.States, maxEntries)
+		if !ok {
 			return nil, notLobster("history")
 		}
-		return &History{[]HistoryEntry{answer.HistoryEntry}, answer.States, answer.More}, nil
+		return &History{[]HistoryEntry{answer.HistoryEntry}, states, answer.More}, nil
 	}
 	var answer struct {
-		Changes []HistoryEntry `json:"changes"`
-		More    int64          `json:"more"`
+		Changes json.RawMessage `json:"changes"`
+		More    int64           `json:"more"`
 	}
-	if decode("history", body, &answer) != nil || answer.Changes == nil {
+	if err := decode("history", body, &answer); err != nil {
+		return nil, err
+	}
+	changes, ok := list[HistoryEntry](answer.Changes, maxEntries)
+	if !ok {
 		return nil, notLobster("history")
 	}
-	return &History{Changes: answer.Changes, More: answer.More}, nil
+	return &History{Changes: changes, More: answer.More}, nil
 }
 
 // UploadFile saves a file in a record that exists. It returns the number of the change in the history,
