@@ -3,7 +3,7 @@
 use super::super::clock::Moment;
 use super::super::definition::{Access, Definition, KEY_START, PASS_START, SESSION_START, hash_of};
 use super::super::passes::{
-    MOST_PASSES, MOST_SESSIONS, PASS_TIME, Passes, SESSION_TIME, Swap, Use,
+    MOST_PASSES, MOST_SESSIONS, PASS_TIME, Passes, QUIET_TIME, SESSION_TIME, Swap, Use,
 };
 use super::super::prepared::Prepared;
 use super::*;
@@ -48,6 +48,26 @@ fn a_session_ends_after_an_hour_also_when_somebody_uses_it() {
     }
     assert_eq!(passes.check(&id, &own, &session, now.after(SESSION_TIME)), Use::Refused);
     assert_eq!(passes.check(&id, &own, &session, now), Use::Refused, "it is gone");
+}
+
+#[test]
+fn a_closed_page_gives_its_place_back() {
+    let (passes, own, now) = (Passes::default(), definition(), Moment::now());
+    let id = Id::new().unwrap();
+    // Each load of the page of the website makes a new session, and nobody uses the earlier ones.
+    let closed: Vec<String> =
+        (0..MOST_SESSIONS).map(|_| session(&passes, &id, &own, now)).collect();
+    let later = now.after(QUIET_TIME - Duration::from_secs(1));
+    let pass = passes.issue(&id, &own, later).unwrap().unwrap();
+    assert_eq!(passes.check(&id, &own, &closed[0], later), Use::Good, "this page is still open");
+    assert_eq!(passes.swap(&id, &own, &pass, later).unwrap(), Swap::Full);
+
+    let after = now.after(QUIET_TIME);
+    assert!(matches!(passes.swap(&id, &own, &pass, after).unwrap(), Swap::Session(_)));
+    assert_eq!(passes.check(&id, &own, &closed[1], after), Use::Refused);
+    assert_eq!(passes.check(&id, &own, &closed[0], after), Use::Good);
+    passes.sweep(after.after(QUIET_TIME));
+    assert!(!passes.has_session(&closed[0]));
 }
 
 #[test]

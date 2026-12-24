@@ -18,6 +18,8 @@ use crate::token::hash;
 pub const PASS_TIME: Duration = Duration::from_secs(5 * 60);
 /// A session cannot get more time.
 pub const SESSION_TIME: Duration = Duration::from_secs(60 * 60);
+/// A page asks each 30 seconds. After this time without a request it is closed, and its place is free.
+pub const QUIET_TIME: Duration = Duration::from_secs(90);
 /// For each frame. One website cannot fill the memory, or take the places of another frame.
 pub const MOST_PASSES: usize = 100;
 pub const MOST_SESSIONS: usize = 500;
@@ -37,7 +39,15 @@ struct Session {
     id: Id,
     version: u64,
     made: Moment,
+    /// The last request of its page.
+    used: Moment,
     bucket: Bucket,
+}
+
+impl Session {
+    fn is_over(&self, now: Moment) -> bool {
+        now.since(self.made) >= SESSION_TIME || now.since(self.used) >= QUIET_TIME
+    }
 }
 
 #[derive(Default)]
@@ -108,13 +118,14 @@ impl Passes {
             passes.remove(&key);
             return Ok(Swap::Refused);
         }
-        sessions.retain(|_, session| now.since(session.made) < SESSION_TIME);
+        sessions.retain(|_, session| !session.is_over(now));
         if sessions.values().filter(|session| session.id == *id).count() >= MOST_SESSIONS {
             return Ok(Swap::Full);
         }
         passes.remove(&key);
         let bucket = Bucket::new(BURST, now.steady);
-        let session = Session { id: id.clone(), version: definition.version, made: now, bucket };
+        let (id, version) = (id.clone(), definition.version);
+        let session = Session { id, version, made: now, used: now, bucket };
         sessions.insert(hash(&secret), session);
         Ok(Swap::Session(secret))
     }
@@ -129,10 +140,11 @@ impl Passes {
         let Some(key) = hash_of(SESSION_START, session) else { return Use::Refused };
         let mut all = self.lock();
         let Some(session) = all.sessions.get_mut(&key) else { return Use::Refused };
-        if now.since(session.made) >= SESSION_TIME || session.version != definition.version {
+        if session.is_over(now) || session.version != definition.version {
             all.sessions.remove(&key);
             return Use::Refused;
         }
+        session.used = now;
         match session.bucket.take(BURST, PER_SECOND, now.steady) {
             Err(wait) => Use::Wait(wait),
             // A wrong frame counts too, so it is no way around the limit.
@@ -156,7 +168,7 @@ impl Passes {
     pub fn sweep(&self, now: Moment) {
         let mut all = self.lock();
         all.passes.retain(|_, pass| now.since(pass.made) < PASS_TIME);
-        all.sessions.retain(|_, session| now.since(session.made) < SESSION_TIME);
+        all.sessions.retain(|_, session| !session.is_over(now));
     }
 
     /// The frames that have a pass or a session, for the look at stopped ones.

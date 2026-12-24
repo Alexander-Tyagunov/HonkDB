@@ -75,7 +75,8 @@ After a stop, remove the token too, with `lobster token remove`.
 The server of the website swaps its key for a pass, and puts the address with the pass into the page. It gets the pass
 from the private socket `lobster.sock` in the folder of the frames, and never from the port. **So the server of the
 website must run as the same user of this computer as `lobster frames start`.** A pass works one time and for 5 minutes. The page of the frame swaps it for a session of at most one hour. After this hour, the reader
-must load the page of the website again.
+must load the page of the website again. A session also ends 90 seconds after the last request of its page, for example
+when the reader closed the page or when the computer slept.
 
 1. **Keep the key on the server.** Never put it into a page, a script or an app. The program refuses a key that comes
    from a browser. If this happens, replace the key.

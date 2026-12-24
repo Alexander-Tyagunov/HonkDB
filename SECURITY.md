@@ -205,7 +205,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   user. A key that comes with the headers of a browser is refused.
 - **A pass works one time and for 5 minutes**, for one frame and one version of it. It is after the hash sign of the
   address, so the browser does not send it with the address, and the page removes it first. A session has at most one hour
-  and cannot get more. Passes, sessions and numbers are only in the memory.
+  and cannot get more. It ends earlier when its page asks nothing for 90 seconds, so closed pages do not fill a frame. Passes, sessions and numbers are only in the memory.
 - **One website can show a frame.** The program reads its address and writes it again, and puts only this result into
   `frame-ancestors`. It must have `https`, or be `http://localhost` with a port. The page permits only scripts, styles and
   requests of its own address, and has no cookie, no link and no message to other pages. `Origin` must be exact.
