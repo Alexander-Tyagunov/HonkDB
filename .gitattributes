@@ -1,0 +1,2 @@
+# The SHA-256 sums must be the same on each system.
+tests/conformance/* text eol=lf

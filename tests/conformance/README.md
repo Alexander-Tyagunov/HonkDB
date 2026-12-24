@@ -8,6 +8,38 @@ cases. The tests of an SDK can read the same files.
 cargo test -p lobster-cli --test conformance
 ```
 
+## A copy for an SDK
+
+The repository of an SDK keeps a copy of this folder, and does not load it from the network in its tests.
+
+- [VERSION](VERSION) has two numbers. The first is the version of the API, as in `Lobster-Api-Version` and `openapi.yaml`. The second
+  grows with each change of a file here.
+- [SHA256SUMS](SHA256SUMS) has the SHA-256 of each other file.
+
+To take a version, select a commit of LobsterDB and use its complete hash. A branch can change:
+
+```bash
+git -C ../LobsterDB archive COMMIT tests/conformance | tar -x
+```
+
+1. Replace the complete old folder, so that no removed file stays.
+2. Write the hash of the commit in a file beside the folder, for example `tests/conformance.commit`. The sums show a damaged or changed copy.
+   Only the hash shows where it comes from.
+3. In the tests of the SDK, compare the sums first, and stop when one is different:
+
+```bash
+cd tests/conformance && shasum -a 256 -c SHA256SUMS
+```
+
+4. Test against a server of the same commit or a later one with the same first number in `VERSION`. Do not change a file in the copy: change it here.
+5. Keep the line ends. In `.gitattributes`, write `tests/conformance/* text eol=lf`.
+
+After a change here, raise the second number in `VERSION` and write the sums again. A test looks at both:
+
+```bash
+cd tests/conformance && shasum -a 256 README.md VERSION *.json > SHA256SUMS
+```
+
 ## Before the cases
 
 [setup.json](setup.json) is the start of each file: `options` for `lobster serve`, the `changes` that a token

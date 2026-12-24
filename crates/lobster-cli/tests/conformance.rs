@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::Duration;
 
+use aws_lc_rs::digest::{SHA256, digest};
 use serde_json::{Value as Json, json};
 
 const MEMBERS: [&str; 10] =
@@ -343,6 +344,29 @@ macro_rules! files {
             assert_eq!(found, [$(stringify!($name)),*]);
         }
     };
+}
+
+/// Another repository copies the files. With the sums, it sees when a copy is not complete or changed.
+#[test]
+fn the_manifest_has_each_file() {
+    let read = |name: &str| fs::read_to_string(dir().join(name)).unwrap();
+    let names = fs::read_dir(dir()).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<_> = names.filter(|name| name != "SHA256SUMS").collect();
+    names.sort();
+    let sums = names.iter().map(|name| {
+        let sum = digest(&SHA256, read(name).as_bytes());
+        let hex: String = sum.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{hex}  {name}\n")
+    });
+    let help = "a file changed: raise the second number in VERSION, and write SHA256SUMS again as in \
+                the README";
+    assert_eq!(read("SHA256SUMS"), sums.collect::<String>(), "{help}");
+    let version = read("VERSION");
+    let (api, count) = version.trim_end().split_once('.').unwrap();
+    assert!(count.parse::<u32>().is_ok(), "{version}");
+    let contract = fs::read_to_string(dir().join("../../docs/api/openapi.yaml")).unwrap();
+    assert!(contract.contains(&format!("\n  version: \"{api}\"\n")), "{version}");
 }
 
 files!(connection expected export hidden hidden_schema load rate request_check requests schema tokens values);
