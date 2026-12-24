@@ -46,7 +46,20 @@ lobster import my.lobster customers.csv --into customers
 lobster import my.lobster orders.csv --into orders --link customer=customers --choice status
 ```
 
-`lobster describe my.lobster` shows the result.
+`lobster describe my.lobster` shows the result:
+
+```text
+customers (3 records)
+  id: int
+  name: string
+  country: string
+orders (3 records)
+  id: int
+  customer: link customers
+  status: choice [paid, open]
+  total: decimal
+  placed: date
+```
 
 For an Excel file with several tabs, `lobster import my.lobster shop.xlsx` suggests what to do with each tab.
 See [Import and export](import.md).
@@ -63,7 +76,13 @@ lobster query my.lobster 'orders | where status = "paid" | select customer.name,
 lobster query my.lobster 'customers | where not has(orders) | select name'
 ```
 
-The first one gives Ada with 120.5 and Grace with 75.25. The second one gives Linus, who has no orders.
+The first one gives Ada with 120.5 and Grace with 75.25. The second one gives Linus, who has no orders. The answer is
+one line of JSON. `columns` has the names, and `rows` the values in the same order:
+
+```json
+{"columns":["customer.name","total"],"types":["string","decimal"],"rows":[["Ada",120.5],["Grace",75.25]],"stats":{"plan":"scan orders, then filter","rows":2,"truncated":false,"scanned":3,"elapsed_us":198}}
+```
+
 `lobster shell my.lobster` is the place to try more of [the language](lobsterquery.md).
 
 ## Take a mistake back
@@ -74,7 +93,14 @@ A new database keeps its history for 90 days. This shows each change with its nu
 lobster history my.lobster
 ```
 
-`lobster undo my.lobster 12` takes number 12 back. This is not a backup: [make one](backup.md).
+Here, change 3 is the import of the orders. This takes it back:
+
+```bash
+lobster undo my.lobster 3
+```
+
+An undo is a change too, so `lobster undo my.lobster 4` brings the orders back. The history is not a backup:
+[make one](backup.md).
 
 ## Connect an agent
 
