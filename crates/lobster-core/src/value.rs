@@ -392,6 +392,8 @@ impl fmt::Display for Value<'_> {
             Self::Null => f.write_str("null"),
             Self::Bool(v) => v.fmt(f),
             Self::Int(v) => v.fmt(f),
+            // Some programs read `-0` as an integer, which has no sign at zero.
+            Self::Float(v) if *v == 0.0 && v.is_sign_negative() => f.write_str("-0.0"),
             Self::Float(v) => v.fmt(f),
             Self::Decimal(v) => v.fmt(f),
             Self::Date(v) => v.fmt(f),

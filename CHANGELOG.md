@@ -30,6 +30,8 @@ Corrected:
   an exponent or more digits than 64 bits was rounded to a float. An import of a file and a `default` still round it.
 - A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
   neighbour of it, and find nothing.
+- The negative zero of a `float` is `-0.0` in an answer and an export. Before, it was `-0`, and a JSON parser such as the one of Python read that as the
+  integer 0.
 - The `version` of `/v1/schema` for a token with a role of the database also changes when the rule of this role changes. It is another one after each
   start of the server.
 - An error that repeats a name or a value of the client has at most the first 200 bytes of it, and `…`.

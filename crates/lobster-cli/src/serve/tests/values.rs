@@ -234,6 +234,8 @@ async fn a_float_comes_back_with_the_same_bits() {
     for (sent, got) in TEXTS.into_iter().zip(&texts) {
         assert_eq!(bits(sent), bits(got), "{sent} came back as {got}");
     }
+    // `bits` also takes `-0`, but some JSON parsers read that as the integer 0.
+    assert!(texts.iter().any(|text| text == "-0.0"));
     // The server writes the largest float with 309 digits, and must accept that too.
     assert!(texts.iter().any(|text| text.len() == 309));
     write_again(&server, &texts).await;
