@@ -19,13 +19,30 @@ history.replaceState(null, "", location.pathname);
 
 const [title, state, view, note] = ["title", "state", "view", "note"].map((name) => document.getElementById(name));
 
+/**
+ * A moment on two clocks. The first one also goes on while a computer sleeps, but a person can set it
+ * back. Nobody can set the second one, but it can stop while a computer sleeps.
+ */
+function moment() {
+  return [Date.now(), performance.now()];
+}
+
+/** The milliseconds since a moment, by the clock that says more. */
+function since(then) {
+  return Math.max(...moment().map((now, i) => now - then[i]));
+}
+
+/** A time to do something, `wait` milliseconds from now. */
+const after = (wait) => ({ from: moment(), wait });
+const isDue = ({ from, wait }) => since(from) >= wait;
+
 let session = "";
-/** The start of the last request with a good answer. This clock also goes on while a computer sleeps. */
-let good = Date.now();
+/** The start of the last request with a good answer. */
+let good = moment();
 let isOver = false;
 let isBusy = false;
-let nextData = 0;
-let nextCheck = 0;
+let nextData = after(0);
+let nextCheck = after(0);
 let shown = null;
 /** The number of the result that the page shows. */
 let result = 0;
@@ -110,10 +127,10 @@ function draw(answer) {
 async function ask(work, retry) {
   if (isBusy || isOver) return;
   isBusy = true;
-  const start = Date.now();
+  const start = moment();
   try {
     await work();
-    good = Math.max(good, start);
+    good = start;
   } catch (error) {
     if (error instanceof Refused) end();
     else retry();
@@ -130,8 +147,8 @@ async function load() {
   draw(answer);
   ({ result } = answer);
   say("");
-  nextData = Date.now() + answer.next * 1000;
-  nextCheck = Date.now() + CHECK_TIME;
+  nextData = after(answer.next * 1000);
+  nextCheck = after(CHECK_TIME);
 }
 
 async function check() {
@@ -139,26 +156,25 @@ async function check() {
   if (isOld) {
     // Nobody may read the old numbers any more, perhaps. So this is not a good answer, and the page
     // clears itself when the new numbers do not come in time.
-    nextData = 0;
+    nextData = after(0);
     throw new Error("old");
   }
-  nextCheck = Date.now() + CHECK_TIME;
+  nextCheck = after(CHECK_TIME);
 }
 
 function tick() {
   if (isOver) return;
-  const now = Date.now();
-  if (now - good > LOST_TIME) end();
+  if (since(good) > LOST_TIME) end();
   else if (!session || isBusy) return;
-  else if (now >= nextData) ask(load, () => { nextData = Date.now() + RETRY_TIME; });
-  else if (shown && now >= nextCheck) ask(check, () => { nextCheck = Date.now() + RETRY_TIME; });
+  else if (isDue(nextData)) ask(load, () => { nextData = after(RETRY_TIME); });
+  else if (shown && isDue(nextCheck)) ask(check, () => { nextCheck = after(RETRY_TIME); });
 }
 
 const watch = new ResizeObserver(() => {
   if (!shown || view.classList.contains("solid")) return;
   const isNear = measure().every((side, i) => Math.abs(side / size[i] - 1) < NEW_LAYOUT);
   clearTimeout(resizing);
-  if (!isNear) resizing = setTimeout(() => { nextData = 0; tick(); }, 400);
+  if (!isNear) resizing = setTimeout(() => { nextData = after(0); tick(); }, 400);
 });
 const clock = setInterval(tick, 1000);
 document.addEventListener("visibilitychange", tick);
