@@ -248,7 +248,7 @@ async fn an_export_is_a_download_and_needs_a_recent_password() {
     assert_eq!(web.call(&anna, "/api/export", &wrong).await.status, 400);
 
     // In a test, a password is recent for 5 seconds.
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    web.hands.at(Duration::from_secs(5));
     let answer = web.call(&anna, "/api/export", &export).await;
     let code = answer.json()["error"]["code"].clone();
     assert_eq!((answer.status, code), (403, json!("password_needed")));

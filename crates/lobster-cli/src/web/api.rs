@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
 use super::accounts::Accounts;
+use super::clock::Clock;
 use super::content::Content;
 use super::errors;
 use super::guard::{Site, proof};
@@ -68,14 +69,15 @@ impl App {
         upstream: Upstream,
         memory: Memory,
         files: Files,
+        clock: Clock,
     ) -> Self {
         Self {
             site,
             accounts: Arc::new(accounts),
-            sessions: Sessions::default(),
+            sessions: Sessions::new(clock.clone()),
             upstream,
             memory,
-            throttle: Throttle::default(),
+            throttle: Throttle::new(clock),
             strangers: Lane::new(),
             known: Lane::new(),
             files,
@@ -102,20 +104,7 @@ impl App {
     /// Finds the session of a request. The account and the token must still be good.
     async fn signed(&self, headers: &HeaderMap) -> Step<Signed> {
         let signed = self.of_page(headers).ok_or_else(Reply::signed_out)?;
-        let version = self.accounts.version(&signed.name).map_err(|error| defect(&error))?;
-        if version.as_ref() != Some(&signed.version) {
-            self.sessions.end(&signed.id);
-            return Err(Reply::signed_out());
-        }
-        if signed.needs_look {
-            if let Err(reply) = self.look(&signed.token).await {
-                if reply.status == StatusCode::UNAUTHORIZED {
-                    self.sessions.end(&signed.id);
-                }
-                return Err(reply);
-            }
-            self.sessions.looked(&signed.id);
-        }
+        self.keep(&signed).await?;
         Ok(signed)
     }
 
@@ -351,7 +340,7 @@ async fn check_and_run(
             };
             tokio::spawn(task).await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }
-        Route::Challenge => app.challenge(&parts.headers),
+        Route::Challenge => app.challenge(&parts.headers).await,
         Route::Resume => app.resume(&parts.headers, &read(app, route, body).await?),
         Route::Import => {
             let signed = app.signed(&parts.headers).await?;

@@ -5,10 +5,10 @@ use std::sync::Arc;
 use hyper::StatusCode;
 use hyper::header::HeaderMap;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value as Json, json};
 
 use super::accounts::{self, Change, unhex};
-use super::api::{App, defect, no_server, not_valid, parse};
+use super::api::{App, broken, defect, no_server, not_valid, parse};
 use super::errors;
 use super::guard::origin;
 use super::password;
@@ -61,8 +61,8 @@ impl App {
             return Err(Reply::error(StatusCode::UNAUTHORIZED, WRONG));
         };
         self.throttle.succeed(&who);
-        self.look(&token).await?;
-        let issued = self.sessions.start(&name, version, token, public);
+        let rights = self.look(&token).await?;
+        let issued = self.sessions.start(&name, version, rights, token, public);
         let issued = issued.map_err(|error| defect(&error))?;
         let id = random::<16>().map_err(|error| defect(&error))?;
         let mut reply = Reply::json(&json!({ "name": name, "proof": issued.proof }));
@@ -71,16 +71,45 @@ impl App {
         Ok(reply)
     }
 
-    /// A page starts with this request. Without a session, the browser removes old keys, and
-    /// workers from another program that had this port. Another page with a session is not
-    /// concerned: it has the same cookie, so there is a session.
-    pub fn challenge(&self, headers: &HeaderMap) -> Step<Reply> {
-        let cookie = self.site.session(headers);
-        let text = cookie.map_or(Ok(None), |cookie| self.sessions.challenge(cookie));
-        match text.map_err(|error| defect(&error))? {
-            Some(text) => Ok(Reply::json(&json!({ "challenge": text }))),
-            None => Err(Reply { clears: true, ..Reply::signed_out() }),
+    /// A page starts with this request, and an open page asks with it if its session is over. Each
+    /// reason for the end has the same answer.
+    ///
+    /// Without a session, the browser removes old keys, and workers from another program that had
+    /// this port. Another page with a session is not concerned: it has the same cookie, so there is a
+    /// session.
+    pub async fn challenge(&self, headers: &HeaderMap) -> Step<Reply> {
+        let over = || Reply { clears: true, ..Reply::signed_out() };
+        let cookie = self.site.session(headers).ok_or_else(over)?;
+        let signed = self.sessions.peek(cookie).ok_or_else(over)?;
+        if let Err(reply) = self.keep(&signed).await {
+            return Err(if reply.status == StatusCode::UNAUTHORIZED { over() } else { reply });
         }
+        // The session can end during the look at the database server.
+        let text = self.sessions.challenge(cookie).map_err(|error| defect(&error))?;
+        Ok(Reply::json(&json!({ "challenge": text.ok_or_else(over)? })))
+    }
+
+    /// Ends a session when its account, its token or the rights of the token changed after the
+    /// sign-in. An error of the database server says nothing about them, so it ends no session.
+    pub async fn keep(&self, signed: &Signed) -> Step<()> {
+        let version = self.accounts.version(&signed.name).map_err(|error| defect(&error))?;
+        let mut is_good = version.as_ref() == Some(&signed.version);
+        if is_good && signed.needs_look {
+            let asked = self.sessions.now();
+            is_good = match self.look(&signed.token).await {
+                Ok(rights) => rights == signed.rights,
+                Err(reply) if reply.status == StatusCode::UNAUTHORIZED => false,
+                Err(reply) => return Err(reply),
+            };
+            if is_good {
+                self.sessions.looked(&signed.id, asked);
+            }
+        }
+        if is_good {
+            return Ok(());
+        }
+        self.sessions.end(&signed.id);
+        Err(Reply::signed_out())
     }
 
     pub fn resume(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {
@@ -102,20 +131,31 @@ impl App {
         Ok(Reply::json(&json!({ "proof": proof })))
     }
 
-    /// Asks the server if a token is good, and refuses a token of an admin.
-    pub async fn look(&self, token: &ServerToken) -> Step<()> {
-        let answer = self.upstream.send(Call::Look, token, b"", &self.memory, &|| true).await;
+    /// Asks the server if a token is good, and returns what the server says about its rights. Refuses
+    /// a token of an admin.
+    async fn look(&self, token: &ServerToken) -> Step<String> {
+        #[derive(Deserialize)]
+        struct Info {
+            token: Json,
+        }
+        let answer = self.upstream.send(Call::Info, token, b"", &self.memory, &|| true).await;
         let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
         let refuse = |message| Err(Reply::error(StatusCode::UNAUTHORIZED, message));
         match answer.status {
-            StatusCode::FORBIDDEN => Ok(()),
-            StatusCode::OK => {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED => {
+                return refuse("The database server does not accept this account any more.");
+            }
+            _ => return Err(errors::of_server(&answer)),
+        }
+        let info = serde_json::from_slice::<Info>(&answer.body);
+        let token = info.map_err(|_| broken("the database server did not describe a token"))?.token;
+        match token["role"].as_str() {
+            Some("read" | "write") => Ok(token.to_string()),
+            Some("admin") => {
                 refuse("This account has the role admin. A browser cannot use this role.")
             }
-            StatusCode::UNAUTHORIZED => {
-                refuse("The database server does not accept this account any more.")
-            }
-            _ => Err(errors::of_server(&answer)),
+            _ => Err(broken("the database server gave a token an unknown role")),
         }
     }
 
@@ -167,6 +207,7 @@ impl App {
         if password.len() > password::MOST {
             return Err(not_correct());
         }
+        let typed = self.sessions.now();
         let who = Who::Browser(signed.id.clone());
         let (accounts, name) = (Arc::clone(&self.accounts), signed.name.clone());
         let work = move || accounts.open(&name, &password);
@@ -176,7 +217,7 @@ impl App {
             return Err(not_correct());
         }
         self.throttle.succeed(&who);
-        self.sessions.confirm(&signed.id);
+        self.sessions.confirm(&signed.id, typed);
         Ok(Reply::json(&json!({ "confirmed": true })))
     }
 }

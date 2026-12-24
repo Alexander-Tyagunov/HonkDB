@@ -82,6 +82,33 @@ proof ends. With DPoP, a stolen signature works for one request only. These limi
 - A new proof does not count as a use of the session, so a page that nobody touches still loses its session after 30 minutes.
 - The proof is only in the header of requests to the address of the page. It is never in an address or in the storage.
 
+## The clocks
+
+Two clocks measure the time of a session, a proof, a challenge and the password before an export. The time is over when one
+of them says so, and also when a clock goes back or cannot be read.
+
+| Clock | macOS | Linux | Other systems |
+| --- | --- | --- | --- |
+| Steady | `CLOCK_MONOTONIC`, which counts during sleep | `CLOCK_BOOTTIME`, which counts during sleep | The monotonic clock of Rust, which can stand still during sleep |
+| Time of day | Yes | Yes | Yes |
+
+The wait after wrong passwords uses only the steady clock, because a person can set the time of day. If the program cannot
+read the steady clock, the wait has its longest time.
+
+The page compares `performance.now()` and `Date.now()` in the same way. It counts from the time when it sent a request, so a late
+answer does not make a session look new.
+
+## A page that nobody touches
+
+The page asks `/api/challenge` if its session is still good. The server then looks at the session, the account, the role and the
+token, and gives the same answer for each reason. The question does not count as a use of the session.
+
+- The page covers its data when it goes out of sight, before the browser stops it. The cover is a modal window, and
+  `visibility: hidden` removes all the rest from the picture, the keyboard, the search and screen readers.
+- Only a clear yes removes the cover. An error, or no answer within 5 seconds, is not a yes.
+- An error is also not a no, because a short failure of the database server must not destroy an edit. The page asks
+  again every 5 seconds. After 5 minutes without a yes, the data leaves the page.
+
 ## The end of a session
 
 1. The page removes the key from the storage of the browser, and keeps it only in its memory.
@@ -98,7 +125,8 @@ server ends it, because its browser cannot use it any more. The answer has the c
 ## When the server is gone
 
 After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
-says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. One request can still go to
+says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. The data leaves the page when
+the person leaves the tab, or 30 minutes after the last request. One request can still go to
 another program: the first one after it took the port. It has the cookie and the proof of a session that ended with
 `lobster web`, and the content of the request.
 

@@ -68,7 +68,7 @@ lobster web shop.lobster --server 127.0.0.1:7600 --server-cert server-cert
 | --- | --- |
 | `lobster web-account add DB NAME --role read` | Adds a person, and makes a token of the server for this person |
 | `lobster web-account list DB` | Shows the names |
-| `lobster web-account remove DB NAME` | Removes the person and the token. Open sessions end at the next request |
+| `lobster web-account remove DB NAME` | Removes the person and the token. The server ends open sessions at the next request. An open page asks each minute |
 
 The role can be `read`, `write` or a role of the database, but not `admin`. An account ends after 365 days, or after
 the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner can read this file.
@@ -119,13 +119,31 @@ another separator, such as the semicolon, a part in the middle of a text can bec
 
 ## What a session can do
 
-A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person
-and replaces the token for the server.
-After a session ends, the data leaves the page, in all tabs. For a session that ends without a click in this browser, this
-takes about one minute, or longer in a tab that you do not see. When the same person signs in again on this page, it
-opens the same collection with the same filter, or the same query text. When the page says that another program changed
-the cookies of the app, the app removed them and ended the session: sign in again. Select **Change password** at the side
-to change the password.
+A session ends after 30 minutes without a request and after 12 hours. The time during which the computer sleeps counts. A
+new password ends all sessions of the person and replaces the token for the server. Select **Change password** at the side
+to change it.
+
+After a session ends, the server answers no request of it. A download that started before the end continues.
+
+**The page hides its data when you leave the tab.** When you come back, it asks the server, and shows the data again after
+the server confirms your session. Unsaved text stays behind the cover during this time.
+
+| What happened | What the page does |
+| --- | --- |
+| The session ended, or somebody removed the account or its token, or gave it another role | The data leaves the page, in all tabs. A page that you see asks each minute. It covers the data when it has no confirmation for about 70 seconds |
+| The server gives an error or no answer to this question | The data stays covered, and the page asks again. After about 5 minutes, the data and unsaved text leave the page |
+| `lobster web` stopped | You can read the page until you leave the tab, for at most 30 minutes after your last request. Then the data leaves it |
+
+A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
+then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
+page in view, the screen can show the last picture for a moment after it opens.
+
+When the time of a session is over and the same person signs in again on this page, it opens the same collection with the
+same filter, or the same query text. After each other end of a session, the page forgets them. When the page says that
+another program changed the cookies of the app, the app removed them and ended the session: sign in again.
+
+**When somebody changes the rules inside a role**, each new request follows the new rules. Data that is already on the
+screen can stay there until the session ends or the page loads it again.
 
 A sign-out does not stop a save that has reached the database. The database completes it, and the page does not show the
 answer any more. When you signed out during a save, look at the record after the next sign-in.

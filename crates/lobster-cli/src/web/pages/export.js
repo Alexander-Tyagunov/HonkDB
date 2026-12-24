@@ -10,8 +10,10 @@ const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "J
 function download(content, name) {
   const address = URL.createObjectURL(content);
   make("a", { href: address, download: name }).click();
-  // The browser reads the address after this function ends.
-  setTimeout(() => URL.revokeObjectURL(address), 60_000);
+  // The browser reads the address after this function ends. The file must not outlive the data of the page.
+  const forget = () => URL.revokeObjectURL(address);
+  setTimeout(forget, 60_000);
+  addEventListener("lobster-cleared", forget, { once: true });
 }
 
 /** Exports all rows of a query. `name` is a start for the name of the file. */

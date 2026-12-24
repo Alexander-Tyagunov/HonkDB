@@ -433,14 +433,16 @@ test("the picture of the first page stops, and it leaves with the page", async (
   assert.equal(await page.run(() => window.canvas.getContext("webgl2").isContextLost()), true);
 });
 
-test("after a session ends, the same person comes back to the same place", async () => {
+test("WEB-07: after the time of a session, only the same person comes back to the same place", async () => {
   const page = await open("orders");
-  const endSession = () => page.run(async () => {
+  const endSession = (minutes = 31) => page.run(async (minutes) => {
     const { call } = await import("/session.js");
     // The server forgets the session, as after 30 minutes.
     await call("/api/sign-out");
+    const now = Date.now;
+    Date.now = () => now() + minutes * 60_000;
     await call("/api/me").catch(() => {});
-  });
+  }, minutes);
   await filter(page, "total > 300");
   await expect(page, () => document.querySelector("#count").textContent !== "31,500 records", true);
   const count = await page.text("#count");
@@ -460,9 +462,26 @@ test("after a session ends, the same person comes back to the same place", async
   await page.wait("#query");
   await expect(page, () => document.querySelector("#query").value, "orders | take 3");
 
-  // Another person does not see where the first one was.
+  // The text can have data, so no page shows it before the sign-in.
   await endSession();
+  await page.wait("#name");
+  const shown = await page.run(() => [document.documentElement.outerHTML, document.title, location.href,
+    JSON.stringify(history.state), document.querySelector("#name").value].join(" "));
+  assert.ok(!shown.includes("take 3") && !shown.includes("anna"), shown);
+  // Another person does not see where the first one was, and the first one does not come back there later.
   await page.signIn("bo");
+  await page.wait(".grid-row:not(.waiting)");
+  assert.equal(await page.text("#title"), "customers");
+  await endSession();
+  await page.signIn("anna");
+  await page.wait(".grid-row:not(.waiting)");
+  assert.equal(await page.text("#title"), "customers");
+
+  // The session ends before its time, for example because the account is gone.
+  await page.click(".side button:nth-of-type(2)");
+  await page.type("#query", "orders | take 3");
+  await endSession(0);
+  await page.signIn("anna");
   await page.wait(".grid-row:not(.waiting)");
   assert.equal(await page.text("#title"), "customers");
 });

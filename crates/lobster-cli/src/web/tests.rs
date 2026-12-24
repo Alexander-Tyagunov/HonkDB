@@ -21,6 +21,7 @@ use tokio::task::JoinSet;
 use self::dir::Dir;
 use super::accounts::{self, Accounts};
 use super::api::App;
+use super::clock::Hands;
 use super::guard::Site;
 use super::identity::{SOCKET, Server};
 use super::memory::Memory;
@@ -34,6 +35,7 @@ use crate::token::{self, hex};
 mod answers;
 #[path = "../../tests/common/dir.rs"]
 mod dir;
+mod ends;
 mod files;
 mod identity;
 mod requests;
@@ -51,6 +53,10 @@ struct Web {
     dir: Dir,
     db: PathBuf,
     app_accounts: Accounts,
+    /// The database that the server has open. The owner changes it without the web.
+    database: Database,
+    /// The clock of the web server.
+    hands: Hands,
     /// The database server answers a new connection after this number of milliseconds.
     delay: Arc<AtomicU32>,
     false_answer: Arc<FalseAnswer>,
@@ -127,6 +133,7 @@ impl Web {
         let mut tasks = JoinSet::new();
         let (send, ready) = tokio::sync::oneshot::channel();
         let behind = dir.join("server");
+        let database = db.clone();
         tasks.spawn(crate::serve::run_for_test(db, path.clone(), behind.clone(), send));
         ready.await.unwrap();
         let socket = dir.join("run");
@@ -139,12 +146,23 @@ impl Web {
         let port = ports.port();
         let upstream = Upstream::new(Server::socket(socket).unwrap());
         let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(256 << 20));
-        let app = App::new(site, Accounts::of(&path), upstream, memory, Files::new(program));
+        let (files, hands) = (Files::new(program), Hands::running());
+        let app = App::new(site, Accounts::of(&path), upstream, memory, files, hands.clock());
         tasks.spawn(async move {
             serve(ports, None, app, std::future::pending()).await.unwrap();
         });
         let app_accounts = Accounts::of(&path);
-        Self { port, app_accounts, dir, db: path, delay, false_answer, _tasks: tasks }
+        Self {
+            port,
+            app_accounts,
+            database,
+            hands,
+            dir,
+            db: path,
+            delay,
+            false_answer,
+            _tasks: tasks,
+        }
     }
 
     fn origin(&self) -> String {

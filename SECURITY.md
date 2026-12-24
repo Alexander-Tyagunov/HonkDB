@@ -87,8 +87,13 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   The proof ends after 15 minutes, and the page then needs a new one. The server looks at the session again directly
   before a request goes to the database and before data goes out, so a slow request does not outlive its session.
 - **The end of a session clears all its tabs.** A sign-out, a new password and the end of a session reach the other tabs of
-  the browser at once. A page that nobody touches asks the server each minute if its session is over, which does not make
-  the session longer. An answer that arrives after the end, such as a preview or an export, goes to no screen and no file.
+  the browser at once. A page that somebody sees asks the server each minute about its session, account, role and token,
+  which does not make the session longer. An answer that arrives after the end, such as a preview or an export, goes to no
+  screen and no file.
+- **A page out of sight covers its data**, and shows it again only after the server confirms the session. An error or no
+  answer is not a confirmation.
+- **The time during sleep counts.** Two clocks measure each time limit of a session, and the earlier end wins. The wait
+  after wrong passwords uses only the clock that nobody can set.
 - **A page that loads again signs a random text** with a private key that no script can read. The browser made
   it at the sign-in, and it belongs to this address and port. Without the key, the person signs in again.
 - **Requests from other pages get an error.** `Origin` and `Host` must be exact, with the port. All requests
@@ -158,6 +163,12 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   one second.
 - A program on this computer can add a cookie again and again. A person then cannot stay signed in, but the program gets
   no data and no session.
+- A browser can stop a tab, and sleep stops all tabs. The data of a session that ended is then covered, but stays in the
+  memory of the browser until the tab runs again. The screen can show its last picture for a moment after a sleep.
+- When somebody changes the rules inside a role, each new request follows them. Data that is already on a screen can stay
+  there until the session ends.
+- A download that started before the end of its session continues.
+- On systems other than macOS and Linux, only the time of day counts a sleep of the computer.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files

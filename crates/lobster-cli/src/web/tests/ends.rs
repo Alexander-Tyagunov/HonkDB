@@ -1,0 +1,158 @@
+//! WEB-07, WEB-09: all that ends a session while its page is open and nobody touches it.
+
+use lobster_core::{Field, Role, Type};
+
+use super::*;
+
+const NIGHT: i64 = 13 * 60 * 60;
+
+impl Web {
+    /// What an open page asks. It has no proof with it, and is not a use of the session.
+    async fn check(&self, person: &Person) -> Answer {
+        self.post("/api/challenge", &format!("Cookie: {}\r\n", person.cookie), "{}").await
+    }
+
+    /// Changes the file of the tokens, as the owner could do it by hand.
+    fn change_tokens(&self, from: &str, to: &str) {
+        let file = self.dir.join("shop.lobster.tokens");
+        let old = fs::read_to_string(&file).unwrap();
+        let new = old.replacen(from, to, 1);
+        assert_ne!(old, new, "{old}");
+        // The server sees a new file by its number, also when the size and the time are the same.
+        let next = self.dir.join("next");
+        fs::write(&next, new).unwrap();
+        fs::set_permissions(&next, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::rename(next, file).unwrap();
+    }
+}
+
+/// The computer sleeps, or somebody sets its time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_night_ends_a_session_by_each_clock() {
+    let web = Web::start().await;
+    let now = Some(0);
+    for (steady, day) in [
+        (Some(NIGHT), Some(NIGHT)),
+        (Some(NIGHT), now),
+        (now, Some(NIGHT)),
+        (Some(NIGHT), Some(-NIGHT)),
+        (None, now),
+        (now, None),
+    ] {
+        web.hands.set(now, now);
+        let anna = web.sign_in("anna").await;
+        assert_eq!(web.check(&anna).await.status, 200);
+        web.hands.set(steady, day);
+        for path in ["/api/me", "/api/query", "/api/export", "/api/schema"] {
+            let answer = web.call(&anna, path, &json!({ "query": "items" })).await;
+            assert_eq!(answer.status, 401, "{path} {steady:?} {day:?}");
+        }
+        assert_eq!(web.check(&anna).await.status, 401, "{steady:?} {day:?}");
+        // The clock is good again, and the session stays over.
+        web.hands.set(now, now);
+        assert_eq!(web.check(&anna).await.status, 401, "{steady:?} {day:?}");
+    }
+}
+
+/// Each reason has the same answer, and ends the session for all requests.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_only_asks_sees_a_changed_account() {
+    let web = Web::start().await;
+    accounts::add(&web.db, "cleo", "read", 1, PASSWORD).unwrap();
+    accounts::add(&web.db, "dan", "read", 1, PASSWORD).unwrap();
+    let mut people = Vec::new();
+    for name in ["anna", "bo", "cleo", "dan"] {
+        let person = web.sign_in(name).await;
+        assert_eq!(web.check(&person).await.status, 200, "{name}");
+        people.push(person);
+    }
+    let [anna, bo, cleo, dan] = &people[..] else { panic!("four people") };
+
+    accounts::remove(&web.db, "anna").unwrap();
+    let account = web.check(anna).await;
+    token::remove(&web.db, "bo").unwrap();
+    let token = web.check(bo).await;
+    web.change_tokens(r#""name":"cleo","role":"read""#, r#""name":"cleo","role":"write""#);
+    let role = web.check(cleo).await;
+    let over = web.check(cleo).await;
+    assert_eq!(web.check(dan).await.status, 200, "nothing changed for this person");
+    web.change_tokens(r#""name":"dan","role":"read""#, r#""name":"dan","role":"admin""#);
+    let admin = web.check(dan).await;
+
+    for (kind, answer) in
+        [("account", &account), ("token", &token), ("role", &role), ("admin", &admin)]
+    {
+        assert_eq!((answer.status, &answer.body), (401, &over.body), "{kind}");
+        assert_eq!(answer.header("clear-site-data"), over.header("clear-site-data"), "{kind}");
+    }
+    web.change_tokens(r#""name":"cleo","role":"write""#, r#""name":"cleo","role":"read""#);
+    for person in &people {
+        assert!(!web.is_signed_in(person).await, "the session does not come back");
+    }
+}
+
+/// A database server that is busy or gone says nothing about the account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_of_the_database_server_ends_no_session() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    for (status, body, expected) in [
+        ("503 Service Unavailable", "", 503),
+        ("429 Too Many Requests", "", 429),
+        ("500 Internal Server Error", "", 500),
+        ("200 OK", "marker", 500),
+        ("200 OK", r#"{"token":{"role":"marker"}}"#, 500),
+        ("200 OK", r#"{"token":null}"#, 500),
+    ] {
+        web.answer_with(status, "", body);
+        let answer = web.check(&anna).await;
+        assert_eq!(answer.status, expected, "{status} {body}: {}", answer.body);
+        assert!(!answer.body.contains("challenge") && !answer.body.contains("marker"));
+        assert_eq!(answer.header("clear-site-data"), None, "the page keeps its key");
+    }
+    *web.false_answer.text.lock().unwrap() = None;
+    assert_eq!(web.check(&anna).await.status, 200);
+    assert!(web.is_signed_in(&anna).await);
+}
+
+/// WEB-17: the owner changes the rule of a role, and the name of the role stays. A new request
+/// follows the new rule at once. The page cannot see this change, so its session goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_follows_the_new_rule_of_a_role() {
+    let role = |rule: &str| vec![Role { name: "sales".into(), rule: rule.into() }];
+    let web = Web::start_of(program(), move |writer| {
+        let fields = vec![Field::new("name", Type::String), Field::new("region", Type::String)];
+        writer.create_collection("customers", fields)?;
+        for (name, region) in [("Ada", "north"), ("Bea", "south")] {
+            let record = json!({ "name": name, "region": region });
+            writer.insert_json("customers", record.as_object().unwrap())?;
+        }
+        writer.set_roles(role("write customers where region = \"north\""))
+    })
+    .await;
+    accounts::add(&web.db, "cleo", "sales", 1, PASSWORD).unwrap();
+    let cleo = web.sign_in("cleo").await;
+    let names = async || {
+        let query = json!({ "query": "customers | select name" });
+        web.call(&cleo, "/api/query", &query).await.json()["rows"].clone()
+    };
+    let insert = async |region: &str| {
+        let record = json!({ "name": "new", "region": region });
+        let insert = json!({ "op": "insert", "collection": "customers", "record": record });
+        web.call(&cleo, "/api/write", &json!({ "changes": [insert], "dry_run": true })).await.status
+    };
+    assert_eq!(names().await, json!([["Ada"]]));
+    assert_eq!(insert("north").await, 200);
+
+    web.database
+        .change(move |writer| writer.set_roles(role("read customers where region = \"south\"")))
+        .unwrap();
+    assert_eq!(names().await, json!([["Bea"]]));
+    for region in ["north", "south"] {
+        assert_eq!(insert(region).await, 403, "{region}");
+    }
+    let export = json!({ "query": "customers | select name", "kind": "csv", "name": "x" });
+    let file = web.call(&cleo, "/api/export", &export).await;
+    assert_eq!((file.status, &file.body[..]), (200, "name\nBea\n"));
+    assert_eq!(web.check(&cleo).await.status, 200, "the name of the role is the same");
+}

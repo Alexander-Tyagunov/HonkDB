@@ -7,8 +7,19 @@ const ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
 const RENEW = 13 * 60 * 1000;
 // A page that nobody touches asks this often if its session is over.
 const LOOK_AGAIN = 60 * 1000;
+const TICK = 5000;
+// Without a confirmation for this time, the page covers its data.
+const MOST = LOOK_AGAIN + 2 * TICK;
+// A check without an answer in this time has failed.
+const ANSWER_TIME = 5000;
+// After failed checks for this time, the data leaves the page. Until then, an unsaved edit stays.
+const GIVE_UP = 5 * 60 * 1000;
+// The server ends a session after this time without a request.
+const IDLE = 30 * 60 * 1000;
+// It ends a session after this time in all cases.
+const LONGEST = 12 * 60 * 60 * 1000;
 let proof = "";
-let proofStart = 0;
+let proofStart = null;
 let renewal = null;
 /** The key during a sign-out that the server did not confirm yet. */
 let leaving = null;
@@ -16,8 +27,16 @@ let leaving = null;
 let isEnding = false;
 /** Stops with the session. An answer for an earlier session never reaches a screen. */
 let current = new AbortController();
-/** The last time that the server knew this session. */
-let known = 0;
+/** When the page sent the last request that confirmed this session, or null without data on the page. */
+let known = null;
+/** The same for the last request that the server counts as a use. */
+let used = null;
+/** When the person signed in, if it was on this page. */
+let started = null;
+/** The first failed check after the last confirmation. */
+let failing = null;
+let checking = null;
+let isCovered = false;
 /** All tabs of this address. They share one session, so its end must reach each of them. */
 const tabs = new BroadcastChannel("lobster-session");
 let isLost = false;
@@ -34,6 +53,17 @@ export class Failure extends Error {
     this.start = answer?.error?.start;
     this.end = answer?.error?.end;
   }
+}
+
+/** The time on two clocks. The first one can stand still while the computer sleeps, and a person can set the second one. */
+const clocks = () => [performance.now(), Date.now()];
+
+/** The time since `start`. The larger one counts, and after a step back of the time of day nobody knows it. */
+function age(start) {
+  if (!start) return Infinity;
+  const now = clocks();
+  const [steady, day] = now.map((time, i) => time - start[i]);
+  return day < steady - TICK ? Infinity : Math.max(steady, day);
 }
 
 /** The server is gone. The page sends nothing more: another program can have the port now. */
@@ -128,8 +158,9 @@ export class Requests {
 }
 
 async function ask(path, body, signal, kind, session) {
-  if (performance.now() - proofStart > RENEW) await resume();
+  if (age(proofStart) > RENEW) await resume();
   let content;
+  let asked = clocks();
   try {
     checkOpen(session);
     content = await read(path, body, signal, kind, session);
@@ -140,49 +171,145 @@ async function ask(path, body, signal, kind, session) {
     const isBack = await resume();
     checkOpen(session);
     if (!isBack) {
-      if (!isEnding) dispatchEvent(new CustomEvent("lobster-signed-out", { detail: error }));
+      if (!isEnding) tellEnd(error);
       throw error;
     }
+    asked = clocks();
     content = await read(path, body, signal, kind, session);
   }
-  known = performance.now();
+  if (known) used = asked;
+  confirm(asked);
+  tabs.postMessage({ alive: asked[1], isUse: true });
   return content;
+}
+
+/** The server gives no reason for the end. Only the page can know that the time was over, and not the account. */
+function tellEnd(error) {
+  const isByTime = age(used) >= IDLE || Boolean(started && age(started) >= LONGEST);
+  dispatchEvent(new CustomEvent("lobster-signed-out", { detail: { error, isByTime } }));
+}
+
+/** The server knew the session, for a request from the time `asked`. The answer can be much later. */
+function confirm(asked) {
+  if (!known || asked[0] < known[0]) return;
+  known = asked;
+  failing = null;
 }
 
 /** Drops all that runs for the session of this page. */
 function stopSession() {
   current.abort();
   current = new AbortController();
-  renewal = null;
+  renewal = known = used = started = failing = null;
 }
 
 tabs.onmessage = ({ data }) => {
-  if (data === "alive") known = performance.now();
-  if (data === "alive" || isEnding) return;
+  if (data.alive) {
+    // A tab that was frozen gets old messages.
+    const late = Date.now() - data.alive;
+    if (!known || late < 0 || late > ANSWER_TIME) return;
+    const asked = [performance.now() - late, data.alive];
+    if (data.isUse) used = asked;
+    confirm(asked);
+    return;
+  }
+  if (isEnding) return;
   stopSession();
   proof = "";
   dispatchEvent(new CustomEvent("lobster-other-tab", { detail: data }));
 };
 
+/** Hides the data until the server confirms the session. The data and unsaved edits stay behind it. */
+export function cover(text = "Checking your session") {
+  if (!known) return;
+  isCovered = true;
+  dispatchEvent(new CustomEvent("lobster-cover", { detail: text }));
+}
+
+/** Use this only for a page without data. After a confirmation, this module does it. */
+export function uncover() {
+  isCovered = false;
+  dispatchEvent(new CustomEvent("lobster-cover", { detail: null }));
+}
+
+/** Nobody confirms the session, so its data must leave the page. The key stays for a new try. */
+function drop() {
+  stopSession();
+  proof = "";
+  dispatchEvent(new CustomEvent("lobster-unconfirmed"));
+}
+
 /**
  * Asks if the session is over, so that its data does not stay on a page that nobody touches. The
  * server does not count this as a use. One tab asks for all of them.
  */
-async function look() {
-  if (!proof || isLost || isEnding) return;
-  const session = current.signal;
-  try {
-    await read("/api/challenge", {});
-    known = performance.now();
-    tabs.postMessage("alive");
-  } catch (error) {
-    if (session.aborted || error.status !== 401) return;
-    dispatchEvent(new CustomEvent("lobster-signed-out", { detail: error }));
-  }
+function check() {
+  if (!known || checking) return;
+  const mine = look().finally(() => checking === mine && (checking = null));
+  checking = mine;
 }
-setInterval(() => performance.now() - known > LOOK_AGAIN * 0.9 && look(), LOOK_AGAIN);
-document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && look());
-addEventListener("pageshow", ({ persisted }) => persisted && look());
+
+async function look() {
+  const session = current.signal;
+  let asked;
+  try {
+    do {
+      asked = clocks();
+      await read("/api/challenge", {}, AbortSignal.timeout(ANSWER_TIME));
+      // The computer can sleep before the answer is here. Then the answer says nothing about now.
+    } while (age(asked) > ANSWER_TIME);
+  } catch (error) {
+    if (session.aborted) return;
+    if (error.status === 401) {
+      tellEnd(error);
+    } else if (!isLost) {
+      failing ??= clocks();
+      cover("The server does not confirm your session. This page asks again.");
+    } else if (isCovered) {
+      drop();
+    }
+    return;
+  }
+  confirm(asked);
+  tabs.postMessage({ alive: asked[1] });
+  if (isCovered && isSeen()) uncover();
+}
+
+/** A page with the focus is in use, also when the browser still calls it hidden. */
+export function isSeen() {
+  return document.visibilityState === "visible" || document.hasFocus();
+}
+
+/** Somebody comes back to the page. */
+function comeBack() {
+  cover();
+  if (isLost && known) drop();
+  else check();
+}
+
+setInterval(() => {
+  if (!known) return;
+  if (isLost) {
+    // The page behind the message stays for a person who copies an edit, but not longer than a session.
+    if (isCovered || age(used) > IDLE) drop();
+    return;
+  }
+  if (failing && age(failing) > GIVE_UP) return drop();
+  if (age(known) > MOST) cover();
+  if (age(known) > LOOK_AGAIN || (isCovered && isSeen())) check();
+}, TICK);
+
+// The cover comes when the page goes out of sight, so the first picture after a return has no data.
+document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? comeBack() : cover()));
+document.addEventListener("freeze", () => cover());
+addEventListener("pagehide", () => cover());
+document.addEventListener("resume", comeBack);
+addEventListener("pageshow", ({ persisted }) => persisted && comeBack());
+// The browser can miss the event of a return, or send it late.
+const notice = () => known && (isCovered || age(known) > LOOK_AGAIN) && comeBack();
+addEventListener("focus", notice);
+addEventListener("pointerdown", notice, true);
+addEventListener("keydown", notice, true);
 
 /** Gets a new proof for the session. Returns false when the person must sign in. */
 export function resume() {
@@ -201,8 +328,12 @@ async function renew() {
     if (!key) return false;
     const text = new TextEncoder().encode(`${PURPOSE}\n${location.origin}\n${challenge}`);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, text);
+    const asked = clocks();
     ({ proof } = await read("/api/resume", { challenge, signature: hex(signature) }, undefined, "json", session));
-    known = proofStart = performance.now();
+    proofStart = asked;
+    // During a sign-out, there is no data on the page.
+    if (!isEnding) known ??= used ??= asked;
+    confirm(asked);
     return true;
   } catch (error) {
     // The person must know why the session ended when another program changed the cookies.
@@ -223,9 +354,10 @@ export async function signIn(name, password) {
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
   await stored((keys) => keys.put(pair.privateKey, "browser"), "readwrite");
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const asked = clocks();
   const answer = await read("/api/sign-in", { name, password, browser });
   proof = answer.proof;
-  known = proofStart = performance.now();
+  known = used = started = proofStart = asked;
   // The cookie of another person can be new now, so no tab may go on with the data of the last one.
   tabs.postMessage("started");
   return answer.name;
@@ -265,8 +397,8 @@ export async function forget() {
 }
 
 /** The session is over on the server. This tells all tabs at once. */
-export function endAll() {
-  tabs.postMessage("ended");
+export function endAll(isByTime = false) {
+  tabs.postMessage(isByTime ? "expired" : "ended");
   return forget();
 }
 
