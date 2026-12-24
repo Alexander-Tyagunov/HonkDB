@@ -87,7 +87,12 @@ it for the answer to its next request. `Lobster-Request-Check` finds this:
 
 A client that sent a value MUST compare it. When the value is missing or different, the client cannot know that the answer is for this
 request. A server from before the first release can also be the reason, and an error of an SDK can say so. The client closes the connection and does not use the answer. It can send a read again one time, on a new
-connection. For a write, it reports that the result is unknown.
+connection. For a write without an `Idempotency-Key`, it reports that the result is unknown.
+
+**A write with an `Idempotency-Key`** is the exception. An SDK can send it again on a new connection, with the same key, exactly the same bytes and a new
+value of `Lobster-Request-Check`, before the [time of the key](#the-key-for-a-safe-write) ends. It MUST NOT do this when `idempotency` in `/v1/info` is `null` or missing, which is so for
+a database with the first file format. The answer to the repeated write then counts, when its value is right: a 200 means that the write is saved one time.
+An error [tells only about the second try](#the-key-for-a-safe-write), so without a 200 the result stays unknown.
 
 ## Tokens
 
