@@ -5,7 +5,10 @@
 mod common;
 
 use common::TestDb;
-use lobster_core::{Field, Params, QueryOptions, Type, Value, Zone};
+use lobster_core::{
+    Check, Computed, Database, Field, Params, QueryOptions, Role, Schedule, Trigger, Type, Value,
+    Writer, Zone,
+};
 use serde_json::{Map, Value as Json};
 
 /// Other programs found errors with these.
@@ -115,6 +118,57 @@ fn a_query_can_have_a_number_with_an_exponent() {
         test.error(&format!("parts | where {wrong}"));
     }
     test.error("parts | take 1e1");
+}
+
+/// Release 0.1.0 cannot read such a rule, so the file must name the feature.
+#[test]
+fn a_saved_rule_with_an_exponent_needs_a_feature() {
+    type Save = fn(&mut Writer<'_>, &str) -> lobster_core::Result<()>;
+    let saves: [(&str, Save); 6] = [
+        ("check", |w, number| {
+            let condition = format!("n < {number} and name != \"1e5\"");
+            w.set_checks("parts", vec![Check { condition, message: None }])
+        }),
+        ("computed", |w, number| {
+            let expression = format!("n * {number}");
+            w.set_computed("parts", vec![Computed { name: "more".into(), expression }])
+        }),
+        ("default", |w, number| {
+            let default_expression = Some(format!("n * {number}"));
+            let more = Field { default_expression, ..Field::new("more", Type::Float) };
+            w.create_collection("others", vec![Field::new("n", Type::Float), more])
+        }),
+        ("trigger", |w, number| {
+            let rule = format!("on insert when n > {number} do insert log {{ n: 1 }}");
+            w.set_triggers("parts", vec![Trigger { name: "note".into(), rule }])
+        }),
+        ("schedule", |w, number| {
+            let rule = format!("every day at 09:00 do delete parts where n > {number}");
+            w.set_schedules(vec![Schedule { name: "clean".into(), rule }])
+        }),
+        ("role", |w, number| {
+            let rule = format!("read parts where n < {number}");
+            w.set_roles(vec![Role { name: "sales".into(), rule }])
+        }),
+    ];
+    for (name, save) in saves {
+        for (number, is_needed) in [("1500.5", false), ("1.5e300", true)] {
+            let test = TestDb::new(&format!("floats-{name}-{is_needed}"));
+            let mut w = test.db.write().unwrap();
+            let fields = vec![Field::new("n", Type::Float), Field::new("name", Type::String)];
+            w.create_collection("parts", fields).unwrap();
+            w.create_collection("log", vec![Field::new("n", Type::Int)]).unwrap();
+            save(&mut w, number).unwrap_or_else(|error| panic!("{name}: {error}"));
+            w.commit().unwrap();
+            // The first two pages of the file have the names of its features.
+            let copy = test.path("copy.lobster");
+            test.db.backup(&copy).unwrap();
+            let file = std::fs::read(&copy).unwrap();
+            let start = String::from_utf8_lossy(&file[..8192]).into_owned();
+            assert_eq!(start.contains("query_exponents"), is_needed, "{name} {number}");
+            Database::open(&copy).unwrap().check().unwrap();
+        }
+    }
 }
 
 /// A number in the text of a query is a decimal first. From about nine million, that has more

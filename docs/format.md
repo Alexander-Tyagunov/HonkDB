@@ -53,6 +53,7 @@ would lose the last commit.
 | `triggers` | writes that follow a write |
 | `schedules` | writes at planned times |
 | `roles` | which records a client can read and write |
+| `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
 
 ## Versions
@@ -227,8 +228,8 @@ microseconds.
 `read products; write orders where owner = me()`. It needs the feature `roles`, because an older program
 would show all records. A file with a rule that is not valid does not open.
 
-A saved rule or expression can have a number with an exponent, such as `1.5e-7`, from LobsterDB 0.2.0. For 0.1.0, such a rule is not valid, so
-it needs 0.2.0. No feature in the header shows this.
+A saved rule or expression can have a number with an exponent, such as `1.5e-7`. It needs the feature
+`query_exponents`, because LobsterDB 0.1.0 cannot read it. The feature stays when the rule is gone.
 
 `zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
 the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so

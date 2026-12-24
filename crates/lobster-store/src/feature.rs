@@ -43,13 +43,15 @@ pub enum Feature {
     Roles,
     /// Answers to writes that a client can repeat.
     SavedAnswers,
+    /// Saved rules with a number such as `1e-7`, which release 0.1.0 cannot read.
+    QueryExponents,
     /// All pages are encrypted. Only the envelope of such a file has this feature, see
     /// [`crate::envelope`].
     Encryption,
 }
 
 impl Feature {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -66,6 +68,7 @@ impl Feature {
         Self::Schedules,
         Self::Roles,
         Self::SavedAnswers,
+        Self::QueryExponents,
         Self::Encryption,
     ];
 
@@ -88,6 +91,7 @@ impl Feature {
             Self::Schedules => "schedules",
             Self::Roles => "roles",
             Self::SavedAnswers => "saved_answers",
+            Self::QueryExponents => "query_exponents",
             Self::Encryption => "encryption",
         }
     }
