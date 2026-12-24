@@ -17,6 +17,7 @@ path = "src/main.rs"
 lobster-core.workspace = true
 lobster-import.workspace = true
 anyhow.workspace = true
+argon2.workspace = true
 clap.workspace = true
 aws-lc-rs.workspace = true
 zeroize.workspace = true
@@ -28,7 +29,8 @@ rustls.workspace = true
 rustyline.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+# `lobster web` reads uploaded files in a process of their own.
+tokio = { workspace = true, features = ["process"] }
 tokio-rustls.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -38,6 +40,12 @@ rustix.workspace = true
 # A test can stop the clock.
 tokio = { workspace = true, features = ["test-util"] }
 rcgen.workspace = true
+# A test makes Excel files that attack the reader.
+zip.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+# A test types a password at a terminal.
+rustix = { workspace = true, features = ["pty"] }
 
 [lints]
 workspace = true

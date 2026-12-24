@@ -1,0 +1,256 @@
+// The records of one collection: a filter, a table, and one open record at the side.
+
+import { call } from "./session.js";
+import { button, icon, make, mayLeave, plural, showError } from "./ui.js";
+import { Grid } from "./grid.js";
+import { Rows } from "./rows.js";
+import { changesOf } from "./history.js";
+import { askExport } from "./export.js";
+import { Editor } from "./edit.js";
+import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
+
+const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
+const RELOAD = "Loads the records again. While other people save changes, rows can come from different times.";
+
+/** A condition that works for this collection. */
+function example(columns) {
+  for (const { name, type } of columns.slice(1)) {
+    if (isNumber(type)) return `Try ${name} > 100`;
+    if (type === "date") return `Try ${name} >= today() - 30`;
+  }
+  return "Try id > 100";
+}
+
+/** The fields to ask for, and the columns that show them. A link also needs the name of its record. */
+async function plan(schema, collection, open) {
+  const columns = await schema.columns(collection);
+  const fields = columns.map(({ name }) => name);
+  const shown = await Promise.all(columns.map(async ({ name, type }, i) => {
+    const text = (row) => show(row[i], type, schema.zone);
+    const target = linkTarget(type);
+    if (!target) return { name, type, text };
+    const nameField = await schema.nameField(target).catch(() => null);
+    return { name, type, target, nameField, at: i };
+  }));
+  for (const column of shown) {
+    if (!column.target) continue;
+    const { target, nameField, at } = column;
+    const place = nameField ? fields.push(`${column.name}.${nameField}`) - 1 : -1;
+    column.text = (row) => row[at] === null ? "" : row[place] || `${target} ${row[at]}`;
+    column.onLink = (row) => row[at] !== null && open(target, row[at]);
+  }
+  return { columns: shown, select: fields.join(", ") };
+}
+
+export class Records {
+  #filter = "";
+  #sort = null;
+  #rows = null;
+  #turn = 0;
+  #editor = null;
+
+  /** `go` opens other screens: `go.record(collection, id)` and `go.query(text)`. */
+  constructor(schema, collection, go, filter = "") {
+    this.#filter = filter;
+    this.schema = schema;
+    this.collection = collection;
+    this.go = go;
+    this.grid = new Grid(`Records of ${collection}`);
+    this.grid.onOpen = async (row) => {
+      if (await mayLeave()) this.open(row[0]);
+    };
+    this.grid.onSort = (name) => this.#sortBy(name);
+    this.input = make("input", { id: "filter", type: "text", spellcheck: false, autocomplete: "off",
+      title: FILTER, value: filter });
+    this.input.setAttribute("autocapitalize", "off");
+    this.count = make("span", { id: "count", className: "note" });
+    this.count.setAttribute("role", "status");
+    this.error = make("p", { className: "problem", hidden: true });
+    this.error.setAttribute("role", "alert");
+    this.all = button({ text: "Show all" }, () => {
+      this.input.value = "";
+      this.#apply();
+    });
+    this.all.hidden = true;
+    this.stale = make("p", { className: "stale", hidden: true },
+      "Somebody changed the data while you read this list. Its rows can come from different times.",
+      button({ name: "reload", text: "Load it again", look: "quiet" }, () => this.load(true)));
+    this.stale.setAttribute("role", "status");
+    const line = make("form", { className: "filter" },
+      make("label", { htmlFor: "filter", className: "note", textContent: "Show where" }), this.input,
+      make("button", { className: "quiet", title: FILTER }, icon("funnel"), "Filter"), this.all,
+      button({ name: "terminal", text: "Edit as query", title: "Opens this list as a query that you can change." },
+        () => go.query(this.query)),
+      button({ name: "export", title: "Export these records as a file" },
+        () => askExport(this.query, this.collection)),
+      button({ name: "reload", title: RELOAD }, () => this.load(true)), this.count);
+    if (schema.canWrite(collection)) {
+      line.append(button({ name: "plus", text: "Add a record", look: "main", id: "add" }, async () => {
+        if (await mayLeave()) this.#edit(null);
+      }));
+    }
+    line.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.#apply();
+    });
+    this.panel = make("aside", { className: "panel", hidden: true });
+    this.element = make("section", { className: "records" }, line, this.error, this.stale,
+      make("div", { className: "split" }, this.grid.element, this.panel));
+  }
+
+  /** The list as a query. The filter has its own lines, so it cannot hide the stages after it. */
+  get query() {
+    let query = this.collection;
+    if (this.#filter) query += `\n| where ${this.#filter}\n`;
+    if (this.#sort) {
+      const { name, isDown } = this.#sort;
+      query += `${this.#filter ? "" : " "}| sort ${isDown ? "-" : ""}${name}${name === "id" ? "" : ", id"}`;
+    }
+    return query;
+  }
+
+  /** What a person needs to come back to this screen. It has no data. */
+  get place() {
+    return { screen: "records", collection: this.collection, filter: this.#filter };
+  }
+
+  #apply() {
+    const [filter, before] = [this.input.value.trim(), this.#filter];
+    this.#filter = filter;
+    this.load().then((isShown) => {
+      // The list still has the rows of the earlier filter.
+      if (isShown === false) this.#filter = before;
+    });
+  }
+
+  #sortBy(name) {
+    const before = this.#sort;
+    if (before?.name !== name) this.#sort = { name, isDown: false };
+    else this.#sort = before.isDown ? null : { name, isDown: true };
+    this.load().then((isShown) => {
+      if (isShown === false) this.#sort = before;
+    });
+  }
+
+  /** Reads the list. Returns false after an error, and nothing when a newer list replaced this one. */
+  async load(keep = false) {
+    const turn = ++this.#turn;
+    this.element.setAttribute("aria-busy", "true");
+    let rows;
+    try {
+      const open = (collection, id) => this.go.record(collection, id);
+      const { columns, select } = await plan(this.schema, this.collection, open);
+      if (turn !== this.#turn) return undefined;
+      this.input.placeholder = example(columns);
+      this.#rows?.stop();
+      rows = this.#rows = new Rows(this.query, select);
+      rows.onError = (error) => showError(this.error, error);
+      this.stale.hidden = true;
+      rows.onStale = () => (this.stale.hidden = turn !== this.#turn);
+      await rows.start();
+      if (turn !== this.#turn) return undefined;
+      this.grid.show(columns, rows, { sorted: this.#sort, keep });
+      this.all.hidden = !this.#filter;
+      this.count.textContent = plural(rows.length, "record");
+      showError(this.error, null);
+      return true;
+    } catch (error) {
+      if (turn !== this.#turn) return undefined;
+      showError(this.error, error);
+      return false;
+    } finally {
+      if (turn === this.#turn) this.element.removeAttribute("aria-busy");
+    }
+  }
+
+  /** Shows one record at the side. */
+  async open(id) {
+    this.#editor?.stop();
+    this.#editor = null;
+    this.shown = id;
+    const open = (collection, other) => this.go.record(collection, other);
+    const close = button({ name: "close", title: "Close" }, () => this.close());
+    const title = make("h2", { textContent: `${this.collection} ${id}` });
+    const head = make("header", {}, title, close);
+    let content;
+    try {
+      const { columns, select } = await plan(this.schema, this.collection, open);
+      const query = `${this.collection} | where id = $id | select ${select}`;
+      const answer = await call("/api/query", { query, params: { id: idOf(id) } });
+      const [row] = answer.rows;
+      const types = columnsOf(answer);
+      content = row
+        ? make("dl", {}, ...columns.flatMap((column, i) => field(column, types[i].type, row)))
+        : make("p", { textContent: "This record does not exist, or your role does not show it." });
+    } catch (error) {
+      content = make("p", { className: "problem" });
+      showError(content, error);
+    }
+    if (this.shown !== id) return;
+    if (content.matches("dl") && this.schema.canWrite(this.collection)) {
+      title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id)));
+    }
+    this.panel.replaceChildren(head, content);
+    this.panel.hidden = false;
+    // The changes can take longer, and the record does not wait for them.
+    const changes = await changesOf(this.collection, id, this.schema, open, async () => {
+      await this.go.changed();
+      if (this.shown === id) await this.open(id);
+    }).catch(() => null);
+    if (changes && this.shown === id && content.isConnected) this.panel.append(changes);
+  }
+
+  /** Shows the form for a record, or for a new one without an `id`. */
+  async #edit(id) {
+    this.#editor?.stop();
+    this.#editor = null;
+    const mark = (this.shown = id ?? "new");
+    const done = async (next, isSaved) => {
+      this.#editor = null;
+      if (isSaved) await this.go.changed();
+      if (this.shown !== mark) return;
+      if (next === null) this.close();
+      else await this.open(next);
+    };
+    const title = make("h2", { textContent: id === null ? `New in ${this.collection}` : `${this.collection} ${id}` });
+    let content;
+    try {
+      const editor = await Editor.open(this.schema, this.collection, id, done);
+      // The person opened another record while this one came.
+      if (this.shown !== mark) return;
+      this.#editor = editor;
+      content = editor?.element ?? make("p", { textContent: "This record does not exist any more." });
+    } catch (error) {
+      content = make("p", { className: "problem" });
+      showError(content, error);
+    }
+    if (this.shown !== mark) return;
+    this.panel.replaceChildren(make("header", {}, title), content);
+    this.panel.hidden = false;
+    this.panel.querySelector(":is(input, select, textarea)")?.focus();
+  }
+
+  close() {
+    this.shown = null;
+    this.panel.hidden = true;
+    this.grid.element.focus();
+  }
+
+  stop() {
+    this.#editor?.stop();
+    this.shown = null;
+    this.#turn++;
+    this.#rows?.stop();
+  }
+}
+
+/** The name and the value of one field in the panel. */
+function field(column, type, row) {
+  const text = column.text(row);
+  const name = make("dt", { title: type }, icon(typeIcon(type)), column.name);
+  if (!text) return [name, make("dd", { className: "note", textContent: "empty" })];
+  if (!column.onLink) return [name, make("dd", { textContent: text })];
+  const link = make("button", { type: "button", className: "link", textContent: text });
+  link.addEventListener("click", () => column.onLink(row));
+  return [name, make("dd", {}, link)];
+}

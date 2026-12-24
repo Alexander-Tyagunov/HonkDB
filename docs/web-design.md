@@ -1,0 +1,128 @@
+# The security design of the web app
+
+This page is for a review. `lobster web` uses only standard algorithms, from `aws-lc-rs` and from WebCrypto in the browser. It
+follows published designs. This page names them, and gives each difference with its reason.
+
+## The accounts file
+
+The design is password-based encryption as PBES2 in RFC 8018, with the authenticated encryption of RFC 5116.
+
+| Part | Choice | Source |
+| --- | --- | --- |
+| Key from the password | Argon2id, 64 MiB, 3 passes, 1 lane, a random salt of 128 bits | RFC 9106. Its second recommended option has the same memory and passes, with 4 lanes |
+| Encryption of the token | AES-256-GCM, a random nonce of 96 bits | NIST SP 800-38D |
+| Bound to the data | A fixed text, the format, the name and the version of the account | Associated data of RFC 5116 |
+| Random numbers | `SystemRandom` of `aws-lc-rs` | |
+
+Differences:
+
+- **AES-GCM in place of AES-CBC**, which PBES2 names. GCM also finds changes in the file.
+- **No separate hash of the password.** A successful decryption is the check. So there is only one value to attack, and the web
+  server cannot get a token without the password.
+- **Argon2id in place of PBKDF2**, which PBES2 names. It needs memory for each try, so special hardware helps an attacker
+  less. The crate `argon2` computes it, because `aws-lc-rs` does not have it.
+- **1 lane in place of 4.** The crate would compute 4 lanes one after another here, so they would help only an attacker.
+
+Each account stores its algorithm, memory, passes and lanes. The program refuses an account that asks for more than
+128 MiB, 10 passes or 4 lanes, so a changed file cannot use up the memory.
+
+Measured with a debug build on a Mac with other work running, where `argon2` itself was optimized:
+
+| Sign-ins at the same time | Median time | Slowest | Memory of `lobster web` |
+| --- | --- | --- | --- |
+| 1 | 0.11 s | 0.12 s | 79 MiB |
+| 8 from new browsers | 0.32 s | 0.43 s | 144 MiB |
+| 8 from known and 8 from new browsers | 0.33 s | 0.45 s | 273 MiB |
+
+At most 4 checks run at one time, so the memory does not grow with more sign-ins. The system does not take it back
+at once after the last check.
+
+Each password makes a new salt and thus a new key, so a key encrypts only one value. A nonce cannot repeat under it.
+
+## A new password
+
+It also replaces the token of the server:
+
+1. `DB.tokens` gets a second token with the same name, role and last day.
+2. `DB.web-accounts` changes in one step (a new file, `fsync`, rename). It has the new token under the new password.
+3. The old token goes away.
+
+After a stop before 2, the old password works. After a stop between 2 and 3, the new password works. In both cases there is one token
+too much, and the next sign-in of this person removes it. A lock of the operating system on `DB.web-accounts.lock` holds
+during 1 and 2. The system gives it back when the program ends, so a crash blocks no later change.
+
+## The session
+
+The session is a random cookie as in the OWASP Session Management Cheat Sheet. The second secret follows the idea of DPoP
+(RFC 9449): a request must come from the browser that signed in, and a copied cookie is not sufficient.
+
+1. At the sign-in, the browser makes a key pair for ECDSA P-256 with SHA-256. No script can export the private key. The public
+   key goes with the password.
+2. The answer has the cookie (`HttpOnly`, `SameSite=Strict`) and a *proof* of 256 random bits. The page keeps the proof in
+   its memory and sends it in the header `X-Lobster-Proof`. The server stores only the SHA-256 of both.
+3. After a reload, the memory is empty. The page gets a challenge of 256 random bits, signs it, and gets a new proof.
+
+The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
+time, for 30 seconds, in one session.
+
+| DPoP, RFC 9449 | Here | Reason |
+| --- | --- | --- |
+| The browser signs each request | It signs once for each load of the page and at least every 15 minutes, and then sends the proof | A script in the page could use the key in both designs. The proof is never in the storage. It can be stolen only from the memory of the page, or from the connection, which stays on this computer or has TLS |
+| The proof is a JWT with `typ`, `alg` and `jwk` | A fixed text without a choice of the algorithm | There is one algorithm, so no parser and no attack on `alg`. The key comes from the session and never from the request |
+| `htm` and `htu` name the method and the address | The origin only | The signature is good for one route, `/api/resume` |
+| `iat` and `jti` against a second use | A challenge from the server, one time and 30 s | It does the work of the `nonce` of section 8, and needs no equal clocks |
+| `ath` binds an access token | The challenge exists only in the session of the cookie | There is no access token in the browser |
+
+**This is weaker than DPoP if the proof itself leaks.** Somebody with the cookie and the proof can then send requests until the
+proof ends. With DPoP, a stolen signature works for one request only. These limits make the time short:
+
+- Each load of the page gets its own proof, and it works only with the cookie of its session.
+- A proof ends 15 minutes after its start. A use does not make it longer. The page gets a new one after 13 minutes, with a new
+  challenge, before its next request.
+- A new proof does not count as a use of the session, so a page that nobody touches still loses its session after 30 minutes.
+- The proof is only in the header of requests to the address of the page. It is never in an address or in the storage.
+
+## The end of a session
+
+1. The page removes the key from the storage of the browser, and keeps it only in its memory.
+2. It asks the server to end the session. The server removes the session with its token, and the browser its cookie.
+3. After the answer, the page forgets the key and the proof.
+
+If step 2 fails, the page says "You are not signed out yet". With the key in its memory it can get a new proof, so a new try
+also works after 15 minutes. The answer 401 means that the session was over before.
+
+A request can have two cookies with the name of the session. Then nobody knows which one is from the server. The answer
+removes the name for each path and domain that this address can have. If the proof belongs to one of the sessions, the
+server ends it, because its browser cannot use it any more. The answer has the code `cookies_changed`.
+
+## When the server is gone
+
+After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
+says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. One request can still go to
+another program: the first one after it took the port. It has the cookie and the proof of a session that ended with
+`lobster web`, and the content of the request.
+
+## The database server
+
+- A Unix socket: the system tells which user runs the other side, before the first byte.
+- TLS 1.3 with one exact certificate. This is the pinning of RFC 7858, section 4.2, with the complete certificate in
+  place of the hash of its key. `rustls` checks the signature of the handshake. There is no trust on first use.
+
+Each request has a new random value in `Lobster-Request-Check`, and the server repeats it in its answer. When the value is
+missing or different, `lobster web` closes the connection and does not use the answer. So a connection with one answer too many
+cannot show a person the data of another one. A read on a connection that was open before goes out one more time on a new
+connection. A write never does, and its result is then unknown.
+
+## Files
+
+A process of its own reads each uploaded file and writes each exported one. `lobster web` starts its own program for this, with
+an empty environment, and sets the limits before the program reads a byte. The parent does not trust the result: it accepts
+only changes to the collections of the recipe, and only to insert and update records, and to make a collection or an index.
+
+The browser sends the file again with each step. So no upload waits on the disk between two steps, and nobody must remove it
+later. The names of the files are in no path, no log and no process list.
+
+## A known browser
+
+After a sign-in, a browser gets a cookie with HMAC-SHA-256 over the name and a random number. It only selects the queue and the counter
+for wrong passwords, as in the OWASP page "Slow Down Online Guessing Attacks with Device Cookies". It gives no access.

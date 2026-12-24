@@ -1,0 +1,280 @@
+//! Files on their way to and from the process that reads and writes them, see [`super::files`].
+
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use http_body_util::BodyExt;
+use hyper::StatusCode;
+use hyper::body::{Body, Incoming};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::{Child, Command};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::{Instant, timeout, timeout_at};
+
+use super::api::{broken, not_valid};
+use super::files::{LIMITS, NO_LIMITS, Work};
+use super::route::{Reply, Step};
+use crate::names;
+use crate::token::{hex, random};
+
+/// The files of all people at one time, from the first byte of an upload to the last of an answer.
+const TURNS: usize = 4;
+/// The processes at one time. Each one can need a processor and much memory.
+const PROCESSES: usize = 2;
+const WAIT: Duration = Duration::from_secs(10);
+/// The clock for one process.
+const PROCESS_TIME: Duration = Duration::from_secs(90);
+/// The first line of an upload. It can have a recipe.
+const MOST_HEAD: usize = 1 << 20;
+/// The time for an upload, and one second more for each [`PER_SECOND`] bytes that arrived.
+const TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+const PER_SECOND: u64 = 512 << 10;
+/// The time without a new byte.
+const IDLE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+/// These bytes go to the disk together.
+const PART: usize = 256 << 10;
+const MOST_ERROR: u64 = 16 << 10;
+
+/// The places for files.
+pub struct Files {
+    /// This program, which runs again for each file.
+    program: PathBuf,
+    turns: Arc<Semaphore>,
+    processes: Arc<Semaphore>,
+    /// The people with a file on its way.
+    people: Arc<Mutex<HashSet<String>>>,
+}
+
+/// The place of one person. A person has at most one, so nobody can take the places of the others.
+pub struct Turn {
+    name: String,
+    people: Arc<Mutex<HashSet<String>>>,
+    _place: OwnedSemaphorePermit,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.people.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.name);
+    }
+}
+
+/// A process that ends together with this value.
+pub struct Running {
+    pub child: Child,
+    _place: OwnedSemaphorePermit,
+}
+
+impl Files {
+    pub fn new(program: PathBuf) -> Self {
+        Self {
+            program,
+            turns: Arc::new(Semaphore::new(TURNS)),
+            processes: Arc::new(Semaphore::new(PROCESSES)),
+            people: Arc::default(),
+        }
+    }
+
+    pub async fn enter(&self, name: &str) -> Step<Turn> {
+        let place = timeout(WAIT, Arc::clone(&self.turns).acquire_owned()).await;
+        let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
+        let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
+        if !people.insert(name.to_owned()) {
+            let message = "Another import or export of this account is not done yet. Wait for it.";
+            return Err(Reply::error(StatusCode::CONFLICT, message));
+        }
+        Ok(Turn { name: name.to_owned(), people: Arc::clone(&self.people), _place: place })
+    }
+
+    /// Starts the process. It gets nothing from this one but the two streams.
+    pub async fn start(&self, work: Work, input: Stdio, output: Stdio) -> Step<Running> {
+        let place = timeout(WAIT, Arc::clone(&self.processes).acquire_owned()).await;
+        let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
+        let mut command = Command::new(&self.program);
+        command.args(["web-file", work.name()]).env_clear().current_dir("/");
+        if work == Work::Write {
+            // The writer for Excel files keeps the rows in a file without a name.
+            command.env("TMPDIR", std::env::temp_dir());
+        }
+        command.stdin(input).stdout(output).stderr(Stdio::piped()).kill_on_drop(true);
+        let child = command.spawn();
+        let child =
+            child.map_err(|error| broken(&format!("cannot start the file process: {error}")))?;
+        Ok(Running { child, _place: place })
+    }
+
+    /// Runs the process on a file with a job, and returns what it wrote. An answer with more than
+    /// `most` bytes ends the process.
+    pub async fn read(&self, file: File, most: usize) -> Step<Vec<u8>> {
+        let mut running = self.start(Work::Read, file.into(), Stdio::piped()).await?;
+        let (Some(output), Some(errors)) =
+            (running.child.stdout.take(), running.child.stderr.take())
+        else {
+            return Err(broken("the file process has no output"));
+        };
+        let work = async {
+            // Both at the same time: a full pipe would stop the process.
+            let (output, errors) =
+                tokio::join!(take(output, most as u64 + 1), take(errors, MOST_ERROR));
+            let output = output?;
+            if output.len() > most {
+                return Ok((None, errors?, output));
+            }
+            io::Result::Ok((Some(running.child.wait().await?), errors?, output))
+        };
+        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow())?;
+        let (status, errors, output) =
+            done.map_err(|error| broken(&format!("the file process stopped: {error}")))?;
+        let Some(status) = status else {
+            let message = format!("The file has more than {} MiB of records.", most >> 20);
+            return Err(with_hint(&message, "Split it into smaller files."));
+        };
+        check(Work::Read, status, &errors)?;
+        Ok(output)
+    }
+}
+
+impl Running {
+    /// Waits for the end after the caller closed the input.
+    pub async fn end(mut self) -> Step<()> {
+        let Some(errors) = self.child.stderr.take() else {
+            return Err(broken("the file process has no output"));
+        };
+        let work =
+            async { io::Result::Ok((take(errors, MOST_ERROR).await?, self.child.wait().await?)) };
+        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow())?;
+        let (errors, status) =
+            done.map_err(|error| broken(&format!("the file process stopped: {error}")))?;
+        check(Work::Write, status, &errors)
+    }
+}
+
+async fn take(from: impl AsyncRead + Unpin, most: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    from.take(most).read_to_end(&mut bytes).await?;
+    Ok(bytes)
+}
+
+fn too_slow() -> Reply {
+    with_hint("The file needs too much time.", "Split it into smaller files.")
+}
+
+/// An error about the content of a file.
+pub fn with_hint(message: &str, hint: &str) -> Reply {
+    let body = json!({ "error": { "code": "file_refused", "message": message, "hint": hint } });
+    let reply = Reply::error(StatusCode::UNPROCESSABLE_ENTITY, message);
+    Reply { body: body.to_string().into(), ..reply }
+}
+
+/// The process explains its own errors. Without an explanation, the system stopped it, or the file
+/// broke its reader. The log gets no part of the file.
+fn check(work: Work, status: ExitStatus, errors: &[u8]) -> Step<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Explained {
+        message: String,
+        hint: Option<String>,
+    }
+    if status.success() {
+        return Ok(());
+    }
+    if status.code() == Some(NO_LIMITS.into()) {
+        return Err(broken("the file process stopped, because the system gave it no limits"));
+    }
+    match serde_json::from_slice::<Explained>(errors) {
+        Ok(error) => Err(with_hint(&error.message, error.hint.as_deref().unwrap_or_default())),
+        Err(_) => {
+            crate::log::error(&format!("the file process ended with {status}"));
+            Err(match work {
+                Work::Read => with_hint(
+                    "This file cannot be read.",
+                    "It can be damaged, or need too much memory.",
+                ),
+                Work::Write => with_hint(
+                    "The file cannot be written.",
+                    "It can be larger than 256 MiB. Export fewer records with a query.",
+                ),
+            })
+        }
+    }
+}
+
+/// Makes a file that only this process has. It has no name from here on, so nothing stays on the
+/// disk when the program ends, also when it is killed.
+pub fn unnamed_file() -> io::Result<File> {
+    let name = random::<16>().map_err(io::Error::other)?;
+    let path = std::env::temp_dir().join(format!("lobster-web-{}", hex(&name)));
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&path)?;
+    fs::remove_file(&path)?;
+    Ok(file)
+}
+
+/// Reads an upload: one line of JSON, and then the bytes of the file.
+pub async fn receive<T: DeserializeOwned>(mut body: Incoming) -> Step<(T, File)> {
+    let most = LIMITS.file;
+    let too_large = || {
+        let message = format!("A file can have at most {} MiB here.", most >> 20);
+        Reply::error(StatusCode::PAYLOAD_TOO_LARGE, &message)
+    };
+    if body.size_hint().lower() > most + MOST_HEAD as u64 {
+        return Err(too_large());
+    }
+    let late = |_| Reply::error(StatusCode::REQUEST_TIMEOUT, "The file did not arrive in time.");
+    let no_disk = |error: io::Error| broken(&format!("cannot store an upload: {error}"));
+    let (mut head, mut file) = (None, unnamed_file().map_err(no_disk)?);
+    let (mut part, mut size) = (Vec::new(), 0_u64);
+    let end = Instant::now() + TIME;
+    loop {
+        let limit = end + Duration::from_secs(size / PER_SECOND);
+        let frame = timeout_at(limit.min(Instant::now() + IDLE), body.frame()).await;
+        let Some(frame) = frame.map_err(late)? else { break };
+        let Ok(data) = frame.map_err(|_| not_valid())?.into_data() else { continue };
+        size += data.len() as u64;
+        if size > most + MOST_HEAD as u64 {
+            return Err(too_large());
+        }
+        part.extend_from_slice(&data);
+        if head.is_none() {
+            let Some(line) = part.iter().position(|byte| *byte == b'\n') else {
+                if part.len() > MOST_HEAD {
+                    return Err(not_valid());
+                }
+                continue;
+            };
+            let rest = part.split_off(line + 1);
+            names::check(&part).map_err(|_| not_valid())?;
+            head = Some(serde_json::from_slice(&part).map_err(|_| not_valid())?);
+            part = rest;
+        }
+        if part.len() >= PART {
+            (file, part) = store(file, part).await.map_err(no_disk)?;
+        }
+    }
+    let head = head.ok_or_else(not_valid)?;
+    let (file, _) = store(file, part).await.map_err(no_disk)?;
+    if file.metadata().map_err(no_disk)?.len() > most {
+        return Err(too_large());
+    }
+    Ok((head, file))
+}
+
+/// Writes in a thread that can wait for the disk, and returns the empty buffer.
+async fn store(mut file: File, mut part: Vec<u8>) -> io::Result<(File, Vec<u8>)> {
+    let task = tokio::task::spawn_blocking(move || {
+        file.write_all(&part)?;
+        part.clear();
+        Ok((file, part))
+    });
+    task.await.map_err(io::Error::other)?
+}

@@ -94,7 +94,11 @@ fn request_check(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
 }
 
 /// Checks and runs one request, and writes one line to the log.
-pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Response<Held> {
+pub async fn answer(
+    app: Arc<App>,
+    peer: Peer,
+    request: Request<Incoming>,
+) -> Response<Held<Place>> {
     let start = Instant::now();
     let id = random_id();
     let route = Route::find(request.method(), request.uri().path());

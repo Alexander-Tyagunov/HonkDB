@@ -1,0 +1,182 @@
+// Starts the programs and Chrome for a test. It uses only Node 24 and no library: Chrome has a
+// protocol over a WebSocket. The profile of Chrome is new and goes away, so a test never sees
+// the data of a person.
+
+import { spawn, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const LOBSTER = path.resolve(import.meta.dirname, "../../../../target", process.env.BUILD ?? "debug", "lobster");
+export const PASSWORD = "test shop sentence 7";
+export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// The environment of a developer can have secrets. The programs get only what they need.
+const env = Object.fromEntries(["PATH", "HOME", "TMPDIR"].map((name) => [name, process.env[name] ?? ""]));
+
+const running = new Set();
+const dirs = [];
+const sockets = [];
+
+export function newDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lobster-browser-"));
+  dirs.push(dir);
+  return dir;
+}
+
+/** Starts a program, and waits until `find` finds something in its output. */
+async function start(command, args, find, options = {}) {
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env, ...options });
+  running.add(child);
+  const program = { child, out: "", log: "" };
+  child.stdout.on("data", (data) => (program.out += data));
+  child.stderr.on("data", (data) => (program.log += data));
+  program.stop = () =>
+    new Promise((done) => {
+      if (child.exitCode !== null || child.signalCode !== null) return done();
+      child.once("exit", done);
+      child.kill();
+    });
+  for (let i = 0; i < 400; i++) {
+    const found = find(program);
+    if (found) return Object.assign(program, { found });
+    if (child.exitCode !== null) throw new Error(`${command} stopped: ${program.log}`);
+    await sleep(25);
+  }
+  throw new Error(`${command} is not ready: ${program.log}`);
+}
+
+/** Makes a database with example data and two people, and starts `lobster serve`. */
+export async function shop() {
+  const dir = newDir();
+  const run = (args, input = "") => execFileSync(LOBSTER, args, { cwd: dir, env, input, stdio: "pipe" });
+  run(["demo", "shop.lobster"]);
+  for (const [name, role] of [["anna", "write"], ["bo", "read"]]) {
+    run(["web-account", "add", "shop.lobster", name, "--role", role, "--from", "-"], PASSWORD);
+  }
+  const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"];
+  const files = ["-keyout", "server-private", "-out", "server-cert"];
+  const request = ["req", "-x509", ...curve, "-nodes", "-days", "2", "-subj", "/CN=localhost", ...files];
+  execFileSync("openssl", request, { cwd: dir, env, stdio: "pipe" });
+  for (const file of ["server-private", "server-cert"]) fs.chmodSync(path.join(dir, file), 0o600);
+  const tls = ["--tls-cert", "server-cert", "--tls-key", "server-private"];
+  const address = (program) => program.log.match(/https:\/\/([\d.]+:\d+)/)?.[1];
+  const args = ["serve", "shop.lobster", "--listen", "127.0.0.1:0", ...tls];
+  const server = await start(LOBSTER, args, address, { cwd: dir });
+  return { dir, address: server.found, server };
+}
+
+/** Starts `lobster web`. `found` is the address for the browser. */
+export function web(shop, port = 0) {
+  const to = ["--server", shop.address, "--server-cert", "server-cert"];
+  const args = ["web", "shop.lobster", "--listen", `127.0.0.1:${port}`, ...to];
+  return start(LOBSTER, args, ({ out }) => out.match(/http:\S+/)?.[0], { cwd: shop.dir });
+}
+
+/** Starts Chrome without a window. */
+export async function chrome(extra = []) {
+  const quiet = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking"];
+  const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${newDir()}`];
+  const address = ({ log }) => log.match(/ws:\/\/\S+/)?.[0];
+  const program = await start(CHROME, [...args, ...quiet, ...extra, "about:blank"], address);
+  const socket = new WebSocket(program.found);
+  sockets.push(socket);
+  await new Promise((done, fail) => Object.assign(socket, { onopen: done, onerror: fail }));
+  const waiting = new Map();
+  const pages = new Map();
+  let last = 0;
+  const send = (method, params = {}, sessionId) =>
+    new Promise((done, fail) => {
+      waiting.set(++last, { done, fail });
+      socket.send(JSON.stringify({ id: last, method, params, sessionId }));
+    });
+  socket.onmessage = ({ data }) => {
+    const { id, result, error, method, params, sessionId } = JSON.parse(data);
+    if (id) {
+      const { done, fail } = waiting.get(id);
+      waiting.delete(id);
+      return error ? fail(new Error(error.message)) : done(result);
+    }
+    pages.get(sessionId)?.event(method, params);
+  };
+  const { product } = await send("Browser.getVersion");
+
+  /** Opens a tab. Two contexts share no cookies and no storage. */
+  async function open(url, browserContextId) {
+    const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+    const page = { requests: [], console: [] };
+    let loaded = () => {};
+    page.event = (method, params) => {
+      if (method === "Page.loadEventFired") loaded();
+      if (method === "Fetch.requestPaused") page.paused(params);
+      if (method === "Network.requestWillBeSent") page.requests.push(params.request.url);
+      if (method === "Runtime.consoleAPICalled") {
+        page.console.push(params.args.map((arg) => arg.value ?? arg.description).join(" "));
+      }
+      if (method === "Runtime.exceptionThrown") {
+        page.console.push(params.exceptionDetails.exception?.description ?? "exception");
+      }
+    };
+    page.send = (method, params) => send(method, params, sessionId);
+    const load = async (method, params) => {
+      const done = new Promise((ready) => (loaded = ready));
+      await page.send(method, params);
+      await Promise.race([done, sleep(10_000)]);
+    };
+    page.goto = (url) => load("Page.navigate", { url });
+    page.reload = () => load("Page.reload");
+    page.close = () => send("Target.closeTarget", { targetId });
+    /** Runs a function in the page, and returns its result as JSON. */
+    page.run = async (work, ...args) => {
+      const expression = `(${work})(...${JSON.stringify(args)})`;
+      const options = { expression, awaitPromise: true, returnByValue: true, userGesture: true,
+        allowUnsafeEvalBlockedByCSP: false };
+      const { result, exceptionDetails } = await page.send("Runtime.evaluate", options);
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description);
+      return result.value;
+    };
+    page.wait = async (selector) => {
+      for (let i = 0; i < 400; i++) {
+        if (await page.run((s) => !!document.querySelector(s), selector)) return;
+        await sleep(25);
+      }
+      const text = await page.run(() => document.body.innerText.slice(0, 500));
+      throw new Error(`${selector} does not come. ${text} ${page.console.join("\n")}`);
+    };
+    page.text = (selector) => page.run((s) => document.querySelector(s)?.textContent, selector);
+    page.click = (selector) => page.run((s) => document.querySelector(s).click(), selector);
+    page.type = async (selector, text) => {
+      await page.run((s) => {
+        document.querySelector(s).focus();
+        document.querySelector(s).select?.();
+      }, selector);
+      await page.send("Input.insertText", { text });
+    };
+    page.signIn = async (name, password = PASSWORD) => {
+      await page.wait("#name");
+      await page.type("#name", name);
+      await page.type("#password", password);
+      await page.click("form button");
+    };
+    page.screenshot = async (file) => {
+      const { data } = await page.send("Page.captureScreenshot", { format: "png" });
+      fs.writeFileSync(file, Buffer.from(data, "base64"));
+    };
+    pages.set(sessionId, page);
+    for (const domain of ["Page", "Runtime", "Network"]) await page.send(`${domain}.enable`);
+    if (url) await page.goto(url);
+    return page;
+  }
+  const newContext = async () => (await send("Target.createBrowserContext")).browserContextId;
+  return { ...program, send, open, newContext, product };
+}
+
+/** Stops all that this module started, and removes its directories. */
+export async function end() {
+  for (const socket of sockets) socket.close();
+  for (const child of running) child.kill();
+  await sleep(500);
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+}

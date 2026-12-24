@@ -1,0 +1,84 @@
+// The window that writes records to a file. The server makes the file, with the rights of the person.
+
+import { call } from "./session.js";
+import { button, make, makeProblem, showError } from "./ui.js";
+import { STEPS } from "./steps.js";
+
+const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
+
+/** Gives a file to the browser. The browser never opens it as a page. */
+function download(content, name) {
+  const address = URL.createObjectURL(content);
+  make("a", { href: address, download: name }).click();
+  // The browser reads the address after this function ends.
+  setTimeout(() => URL.revokeObjectURL(address), 60_000);
+}
+
+/** Exports all rows of a query. `name` is a start for the name of the file. */
+export function askExport(query, name) {
+  const request = new AbortController();
+  const kind = make("select", { id: "export-kind" },
+    ...KINDS.map(([value, text]) => make("option", { value, textContent: text })));
+  const file = make("input", { id: "export-name", type: "text", value: name, required: true, autocomplete: "off" });
+  const steps = make("textarea", { id: "export-steps", className: "code", rows: 3, spellcheck: false });
+  const password = make("input", { id: "export-password", type: "password", autocomplete: "current-password" });
+  const confirm = make("div", { hidden: true },
+    make("label", { htmlFor: "export-password", textContent: "Your password" }), password);
+  const status = make("p", { className: "note" });
+  status.setAttribute("role", "status");
+  const problem = makeProblem();
+  const save = make("button", { className: "main", textContent: "Export" });
+  const form = make("form", {},
+    make("label", { htmlFor: "export-name", textContent: "Name of the file" }), file,
+    make("label", { htmlFor: "export-kind", textContent: "Format" }), kind,
+    make("details", {}, make("summary", { textContent: "Change the data on its way" }),
+      make("label", { htmlFor: "export-steps", textContent: "One step in each line. Your records stay as they are." }), steps,
+      make("p", { className: "note" }, "For example ", make("code", { textContent: STEPS.drop.example }), " or ",
+        make("code", { textContent: STEPS.rename.example }))),
+    confirm, status, problem,
+    make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
+  const dialog = make("dialog", { className: "ask form" },
+    make("h2", { id: "export-title", textContent: "Export to a file?" }),
+    make("p", { className: "note", textContent: "The file has all records of this list that you can see, and it has no password. "
+      + "Everybody who gets the file can read it." }),
+    make("pre", { className: "code", textContent: query }), form);
+  dialog.setAttribute("aria-labelledby", "export-title");
+  dialog.addEventListener("close", () => {
+    request.abort();
+    password.value = "";
+    dialog.remove();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    showError(problem, null);
+    save.disabled = true;
+    try {
+      if (!confirm.hidden) {
+        const text = password.value;
+        password.value = "";
+        await call("/api/confirm", { password: text }, request.signal);
+        confirm.hidden = true;
+        password.required = false;
+      }
+      status.textContent = "Writing the file";
+      const lines = steps.value.split("\n").map((line) => line.trim()).filter(Boolean);
+      const job = { query, kind: kind.value, name: file.value, steps: lines };
+      const content = await call("/api/export", job, request.signal, "blob");
+      download(content, `${file.value}.${kind.value}`);
+      dialog.close();
+    } catch (error) {
+      if (request.signal.aborted) return;
+      showError(problem, error);
+      if (error.code === "password_needed") {
+        confirm.hidden = false;
+        password.required = true;
+        password.focus();
+      }
+    } finally {
+      status.textContent = "";
+      save.disabled = false;
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+}

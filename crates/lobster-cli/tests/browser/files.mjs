@@ -1,0 +1,206 @@
+// Tests of the screens for import and export, in Chrome and with the real programs. See security.mjs.
+
+import assert from "node:assert/strict";
+import { after, afterEach, before, test } from "node:test";
+
+import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+
+let app;
+let browser;
+const pages = new Set();
+
+before(async () => {
+  const data = await shop();
+  [app, browser] = await Promise.all([web(data), chrome()]);
+});
+after(end);
+afterEach(async () => {
+  for (const page of pages) await page.close();
+  pages.clear();
+});
+
+async function signIn(name) {
+  const page = await browser.open(app.found, await browser.newContext());
+  pages.add(page);
+  await page.send("Page.bringToFront");
+  await page.signIn(name);
+  await page.wait(".grid-row:not(.waiting)");
+  return page;
+}
+
+/** Waits until a function in the page returns the expected value. */
+async function expect(page, work, expected) {
+  let found;
+  for (let i = 0; i < 200; i++) {
+    found = await page.run(work);
+    if (found === expected) return;
+    await sleep(25);
+  }
+  assert.equal(found, expected);
+}
+
+const press = (page, text) => page.run((name) => {
+  [...document.querySelectorAll("button")].find((one) => one.textContent.startsWith(name)).click();
+}, text);
+
+/** Opens the import screen and gives it a file, as a drop does. */
+async function bring(page, name, content) {
+  await press(page, "Import a file");
+  await page.wait(".drop");
+  await page.run((name, content) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([content], name));
+    document.querySelector(".drop").dispatchEvent(new DragEvent("drop", { dataTransfer, cancelable: true }));
+  }, name, content);
+}
+
+const change = (page, selector, value) => page.run((selector, value) => {
+  const input = document.querySelector(selector);
+  input.value = value;
+  input.dispatchEvent(new Event("change"));
+}, selector, value);
+
+const count = (page, query) => page.run(async (query) => {
+  const { call } = await import("/session.js");
+  return (await call("/api/query", { query })).rows.length;
+}, query);
+
+const isReady = () => document.querySelector("#import-check")?.disabled === false;
+
+test("WEB-15, WEB-21: a person sees everything before an import saves it", async () => {
+  const page = await signIn("anna");
+  const hostile = "<img src=x onerror=window.attacked=1>";
+  const query = `customers | where email = "0017@import.test"`;
+  await bring(page, "customers.csv", `name,email,country\n${hostile},0017@import.test,DE\n`);
+  await expect(page, isReady, true);
+  assert.equal(await page.run(() => document.querySelector("#into").value), "customers");
+  assert.ok((await page.text(".sheet-table table")).includes(hostile));
+  assert.equal(await page.run(() => document.querySelectorAll(".import img, dialog img").length), 0);
+  assert.equal(await count(page, query), 0);
+
+  await page.click("#import-check");
+  await page.wait("#import-save");
+  assert.match(await page.text("dialog"), /1 record to customers/);
+  assert.equal(await count(page, query), 0);
+  await page.click("#import-save");
+  await page.wait("#import-done");
+  assert.equal(await count(page, query), 1);
+  assert.equal(await page.run(() => window.attacked), undefined);
+  // WEB-24: the edit is over, and nothing of the file is in the storage.
+  assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
+  assert.equal(await page.run(() => localStorage.length + sessionStorage.length), 0);
+});
+
+test("codes keep their zeros, and a wrong step stops the import", async () => {
+  const page = await signIn("anna");
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n0018,4\n");
+  await expect(page, isReady, true);
+  const cell = () => document.querySelector(".sheet-table td")?.textContent;
+  await expect(page, cell, "0017");
+  assert.equal(await page.run(() => document.querySelector("#type-code").value), "string");
+  await press(page, "As in the file");
+  assert.match(await page.text(".sheet-table > .note"), /The first 3 rows of the file/);
+  await press(page, "After the steps");
+
+  // An added step has the names of the example, so the person must change it first.
+  await change(page, "#add-step", "rename");
+  assert.equal(await page.run(isReady), false);
+  await change(page, "#step-0", "rename nothing to other");
+  await page.wait(".import .problem:not([hidden])");
+  assert.equal(await page.run(isReady), false);
+  await page.click('[title="Remove step 1"]');
+  await expect(page, isReady, true);
+  assert.equal(await page.run(() => document.querySelector(".import > .problem").hidden), true);
+});
+
+test("a person with a role sees what the import cannot do, and goes on without it", async () => {
+  const page = await signIn("anna");
+  // The server decides this from the role, so a changed answer is sufficient for the page.
+  await page.run(() => {
+    const real = window.fetch;
+    window.sent = [];
+    window.fetch = async (path, options) => {
+      const answer = await real(path, options);
+      if (path !== "/api/import") return answer;
+      const job = JSON.parse((await options.body.text()).split("\n")[0]);
+      window.sent.push(job);
+      const content = await answer.json();
+      const has = (column) => !job.recipe?.includes(`drop ${column}`);
+      const limit = (column, stops) => ({ text: `Your account cannot use ${column}.`, column, stops });
+      for (const tab of content.tabs ?? []) {
+        tab.limits = [...(has("id") ? [limit("id", true)] : []), ...(has("boss") ? [limit("boss", false)] : [])];
+      }
+      return new Response(JSON.stringify(content), { status: answer.status });
+    };
+  });
+  await bring(page, "customers.csv", "id,name,email,boss\n7,Lia,lia@import.test,\n");
+  await page.wait(".limit .problem");
+  assert.match(await page.text(".limit"), /cannot use id/);
+  assert.equal(await page.run(isReady), false);
+  await press(page, "Leave out id");
+  // The other limit is only a warning.
+  await expect(page, isReady, true);
+  assert.match(await page.text(".limit"), /cannot use boss/);
+  await press(page, "Leave out boss");
+  await expect(page, () => document.querySelectorAll(".limit").length, 0);
+  await expect(page, isReady, true);
+  const jobs = await page.run(() => window.sent);
+  assert.ok(jobs.every(({ act }) => act === "look"));
+  assert.match(jobs.at(-1).recipe, /drop id\ndrop boss/);
+});
+
+test("a save without an answer says that the data can be there", async () => {
+  const page = await signIn("anna");
+  await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");
+  await expect(page, isReady, true);
+  await page.click("#import-check");
+  await page.wait("#import-save");
+  await page.run(() => {
+    window.fetch = () => Promise.reject(new TypeError("no connection"));
+  });
+  await page.click("#import-save");
+  await page.wait("#lost");
+  assert.match(await page.text("#lost"), /The last change did not get an answer/);
+  assert.match(await page.text("#unsaved"), /The import of customers.csv/);
+});
+
+test("WEB-23, WEB-26: an export asks first, and wants the password after some time", async () => {
+  const page = await signIn("anna");
+  const sent = await page.run(async () => {
+    window.saved = [];
+    HTMLAnchorElement.prototype.click = function () {
+      window.saved.push(this.download);
+    };
+    const { fetch } = window;
+    window.sent = [];
+    window.isOld = true;
+    window.fetch = async (path, options) => {
+      if (!["/api/export", "/api/confirm"].includes(path)) return fetch(path, options);
+      window.sent.push({ path, hasProof: options.headers["X-Lobster-Proof"].length > 20, body: options.body });
+      if (path === "/api/confirm") window.isOld = false;
+      else if (window.isOld) {
+        const error = { code: "password_needed", message: "Enter your password again." };
+        return new Response(JSON.stringify({ error }), { status: 403 });
+      }
+      return new Response("{}");
+    };
+    return window.sent.length;
+  });
+  assert.equal(sent, 0);
+  await page.click('[aria-label="Export these records as a file"]');
+  await page.wait("#export-name");
+  // Nothing goes out before the answer to the question.
+  assert.equal(await page.run(() => window.sent.length), 0);
+  await change(page, "#export-kind", "csv");
+  await page.click("dialog .main");
+  await expect(page, () => document.querySelector("#export-password").offsetParent !== null, true);
+  await page.type("#export-password", PASSWORD);
+  await page.click("dialog .main");
+  await expect(page, () => window.saved.length, 1);
+  assert.deepEqual(await page.run(() => window.saved), ["customers.csv"]);
+  const requests = await page.run(() => window.sent);
+  assert.deepEqual(requests.map(({ path }) => path), ["/api/export", "/api/confirm", "/api/export"]);
+  assert.ok(requests.every(({ hasProof }) => hasProof));
+  assert.equal(JSON.parse(requests[2].body).query, "customers");
+  await expect(page, () => document.querySelector("dialog") === null, true);
+});
