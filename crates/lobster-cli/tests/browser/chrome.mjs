@@ -89,7 +89,9 @@ export function web(shop, port = 0) {
 
 /** Starts Chrome without a window. */
 export async function chrome(extra = []) {
-  const quiet = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking"];
+  // The reporter of crashes can outlive Chrome, and the test then waits for its output for ever.
+  const quiet = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+    "--disable-crashpad-for-testing"];
   const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${newDir()}`];
   const address = ({ log }) => log.match(/ws:\/\/\S+/)?.[0];
   const program = await start(CHROME, [...args, ...quiet, ...extra, "about:blank"], address);
@@ -186,15 +188,18 @@ export async function chrome(extra = []) {
   return { ...program, send, open, newContext, product };
 }
 
-/** A chart reads its numbers when it comes near the view, so this goes down until all are there. */
+/** A chart reads its numbers when it comes near the view, so this goes to each one, and then back. */
 export async function allCharts(page) {
   for (let i = 0; i < 100; i++) {
     const left = await page.run(() => {
-      const list = document.querySelector(".analysis");
-      list.scrollTop = list.scrollHeight;
-      return document.querySelectorAll(".waiting-chart").length;
+      const left = document.querySelectorAll(".waiting-chart");
+      left[0]?.scrollIntoView();
+      return left.length;
     });
-    if (!left) return page.wait(".analysis:not([aria-busy])");
+    if (!left) {
+      await page.wait(".analysis:not([aria-busy])");
+      return page.run(() => void (document.querySelector(".analysis").scrollTop = 0));
+    }
     await sleep(100);
   }
   throw new Error("some charts do not come");
