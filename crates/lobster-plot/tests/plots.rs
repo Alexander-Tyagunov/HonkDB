@@ -264,6 +264,20 @@ fn a_text_with_the_start_of_a_formula_is_safe_and_a_number_stays_a_number() {
     let texts = csv(&by("status"), Numbers::Exact);
     assert_eq!(texts, "status,Sum of total\n'+46 70 123,1\n'-5,-2\n");
     assert_eq!(csv(&by("items"), Numbers::Exact), "items,Sum of total\n-7,1\n3,-2\n");
+
+    // The spaces before a sign and the wide forms of a sign change nothing.
+    let starts = [" =1", "\u{a0}@a", "  -5", "＝1", "＋1", "－1", " ＠a", "\tb"];
+    let harmless = [" a", "a=1", "1-2", "'=1"];
+    let names = starts.iter().chain(&harmless).map(|name| (*name).to_owned()).collect();
+    let kind = Kind::Bars(Bars::Plain);
+    let values = vec![(None, vec![1.0; starts.len() + harmless.len()])];
+    let texts = csv(&Shape::of_numbers(kind, "t", ("x", "n"), names, values), Numbers::Shown);
+    for start in starts {
+        assert!(texts.contains(&format!("\n'{start},1\n")), "{start}: {texts}");
+    }
+    for name in harmless {
+        assert!(texts.contains(&format!("\n{name},1\n")), "{name}: {texts}");
+    }
 }
 
 #[test]
