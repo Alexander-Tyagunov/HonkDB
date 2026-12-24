@@ -345,4 +345,4 @@ macro_rules! files {
     };
 }
 
-files!(connection expected export hidden hidden_schema load rate requests schema tokens values);
+files!(connection expected export hidden hidden_schema load rate request_check requests schema tokens values);

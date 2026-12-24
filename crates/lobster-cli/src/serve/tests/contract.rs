@@ -4,6 +4,7 @@ use std::net::{Ipv6Addr, SocketAddr};
 
 use tokio::net::TcpListener;
 
+use super::super::limits::{Kind, MAX_RESPONSE};
 use super::*;
 
 /// Returns the head in small letters, and the body.
@@ -230,36 +231,36 @@ async fn wrong_tokens_never_stop_a_valid_one() {
     server.stop().await;
 }
 
-/// The memory for answers is full, so the server has no place for a large one.
+/// The memory for answers and the only place for an export are taken.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_saved_write_never_answers_busy() {
-    let server = Server::start().await;
-    let text = "x".repeat(4000);
-    for _ in 0..4 {
-        let changes = vec![insert(&text)["changes"][0].clone(); 1000];
-        let body = json!({ "changes": changes }).to_string();
-        assert_eq!(server.send(Role::Write, "POST", "/v1/write", &body).await.0, 200);
+async fn a_busy_server_says_so_but_never_after_a_write() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let limits = Limits::new(256 << 20);
+    let mut taken = Vec::new();
+    for (name, kind, count) in [
+        ("a", Kind::Responses, MAX_RESPONSE >> 10),
+        ("b", Kind::Responses, MAX_RESPONSE >> 10),
+        ("c", Kind::Exports, 1),
+    ] {
+        let user = limits.user(name, true);
+        taken.push(limits.take(&user, kind, count).await.unwrap());
     }
-    // These clients of the writer do not read their answers.
-    let mut slow = Vec::new();
-    for role in [Role::Read, Role::Write, Role::Admin] {
-        for _ in 0..2 {
-            let mut stream = server.connect().await;
-            let query = r#"{"query": "items", "max_rows": 4000}"#;
-            let query = request("POST", "/v1/query", &server.login(role), query);
-            stream.write_all(query.as_bytes()).await.unwrap();
-            slow.push(stream);
-        }
-    }
-    sleep(Duration::from_millis(700)).await;
+    let server = Server::start_within(dir, db, None, limits).await;
     let changes = vec![insert("a")["changes"][0].clone(); 5000];
     let body = json!({ "changes": changes }).to_string();
-    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+    let write = server.send(Role::Write, "POST", "/v1/write", &body);
+    let check = format!("lobster-request-check: {}\r\n", "0a".repeat(16));
+    let head = format!("{}{check}", server.login(Role::Read));
+    let export = whole(&server, request("POST", "/v1/export", &head, r#"{"query": "items"}"#));
+    let ((status, answer), (busy, _)) = tokio::join!(write, export);
+    // Also this answer tells to which request it belongs.
+    assert!(busy.starts_with("http/1.1 503") && busy.contains(check.trim_end()), "{busy}");
     assert_eq!(status, 200, "{answer}");
     let answer: Json = serde_json::from_str(&answer).unwrap();
     assert_eq!(answer["inserted_ids"].as_array().unwrap().len(), 5000);
-    assert_eq!(server.count(), "9000");
-    drop(slow);
+    assert_eq!(server.count(), "5000");
+    drop(taken);
     server.stop().await;
 }
 
@@ -293,7 +294,10 @@ async fn a_client_can_read_why_its_large_request_failed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_backup_tells_only_its_name() {
     let server = Server::start().await;
-    let answer = server.send(Role::Admin, "POST", "/v1/backup", "").await.1;
+    let check = format!("lobster-request-check: {}\r\n", "0a".repeat(16));
+    let head = format!("{}{check}", server.login(Role::Admin));
+    let (head, answer) = whole(&server, request("POST", "/v1/backup", &head, "")).await;
+    assert!(head.contains(check.trim_end()), "{head}");
     let answer: Json = serde_json::from_str(&answer).unwrap();
     let name = answer["file"].as_str().unwrap();
     assert!(name.starts_with("shop-") && !name.contains(['/', '\\']), "{name}");

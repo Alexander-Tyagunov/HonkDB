@@ -27,6 +27,7 @@ impl App {
                 "last_day": last_day,
             },
             "idempotency": null,
+            "request_check": true,
             "limits": {
                 "request_bytes": MAX_REQUEST,
                 "mcp_request_bytes": MAX_REQUEST,

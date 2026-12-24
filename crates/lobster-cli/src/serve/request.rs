@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use http_body_util::BodyExt;
 use hyper::body::{Body, Bytes, Incoming};
-use hyper::header::{self, HeaderName, HeaderValue};
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
 use lobster_core::{MAX_FILE, Timestamp};
@@ -36,6 +36,7 @@ const MAX_REST: usize = 32 << 20;
 const REST_TIME: Duration = Duration::from_secs(5);
 const REQUEST_ID: HeaderName = HeaderName::from_static("lobster-request-id");
 const API_VERSION: HeaderName = HeaderName::from_static("lobster-api-version");
+const REQUEST_CHECK: HeaderName = HeaderName::from_static("lobster-request-check");
 
 /// The two sides of a connection.
 #[derive(Clone, Copy)]
@@ -76,6 +77,19 @@ pub fn random_id() -> String {
     format!("{:032x}", u128::from_be_bytes(bytes))
 }
 
+/// The value that a client chose for this request, and that its answer must repeat. With it, the client
+/// sees when an answer belongs to another request. An error means that the value has a wrong form.
+fn request_check(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
+    let mut values = headers.get_all(REQUEST_CHECK).iter();
+    let Some(value) = values.next() else { return Ok(None) };
+    let is_digit = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    if values.next().is_some() || value.len() != 32 || !value.as_bytes().iter().all(is_digit) {
+        return Err(());
+    }
+    // A clone would keep the head of the request in the memory.
+    HeaderValue::from_bytes(value.as_bytes()).map(Some).map_err(drop)
+}
+
 /// Checks and runs one request, and writes one line to the log.
 pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Response<Held> {
     let start = Instant::now();
@@ -83,6 +97,7 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
     let route = Route::find(request.method(), request.uri().path());
     let (parts, body) = request.into_parts();
     let with_values = wants_values(&parts.headers);
+    let request_check = request_check(&parts.headers).ok().flatten();
     // Such a client sends the body only when the server starts to read it.
     let is_waiting = parts.headers.contains_key(header::EXPECT);
     let (mut seen, mut body) = (Seen::default(), Some(body));
@@ -146,6 +161,9 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
     headers.insert(API_VERSION, HeaderValue::from_static("1"));
     if let Ok(id) = HeaderValue::try_from(id) {
         headers.insert(REQUEST_ID, id);
+    }
+    if let Some(value) = request_check {
+        headers.insert(REQUEST_CHECK, value);
     }
     if let Some(name) = reply.extra.file_name {
         headers.insert(header::CONTENT_DISPOSITION, name);
@@ -219,6 +237,11 @@ async fn check_and_run(
         let role = token.role;
         let author = Author { name: token.name.clone(), is_owner, access };
         client = Some(Client { author, role, token: Some(Arc::new(token)), cancel });
+    }
+    if request_check(&parts.headers).is_err() {
+        let message =
+            "Lobster-Request-Check must be there one time, with 32 of the characters 0-9 and a-f";
+        return Err(Reply::error(Code::INVALID_REQUEST, message));
     }
     let user = seen.user.clone();
     let mut ready =

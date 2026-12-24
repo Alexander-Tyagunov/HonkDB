@@ -23,6 +23,7 @@ tags:
   - name: health
 paths:
   /healthz:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     get:
       operationId: health
       x-read: true
@@ -33,6 +34,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Ok" }
   /readyz:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     get:
       operationId: ready
       x-read: true
@@ -44,6 +46,7 @@ paths:
         "200": { $ref: "#/components/responses/Ok" }
         "503": { $ref: "#/components/responses/Busy" }
   /v1/info:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     get:
       operationId: info
       x-read: true
@@ -57,11 +60,13 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Info" }
         default: { $ref: "#/components/responses/Error" }
   /v1/describe:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     get:
       operationId: describe
       x-read: true
@@ -75,11 +80,13 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             text/plain:
               schema: { type: string }
         default: { $ref: "#/components/responses/Error" }
   /v1/schema:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     get:
       operationId: schema
       x-read: true
@@ -93,11 +100,13 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Schema" }
         default: { $ref: "#/components/responses/Error" }
   /v1/query:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
       operationId: query
       x-read: true
@@ -119,11 +128,13 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Result" }
         default: { $ref: "#/components/responses/Error" }
   /v1/export:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
       operationId: export
       x-read: true
@@ -143,6 +154,7 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/x-ndjson:
               schema:
@@ -153,6 +165,7 @@ paths:
                   - $ref: "#/components/schemas/Error"
         default: { $ref: "#/components/responses/Error" }
   /v1/write:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
       operationId: write
       x-read: false
@@ -173,6 +186,7 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema:
@@ -181,6 +195,7 @@ paths:
                   - $ref: "#/components/schemas/DryRun"
         default: { $ref: "#/components/responses/Error" }
   /v1/load:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
       operationId: load
       x-read: false
@@ -205,11 +220,13 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Loaded" }
         default: { $ref: "#/components/responses/Error" }
   /v1/history:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
       operationId: history
       x-read: true
@@ -228,11 +245,13 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/History" }
         default: { $ref: "#/components/responses/Error" }
   /v1/file:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     parameters:
       - { name: collection, in: query, required: true, schema: { type: string } }
       - { name: id, in: query, required: true, schema: { $ref: "#/components/schemas/Id" } }
@@ -250,6 +269,7 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
             Cache-Control: { schema: { const: no-store } }
             X-Content-Type-Options: { required: true, schema: { const: nosniff } }
             Content-Security-Policy:
@@ -295,11 +315,13 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/FileWritten" }
         default: { $ref: "#/components/responses/Error" }
   /v1/backup:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
       operationId: backup
       x-read: false
@@ -313,6 +335,7 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             application/json:
               schema:
@@ -323,6 +346,7 @@ paths:
                   records: { $ref: "#/components/schemas/Count" }
         default: { $ref: "#/components/responses/Error" }
   /metrics:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     get:
       operationId: metrics
       x-read: true
@@ -336,6 +360,7 @@ paths:
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
           content:
             text/plain:
               schema: { type: string }
@@ -354,11 +379,23 @@ components:
     ApiVersion:
       required: true
       schema: { const: "1" }
+    RequestCheck:
+      required: false
+      description: The value of the same header in the request. Missing when the request does not have a correct one.
+      schema: { type: string, pattern: "^[0-9a-f]{32}$" }
     RetryAfter:
       required: true
       description: Seconds
       schema: { type: integer, minimum: 1 }
   parameters:
+    RequestCheck:
+      name: Lobster-Request-Check
+      in: header
+      required: false
+      description: >-
+        A new random value for each request. The answer has the same one. When it is missing or different, the answer is
+        for another request.
+      schema: { type: string, pattern: "^[0-9a-f]{32}$" }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -372,6 +409,7 @@ components:
       headers:
         Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
         Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+        Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
       content:
         text/plain:
           schema: { const: "ok\n" }
@@ -380,6 +418,7 @@ components:
       headers:
         Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
         Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+        Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
         Retry-After: { $ref: "#/components/headers/RetryAfter" }
       content:
         application/json:
@@ -391,6 +430,7 @@ components:
       headers:
         Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
         Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+        Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -749,6 +789,9 @@ components:
           required: [seconds]
           properties:
             seconds: { $ref: "#/components/schemas/Count" }
+        request_check:
+          description: Missing in a server that ignores the header Lobster-Request-Check
+          type: boolean
         limits:
           type: object
           description: >-

@@ -49,7 +49,7 @@ MUST and MUST NOT are requirements.
 - A request with an `Origin`, whatever its value, gets `403 forbidden`. No answer has a CORS header. A web page
   must use a server of its own, such as `lobster web`.
 - The order of the checks is: address (404), host (421), method (405), `Origin` (403), token (401 or 429), role
-  (403), rate (429), address parameters (400), body.
+  (403), rate (429), address parameters (400), `Lobster-Request-Check` (400), body.
 
 Each answer has these headers:
 
@@ -57,6 +57,7 @@ Each answer has these headers:
 | --- | --- |
 | `Lobster-Request-Id` | 32 random hexadecimal digits. The log of the server has the same ones |
 | `Lobster-Api-Version` | `1` |
+| `Lobster-Request-Check` | the value of the request, only when the request has [this header](#an-answer-for-another-request) |
 | `Cache-Control` | `no-store` |
 | `X-Content-Type-Options` | `nosniff` |
 
@@ -64,6 +65,24 @@ Each answer has these headers:
 before the API sees the request: `400`, `414` or `431` without a body and without these headers. And a proxy has its own errors.
 So an answer without `Lobster-Api-Version` does not come from the API, and this text does not describe it.
 After a write, such an answer does not tell if the write was saved. This is also so for an empty `400`, `414` or `431`. An SDK MUST report that the result is unknown.
+
+### An answer for another request
+
+On a connection that a client uses again, a proxy or a server with a defect can send one answer too many. The client then takes
+it for the answer to its next request. `Lobster-Request-Check` finds this:
+
+- The client sends a new random value with each request, also with each repeated one: exactly 32 of the characters `0-9` and `a-f`.
+- The server puts the same value in the same header of its answer. This is so for each status, and for backups, files and exports too.
+- With another form, or with the header two times, the answer is `400 invalid_request`, or the error of an earlier check. It does not
+  have the header.
+- The value has no other meaning. It is not a key for a safe write, and it gives no right. The server does not store it or write it to its log.
+- The header is optional. Without it, nothing changes. `/v1/info` has `"request_check": true` when the server supports it. A server without
+  this member ignores the header.
+- An answer without `Lobster-Api-Version` does not have it either, because it does not come from the API.
+
+A client that sent a value MUST compare it, once it knows that the server supports the header. When the value is missing or different, the
+answer is not for this request. The client closes the connection and does not use the answer. It can send a read again one time, on a new
+connection. For a write, it reports that the result is unknown.
 
 ## Tokens
 
@@ -469,12 +488,12 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 ```json
 {"name": "lobsterdb", "version": "0.1.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": null,
+ "idempotency": null, "request_check": true,
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 134217728,
             "rows": 100000, "requests_per_second": 1000}}
 ```
 
-`load_bytes` and `mcp_request_bytes` are missing in a version that does not have these limits. A client MUST NOT guess them.
+`request_check`, `load_bytes` and `mcp_request_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
 
 ## Agents: `/mcp`
 
