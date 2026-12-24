@@ -9,6 +9,7 @@ use serde_json::Value as Json;
 use crate::error::{Error, Result};
 use crate::excel;
 use crate::limits::Limits;
+use crate::part::Part;
 use crate::source::{Source, check_size, is_empty_row};
 use crate::text::{self, usual_length};
 
@@ -48,12 +49,12 @@ enum Content {
 pub fn read_tabs(path: &Path) -> Result<Vec<Tab>> {
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
-    read_tabs_of(File::open(path)?, &name, extension)
+    read_tabs_of(Part::all(File::open(path)?)?, &name, extension)
 }
 
 /// Reads all tabs of an open file. `extension` selects the format, and `name` is the name of the tab
 /// when the format has no names. Neither of them is used as a path.
-pub fn read_tabs_of(file: File, name: &str, extension: &str) -> Result<Vec<Tab>> {
+pub fn read_tabs_of(file: Part, name: &str, extension: &str) -> Result<Vec<Tab>> {
     let name = name.to_owned();
     let tabs = match extension.to_lowercase().as_str() {
         "xlsx" | "xlsm" => excel::read_xlsx(check(file)?)?,
@@ -97,24 +98,22 @@ fn content(text: &str) -> Error {
     Error::Content(text.to_owned())
 }
 
-fn check(file: File) -> Result<BufReader<File>> {
-    let info = file.metadata()?;
+fn check(file: Part) -> Result<BufReader<Part>> {
     // A device or a pipe can give data without an end.
-    if !info.is_file() {
+    if !file.is_file()? {
         return Err(content("this is not a normal file"));
     }
     let most = Limits::now().file;
-    if info.len() > most {
+    if file.size() > most {
         let limit = most >> 20;
         return Err(Error::Content(format!("the file is larger than {limit} MiB, split it first")));
     }
     Ok(BufReader::new(file))
 }
 
-fn bytes(file: File) -> Result<Vec<u8>> {
+fn bytes(file: Part) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    // The file can grow after the check.
-    check(file)?.take(Limits::now().file).read_to_end(&mut bytes)?;
+    check(file)?.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 

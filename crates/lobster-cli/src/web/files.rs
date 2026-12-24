@@ -265,8 +265,10 @@ pub fn add_job(file: &mut File, job: &ReadJob) -> io::Result<()> {
     file.rewind()
 }
 
-/// Takes the job from the end of the file, so that only the uploaded bytes stay.
-fn take_job(file: &mut File) -> io::Result<ReadJob> {
+/// Reads the job at the end of the file. The number is the size of the uploaded bytes before it.
+///
+/// The job stays there: the system ends this process when it changes the size of a file.
+fn read_job(file: &mut File) -> io::Result<(ReadJob, u64)> {
     let wrong = || io::Error::from(io::ErrorKind::InvalidData);
     let end = file.metadata()?.len().checked_sub(8).ok_or_else(wrong)?;
     file.seek(SeekFrom::Start(end))?;
@@ -276,15 +278,13 @@ fn take_job(file: &mut File) -> io::Result<ReadJob> {
     let start = end.checked_sub(size).filter(|_| size <= MOST_JOB).ok_or_else(wrong)?;
     file.seek(SeekFrom::Start(start))?;
     let job = serde_json::from_reader(BufReader::new((&mut *file).take(size)))?;
-    file.set_len(start)?;
-    file.rewind()?;
-    Ok(job)
+    Ok((job, start))
 }
 
 /// Writes a preview of the file, or the changes that import it.
 pub fn read(mut file: File, out: &mut impl Write) -> Result<()> {
-    let job = take_job(&mut file)?;
-    let tabs = read_tabs_of(file, &job.name, &job.extension)?;
+    let (job, size) = read_job(&mut file)?;
+    let tabs = read_tabs_of(lobster_import::Part::new(file, size)?, &job.name, &job.extension)?;
     if tabs.len() > MOST_TABS {
         let error = format!("the file has more than {MOST_TABS} sheets, split it first");
         return Err(Error::Content(error));
@@ -293,7 +293,7 @@ pub fn read(mut file: File, out: &mut impl Write) -> Result<()> {
     let recipe = job.recipe.as_deref().map(Recipe::read).transpose()?;
     match (recipe, job.existing) {
         (Some(recipe), Some(records)) => {
-            changes(&tabs, &catalog, &recipe, &records, job.schema.has_role(), out)?
+            changes(&tabs, &catalog, &recipe, &records, job.schema.has_role(), out)?;
         }
         (recipe, _) => {
             let answer = preview(&tabs, &catalog, recipe, job.schema.has_role())?;

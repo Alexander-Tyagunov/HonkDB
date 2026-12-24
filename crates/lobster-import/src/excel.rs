@@ -3,7 +3,6 @@
 //! The file can come from anybody. A small file can unpack to a very large one, so this module
 //! measures the unpacked size first, and counts the cells and the text while it reads.
 
-use std::fs::File;
 use std::io::{self, BufReader, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -16,6 +15,7 @@ use zip::ZipArchive;
 
 use crate::error::{Error, Result};
 use crate::limits::Limits as Most;
+use crate::part::Part;
 use crate::tab::Tab;
 
 /// The most unpacked bytes of the part that stays in memory.
@@ -26,7 +26,7 @@ const MAX_XLS_CELLS: usize = 10_000_000;
 const MAX_ROWS: u32 = 1_048_576;
 const MAX_COLUMNS: u32 = 16_384;
 
-type Input = BufReader<File>;
+type Input = BufReader<Part>;
 
 /// Reads the visible sheets that have content.
 pub fn read_xlsx(file: Input) -> Result<Vec<Tab>> {
@@ -74,7 +74,7 @@ fn read_new(mut file: Input) -> Result<Vec<Tab>> {
 }
 
 fn read_old(file: Input) -> Result<Vec<Tab>> {
-    if file.get_ref().metadata()?.len() > MAX_XLS {
+    if file.get_ref().size() > MAX_XLS {
         let limit = MAX_XLS >> 20;
         let error = format!("an .xls file can have at most {limit} MiB, save it as .xlsx");
         return Err(Error::Content(error));

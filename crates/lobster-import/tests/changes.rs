@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 
 use lobster_core::{Database, QueryOptions, Value, Zone};
-use lobster_import::{Existing, Recipe, Step, Tab, read_tabs_of, suggest};
+use lobster_import::{Existing, Part, Recipe, Step, Tab, read_tabs_of, suggest};
 use serde_json::{Value as Json, json};
 
 struct Dir(PathBuf);
@@ -22,7 +22,7 @@ impl Dir {
         let path = self.0.join("content");
         fs::write(&path, content).unwrap();
         let (name, extension) = name.split_once('.').unwrap();
-        read_tabs_of(File::open(&path).unwrap(), name, extension).unwrap()
+        read_tabs_of(Part::all(File::open(&path).unwrap()).unwrap(), name, extension).unwrap()
     }
 
     fn database(&self, name: &str) -> Database {
@@ -78,8 +78,9 @@ fn save(db: &Database, tabs: &[Tab], recipe: &Recipe) -> Result<(usize, usize), 
     };
     let changes = recipe.changes(&catalog, existing(db, recipe), tables, &mut out);
     let changes = changes.map_err(|error| error.to_string())?;
-    let saved = db.change(|writer| {
-        for change in &changes.schema {
+    let schema = changes.schema;
+    let saved = db.change(move |writer| {
+        for change in &schema {
             let into = change["collection"].as_str().unwrap();
             match change["op"].as_str().unwrap() {
                 "create_collection" => {
@@ -108,8 +109,9 @@ fn save(db: &Database, tabs: &[Tab], recipe: &Recipe) -> Result<(usize, usize), 
 fn all(db: &Database) -> Vec<String> {
     let view = db.read().unwrap();
     let names = view.catalog().collections.iter().map(|collection| collection.name.clone());
-    let read = |name| view.query(&name, &QueryOptions::default()).unwrap().into_json();
-    names.map(read).collect()
+    let read = |name: String| view.query(&name, &QueryOptions::default()).unwrap();
+    // The other numbers of an answer are times.
+    names.map(|name| format!("{:?}", read(name).rows)).collect()
 }
 
 const RECIPE: &str = "\
