@@ -154,11 +154,11 @@ Now do steps 1 to 3 of [deploy.md](deploy.md).
 
 ## 6. The upload
 
-Install the AWS CLI on the machine for all users
+Install the AWS CLI on the machine from the snap of AWS, which updates itself
 ([source](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)):
 
 ```bash
-sudo apt-get install -y unzip && curl -fsSL https://awscli.amazonaws.com/v2/install.sh | sudo bash -s -- --system
+sudo snap install aws-cli --classic
 ```
 
 Write `/etc/lobster/backup.conf` as root, with the name of your bucket:
@@ -166,6 +166,7 @@ Write `/etc/lobster/backup.conf` as root, with the name of your bucket:
 ```sh
 BACKUP_DIR=/srv/lobster/backups
 export HOME=/root
+PATH=$PATH:/snap/bin
 upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
 ```
 

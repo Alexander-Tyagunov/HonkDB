@@ -82,10 +82,11 @@ curl http://127.0.0.1:7600/readyz
 ## 3. Make a token and connect
 
 ```bash
-sudo docker exec lobster lobster token add /data/main.lobster laptop --role write
+sudo docker exec lobster lobster token add /data/main.lobster laptop
 ```
 
-This is the only time that you see the token. On your computer, open a tunnel and keep it open:
+This is the only time that you see the token, so put it in your password manager. It can read, and ends after 90 days.
+A client that also writes needs `--role write`, see [Tokens](server.md#tokens). On your computer, open a tunnel and keep it open:
 
 ```bash
 ssh -N -L 7600:127.0.0.1:7600 HOST
@@ -115,7 +116,7 @@ sudo install -d -m 700 /etc/lobster && sudo install -m 600 /dev/null /etc/lobste
 ```
 
 ```bash
-echo "Authorization: Bearer $(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" | sudo tee /etc/lobster/backup.header >/dev/null
+token="$(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo tee /etc/lobster/backup.header >/dev/null; unset token
 ```
 
 `--no-end` is for this one token, because a backup that stops after 90 days without a word is the larger danger. Only the

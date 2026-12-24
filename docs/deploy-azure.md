@@ -134,14 +134,24 @@ az storage account management-policy create --account-name $ACCOUNT --resource-g
 
 ## 5. The upload
 
-On the machine, install the Azure CLI
+On the machine, install the Azure CLI from the package source of Microsoft
 ([source](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux?pivots=apt)) and sign in with the
 identity of the machine
 ([identity](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-managed-identity)):
 
 ```bash
-curl -fsSL 'https://azurecliprod.blob.core.windows.net/$root/deb_install.sh' | sudo bash
+sudo install -d -m 755 /etc/apt/keyrings && sudo curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o /etc/apt/keyrings/microsoft.asc
 ```
+
+```bash
+printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\nSuites: noble\nComponents: main\nSigned-By: /etc/apt/keyrings/microsoft.asc\n' | sudo tee /etc/apt/sources.list.d/azure-cli.sources
+```
+
+```bash
+sudo apt-get update && sudo apt-get install -y azure-cli
+```
+
+`noble` is Ubuntu 24.04. `apt` refuses a package that is not in a list with a signature of this key.
 
 Write `/etc/lobster/backup.conf` as root, with the name of your account:
 

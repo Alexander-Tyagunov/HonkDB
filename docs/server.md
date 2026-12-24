@@ -27,15 +27,20 @@ running requests first.
 
 Each client sends a token: `Authorization: Bearer lob_...`
 
-Write it directly to a file that only you can read. So it is not on the screen, not in the history of the shell and
+Write it directly to a new file that only you can read. So it is not on the screen, not in the history of the shell and
 not in the arguments of a program, which other users of the computer can see:
 
 ```bash
-(umask 077 && printf 'Authorization: Bearer %s\n' "$(lobster token add shop.lobster reader)" > shop.header)
+(umask 077 && set -C && token="$(lobster token add shop.lobster reader)" && printf 'Authorization: Bearer %s\n' "$token" > shop.header)
 ```
 
-`curl` reads the file with `-H @shop.header`, as in all examples here. Keep the file out of Git, and never put a token in
-an address, in code or in a web page. For a program on a server, use the store for secrets of your cloud.
+`set -C` refuses a file that exists already, because an old file keeps its old permissions. When this happens, stop the
+token with `lobster token remove shop.lobster reader`, and use another name for the file. When `token add` fails, the
+command writes no file.
+
+`curl` reads the file with `-H @shop.header`, as in all examples here. Keep the file outside the folder of a project, so
+that it cannot go into Git. Never put a token in an address, in code or in a web page. For a program on a server, use the
+store for secrets of your cloud.
 
 | Role | A client can |
 | --- | --- |
@@ -268,24 +273,14 @@ A purge does not change your backups. Free pages of the file can also have the v
 
 ## Connect an agent
 
-Give the agent the address `/mcp` and a token. An agent with a `read` token does not see the tools
-`write` and `history`. For Claude Code,
+An agent on the same computer needs no server and no token: it starts [`lobster mcp`](start.md#connect-an-agent) itself.
 
-write this to `.mcp.json` in the folder of your project. The file has the name of a variable and not the token:
+For an agent that uses the server, make a token with the role `read`, or with a role of the database. The address is
+`/mcp` on the server, and the token goes in the header `Authorization`. An agent with a `read` token does not see the
+tools `write` and `history`.
 
-```json
-{"mcpServers": {"shop": {"type": "http", "url": "http://127.0.0.1:7600/mcp",
-  "headers": {"Authorization": "Bearer ${LOBSTER_TOKEN}"}}}}
-```
-
-Then set the variable in the terminal where you start the agent:
-
-```bash
-export LOBSTER_TOKEN="$(sed 's/.*Bearer //' shop.header)"
-```
-
-Each program that the agent starts can also read this variable, so use a `read` token or a role. `claude mcp add` with
-`--header` would put the token itself in the arguments and in a file.
+- Keep the token out of the files of a project and out of the arguments of a command.
+- An agent that can read your files can also read a token in them. So give it the smallest role that works.
 
 ## Open it to other computers
 
