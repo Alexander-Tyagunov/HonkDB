@@ -133,7 +133,11 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
             "bytes": reply.body.len(),
         }));
     }
-    let mut response = Response::new(Held::new(reply.body, place));
+    let body = match reply.extra.lines.take() {
+        Some(lines) => Held::lines(lines),
+        None => Held::new(reply.body, place),
+    };
+    let mut response = Response::new(body);
     *response.status_mut() = reply.status;
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, reply.kind);

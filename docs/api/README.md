@@ -462,7 +462,7 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 The status is sent before the last row, so a client MUST look for the last line. Without `{"end":true,…}`, the result is not
 complete. After a failure, the last line is `{"error":{…}}` with the members of an [error](#errors). The server waits for
 a slow client, but ends the export when the client takes nothing for 30 s, and always after 10 minutes. A token can have one export at a time, and the
-server at most two. More of them wait for 10 s and get `503 busy`.
+server at most two, or one with little memory. More of them wait for 10 s and get `503 busy`. A row has at most 8 MiB. `max_rows` is not a member: use `take` in the query.
 
 `GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 

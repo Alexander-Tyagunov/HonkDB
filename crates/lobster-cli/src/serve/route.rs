@@ -7,6 +7,7 @@ use hyper::header::HeaderValue;
 use hyper::{Method, StatusCode};
 
 use super::errors::{Code, Problem};
+use super::export::Lines;
 use super::limits::Place;
 use crate::token::Role;
 
@@ -19,6 +20,7 @@ pub enum Route {
     Describe,
     Schema,
     Query,
+    Export,
     Write,
     Load,
     History,
@@ -38,6 +40,7 @@ impl Route {
             "/v1/describe" => Self::Describe,
             "/v1/schema" => Self::Schema,
             "/v1/query" => Self::Query,
+            "/v1/export" => Self::Export,
             "/v1/write" => Self::Write,
             "/v1/load" => Self::Load,
             "/v1/history" => Self::History,
@@ -59,6 +62,7 @@ impl Route {
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
             Self::Schema => ("schema", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
+            Self::Export => ("export", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
             Self::Load => ("load", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.
@@ -75,6 +79,7 @@ impl Route {
         matches!(
             self,
             Self::Query
+                | Self::Export
                 | Self::Write
                 | Self::Load
                 | Self::History
@@ -102,6 +107,8 @@ pub struct Extra {
     /// The time for the header `Retry-After`.
     pub wait: Option<Duration>,
     pub memory: Memory,
+    /// The body of an export, in place of `body`.
+    pub lines: Option<Lines>,
 }
 
 /// The place of an answer in the memory.

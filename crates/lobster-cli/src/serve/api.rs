@@ -157,6 +157,9 @@ impl App {
 
     /// Answers a request that passed all checks.
     pub async fn run(self: Arc<Self>, route: Route, ready: Ready) -> Step<Reply> {
+        if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
+            return self.export(ready, &user).await;
+        }
         let Ready { parts, body, held, file, load: lines, user, client } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
@@ -172,7 +175,7 @@ impl App {
         let take = async |kind| self.limits.take(&user, kind, 1).await.ok_or_else(Reply::busy);
         let access = client.author.access.clone();
         match route {
-            Route::Health | Route::Ready => Err(Reply::crashed()),
+            Route::Health | Route::Ready | Route::Export => Err(Reply::crashed()),
             Route::Info => Ok(self.info(&client)),
             Route::Metrics => {
                 self.blocking((), |app| {
