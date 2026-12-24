@@ -1,0 +1,197 @@
+//! Writes a plot as an SVG picture.
+//!
+//! The file has only shapes and escaped text: no script, no style sheet, no link and no address.
+//! The one exception is the name of the SVG format itself, which no program opens. All text from
+//! the data goes through [`escaped`].
+
+use std::fmt::Write;
+
+use crate::picture::{Align, Area, Mark, Paint, Point, Slice, picture};
+use crate::{MAX_SERIES, Shape};
+
+/// The series in a fixed order, which people with a color deficiency can tell apart.
+const COLORS: [&str; MAX_SERIES] =
+    ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+const SURFACE: &str = "#ffffff";
+/// The blue steps of a heatmap, from the lowest to the highest number.
+const LOW: [f64; 3] = [204.0, 227.0, 253.0];
+const HIGH: [f64; 3] = [14.0, 61.0, 126.0];
+/// The middle and the end for negative numbers.
+const ZERO: [f64; 3] = [239.0, 239.0, 239.0];
+const NEGATIVE: [f64; 3] = [220.0, 60.0, 61.0];
+
+/// The sides of a picture can have from 200 to 4,000 pixels.
+const SIDE: std::ops::RangeInclusive<u32> = 200..=4_000;
+
+/// Draws a plot. The sizes are in pixels.
+pub fn svg(shape: &Shape, width: u32, height: u32) -> String {
+    let side = |size: u32| f64::from(size.clamp(*SIDE.start(), *SIDE.end()));
+    let (width, height) = (side(width), side(height));
+    let mut out = String::new();
+    add(
+        &mut out,
+        format_args!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" \
+             viewBox=\"0 0 {width} {height}\" font-family=\"sans-serif\" role=\"img\" \
+             aria-label=\"{}\">",
+            escaped(&shape.title)
+        ),
+    );
+    let page = Area { left: 0.0, top: 0.0, right: width, bottom: height };
+    write(&mut out, &Mark::Rect(page, Paint::Surface));
+    for mark in &picture(shape, (width, height), true).marks {
+        write(&mut out, mark);
+    }
+    out.push_str("</svg>\n");
+    out
+}
+
+fn add(out: &mut String, element: std::fmt::Arguments<'_>) {
+    // A write to a string cannot fail.
+    let _ = out.write_fmt(element);
+    out.push('\n');
+}
+
+fn write(out: &mut String, mark: &Mark) {
+    match mark {
+        Mark::Rect(area, paint) => add(
+            out,
+            format_args!(
+                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\"/>",
+                area.left,
+                area.top,
+                (area.right - area.left).max(0.0),
+                (area.bottom - area.top).max(0.0),
+                color(*paint)
+            ),
+        ),
+        Mark::Line(from, to, paint) => add(
+            out,
+            format_args!(
+                "<line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{}\"/>",
+                from.0,
+                from.1,
+                to.0,
+                to.1,
+                color(*paint)
+            ),
+        ),
+        Mark::Curve(points, paint) => add(
+            out,
+            format_args!(
+                "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\" \
+                 stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
+                path(points.iter().copied()),
+                color(*paint)
+            ),
+        ),
+        Mark::Band(places, paint, opacity) => {
+            let top = places.iter().map(|(x, top, _)| (*x, *top));
+            let floor = places.iter().rev().map(|(x, _, floor)| (*x, *floor));
+            let outline = path(top.chain(floor));
+            let color = color(*paint);
+            add(
+                out,
+                format_args!(
+                    "<path d=\"{outline}Z\" fill=\"{color}\" fill-opacity=\"{opacity}\"/>"
+                ),
+            );
+        }
+        Mark::Slice(slice, paint) => write_slice(out, slice, &color(*paint)),
+        Mark::Dot(at, radius, paint) => add(
+            out,
+            format_args!(
+                "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{radius:.2}\" fill=\"{}\" \
+                 stroke=\"{SURFACE}\"/>",
+                at.0,
+                at.1,
+                color(*paint)
+            ),
+        ),
+        Mark::Text { at, size, paint, align, text } => {
+            let anchor = match align {
+                Align::Start => "start",
+                Align::Middle => "middle",
+                Align::End => "end",
+            };
+            let (color, text) = (color(*paint), escaped(text));
+            add(
+                out,
+                format_args!(
+                    "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"{size}\" fill=\"{color}\" \
+                     text-anchor=\"{anchor}\">{text}</text>",
+                    at.0, at.1
+                ),
+            );
+        }
+    }
+}
+
+fn write_slice(out: &mut String, slice: &Slice, color: &str) {
+    let ((x, y), radius) = (slice.middle, slice.radius);
+    let part = slice.turn.1 - slice.turn.0;
+    // An arc that ends where it starts is empty.
+    if part > 0.999_999 {
+        let circle = format_args!(
+            "<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"{radius:.2}\" fill=\"{color}\"/>"
+        );
+        return add(out, circle);
+    }
+    let (from, to) = (slice.edge(slice.turn.0), slice.edge(slice.turn.1));
+    let is_large = u8::from(part > 0.5);
+    add(
+        out,
+        format_args!(
+            "<path d=\"M{x:.2} {y:.2}L{:.2} {:.2}A{radius:.2} {radius:.2} 0 {is_large} 1 \
+             {:.2} {:.2}Z\" fill=\"{color}\"/>",
+            from.0, from.1, to.0, to.1
+        ),
+    );
+}
+
+/// The path through points.
+fn path(points: impl Iterator<Item = Point>) -> String {
+    let mut path = String::new();
+    for (i, (x, y)) in points.enumerate() {
+        let _ = write!(path, "{}{x:.2} {y:.2}", if i == 0 { 'M' } else { 'L' });
+    }
+    path
+}
+
+fn color(paint: Paint) -> String {
+    match paint {
+        Paint::Series(i) => COLORS[i % MAX_SERIES].to_owned(),
+        Paint::Ink => "#191919".to_owned(),
+        Paint::Quiet => "#666666".to_owned(),
+        Paint::Grid => "#e4e4e4".to_owned(),
+        Paint::Surface => SURFACE.to_owned(),
+        Paint::Heat(part) => mix(LOW, HIGH, part),
+        Paint::Above(part) => mix(ZERO, HIGH, part),
+        Paint::Below(part) => mix(ZERO, NEGATIVE, part),
+    }
+}
+
+fn mix(from: [f64; 3], to: [f64; 3], part: f64) -> String {
+    let part = part.clamp(0.0, 1.0);
+    let [r, g, b] = [0, 1, 2].map(|i| (from[i] + (to[i] - from[i]) * part).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// Text that cannot end its element or its attribute. XML has no control characters, and a sign
+/// that changes the direction of text could make a label look like another one.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffe}' | '\u{ffff}' => {}
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}

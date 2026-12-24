@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use lobster_core::{Database, Field, InputError, QueryOptions, Type};
 use lobster_plot::{
     Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Measure, Numbers, Order, Plot, Shape, Source,
-    check, file_name, first_query, query, shape, suggest, svg, write_csv,
+    check, file_name, first_query, query, shape, suggest, svg,
 };
 use serde_json::json;
 
@@ -247,7 +247,7 @@ impl Write for Memory {
 
 fn csv(shape: &Shape, numbers: Numbers) -> String {
     let memory = Memory::default();
-    write_csv(shape, numbers, memory.clone()).unwrap();
+    shape.table(numbers).write_csv(memory.clone()).unwrap();
     let bytes = memory.0.lock().unwrap().clone();
     String::from_utf8(bytes).unwrap()
 }
