@@ -5,14 +5,10 @@ cloud, start with [the install guide](deploy.md).
 
 ## Start
 
-Make a database and a token, and start the server:
+Make a database with the data of a shop, and start the server:
 
 ```bash
 lobster demo shop.lobster
-```
-
-```bash
-lobster token add shop.lobster website --role write
 ```
 
 ```bash
@@ -27,20 +23,32 @@ running requests first.
 
 Each client sends a token: `Authorization: Bearer lob_...`
 
-Write it directly to a new file that only you can read. So it is not on the screen, not in the history of the shell and
-not in the arguments of a program, which other users of the computer can see:
+Make a folder for tokens that only you can open:
 
 ```bash
-(umask 077 && set -C && token="$(lobster token add shop.lobster reader)" && printf 'Authorization: Bearer %s\n' "$token" > shop.header)
+mkdir -p ~/.lobster && chmod 700 ~/.lobster
 ```
 
-`set -C` refuses a file that exists already, because an old file keeps its old permissions. When this happens, stop the
-token with `lobster token remove shop.lobster reader`, and use another name for the file. When `token add` fails, the
-command writes no file.
+Write the token directly to a new file there. So it is not on the screen, not in the history of the shell and not in the
+arguments of a program, which other users of the computer can see:
 
-`curl` reads the file with `-H @shop.header`, as in all examples here. Keep the file outside the folder of a project, so
-that it cannot go into Git. Never put a token in an address, in code or in a web page. For a program on a server, use the
-store for secrets of your cloud.
+```bash
+(umask 077 && set -C && f=~/.lobster/shop.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster token add shop.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+```
+
+The command says "This is the only time that you see this token:" and shows no token, because it is in the file. When the
+file exists already, the command prints nothing, stops with an error, makes no token and leaves the file as it is.
+
+```bash
+curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"
+```
+
+- `--noproxy 127.0.0.1` is necessary when your computer uses a proxy. Without it, `curl` sends also this request to the
+  proxy, with the token in clear text.
+- A token with the role `read` reads the complete database. For less, use a role of the database, see below.
+- Keep the file outside the folder of a project, so that it cannot go into Git. Never put a token in an address, in code
+  or in a web page. For a program on a server, use the store for secrets of your cloud.
+- `http://` is only for `127.0.0.1`. For another computer, the server needs [TLS](#open-it-to-other-computers).
 
 | Role | A client can |
 | --- | --- |
@@ -48,19 +56,19 @@ store for secrets of your cloud.
 | `write` | also add, change and delete records, and add collections and indexes |
 | `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays |
 
-For a client that must not see everything, make a role of the database and use its name:
+For a client that must not see everything, make a role of the database. The server has the file open, so stop it first,
+or use the app or `set_roles` with an `admin` token:
 
 ```bash
-lobster role shop.lobster sales 'read products; write orders where owner = me()'
+lobster role shop.lobster sales 'read orders'
 ```
 
-```bash
-lobster token add shop.lobster anna --role sales
-```
+Then use the name of the role when you make the token, for example `--role sales` and not `--role read`.
 
 - Each part is `read` or `write`, the names of collections and, when only some records are for the
-  client, `where` with a condition. A `;` starts the next part. `write` includes `read`.
-- `me()` is the name of the token, here `anna`. The condition can use the fields and the computed
+  client, `where` with a condition. A `;` starts the next part. `write` includes `read`. For example, with a field
+  `owner` in the orders: `read products; write orders where owner = me()`.
+- `me()` is the name of the token, for example `anna`. The condition can use the fields and the computed
   fields of the record, and not its links. When a calculation in it fails, for example because a
   number is too large, the record is hidden.
 - A collection without a part does not exist for the client. A record that the condition refuses does
@@ -104,7 +112,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /readyz` | | | `ok` when it can answer queries |
 
 ```bash
-curl http://127.0.0.1:7600/v1/query -H @shop.header -d '{"query": "orders | where total > 100 | take 3"}'
+curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.lobster/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
 ```
 
 A write is one transaction: the server saves all changes in the list, or none.
@@ -214,14 +222,15 @@ them again.
 
 ## Files
 
-A record with a field of the type `file` must exist first. Then send the bytes, and get them back:
+A record with a field of the type `file` must exist first. To send a file, a client needs the role `write`: make a second
+[token](#tokens) for it, with another name and the file `shop-write.header`. Then send the bytes, and get them back:
 
 ```bash
-curl -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan&name=invoice.pdf" -H @shop.header
+curl --noproxy 127.0.0.1 -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan&name=invoice.pdf" -H @"$HOME/.lobster/shop-write.header"
 ```
 
 ```bash
-curl -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H @shop.header
+curl --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H @"$HOME/.lobster/shop.header"
 ```
 
 A part of the address with a space or `&` needs its `%` code. The ending of the name gives the media type,
@@ -273,14 +282,17 @@ A purge does not change your backups. Free pages of the file can also have the v
 
 ## Connect an agent
 
-An agent on the same computer needs no server and no token: it starts [`lobster mcp`](start.md#connect-an-agent) itself.
+**On one computer, use [`lobster mcp`](start.md#connect-an-agent) when no server has the file open.** The agent starts it
+itself, so there is no port and no token. It only reads, unless you add `--allow-writes`, and `--role sales` limits it to a
+role of the database.
 
-For an agent that uses the server, make a token with the role `read`, or with a role of the database. The address is
-`/mcp` on the server, and the token goes in the header `Authorization`. An agent with a `read` token does not see the
-tools `write` and `history`.
+When the server runs, an agent uses the address `/mcp` with a token. An agent with a `read` token does not see the
+tools `write` and `history`. The address belongs in your own configuration of the agent, and not in a file of a project that
+other people can change.
 
-- Keep the token out of the files of a project and out of the arguments of a command.
-- An agent that can read your files can also read a token in them. So give it the smallest role that works.
+- Give the agent a role with only the collections that it needs. A token with `--role read` reads the complete database.
+- An agent that can read your files can also read a token in them. So the role is the limit of what it can do.
+- If your computer uses a proxy, exclude `127.0.0.1` from it, or the agent sends the token to the proxy in clear text.
 
 ## Open it to other computers
 
@@ -290,8 +302,10 @@ Another address needs TLS, because a token on an open network is not a secret:
 lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-key privkey.pem
 ```
 
-The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. If a proxy on the
-same computer or in the same private network adds TLS, use `--without-tls`.
+The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. When a proxy on the
+same computer adds TLS, keep the address `127.0.0.1`. The option `--without-tls` permits another address without TLS: use
+it only where nothing but that proxy can reach the address. A private network is not sufficient, because other computers
+in it can read the token. For a proxy on another computer, use TLS here too.
 
 ## Backups
 
@@ -328,8 +342,10 @@ docker run --rm -v lobster:/data lobsterdb demo /data/main.lobster
 docker run -d --name lobster --read-only --cap-drop ALL --security-opt no-new-privileges --memory 1g --restart unless-stopped --stop-timeout 40 -p 127.0.0.1:7600:7600 -v lobster:/data lobsterdb serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
 ```
 
+Make a token in a file, as in [Tokens](#tokens):
+
 ```bash
-docker exec lobster lobster token add /data/main.lobster website --role write
+(umask 077 && set -C && f=~/.lobster/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec lobster lobster token add /data/main.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 In a container, `127.0.0.1` is the container itself, so the server listens on all addresses there.
