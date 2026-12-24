@@ -369,4 +369,4 @@ fn the_manifest_has_each_file() {
     assert!(contract.contains(&format!("\n  version: \"{api}\"\n")), "{version}");
 }
 
-files!(connection expected export hidden hidden_schema load rate request_check requests schema tokens values);
+files!(connection expected export hidden hidden_schema load rate repeat request_check requests schema tokens values);
