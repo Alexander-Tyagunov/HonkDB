@@ -960,6 +960,26 @@ async fn a_stop_finishes_the_running_request_and_takes_no_new_one() {
     server.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reads_do_not_wait_for_a_writer() {
+    let server = Server::start().await;
+    let writer = server.db.write().unwrap();
+    let query = json!({ "query": "items | agg n = count()" }).to_string();
+    let call = rpc("tools/call", &json!({ "name": "describe", "arguments": {} }));
+    for (method, path, body) in [
+        ("GET", "/v1/info", ""),
+        ("GET", "/v1/schema", ""),
+        ("POST", "/v1/query", query.as_str()),
+        ("POST", "/mcp", call.as_str()),
+    ] {
+        let answer = server.send(Role::Read, method, path, body);
+        let answer = timeout(Duration::from_secs(20), answer).await;
+        assert_eq!(answer.map(|(status, _)| status), Ok(200), "{path}");
+    }
+    drop(writer);
+    server.stop().await;
+}
+
 /// A file whose sync fails on request.
 struct BadDisk {
     file: File,
