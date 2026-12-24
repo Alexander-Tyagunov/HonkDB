@@ -53,7 +53,7 @@ impl Hosts {
                     || local.is_some_and(|local| local.to_canonical() == address)
                     || self.0.contains(&name)
             }
-            Err(_) => name == "localhost" || self.0.contains(&name),
+            Err(_) => self.0.contains(&name),
         }
     }
 }
@@ -168,9 +168,6 @@ mod tests {
             hosts.allow(&uri.parse().unwrap(), &headers, local)
         };
         for name in [
-            "localhost",
-            "LOCALHOST:7600",
-            "localhost.",
             "127.0.0.1:1",
             "127.9.9.9",
             "[::1]:7600",
@@ -186,22 +183,25 @@ mod tests {
             "",
             "a",
             "a.example",
+            // A client must use the address.
+            "localhost",
+            "localhost:7600",
             "localhost.a.example",
             "127.0.0.1.a.example",
             "db.example.org",
             "10.0.0.8",
-            "x@localhost",
-            "localhost:7600@a.example",
-            "localhost/a",
+            "x@127.0.0.1",
+            "127.0.0.1:7600@a.example",
+            "127.0.0.1/a",
             "2130706433",
             "[::2]",
             "local host",
         ] {
             assert!(!allow("/", &[name]), "{name}");
         }
-        assert!(!allow("/", &[]) && !allow("/", &["localhost", "localhost"]));
-        assert!(allow("http://localhost/a", &["localhost"]));
-        assert!(!allow("http://a.example/a", &["localhost"]));
+        assert!(!allow("/", &[]) && !allow("/", &["127.0.0.1", "127.0.0.1"]));
+        assert!(allow("http://127.0.0.1/a", &["127.0.0.1"]));
+        assert!(!allow("http://a.example/a", &["127.0.0.1"]));
     }
 
     #[test]

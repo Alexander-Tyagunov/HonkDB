@@ -19,7 +19,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
-| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use half of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
+| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
 | A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory, and saves nothing when it fails. The log, `/metrics` and the history show each run. |
@@ -36,7 +36,7 @@ export. The app has no web view, does not use the network and never executes the
 
 `lobster serve` is the only part that uses the network. [docs/server.md](docs/server.md) has all limits.
 
-- It listens on `127.0.0.1`. Another address needs TLS, or a flag that says what is wrong with it.
+- It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. Another address needs TLS, or a flag that says what is wrong with it.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. An address that

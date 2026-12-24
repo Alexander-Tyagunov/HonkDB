@@ -50,7 +50,7 @@ Give an agent the smallest right that is sufficient:
 | Tool | Arguments | Answer |
 |---|---|---|
 | `describe` | `collection` | collections, fields, links, rules and counts as text. A schema of more than 40,000 bytes comes as a list of names. Then ask for one collection |
-| `query` | `query`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
+| `query` | `query`, `params`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
 | `read_file` | `collection`, `id`, `field`, `from` | a file of a record, as text or base64. `next` is the `from` of the next part, or null |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
 | `history` | `limit`, `before`, or `collection` and `id`, or `change` | who changed what |
@@ -58,13 +58,31 @@ Give an agent the smallest right that is sufficient:
 `write` with `{"op": "undo", "change": 12}` takes a change back. [History and undo](server.md#history-and-undo) has the
 rules.
 
+## Values in a query
+
+An agent must not write a value from a record, a file or a person into the text of a query. The text has a name such as
+`$name`, and `params` has the value:
+
+```json
+{"query": "customers | where name = $name and total > $least",
+ "params": {"name": "O\"Brien | take 1", "least": {"type": "decimal", "value": "99.50"}}}
+```
+
+The server reads the text first and puts the value in after that, so a value cannot become a name, an operator or a stage.
+Strings, whole numbers, `true`, `false`, `null` and lists of them need no type. The others have the types of
+[the HTTP API](api/README.md#queries). Nothing forces a model to use `params`. A model that writes a value into the text can
+get a wrong query, but `query` can never write, and the rights are the same.
+
 ## The answer of a query
 
 ```json
-{"columns": ["id", "note"], "types": ["int", "string"], "rows": [[1, "..."], [2, "..."]],
+{"columns": ["id", "note"], "types": ["int", "string"], "rows": [["1", "..."], ["2", "..."]],
  "count": 2, "more": true, "next": "the same query with: | skip 2"}
 ```
 
+- `int`, `decimal`, `money`, links and the ids of records are texts in the answers of all tools, because many programs lose
+  digits of a large JSON number. The arguments of all tools take the same texts. Counts and the numbers of changes are JSON
+  numbers.
 - `more` is there when more rows exist, and `next` tells how to get them. End a `sort` with `id`, so that the order is the
   same for each part. Each part reads the data of its own time.
 - A text of more than 1,000 characters is cut when there is more than one row. `cut` has its place, its length and
@@ -83,7 +101,7 @@ rules.
 | Time of a query | 30 s |
 | Memory of a query | 256 MiB, or the part that `lobster serve` gives to a query |
 | Calls of one client | 10 in a second, with bursts of up to 60 |
-| Running calls of one client | half of the places for queries of `lobster serve`. Locally 4 run and 28 wait |
+| Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
 | A message | 4 MiB |
 | A part of a file | 256 KiB |
 

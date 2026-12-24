@@ -14,13 +14,14 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
 use super::api::App;
 use super::limits::Limits;
+use super::listen::Listeners;
 use super::tls::Tls;
 use super::{State, serve};
 use crate::token::{self, Role, Tokens};
@@ -60,11 +61,11 @@ impl Server {
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
         let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
+        let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let address = listeners.addresses().unwrap()[0].to_string();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
-            serve(listener, tls, app, async { drop(stopped.await) }).await.unwrap()
+            serve(listeners, tls, app, async { drop(stopped.await) }).await.unwrap()
         });
         Self { address, dir, db, tokens, stop: Mutex::new(Some(stop)), task }
     }
@@ -138,7 +139,7 @@ fn request(method: &str, path: &str, head: &str, body: &str) -> String {
         _ => "Content-Type: application/json\r\n",
     };
     format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
          {kind}Accept: application/json, text/event-stream\r\n\
          Content-Length: {}\r\n{head}\r\n{body}",
         body.len()
@@ -739,7 +740,7 @@ async fn slow_and_large_requests_end() {
     let server = Server::start().await;
     let start = Instant::now();
     let half =
-        format!("POST /v1/query HTTP/1.1\r\nHost: localhost\r\n{}", server.login(Role::Read));
+        format!("POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\n{}", server.login(Role::Read));
     // A head that never ends, a body that never comes, and a connection without a request.
     let (head, body, idle) = tokio::join!(
         exchange(server.connect().await, &half),
@@ -771,7 +772,7 @@ async fn a_request_without_a_body_cannot_announce_one() {
     for path in ["/healthz", "/readyz"].repeat(8) {
         let mut stream = server.connect().await;
         let head =
-            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4194304\r\n\r\n");
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4194304\r\n\r\n");
         stream.write_all(head.as_bytes()).await.unwrap();
         let mut status = [0; 12];
         stream.read_exact(&mut status).await.unwrap();

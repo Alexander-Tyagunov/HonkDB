@@ -27,13 +27,15 @@ MUST and MUST NOT are requirements.
 
 ## Connection and host
 
-- The server speaks HTTP/1.1. By default it listens on `127.0.0.1:7600`. For another address, it needs TLS
+- The server speaks HTTP/1.1. By default it listens on `127.0.0.1:7600`. On a loopback address, it always has the same
+  port on `127.0.0.1` and on `[::1]`, or it does not start. Only a computer without IPv6 has the first one alone, and
+  the log says so. A client MUST use the address, such as `http://127.0.0.1:7600`, and not a name for it. For another address, it needs TLS
   1.2 or 1.3, or the option `--without-tls` for a proxy in front of it. A client MUST refuse `http://` for
   an address that is not a loopback address.
 - `lobster serve DB --socket DIR` listens on the Unix socket `DIR/lobster.sock` and on no port. A client
   MUST check the user of the other side before it sends a byte.
-  The security rules (SRV-24) have the details. The `Host` is `localhost`. (Draft)
-- **`Host` has a list of permitted names.** They are `localhost`, each loopback address, the address on which the
+  The security rules (SRV-24) have the details. The `Host` is `lobster.sock`. (Draft)
+- **`Host` has a list of permitted names.** They are each loopback address (`127.0.0.1`, `[::1]`), the address on which the
   connection arrived, and each name from `--host NAME`. The port does not matter, and neither do capital letters.
   Another name, a missing `Host` or two of them get `421 wrong_host`. An absolute address in the request line
   (`GET http://name/v1/info`) needs a permitted name too. The server does not repeat the name in the answer.
@@ -398,6 +400,20 @@ server at most two. More of them wait for 10 s and get `503 busy`.
  "limits": {"request_bytes": 4194304, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 134217728,
             "rows": 100000, "requests_per_second": 1000}}
 ```
+
+
+## Agents: `/mcp`
+
+`POST /mcp` speaks the Model Context Protocol. The tools have the same rights, checks and value formats as `/v1`.
+These parts differ, because the reader of an answer is a model:
+
+| | `/mcp` | `/v1` |
+| --- | --- | --- |
+| Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
+| Bytes of an answer | at most 40,000 | see [the limits](#limits) |
+| Calls of one client | 10 in a second, and 60 at once | see [the limits](#limits) |
+
+A call over this limit gets an answer with `isError`, and nothing runs. [The MCP server](../mcp.md) describes the tools.
 
 ## Limits
 

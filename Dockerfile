@@ -21,6 +21,6 @@ WORKDIR /data
 VOLUME /data
 EXPOSE 7600
 ENTRYPOINT ["lobster"]
-# Clients can use the server only under a name that you give with --host, or as localhost.
+# Clients can use the server only under its address, or under a name that you give with --host.
 # This needs --tls-cert and --tls-key, or --without-tls behind a proxy. See docs/server.md.
 CMD ["serve", "/data/main.lobster", "--listen", "0.0.0.0:7600"]

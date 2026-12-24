@@ -436,6 +436,7 @@ async fn only_a_known_host_reaches_the_tools() {
         assert!(answer.starts_with("HTTP/1.1 200") && answer.contains(MARK), "{host}: {answer}");
     }
     let good = server.address.as_str();
+    let dotted = format!("localhost.:{port}");
     let below = format!("a.localhost:{port}");
     let rebound = format!("127.0.0.1.a.example:{port}");
     for hosts in [
@@ -443,6 +444,10 @@ async fn only_a_known_host_reaches_the_tools() {
         &[""],
         &["a.example"],
         &[&rebound],
+        &["localhost:1"],
+        &["localhost"],
+        &["localhost."],
+        &[&dotted],
         &["a.localhost"],
         &[&below],
         &[good, good],
