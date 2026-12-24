@@ -1,0 +1,25 @@
+# Limits
+
+Each number has a test. For the server, [its own page](server.md#limits) has the limits for time, connections and
+memory.
+
+| What | Largest | Test |
+|---|---|---|
+| Size of the database | No limit of its own. Tried with 10 GB, on a machine with 1 GB of memory | `scripts/check-all.sh large` |
+| Collections | No limit of its own. Tried with 2,000 | `sizes.rs` |
+| Records of a collection | 9,223,372,036,854,775,806 is the highest `id`. Tried with 2.6 million | `scripts/check-all.sh large` |
+| Fields of a collection | 1,000 | `sizes.rs` |
+| Size of a record | 2 GiB. Tried with a text of 100 MB | `sizes.rs` |
+| Size of a file in a record | 25 MiB | `attachments.rs` |
+| Text in a field with an index, or that is unique | About 980 bytes | `sizes.rs` |
+| Readers at the same time | 512. Writers wait for each other and need no place | `sizes.rs` |
+| Programs that have the file open | 1. Use [the server](server.md) for more | `crash.rs` |
+| Groups of fields that are unique together | 20 for each collection, with 2 to 8 fields | `sizes.rs` |
+| Checks and triggers | 100 of each for each collection | `sizes.rs` |
+| Scheduled actions and roles | 100 of each | `sizes.rs` |
+| Triggers that start each other | 8 in a chain | `triggers.rs` |
+| Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
+| Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |
+| A file to import | 256 MiB and 50 million cells. Divide a larger one | `limits.rs` of the import |
+
+An import is one commit: all of the file is saved, or nothing.

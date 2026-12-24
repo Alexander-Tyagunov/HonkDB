@@ -1,0 +1,87 @@
+# Start
+
+This takes about ten minutes. You make a small shop with customers and orders, ask questions, and connect
+an agent. All data is in one file, `my.lobster`.
+
+## Install
+
+There is no download yet. You need [Rust](https://rustup.rs) and this repository:
+
+```bash
+cargo install --locked --path crates/lobster-cli
+```
+
+The app needs no installation: `cargo run --release -p lobster-app`. Each step below also works in the app.
+Close the app before you use a command, because one program at a time can have the file open.
+
+## Bring your data
+
+A spreadsheet can save a table as CSV. For the example, make two small files:
+
+```bash
+printf 'id,name,country\n1,Ada,UK\n2,Grace,US\n3,Linus,FI\n' > customers.csv
+```
+
+```bash
+printf 'customer,status,total,placed\n1,paid,120.50,2026-12-01\n1,open,30,2026-12-05\n2,paid,75.25,2026-12-06\n' > orders.csv
+```
+
+Make a database and import them. LobsterDB finds the type of each column. A column with the `id` of another
+collection becomes a link, and `--choice` allows only the texts that are in the file:
+
+```bash
+lobster new my.lobster
+```
+
+```bash
+lobster import my.lobster customers.csv --into customers
+```
+
+```bash
+lobster import my.lobster orders.csv --into orders --link customer=customers --choice status
+```
+
+`lobster describe my.lobster` shows the result.
+
+## Ask
+
+A query reads from left to right, and a dot follows a link:
+
+```bash
+lobster query my.lobster 'orders | where status = "paid" | select customer.name, total | sort -total'
+```
+
+```bash
+lobster query my.lobster 'customers | where not has(orders) | select name'
+```
+
+The first one gives Ada with 120.5 and Grace with 75.25. The second one gives Linus, who has no orders.
+`lobster shell my.lobster` is the place to try more of [the language](lobsterquery.md).
+
+## Take a mistake back
+
+A new database keeps its history for 90 days. This shows each change with its number:
+
+```bash
+lobster history my.lobster
+```
+
+`lobster undo my.lobster 12` takes number 12 back. This is not a backup: [make one](backup.md).
+
+## Connect an agent
+
+For Claude Code, with the complete path of your file:
+
+```bash
+claude mcp add shop -- lobster mcp /home/me/my.lobster
+```
+
+The agent can only read. It can also write after you add `--allow-writes` before the path. For other agents, use the
+command `lobster mcp` with the path as a local MCP server.
+
+## Go on
+
+- [Share the database](server.md) with other people and programs, and [install it in a cloud](deploy.md).
+- [Back it up](backup.md).
+- [Encrypt it](encryption.md), which is experimental.
+- [The limits](limits.md).

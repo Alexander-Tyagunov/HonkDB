@@ -78,7 +78,7 @@ account.
 | S7 | T | Metrics: requests, errors, times, commits, file size, free pages, free disk space, oldest snapshot, age of the last backup | `serve/tests.rs` | done |
 | S8 | T | The log has one line for each request, without values, tokens or query text | `tests/server.rs` looks for values, tokens and names in the log | done |
 | S9 | T | Several requests share one commit. A request that fails gets its error, and the others are saved | `tests/server.rs`: 20 clients, 10% with errors | done |
-| S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | ran by hand in a container: a FUSE disk was refused | part: no test that repeats it |
+| S10 | T | The server refuses a network or FUSE file system without a flag, because locks and syncs can work differently there | `check-all.sh image` on a Mac: a folder of the Mac (virtiofs) is refused. By hand: a FUSE disk | done |
 | S11 | T | A failed sync ends the server with an error code | `serve/tests.rs` | done |
 | S12 | T | The memory limits come from the memory of the container. 20 heavy queries at the same time do not stop the process | `tests/load.rs` in a container with 1 GiB: 20 clients sort 63,000 rows each | done |
 | S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | `serve/tests.rs`, and by hand on a disk of 32 MB. The limit is 128 MiB, or 5% of a small disk | done |
@@ -168,8 +168,8 @@ The guides have the sources.
 | # | Gate | Must | Status |
 |---|---|---|---|
 | Q1 | T | All checks pass on Linux, macOS and Windows | part: local only, see below. Nothing ran on Windows |
-| Q2 | R | Guides: start, query language, file format, server, backup, security, limits | part: no backup guide of its own |
-| Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | part |
+| Q2 | R | Guides: start, query language, file format, server, backup, security, limits | done: [start](start.md), [LobsterQuery](lobsterquery.md), [format](format.md), [server](server.md), [backup](backup.md), [security](../SECURITY.md), [limits](limits.md) |
+| Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | done: [limits.md](limits.md) names the test of each one |
 | Q4 | R | Examples in the documents run in a test | part: queries, triggers, schedules and the options of each `lobster` command. The requests to the server are not in it |
 | Q5 | R | Version numbers follow semantic versioning, and a change log exists | done: [CHANGELOG.md](../CHANGELOG.md) |
 

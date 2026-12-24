@@ -9,6 +9,8 @@ no server and no configuration.
 
 ## Try it
 
+[Start](docs/start.md) takes ten minutes, from a spreadsheet to an agent.
+
 You need [Rust](https://rustup.rs). Start the app, and select **Create a demo shop**:
 
 ```bash
@@ -70,6 +72,8 @@ shop.lobster` looks for damage. `lobster zone shop.lobster Europe/Berlin` sets t
 history shop.lobster` shows who changed what, and `lobster undo shop.lobster 12` takes a change back.
 `lobster file put` and `lobster file get` move a PDF or a photo in and out of a record.
 While the app has the file open, these commands cannot use it.
+
+More: [back up and restore](docs/backup.md), [limits](docs/limits.md).
 
 ## Security
 
