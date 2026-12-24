@@ -1,0 +1,95 @@
+# Problems
+
+Look for the message that you see. The text before it can name the file. In the table, `...` stands for a name or a
+number. No step here deletes data.
+
+## The file does not open
+
+| Message | Reason | What to do |
+| --- | --- | --- |
+| `the database is open in another process` | the app, an agent or the server has the file | close that program. For more than one program at a time, use [the server](server.md) |
+| `No such file or directory` | there is no file with this name | look at the path. `lobster new` makes a new one |
+| `failed to fill whole buffer`, or `the file is damaged or is not a database` | the file is not a database, is not complete, or is damaged | see [A damaged file](#a-damaged-file) |
+| `file format version ... is not supported`, or `the file uses '...'` | a newer version wrote the file | install that version |
+| `the file has an old format without '...'` | an older version wrote the file | `lobster upgrade` writes it again, and keeps the old one |
+| `the database is encrypted, give its password or key` | the command has no key | add `--key-file` or `--password-file`, see [Encryption](encryption.md) |
+| `this is not the password or the key of the database, or somebody changed the file` | the key is wrong, or the file is not as LobsterDB wrote it | look for the correct key. Then try the last copy |
+| `the database is not encrypted, but there is a password or a key for it` | you gave a key for a file without encryption | when you expected an encrypted file, find out who replaced it before you use it |
+
+## A damaged file
+
+1. Do not write to the file, and make a copy of it as it is.
+2. Read what is wrong:
+
+   ```bash
+   lobster check shop.lobster
+   ```
+
+3. Make a new database from the last good copy, with another name:
+
+   ```bash
+   lobster restore shop-copy.lobster restored.lobster
+   ```
+
+4. Save newer data from the damaged file, one collection at a time:
+
+   ```bash
+   lobster export shop.lobster orders --output orders.jsonl
+   ```
+
+5. Test the disk of the computer before you use it again.
+
+## A command refuses to write
+
+| Message | Reason | What to do |
+| --- | --- | --- |
+| `... exists already`, or `File exists` | no command replaces a file that you did not name for it | choose another name. `lobster restore` has `--replace`, which keeps the old file |
+| `an Excel file needs a name` | an Excel file cannot go to the screen | add `--output FILE.xlsx` |
+| `the history has no change ...` | the number is wrong, or the change is older than the history | see the numbers with `lobster history` |
+| `there is a token '...' already` | each name can have one token | remove the old one, or choose another name |
+
+## An import stops
+
+An import saves everything or nothing, so correct the reason and start it again.
+
+| Message | Reason | What to do |
+| --- | --- | --- |
+| `the file has several tabs` | `--into` takes one tab | add `--tab`, or import without `--into` to get a recipe for all tabs |
+| `unknown field in ...` | the file has a column that the collection does not have | correct the name of the column, or remove it with the step `drop` |
+| `... is not a valid decimal`, or another type | a cell does not fit | correct the cell, or add `or empty` to the step, as the message says |
+| `--choice works only for a new collection` | the collection exists | leave out `--choice` |
+
+[Import and export](import.md) has all steps.
+
+## A query gives an error
+
+The error says where the problem is, and often what to write. [Errors](query-reference.md#errors) lists the codes.
+
+- `unknown stage 'limit'`: some words of SQL have another name here. The hint has it.
+- `cannot compare string with int`: write text with quotes, and numbers without them.
+- `the query has no value for $status`: send the value with `--params`.
+- No rows, and no error: capital letters count in a text. Try `lower(name) = "ada"`.
+- A slow query: `plan` in the answer says how it ran, and `scanned` how many records it read. An index on the field of
+  the first `where` reads fewer.
+
+## The server does not start
+
+| Message | Reason | What to do |
+| --- | --- | --- |
+| `... is open to other computers` | another address than `127.0.0.1` needs TLS | see [Open it to other computers](server.md#open-it-to-other-computers) |
+| `cannot listen on ...` | another program has the port, or the address is not of this computer | stop that program, or choose another port with `--listen` |
+| `... where a lock or a sync may not work` | the file is on a network disk | move the file to a local disk |
+| `the certificate and the key do not fit` | the two files are not a pair | give the certificate and the key from the same request |
+
+## The server refuses a request
+
+| Status | What to do |
+| --- | --- |
+| 400 | read `message` and `hint` in the answer. Nothing was saved |
+| 401 | the token is wrong, was removed or ended. `lobster token list` shows the last days |
+| 403 | the role of the token does not permit this. Do not use an admin token for it: make a role that fits |
+| 503 | wait for the time in `Retry-After`, then try again |
+| 507 | the disk is almost full, see [Watch it](server.md#watch-it) |
+
+When a connection breaks before the answer to a write, look at the data before you send it again. The server can have
+saved it.

@@ -1,7 +1,8 @@
 # LobsterQuery v0
 
 A query starts with a collection. Each `|` sends the rows to the next stage. You read it
-from left to right, and that is also the order in which it runs.
+from left to right, and that is also the order in which it runs. [The reference](query-reference.md) has each stage,
+operator, function, type and limit.
 
 ```
 orders | where total > 100 | sort -total | take 10
@@ -193,10 +194,10 @@ The column names occur once. This keeps large results short for an agent. `trunc
 when the caller's row limit removed rows. Decimals are JSON numbers with all their digits.
 An agent gets [a shorter form](mcp.md#the-answer-of-a-query).
 
-An error gives the message, a hint and the position:
+An error gives a code for programs, a message, often a hint, and the position:
 
 ```json
-{"error":{"message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
+{"error":{"code":"unknown_name","message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
 ```
 
 ## Computed fields

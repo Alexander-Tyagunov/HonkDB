@@ -91,6 +91,11 @@ gcloud compute instances create lobster --zone=$ZONE --machine-type=e2-small --n
 
 ([instances create](https://docs.cloud.google.com/sdk/gcloud/reference/compute/instances/create))
 
+**A limit of this guide:** each program on the machine can use the service account of the machine, also a program in a
+container. So someone who takes over a container can do what the account can: add backups, and read the key of step 8. Google
+[says](https://docs.cloud.google.com/compute/docs/metadata/overview) that you must isolate such programs from the metadata
+server, but this guide has no way that was tested. Run no other containers on this machine.
+
 ```bash
 gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap
 ```
@@ -166,15 +171,27 @@ the machine: `gcloud storage cp gs://$BUCKET/NAME .`
 ## Open it to other computers
 
 Only for step 6 of [deploy.md](deploy.md). Make the address of the machine
-[static](https://docs.cloud.google.com/compute/docs/ip-addresses/configure-static-external-ip-address). Use the
-addresses that need the server, and not `0.0.0.0/0`, for port 7600 if you can:
+[static](https://docs.cloud.google.com/compute/docs/ip-addresses/configure-static-external-ip-address). Port 80
+is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For more computers,
+write their addresses after it, with a comma between them. Do not open port 7600 with `0.0.0.0/0`:
 
 ```bash
 gcloud compute firewall-rules create lobster-certificate --network=lobster --direction=INGRESS --action=allow --rules=tcp:80 --source-ranges=0.0.0.0/0
 ```
 
+This asks for the IPv4 address of your internet connection, and accepts only one IPv4 address:
+
 ```bash
-gcloud compute firewall-rules create lobster-tls --network=lobster --direction=INGRESS --action=allow --rules=tcp:7600 --source-ranges=0.0.0.0/0
+unset MY_IP
+IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
+case "$IP" in 0.0.0.0 | *[^0-9.]*) IP= ;; esac
+if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
+```
+
+Look at the address before you go on. Without a correct one, this command stops with an error, because of `:?`:
+
+```bash
+gcloud compute firewall-rules create lobster-tls --network=lobster --direction=INGRESS --action=allow --rules=tcp:7600 --source-ranges="${MY_IP:?}/32"
 ```
 
 ## Encrypt the database

@@ -13,8 +13,19 @@ signed in, and an SSH key. Do all steps in one terminal, because they use these 
 unique in all of AWS, so choose your own:
 
 ```bash
-export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711 MY_IP=$(curl -s https://checkip.amazonaws.com)
+export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711
 ```
+
+The firewall needs the IPv4 address of your internet connection. This asks for it, and accepts only one IPv4 address:
+
+```bash
+unset MY_IP
+IP=$(curl -4fsS https://checkip.amazonaws.com) || IP=
+case "$IP" in 0.0.0.0 | *[^0-9.]*) IP= ;; esac
+if printf '%s\n' "$IP" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then MY_IP=$IP; echo "Your address is $MY_IP"; else echo "This is not an IPv4 address. Stop here."; fi
+```
+
+Look at the address before you go on. Without a correct one, the firewall commands below stop with an error, because of `:?`.
 
 ## 1. The bucket
 
@@ -95,7 +106,7 @@ SG=$(aws ec2 create-security-group --group-name lobster --description "LobsterDB
 ```
 
 ```bash
-aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22 --cidr $MY_IP/32
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22 --cidr "${MY_IP:?}/32"
 ```
 
 ```bash
@@ -154,11 +165,11 @@ Now do steps 1 to 3 of [deploy.md](deploy.md).
 
 ## 6. The upload
 
-Install the AWS CLI on the machine for all users
+Install the AWS CLI on the machine from the snap of AWS, which updates itself
 ([source](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)):
 
 ```bash
-sudo apt-get install -y unzip && curl -fsSL https://awscli.amazonaws.com/v2/install.sh | sudo bash -s -- --system
+sudo snap install aws-cli --classic
 ```
 
 Write `/etc/lobster/backup.conf` as root, with the name of your bucket:
@@ -166,6 +177,7 @@ Write `/etc/lobster/backup.conf` as root, with the name of your bucket:
 ```sh
 BACKUP_DIR=/srv/lobster/backups
 export HOME=/root
+PATH=$PATH:/snap/bin
 upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
 ```
 
@@ -176,14 +188,18 @@ the machine: `aws s3 cp s3://$BUCKET/backups/NAME .`
 
 Only for step 6 of [deploy.md](deploy.md). An
 [Elastic IP](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html) is a fixed
-address. Use the addresses that need the server, and not `0.0.0.0/0`, for port 7600 if you can:
+address. Port 80 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For
+each other computer that needs the server, run the second command with its address. Do not open port 7600 with `0.0.0.0/0`:
 
 ```bash
 aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 80 --cidr 0.0.0.0/0
 ```
 
+Your address can have changed since the start of this page, so run the step that asks for it again just before you open
+port 7600.
+
 ```bash
-aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr 0.0.0.0/0
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 7600 --cidr "${MY_IP:?}/32"
 ```
 
 ## Encrypt the database

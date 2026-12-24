@@ -76,16 +76,17 @@ sudo docker version --format '{{.Server.Version}}'
 ```
 
 ```bash
-curl http://127.0.0.1:7600/readyz
+curl --noproxy 127.0.0.1 http://127.0.0.1:7600/readyz
 ```
 
 ## 3. Make a token and connect
 
 ```bash
-sudo docker exec lobster lobster token add /data/main.lobster laptop --role write
+sudo docker exec lobster lobster token add /data/main.lobster laptop
 ```
 
-This is the only time that you see the token. On your computer, open a tunnel and keep it open:
+This is the only time that you see the token, so put it in your password manager. It can read, and ends after 90 days.
+A client that also writes needs `--role write`, see [Tokens](server.md#tokens). On your computer, open a tunnel and keep it open:
 
 ```bash
 ssh -N -L 7600:127.0.0.1:7600 HOST
@@ -115,8 +116,12 @@ sudo install -d -m 700 /etc/lobster && sudo install -m 600 /dev/null /etc/lobste
 ```
 
 ```bash
-echo "Authorization: Bearer $(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" | sudo tee /etc/lobster/backup.header >/dev/null
+token="$(sudo docker exec lobster lobster token add /data/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo tee /etc/lobster/backup.header >/dev/null; unset token
 ```
+
+`--no-end` is for this one token, because a backup that stops after 90 days without a word is the larger danger. Only the
+role `admin` can make a backup, and it can also remove the history. So this file must stay with root. To change the
+token, remove it with `lobster token remove` and make the file again.
 
 Write `/etc/lobster/backup.conf`. The guide of your cloud has the line for `upload`. Then try it:
 
@@ -158,8 +163,10 @@ Delete that file when all is well. On a new machine, make new tokens: a backup h
 You need a name in DNS that points to the machine. Give the machine a fixed address first, or the name
 is wrong after a stop. The guide of your cloud has the commands for the firewall. Port 80 must be open to
 all addresses, because Let's Encrypt looks at it from several places before it gives a free certificate
-([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Open port 7600 only for the addresses that need
-it, if you know them.
+([HTTP-01](https://letsencrypt.org/docs/challenge-types/)). Only Certbot uses port 80, and only while it gets a
+certificate. At other times no program of this guide listens there. LobsterDB never does, so there is no redirect to HTTPS
+either. Install no web server on this machine. Open port 7600 only for the addresses that need
+it, and never for all addresses.
 
 Certbot asks for an e-mail address and shows its terms:
 
