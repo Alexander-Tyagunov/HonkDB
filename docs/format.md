@@ -49,6 +49,10 @@ would lose the last commit.
 | `money` | fields with amounts of one currency |
 | `rules` | fields that are required or unique, or have a default value or automatic numbers |
 | `unique_together` | groups of fields that are unique together, each with an index |
+| `appointments` | fields with a local time and its own time zone |
+| `triggers` | writes that follow a write |
+| `schedules` | writes at planned times |
+| `roles` | which records a client can read and write |
 
 ## Versions
 

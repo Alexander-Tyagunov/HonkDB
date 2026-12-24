@@ -37,7 +37,8 @@ Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, a
 2. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`.
 3. Run `scripts/release.sh build`. The files are in `target/release-VERSION`.
 4. Run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
-5. Keep a database of this version for `crates/lobster-core/tests/old_files.rs`, so each later version must open it.
+5. If the file format has a new feature, add a file with it to `crates/lobster-core/tests/old_features.rs`. Each later
+   version must open it.
 
 Another person can do step 3 for the same commit. The programs for Linux then have the same checksums in
 `BUILD.txt`, which shows that nobody changed them on the way.
