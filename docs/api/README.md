@@ -435,7 +435,8 @@ the tools write `int`, `decimal`, `money` and `link` as JSON numbers.
 | An export | 10 minutes, and 30 s without progress | the last line is not there |
 | The depth of JSON | 64 lists or objects inside each other | 400 |
 | The values in one list of JSON | 100,000 | 413 |
-| The values in the JSON of one request | 200,000. Each list, object and simple value counts | 413 |
+| The names in one object of JSON | 2,000 | 413 |
+| The values in the JSON of one request | 200,000. Each list, object and simple value counts. A message to `/mcp` can have 50,000 | 413 |
 | The levels of an expression in a query or a rule | 100. A chain of `and`, or one of `or`, needs only a few | 400 |
 | The stages of a query | 100 | 400 |
 

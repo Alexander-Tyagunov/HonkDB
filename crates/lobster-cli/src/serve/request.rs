@@ -309,9 +309,12 @@ async fn read_body(
         return Ok((bytes.into(), Some(arriving)));
     }
     // Only a complete request gets the memory that its JSON needs.
-    let values = errors::check(&bytes)?;
-    let open =
-        app.limits.take_bytes(user, Kind::Open, limits::open_size(bytes.len(), values)).await;
+    let size = if route == Route::Mcp {
+        limits::open_size(2 * bytes.len(), 2 * errors::check_agent(&bytes)?)
+    } else {
+        limits::open_size(bytes.len(), errors::check(&bytes)?)
+    };
+    let open = app.limits.take_bytes(user, Kind::Open, size).await;
     Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?)))
 }
 

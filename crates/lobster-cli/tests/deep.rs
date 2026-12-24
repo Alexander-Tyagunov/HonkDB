@@ -123,6 +123,10 @@ fn deep_input_never_stops_the_server() {
             assert_eq!(status, expected, "{path}: {answer}");
         }
     }
+    let query = format!(r#"{{"query":"products | take 1","params":{{"a":{}}}}}"#, list(50_000));
+    let agent = format!(r#"{{"id":1,"params":{query}}}"#);
+    let (status, answer) = post(&address, &reader, "/mcp", &agent);
+    assert!(status == 413 && answer.contains("/mcp can have 50000"), "{answer}");
     assert!(server.0.try_wait().unwrap().is_none(), "the server stopped");
     let body = json!({ "query": "products | take 1" }).to_string();
     assert_eq!(post(&address, &reader, "/v1/query", &body).0, 200);

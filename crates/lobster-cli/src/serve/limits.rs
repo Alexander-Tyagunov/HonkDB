@@ -36,7 +36,7 @@ const BURST: f64 = 2.0;
 
 /// The part of [`Kind::Open`] for a request, which has 16 bytes of memory for each byte here. The
 /// text can be there two times and more, and a value with its name needs up to 200 bytes, also when
-/// it has only two bytes in the text.
+/// it has only two bytes in the text. `/mcp` needs twice as much: its library makes more copies.
 pub fn open_size(bytes: usize, values: usize) -> usize {
     ((bytes * 4 + values * 240) / 16).max(bytes / 2)
 }
@@ -283,6 +283,7 @@ mod tests {
     #[test]
     fn the_largest_request_finds_a_place() {
         assert!(open_size(MAX_REQUEST, crate::names::MAX_VALUES) <= MAX_REQUEST);
+        assert!(open_size(2 * MAX_REQUEST, 2 * crate::names::MAX_AGENT_VALUES) <= MAX_REQUEST);
         // A small body with many values counts for what it needs.
         assert!(open_size(400_000, 200_000) > 7 * 400_000);
     }

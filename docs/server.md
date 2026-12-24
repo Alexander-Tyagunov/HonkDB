@@ -361,7 +361,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
 | Size of a request | 4 MiB, and 25 MiB for a file |
-| Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels |
+| Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 1 MiB for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |

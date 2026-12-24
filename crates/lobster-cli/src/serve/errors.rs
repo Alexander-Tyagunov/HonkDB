@@ -123,13 +123,23 @@ impl Problem {
 /// number of its values.
 pub fn check(body: &[u8]) -> Step<usize> {
     names::check(body).map_err(|error| {
-        if names::is_too_large(&error) {
-            let message = format!("the request has {error}");
-            return Reply::error(Code::REQUEST_TOO_LARGE, &message)
-                .hint("send the parts in more than one request");
-        }
-        wrong(&error)
+        if names::is_too_large(&error) { too_many(&error.to_string()) } else { wrong(&error) }
     })
+}
+
+/// The same for a message to `/mcp`, which can have fewer values.
+pub fn check_agent(body: &[u8]) -> Step<usize> {
+    let values = check(body)?;
+    if values > names::MAX_AGENT_VALUES {
+        let max = names::MAX_AGENT_VALUES;
+        return Err(too_many(&format!("too many values: one message to /mcp can have {max}")));
+    }
+    Ok(values)
+}
+
+fn too_many(why: &str) -> Reply {
+    Reply::error(Code::REQUEST_TOO_LARGE, &format!("the request has {why}"))
+        .hint("send the parts in more than one request")
 }
 
 /// Reads a body after [`check`].

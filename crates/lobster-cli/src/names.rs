@@ -13,10 +13,15 @@ pub const REPEATED: &str = "a name is two times in one object";
 
 /// The most values in one list.
 pub const MAX_LIST: usize = 100_000;
+/// The most names in one object. A record has at most 1,000 fields, and a query 1,000 parameters.
+pub const MAX_NAMES: usize = 2000;
 /// The most values in all lists and objects together. A list and an object are values too.
 pub const MAX_VALUES: usize = 200_000;
 /// The most lists and objects inside each other.
 pub const MAX_DEPTH: usize = 64;
+/// The most values in a message to `/mcp`. The library makes several copies of them, and an agent
+/// never writes so many.
+pub const MAX_AGENT_VALUES: usize = 50_000;
 const TOO_MANY: &str = "too many values";
 
 /// Returns the number of values. It is an error when they are more than the limits, when a name is
@@ -118,6 +123,10 @@ impl<'de> Visitor<'de> for Names<'_> {
             if !names.insert(name) {
                 return Err(A::Error::custom(REPEATED));
             }
+            if names.len() > MAX_NAMES {
+                let error = format_args!("{TOO_MANY}: one object can have {MAX_NAMES}");
+                return Err(A::Error::custom(error));
+            }
             object.next_value_seed(inside)?;
         }
         Ok(())
@@ -184,11 +193,11 @@ mod tests {
             let fields: Vec<_> = (0..n).map(|i| format!(r#""{i}":0"#)).collect();
             format!("{{{}}}", fields.join(","))
         };
-        assert_eq!(check(object(MAX_VALUES - 1).as_bytes()).unwrap(), MAX_VALUES);
+        assert_eq!(check(object(MAX_NAMES).as_bytes()).unwrap(), MAX_NAMES + 1);
         let half = list(MAX_LIST);
         for (large, why) in [
             (list(MAX_LIST + 1), "one list can have 100000"),
-            (object(MAX_VALUES), "one request can have 200000"),
+            (object(MAX_NAMES + 1), "one object can have 2000"),
             (format!("[{half},{half}]"), "one request can have 200000"),
             (format!("[{}[]]", "[],".repeat(MAX_LIST)), "one list can have 100000"),
         ] {
