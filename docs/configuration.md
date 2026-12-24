@@ -26,6 +26,9 @@ Without options, `lobster serve shop.lobster` listens only on this computer, at 
 | Option | Without it | Use it |
 | --- | --- | --- |
 | `--listen ADDRESS:PORT` | `127.0.0.1:7600` | for another port, or for [other computers](server.md#open-it-to-other-computers) |
+| `--socket DIR` | no socket | on Linux and macOS, for a socket that only programs of your own user can use. The server then has a port only with `--listen`, see [A socket and no port](server.md#a-socket-and-no-port) |
+| `--host NAME` | clients use the address, or a name in the certificate | for another name, or an address that a proxy or a container hides. Write only the name, without `https://` and without a port. Repeat it for more names |
+| `--rate N` | 1000 | for another number of requests that one token can send in a second. 0 means no limit |
 | `--tls-cert FILE`, `--tls-key FILE` | no TLS | for other computers. Always give both. The server takes a new certificate without a new start |
 | `--backup-dir DIR` | the server makes no backups | for a folder that exists, best on another disk |
 | `--memory MIB` | the limit of the container or service, or 1024 | for more or less memory, from 256. More than 70% of the computer leaves too little for other programs |

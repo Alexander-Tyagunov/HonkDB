@@ -107,8 +107,8 @@ The engine puts the value in its place after it has read the text. So a value ca
 query does, whatever it contains.
 
 - A text, a whole number, `true`, `false` and `null` need no type. For the others, send
-  `{"type": T, "value": "..."}`. `T` is `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp` or
-  `appointment`.
+  `{"type": T, "value": "..."}`. `T` is `string`, `int`, `float`, `decimal`, `bool`, `date`, `timestamp`,
+  `appointment`, `choice`, `money EUR` with your currency, or `link customers` with your collection.
 - `in $list` takes a list, which can be empty.
 - A query can use one name at most 100 times. All its uses of lists have together at most 10,000 values, and
   all uses of values at most 4 MiB.

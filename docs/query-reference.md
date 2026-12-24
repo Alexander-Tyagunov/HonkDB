@@ -158,9 +158,9 @@ place in the text, in bytes:
 
 | Code | Reason |
 | --- | --- |
-| `invalid_input` | the text of the query is wrong |
+| `invalid_input`, or `invalid_query` from the server | the text of the query is wrong |
 | `unknown_name` | a collection, field, function or parameter does not exist, or the client cannot see it |
-| `invalid_value` | a parameter does not fit its type |
+| `invalid_value` | a parameter does not fit its type, or it has another currency or another collection than the field |
 | `query_too_large` | the query needs more memory than it can have |
 | `query_timeout` | the query needs more than its time |
 
@@ -174,6 +174,8 @@ Words from SQL get a hint: `limit` says to use `take`, and `join` shows how to f
 | Expressions inside of each other | 64 levels |
 | Operators | 1,000 |
 | Parameters | 1,000 |
-| Values in the list of a parameter | 10,000 |
+| Uses of one parameter | 100 |
+| Values in all lists together | 10,000 |
+| Bytes of all parameter values | 4 MiB |
 
 [The server](server.md#limits) has more limits for the time, the memory and the rows.

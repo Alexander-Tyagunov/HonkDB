@@ -15,12 +15,14 @@ lobster demo shop.lobster
 lobster serve shop.lobster
 ```
 
-The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the
-same port on `[::1]`, the address of this computer in IPv6. If another program has one of the two, or
-answers on that port, the server does not start. On a computer without IPv6, the log says so. If IPv6 comes
-later, the server takes that address too, or stops. Use the address and not the name `localhost`. While the server
-runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the
-running requests first.
+The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the same port
+on `[::1]`, the address of this computer in IPv6. If another program has the port on one of the two, or answers there,
+the server does not start, see [Problems](problems.md#the-server-does-not-start). On a computer without IPv6, it uses
+the first address alone, and the log says so. If IPv6 comes later, the server takes that address too, or stops. In a
+client, write the literal address, such as `127.0.0.1`.
+
+While the server runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the running
+requests first.
 
 ### A socket and no port
 
@@ -238,7 +240,8 @@ and `%`, needs its `%` code as UTF-8. The ending of the name gives the media typ
 name, so treat a file as you treat one from an e-mail. The answer always is a download of the type
 `application/octet-stream`, also for HTML and SVG.
 
-An agent has the tool `read_file` for files up to 256 KiB. Without a server, use
+An agent has the tool `read_file` for files up to 256 KiB. A long file comes in parts, and each part fits into an answer
+of 40,000 bytes, see [the tools of the MCP server](mcp.md#tools). Without a server, use
 `lobster file put DB bills 7 scan invoice.pdf` and `lobster file get DB bills 7 scan copy.pdf`.
 
 ## History and undo
@@ -289,6 +292,8 @@ A purge does not change your backups. Free pages of the file can also have the v
 **On one computer, use [`lobster mcp`](start.md#connect-an-agent) when no server has the file open.** The agent starts it
 itself, so there is no port and no token. It only reads, unless you add `--allow-writes`, and `--role sales` limits it to a
 role of the database.
+
+[The MCP server](mcp.md) has the tools, the rights and the limits for both ways.
 
 When the server runs, an agent uses the address `/mcp` with a token. An agent with a `read` token does not see the
 tools `write` and `history`.
@@ -355,16 +360,18 @@ same computer adds TLS, keep the address `127.0.0.1`. The option `--without-tls`
 it only where nothing but that proxy can reach the address. A private network is not sufficient, because other computers
 in it can read the token. For a proxy on another computer, use TLS here too.
 
-Clients can use the server under its own address, a name in its certificate or a name that you give
-with `--host`. If the certificate has `*.example.com`, give the whole name with `--host`. The server refuses all
-others with the status 421, because a web page can make its own name point to your computer:
+A client can use the server under the literal address on which it listens, such as `127.0.0.1`, under a name in its
+certificate, or under a name that you give with `--host`. If the certificate has `*.example.com`, give the whole name
+with `--host`. The server refuses all others with the status 421 and the code `wrong_host`, because a web page can make
+its own name point to your computer. Then use the address, or start the server with the name:
 
 ```bash
 lobster serve shop.lobster --listen 0.0.0.0:7600 --host db.example.com --tls-cert fullchain.pem --tls-key privkey.pem
 ```
 
-Repeat `--host` for more names. A proxy or a container can hide the address that a client used: then give this
-address as a name too. `/healthz` and `/readyz` work with each name.
+Repeat `--host` for more names. A proxy or a container can hide the address that a client used: then give this address
+as a name too. Through an SSH tunnel to `127.0.0.1`, no `--host` is necessary. `/healthz` and `/readyz` work with each
+name.
 
 ## Backups
 
