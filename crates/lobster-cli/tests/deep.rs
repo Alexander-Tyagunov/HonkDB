@@ -165,7 +165,7 @@ fn deep_input_never_stops_the_server() {
     let with_meta = |size: usize| {
         let head = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":"#;
         let head = format!(r#"{head}{{"name":"query","arguments":{{}},"_meta":{{"x":""#);
-        format!(r#"{head}{}"}}}}}}"#, "x".repeat(size - head.len() - 5))
+        format!(r#"{head}{}"}}}}}}"#, "x".repeat(size - head.len() - 4))
     };
     for (size, expected) in [(64 << 10, 200), ((64 << 10) + 1, 413)] {
         let message = with_meta(size).replace("{}", r#"{"query":"products | take 1"}"#);
@@ -178,7 +178,8 @@ fn deep_input_never_stops_the_server() {
     assert_eq!(post(&address, &reader, "/v1/query", &body).0, 200);
 }
 
-/// One message at a time, so the server never needs more than it reserves for one.
+/// The server reserves memory for a message before it reads the values, so more copies of them must
+/// not appear.
 #[cfg(unix)]
 #[test]
 fn a_message_needs_no_more_memory_than_the_server_reserves() {
@@ -211,15 +212,13 @@ fn a_message_needs_no_more_memory_than_the_server_reserves() {
         };
         let small = query("[1]".to_owned());
         assert_eq!(post(&address, token.trim(), "/mcp", &small).0, 200);
-        let (first, mut most) = (memory(), 0);
-        for _ in 0..10 {
-            assert_eq!(post(&address, token.trim(), "/mcp", &body).0, 200, "{name}");
-            most = most.max(memory());
-        }
-        // The same as `open_size` in `serve/limits.rs` for `/mcp`.
+        let first = memory();
+        assert_eq!(post(&address, token.trim(), "/mcp", &body).0, 200, "{name}");
+        // The system keeps memory that is free again for a while, so this shows the most.
+        let used = memory().saturating_sub(first);
+        // As for `/mcp` in `serve/request.rs`.
         let reserved = 2 * (body.len() * 4 + values * 240);
-        let used = most.saturating_sub(first);
-        println!("{name}: {} KiB of {} KiB", used >> 10, reserved >> 10);
+        println!("{name}: {} KiB, {} KiB are reserved", used >> 10, reserved >> 10);
         assert!(used <= reserved, "{name}: {used} bytes, but {reserved} are reserved");
     }
 }

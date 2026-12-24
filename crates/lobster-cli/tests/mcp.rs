@@ -529,7 +529,7 @@ fn wrong_and_large_messages_do_not_stop_it() {
 
 #[test]
 fn a_message_has_limits_before_the_library_reads_it() {
-    let mut client = Client::new("limits");
+    let mut client = Client::with_writes("limits");
     let list = |n: usize| format!("[{}1]", "1,".repeat(n - 1));
     let nested = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
     let object = |n: usize| {

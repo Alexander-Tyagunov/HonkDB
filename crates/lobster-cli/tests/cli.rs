@@ -494,12 +494,10 @@ fn an_agent_can_cancel_a_query() {
     let create = json!({ "op": "create_collection", "collection": "notes",
         "fields": [{ "name": "text", "type": "string" }] });
     let insert = json!({ "op": "insert", "collection": "notes", "record": { "text": "Some" } });
-    let many = ("write", json!({ "changes": vec![insert; 25_000] }));
-    let answers = mcp(
-        &dir,
-        &["--allow-writes"],
-        &[("write", json!({ "changes": [create] })), many.clone(), many],
-    );
+    // One message can have 50,000 values.
+    let mut calls = vec![("write", json!({ "changes": vec![insert; 5000] })); 11];
+    calls[0].1 = json!({ "changes": [create] });
+    let answers = mcp(&dir, &["--allow-writes"], &calls);
     assert!(answers.iter().all(|answer| answer["result"]["isError"] == false));
 
     let mut server = common::lobster()
