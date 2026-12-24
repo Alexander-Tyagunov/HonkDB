@@ -72,6 +72,30 @@ async fn ask(server: &Server, token: &str, tool: &str, args: &Json) -> (u16, Str
     exchange(server.connect().await, request("POST", "/mcp", &head, &call)).await
 }
 
+/// Asks, and stops the test when the call did not run. Two databases refuse a call in the same way, so
+/// a refusal would look like "learns nothing". It has the status 200 too.
+async fn ask_all(server: &Server, token: &str, tool: &str, args: &Json) -> String {
+    const REFUSALS: [&str; 7] = [
+        "too many",
+        "running calls",
+        "cancelled",
+        "took more than",
+        "busy",
+        "try again",
+        "a defect",
+    ];
+    let (status, body) = ask(server, token, tool, args).await;
+    let is_refused = REFUSALS.iter().any(|word| body.contains(word));
+    let args = args.to_string();
+    assert!(status == 200 && !is_refused, "{tool} {args:.200}: {status} {body:.900}");
+    body
+}
+
+/// The answer of a query that found a record.
+fn has_rows(body: &str) -> bool {
+    body.contains(r#"\"rows\":[["#)
+}
+
 /// All that a client can try to learn about hidden values, through each tool. The answers must be
 /// equal for each hidden value, so a new attack is one more line here.
 ///
@@ -174,34 +198,43 @@ fn writes() -> Vec<Json> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_role_learns_nothing_about_hidden_values() {
-    for rule in ["read orders where owner = me()", "write orders where owner = me()"] {
-        let (one, token_one) = shop(rule, "1").await;
-        let (two, token_two) = shop(rule, "2222222").await;
-        let mut wrong = Vec::new();
-        for (tool, args) in probes() {
-            // There are more questions than one client can send at once.
-            sleep(Duration::from_millis(50)).await;
-            let first = ask(&one, &token_one, tool, &args).await.1;
-            let second = ask(&two, &token_two, tool, &args).await.1;
-            for word in ["elapsed", "scanned", "plan"] {
-                assert!(!first.contains(word), "{tool} {args}: {first}");
+    // One client can send at most 60 calls at once. Another token has another name, so `me()` sees
+    // other records. So each part of the questions gets new databases.
+    const PART: usize = 50;
+    for (rule, tried) in
+        [("read orders where owner = me()", 0), ("write orders where owner = me()", 4)]
+    {
+        let (mut wrong, mut found, mut ran) = (Vec::new(), 0, 0);
+        for part in probes().chunks(PART) {
+            let (one, token_one) = shop(rule, "1").await;
+            let (two, token_two) = shop(rule, "2222222").await;
+            for (tool, args) in part {
+                let first = ask_all(&one, &token_one, tool, args).await;
+                let second = ask_all(&two, &token_two, tool, args).await;
+                for word in ["elapsed", "scanned", "plan"] {
+                    assert!(!first.contains(word), "{tool} {args}: {first}");
+                }
+                found += usize::from(has_rows(&first) && has_rows(&second));
+                ran += usize::from(first.contains("committed") && second.contains("committed"));
+                // The question itself can have the mark, and an error can show the question.
+                let asked = args.to_string().contains(MARK);
+                if first != second || (first.contains(MARK) && !asked) {
+                    wrong.push(format!("{tool} {args}\n  1: {first}\n  2: {second}"));
+                }
             }
-            // The question itself can have the mark, and an error can show the question.
-            let asked = args.to_string().contains(MARK);
-            if first != second || (first.contains(MARK) && !asked) {
-                wrong.push(format!("{tool} {args}\n  1: {first}\n  2: {second}"));
-            }
+            // The hidden record did not change.
+            let sum = one.db.query("orders | agg sum(total)", &QueryOptions::default()).unwrap();
+            assert_eq!(sum.rows[0][0].to_string(), "6");
+            one.stop().await;
+            two.stop().await;
         }
         assert!(wrong.is_empty(), "{rule}\n{}", wrong.join("\n"));
-        // The hidden record did not change.
-        let sum = one.db.query("orders | agg sum(total)", &QueryOptions::default()).unwrap();
-        assert_eq!(sum.rows[0][0].to_string(), "6");
-        one.stop().await;
-        two.stop().await;
+        // Two databases that show nothing at all are equal too.
+        assert!(found >= 11, "{rule}: only {found} answers had rows");
+        assert!(ran >= tried, "{rule}: only {ran} dry runs had a result");
     }
 }
 
-/// The complete answer to a request, with the head.
 /// The same for writes that are saved. Each pair of databases gets one write, so they stay equal
 /// in all that the role can see.
 #[tokio::test(flavor = "multi_thread")]
@@ -210,24 +243,26 @@ async fn a_saved_write_tells_nothing_about_hidden_values() {
     let try_one = async |secret: &str, changes: &Json| {
         let (server, token) = shop(rule, secret).await;
         let args = json!({ "changes": changes });
-        let mut answers = vec![ask(&server, &token, "write", &args).await.1];
+        let mut answers = vec![ask_all(&server, &token, "write", &args).await];
         for (tool, args) in [
             ("query", json!({ "query": "orders" })),
             ("describe", json!({})),
             ("write", json!({ "changes": changes, "dry_run": true })),
         ] {
-            answers.push(ask(&server, &token, tool, &args).await.1);
+            answers.push(ask_all(&server, &token, tool, &args).await);
         }
         server.stop().await;
         answers
     };
     let insert = json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } });
     let batches = [json!(vec![insert; 150])];
-    let (mut wrong, mut saved, mut typed) = (Vec::new(), 0, 0);
+    let (mut wrong, mut saved, mut typed, mut found) = (Vec::new(), 0, 0, 0);
     for changes in writes().into_iter().map(|change| json!([change])).chain(batches) {
         let (first, second) = tokio::join!(try_one("1", &changes), try_one("2222222", &changes));
         let text = first.join("\n").replace('\\', "");
-        saved += usize::from(first[0].contains("committed"));
+        saved += usize::from(first[0].contains("committed") && second[0].contains("committed"));
+        // The second question is a query. Only the write that deletes the record leaves no row.
+        found += usize::from(has_rows(&first[1]) && has_rows(&second[1]));
         typed += usize::from(text.contains(r#""types":{"orders":{"#));
         let asked = changes.to_string().contains(MARK);
         let tells = ["\"change\"", "trigger", "watch", MARK].iter().any(|word| text.contains(word));
@@ -239,8 +274,10 @@ async fn a_saved_write_tells_nothing_about_hidden_values() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(saved >= 4, "only {saved} writes were saved");
     assert!(typed >= 2, "only {typed} answers had types");
+    assert!(found >= 18, "only {found} queries had rows");
 }
 
+/// The complete answer to a request, with the head.
 async fn raw(server: &Server, text: &str) -> String {
     let mut stream = server.connect().await;
     let _ = stream.write_all(text.as_bytes()).await;
@@ -400,15 +437,16 @@ async fn requests_with_different_tokens_never_mix() {
                 let (_, body) = ask(&server, &token, "query", &query).await;
                 assert!(!body.contains(other), "{mine} got {body}");
                 // A client can have too many calls. Then it gets no data.
-                body.contains(mine)
+                (i % 2, body.contains(mine))
             })
         })
         .collect();
-    let mut answered = 0;
+    let mut answered = [0, 0];
     for task in tasks {
-        answered += u32::from(task.await.unwrap());
+        let (client, has_data) = task.await.unwrap();
+        answered[client] += u32::from(has_data);
     }
-    assert!(answered >= 2, "only {answered} calls had an answer");
+    assert!(answered.iter().all(|count| *count >= 2), "{answered:?} calls had an answer");
     Arc::into_inner(server).unwrap().stop().await;
 }
 
