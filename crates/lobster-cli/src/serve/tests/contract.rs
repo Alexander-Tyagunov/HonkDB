@@ -381,6 +381,34 @@ async fn a_dry_run_does_not_tell_a_role_how_many_records_there_are() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_dry_run_of_a_role_that_sees_nothing_does_not_count_the_others() {
+    let server = Server::start().await;
+    let field = json!([{ "name": "owner", "type": "string" }]);
+    let mut changes = vec![
+        json!({ "op": "create_collection", "collection": "bills", "fields": field }),
+        json!({ "op": "set_roles", "roles": [
+            { "name": "own", "rule": "write bills where owner = me()" }] }),
+    ];
+    let of = |owner| json!({ "op": "insert", "collection": "bills", "record": { "owner": owner } });
+    changes.extend((0..41).map(|_| of("bob")));
+    let changes = json!({ "changes": changes }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &changes).await.0, 200);
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let write = json!({ "dry_run": true, "changes": [of("anna")] });
+    let call = rpc("tools/call", &json!({ "name": "write", "arguments": write }));
+    for (path, body) in [("/v1/write", write.to_string()), ("/mcp", call)] {
+        let request = request("POST", path, &head, &body);
+        let (status, answer) = exchange(server.connect().await, request).await;
+        assert!(status == 200 && answer.contains("anna"), "{path}: {answer}");
+        // It would be the record 42.
+        assert!(!answer.contains("42"), "{path}: {answer}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_version_of_the_schema_is_about_what_the_client_sees() {
     let server = Server::start().await;
     let field = json!([{ "name": "owner", "type": "string" }]);
