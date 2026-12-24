@@ -1,46 +1,55 @@
 # Pages for the SDKs
 
-No SDK has a release yet. This page is the outline for their documents: Java, Python, JavaScript, TypeScript, Go and
-Rust. It names no class or function, because the names belong to the code. Copy them from there when they exist.
+No SDK has a release yet. The languages are Java, Python, JavaScript with TypeScript, Go and Rust.
 
-The [API contract](../api/README.md) says what an SDK must do. The rules SDK-01 to SDK-18 in `docs/security/rules.md`
-say how it protects a token and the data. This page says only what the reader needs to find.
+These documents have one short page for each language. The detailed documents, with all examples, come with each SDK, so
+that they always fit its version. The first short page is written: [Go](go.md).
 
-The first page is written: [Go](go.md).
+## The short page here
 
-## One page for each language
+It says only what stays true when the SDK changes:
 
-The folder for Go is `sdks/go`. Planned are `sdks/java`, `sdks/python` and `sdks/javascript`, also for TypeScript. The
-folder for Rust is open. Each SDK has a README beside its code, with these sections in this order. A person who knows
-one SDK then finds the same thing in another one.
+- what the client does, and that it needs a server with version 1 of the [API](../api/README.md);
+- which versions of the language work;
+- if there is a release, and where the detailed documents are;
+- how a program keeps its token safe and uses TLS.
 
-| Section | What it answers |
-| --- | --- |
-| First lines | which versions of the language work, and what else the SDK needs. Say when there is no release |
-| Install | the one command, with the exact name of the package. Leave it out until there is a release |
-| Query | connect, ask one question with a [parameter](../lobsterquery.md#parameters), read the rows, close |
-| Values | the type of the language for each [type of LobsterDB](../api/README.md#values) |
-| Write | insert, update and delete in one call, which saves all of it or nothing. Then a test run that saves nothing |
-| Files | upload one, and download one to a path that the program chooses |
-| Errors | each kind of error, and if a write can be saved after it |
-| Connection | TLS, a private certificate authority, the time limits and how many connections there are |
-| Limits | the largest request, answer and file, and what the SDK repeats by itself |
-| Tests | the command that runs them, and which ones need a server |
+## What the documents of each SDK must cover
 
-## What each page must say
+The [API contract](../api/README.md) says what an SDK must do, and the rules SDK-01 to SDK-18 in
+`docs/security/rules.md` say how it protects a token and the data. The documents of each SDK follow this list:
 
-- **The token.** The program reads it from a variable or a secret store and gives it to the SDK. It is not in the code,
-  the address or the command. The role is `read`, except in the section about writes.
-- **The address.** An example uses `http://127.0.0.1:7600`. For each other computer, it uses `https`. No option turns
-  the check of the certificate off.
-- **Text from a person.** It goes into a parameter and never into the text of the query. An SDK has no function that
-  escapes text for a query, so the page does not show one.
-- **A write without an answer.** After a broken connection, the write can be saved or not. Show how the program finds
-  out before it sends the write again. The SDK does not repeat a write.
-- **Exact numbers.** Say which type keeps a `decimal` and an `int` of 64 bits exact, and what happens with a normal
-  number of the language.
-- **Values in errors.** Say which part of an error can have data of the server, so that nobody writes it to a log.
-- **Names of files.** The name comes from the person who saved the file. It is not a safe path.
+1. **Sections.** All SDKs have the same ones in the same order: first lines, version of the language, install, query,
+   values, write, files, errors, connection, limits, tests. A person who knows one SDK then finds the same thing in
+   another one.
+2. **The release.** Say when there is none. Show the command to install only when it works, with the exact name.
+3. **The token.** The program reads it from a variable or a secret store and gives it to the SDK. It is not in the
+   code, the address or the command. The role is `read`, except in the parts about writes and files.
+4. **The address.** An example uses `http://127.0.0.1:7600`. For each other computer, it uses `https`. No option turns
+   the check of the certificate off. Show how to trust a private certificate authority.
+5. **Plain `http`.** Give this advice: use it only on the same computer, and start the server before the client. On a
+   computer that other people use, don't leave a client running while the server is stopped.
+6. **Text from a person.** It goes into a [parameter](../lobsterquery.md#parameters) and never into the text of the
+   query. An SDK has no function that escapes text for a query, so its documents do not show one.
+7. **Exact numbers.** Give the type of the language for each [type of LobsterDB](../api/README.md#values). Say which
+   type keeps a `decimal` and an `int` of 64 bits exact, and what happens with a normal number of the language.
+8. **A write.** Insert, update and delete in one call, which saves all of it or nothing. Also show a test run, which
+   saves nothing. Put a warning before an example that changes or deletes records.
+9. **A write without an answer.** It can be saved or not. Show how the program finds out before it sends the write
+   again. The SDK does not repeat a write.
+10. **Errors.** Name each kind, and say if a write can be saved after it. Say which part of an error can have data of
+    the server, so that nobody writes it to a log.
+11. **What other tools can see.** Say what a log, an error tool or a monitoring tool can show of the token and the
+    data.
+12. **Files.** The name comes from the person who saved the file. It is not a safe path, so the program chooses the
+    path.
+13. **Limits.** The times, the number of connections, the largest request, answer and file, and what the SDK repeats
+    by itself.
+14. **Examples.** A test runs each example, or the page gives the reason why not. The examples use the demo shop from
+    `lobster demo`, so the answers of all SDKs can be compared. Copy the text of an answer or an error from a run. An
+    example handles its error, also when this makes it longer.
+
+Before a release, read the documents together with the [writing guide](../writing-guide.md).
 
 ## What differs between the languages
 
@@ -53,23 +62,8 @@ one SDK then finds the same thing in another one.
 | Go | the context that stops a call, comparing errors, and closing the client |
 | Rust | the difference between the SDK for a server and the crate `lobster-core`, which opens the file itself |
 
-JavaScript and TypeScript share one README. Its examples are JavaScript, and one section is for the types.
+JavaScript and TypeScript have one package and one set of documents, which also say:
 
-### Planned for JavaScript and TypeScript
-
-Nobody has checked these four statements against the code of the SDK yet. Check each one before it goes into the README:
-
-- One package is for both languages.
-- It runs only on a server. Never put a token into code for a browser, because each visitor can read it there.
+- Use the client only on a server. Never put a token into code for a browser, because each visitor can read it there.
 - A monitoring tool in the same process can see the header `Authorization`, and so the token.
 - With Node.js 26, use 26.15.1 or later.
-
-## Examples
-
-- The page says which examples a test of the SDK runs. For the others, it gives the reason. The tests of these documents
-  read no page about an SDK.
-- All SDKs use the same small tables and the same questions, so their answers can be compared.
-- An example handles its error. It does not hide it to be shorter.
-- Copy the text of an error or an answer from a run.
-
-Before a release, read the page together with the [writing guide](../writing-guide.md).
