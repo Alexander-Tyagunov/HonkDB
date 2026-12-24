@@ -564,14 +564,20 @@ async fn the_server_runs_a_scheduled_action_one_time() {
         let body = r#"{"query": "items | agg count()"}"#;
         server.send(Role::Read, "POST", "/v1/query", body).await.1
     };
-    for _ in 0..200 {
-        if count().await.contains("[[1]]") {
-            break;
-        }
+    // The counter goes up after the commit, so a client can see the record before it.
+    let is_done = async || {
+        let (_, metrics) = server.send(Role::Admin, "GET", "/metrics", "").await;
+        metrics.contains("lobster_schedule_runs_total{status=\"done\"}")
+    };
+    let start = Instant::now();
+    while !is_done().await {
+        assert!(start.elapsed() < Duration::from_secs(30), "the action did not run");
         sleep(Duration::from_millis(20)).await;
     }
-    let (_, metrics) = server.send(Role::Admin, "GET", "/metrics", "").await;
-    assert!(metrics.contains("lobster_schedule_runs_total{status=\"done\"}"), "{metrics}");
+    // Many looks at the clock later, it still ran one time, or two when a new minute started.
+    sleep(Duration::from_millis(200)).await;
+    let body = count().await;
+    assert!(body.contains("[[1]]") || body.contains("[[2]]"), "{body}");
     server.stop().await;
 }
 
