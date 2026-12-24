@@ -216,6 +216,8 @@ UNSAFE = [(re.compile(pattern, re.I), wrong) for pattern, wrong in [
      "it runs a download that nobody checked"),
     (r"\bcurl\b(?![^|;&]*\s--noproxy\s+(127\.0\.0\.1|'\*'|\"\*\")(?![^\s`]))[^|;&]*http://127\.0\.0\.1",
      "a proxy can get this request. Add --noproxy 127.0.0.1"),
+    (r"\bcurl\b(?!\s+(?-i:-q)\s)([^|;&]|&(?!&))*\s(-H|--header)[ =]*[\"']?@",
+     "a file .curlrc can write the token to another file. Start with curl -q"),
 ]]
 # The API contract says with this address how the server reads a name. It is not an example.
 NOT_AN_EXAMPLE = {"docs/api/README.md": "GET http://name/v1/info"}

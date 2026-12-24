@@ -18,6 +18,7 @@ NAME = "use the address of the server, 127.0.0.1"
 FILE = "a token goes into a file of a project"
 DOWNLOAD = "it runs a download that nobody checked"
 PROXY = "a proxy can get this request. Add --noproxy 127.0.0.1"
+SETTINGS = "a file .curlrc can write the token to another file. Start with curl -q"
 
 UNSAFE = [
     (CERTIFICATE, "curl -k https://db.example.com"),
@@ -73,6 +74,14 @@ UNSAFE = [
     (PROXY, "curl --noproxy 127.0.0.1.evil.example http://127.0.0.1:7600/v1/describe"),
     (PROXY, "curl --noproxy '*.example.com' http://127.0.0.1:7600/v1/describe"),
     (PROXY, "curl http://127.0.0.1:7600/readyz; curl --noproxy 127.0.0.1 https://db.example.com"),
+    (SETTINGS, "curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @token.header"),
+    (SETTINGS, "curl https://db.example.com/v1/describe --header=@token.header"),
+    (SETTINGS, 'curl https://db.example.com/v1/describe -H @"$HOME/token.header"'),
+    (SETTINGS, "curl 'https://db.example.com/v1/file?id=7&field=scan' -H '@token.header'"),
+    (SETTINGS, "curl -s -q https://db.example.com/v1/describe -H @token.header"),
+    (SETTINGS, "curl -Q https://db.example.com/v1/describe -H @token.header"),
+    (SETTINGS, "curl https://db.example.com/v1/describe \\\n  -H \\\n  @token.header"),
+    (SETTINGS, "curl -q https://db.example.com && curl https://db.example.com -H @token.header"),
 ]
 
 # {0} is the unsafe example. Its first line is the second or the third line of the text.
@@ -85,7 +94,9 @@ PLACES = {
 }
 
 SAFE = [
-    'curl --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"',
+    'curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"',
+    "curl -q 'https://db.example.com/v1/file?id=7&field=scan' -H 'Lobster-File-Name: a.pdf' -H @token.header",
+    "curl https://db.example.com/readyz && curl -q https://db.example.com/v1/describe -H @token.header",
     'curl --noproxy 127.0.0.1 "http://127.0.0.1:$PORT/v1/describe"',
     "curl --noproxy '*' http://127.0.0.1:7600/readyz",
     'curl --noproxy "*" http://127.0.0.1:7600/readyz',
