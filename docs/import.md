@@ -121,6 +121,10 @@ In a CSV file, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it
 a formula. Spaces before the sign, and signs of full width such as `＝`, make no difference. Phone numbers such as
 `+46 70 123` stay as they are. An Excel file keeps all texts as they are, because it knows that they are text.
 
+Only the start of a text is protected. When you open a CSV file in a spreadsheet, make sure that the separator is the
+comma. With another separator, such as the semicolon, a part in the middle of a text can become a cell of its own, and
+run as a formula. Use the Excel format when you are not sure.
+
 A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer number becomes a text.
 
 ## Limits
