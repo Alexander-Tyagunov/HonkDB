@@ -47,13 +47,13 @@ pub struct QueryView {
 /// Why a query failed. An input error has a position in the text.
 struct Problem {
     message: String,
-    input: Option<InputError>,
+    input: Option<Box<InputError>>,
 }
 
 impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         match error {
-            Error::Input(input) => Self { message: input.to_string(), input: Some(input) },
+            Error::Input(input) => Self { message: input.to_string(), input: Some(input.into()) },
             other => Self { message: other.to_string(), input: None },
         }
     }

@@ -3,6 +3,9 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +14,7 @@ use lobster_core::{
     Writer, Zone,
 };
 use serde_json::{Value as Json, json};
+use test_dir::TestDir;
 
 const PLAIN: &str = "release-0.1.0.lobster";
 const FEATURES: [&str; 15] = [
@@ -115,15 +119,14 @@ fn make_the_files() {
     }
 }
 
-fn copy(name: &str) -> PathBuf {
-    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files").join(name);
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("copy-{name}"));
-    let _ = fs::remove_file(&path);
-    fs::copy(old, &path).unwrap();
-    path
+fn old_file(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files").join(name)
 }
 
-fn look(path: &Path, secret: Option<&Secret>) {
+fn look(name: &str, secret: Option<&Secret>) {
+    let dir = TestDir::new("old-features");
+    let path = &dir.join(name);
+    fs::copy(old_file(name), path).unwrap();
     let open = || Database::open_as(path, secret, 1 << 20).unwrap();
     let db = open();
     let rows = |query: &str| {
@@ -170,21 +173,20 @@ fn look(path: &Path, secret: Option<&Secret>) {
     db.check().unwrap();
     drop(db);
     assert!(open().read().unwrap().get("bills", 7).unwrap().is_some());
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
 fn a_file_of_release_0_1_0_keeps_all_its_features() {
     // The first page has the names of the features that a program must know.
-    let file = fs::read(copy(PLAIN)).unwrap();
+    let file = fs::read(old_file(PLAIN)).unwrap();
     let start = String::from_utf8_lossy(&file[..8192]).into_owned();
     for feature in FEATURES {
         assert!(start.contains(feature), "{feature} is not in the file");
     }
-    look(&copy(PLAIN), None);
+    look(PLAIN, None);
 }
 
 #[test]
 fn an_encrypted_file_of_release_0_1_0_opens() {
-    look(&copy(ENCRYPTED), Some(&password()));
+    look(ENCRYPTED, Some(&password()));
 }

@@ -19,6 +19,7 @@ use super::guard;
 use super::held::Held;
 use super::limits::{self, Growing, Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
 use super::load::{self, Lines};
+use super::repeat::Key;
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
@@ -38,6 +39,7 @@ const REST_TIME: Duration = Duration::from_secs(5);
 const REQUEST_ID: HeaderName = HeaderName::from_static("lobster-request-id");
 const API_VERSION: HeaderName = HeaderName::from_static("lobster-api-version");
 const REQUEST_CHECK: HeaderName = HeaderName::from_static("lobster-request-check");
+const REPLAYED: HeaderName = HeaderName::from_static("lobster-replayed");
 
 /// The two sides of a connection.
 #[derive(Clone, Copy)]
@@ -61,6 +63,8 @@ pub struct Ready {
     pub load: Option<(Lines, Load)>,
     pub user: Option<Arc<User>>,
     pub client: Option<Client>,
+    /// The key of a write.
+    pub key: Option<Key>,
 }
 
 /// What the log and the answer need, also after an error.
@@ -172,6 +176,9 @@ pub async fn answer(
     if let Some(value) = request_check {
         headers.insert(REQUEST_CHECK, value);
     }
+    if reply.extra.is_replay {
+        headers.insert(REPLAYED, HeaderValue::from_static("yes"));
+    }
     if let Some(name) = reply.extra.file_name {
         headers.insert(header::CONTENT_DISPOSITION, name);
         let policy = HeaderValue::from_static("default-src 'none'; sandbox");
@@ -255,14 +262,17 @@ async fn check_and_run(
             "Lobster-Request-Check must be there one time, with 32 of the characters 0-9 and a-f";
         return Err(Reply::error(Code::INVALID_REQUEST, message));
     }
+    let token = client.as_ref().and_then(|client| client.token.as_deref());
+    let key = Key::read(&parts.headers, route, token, app.db.answer_life().is_some())?;
+    let has_key = key.is_some();
     let user = seen.user.clone();
     let mut ready =
-        Ready { parts, body: Bytes::new(), held: None, file: None, load: None, user, client };
+        Ready { parts, body: Bytes::new(), held: None, file: None, load: None, user, client, key };
     if let (Route::Load, Some(user), Some(arriving)) = (route, &ready.user, body.as_mut()) {
         let (lines, place) =
             load::read(app, user, arriving).await.map_err(Reply::without_values)?;
         *body = None;
-        let open = app.limits.take_bytes(user, Kind::Open, lines.open).await;
+        let open = app.limits.take_bytes(user, Kind::Open, lines.open()).await;
         ready.held = Some(open.ok_or_else(Reply::busy)?);
         ready.load = Some((lines, place));
     } else {
@@ -279,8 +289,11 @@ async fn check_and_run(
     reply.map_err(|reply| {
         let is_write = matches!(route, Route::Write | Route::Load | Route::PutFile | Route::Mcp);
         if is_write && reply.status == StatusCode::INTERNAL_SERVER_ERROR {
-            return reply
-                .hint("a write can be saved or not: look at the data before you repeat it");
+            return reply.hint(if has_key {
+                "a write can be saved or not: send it again with the same Idempotency-Key"
+            } else {
+                "a write can be saved or not: look at the data before you repeat it"
+            });
         }
         reply
     })

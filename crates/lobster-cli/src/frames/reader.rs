@@ -165,6 +165,8 @@ struct Info {
     token: Token,
     idempotency: IgnoredAny,
     request_check: IgnoredAny,
+    load_create: IgnoredAny,
+    load_refs: IgnoredAny,
     limits: IgnoredAny,
 }
 
@@ -308,7 +310,8 @@ mod tests {
                 "name": "shop", "role": "write", "database_role": "sales", "can": null,
                 "last_day": "2999-01-02",
             },
-            "idempotency": null, "request_check": true, "limits": {},
+            "idempotency": { "seconds": 86400 }, "request_check": true, "load_create": true,
+            "load_refs": true, "limits": {},
         })
     }
 

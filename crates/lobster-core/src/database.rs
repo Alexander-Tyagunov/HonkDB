@@ -100,7 +100,7 @@ impl Database {
         Ok(Self::new(Store::create_in(storage, 1024)?))
     }
 
-    fn new(store: Store) -> Self {
+    pub(crate) fn new(store: Store) -> Self {
         Self {
             store,
             catalog: Arc::default(),

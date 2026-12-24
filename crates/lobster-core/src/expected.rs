@@ -61,4 +61,19 @@ impl Writer<'_> {
         }
         Ok(is_same)
     }
+
+    /// Fails when the client cannot write to a collection, or cannot compare these fields. It has the
+    /// errors of a new write, but it does not look for a record: the first try of a write can have
+    /// deleted it.
+    pub fn check_right(
+        &self,
+        collection: &str,
+        expected: Option<&Map<String, Json>>,
+    ) -> Result<()> {
+        let source = &self.catalog.collections[self.writable(collection)?];
+        for name in expected.into_iter().flat_map(Map::keys) {
+            source.field(name)?;
+        }
+        Ok(())
+    }
 }

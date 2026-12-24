@@ -386,8 +386,7 @@ mod tests {
 
     #[test]
     fn a_token_works_until_its_last_day_or_until_someone_removes_it() {
-        let dir = std::env::temp_dir().join(format!("lobster-tokens-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("tokens");
         let db = dir.join("a.lobster");
         fs::write(&db, "").unwrap();
         let secret = add(&db, "site", Role::Write, None, Some(1)).unwrap();
@@ -410,7 +409,6 @@ mod tests {
         assert!(tokens.find(&secret).unwrap().is_none());
         fs::write(path(&db), "{").unwrap();
         assert!(tokens.find(&secret).is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

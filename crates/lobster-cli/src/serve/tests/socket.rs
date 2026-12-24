@@ -2,7 +2,7 @@
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tokio::net::UnixStream;
 
@@ -126,7 +126,6 @@ async fn the_folder_must_be_private() {
     assert!(refused(&dir.join("file")).await.contains("is not a folder"));
     assert!(refused(&dir.join("x".repeat(100))).await.contains("too long"));
     assert_eq!(fs::read_dir(&own).unwrap().count(), 0);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
@@ -162,5 +161,4 @@ async fn only_an_old_socket_is_replaced() {
     symlink(dir.join("target"), run.join("lobster.lock")).unwrap();
     assert!(refused(&run).await.contains("cannot open"));
     assert_eq!(fs::read_to_string(dir.join("target")).unwrap(), "mine");
-    fs::remove_dir_all(dir).unwrap();
 }

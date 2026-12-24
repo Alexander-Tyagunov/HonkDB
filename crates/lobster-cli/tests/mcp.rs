@@ -2,14 +2,17 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use test_dir::TestDir;
 
 const LOBSTER: &str = env!("CARGO_BIN_EXE_lobster");
 const LEGACY: &str = "2025-11-25";
@@ -17,16 +20,16 @@ const LEGACY: &str = "2025-11-25";
 const MAX_ANSWER: usize = 40_000;
 
 struct Client {
-    dir: PathBuf,
     child: Child,
     input: Option<ChildStdin>,
     lines: Receiver<String>,
     id: u64,
+    /// The last one, because Windows removes no open file.
+    dir: TestDir,
 }
 
-fn new_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lobster-mcp-{}-{name}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+fn new_dir(name: &str) -> TestDir {
+    let dir = TestDir::new(&format!("mcp-{name}"));
     let made = Command::new(LOBSTER).current_dir(&dir).args(["new", "a.lobster"]).output().unwrap();
     assert!(made.status.success(), "{made:?}");
     dir
@@ -40,7 +43,7 @@ fn initialize() -> Value {
 }
 
 impl Client {
-    fn start(dir: PathBuf, flags: &[&str]) -> Self {
+    fn start(dir: TestDir, flags: &[&str]) -> Self {
         let mut child = Command::new(LOBSTER)
             .current_dir(&dir)
             .args(["mcp", "a.lobster"])
@@ -59,7 +62,7 @@ impl Client {
                 let _ = send.send(line);
             }
         });
-        let mut client = Self { dir, child, input, lines, id: 0 };
+        let mut client = Self { child, input, lines, id: 0, dir };
         let answer = client.request("initialize", &initialize());
         assert_eq!(answer["result"]["protocolVersion"], LEGACY);
         let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
@@ -132,9 +135,7 @@ impl Client {
         for _ in 0..200 {
             if let Some(status) = self.child.try_wait().unwrap() {
                 assert!(status.success(), "{status}");
-                let log = fs::read_to_string(self.dir.join("log")).unwrap();
-                fs::remove_dir_all(&self.dir).unwrap();
-                return log;
+                return fs::read_to_string(self.dir.join("log")).unwrap();
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -286,6 +287,7 @@ fn an_answer_has_a_limit_and_says_how_to_get_the_rest() {
 fn a_value_from_an_answer_goes_back_unchanged() {
     const BIG: &str = "9007199254740993";
     const PRICE: &str = "1234567890123.123456789";
+    const PART: f64 = 0.945_270_695_553_922_3;
     let mut client = Client::with_writes("values");
     let fields = json!([
         { "name": "n", "type": "int", "default": 9_007_199_254_740_993_u64 },
@@ -294,7 +296,7 @@ fn a_value_from_an_answer_goes_back_unchanged() {
         { "name": "other", "type": "link things" },
         { "name": "part", "type": "float" },
     ]);
-    let record = json!({ "price": PRICE, "cost": "24.50", "part": 1.5 });
+    let record = json!({ "price": PRICE, "cost": "24.50", "part": PART });
     let new = json!({ "op": "create_collection", "collection": "things", "fields": fields });
     client.write(&json!([new]));
     let saved =
@@ -307,7 +309,7 @@ fn a_value_from_an_answer_goes_back_unchanged() {
 
     let read = json!({ "query": "things | where id = 1 | select n, price, cost, part" });
     let row = client.json("query", &read)["rows"][0].clone();
-    assert_eq!(row, json!([BIG, PRICE, "24.50", 1.5]));
+    assert_eq!(row, json!([BIG, PRICE, "24.50", PART]));
     // The id and each value go into a new record and into a query as they came.
     let copy =
         json!({ "n": row[0], "price": row[1], "cost": row[2], "part": row[3], "other": "1" });
@@ -333,8 +335,10 @@ fn a_value_from_an_answer_goes_back_unchanged() {
     }
     let params = json!({ "n": BIG, "price": { "type": "decimal", "value": row[1] },
         "cost": { "type": "money EUR", "value": row[2] },
-        "other": { "type": "link things", "value": "1" }, "n": { "type": "int", "value": BIG } });
-    let same = "things | where n = $n and price = $price and cost = $cost and other = $other";
+        "other": { "type": "link things", "value": "1" }, "n": { "type": "int", "value": BIG },
+        "part": { "type": "float", "value": row[3] } });
+    let same = "things | where n = $n and price = $price and cost = $cost and other = $other \
+                and part = $part";
     let found = client.json("query", &json!({ "query": same, "params": params }));
     assert_eq!((&found["count"], &found["rows"][0][0]), (&json!(1), &json!("2")), "{found}");
 
