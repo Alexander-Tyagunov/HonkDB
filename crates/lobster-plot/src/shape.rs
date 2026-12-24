@@ -3,8 +3,9 @@
 use lobster_core::{InputError, QueryResult, Type};
 
 use crate::grid::{Grid, Line, fold, total};
+use crate::linked::Names;
 use crate::plot::in_words;
-use crate::query::{SPLIT, VALUE, X};
+use crate::query::{SPLIT, SPLIT_NAME, VALUE, X, X_NAME};
 use crate::{
     Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES,
     Measure, Order, Plot, Result, Series, check,
@@ -114,8 +115,11 @@ pub fn shape(
         return Err(InputError::new("there are too many groups for a complete plot")
             .hint("select larger groups, or filter the records first"));
     }
+    let names = Names::of(plot, fields);
     let mut expected = Vec::new();
+    expected.extend(names[0].is_some().then_some(X_NAME));
     expected.extend((plot.kind != Kind::Number).then_some(X));
+    expected.extend(names[1].is_some().then_some(SPLIT_NAME));
     expected.extend(plot.split.is_some().then_some(SPLIT));
     expected.push(VALUE);
     if !answer.columns.iter().map(|column| column.name.as_str()).eq(expected) {
@@ -127,7 +131,7 @@ pub fn shape(
         Kind::Number => number(shape, answer),
         Kind::Scatter { .. } => scatter(shape, answer, &known),
         Kind::Histogram => histogram(shape, answer, &known),
-        _ => groups(shape, plot, answer),
+        _ => Ok(with_names(groups(shape, plot, answer, &names)?, &names)),
     }
 }
 
@@ -138,13 +142,7 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         Kind::Scatter { y } => in_words(y),
         _ => plot.measure.name(),
     };
-    let mut title = value_name.clone();
-    if !x_name.is_empty() {
-        title = format!("{title} by {x_name}");
-    }
-    if let Some(split) = &split_name {
-        title = format!("{title} and {split}");
-    }
+    let title = title_of(&value_name, &x_name, split_name.as_deref());
     let x_type = plot.x.as_deref().map_or(Ok(Type::String), |x| fields.find(x))?;
     let axis = match plot.bucket {
         Some(bucket) => Axis::Time(bucket),
@@ -171,6 +169,30 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         is_of_records: matches!(plot.kind, Kind::Scatter { .. })
             || matches!(plot.measure, Measure::Min(_) | Measure::Max(_)),
     })
+}
+
+fn title_of(value: &str, x: &str, split: Option<&str>) -> String {
+    let by = if x.is_empty() { String::new() } else { format!(" by {x}") };
+    let and = split.map(|split| format!(" and {split}")).unwrap_or_default();
+    format!("{value}{by}{and}")
+}
+
+/// Finishes the groups that are linked records. The names of the axes say what the plot shows of
+/// them, because a person reads these names before an export.
+fn with_names(mut shape: Shape, [x_names, split_names]: &[Option<Names>; 2]) -> Shape {
+    let shown = |names: &Names, has_id| {
+        let name = in_words(&names.path);
+        if has_id { format!("{name} and id") } else { name }
+    };
+    if let Some(names) = x_names {
+        shape.x_name = shown(names, names.separate(shape.groups.iter_mut()));
+    }
+    if let Some(names) = split_names {
+        let groups = shape.series.iter_mut().filter_map(|series| series.group.as_mut());
+        shape.split_name = Some(shown(names, names.separate(groups)));
+    }
+    shape.title = title_of(&shape.value_name, &shape.x_name, shape.split_name.as_deref());
+    shape
 }
 
 fn number(shape: Shape, answer: &QueryResult) -> Result<Shape> {
@@ -239,10 +261,15 @@ fn changed() -> InputError {
         .hint("run both queries on the same snapshot")
 }
 
-fn groups(shape: Shape, plot: &Plot, answer: &QueryResult) -> Result<Shape> {
+fn groups(
+    shape: Shape,
+    plot: &Plot,
+    answer: &QueryResult,
+    names: &[Option<Names>; 2],
+) -> Result<Shape> {
     let is_sum = plot.measure.is_sum();
     let Grid { series, mut lines } =
-        Grid::read(&answer.rows, plot.bucket, plot.split.is_some(), is_sum)?;
+        Grid::read(&answer.rows, names, plot.bucket, plot.split.is_some(), is_sum)?;
     if plot.kind.is_whole(plot.split.is_some())
         && lines.iter().flat_map(|line| &line.values).flatten().any(|value| value.is_negative())
     {

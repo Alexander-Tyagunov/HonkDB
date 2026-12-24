@@ -1,0 +1,122 @@
+//! Plots with one group for each linked record.
+
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+use std::path::PathBuf;
+
+use lobster_core::{Catalog, Column, Database, Field, QueryOptions, Snapshot, Type};
+use lobster_plot::{
+    Bars, Fields, GroupKind, Kind, MAX_ROWS, Numbers, Order, Plot, Shape, Source, query, shape,
+};
+use serde_json::json;
+
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Customers with these names, and as many orders for each of them. One more order has no customer.
+fn shop(name: &str, customers: &[(Option<&str>, usize)]) -> (Dir, Database) {
+    let dir = std::env::temp_dir().join(format!("lobster-linked-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Dir(dir);
+    let db = Database::create(dir.0.join("test.lobster")).unwrap();
+    let mut writer = db.write().unwrap();
+    let fields = vec![Field::new("country", Type::String), Field::new("name", Type::String)];
+    writer.create_collection("customers", fields).unwrap();
+    let link = Field::new("customer", Type::Link("customers".into()));
+    writer.create_collection("orders", vec![link, Field::new("paid", Type::Bool)]).unwrap();
+    for (i, (name, orders)) in customers.iter().enumerate() {
+        let customer = json!({ "country": "NL", "name": name });
+        writer.insert_json("customers", customer.as_object().unwrap()).unwrap();
+        for paid in 0..*orders {
+            let order = json!({ "customer": i + 1, "paid": paid % 2 == 0 });
+            writer.insert_json("orders", order.as_object().unwrap()).unwrap();
+        }
+    }
+    writer.insert_json("orders", json!({ "paid": true }).as_object().unwrap()).unwrap();
+    writer.commit().unwrap();
+    (dir, db)
+}
+
+fn by_customer(kind: Kind) -> Plot {
+    let source = Source::Collection("orders".into());
+    Plot { x: Some("customer".into()), ..Plot::new(source, kind) }
+}
+
+fn draw(snapshot: &Snapshot, plot: &Plot, fields: &Fields<'_>) -> Shape {
+    let options = QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() };
+    let answer = snapshot.query(&query(plot, fields, None).unwrap(), &options).unwrap();
+    shape(plot, fields, None, &answer).unwrap()
+}
+
+fn draw_all(db: &Database, plot: &Plot) -> Shape {
+    let snapshot = db.read().unwrap();
+    let fields = Fields::of_collection(snapshot.catalog(), "orders").unwrap();
+    draw(&snapshot, plot, &fields)
+}
+
+fn labels(shape: &Shape) -> Vec<&str> {
+    shape.groups.iter().map(|group| group.label.as_str()).collect()
+}
+
+#[test]
+fn a_group_has_the_name_of_its_record() {
+    let (_dir, db) = shop("names", &[(Some("Zoe"), 3), (Some("Ann"), 2), (Some("Empty"), 1)]);
+    let bars = draw_all(&db, &by_customer(Kind::Bars(Bars::Plain)));
+    assert_eq!(labels(&bars), ["Ann", "Empty", "Zoe", "Empty*"]);
+    assert_eq!(bars.groups[3].kind, GroupKind::Empty);
+    assert_eq!(bars.title, "Number of records by customer name");
+    assert_eq!(bars.table(Numbers::Exact).csv().unwrap().lines().nth(1), Some("Ann,2"));
+
+    let largest = Plot { order: Order::Largest, limit: Some(1), ..by_customer(bars.kind) };
+    assert_eq!(labels(&draw_all(&db, &largest)), ["Zoe"]);
+}
+
+#[test]
+fn two_records_with_the_same_name_stay_two_groups() {
+    let customers = [(Some("Ann"), 3), (Some("Ann"), 2), (Some("Ann (1)"), 1), (None, 1)];
+    let (_dir, db) = shop("same", &customers);
+    let bars = draw_all(&db, &by_customer(Kind::Bars(Bars::Plain)));
+    let mut all = labels(&bars);
+    all.sort_unstable();
+    assert_eq!(all, ["Ann (1)", "Ann (1)*", "Ann (2)", "Empty", "customers 4"]);
+    assert_eq!(bars.x_name, "customer name and id");
+    // The first of two such groups alone needs no id.
+    let one = Plot { order: Order::Largest, limit: Some(1), ..by_customer(bars.kind) };
+    let one = draw_all(&db, &one);
+    assert_eq!((labels(&one), one.x_name.as_str()), (vec!["Ann"], "customer name"));
+}
+
+#[test]
+fn the_colors_have_names_too() {
+    let (_dir, db) = shop("split", &[(Some("Zoe"), 3), (Some("Ann"), 2)]);
+    let plot = Plot {
+        x: Some("paid".into()),
+        split: Some("customer".into()),
+        ..by_customer(Kind::Bars(Bars::Stacked))
+    };
+    let shape = draw_all(&db, &plot);
+    let names = shape.series.iter().map(|series| series.group.as_ref().unwrap().label.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["Zoe", "Ann", "Empty"]);
+    assert_eq!(shape.split_name.as_deref(), Some("customer name"));
+}
+
+#[test]
+fn a_person_who_cannot_read_the_linked_records_sees_ids() {
+    let (_dir, db) = shop("hidden", &[(Some("Zoe"), 3), (Some("Ann"), 2)]);
+    let snapshot = db.read().unwrap();
+    // The catalog has only what a person can read.
+    let catalog = Catalog::default();
+    let customer = Column { name: "customer".into(), ty: Type::Link("customers".into()) };
+    let fields = Fields::of_query(&catalog, vec![customer]);
+    let source = Source::Query("orders".into());
+    let plot = Plot { source, ..by_customer(Kind::Bars(Bars::Plain)) };
+    assert!(!query(&plot, &fields, None).unwrap().contains("name"));
+    let bars = draw(&snapshot, &plot, &fields);
+    assert_eq!(labels(&bars), ["1", "2", "Empty"]);
+    assert_eq!(bars.x_name, "customer");
+}

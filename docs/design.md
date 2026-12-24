@@ -137,8 +137,10 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - An automatic chart has the button **Open as a plot**. It opens the Plot page with the same collection, kind, fields
   and measure. No kind of plot can show a change, the mean of a weekday, a share of the total or a table by the steps of
   a number. Their export dialog says so.
-- The Plot page can show such a chart a little differently: a table has all months, a histogram has its own steps, and a
-  link shows the ids of the records.
+- The Plot page can show such a chart a little differently: a table has all months, and a histogram has its own steps.
+- A group of a linked record has the name of this record, as in the automatic charts. The id is there only for two
+  records with the same name, for a record without a name, and when the person cannot read the linked collection. The
+  name of the axis says which of them the plot shows.
 - A plot that does not fit is not drawn. The page says why, and what to change.
 - `lobster-plot` has the rules, the places of all marks and the round numbers. The window and an SVG
   file use the same places, so they cannot show different things.
