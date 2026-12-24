@@ -123,7 +123,7 @@ fn only_owner(permissions: &fs::Permissions) -> fs::Permissions {
     permissions.clone()
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);
     name.into()
