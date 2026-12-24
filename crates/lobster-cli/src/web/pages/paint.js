@@ -34,6 +34,7 @@ function drawn([kind, paint, place, extra, text]) {
     band: () => shape("path", { d: place, "fill-opacity": extra }),
     slice: () => shape("path", { d: place }),
     dot: () => shape("circle", { cx: place[0], cy: place[1], r: place[2] }),
+    speck: () => shape("circle", { cx: place[0], cy: place[1], r: place[2], "fill-opacity": extra }),
     text: () => shape("text", { x: place[0], y: place[1], "font-size": place[2], "text-anchor": extra }, text),
   }[kind]();
   element.setAttribute("class", `mark-${kind}`);
@@ -137,13 +138,15 @@ export function onCanvas({ size: [width, height], marks }, scale = 2) {
     } else if (kind === "line") {
       const [x1, y1, x2, y2] = place;
       pen.stroke(new Path2D(`M${x1} ${y1}L${x2} ${y2}`));
-    } else if (kind === "dot") {
+    } else if (kind === "dot" || kind === "speck") {
       const [x, y, radius] = place;
       pen.beginPath();
       pen.arc(x, y, radius, 0, 2 * Math.PI);
+      pen.globalAlpha = extra ?? 1;
       pen.fill();
+      pen.globalAlpha = 1;
       pen.strokeStyle = real(["surface"]);
-      pen.stroke();
+      if (kind === "dot") pen.stroke();
     } else if (kind === "curve") {
       pen.stroke(new Path2D(place));
     } else if (kind === "text") {

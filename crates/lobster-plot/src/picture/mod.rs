@@ -108,6 +108,8 @@ pub enum Mark {
     Slice(Slice, Paint),
     /// A filled circle with an edge in the color of the page.
     Dot(Point, f64, Paint),
+    /// One of many circles, with its opacity. It has no edge, so a crowd of them looks full.
+    Speck(Point, f64, Paint, f64),
     /// Text on a line at its place.
     Text {
         /// The place on the base line.
@@ -317,13 +319,52 @@ fn number(value: Option<Amount>) -> f64 {
 
 /// The width of a text. It is a guess, because an SVG file does not bring its own font.
 fn text_width(text: &str, size: f64) -> f64 {
-    text.chars().take(1_000).count() as f64 * size * 0.56
+    text.chars().take(1_000).map(char_width).sum::<f64>() * size
+}
+
+/// The part of the font size that a character needs. A guess that is too small lets names overlap.
+fn char_width(c: char) -> f64 {
+    match c {
+        ' ' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | 'i' | 'j' | 'l' | 'f' | 't' | 'r'
+        | 'I' => 0.4,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.95,
+        'A'..='Z' => 0.74,
+        // Chinese, Japanese and Korean characters and emoji fill a square.
+        '\u{1100}'..='\u{11ff}'
+        | '\u{2e80}'..='\u{d7ff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff00}'.. => 1.05,
+        _ => 0.62,
+    }
 }
 
 fn cut(text: &str, size: f64, room: f64) -> String {
-    if text_width(text, size) <= room {
-        return text.to_owned();
+    // Characters that turn the direction of a text would let a name change the text near it.
+    let is_turn = |c: &char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let text: String = text.chars().filter(|c| !is_turn(c)).take(1_000).collect();
+    if text_width(&text, size) <= room {
+        return text;
     }
-    let fits = (room / (size * 0.56)) as usize;
-    text.chars().take(fits.saturating_sub(1)).chain(['…']).collect()
+    let mut left = room / size - 1.0;
+    let fits = text.chars().take_while(|c| {
+        left -= char_width(*c);
+        left >= 0.0
+    });
+    fits.chain(['…']).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_ends_in_its_room_in_each_script() {
+        for name in ["NoSpaces".repeat(30), "日本語の名前".repeat(30), "MW@%".repeat(30)] {
+            let short = cut(&name, TEXT, 120.0);
+            assert!(short.ends_with('…') && text_width(&short, TEXT) <= 126.0, "{short}");
+        }
+        assert!(cut(&"日本語".repeat(30), TEXT, 120.0).chars().count() <= 10);
+        assert_eq!(cut("open", TEXT, 120.0), "open");
+        assert_eq!(cut("a\u{202e}b", TEXT, 120.0), "ab");
+    }
 }

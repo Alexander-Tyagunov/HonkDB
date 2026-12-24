@@ -1,14 +1,19 @@
 //! Bars, lines, areas and points, with their axes.
 
+use lobster_core::Type;
+
 use super::{Align, Area, Mark, Paint, Picture, Place, Scale, Spot, TEXT, number, range};
 use crate::plot::Bars;
+use crate::scale::Tick;
 use crate::{Amount, Axis, Kind, Shape, scale};
 
 /// The widest bar.
-const BAR: f64 = 24.0;
+const BAR: f64 = 56.0;
 /// The space between two marks that touch.
 pub(super) const GAP: f64 = 2.0;
 const DOT: f64 = 4.0;
+/// With more points than this, the edges of the dots would hide the points under them.
+const FEW: usize = 200;
 
 /// The start and the end of each part when all series are on top of each other.
 fn stacked(shape: &Shape, is_share: bool) -> Vec<Vec<(f64, f64)>> {
@@ -29,6 +34,13 @@ fn stacked(shape: &Shape, is_share: bool) -> Vec<Vec<(f64, f64)>> {
         .collect()
 }
 
+/// The numbers of an axis. There is no half of a record, so whole numbers have only whole steps.
+fn numbers(low: f64, high: f64, most: usize, is_whole: bool) -> Vec<Tick> {
+    let mut ticks = scale::numbers(low, high, most);
+    ticks.retain(|tick| !is_whole || tick.at.fract() == 0.0);
+    ticks
+}
+
 impl Picture {
     pub(super) fn with_axes(&mut self, shape: &Shape, mut area: Area) {
         let is_share = shape.kind == Kind::Bars(Bars::Share);
@@ -44,7 +56,7 @@ impl Picture {
             let ends = parts.iter().flatten().map(|(_, end)| *end);
             range(single.map(|value| value.to_f64()).chain(ends).chain([0.0]))
         };
-        let mut ticks = scale::numbers(low, high, 5);
+        let mut ticks = numbers(low, high, 5, shape.value_type == Type::Int && !is_share);
         if is_share {
             for tick in &mut ticks {
                 tick.text.push('%');
@@ -74,7 +86,9 @@ impl Picture {
         let count = shape.groups.len().max(1);
         let slot = area.width() / count as f64;
         let longest = shape.groups.iter().map(|group| super::text_width(&group.label, TEXT));
-        let wanted = (longest.fold(0.0, f64::max) + 12.0).min(120.0);
+        // Half of a step tells nothing, but the start of a long name does.
+        let most = if matches!(shape.axis, Axis::Steps(_)) { 240.0 } else { 120.0 };
+        let wanted = (longest.fold(0.0, f64::max) + 12.0).min(most);
         let each = (wanted / slot).ceil().max(1.0) as usize;
         let room = slot * each as f64 - 6.0;
         for (i, group) in shape.groups.iter().enumerate().step_by(each) {
@@ -83,8 +97,8 @@ impl Picture {
         }
     }
 
-    fn numbers_below(&mut self, area: &Area, (low, high): (f64, f64), x: &Scale) {
-        for tick in scale::numbers(low, high, 6) {
+    fn numbers_below(&mut self, shape: &Shape, area: &Area, (low, high): (f64, f64), x: &Scale) {
+        for tick in numbers(low, high, 6, shape.x_type == Type::Int) {
             let place = (x.at(tick.at), area.bottom + 18.0);
             self.text(place, TEXT, Paint::Quiet, Align::Middle, &tick.text, 80.0);
         }
@@ -180,7 +194,7 @@ impl Picture {
             let numbers: Vec<f64> = shape.groups.iter().map(|group| number(group.number)).collect();
             let ends = range(numbers.iter().copied());
             let scale = Scale::new(ends, area.left, area.width());
-            self.numbers_below(area, ends, &scale);
+            self.numbers_below(shape, area, ends, &scale);
             return numbers.into_iter().map(|number| scale.at(number)).collect();
         }
         let step = area.width() / count.max(1) as f64;
@@ -192,10 +206,13 @@ impl Picture {
     fn points(&mut self, shape: &Shape, area: &Area, y: &Scale) {
         let ends = range(shape.points.iter().map(|(x, _)| x.to_f64()));
         let x = Scale::new(ends, area.left, area.width());
-        self.numbers_below(area, ends, &x);
+        self.numbers_below(shape, area, ends, &x);
         for (i, (a, b)) in shape.points.iter().enumerate() {
             let at = (x.at(a.to_f64()), y.at(b.to_f64()));
-            self.marks.push(Mark::Dot(at, DOT, Paint::Series(0)));
+            let paint = Paint::Series(0);
+            let is_few = shape.points.len() <= FEW;
+            let dot = Mark::Dot(at, DOT, paint);
+            self.marks.push(if is_few { dot } else { Mark::Speck(at, 3.0, paint, 0.5) });
             let place = Place::Area(Area {
                 left: at.0 - DOT,
                 top: at.1 - DOT,

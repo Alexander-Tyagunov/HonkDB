@@ -1,7 +1,7 @@
 //! One large number, and pies.
 
 use super::{Align, Area, Mark, Paint, Picture, Place, Slice, Spot, TEXT, number, text_width};
-use crate::{Shape, scale};
+use crate::{GroupKind, Shape, scale};
 
 impl Picture {
     pub(super) fn number(&mut self, shape: &Shape, area: &Area) {
@@ -25,11 +25,17 @@ impl Picture {
         let radius = (area.height() / 2.0).min(area.width() / 4.0);
         let middle = (area.left + radius, f64::midpoint(area.top, area.bottom));
         let names = area.left + 2.0 * radius + 28.0;
+        // The shares stand near the names, and not at the far side of a wide window.
+        let widest = shape.groups.iter().map(|group| text_width(&group.label, TEXT));
+        let right = area.right.min(names + widest.fold(0.0, f64::max) + 96.0);
         let first = middle.1 - (values.len() as f64 - 1.0) * 11.0;
         let mut start = 0.0;
         let mut starts = Vec::new();
         for (i, (value, group)) in values.iter().zip(&shape.groups).enumerate() {
-            let (part, paint) = (value / sum, Paint::Series(i));
+            let part = value / sum;
+            // The rest is not a group like the others, and it is often the largest slice.
+            let is_rest = matches!(group.kind, GroupKind::Other { .. });
+            let paint = if is_rest { Paint::Quiet } else { Paint::Series(i) };
             let slice = Slice { middle, radius, turn: (start, (start + part).min(1.0)) };
             if part > 0.0 {
                 self.marks.push(Mark::Slice(slice, paint));
@@ -40,12 +46,12 @@ impl Picture {
             let y = first + i as f64 * 22.0;
             self.key((names, y - 5.0), paint);
             let share = format!("{:.1}%", part * 100.0);
-            let room = area.right - names - 16.0;
+            let room = right - names - 16.0;
             let wide = text_width(&share, TEXT) + 8.0;
             let at = (names + 16.0, y + 4.0);
             self.text(at, TEXT, Paint::Ink, Align::Start, &group.label, room - wide);
-            self.text((area.right, y + 4.0), TEXT, Paint::Ink, Align::End, &share, wide);
-            let row = Area { left: names, top: y - 11.0, right: area.right, bottom: y + 11.0 };
+            self.text((right, y + 4.0), TEXT, Paint::Ink, Align::End, &share, wide);
+            let row = Area { left: names, top: y - 11.0, right, bottom: y + 11.0 };
             self.spots.push(Spot { place: Place::Area(row), group: i, series: Some(0) });
         }
         // Lines in the color of the page separate two slices with similar colors.

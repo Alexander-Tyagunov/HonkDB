@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use lobster_core::{Database, Field, InputError, QueryOptions, Type};
 use lobster_plot::{
-    Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Measure, Numbers, Order, Plot, Shape, Source,
-    check, embed_code, file_name, first_query, page, query, shape, solid_embed_code, solid_page,
-    suggest, svg,
+    Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Mark, Measure, Numbers, Order, Paint, Plot,
+    Shape, Source, check, embed_code, file_name, first_query, page, picture, query, shape,
+    solid_embed_code, solid_page, suggest, svg,
 };
 use serde_json::json;
 
@@ -152,6 +152,34 @@ fn the_rest_of_a_pie_is_not_a_real_group_with_its_name() {
 }
 
 #[test]
+fn a_picture_has_whole_records_a_quiet_rest_and_an_honest_title() {
+    let shop = shop("looks", &THREE_MONTHS);
+    let texts = |shape: &Shape| -> Vec<String> {
+        let marks = picture(shape, (800.0, 500.0), true).marks.into_iter();
+        marks
+            .filter_map(|m| if let Mark::Text { text, .. } = m { Some(text) } else { None })
+            .collect()
+    };
+    let by_status = |kind| Plot { x: Some("status".into()), ..sales(kind) };
+    let map = Plot { split: Some("items".into()), ..by_status(Kind::Heatmap) };
+    for plot in [by_status(Kind::Bars(Bars::Plain)), map] {
+        let texts = texts(&shop.draw(&plot));
+        assert!(texts.iter().all(|text| !text.contains('.')), "{texts:?}");
+    }
+    let pie = Plot { x: Some("items".into()), limit: Some(3), ..sales(Kind::Pie { donut: false }) };
+    let marks = picture(&shop.draw(&pie), (800.0, 500.0), true).marks;
+    let quiet = marks.iter().filter(|mark| matches!(mark, Mark::Slice(_, Paint::Quiet)));
+    assert_eq!(quiet.count(), 1);
+    let sum = Plot {
+        x: Some("placed".into()),
+        bucket: Some(Bucket::Month),
+        measure: total(),
+        ..sales(Kind::Progression)
+    };
+    assert_eq!(shop.draw(&sum).title, "Running sum of total by placed");
+}
+
+#[test]
 fn more_than_eight_series_have_a_rest_only_for_a_sum() {
     let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
     let list: Vec<Sale<'_>> =
@@ -227,9 +255,17 @@ fn a_histogram_counts_each_number_one_time() {
 fn a_scatter_plot_tells_how_many_points_it_has() {
     let shop = shop("scatter", &THREE_MONTHS);
     let kind = Kind::Scatter { y: "total".into() };
-    let shape = shop.draw(&Plot { x: Some("items".into()), limit: Some(3), ..sales(kind) });
+    let mut shape = shop.draw(&Plot { x: Some("items".into()), limit: Some(3), ..sales(kind) });
     assert_eq!((shape.points.len(), shape.shown, shape.of), (3, 3, 4));
     assert!(svg(&shape, 600, 400).contains("Shows 3 of 4 points"));
+    // Many points have no edges, because these would cover the points below.
+    let edges = |shape: &Shape| {
+        let marks = picture(shape, (600.0, 400.0), false).marks;
+        marks.iter().filter(|mark| matches!(mark, Mark::Dot(..))).count()
+    };
+    assert_eq!(edges(&shape), 3);
+    shape.points = shape.points.repeat(100);
+    assert_eq!(edges(&shape), 0);
 }
 
 #[test]
