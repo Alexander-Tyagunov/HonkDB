@@ -104,6 +104,8 @@ async fn a_new_account_with_an_old_name_is_another_one() {
     assert_eq!(text.len(), 64);
     let file = fs::read_to_string(web.dir.join("shop.lobster.web-accounts")).unwrap();
     assert!(!file.contains(text), "the page gets no value of the file");
+    let version = web.app_accounts.version("anna").unwrap().unwrap();
+    assert!(file.contains(&version) && !first.to_string().contains(&version));
     assert_eq!(me(&web.sign_in("anna").await).await["account"], first["account"]);
     assert_ne!(me(&web.sign_in("bo").await).await["account"], first["account"]);
     assert!(first["age"].as_u64().unwrap() < 60, "{first}");

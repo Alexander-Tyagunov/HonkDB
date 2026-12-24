@@ -216,12 +216,61 @@ test("an answer from before the sleep does not count", async () => {
   const held = await hold(page);
   await move(page, { day: 2 * 60 * 1000 });
   await until(() => held.length === 1, "a question");
-  await move(page, { day: 9 * HOUR });
+  await move(page, { day: HOUR / 4 });
   await release(page, held[0]);
   await until(() => held.length === 2, "a second question");
-  assert.ok(await isCovered(page));
+  await hidesAll(page);
   await release(page, held[1]);
   await shown(page);
+});
+
+test("a sleep during the last question means no answer, on each clock", async () => {
+  for (const clock of ["day", "steady"]) {
+    const page = await signIn();
+    await page.run(() => (AbortSignal.timeout = () => new AbortController().signal));
+    await edit(page);
+    const held = await hold(page);
+    await move(page, { [clock]: 6 * 60 * 1000 });
+    await until(() => held.length === 1, "the last question");
+    await hidesAll(page);
+    await sleep(500);
+    assert.equal(held.length, 1);
+    await hidesAll(page);
+    await move(page, { [clock]: 6 * 60 * 1000 + 6000 });
+    await isEmpty(page, /did not confirm your session.*Not saved: A new record in customers/);
+    await release(page, held[0]);
+    await sleep(300);
+    await isEmpty(page, /did not confirm your session/);
+    await page.close();
+  }
+});
+
+test("a covered page stays covered when the connection is refused", async () => {
+  const page = await signIn();
+  await edit(page);
+  const held = await hold(page);
+  await move(page, { day: 71_000 });
+  await until(() => held.length, "a question");
+  await hidesAll(page);
+  // Writes down each moment in which somebody could see the data.
+  await page.run(() => {
+    window.leaks = 0;
+    const look = () => {
+      const isHidden = document.documentElement.classList.contains("covered");
+      if (document.querySelector(".workspace") && !isHidden) window.leaks++;
+    };
+    new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  await page.send("Fetch.failRequest", { requestId: held.at(-1), errorReason: "ConnectionRefused" });
+  await page.wait("#lost[open]");
+  const seen = await page.run(() => ({
+    data: document.querySelectorAll(".workspace, .grid-row, .behind, #cover").length,
+    text: document.body.textContent,
+    leaks: window.leaks,
+  }));
+  assert.deepEqual([seen.data, seen.leaks], [0, 0]);
+  assert.match(seen.text, /Not saved: A new record in customers/);
+  assert.ok(!seen.text.includes("Lia"));
 });
 
 test("without an answer, the data stays hidden and then leaves the page", async () => {

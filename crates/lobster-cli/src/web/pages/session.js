@@ -84,7 +84,8 @@ function lose(wasWrite, isRefused) {
     isLost = true;
     proof = "";
     dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
-    if (!isRefused) drop();
+    // Behind a cover, nobody reads the data any more, and nothing can confirm the session now.
+    if (!isRefused || isCovered) drop();
   }
   return new Failure(0);
 }
@@ -266,32 +267,30 @@ function drop() {
  * server does not count this as a use. One tab asks for all of them.
  */
 function check() {
-  if (!known || checking) return;
-  const mine = look().finally(() => checking === mine && (checking = null));
+  if (!known) return;
+  if (checking) {
+    // The timer of the browser can stand still during a sleep of the computer.
+    if (age(checking.asked) > ANSWER_TIME) checking.stop.abort();
+    return;
+  }
+  const mine = { asked: clocks(), stop: new AbortController() };
   checking = mine;
+  look(mine).finally(() => checking === mine && (checking = null));
 }
 
-async function look() {
+async function look({ asked, stop }) {
   const session = current.signal;
-  let asked;
+  // The last chance of an edit behind the cover.
+  const isLast = isCovered && age(known) > GIVE_UP;
   try {
-    do {
-      asked = clocks();
-      await read("/api/challenge", {}, AbortSignal.timeout(ANSWER_TIME));
-      // The computer can sleep before the answer is here. Then the answer says nothing about now.
-    } while (age(asked) > ANSWER_TIME);
+    await read("/api/challenge", {}, AbortSignal.any([stop.signal, AbortSignal.timeout(ANSWER_TIME)]));
+    // After a sleep of the computer, the answer says nothing about now.
+    if (age(asked) > ANSWER_TIME) throw new Failure(0);
   } catch (error) {
-    if (session.aborted) return;
-    if (error.status === 401) {
-      tellEnd(error);
-    } else if (isLost) {
-      if (isCovered) drop();
-    } else if (age(known) > GIVE_UP && age(asked) < 2 * ANSWER_TIME) {
-      // This question is from now, and not from before a sleep of the computer.
-      drop();
-    } else {
-      cover("The server does not confirm your session. This page asks again.");
-    }
+    if (session.aborted || isLost) return;
+    if (error.status === 401) tellEnd(error);
+    else if (isLast) drop();
+    else cover("The server does not confirm your session. This page asks again.");
     return;
   }
   confirm(asked);

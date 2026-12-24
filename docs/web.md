@@ -133,7 +133,7 @@ the server confirms your session. Unsaved text stays behind the cover during thi
 | The session ended, or somebody removed the account or its token, or gave it another role | The data leaves the page, in all tabs. A page that you see asks each minute. It covers the data when it has no confirmation for about 70 seconds |
 | The time of the session is over | The data leaves the page at once, also before an answer of the server |
 | The server gives an error or no answer to this question | The data stays covered, and the page asks again. When the last confirmation is more than 5 minutes old, the data and unsaved text leave the page |
-| `lobster web` stopped, and the computer refuses the connection | You can read the page until you leave the tab, but not longer than the time of the session. Then the data leaves it |
+| `lobster web` stopped, and the computer refuses the connection | A page that you look at can stay readable for up to 30 minutes after your last request, as long as nobody leaves the tab. The 12 hours of the session also end it. A covered page loses its data at once |
 | The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page names what was not saved |
 
 A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
