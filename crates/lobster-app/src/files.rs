@@ -4,7 +4,9 @@
 //! are not there.
 
 use lobster_core::{Column, Date, Type, Value};
-use lobster_plot::{Amount, Axis, Bars, Kind as PlotKind, Shape, Table, cloud, sort_rows};
+use lobster_plot::{
+    Amount, Axis, Bars, Kind as PlotKind, Shape, Table, cloud, short_name, sort_rows,
+};
 
 use crate::charts::{Chart, Kind, or_empty, percent};
 use crate::relief;
@@ -66,7 +68,7 @@ pub fn of_table(table: &relief::Table) -> Shape {
         columns,
         series.collect(),
     );
-    shape.split_name = Some(down);
+    shape.split_name = Some(short_name(&down));
     shape
 }
 
@@ -79,7 +81,7 @@ pub fn of_points(
     axes: &[(usize, &cloud::Axis)],
     color: Option<&str>,
     group: Option<usize>,
-) -> Table {
+) -> Table<'static> {
     let axis = |(_, axis): &(usize, &cloud::Axis)| {
         let ty = if axis.is_date { Type::Date } else { Type::Float };
         Column { name: axis.path.clone(), ty }

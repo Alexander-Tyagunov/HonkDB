@@ -44,7 +44,7 @@ pub struct PlotView {
 struct Drawn {
     shape: Shape,
     /// The numbers on the screen. The files have a table of their own.
-    table: Table,
+    table: Table<'static>,
     query: String,
 }
 
@@ -212,7 +212,7 @@ fn load(
     let options =
         QueryOptions { max_rows: MAX_ROWS, cancel: Some(stop), ..QueryOptions::default() };
     let (query, shape) = read(&snapshot, plot, &fields, &options)?;
-    let table = shape.table(Numbers::Exact);
+    let table = shape.table(Numbers::Exact).into_owned();
     Ok(Drawn { shape, table, query })
 }
 
@@ -272,7 +272,7 @@ fn show_head(ui: &mut Ui, drawn: &Drawn, is_table: &mut bool, is_loading: bool) 
     action
 }
 
-fn show_table(ui: &mut Ui, snapshot: &Snapshot, table: &Table) {
+fn show_table(ui: &mut Ui, snapshot: &Snapshot, table: &Table<'_>) {
     if table.rows.is_empty() {
         ui.label(note("No data", palette(ui)));
         return;

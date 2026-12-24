@@ -7,7 +7,7 @@ use crate::{Amount, Axis, Group, GroupKind, Kind, Series, Shape};
 impl Shape {
     /// A plot with one number of each series for each group. A number that is not finite is a gap.
     ///
-    /// The caller gives only what its own picture shows, because an export has all of it.
+    /// Its names become short, as those of each other plot. The caller gives only what its own picture shows, because an export has all of it.
     pub fn of_numbers(
         kind: Kind,
         title: impl Into<String>,
@@ -41,5 +41,6 @@ impl Shape {
             without_x: Vec::new(),
             is_of_records: false,
         }
+        .with_short_names()
     }
 }

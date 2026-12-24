@@ -6,6 +6,7 @@ mod axes;
 mod heatmap;
 mod round;
 
+use crate::name::is_turn;
 use crate::{Amount, Bars, GroupKind, Kind, Series, Shape, scale};
 
 const PAD: f64 = 16.0;
@@ -339,9 +340,8 @@ fn char_width(c: char) -> f64 {
 }
 
 fn cut(text: &str, size: f64, room: f64) -> String {
-    // Characters that turn the direction of a text would let a name change the text near it.
-    let is_turn = |c: &char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let text: String = text.chars().filter(|c| !is_turn(c)).take(1_000).collect();
+    // A title that a program sets itself did not lose these signs yet.
+    let text: String = text.chars().filter(|c| !is_turn(*c)).take(1_000).collect();
     if text_width(&text, size) <= room {
         return text;
     }

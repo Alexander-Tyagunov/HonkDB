@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use lobster_core::{Catalog, Column, Database, Field, QueryOptions, Snapshot, Type};
 use lobster_plot::{
-    Bars, Fields, GroupKind, Kind, MAX_ROWS, Numbers, Order, Plot, Shape, Source, query, shape,
+    Bars, Fields, GroupKind, Kind, MAX_NAME, MAX_ROWS, Numbers, Order, Plot, Shape, Source, query,
+    shape,
 };
 use serde_json::json;
 
@@ -89,6 +90,17 @@ fn two_records_with_the_same_name_stay_two_groups() {
     let one = Plot { order: Order::Largest, limit: Some(1), ..by_customer(bars.kind) };
     let one = draw_all(&db, &one);
     assert_eq!((labels(&one), one.x_name.as_str()), (vec!["Ann"], "customer name"));
+}
+
+#[test]
+fn records_with_the_same_start_of_a_long_name_keep_their_ids() {
+    let long = "'".repeat(1_000);
+    let (one, two) = (format!("{long}1"), format!("{long}2"));
+    let (_dir, db) = shop("long", &[(Some(&one), 3), (Some(&two), 2)]);
+    let bars = draw_all(&db, &by_customer(Kind::Bars(Bars::Plain)));
+    let names = labels(&bars);
+    assert!(names[0].ends_with("'… (1)") && names[1].ends_with("'… (2)"), "{names:?}");
+    assert!(names.iter().all(|name| name.chars().count() <= MAX_NAME));
 }
 
 #[test]

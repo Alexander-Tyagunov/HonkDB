@@ -4,6 +4,7 @@ use lobster_core::{InputError, QueryResult, Type};
 
 use crate::grid::{Grid, Line, fold, total};
 use crate::linked::Names;
+use crate::name::{short_name, shorten};
 use crate::plot::in_words;
 use crate::query::{SPLIT, SPLIT_NAME, VALUE, X, X_NAME};
 use crate::{
@@ -127,12 +128,31 @@ pub fn shape(
     }
     let known = Known::read(plot, fields, first)?;
     let shape = empty_shape(plot, fields, answer)?;
-    match plot.kind {
-        Kind::Number => number(shape, answer),
-        Kind::Scatter { .. } => scatter(shape, answer, &known),
-        Kind::Histogram => histogram(shape, answer, &known),
-        _ => Ok(with_names(groups(shape, plot, answer, &names)?, &names)),
+    let shape = match plot.kind {
+        Kind::Number => number(shape, answer)?,
+        Kind::Scatter { .. } => scatter(shape, answer, &known)?,
+        Kind::Histogram => histogram(shape, answer, &known)?,
+        _ => with_names(groups(shape, plot, answer, &names)?, &names),
+    };
+    Ok(shape.with_short_names())
+}
+
+impl Shape {
+    /// Makes all names short and safe, before a picture, a table or a file has them.
+    pub(crate) fn with_short_names(mut self) -> Self {
+        let names = [&mut self.title, &mut self.x_name, &mut self.value_name];
+        for name in names.into_iter().chain(&mut self.split_name) {
+            *name = short_name(name);
+        }
+        shorten(self.groups.iter_mut().map(label));
+        shorten(self.series.iter_mut().filter_map(|series| series.group.as_mut()).map(label));
+        self
     }
+}
+
+/// The name of a group, and `false` when it is a text of this program.
+fn label(group: &mut Group) -> (&mut String, bool) {
+    (&mut group.label, group.kind == GroupKind::Value)
 }
 
 fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result<Shape> {

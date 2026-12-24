@@ -69,7 +69,7 @@ function choices(label, list, select) {
 }
 
 /**
- * Exports a chart. `job` is the request for its files. A view in 3D gives `view()`, which returns a
+ * Exports a chart. `job` is the request for its files, and each file is a request of its own. A view in 3D gives `view()`, which returns a
  * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
  * and its pictures end with it. `note` says what a person cannot do with this chart.
  */
@@ -78,6 +78,7 @@ export async function askChart(title, job, life, view, note = "") {
   const requests = new Requests();
   // The picture is the one that the person saw when the window opened.
   const seen = view?.();
+  if (seen) job = { ...job, is_solid: true };
   const kinds = Object.keys(seen ? SOLID : KINDS);
   let files = null;
   let kind = "png";
@@ -134,6 +135,27 @@ export async function askChart(title, job, life, view, note = "") {
     extra.replaceChildren(...(kind === "html" ? embedding() : kind === "csv" ? precision() : []));
   };
 
+  /** Reads what the person sees before the export. */
+  const read = async () => {
+    files = null;
+    try {
+      const answer = await requests.call("/api/plot", job);
+      requests.check();
+      files = answer;
+      // The person sees the numbers that the files have, also when the data changed a moment ago.
+      if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
+      fields.textContent = files.fields.join(", ");
+      warning.textContent = files.warning ?? "";
+      warning.hidden = !files.warning;
+      save.disabled = false;
+      draw();
+    } catch (error) {
+      if (requests.signal.aborted) return;
+      fields.textContent = "";
+      showError(problem, error);
+    }
+  };
+
   const write = async () => {
     showError(problem, null);
     save.disabled = true;
@@ -146,17 +168,22 @@ export async function askChart(title, job, life, view, note = "") {
         requests.check();
         if (!content) throw new Error("The browser could not make the picture.");
       } else {
-        const text = kind === "csv" ? files.csv[numbers] : files[kind];
-        content = new Blob([text], { type: TYPES[kind] });
+        const wanted = { ...job, file: kind === "csv" ? numbers : kind, state: files.state };
+        const { file } = await requests.call("/api/plot", wanted);
+        requests.check();
+        content = new Blob([file], { type: TYPES[kind] });
       }
       download(content, files.names[kind], life);
       dialog.close();
       // The event of a closed window needs a frame, and a hidden page gets none.
       requests.stop();
     } catch (error) {
-      if (!requests.signal.aborted) showError(problem, error);
+      if (requests.signal.aborted) return;
+      // The person must see the new numbers before they are in a file.
+      if (error.code === "plot_changed") await read();
+      if (!requests.signal.aborted && problem.hidden) showError(problem, error);
     } finally {
-      save.disabled = false;
+      save.disabled = !files;
     }
   };
 
@@ -187,21 +214,5 @@ export async function askChart(title, job, life, view, note = "") {
   if (seen) preview.append(seen);
   document.body.append(dialog);
   dialog.showModal();
-  try {
-    const answer = await requests.call("/api/plot", job);
-    requests.check();
-    files = answer;
-    if (seen) Object.assign(files, files.solid);
-    // The person sees the numbers that the files have, also when the data changed a moment ago.
-    if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));
-    fields.textContent = files.fields.join(", ");
-    warning.textContent = files.warning ?? "";
-    warning.hidden = !files.warning;
-    save.disabled = false;
-    draw();
-  } catch (error) {
-    if (requests.signal.aborted) return;
-    fields.textContent = "";
-    showError(problem, error);
-  }
+  await read();
 }

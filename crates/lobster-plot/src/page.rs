@@ -6,7 +6,10 @@
 use lobster_core::{Date, Value};
 
 use crate::svg::{add, escaped, slice_start, write_marks};
-use crate::{MAX_SERIES, Numbers, Paint, Place, Series, Shape, Spot, picture, scale};
+use crate::text::Text;
+use crate::{
+    MAX_FILE, MAX_SERIES, Numbers, Paint, Place, Result, Series, Shape, Spot, picture, scale,
+};
 
 /// The size of the drawing. A browser makes it smaller or larger.
 const SIZE: (f64, f64) = (960.0, 500.0);
@@ -38,9 +41,14 @@ const STYLE_HASH: &str = "J4vTfQxIDZV9xqyq8bfUv2JcoapncGtL6z/hR6O3q4c=";
 ///
 /// It has only the rounded numbers of [`Numbers::Shown`]. `day` is the date of the export, because
 /// the numbers in the page never change. The colors follow the light or dark mode of the reader.
-pub fn page(shape: &Shape, day: Date) -> String {
+///
+/// # Errors
+///
+/// Returns an error when the page would have more than [`MAX_FILE`] bytes.
+pub fn page(shape: &Shape, day: Date) -> Result<String> {
     let title = escaped(&shape.title);
-    let mut out = String::from("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
+    let mut out = Text::new(MAX_FILE);
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
     // The policy must be before everything that it is about.
     add(&mut out, format_args!("<meta charset=\"utf-8\">"));
     add(
@@ -57,7 +65,7 @@ pub fn page(shape: &Shape, day: Date) -> String {
     drawing(&mut out, shape, &title);
     table(&mut out, shape);
     out.push_str("</main>\n</body>\n</html>\n");
-    out
+    out.finish()
 }
 
 /// The code that shows the page of a plot in another page. The frame has no rights at all.
@@ -69,7 +77,7 @@ pub fn embed_code(shape: &Shape) -> String {
     )
 }
 
-fn drawing(out: &mut String, shape: &Shape, title: &str) {
+fn drawing(out: &mut Text, shape: &Shape, title: &str) {
     let picture = picture(shape, SIZE, false);
     let (width, height) = SIZE;
     add(
@@ -82,6 +90,9 @@ fn drawing(out: &mut String, shape: &Shape, title: &str) {
     write_marks(out, &picture.marks, theme_color);
     // A browser shows the title of the last shape under the pointer, as the app does.
     for spot in &picture.spots {
+        if out.is_full() {
+            return;
+        }
         let text = escaped_lines(&numbers_at(shape, spot));
         let hint = format_args!("fill=\"none\" pointer-events=\"all\"><title>{text}</title>");
         match &spot.place {
@@ -147,7 +158,7 @@ fn escaped_lines(lines: &[String]) -> String {
     lines.iter().map(|line| escaped(line)).collect::<Vec<_>>().join("\n")
 }
 
-fn table(out: &mut String, shape: &Shape) {
+fn table(out: &mut Text, shape: &Shape) {
     let table = shape.table(Numbers::Shown);
     out.push_str("<details>\n<summary>Show the numbers</summary>\n<table>\n<tr>");
     for column in &table.columns {
@@ -155,6 +166,9 @@ fn table(out: &mut String, shape: &Shape) {
     }
     out.push_str("</tr>\n");
     for row in &table.rows {
+        if out.is_full() {
+            return;
+        }
         out.push_str("<tr>");
         for value in row {
             out.push_str(&match value {

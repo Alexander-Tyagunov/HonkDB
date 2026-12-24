@@ -4,7 +4,7 @@
 
 use lobster_core::{Value, Zone};
 use lobster_plot::cloud::{Axis, COLORS, Data, Layout, Picture, query};
-use lobster_plot::{cloud_embed_code, cloud_page};
+use lobster_plot::{MAX_NAME, cloud_embed_code, cloud_page};
 
 const HOSTILE: &str = "</script><img src=x onerror=alert(1)>";
 
@@ -70,7 +70,30 @@ fn small_groups_become_one_group_without_names() {
 #[test]
 fn a_view_without_records_has_no_page() {
     let picture = Picture::new("Sales".into(), &read(&[]), &axes(), (Layout::Space, None, None));
-    assert!(cloud_page(&picture, "2026-12-24".parse().unwrap()).is_none());
+    assert!(cloud_page(&picture, "2026-12-24".parse().unwrap()).is_err());
+}
+
+#[test]
+fn a_view_with_a_number_near_the_end_of_the_range_has_no_page() {
+    let mut data = read(&["paid", "open", "paid"]);
+    data.values[0][1] = -1e308;
+    let page = |layout| {
+        let picture = Picture::new("Sales".into(), &data, &axes(), (layout, None, None));
+        cloud_page(&picture, "2026-12-24".parse().unwrap())
+    };
+    let error = page(Layout::Space).unwrap_err();
+    assert!(error.message.contains("too large") && error.hint.is_some(), "{error}");
+    // This layout does not have the number.
+    assert!(page(Layout::Stacks).is_ok());
+}
+
+#[test]
+fn long_names_of_groups_are_cut_and_stay_different() {
+    let long: &'static str = "'".repeat(1_000).leak();
+    let other: &'static str = format!("{long}2").leak();
+    let data = read(&[long, other, "pa\u{200f}id"]);
+    assert!(data.names.iter().all(|name| name.chars().count() <= MAX_NAME));
+    assert!(data.names[0] != data.names[1] && data.names.contains(&"paid".to_owned()));
 }
 
 #[test]

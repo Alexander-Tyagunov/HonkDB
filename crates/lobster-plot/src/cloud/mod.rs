@@ -6,12 +6,17 @@ use lobster_core::{Date, ID, Value, Zone};
 
 pub use layout::{Axis, HALF, Label, Layout, Shape, Vec3, View, build, random, ring_axes};
 
+use crate::name::{short_name, shorten};
 use crate::scale;
+use crate::text::Text;
 
 /// Above this number, one point is more than one record.
 pub const MAX_POINTS: usize = 150_000;
 /// The groups with a color of their own. More colors are not different enough for all eyes.
 pub const COLORS: usize = 3;
+
+/// The largest number of a page. A larger one can make the size of an axis infinite.
+pub(crate) const MAX_NUMBER: f64 = 1e300;
 
 /// The records of one selection of axes.
 #[derive(Clone, Default)]
@@ -85,6 +90,8 @@ impl Data {
         if names.len() > COLORS + 1 {
             data.names[COLORS] = format!("{} others", names.len() - COLORS);
         }
+        let others = if names.len() > COLORS + 1 { COLORS } else { usize::MAX };
+        shorten(data.names.iter_mut().enumerate().map(|(i, name)| (name, i != others)));
         data.measure();
         data
     }
@@ -167,7 +174,8 @@ impl Picture {
         }
         own.measure();
         let color = color.map(str::to_owned);
-        Self { title, data: own, axes: axes.clone(), layout, color, first: group.unwrap_or(0) }
+        let (title, first) = (short_name(&title), group.unwrap_or(0));
+        Self { title, data: own, axes: axes.clone(), layout, color, first }
     }
 
     /// The name of the view.
@@ -191,48 +199,76 @@ impl Picture {
         self.axes.iter().enumerate().filter(|(i, _)| self.layout.has_axis(*i, &self.axes))
     }
 
-    /// The numbers, names and places as JSON. `text` writes a text of JSON.
-    pub(crate) fn json(&self, text: impl Fn(&str) -> String) -> String {
-        let list = |texts: Vec<String>| format!("[{}]", texts.join(","));
+    /// Returns `false` when a number is too large for the size of its axis.
+    pub(crate) fn fits(&self) -> bool {
+        self.data.values.iter().flatten().all(|value| value.abs() <= MAX_NUMBER)
+    }
+
+    /// Writes the numbers, names and places as JSON. `text` writes a text of JSON.
+    pub(crate) fn write_json(&self, out: &mut Text, text: impl Fn(&str) -> String) {
         let data = &self.data;
         // The walls stand behind the points, so there is one picture for each pair of them.
         let far = [[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]];
         let shapes = far.map(|far| build(data, &self.axes, self.layout, far));
-        let walls = shapes.iter().map(|shape| {
-            let labels = shape.labels.iter().map(|label| {
-                let [x, y, z] = label.at.map(short);
-                format!("[{x},{y},{z},{},{}]", text(&label.text), u8::from(label.is_name))
-            });
-            let lines = shape.lines.iter().flatten().map(|part| short(*part));
-            format!("{{\"lines\":{},\"labels\":{}}}", list(lines.collect()), list(labels.collect()))
-        });
-        let axes = self.shown_axes().map(|(i, axis)| {
-            let values = data.values.iter().map(|values| values[i].to_string()).collect();
-            format!(
-                "{{\"name\":{},\"isDate\":{},\"values\":{}}}",
-                text(&axis.path),
-                axis.is_date,
-                list(values)
-            )
-        });
-        let places = shapes[0].places.iter().flatten().map(|part| short(*part)).collect();
-        format!(
-            "{{\"title\":{},\"note\":{},\"color\":{},\"first\":{},\"names\":{},\"axes\":{},\"groups\":{},\
-             \"places\":{},\"radius\":{},\"floorLight\":{},\"view\":{},\"walls\":{}}}",
-            text(&self.title),
-            text(&data.summary()),
-            self.color.as_deref().map_or_else(|| "null".to_owned(), &text),
-            self.first,
-            list(data.names.iter().map(|name| text(name)).collect()),
-            list(axes.collect()),
-            list(data.groups.iter().map(u8::to_string).collect()),
-            list(places),
-            shapes[0].radius,
-            shapes[0].floor_light,
-            list(self.layout.view().map(|part| part.to_string()).to_vec()),
-            list(walls.collect())
-        )
+        let color = self.color.as_deref().map_or_else(|| "null".to_owned(), &text);
+        let head =
+            [("title", text(&self.title)), ("note", text(&data.summary())), ("color", color)];
+        let view = self.layout.view().map(|part| part.to_string());
+        let sizes = [
+            ("first", self.first.to_string()),
+            ("radius", shapes[0].radius.to_string()),
+            ("floorLight", shapes[0].floor_light.to_string()),
+            ("view", format!("[{}]", view.join(","))),
+        ];
+        out.push('{');
+        for (name, value) in head.into_iter().chain(sizes) {
+            out.push_str(&format!("\"{name}\":{value},"));
+        }
+        out.push_str("\"names\":");
+        write_list(out, data.names.iter().map(|name| text(name)));
+        out.push_str(",\"axes\":[");
+        for (i, (at, axis)) in self.shown_axes().enumerate() {
+            let start = if i == 0 { "" } else { "," };
+            let (name, is_date) = (text(&axis.path), axis.is_date);
+            out.push_str(&format!("{start}{{\"name\":{name},\"isDate\":{is_date},\"values\":"));
+            write_list(out, data.values.iter().map(|values| values[at].to_string()));
+            out.push('}');
+        }
+        out.push_str("],\"groups\":");
+        write_list(out, data.groups.iter().map(u8::to_string));
+        out.push_str(",\"places\":");
+        write_list(out, shapes[0].places.iter().flatten().map(|part| short(*part)));
+        out.push_str(",\"walls\":[");
+        for (i, shape) in shapes.iter().enumerate() {
+            out.push_str(if i == 0 { "{\"lines\":" } else { ",{\"lines\":" });
+            write_list(out, shape.lines.iter().flatten().map(|part| short(*part)));
+            out.push_str(",\"labels\":");
+            write_list(
+                out,
+                shape.labels.iter().map(|label| {
+                    let [x, y, z] = label.at.map(short);
+                    format!("[{x},{y},{z},{},{}]", text(&label.text), u8::from(label.is_name))
+                }),
+            );
+            out.push('}');
+        }
+        out.push_str("]}");
     }
+}
+
+/// Writes finished values of JSON as a list.
+pub(crate) fn write_list(out: &mut Text, values: impl Iterator<Item = String>) {
+    out.push('[');
+    for (i, value) in values.enumerate() {
+        if out.is_full() {
+            return;
+        }
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&value);
+    }
+    out.push(']');
 }
 
 /// A place with three digits, which is less than a pixel of the picture.
@@ -277,15 +313,17 @@ mod tests {
         Picture::new("Sales".into(), &data(), &axes, (layout, Some("status"), group))
     }
 
-    fn text(text: &str) -> String {
-        format!("\"{text}\"")
+    fn json(picture: &Picture) -> String {
+        let mut out = Text::new(1 << 20);
+        picture.write_json(&mut out, |text| format!("\"{text}\""));
+        out.finish().unwrap_or_default()
     }
 
     #[test]
     fn a_picture_has_only_what_the_layout_shows() {
         let flat = picture(Layout::Flat, None);
         assert_eq!(flat.fields(), ["placed", "total", "status"]);
-        let written = flat.json(text);
+        let written = json(&flat);
         assert!(written.contains("98800") && written.contains("3 records"), "{written}");
         for hidden in ["7123", "98765", "weight", "27182", "272000"] {
             assert!(!written.contains(hidden), "{hidden}: {written}");
@@ -298,7 +336,7 @@ mod tests {
     fn a_selected_group_hides_the_others() {
         let paid = picture(Layout::Flat, Some(0));
         assert_eq!(paid.count(), 2);
-        let written = paid.json(text);
+        let written = json(&paid);
         for hidden in ["secret", "98800", "20000", "empty value"] {
             assert!(!written.contains(hidden), "{hidden}: {written}");
         }
@@ -312,6 +350,7 @@ mod tests {
         let axes = [axis("placed", true), axis("total", false), axis("weight", false)];
         let other =
             Picture::new("Sales".into(), &other, &axes, (Layout::Stacks, Some("status"), None));
-        assert_eq!(other.json(text), picture(Layout::Stacks, None).json(text));
+        assert!(!json(&other).is_empty());
+        assert_eq!(json(&other), json(&picture(Layout::Stacks, None)));
     }
 }

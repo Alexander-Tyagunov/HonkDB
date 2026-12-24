@@ -5,6 +5,7 @@
 
 pub mod accounts;
 mod api;
+mod builds;
 mod chunks;
 mod content;
 mod entry;
@@ -17,8 +18,10 @@ mod limits;
 mod memory;
 mod pages;
 mod password;
+mod people;
 mod places;
 mod plot;
+mod plot_files;
 mod plot_form;
 mod ports;
 mod prompt;

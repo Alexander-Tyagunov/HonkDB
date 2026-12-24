@@ -392,9 +392,10 @@ fn show_plots() {
             let name = format!("{i:02}-{theme}");
             picture(&mut shop.ui, false, &folder.join(format!("{name}.png")));
             let shape = shop.ui.state_mut().workspace().plot.as_ref().unwrap().shape().unwrap();
-            let web = page(shape, "2026-12-24".parse().unwrap());
+            let web = page(shape, "2026-12-24".parse().unwrap()).unwrap();
             std::fs::write(folder.join(format!("{name}.html")), web).unwrap();
-            std::fs::write(folder.join(format!("{name}.svg")), svg(shape, 960, 540)).unwrap();
+            let drawing = svg(shape, 960, 540).unwrap();
+            std::fs::write(folder.join(format!("{name}.svg")), drawing).unwrap();
         }
         shop.draw(&Kind::Bars(Bars::Stacked));
         shop.export_chart();
@@ -420,8 +421,9 @@ fn show_plots() {
         shop.click("Plot");
         picture(&mut shop.ui, false, &folder.join(format!("names-{theme}.png")));
         let shape = shop.ui.state_mut().workspace().plot.as_ref().unwrap().shape().unwrap();
-        let web = page(shape, "2026-12-24".parse().unwrap());
+        let web = page(shape, "2026-12-24".parse().unwrap()).unwrap();
         std::fs::write(folder.join(format!("names-{theme}.html")), web).unwrap();
-        std::fs::write(folder.join(format!("names-{theme}.svg")), svg(shape, 960, 540)).unwrap();
+        let drawing = svg(shape, 960, 540).unwrap();
+        std::fs::write(folder.join(format!("names-{theme}.svg")), drawing).unwrap();
     }
 }

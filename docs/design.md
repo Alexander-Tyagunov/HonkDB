@@ -149,6 +149,10 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - Every chart has the button **Export this chart**: a picture (PNG), a drawing (SVG, for flat
   charts), a web page (HTML) and the numbers (CSV). The dialog lists the fields that
   leave the database.
+- A name from the data has at most 200 characters in each picture, table and file, and ends with `…` when
+  it was longer. Two names that become equal get a number. A file has at most 8 MiB, and that of single
+  records 64 MiB. The writer stops there, and the dialog says why. A page that turns has no number above
+  1e300, because the size of its axis could be infinite.
 - A PNG file is the chart in the window, with the angle of a 3D view. During the picture, the chart
   has no buttons and no hint. The app waits until its light is clean and nothing is over it. A chart
   that is larger than the window has no picture, and the dialog says so before the choice of a name.

@@ -2,15 +2,18 @@
 //!
 //! The page only paints what is here. It has no rules and no layout of its own.
 
+use std::collections::HashMap;
+
 use lobster_core::{Column, InputError, Type, Value};
 use lobster_plot::{
     Align, Amount, Axis, Bars, Bucket, Control, Kind, MAX_GROUPS, Mark, Measure, Numbers, Order,
-    Paint, Place, Plot, Shape, Source, Table, picture, scale,
+    Paint, Place, Plot, Shape, Source, Table, picture, scale, short_name,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
 use super::api::not_valid;
+use super::plot_files::FileKind;
 use super::route::Step;
 
 const KINDS: [(&str, Kind); 12] = [
@@ -136,6 +139,13 @@ pub struct Shown {
     series: Vec<ShownSeries>,
     /// The time zone of the database, for the day in a web page.
     pub zone: String,
+    /// The file that the person saves.
+    pub file: Option<FileKind>,
+    /// The state of the numbers that the person saw.
+    pub state: Option<String>,
+    /// The person exports the view in 3D and not the flat chart.
+    #[serde(default)]
+    pub is_solid: bool,
 }
 
 #[derive(Deserialize)]
@@ -170,8 +180,8 @@ impl Shown {
         });
         let names = (self.x_name.as_str(), self.value_name.as_str());
         let mut shape = Shape::of_numbers(kind, self.title, names, self.groups, series.collect());
-        if self.split_name.is_some() {
-            shape.split_name = self.split_name;
+        if let Some(name) = self.split_name {
+            shape.split_name = Some(short_name(&name));
         }
         if let Some(places) = self.places {
             shape.axis = Axis::Numbers;
@@ -197,14 +207,36 @@ pub fn controls(all: &[Control]) -> Json {
     all.iter().map(control).collect()
 }
 
+/// Each name one time. All other places have only its number, because a name can be in thousands of them.
+#[derive(Default)]
+struct Names {
+    all: Vec<String>,
+    places: HashMap<String, usize>,
+}
+
+impl Names {
+    fn number(&mut self, name: &str) -> usize {
+        if let Some(place) = self.places.get(name) {
+            return *place;
+        }
+        self.all.push(name.to_owned());
+        self.places.insert(name.to_owned(), self.all.len() - 1);
+        self.all.len() - 1
+    }
+}
+
 /// The marks in their order, and the places with numbers for the pointer. A file needs the title in
 /// its picture, and the page has it above.
 pub fn drawing(shape: &Shape, size: (f64, f64), has_title: bool) -> Json {
     let picture = picture(shape, size, has_title);
+    let mut names = Names::default();
+    let mut number = |name: &Option<String>| name.as_ref().map(|name| names.number(name));
     let spots = picture.spots.iter().map(|spot| {
         let tip = shape.tip(spot);
-        let values = tip.values.iter().map(|value| json!([value.text, value.name, value.series]));
-        let mut shown = json!({ "group": tip.group, "values": values.collect::<Json>() });
+        let group = number(&tip.group);
+        let values = tip.values.iter();
+        let values = values.map(|value| json!([value.text, number(&value.name), value.series]));
+        let mut shown = json!({ "group": group, "values": values.collect::<Json>() });
         match &spot.place {
             Place::Slice(slice) => shown["path"] = slice.path().into(),
             Place::Area(area) => {
@@ -221,10 +253,12 @@ pub fn drawing(shape: &Shape, size: (f64, f64), has_title: bool) -> Json {
         }
         shown
     });
+    let spots: Json = spots.collect();
     json!({
         "size": [size.0, size.1],
         "marks": picture.marks.iter().map(mark).collect::<Json>(),
-        "spots": spots.collect::<Json>(),
+        "names": names.all,
+        "spots": spots,
     })
 }
 
@@ -280,19 +314,27 @@ fn paint(paint: Paint) -> Json {
     }
 }
 
-/// All numbers of a picture as texts.
+/// All numbers of a picture as texts. A cell with a name has only its number.
 pub fn table(shape: &Shape) -> Json {
     let Table { columns, rows } = shape.table(Numbers::Exact);
-    let cell = |(value, column): (&Value<'_>, &Column)| match value {
-        Value::Null => String::new(),
-        Value::Float(number) => scale::exact(*number),
-        Value::Int(_) | Value::Decimal(_) => scale::with_separators(&value.show(&column.ty)),
-        other => other.show(&column.ty),
+    let mut names = Names::default();
+    let mut cell = |(value, column): (&Value<'_>, &Column)| -> Json {
+        match value {
+            Value::Null => "".into(),
+            Value::Str(name) => names.number(name).into(),
+            Value::Float(number) => scale::exact(*number).into(),
+            Value::Int(_) | Value::Decimal(_) => {
+                scale::with_separators(&value.show(&column.ty)).into()
+            }
+            other => other.show(&column.ty).into(),
+        }
     };
-    let row = |row: &Vec<Value<'_>>| row.iter().zip(&columns).map(cell).collect::<Json>();
+    let row = |row: &Vec<Value<'_>>| row.iter().zip(&columns).map(&mut cell).collect::<Json>();
+    let rows: Json = rows.iter().map(row).collect();
     json!({
         "columns": columns.iter().map(|column| column.name.as_str()).collect::<Json>(),
-        "rows": rows.iter().map(row).collect::<Json>(),
+        "names": names.all,
+        "rows": rows,
     })
 }
 

@@ -2,15 +2,16 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use lobster_core::{Database, Field, InputError, QueryOptions, Type};
 use lobster_plot::{
-    Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Mark, Measure, Numbers, Order, Paint, Plot,
-    Shape, Source, check, embed_code, file_name, first_query, page, picture, query, shape,
-    solid_embed_code, solid_page, suggest, svg,
+    Bars, Bucket, Fields, GroupKind, Kind, MAX_FILE, MAX_NAME, MAX_ROWS, Mark, Measure, Numbers,
+    Order, Paint, Plot, Shape, Source, check, embed_code, file_name, first_query, page, picture,
+    query, shape, solid_embed_code, solid_page, suggest, svg,
 };
 use serde_json::json;
 
@@ -257,7 +258,7 @@ fn a_scatter_plot_tells_how_many_points_it_has() {
     let kind = Kind::Scatter { y: "total".into() };
     let mut shape = shop.draw(&Plot { x: Some("items".into()), limit: Some(3), ..sales(kind) });
     assert_eq!((shape.points.len(), shape.shown, shape.of), (3, 3, 4));
-    assert!(svg(&shape, 600, 400).contains("Shows 3 of 4 points"));
+    assert!(svg(&shape, 600, 400).unwrap().contains("Shows 3 of 4 points"));
     // Many points have no edges, because these would cover the points below.
     let edges = |shape: &Shape| {
         let marks = picture(shape, (600.0, 400.0), false).marks;
@@ -318,7 +319,7 @@ impl Write for Memory {
 
 fn csv(shape: &Shape, numbers: Numbers) -> String {
     let memory = Memory::default();
-    shape.table(numbers).write_csv(memory.clone()).unwrap();
+    shape.table(numbers).write_csv(memory.clone(), MAX_FILE).unwrap();
     let bytes = memory.0.lock().unwrap().clone();
     String::from_utf8(bytes).unwrap()
 }
@@ -367,13 +368,13 @@ fn a_file_has_no_formula_no_markup_and_only_the_digits_of_the_picture() {
     assert_eq!(csv(&shape, Numbers::Exact), file("12345.678"));
     assert!(Numbers::Exact.note().is_some());
 
-    let picture = svg(&shape, 900, 400);
+    let picture = svg(&shape, 900, 400).unwrap();
     assert!(picture.contains("&lt;/text&gt;&lt;script&gt;&amp;&quot;&#39;"), "{picture}");
     for wrong in ["<script", "href", "foreignObject", "12345", "style"] {
         assert!(!picture.contains(wrong), "{wrong}");
     }
 
-    let web = page(&shape, "2026-12-24".parse().unwrap());
+    let web = page(&shape, "2026-12-24".parse().unwrap()).unwrap();
     let policy = "<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" \
                   content=\"default-src 'none'; style-src 'sha256-";
     assert!(web.contains(policy), "{web}");
@@ -425,7 +426,72 @@ fn a_page_that_turns_has_rounded_numbers_and_one_script() {
     assert!(solid_embed_code(&shape).contains("sandbox=\"allow-scripts\""));
     // A block cannot show these numbers.
     for values in [vec![-1.0, 2.0], vec![f64::NAN, 2.0], vec![1.0]] {
-        assert_eq!(solid_page(&table(values), day), None);
+        assert!(solid_page(&table(values), day).is_err());
+    }
+    // The size of the view would be infinite.
+    let error = solid_page(&table(vec![1e308, 2.0]), day).unwrap_err();
+    assert!(error.message.contains("too large") && error.hint.is_some(), "{error}");
+}
+
+/// A table of the largest size, with names of 1,000 signs that differ only in their last ones.
+fn largest(sign: &str) -> Shape {
+    let name = |i: usize| format!("{}{i}", sign.repeat(1_000));
+    let series = (0..8).map(|i| (Some(name(i)), vec![1.0; 1_200])).collect();
+    let groups = (0..1_200).map(name).collect();
+    Shape::of_numbers(Kind::Heatmap, name(0), (&name(1), &name(2)), groups, series)
+}
+
+#[test]
+fn long_names_are_cut_and_stay_different() {
+    let shape = largest("é");
+    let names = labels(&shape);
+    assert!(names.iter().all(|name| name.chars().count() <= MAX_NAME && name.contains('…')));
+    assert_eq!(names.iter().collect::<HashSet<_>>().len(), 1_200);
+    let series = shape.series.iter().map(|series| &series.group.as_ref().unwrap().label);
+    assert_eq!(series.collect::<HashSet<_>>().len(), 8);
+    for name in [&shape.title, &shape.x_name, &shape.value_name] {
+        assert_eq!(name.chars().count(), MAX_NAME);
+    }
+    let table = csv(&shape, Numbers::Exact);
+    assert!(table.lines().count() == 9_601 && !table.contains(&"é".repeat(MAX_NAME)));
+}
+
+#[test]
+fn a_file_never_has_more_bytes_than_its_limit() {
+    let day = "2026-12-24".parse().unwrap();
+    for sign in ["a", "'", "<", "日"] {
+        let shape = largest(sign);
+        let solid = solid_page(&shape, day);
+        assert!(solid.is_ok(), "each name is there one time");
+        let table = shape.table(Numbers::Exact).csv();
+        for file in [svg(&shape, 960, 540), page(&shape, day), solid, table] {
+            match file {
+                Ok(text) => assert!(text.len() <= MAX_FILE, "{sign}"),
+                Err(error) => assert!(error.message.contains("too large"), "{error}"),
+            }
+        }
+    }
+    // Each apostrophe has five signs in a page.
+    assert!(page(&largest("'"), day).is_err());
+    let usual = (0..1_200).map(|i| format!("Customer {i}")).collect();
+    let series = (0..8).map(|i| (Some(format!("Region {i}")), vec![1_234.5; 1_200])).collect();
+    let names = ("customer", "Sum of total");
+    let usual = Shape::of_numbers(Kind::Heatmap, "Usual", names, usual, series);
+    assert!(page(&usual, day).is_ok());
+}
+
+#[test]
+fn a_file_has_no_signs_that_turn_a_text() {
+    let turns = ['\u{61c}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2066}'];
+    let names = turns.iter().map(|sign| format!("pa{sign}id")).collect();
+    let values = vec![(None, vec![1.0; turns.len()])];
+    let kind = Kind::Bars(Bars::Plain);
+    let shape = Shape::of_numbers(kind, "a\u{200e}b", ("x\u{200f}", "n\u{61c}"), names, values);
+    assert_eq!(labels(&shape), ["paid (1)", "paid (2)", "paid (3)", "paid (4)", "paid (5)"]);
+    let day = "2026-12-24".parse().unwrap();
+    let files = [svg(&shape, 960, 540), page(&shape, day), shape.table(Numbers::Exact).csv()];
+    for file in files {
+        assert!(!file.unwrap().contains(turns));
     }
 }
 
@@ -471,9 +537,9 @@ fn each_kind_has_a_query_that_runs_and_a_picture() {
     for plot in plots {
         for shop in [&full, &empty] {
             let shape = shop.draw(&plot);
-            let picture = svg(&shape, 640, 400);
+            let picture = svg(&shape, 640, 400).unwrap();
             assert!(picture.ends_with("</svg>\n"), "{plot:?}");
-            let web = page(&shape, "2026-12-24".parse().unwrap());
+            let web = page(&shape, "2026-12-24".parse().unwrap()).unwrap();
             for text in [picture, web] {
                 assert!(!text.contains("NaN") && !text.contains("inf"), "{plot:?}: {text}");
             }

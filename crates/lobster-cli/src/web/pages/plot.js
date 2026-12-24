@@ -142,8 +142,11 @@ export class PlotScreen {
     } else if (!this.#isTable) {
       this.stage.replaceChildren(paint(picture, title));
     } else {
-      this.stage.replaceChildren(table.rows.length
-        ? make("div", { className: "numbers" }, tableOf(table)) : make("p", { className: "note", textContent: "No data" }));
+      // The answer has each name one time, and a cell with a name has only its number.
+      const text = (cell) => (typeof cell === "number" ? table.names[cell] : cell);
+      const rows = table.rows.map((row) => row.map(text));
+      this.stage.replaceChildren(rows.length
+        ? make("div", { className: "numbers" }, tableOf({ columns: table.columns, rows })) : make("p", { className: "note", textContent: "No data" }));
     }
   }
 

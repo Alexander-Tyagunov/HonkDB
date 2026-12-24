@@ -57,11 +57,15 @@ function spoken({ group, values }) {
 }
 
 /** The picture on the page. The pointer and the arrow keys show the numbers of each place. */
-export function paint({ size: [width, height], marks, spots }, title) {
+export function paint({ size: [width, height], marks, names, spots: all }, title) {
   const svg = shape("svg", { class: "plot", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": title });
   const element = make("div", { className: "plot-box" }, svg);
   svg.append(...marks.map(drawn));
-  if (!spots.length) return element;
+  if (!all.length) return element;
+  // The answer has each name one time, and the places have only its number.
+  const named = (at) => (at === null ? null : names[at]);
+  const spots = all.map(({ group, values, ...place }) => (
+    { ...place, group: named(group), values: values.map(([number, name, series]) => [number, named(name), series]) }));
   const light = shape("g");
   const places = shape("g", { class: "places" });
   // The last place is on top, so the browser finds the nearest one.

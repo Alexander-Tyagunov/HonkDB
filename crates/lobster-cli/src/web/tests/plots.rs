@@ -1,6 +1,9 @@
 //! The plots of the page: the server makes them, and the page only paints them.
 
+use std::collections::HashSet;
+
 use lobster_core::{Field, Type};
+use lobster_plot::{MAX_FILE, MAX_NAME};
 
 use super::*;
 
@@ -56,6 +59,15 @@ fn settings(kind: &str) -> Json {
     plot
 }
 
+impl Web {
+    /// Asks for one file, as the window does when a person saves it.
+    async fn file(&self, person: &Person, chart: &Json, kind: &str, state: &Json) -> Answer {
+        let mut body = chart.clone();
+        (body["file"], body["state"]) = (kind.into(), state.clone());
+        self.call(person, "/api/plot", &body).await
+    }
+}
+
 fn draw(plot: &Json) -> Json {
     json!({ "act": "draw", "of": { "collection": "sales" }, "plot": plot, "size": [800, 400] })
 }
@@ -73,7 +85,12 @@ async fn each_kind_of_plot_comes_ready_to_draw() {
         let picture = &shown["picture"];
         assert!(!picture["marks"].as_array().unwrap().is_empty(), "{kind}");
         // A single number is short in the picture, and its hint has all digits.
-        assert!(!picture["spots"].as_array().unwrap().is_empty(), "{kind}");
+        let spots = picture["spots"].as_array().unwrap();
+        assert!(!spots.is_empty(), "{kind}");
+        // The page finds each name by its number.
+        let count = picture["names"].as_array().unwrap().len() as u64;
+        let numbers = spots.iter().filter_map(|spot| spot["group"].as_u64());
+        assert!(numbers.max() < Some(count), "{kind}: {shown}");
         assert!(!shown["table"]["rows"].as_array().unwrap().is_empty(), "{kind}");
     }
 }
@@ -138,22 +155,121 @@ async fn the_files_of_a_plot_are_safe_to_share() {
     let bo = web.sign_in("bo").await;
     let body = json!({ "act": "files", "of": { "query": "sales | where total > 5" },
         "plot": settings("bars") });
-    let answer = web.call(&bo, "/api/plot", &body).await;
-    assert_eq!(answer.status, 200, "{}", answer.body);
-    // Not even the condition of the query is in a file.
-    assert!(!answer.body.contains("where total") && !answer.body.contains("sales"));
-    // A browser never gets a file as a page of the app.
-    assert_eq!(answer.header("content-type"), Some("application/json"));
-    let files = answer.json();
-    let text = |name: &str| files[name].as_str().unwrap().to_owned();
-    for part in ["<script", "<b>", "bo\"", web.dir.to_str().unwrap(), &web.host()] {
-        assert!(!text("html").contains(part) && !text("svg").contains(part), "{part}");
+    let about = web.call(&bo, "/api/plot", &body).await;
+    assert_eq!(about.status, 200, "{}", about.body);
+    let about = about.json();
+    assert!(about["embed"].as_str().unwrap().contains("sandbox=\"\""));
+    assert!(about["names"]["csv"].as_str().unwrap().ends_with(".csv"));
+    // The server makes a file only when a person saves it.
+    assert_eq!(
+        (&about["file"], &about["html"], &about["csv"]),
+        (&Json::Null, &Json::Null, &Json::Null)
+    );
+    for kind in ["svg", "html", "shown", "exact"] {
+        let answer = web.file(&bo, &body, kind, &about["state"]).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        // Not even the condition of the query is in a file.
+        assert!(!answer.body.contains("where total") && !answer.body.contains("sales"));
+        // A browser never gets a file as a page of the app.
+        assert_eq!(answer.header("content-type"), Some("application/json"));
+        let answer = answer.json();
+        assert_eq!(answer.as_object().unwrap().len(), 1, "{answer}");
+        let text = answer["file"].as_str().unwrap();
+        for part in ["<script", "<b>", "bo\"", web.dir.to_str().unwrap(), &web.host()] {
+            // A CSV file has the text of a record as it is.
+            let is_name = part == "<b>" && ["shown", "exact"].contains(&kind);
+            assert!(is_name || !text.contains(part), "{kind}: {part}");
+        }
+        match kind {
+            "svg" => assert!(text.starts_with("<svg")),
+            "html" => assert!(text.contains("default-src 'none'")),
+            _ => assert!(text.contains("'=paid") && !text.contains("\n=paid"), "{text}"),
+        }
     }
-    assert!(text("html").contains("default-src 'none'"));
-    assert!(text("embed").contains("sandbox=\"\""));
-    let csv = files["csv"]["shown"].as_str().unwrap();
-    assert!(csv.contains("'=paid") && !csv.contains("\n=paid"), "{csv}");
-    assert!(files["names"]["csv"].as_str().unwrap().ends_with(".csv"));
+    assert_eq!(web.file(&bo, &body, "png", &Json::Null).await.status, 400);
+}
+
+/// A person reads what is in a file before the export, so it never has other numbers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_with_other_numbers_than_the_window_is_refused() {
+    let web = Web::start_of(program(), fill).await;
+    let anna = web.sign_in("anna").await;
+    let body = json!({ "act": "files", "of": { "collection": "sales" }, "plot": settings("bars") });
+    let state = web.call(&anna, "/api/plot", &body).await.json()["state"].clone();
+    assert_eq!(web.file(&anna, &body, "exact", &state).await.status, 200);
+    let changes = json!([{ "op": "insert", "collection": "sales", "record": { "state": "sent" } }]);
+    let written = web.call(&anna, "/api/write", &json!({ "changes": changes })).await;
+    assert_eq!(written.status, 200, "{}", written.body);
+    let answer = web.file(&anna, &body, "exact", &state).await;
+    assert_eq!((answer.status, &answer.json()["error"]["code"]), (409, &"plot_changed".into()));
+    let state = web.call(&anna, "/api/plot", &body).await.json()["state"].clone();
+    assert_eq!(web.file(&anna, &body, "exact", &state).await.status, 200);
+}
+
+/// 1,200 groups with 8 series, and names of 1,000 apostrophes that differ only in their last signs.
+fn fill_with_long_names(writer: &mut Writer<'_>) -> lobster_core::Result<()> {
+    let fields = vec![Field::new("name", Type::String), Field::new("state", Type::String)];
+    writer.create_collection("sales", fields)?;
+    let long = "'".repeat(1_000);
+    for i in 0..9_600 {
+        let (name, state) = (i / 8, i % 8);
+        let record = json!({ "name": format!("{long}{name}"), "state": format!("{state}") });
+        writer.insert_json("sales", record.as_object().unwrap())?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn long_names_cannot_make_a_large_answer() {
+    let web = Web::start_of(program(), fill_with_long_names).await;
+    let bo = web.sign_in("bo").await;
+    let mut plot = settings("heatmap");
+    (plot["x"], plot["bucket"]) = ("name".into(), Json::Null);
+    let answer = web.call(&bo, "/api/plot", &draw(&plot)).await;
+    let shown = answer.json();
+    assert_eq!((answer.status, &shown["refusal"]), (200, &Json::Null), "{}", shown["refusal"]);
+    let names: HashSet<&str> = shown["table"]["names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 1_200 + 8);
+    assert!(names.iter().all(|name| name.chars().count() <= MAX_NAME));
+    // Each name is there a few times, and not one time for each of the 9,600 numbers.
+    assert!(answer.body.len() < 4 << 20, "{}", answer.body.len());
+    let body = json!({ "act": "files", "of": { "collection": "sales" }, "plot": plot });
+    let state = web.call(&bo, "/api/plot", &body).await.json()["state"].clone();
+    for kind in ["svg", "html", "shown", "exact"] {
+        let answer = web.file(&bo, &body, kind, &state).await;
+        assert!(answer.body.len() <= MAX_FILE, "{kind}: {}", answer.body.len());
+        // Each apostrophe has five signs in a page.
+        assert_eq!(answer.status, if kind == "html" { 422 } else { 200 }, "{kind}");
+        if kind == "html" {
+            let error = &answer.json()["error"];
+            assert!(error["message"].as_str().unwrap().contains("too large"), "{error}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_person_has_a_limit_for_exports_at_one_time() {
+    let web = Web::start_of(program(), fill).await;
+    let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
+    // The connections of the sign-in end.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let body = json!({ "act": "files", "of": { "collection": "sales" }, "plot": settings("bars") });
+    web.delay.store(500, Ordering::Relaxed);
+    let export = |person| web.call(person, "/api/plot", &body);
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::join!(export(&bo), export(&anna))
+    };
+    let (first, second, (third, other)) = tokio::join!(export(&bo), export(&bo), late);
+    assert_eq!((first.status, second.status, other.status), (200, 200, 200));
+    assert_eq!(third.status, 409, "{}", third.body);
+    web.delay.store(0, Ordering::Relaxed);
+    assert_eq!(export(&bo).await.status, 200, "the places are free again");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -165,20 +281,25 @@ async fn a_chart_of_the_page_gets_the_same_files() {
         "series": [{ "name": "<i>", "values": [1.5, null] }, { "name": "b", "values": [2, 3] }] });
     let answer = web.call(&bo, "/api/plot", &chart).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
-    let files = answer.json();
-    assert_eq!(files["names"]["png"], "x.png");
-    assert!(!files["html"].as_str().unwrap().contains("<i>"));
+    let about = answer.json();
+    assert_eq!(about["names"]["png"], "x.png");
+    let html = web.file(&bo, &chart, "html", &about["state"]).await.json();
+    assert!(!html["file"].as_str().unwrap().contains("<i>"));
     // A view in 3D needs all numbers.
-    assert_eq!(files["solid"], Json::Null);
     let mut whole = chart.clone();
+    whole["is_solid"] = true.into();
+    let refused = web.file(&bo, &whole, "html", &Json::Null).await;
+    assert_eq!(refused.status, 422, "{}", refused.body);
     whole["series"][0]["values"] = json!([1.5, 4]);
-    let files = web.call(&bo, "/api/plot", &whole).await.json();
-    let solid = files["solid"]["html"].as_str().unwrap();
+    let about = web.call(&bo, "/api/plot", &whole).await.json();
+    assert_eq!(about["picture"], Json::Null);
+    let solid = web.file(&bo, &whole, "html", &about["state"]).await.json();
+    let solid = solid["file"].as_str().unwrap();
     assert!(solid.contains("script-src 'sha256-") && !solid.contains("<i>"));
     for part in ["bo\"", web.dir.to_str().unwrap(), &web.host()] {
         assert!(!solid.contains(part), "{part}");
     }
-    let embed = files["solid"]["embed"].as_str().unwrap();
+    let embed = about["embed"].as_str().unwrap();
     assert!(embed.contains("sandbox=\"allow-scripts\"") && !embed.contains("same-origin"));
     for (name, value) in [
         ("groups", json!(["May"])),
@@ -236,7 +357,8 @@ async fn a_request_for_files_cannot_get_more_than_a_chart_has() {
     let text = "The file contains the values of 2 single records: weight, total.";
     assert_eq!(answer["warning"], text, "{answer}");
     for numbers in ["shown", "exact"] {
-        let csv = answer["csv"][numbers].as_str().unwrap();
+        let file = web.file(&bo, &part, numbers, &answer["state"]).await.json();
+        let csv = file["file"].as_str().unwrap();
         assert_eq!(csv.lines().count(), 3, "{csv}");
         assert!(!csv.contains("state") && !csv.contains("day"), "{csv}");
     }

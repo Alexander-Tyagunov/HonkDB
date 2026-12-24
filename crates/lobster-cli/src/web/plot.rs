@@ -6,13 +6,16 @@
 
 use hyper::StatusCode;
 use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
-use lobster_plot::{Fields, MAX_ROWS, Numbers, Plot, Shape, Source};
+use lobster_plot::{Control, Fields, MAX_ROWS, Plot, Shape, Source};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
 use super::api::{App, From, JSON, broken, defect, not_valid, object};
+use super::builds::{self, MOST};
 use super::files::{Schema, type_of};
+use super::people::Work;
+use super::plot_files::{Chart, FileKind, refused};
 use super::plot_form::{self as form, Settings, Shown};
 use super::route::{Reply, Step};
 use super::upstream::Call;
@@ -20,8 +23,6 @@ use super::upstream::Call;
 /// The sizes of a picture on a screen, in pixels.
 const WIDTH: (f64, f64) = (240.0, 4_000.0);
 const HEIGHT: (f64, f64) = (160.0, 2_000.0);
-/// The size of an SVG file. A program can show it larger without a loss.
-const SVG: (u32, u32) = (960, 540);
 /// Two queries of one plot can see different data when somebody writes between them.
 const TRIES: usize = 3;
 
@@ -30,9 +31,9 @@ const TRIES: usize = 3;
 enum Job {
     /// The picture, its numbers and the choices for its settings.
     Draw(Draw),
-    /// The files of a plot.
+    /// One file of a plot, or what a person sees before the export.
     Files(Whole),
-    /// The files of a chart that the page selected itself.
+    /// The same for a chart that the page selected itself.
     Shown(Shown),
 }
 
@@ -51,6 +52,9 @@ struct Draw {
 struct Whole {
     of: Of,
     plot: Settings,
+    file: Option<FileKind>,
+    /// The state of the numbers that the person saw.
+    state: Option<String>,
 }
 
 /// Where the rows come from.
@@ -66,6 +70,35 @@ enum Of {
 struct Selected {
     control: String,
     choice: String,
+}
+
+/// All that the answer for a drawing needs.
+struct Drawing {
+    plot: Plot,
+    controls: Vec<Control>,
+    size: (f64, f64),
+    /// The query and its numbers, or the reason why there are none.
+    made: Result<(String, Shape), InputError>,
+}
+
+impl Drawing {
+    fn answer(self) -> Json {
+        let mut answer = json!({
+            "plot": Settings::of(&self.plot),
+            "controls": form::controls(&self.controls),
+        });
+        // The person sees the reason next to the settings, and can change them.
+        match self.made {
+            Err(error) => answer["refusal"] = form::refusal(&error),
+            Ok((query, shape)) => {
+                answer["title"] = shape.title.as_str().into();
+                answer["query"] = query.into();
+                answer["picture"] = form::drawing(&shape, self.size, false);
+                answer["table"] = form::table(&shape);
+            }
+        }
+        answer
+    }
 }
 
 /// The data that a plot can use.
@@ -84,36 +117,51 @@ impl Known {
 impl App {
     pub async fn plot(&self, from: &From, body: &[u8]) -> Step<Reply> {
         let job: Job = serde_json::from_value(object(body)?).map_err(|_| not_valid())?;
-        let answer = match job {
-            Job::Draw(job) => self.draw(from, job).await?,
-            Job::Files(Whole { of, plot }) => {
+        match job {
+            Job::Draw(job) => {
+                let drawing = self.draw(from, job).await?;
+                self.build(from, None, move || Ok(drawing.answer())).await
+            }
+            Job::Files(Whole { of, plot, file, state }) => {
+                let export = self.builds.enter(&from.signed.name)?;
                 let plot = plot.plot(of.into())?;
                 let known = self.known(from, &plot.source).await?;
                 let (_, shape) = self.shape(from, &plot, &known).await?.map_err(|e| refused(&e))?;
-                files(&shape, known.zone)?
+                let chart = Chart { shape, zone: known.zone, is_solid: false };
+                let work = move || chart.answer(file, state.as_deref());
+                self.build(from, Some(export), work).await
             }
-            Job::Shown(shown) => {
+            Job::Shown(mut shown) => {
+                let export = self.builds.enter(&from.signed.name)?;
                 let zone = Zone::find(&shown.zone).map_err(|_| not_valid())?;
-                let shape = shown.shape()?;
-                let mut files = files(&shape, zone)?;
-                // The page asks for this one from the 3D view.
-                if let Some(html) = lobster_plot::solid_page(&shape, zone.today()) {
-                    let embed = lobster_plot::solid_embed_code(&shape);
-                    files["solid"] = json!({ "html": html, "embed": embed });
-                }
-                files
+                let (file, state, is_solid) = (shown.file, shown.state.take(), shown.is_solid);
+                let chart = Chart { shape: shown.shape()?, zone, is_solid };
+                let work = move || chart.answer(file, state.as_deref());
+                self.build(from, Some(export), work).await
             }
+        }
+    }
+
+    /// Makes an answer in its own place. An export counts until its work ends.
+    async fn build(
+        &self,
+        from: &From,
+        export: Option<Work>,
+        work: impl FnOnce() -> Step<Json> + Send + 'static,
+    ) -> Step<Reply> {
+        let work = move || {
+            let _export = export;
+            builds::json(&work()?, MOST).map_err(|error| refused(&error))
         };
-        let text = answer.to_string();
-        let held = self.memory.answer(text.len()).await.ok_or_else(Reply::busy)?;
-        // The place in the memory can take some time.
+        let built = self.builds.run(&self.memory, MOST, work).await?;
+        // The work and the places for it can take some time.
         if !self.is_still_signed(&from.headers, &from.signed) {
             return Err(Reply::signed_out());
         }
-        Ok(Reply { held: Some(held), ..Reply::new(StatusCode::OK, JSON, text) })
+        Ok(Reply { held: Some(built.held), ..Reply::new(StatusCode::OK, JSON, built.body) })
     }
 
-    async fn draw(&self, from: &From, job: Draw) -> Step<Json> {
+    async fn draw(&self, from: &From, job: Draw) -> Step<Drawing> {
         let source: Source = job.of.into();
         let settings = job.plot.map(|plot| plot.plot(source.clone())).transpose()?;
         let known = self.known(from, &source).await?;
@@ -130,23 +178,10 @@ impl App {
             };
             plot = found.change.apply(&plot, &columns);
         }
-        let mut answer = json!({
-            "plot": Settings::of(&plot),
-            "controls": form::controls(&lobster_plot::controls(&plot, &columns)),
-        });
-        // The person sees the reason next to the settings, and can change them.
-        match self.shape(from, &plot, &known).await? {
-            Err(error) => answer["refusal"] = form::refusal(&error),
-            Ok((query, shape)) => {
-                let size =
-                    (job.size.0.clamp(WIDTH.0, WIDTH.1), job.size.1.clamp(HEIGHT.0, HEIGHT.1));
-                answer["title"] = shape.title.as_str().into();
-                answer["query"] = query.into();
-                answer["picture"] = form::drawing(&shape, size, false);
-                answer["table"] = form::table(&shape);
-            }
-        }
-        Ok(answer)
+        let size = (job.size.0.clamp(WIDTH.0, WIDTH.1), job.size.1.clamp(HEIGHT.0, HEIGHT.1));
+        let made = self.shape(from, &plot, &known).await?;
+        let controls = lobster_plot::controls(&plot, &columns);
+        Ok(Drawing { plot, controls, size, made })
     }
 
     /// What this person can see of a source.
@@ -261,33 +296,4 @@ impl Rows {
         let stats = Stats { truncated: self.stats.truncated, ..Stats::default() };
         Ok(QueryResult { columns, rows, stats, versions: None })
     }
-}
-
-/// All files of a chart, so that they have the same numbers. The page saves one of them, and paints
-/// the PNG file from `picture`, which it also shows before the export.
-fn files(shape: &Shape, zone: Zone) -> Step<Json> {
-    let csv = |numbers| shape.table(numbers).csv().map_err(|error| defect(&error.into()));
-    let columns = shape.table(Numbers::Shown).columns;
-    let name = |end: &str| lobster_plot::file_name(&shape.title, end);
-    Ok(json!({
-        "title": shape.title,
-        // The names of all fields in the files, for the person to read before the export.
-        "fields": columns.iter().map(|column| column.name.as_str()).collect::<Json>(),
-        "names": { "png": name("png"), "svg": name("svg"), "html": name("html"), "csv": name("csv") },
-        "picture": form::drawing(shape, (f64::from(SVG.0), f64::from(SVG.1)), true),
-        "svg": lobster_plot::svg(shape, SVG.0, SVG.1),
-        "html": lobster_plot::page(shape, zone.today()),
-        "embed": lobster_plot::embed_code(shape),
-        "csv": { "shown": csv(Numbers::Shown)?, "exact": csv(Numbers::Exact)? },
-        "note": Numbers::Exact.note(),
-        "warning": shape.warning(),
-    }))
-}
-
-/// The settings or the source do not fit the data of the person.
-fn refused(error: &InputError) -> Reply {
-    let status = StatusCode::UNPROCESSABLE_ENTITY;
-    let mut body = json!({ "error": form::refusal(error) });
-    body["error"]["code"] = "plot_refused".into();
-    Reply { body: body.to_string().into(), ..Reply::error(status, "") }
 }

@@ -310,12 +310,47 @@ test("a sign-out in one tab removes the charts, the export and its files in anot
   assert.deepEqual(await second.run(remains), { ...nothing, files: 1 });
 });
 
+/** Opens the export of a plot, with a file that the server makes. */
+async function exporting(collection) {
+  const page = await plot(collection);
+  await page.click('.plotting [title="Export this chart"]');
+  await page.wait(".share footer .main:not([disabled])");
+  await page.click('.share [data-name="svg"]');
+  return page;
+}
+
+test("a file has the numbers that the person saw", async () => {
+  const page = await exporting("orders");
+  await catchFiles(page);
+  // The first answer to the save says that the numbers are other ones now.
+  let isFirst = true;
+  const sent = [];
+  page.paused = ({ requestId, request }) => {
+    sent.push(JSON.parse(request.postData));
+    const body = btoa(JSON.stringify({ error: { message: "The numbers changed.", code: "plot_changed" } }));
+    const headers = [{ name: "Content-Type", value: "application/json" }];
+    if (isFirst) page.send("Fetch.fulfillRequest", { requestId, responseCode: 409, responseHeaders: headers, body });
+    else page.send("Fetch.continueRequest", { requestId });
+    isFirst = false;
+  };
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/plot", requestStage: "Request" }] });
+  await page.click(".share footer .main");
+  await expect(page, () => document.querySelector(".share .problem").textContent, "The numbers changed.");
+  await page.wait(".share footer .main:not([disabled])");
+  assert.equal(await page.run(() => window.files.length), 0);
+  assert.match((await saved(page, "svg")).text, /^<svg /);
+  // The save, the new numbers for the window, and the save after the person saw them.
+  assert.deepEqual(sent.map(({ file }) => file), ["svg", undefined, "svg"]);
+  assert.ok(sent[2].state);
+});
+
 test("an answer after a sign-out is not drawn and not saved", async () => {
-  // A plot, the files of the export and a chart: the server answers each one after the sign-out.
+  // A plot, the window of the export, a file and a chart: the server answers each one after the sign-out.
   const tab = (i) => `.stage > header .tabs button:nth-of-type(${i})`;
   const cases = [
     [() => open("orders"), "*/api/plot", tab(3)],
     [() => plot("orders"), "*/api/plot", '.plotting [title="Export this chart"]'],
+    [() => exporting("orders"), "*/api/plot", ".share footer .main"],
     [() => open("orders"), "*/api/query", tab(2)],
   ];
   for (const [start, path, button] of cases) {

@@ -5,13 +5,14 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eframe::egui::{Context, Id, Label, RichText, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::Value;
+use lobster_core::{InputError, Value};
 use lobster_plot::{
-    NOT_PROTECTED, Numbers, Shape, Table, cloud, cloud_embed_code, cloud_page, embed_code,
-    file_name, page, scale, solid_embed_code, solid_page, sort_rows, svg,
+    MAX_FILE, MAX_RECORDS_FILE, NOT_PROTECTED, Numbers, Shape, Table, cloud, cloud_embed_code,
+    cloud_page, embed_code, file_name, page, scale, solid_embed_code, solid_page, sort_rows, svg,
 };
 
 use crate::export::save_as;
@@ -41,7 +42,7 @@ pub enum Data {
     /// The same for a 3D view, which has no drawing without its angle.
     Solid(Shape),
     /// The 3D view of single records: one row for each point, and the view itself.
-    Points { table: Table, cloud: cloud::Picture },
+    Points { table: Table<'static>, cloud: cloud::Picture },
 }
 
 /// The name of a chart on the screen.
@@ -71,7 +72,8 @@ impl FileType {
 
 /// The dialog.
 pub struct ShareView {
-    picture: Picture,
+    /// The thread that writes a file has it too.
+    picture: Arc<Picture>,
     /// The names of all fields in the files.
     fields: Vec<String>,
     pub file: FileType,
@@ -89,7 +91,7 @@ pub enum Outcome {
 }
 
 impl Picture {
-    fn table(&self, numbers: Numbers) -> Table {
+    fn table(&self, numbers: Numbers) -> Table<'_> {
         match &self.data {
             Data::Flat(shape) | Data::Solid(shape) => shape.table(numbers),
             Data::Points { table, .. } if numbers == Numbers::Exact => table.clone(),
@@ -106,6 +108,23 @@ impl Picture {
         }
     }
 
+    /// The text of a drawing or of a web page.
+    fn text(&self, file: FileType) -> Result<String, InputError> {
+        let day = zones::local().today();
+        match &self.data {
+            Data::Flat(shape) if file == FileType::Svg => svg(shape, SVG.0, SVG.1),
+            Data::Flat(shape) => page(shape, day),
+            Data::Solid(shape) => solid_page(shape, day),
+            Data::Points { cloud, .. } => cloud_page(cloud, day),
+        }
+    }
+
+    fn write_csv(&self, file: File, numbers: Numbers) -> Result<usize, InputError> {
+        let is_of_points = matches!(self.data, Data::Points { .. });
+        let most = if is_of_points { MAX_RECORDS_FILE } else { MAX_FILE };
+        self.table(numbers).write_csv(BufWriter::new(file), most)
+    }
+
     /// Says that a file has the values of single records.
     fn warning(&self) -> Option<String> {
         match &self.data {
@@ -115,7 +134,7 @@ impl Picture {
     }
 
     fn fields(&self) -> Vec<String> {
-        let names = |table: &Table| table.columns.iter().map(|c| c.name.clone()).collect();
+        let names = |table: &Table<'_>| table.columns.iter().map(|c| c.name.clone()).collect();
         match &self.data {
             Data::Flat(shape) | Data::Solid(shape) => names(&shape.table(Numbers::Shown)),
             Data::Points { table, .. } => names(table),
@@ -127,7 +146,7 @@ impl ShareView {
     pub fn new(picture: Picture) -> Self {
         Self {
             fields: picture.fields(),
-            picture,
+            picture: Arc::new(picture),
             file: FileType::Png,
             numbers: Numbers::Shown,
             saving: None,
@@ -250,42 +269,22 @@ impl ShareView {
     /// Writes the file at `path`. A PNG file needs the window, so the dialog closes before it.
     pub fn save(&mut self, ctx: &Context, path: PathBuf) -> Outcome {
         self.error = None;
-        match (self.file, &self.picture.data) {
-            (FileType::Png, _) => {
-                shot::start(ctx, self.picture.id, path);
+        let (picture, file, numbers) = (Arc::clone(&self.picture), self.file, self.numbers);
+        self.saving = Some(match file {
+            FileType::Png => {
+                shot::start(ctx, picture.id, path);
                 return Outcome::Closed;
             }
-            (FileType::Svg, Data::Flat(shape)) => {
-                let text = svg(shape, SVG.0, SVG.1);
-                self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
-            }
-            (FileType::Html, Data::Flat(shape)) => {
-                let text = page(shape, zones::local().today());
-                self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
-            }
-            (FileType::Html, Data::Solid(shape)) => {
-                let Some(text) = solid_page(shape, zones::local().today()) else {
-                    self.error = Some("a page can turn only numbers from zero up".to_owned());
-                    return Outcome::Open;
-                };
-                self.saving = Some(Task::start(ctx, move || write(&path, text.as_bytes())));
-            }
-            (FileType::Html, Data::Points { cloud, .. }) => {
-                let (cloud, day) = (cloud.clone(), zones::local().today());
-                self.saving = Some(Task::start(ctx, move || {
-                    let text = cloud_page(&cloud, day).ok_or("there are no records")?;
-                    write(&path, text.as_bytes())
-                }));
-            }
-            _ => {
-                let table = self.picture.table(self.numbers);
-                self.saving = Some(Task::start(ctx, move || {
-                    let rows = |file: File| table.write_csv(BufWriter::new(file));
-                    save_as(&path, |file| rows(file).map_err(|e| e.to_string()))?;
-                    Ok(saved(&path))
-                }));
-            }
-        }
+            FileType::Svg | FileType::Html => Task::start(ctx, move || {
+                let text = picture.text(file).map_err(|error| error.to_string())?;
+                write(&path, text.as_bytes())
+            }),
+            FileType::Csv => Task::start(ctx, move || {
+                let rows = |file: File| picture.write_csv(file, numbers);
+                save_as(&path, |file| rows(file).map_err(|error| error.to_string()))?;
+                Ok(saved(&path))
+            }),
+        });
         Outcome::Open
     }
 }
