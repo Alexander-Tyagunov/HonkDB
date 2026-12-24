@@ -53,6 +53,8 @@ pub struct Signed {
     pub version: String,
     pub rights: String,
     pub token: Arc<ServerToken>,
+    /// The time since the sign-in.
+    pub age: Duration,
     /// The last look at the token is too long ago.
     pub needs_look: bool,
     /// The password is too long ago for an export of all data.
@@ -219,6 +221,7 @@ impl Session {
             version: self.version.clone(),
             rights: self.rights.clone(),
             token: Arc::clone(&self.token),
+            age: self.start.elapsed(now).unwrap_or(LONGEST),
             needs_look: !self.checked.is_within(look_again, now),
             needs_password: !self.confirmed.is_within(CONFIRMED, now),
         }

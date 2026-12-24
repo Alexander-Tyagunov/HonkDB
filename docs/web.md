@@ -131,19 +131,22 @@ the server confirms your session. Unsaved text stays behind the cover during thi
 | What happened | What the page does |
 | --- | --- |
 | The session ended, or somebody removed the account or its token, or gave it another role | The data leaves the page, in all tabs. A page that you see asks each minute. It covers the data when it has no confirmation for about 70 seconds |
-| The server gives an error or no answer to this question | The data stays covered, and the page asks again. After about 5 minutes, the data and unsaved text leave the page |
-| `lobster web` stopped | You can read the page until you leave the tab, for at most 30 minutes after your last request. Then the data leaves it |
+| The time of the session is over | The data leaves the page at once, also before an answer of the server |
+| The server gives an error or no answer to this question | The data stays covered, and the page asks again. When the last confirmation is more than 5 minutes old, the data and unsaved text leave the page |
+| `lobster web` stopped, and the computer refuses the connection | You can read the page until you leave the tab, but not longer than the time of the session. Then the data leaves it |
+| The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page names what was not saved |
 
 A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
 then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
 page in view, the screen can show the last picture for a moment after it opens.
 
-When the time of a session is over and the same person signs in again on this page, it opens the same collection with the
-same filter, or the same query text. After each other end of a session, the page forgets them. When the page says that
+When the time of a session is over and you sign in again on this page within 12 hours, it opens the same collection with the
+same filter, or the same query text. The page forgets them after each other end of a session, after a new password, and
+when another account signs in. A new account with the name of a removed one is another account. When the page says that
 another program changed the cookies of the app, the app removed them and ended the session: sign in again.
 
-**When somebody changes the rules inside a role**, each new request follows the new rules. Data that is already on the
-screen can stay there until the session ends or the page loads it again.
+**When you make the rules inside a role stricter**, each new request follows the new rules. Data that is already on a screen
+can stay there until the session ends or the page loads it again. A sign-out ends it at once.
 
 A sign-out does not stop a save that has reached the database. The database completes it, and the page does not show the
 answer any more. When you signed out during a save, look at the record after the next sign-in.

@@ -40,6 +40,13 @@ impl Moment {
         }) && day.is_some_and(|(start, now)| now.saturating_sub(start) < limit)
     }
 
+    /// The time since this one, on the clock that shows more. It is `None` when a clock gives no time.
+    pub fn elapsed(self, now: Self) -> Option<Duration> {
+        let (steady, steady_now) = self.steady.zip(now.steady)?;
+        let (day, day_now) = self.day.zip(now.day)?;
+        Some(steady_now.saturating_sub(steady).max(day_now.saturating_sub(day)))
+    }
+
     /// The clock that nobody can set. A wait uses only this one: with the time of day, a person
     /// could make a wait shorter, or wait for a year after a correction of the clock.
     pub fn steady(self) -> Option<Duration> {

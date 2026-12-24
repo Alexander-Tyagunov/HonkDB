@@ -143,7 +143,7 @@ impl App {
             return Err(Reply::signed_out());
         }
         match route {
-            Route::Me => Ok(Reply::json(&json!({ "name": signed.name }))),
+            Route::Me => Ok(Self::describe(signed)),
             Route::ChangePassword => self.change_password(signed, &body).await,
             Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,

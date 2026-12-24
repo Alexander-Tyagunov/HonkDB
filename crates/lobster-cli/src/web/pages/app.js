@@ -1,15 +1,22 @@
-import { call, canSignIn, cover, endAll, forget, isSeen, resume, signIn, signOut, uncover } from "./session.js";
+import {
+  canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, resume, signIn, signOut, uncover, whoIsIt,
+} from "./session.js";
 import { Scene } from "./scene.js";
 import { make, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
 let workspace = null;
+/** A value of the server for the account of the workspace. A new account with the same name has another one. */
+let account = "";
 /** The picture of a page without data. */
 let scene = null;
 /** Who was here and where, when the time of a session was over. The text of a query can have data, so
- * no page shows it. Only the same person comes back to this place, and each other end deletes it. */
+ * no page shows it. Only the same account comes back to this place, and each other end deletes it. */
 let earlier = null;
+const keepPlace = () => (earlier = { account, place: workspace.place, time: clocks() });
+const isOld = () => elapsed(earlier.time) >= LONGEST;
+setInterval(() => earlier && isOld() && (earlier = null), 60_000);
 
 /** Replaces everything on the page. */
 function put(element) {
@@ -98,14 +105,20 @@ function showLost({ detail }) {
 }
 addEventListener("lobster-lost", showLost);
 
-/** Nobody confirmed the session for too long. The data goes, and a person can ask again. */
-addEventListener("lobster-unconfirmed", () => {
+/** The time of the session is over, or nobody confirmed it for too long. The data goes at once. */
+addEventListener("lobster-unconfirmed", ({ detail }) => {
   if (!workspace) return uncover();
-  earlier = { name: workspace.name, place: workspace.place };
   const lost = notSaved();
   if (document.querySelector("#lost")) {
+    // This page never goes on, so nobody comes back to a place.
     document.querySelectorAll("#lost .behind").forEach((part) => part.remove());
     putEmpty(gate(make("p", { role: "status", textContent: `This page has no data any more.${lost}` })));
+    return;
+  }
+  keepPlace();
+  if (detail.isByTime) {
+    putEmpty(gate(make("p", { role: "status", textContent: "Checking your session" })));
+    start(`Your session ended. Sign in again.${lost}`);
   } else {
     askAgain(`The server did not confirm your session, so the data left this page.${lost}`);
   }
@@ -125,7 +138,8 @@ function askAgain(message) {
 addEventListener("lobster-signed-out", ({ detail }) => {
   if (!workspace) return uncover();
   const { error, isByTime } = detail;
-  earlier = isByTime ? { name: workspace.name, place: workspace.place } : null;
+  if (isByTime) keepPlace();
+  else earlier = null;
   // The data leaves the page now, so the person must know what is gone.
   const lost = notSaved();
   endAll(isByTime);
@@ -138,7 +152,7 @@ addEventListener("lobster-other-tab", ({ detail }) => {
   // After a sign-out, the next person must not see where the last one was.
   if (detail !== "expired") earlier = null;
   if (!workspace) return uncover();
-  if (detail === "expired") earlier = { name: workspace.name, place: workspace.place };
+  if (detail === "expired") keepPlace();
   const lost = notSaved();
   if (detail === "started") {
     putEmpty(gate(make("p", { role: "status", textContent: `Another tab signed in.${lost}` })));
@@ -198,12 +212,14 @@ function showSignIn(message = "") {
 }
 
 async function showHome() {
-  const { name } = await call("/api/me");
-  const next = new Workspace(name, leave, startAgain);
-  const place = earlier?.name === name ? earlier.place : null;
+  const person = await whoIsIt();
+  const next = new Workspace(person.name, leave, startAgain);
+  const isSame = Boolean(earlier && person.account) && earlier.account === person.account && !isOld();
+  const place = isSame ? earlier.place : null;
   earlier = null;
   put(next.element);
   workspace = next;
+  account = person.account;
   // A tab in the background gets no event that covers it.
   if (!isSeen()) cover();
   next.load(place);
@@ -237,8 +253,9 @@ async function leave() {
   }
 }
 
-/** Goes on with the session of this browser, or asks for a sign-in. */
-async function start() {
+/** Goes on with the session of this browser, or asks for a sign-in. `ended` is the message after a
+ * session whose time is over. Only then, the same account can come back to its place. */
+async function start(ended = "") {
   try {
     if (!canSignIn()) {
       const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
@@ -248,15 +265,15 @@ async function start() {
     } else if (await resume()) {
       await showHome();
     } else {
-      earlier = null;
-      await forget();
-      showSignIn();
+      if (!ended) earlier = null;
+      await (ended ? endAll(true) : forget());
+      showSignIn(ended);
     }
   } catch (failure) {
     // The session can still be good when only the database server does not answer.
-    if (failure.status >= 429) return askAgain(failure.message);
+    if (failure.status >= 429) return askAgain(`${ended} ${failure.message}`.trim());
     earlier = null;
-    showSignIn(failure.message);
+    showSignIn(ended || failure.message);
   }
 }
 

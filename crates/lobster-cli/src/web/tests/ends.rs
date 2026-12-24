@@ -91,6 +91,32 @@ async fn a_page_that_only_asks_sees_a_changed_account() {
     }
 }
 
+/// The page gives a kept text back only for the same value. A new account with an old name, and a new
+/// password, have another one. The page also gets the age of its session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_account_with_an_old_name_is_another_one() {
+    let web = Web::start().await;
+    let me = async |person: &Person| web.call(person, "/api/me", &json!({})).await.json();
+    web.hands.set(Some(0), Some(0));
+    let anna = web.sign_in("anna").await;
+    let first = me(&anna).await;
+    let text = first["account"].as_str().unwrap();
+    assert_eq!(text.len(), 64);
+    let file = fs::read_to_string(web.dir.join("shop.lobster.web-accounts")).unwrap();
+    assert!(!file.contains(text), "the page gets no value of the file");
+    assert_eq!(me(&web.sign_in("anna").await).await["account"], first["account"]);
+    assert_ne!(me(&web.sign_in("bo").await).await["account"], first["account"]);
+    assert!(first["age"].as_u64().unwrap() < 60, "{first}");
+    web.hands.set(Some(0), Some(600));
+    assert!((600..660).contains(&me(&anna).await["age"].as_u64().unwrap()));
+
+    accounts::remove(&web.db, "anna").unwrap();
+    accounts::add(&web.db, "anna", "write", 1, PASSWORD).unwrap();
+    let second = me(&web.sign_in("anna").await).await;
+    assert_eq!(second["name"], first["name"]);
+    assert_ne!(second["account"], first["account"]);
+}
+
 /// A database server that is busy or gone says nothing about the account.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failure_of_the_database_server_ends_no_session() {

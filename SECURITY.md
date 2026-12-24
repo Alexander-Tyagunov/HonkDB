@@ -165,8 +165,10 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   no data and no session.
 - A browser can stop a tab, and sleep stops all tabs. The data of a session that ended is then covered, but stays in the
   memory of the browser until the tab runs again. The screen can show its last picture for a moment after a sleep.
-- When somebody changes the rules inside a role, each new request follows them. Data that is already on a screen can stay
-  there until the session ends.
+- When you make the rules inside a role stricter, each new request follows them. Data that is already on a screen can stay
+  there until the session ends. A sign-out ends it at once.
+- A browser does not say why a connection failed. When something on the port ends a connection within one second, the page
+  takes this for a stopped server, and its data stays readable until the person leaves the tab or the session time is over.
 - A download that started before the end of its session continues.
 - On systems other than macOS and Linux, only the time of day counts a sleep of the computer.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30

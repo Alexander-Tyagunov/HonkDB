@@ -107,7 +107,15 @@ token, and gives the same answer for each reason. The question does not count as
   `visibility: hidden` removes all the rest from the picture, the keyboard, the search and screen readers.
 - Only a clear yes removes the cover. An error, or no answer within 5 seconds, is not a yes.
 - An error is also not a no, because a short failure of the database server must not destroy an edit. The page asks
-  again every 5 seconds. After 5 minutes without a yes, the data leaves the page.
+  again every 5 seconds. When the last yes is more than 5 minutes old, the next failed question removes the data. After a
+  sleep, the page thus asks one time before it removes an edit.
+- When 30 minutes without a use or 12 hours are over, the data leaves the page without a question. `/api/me` gives the age
+  of the session, so a page that loaded again also knows the 12 hours.
+
+After the end by time, the page keeps the place of the person for the next sign-in: the name of the screen and the
+collection, and the text of the filter or query. No page shows it. It is for one account, and not for one name. `/api/me` gives
+the SHA-256 of `lobster web account id v1`, a zero byte and the version of the account. The version is random, it is not the
+salt, and it is new for each account and each password. The page deletes the place after 12 hours.
 
 ## The end of a session
 
@@ -126,7 +134,9 @@ server ends it, because its browser cannot use it any more. The answer has the c
 
 After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
 says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. The data leaves the page when
-the person leaves the tab, or 30 minutes after the last request. One request can still go to
+the person leaves the tab or the time of the session is over. It leaves at once when another program answers, or when the
+connection breaks after more than one second. A browser does not tell a page why a connection failed, so the page takes a
+failure within one second as a port without a program. One request can still go to
 another program: the first one after it took the port. It has the cookie and the proof of a session that ended with
 `lobster web`, and the content of the request.
 

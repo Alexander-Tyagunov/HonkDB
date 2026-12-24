@@ -19,7 +19,7 @@ use super::sessions::Signed;
 use super::throttle::{Who, browser_of, known_browser};
 use super::upstream::Call;
 use crate::log;
-use crate::token::random;
+use crate::token::{hash, random};
 
 const WRONG: &str = "The name or the password is not correct.";
 
@@ -110,6 +110,19 @@ impl App {
         }
         self.sessions.end(&signed.id);
         Err(Reply::signed_out())
+    }
+
+    /// Says who is signed in, and since when, so that the page knows the last end of its session.
+    ///
+    /// The page keeps the text of a query for the next sign-in of the same account. A name is not
+    /// sufficient for this: somebody can remove an account and make a new one with its name. The
+    /// version of an account is random and new for each account and each password, also in old files.
+    /// It is not the salt. The page gets only its SHA-256, with a text that nothing else uses.
+    pub fn describe(signed: &Signed) -> Reply {
+        let account = hash(&format!("lobster web account id v1\0{}", signed.version));
+        // Not later than the real start.
+        let age = signed.age.as_secs() + 1;
+        Reply::json(&json!({ "name": signed.name, "account": account, "age": age }))
     }
 
     pub fn resume(&self, headers: &HeaderMap, body: &[u8]) -> Step<Reply> {

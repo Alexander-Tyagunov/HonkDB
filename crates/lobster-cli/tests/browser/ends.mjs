@@ -193,7 +193,7 @@ test("a page asks also when the browser does not tell that it is visible again",
 });
 
 test("a jump of one clock covers a page that somebody looks at", async () => {
-  for (const by of [{ day: 13 * HOUR }, { steady: 13 * HOUR }, { day: -HOUR }]) {
+  for (const by of [{ day: HOUR / 3 }, { steady: HOUR / 3 }, { day: -HOUR }]) {
     const page = await signIn();
     await edit(page);
     const held = await hold(page);
@@ -244,6 +244,112 @@ test("without an answer, the data stays hidden and then leaves the page", async 
   await page.send("Fetch.disable");
   await page.click("#again");
   await page.wait(ROWS);
+});
+
+test("a sleep of some minutes loses no edit when the server confirms the session", async () => {
+  const page = await signIn();
+  await edit(page);
+  const held = await hold(page);
+  await move(page, { day: 20 * 60 * 1000 });
+  await until(() => held.length, "a question");
+  await hidesAll(page);
+  await page.send("Fetch.disable");
+  await shown(page);
+  await hasEdit(page);
+});
+
+test("when the time of a session is over, the data goes before any answer", async () => {
+  for (const by of [{ day: 31 * 60 * 1000 }, { steady: 31 * 60 * 1000 }]) {
+    const page = await signIn();
+    await edit(page);
+    const held = await hold(page);
+    await move(page, by);
+    await until(() => page.run(() => !document.querySelector(".workspace")), "a page without data");
+    await until(() => held.length, "a question");
+    const text = await page.run(() => document.body.textContent);
+    assert.ok(!/Lia|anna|customers/.test(text), text);
+    await page.close();
+  }
+  // Each request is a use, so only the longest time ends this session.
+  const page = await signIn();
+  const hours = () => page.run(async () => {
+    const { call } = await import("/session.js");
+    let count = 0;
+    while (document.querySelector(".workspace") && count < 30) {
+      window.moved.day += 29 * 60 * 1000;
+      await call("/api/describe").catch(() => {});
+      await new Promise((done) => setTimeout(done, 250));
+      count++;
+    }
+    return (count * 29) / 60;
+  });
+  const end = await hours();
+  assert.ok(end >= 12 && end < 12.5, `${end} hours`);
+});
+
+test("without a refused connection, a stopped server leaves no data on the page", async () => {
+  const ways = {
+    "another start": (page, requestId) => page.send("Fetch.fulfillRequest", { requestId, responseCode: 421 }),
+    "another program": (page, requestId) => page.send("Fetch.fulfillRequest", {
+      requestId, responseCode: 302, responseHeaders: [{ name: "Location", value: "/other" }],
+    }),
+    "a connection that breaks": async (page, requestId) => {
+      await sleep(1200);
+      await page.send("Fetch.failRequest", { requestId, errorReason: "ConnectionReset" });
+    },
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    const page = await signIn();
+    await edit(page);
+    page.paused = ({ requestId }) => way(page, requestId).catch(() => {});
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/me" }] });
+    await page.run(async () => (await import("/session.js")).call("/api/me").catch(() => {}));
+    await page.wait("#lost[open]");
+    const seen = await page.run(() => ({
+      data: document.querySelectorAll(".workspace, .grid-row, .behind, #who, #cover").length,
+      text: document.body.textContent,
+    }));
+    assert.equal(seen.data, 0, name);
+    assert.match(seen.text, /Not saved: A new record in customers/, name);
+    assert.ok(!seen.text.includes("Lia"), name);
+    await page.close();
+  }
+});
+
+test("a new account with an old name does not get the text of the last one", async () => {
+  const add = () => data.run(["web-account", "add", "shop.lobster", "gina", "--role", "read", "--from", "-"], PASSWORD);
+  const remove = () => data.run(["web-account", "remove", "shop.lobster", "gina"]);
+  add();
+  const page = await signIn("gina");
+  await page.click(".side button:nth-of-type(2)");
+  await page.type("#query", "orders | take 3");
+  remove();
+  add();
+  await move(page, { day: 31 * 60 * 1000 });
+  await isEmpty(page, /^Your session ended/);
+  assert.equal(await page.run(() => document.querySelector("#name").value), "");
+  await page.signIn("gina");
+  await page.wait(ROWS);
+  assert.equal(await page.text("#title"), "customers");
+});
+
+test("a kept text goes away after twelve hours", async () => {
+  for (const [hours, title] of [[11, "Ask a query"], [12, "customers"]]) {
+    const page = await signIn();
+    await page.click(".side button:nth-of-type(2)");
+    await page.type("#query", "orders | take 3");
+    await page.run(async () => {
+      const { call } = await import("/session.js");
+      await call("/api/sign-out");
+      window.moved.day += 31 * 60 * 1000;
+    });
+    await isEmpty(page, /^Your session ended/);
+    await page.run((by) => void (window.moved.day += by), hours * HOUR);
+    await page.signIn("anna");
+    await until(() => page.run(() => Boolean(document.querySelector("#query, .grid-row:not(.waiting)"))), "a screen");
+    assert.equal(await page.text("#title"), title, `${hours} hours`);
+    await page.close();
+  }
 });
 
 test("an error of the server is not a yes", async () => {

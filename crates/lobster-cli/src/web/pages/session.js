@@ -12,12 +12,15 @@ const TICK = 5000;
 const MOST = LOOK_AGAIN + 2 * TICK;
 // A check without an answer in this time has failed.
 const ANSWER_TIME = 5000;
-// After failed checks for this time, the data leaves the page. Until then, an unsaved edit stays.
+// After this time without a confirmation, one more failed check removes the data from the page. Until
+// then, an unsaved edit stays behind the cover.
 const GIVE_UP = 5 * 60 * 1000;
+// A port without a program refuses a connection at once.
+const REFUSED = 1000;
 // The server ends a session after this time without a request.
 const IDLE = 30 * 60 * 1000;
 // It ends a session after this time in all cases.
-const LONGEST = 12 * 60 * 60 * 1000;
+export const LONGEST = 12 * 60 * 60 * 1000;
 let proof = "";
 let proofStart = null;
 let renewal = null;
@@ -31,10 +34,8 @@ let current = new AbortController();
 let known = null;
 /** The same for the last request that the server counts as a use. */
 let used = null;
-/** When the person signed in, if it was on this page. */
+/** When the person signed in. */
 let started = null;
-/** The first failed check after the last confirmation. */
-let failing = null;
 let checking = null;
 let isCovered = false;
 /** All tabs of this address. They share one session, so its end must reach each of them. */
@@ -56,22 +57,34 @@ export class Failure extends Error {
 }
 
 /** The time on two clocks. The first one can stand still while the computer sleeps, and a person can set the second one. */
-const clocks = () => [performance.now(), Date.now()];
+export const clocks = () => [performance.now(), Date.now()];
+const since = (start) => clocks().map((time, i) => time - start[i]);
 
-/** The time since `start`. The larger one counts, and after a step back of the time of day nobody knows it. */
+/** The time since `start`, on the clock that shows more. */
+export const elapsed = (start) => Math.max(...since(start));
+
+/** The same for a confirmation. After a step back of the time of day, nobody knows how old it is. */
 function age(start) {
   if (!start) return Infinity;
-  const now = clocks();
-  const [steady, day] = now.map((time, i) => time - start[i]);
+  const [steady, day] = since(start);
   return day < steady - TICK ? Infinity : Math.max(steady, day);
 }
 
-/** The server is gone. The page sends nothing more: another program can have the port now. */
-function lose(wasWrite) {
+/** The time of the session is over, also without an answer of the server. */
+function isOver() {
+  return Boolean(used && elapsed(used) >= IDLE) || Boolean(started && elapsed(started) >= LONGEST);
+}
+
+/**
+ * The server is gone. The page sends nothing more: another program can have the port now. The data
+ * stays readable only after a refused connection. After all else, something can be there that answers.
+ */
+function lose(wasWrite, isRefused) {
   if (!isLost && !isLeaving) {
     isLost = true;
     proof = "";
     dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
+    if (!isRefused) drop();
   }
   return new Failure(0);
 }
@@ -81,6 +94,7 @@ async function send(path, body, signal, session) {
   if (isLost) throw new Failure(0);
   const isFile = body instanceof Blob;
   const isWrite = path === "/api/write" || Boolean(body.isWrite);
+  const asked = clocks();
   let answer;
   try {
     answer = await fetch(path, {
@@ -91,17 +105,19 @@ async function send(path, body, signal, session) {
       },
       body: isFile ? body : JSON.stringify(body),
       cache: "no-store",
-      redirect: "error",
+      // The browser does not follow it, and the page sees that something answered.
+      redirect: "manual",
       // A write goes on: without its answer, nobody knows if the server saved it.
       signal: isWrite ? signal : AbortSignal.any([session, signal].filter(Boolean)),
     });
   } catch (error) {
     // The page stopped this request, for example because a newer one replaces it.
     if (signal?.aborted || session.aborted) throw error;
-    throw lose(isWrite);
+    // The browser gives no reason. A refusal comes at once, and a connection that breaks usually later.
+    throw lose(isWrite, elapsed(asked) < REFUSED);
   }
-  // This address belongs to an earlier start of the program.
-  if (answer.status === 421) throw lose(isWrite);
+  // This address belongs to an earlier start of the program, or another program answers.
+  if (answer.status === 421 || answer.type === "opaqueredirect") throw lose(isWrite, false);
   if (!answer.ok) {
     throw new Failure(answer.status, await answer.json().catch(() => null));
   }
@@ -185,32 +201,37 @@ async function ask(path, body, signal, kind, session) {
 
 /** The server gives no reason for the end. Only the page can know that the time was over, and not the account. */
 function tellEnd(error) {
-  const isByTime = age(used) >= IDLE || Boolean(started && age(started) >= LONGEST);
-  dispatchEvent(new CustomEvent("lobster-signed-out", { detail: { error, isByTime } }));
+  dispatchEvent(new CustomEvent("lobster-signed-out", { detail: { error, isByTime: isOver() } }));
+}
+
+/** The name of the person, and a value that no other account ever has, also not one with the same name. */
+export async function whoIsIt() {
+  const asked = clocks();
+  const { name, account, age: seconds } = await call("/api/me");
+  started = asked.map((time) => time - seconds * 1000);
+  return { name, account };
 }
 
 /** The server knew the session, for a request from the time `asked`. The answer can be much later. */
 function confirm(asked) {
-  if (!known || asked[0] < known[0]) return;
-  known = asked;
-  failing = null;
+  if (known && asked[0] >= known[0]) known = asked;
 }
 
 /** Drops all that runs for the session of this page. */
 function stopSession() {
   current.abort();
   current = new AbortController();
-  renewal = known = used = started = failing = null;
+  renewal = known = used = started = null;
 }
 
 tabs.onmessage = ({ data }) => {
   if (data.alive) {
-    // A tab that was frozen gets old messages.
     const late = Date.now() - data.alive;
-    if (!known || late < 0 || late > ANSWER_TIME) return;
+    if (!known || late < 0) return;
     const asked = [performance.now() - late, data.alive];
-    if (data.isUse) used = asked;
-    confirm(asked);
+    if (data.isUse && asked[1] > used[1]) used = asked;
+    // A tab that was frozen gets old messages, and they confirm nothing.
+    if (late < ANSWER_TIME) confirm(asked);
     return;
   }
   if (isEnding) return;
@@ -234,9 +255,10 @@ export function uncover() {
 
 /** Nobody confirms the session, so its data must leave the page. The key stays for a new try. */
 function drop() {
+  const isByTime = isOver();
   stopSession();
   proof = "";
-  dispatchEvent(new CustomEvent("lobster-unconfirmed"));
+  dispatchEvent(new CustomEvent("lobster-unconfirmed", { detail: { isByTime } }));
 }
 
 /**
@@ -262,11 +284,13 @@ async function look() {
     if (session.aborted) return;
     if (error.status === 401) {
       tellEnd(error);
-    } else if (!isLost) {
-      failing ??= clocks();
-      cover("The server does not confirm your session. This page asks again.");
-    } else if (isCovered) {
+    } else if (isLost) {
+      if (isCovered) drop();
+    } else if (age(known) > GIVE_UP && age(asked) < 2 * ANSWER_TIME) {
+      // This question is from now, and not from before a sleep of the computer.
       drop();
+    } else {
+      cover("The server does not confirm your session. This page asks again.");
     }
     return;
   }
@@ -282,19 +306,18 @@ export function isSeen() {
 
 /** Somebody comes back to the page. */
 function comeBack() {
+  if (!known) return;
   cover();
-  if (isLost && known) drop();
+  if (isLost || isOver()) drop();
   else check();
 }
 
 setInterval(() => {
   if (!known) return;
-  if (isLost) {
-    // The page behind the message stays for a person who copies an edit, but not longer than a session.
-    if (isCovered || age(used) > IDLE) drop();
-    return;
-  }
-  if (failing && age(failing) > GIVE_UP) return drop();
+  // The page behind the message of a stopped server stays for a person who copies an edit, but not
+  // longer than a session.
+  if (isOver() || (isLost && isCovered)) return drop();
+  if (isLost) return;
   if (age(known) > MOST) cover();
   if (age(known) > LOOK_AGAIN || (isCovered && isSeen())) check();
 }, TICK);
