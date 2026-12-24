@@ -69,8 +69,8 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 | `lobster schedule DB NAME RULE` | does something at a time. Only `lobster serve` runs it. `--run` runs it now |
 | `lobster role DB NAME RULE` | permits only some collections and records |
 
-[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the server](server.md#tokens)
-those of roles.
+[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the
+server](server.md#tokens) those of roles.
 
 ## History
 
@@ -109,7 +109,8 @@ The record must exist and have a field of the type `file`. The demo has none, so
 | `lobster key new`, `lobster key set`, `lobster key remove` | see [Encryption](encryption.md), which is experimental |
 
 For an encrypted database, each command takes `--key-file FILE` or `--password-file FILE`. The variable
-`LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read it.
+`LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read
+it.
 
 ## Serve it
 
@@ -125,10 +126,10 @@ With `--allow-writes`, the agent of `lobster mcp` can also add, change and delet
 in `query`.
 
 Do not print a token on the screen. [The server](server.md#tokens) shows how to write it to a private file, and
-describes the options of `serve`.
+describes `serve`. [Configuration](configuration.md) has its options and all other settings.
 
 ## Result
 
-The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong. An answer goes
-to the standard output, and a message about an error to the standard error. `lobster query` is different: its error is
-JSON on the standard output, see [Errors](query-reference.md#errors).
+The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong. An answer
+goes to the standard output, and a message about an error to the standard error. `lobster query` is different: its
+error is JSON on the standard output, see [Errors](query-reference.md#errors).

@@ -1,0 +1,61 @@
+# Configuration
+
+LobsterDB has no configuration file. Settings that belong to the data are in the database. All others are options of the
+command that you start. A new database works without a change to any of them.
+
+This page comes from the source code. No test runs its commands yet.
+
+## Settings in the database
+
+They stay in the file, so they are also valid in the app, on the server and in a backup.
+
+| Setting | A new database | Change it |
+| --- | --- | --- |
+| Time zone: when a day starts, for `today()` and for reports | `UTC` | `lobster zone shop.lobster Europe/Berlin` |
+| History: how long you can look back and undo | 90 days | `lobster history shop.lobster --keep 365` |
+
+`--keep forever` never removes old states, so the file grows with each change. `--keep none` removes the complete
+history at once, and nobody can bring it back. Before that, make a [backup](backup.md).
+
+A shorter time also shortens how far you can undo a mistake.
+
+## Options of the server
+
+Without options, `lobster serve shop.lobster` listens only on this computer, at `127.0.0.1:7600`.
+
+| Option | Without it | Use it |
+| --- | --- | --- |
+| `--listen ADDRESS:PORT` | `127.0.0.1:7600` | for another port, or for [other computers](server.md#open-it-to-other-computers) |
+| `--tls-cert FILE`, `--tls-key FILE` | no TLS | for other computers. Always give both. The server takes a new certificate without a new start |
+| `--backup-dir DIR` | the server makes no backups | for a folder that exists, best on another disk |
+| `--memory MIB` | the limit of the container or service, or 1024 | for more or less memory, from 256. More than 70% of the computer leaves too little for other programs |
+| `--without-tls` | the server refuses an address for other computers without TLS | only behind a proxy that adds TLS, on the same computer or in the same private network. Without this proxy, others can read the tokens and the data |
+| `--allow-network-disk` | the server refuses a network disk that it finds | not for data that you need: a lock or a sync can fail there without an error, and damage the file |
+
+A changed option is valid after a new start.
+
+## Encryption
+
+These work with each command that opens a database. The encryption is [experimental](encryption.md).
+
+| Setting | Effect |
+| --- | --- |
+| `--key-file FILE` | reads the key from this file |
+| `--password-file FILE` | reads the password from this file |
+| `LOBSTER_KEY_FILE` | a variable with the **name** of the key file, and not the key. An option replaces it |
+
+It is the only variable that the program `lobster` reads for its settings.
+
+## Files beside the database
+
+For a database `shop.lobster`, these files can be in the same folder:
+
+| File | What it is |
+| --- | --- |
+| `shop.lobster.tokens` | the names, roles and ends of the [tokens](server.md#tokens), with a hash and not the token. A backup does not have it |
+| `shop.lobster.before-restore` | the database before a restore. Delete it when the new one is good |
+| `shop.lobster.before-upgrade` | the database before an upgrade or a change of the encryption. After you encrypt a database, this file is **not encrypted** |
+| `shop.lobster.tokens.new` | exists for a moment while a command changes the tokens. If it stays, the next command says so |
+
+On macOS and Linux, other normal users cannot read a new database or its token file. On Windows, they have the rights
+of their folder.

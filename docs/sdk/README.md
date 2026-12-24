@@ -8,8 +8,9 @@ say how it protects a token and the data. This page says only what the reader ne
 
 ## One page for each language
 
-Each SDK has a README beside its code, with these sections in this order. A person who knows one SDK then finds the same
-thing in another one.
+The folders are planned: `sdks/java`, `sdks/python`, `sdks/javascript` (also for TypeScript) and `sdks/go`. The folder
+for Rust is open. Each SDK has a README beside its code, with these sections in this order. A person who knows one SDK
+then finds the same thing in another one.
 
 | Section | What it answers |
 | --- | --- |
@@ -51,6 +52,15 @@ thing in another one.
 | Rust | the difference between the SDK for a server and the crate `lobster-core`, which opens the file itself |
 
 JavaScript and TypeScript share one README. Its examples are JavaScript, and one section is for the types.
+
+### Planned for JavaScript and TypeScript
+
+Nobody has checked these four statements against the code of the SDK yet. Check each one before it goes into the README:
+
+- One package is for both languages.
+- It runs only on a server. Never put a token into code for a browser, because each visitor can read it there.
+- A monitoring tool in the same process can see the header `Authorization`, and so the token.
+- With Node.js 26, use 26.15.1 or later.
 
 ## Examples
 

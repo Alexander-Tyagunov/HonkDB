@@ -1,6 +1,7 @@
 # Problems
 
-Look for the message that you see. The text before it can name the file. No step here deletes data.
+Look for the message that you see. The text before it can name the file. In the table, `...` stands for a name or a
+number. No step here deletes data.
 
 ## The file does not open
 

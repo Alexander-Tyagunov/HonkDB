@@ -6,6 +6,8 @@ Short instructions for usual work. Each one uses the shop of the demo, so you ca
 lobster demo shop.lobster
 ```
 
+The words *collection*, *record*, *field* and *link* are explained in [Start](start.md).
+
 Close the app and stop the server first, because one program at a time can have the file open.
 
 ## Make a report
@@ -46,7 +48,8 @@ The recipient needs only a spreadsheet. The end of the file name selects the for
 lobster export shop.lobster 'orders | where status = "paid" | select id, customer.name, total' --output paid.xlsx
 ```
 
-Select only the fields that the recipient needs. The file is not encrypted.
+Select only the fields that the recipient needs. The file is not encrypted. When `paid.xlsx` exists already, the command
+stops, so choose a new name.
 
 ## Change many records in a spreadsheet
 
@@ -126,8 +129,9 @@ Read the complete file and look for damage, for example once a month:
 lobster check shop.lobster
 ```
 
-After you deleted much, make the file small again. This also needs space for the old file, which stays as
-`shop.lobster.before-upgrade`:
+Deleted records stay in the [history](configuration.md#settings-in-the-database), so the file does not get smaller at
+once. When the history has ended for them, this writes the file again without the free space. The old file stays as
+`shop.lobster.before-upgrade`, so the disk needs space for both:
 
 ```bash
 lobster upgrade shop.lobster

@@ -1,5 +1,8 @@
 # Start
 
+LobsterDB keeps data in *collections*, such as customers and orders. A collection is like a sheet of a spreadsheet: a
+*record* is one row, and a *field* is one column. A *link* in an order points to its customer.
+
 This takes about ten minutes. You make a small shop with customers and orders, ask questions, and connect
 an agent. All data is in one file, `my.lobster`.
 
@@ -21,6 +24,7 @@ Close the app before you use a command, because one program at a time can have t
 
 ## Bring your data
 
+First go to a folder of your own, so that your data is not between the files of the program.
 A spreadsheet can save a table as CSV. For the example, make two small files:
 
 ```bash
@@ -110,8 +114,9 @@ For Claude Code, with the complete path of your file:
 claude mcp add shop -- lobster mcp /home/me/my.lobster
 ```
 
-The agent can only read. It can also write after you add `--allow-writes` before the path. For other agents, use the
-command `lobster mcp` with the path as a local MCP server.
+The agent reads the complete database, and what it reads goes to the service that runs its model. So do not connect it
+to data that must stay on your computer. It cannot change anything. It can also write after you add `--allow-writes`
+before the path. For other agents, use the command `lobster mcp` with the path as a local MCP server.
 
 ## Go on
 

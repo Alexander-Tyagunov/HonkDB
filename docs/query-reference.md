@@ -1,7 +1,8 @@
 # LobsterQuery reference
 
 Each stage, operator, function, type and limit of the language. For the first steps, read
-[LobsterQuery](lobsterquery.md). The examples use the shop that `lobster demo shop.lobster` makes. A test runs each of them.
+[LobsterQuery](lobsterquery.md). The examples use the shop that `lobster demo shop.lobster` makes. A test runs each of
+them.
 
 ## Stages
 
@@ -39,8 +40,8 @@ They work only in `agg`, and they ignore null.
 | `avg(x)` | `int`, `float`, `decimal`, `money` | `float` for a `float`, and `decimal` for the others. It is null without values |
 | `min(x)`, `max(x)` | each type that has an order | the type of `x`. It is null without values |
 
-Without a name, `sum(total)` is the column `sum_total`, `sum(order.total)` is `sum_order_total`, and `count()` is `count`.
-An aggregate of a calculation needs a name:
+Without a name, `sum(total)` is the column `sum_total`, `sum(order.total)` is `sum_order_total`, and `count()` is
+`count`. An aggregate of a calculation needs a name:
 
 ```
 items | agg revenue = sum(price * quantity)
@@ -100,10 +101,10 @@ A *time* is a `date`, a `timestamp` or an `appointment`. Null gives null.
 | `date(t)` | the `date` of a time | |
 | `date(t, "ZONE")` | the `date` of a timestamp or an appointment in that zone | `date(now(), "Asia/Tokyo")` |
 | `year(t)` | an `int` | `year("2025-03-31")` is `2025` |
-| `quarter(t)` | text | `"2025-Q1"` |
-| `month(t)` | text | `"2025-03"` |
-| `week(t)` | text, with the week of ISO 8601 | `"2025-W14"` |
-| `weekday(t)` | an `int` from 1 for Monday to 7 for Sunday | `1` |
+| `quarter(t)` | text | `quarter("2025-03-31")` is `"2025-Q1"` |
+| `month(t)` | text | `month("2025-03-31")` is `"2025-03"` |
+| `week(t)` | text, with the week of ISO 8601 | `week("2025-03-31")` is `"2025-W14"` |
+| `weekday(t)` | an `int` from 1 for Monday to 7 for Sunday | `weekday("2025-03-31")` is `1` |
 | `add_months(t, n)` | a time of the same type | `add_months("2025-01-31", 1)` is `2025-02-28` |
 | `workdays(t, n)` | a time of the same type, moved from Monday to Friday | `workdays("2025-03-28", 1)` is `2025-03-31` |
 | `has(COLLECTION)`, `has(COLLECTION.LINK)` | `bool`: true when a record there links to this one | `has(orders)` |
