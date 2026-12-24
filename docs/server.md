@@ -277,11 +277,7 @@ A purge does not change your backups. Free pages of the file can also have the v
 ## Connect an agent
 
 Give the agent the address `/mcp` and a token. An agent with a `read` token does not see the tools
-`write` and `history`. For Claude Code:
-
-```bash
-claude mcp add --transport http shop http://127.0.0.1:7600/mcp --header "Authorization: Bearer $LOBSTER_TOKEN"
-```
+`write` and `history`.
 
 ## Open it to other computers
 

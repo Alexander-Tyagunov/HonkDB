@@ -36,13 +36,14 @@ Give an agent the smallest right that is sufficient:
 | Right | Local | Token of the server |
 |---|---|---|
 | Read all | without an option | `--role read` |
-| See and change only some records | `--role ROLE --user NAME` | `--role ROLE`, with a role of the database |
+| See only some records; with `--allow-writes`, change them too | `--role ROLE --user NAME` | `--role ROLE`, with a role of the database |
 | Read, write, and see the history | `--allow-writes` | `--role write` |
 
 - Each call checks the right again. A tool that the client cannot use is not in the list, and a call gets the error
   `-32602`.
 - An agent is never the owner. It can try a trigger or a scheduled action with `dry_run`, but not save it. It cannot save
   a role, make a token or a backup, or remove history.
+- The `id` of a new record can show about how many records a collection has, also the ones that the role hides.
 - The history has the name of the token for each change, or `agent` for a local one.
 
 ## Tools
@@ -102,10 +103,14 @@ get a wrong query, but `query` can never write, and the rights are the same.
 | Memory of a query | 256 MiB, or the part that `lobster serve` gives to a query |
 | Calls of one client | 10 in a second, with bursts of up to 60 |
 | Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
-| A message | 4 MiB |
+| A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
 | A part of a file | 256 KiB |
 
 Over a limit of calls, the answer is an error that says so, and nothing runs.
+
+A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
+of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a
+request can have 4 MiB.
 
 ## Text in a record can lie
 
