@@ -5,7 +5,7 @@
 
 import { call } from "./session.js";
 import { button, icon, make, makeProblem, showError, unsaved } from "./ui.js";
-import { isNumber, linkTarget, typeIcon } from "./schema.js";
+import { idOf, isNumber, linkTarget, typeIcon } from "./schema.js";
 
 /** The server cannot compare these, so a change here could hide the change of another person. */
 const FIXED = ["json", "file"];
@@ -147,7 +147,7 @@ class Field {
 /** Reads the fields of one record. Returns null when it is not there any more. */
 async function read(collection, id, names) {
   const query = `${collection} | where id = $id | select ${["id", ...names].join(", ")}`;
-  const { rows: [row] } = await call("/api/query", { query, params: { id } });
+  const { rows: [row] } = await call("/api/query", { query, params: { id: idOf(id) } });
   return row ? Object.fromEntries(names.map((name, i) => [name, row[i + 1]])) : null;
 }
 

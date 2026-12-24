@@ -66,7 +66,7 @@ const write = (page, change) => page.run(async (change) => {
 const read = (page, id) => page.run(async (id) => {
   const { call } = await import("/session.js");
   const query = "customers | where id = $id | select name, email, country";
-  return (await call("/api/query", { query, params: { id } })).rows[0]?.join("|") ?? null;
+  return (await call("/api/query", { query, params: { id: { type: "int", value: String(id) } } })).rows[0]?.join("|") ?? null;
 }, id);
 
 test("WEB-15: a person adds a record, and its values stay texts", async () => {
@@ -184,24 +184,31 @@ test("WEB-17: a person who can only read gets no form", async () => {
 
 test("a list with rows from different times says so", async () => {
   const page = await signIn("anna");
-  await page.run(() => {
-    const { fetch } = window;
-    let last = 0;
-    window.fetch = async (path, options) => {
-      const answer = await fetch(path, options);
-      if (path !== "/api/query" || !options.body.includes("| skip")) return answer;
-      return new Response(JSON.stringify({ ...(await answer.json()), state: `state ${window.isSame ? 0 : ++last}` }));
-    };
-  });
   await page.click('[data-collection="orders"]');
   await page.wait('[aria-label="Records of orders"] .grid-row:not(.waiting)');
-  assert.equal(await page.run(() => document.querySelector(".stale").hidden), true);
-  await page.run(() => {
-    const grid = document.querySelector(".grid");
-    grid.scrollTop = grid.scrollHeight / 2;
+  const go = async (part) => {
+    await page.run((at) => {
+      const grid = document.querySelector(".grid");
+      grid.scrollTop = at * grid.scrollHeight;
+    }, part);
+    await expect(page, () => [...document.querySelectorAll(".grid-row")]
+      .every((row) => row.firstChild.textContent === String(Number(row.dataset.index) + 1)), true);
+    // The question about a change goes out after the rows came.
+    await sleep(500);
+  };
+  const isHidden = () => document.querySelector(".stale").hidden;
+  for (const part of [0.3, 0.6]) await go(part);
+  assert.equal(await page.run(isHidden), true);
+  await page.run(async () => {
+    const { call } = await import("/session.js");
+    const change = { op: "update", collection: "orders", id: "1", record: { note: "another" } };
+    await call("/api/write", { changes: [change] });
   });
-  await expect(page, () => document.querySelector(".stale").hidden, false);
-  await page.run(() => (window.isSame = true));
+  assert.equal(await page.run(isHidden), true);
+  await go(0.9);
+  await expect(page, isHidden, false);
   await press(page, ".stale", "Load it again");
-  await expect(page, () => document.querySelector(".stale").hidden, true);
+  await expect(page, isHidden, true);
+  await go(0.2);
+  assert.equal(await page.run(isHidden), true);
 });

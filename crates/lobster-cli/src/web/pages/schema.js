@@ -116,3 +116,6 @@ export function show(value, type, zone) {
   if (type === "json") return JSON.stringify(value);
   return String(value);
 }
+
+/** An id as a parameter of a query. It is a text in the page, and only its type makes it a number. */
+export const idOf = (id) => ({ type: "int", value: String(id) });

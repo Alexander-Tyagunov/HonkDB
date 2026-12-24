@@ -14,7 +14,10 @@ export class Rows {
   onError = () => {};
   /** Called when two parts of the list come from different times. */
   onStale = () => {};
-  #state = null;
+  /** The sign of the first part, which is another one after a change of the data. */
+  #state;
+  #isChecking = false;
+  #isUnchecked = false;
   /** The pages, the one that was used last at the end. */
   #pages = new Map();
   #requests = new Map();
@@ -67,21 +70,50 @@ export class Rows {
     for (const request of this.#requests.values()) request.abort();
   }
 
+  #read(page, signal) {
+    const query = `${this.query} | skip ${page * PAGE} | take ${PAGE} | select ${this.select}`;
+    return call("/api/query", { query }, signal);
+  }
+
   async #load(page) {
     const request = new AbortController();
     this.#requests.set(page, request);
     try {
-      const query = `${this.query} | skip ${page * PAGE} | take ${PAGE} | select ${this.select}`;
-      const { rows, state } = await call("/api/query", { query }, request.signal);
+      const { rows, state } = await this.#read(page, request.signal);
       if (this.#isStopped) return;
-      // A person with a role of the database gets no state.
-      if (state && this.#state && state !== this.#state) this.onStale();
-      this.#state ??= state;
       this.#pages.set(page, rows);
       if (this.#pages.size > MAX_PAGES) this.#pages.delete(this.#pages.keys().next().value);
+      if (page === 0) this.#compare(state);
+      else this.#check();
     } finally {
       if (this.#requests.get(page) === request) this.#requests.delete(page);
     }
+  }
+
+  /** Asks for the first part again after another one came. Only the same query has the same sign, so
+   * the parts themselves cannot be compared. One request is enough for all parts before it. */
+  async #check() {
+    this.#isUnchecked = true;
+    if (this.#isChecking) return;
+    this.#isChecking = true;
+    try {
+      while (this.#isUnchecked && this.#state && !this.#isStopped) {
+        this.#isUnchecked = false;
+        this.#compare((await this.#read(0)).state);
+      }
+    } catch {
+      // The list stays correct as far as it goes, and the next part asks again.
+    } finally {
+      this.#isChecking = false;
+    }
+  }
+
+  /** A person with a role of the database gets no sign. */
+  #compare(state) {
+    this.#state ??= state;
+    if (state === this.#state || this.#isStopped) return;
+    this.#state = null;
+    this.onStale();
   }
 }
 

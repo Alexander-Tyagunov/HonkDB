@@ -7,7 +7,7 @@ import { Rows } from "./rows.js";
 import { changesOf } from "./history.js";
 import { askExport } from "./export.js";
 import { Editor } from "./edit.js";
-import { columnsOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
+import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
 const RELOAD = "Loads the records again. While other people save changes, rows can come from different times.";
@@ -176,7 +176,7 @@ export class Records {
     try {
       const { columns, select } = await plan(this.schema, this.collection, open);
       const query = `${this.collection} | where id = $id | select ${select}`;
-      const answer = await call("/api/query", { query, params: { id } });
+      const answer = await call("/api/query", { query, params: { id: idOf(id) } });
       const [row] = answer.rows;
       const types = columnsOf(answer);
       content = row
