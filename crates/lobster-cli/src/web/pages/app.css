@@ -428,6 +428,21 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 .fields .detail { flex: 1 0 100%; padding-left: 12px; }
 .fields .detail span { white-space: nowrap; }
 .wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; max-height: 44vh; overflow: auto; }
+.editor { position: relative; }
+.suggestions {
+  position: absolute;
+  z-index: 1;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--overlay);
+  font: 14px/1.5 var(--mono);
+}
+.suggestions li { padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.suggestions li:is([aria-selected="true"], :hover) { background: var(--lit); }
+.linked { padding-top: 16px; }
+.linked h3 { font-size: 13px; }
 .find { width: 440px; margin-top: 14vh; padding: 12px; }
 .find ul { max-height: 320px; margin-top: 8px; overflow: auto; }
 .find li {

@@ -7,6 +7,9 @@ import { Rows } from "./rows.js";
 import { changesOf } from "./history.js";
 import { askExport } from "./export.js";
 import { Editor } from "./edit.js";
+import { canMake } from "./collection.js";
+import { askFields, changeable } from "./fields.js";
+import { linkedFrom } from "./links.js";
 import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
@@ -85,6 +88,11 @@ export class Records {
         () => askExport(this.query, this.collection)),
       button({ name: "reload", title: RELOAD }, () => this.load(true)), this.count);
     if (schema.canWrite(collection)) {
+      if (canMake(schema) && changeable(schema, collection).length) {
+        line.append(button({ name: "list", title: "Choices and currency of a field", id: "fields" }, async () => {
+          if (await mayLeave()) askFields(this.schema, collection, () => this.go.changed());
+        }));
+      }
       line.append(button({ name: "plus", text: "Add a record", look: "main", id: "add" }, async () => {
         if (await mayLeave()) this.#edit(null);
       }));
@@ -192,7 +200,9 @@ export class Records {
     }
     this.panel.replaceChildren(head, content);
     this.panel.hidden = false;
-    // The changes can take longer, and the record does not wait for them.
+    // The rest can take longer, and the record does not wait for it.
+    const links = await linkedFrom(this.schema, this.collection, id, this.go.browse).catch(() => null);
+    if (links && this.shown === id && content.isConnected) this.panel.append(links);
     const changes = await changesOf(this.collection, id, this.schema, open, async () => {
       await this.go.changed();
       if (this.shown === id) await this.open(id);

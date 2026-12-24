@@ -76,9 +76,10 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 
 | Screen | What it does |
 | --- | --- |
-| Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it |
+| Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it. **Linked from** counts the records that link to it |
+| Choices and currency | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. You see the result before it is saved |
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side |
-| Ask a query | Runs a query. It never changes your data |
+| Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words: select one with the arrow keys and Enter, or press Escape |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON |
 | New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
@@ -148,7 +149,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,records,edit,files,collection}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,records,edit,files,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

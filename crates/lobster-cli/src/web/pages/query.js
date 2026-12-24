@@ -6,6 +6,7 @@ import { Grid } from "./grid.js";
 import { FixedRows } from "./rows.js";
 import { askExport } from "./export.js";
 import { columnsOf, isNumber, show } from "./schema.js";
+import { Suggestions } from "./suggest.js";
 
 /** A person cannot read more, and each row needs memory in the tab. */
 const MAX_ROWS = 10_000;
@@ -40,6 +41,7 @@ export class Query {
       event.preventDefault();
       this.run();
     });
+    this.suggestions = new Suggestions(this.input, schema.collections);
     this.status = make("span", { id: "query-status", className: "note" });
     this.status.setAttribute("role", "status");
     this.error = make("p", { className: "problem", hidden: true });
@@ -55,8 +57,8 @@ export class Query {
     });
     this.element = make("section", { className: "records" },
       make("p", { className: "note", textContent: "Reads your data and never changes it." }),
-      this.input, make("div", { className: "filter" }, run, save, this.status), this.error, this.examples,
-      this.grid.element);
+      make("div", { className: "editor" }, this.input, this.suggestions.element),
+      make("div", { className: "filter" }, run, save, this.status), this.error, this.examples, this.grid.element);
   }
 
   async load() {
@@ -79,6 +81,7 @@ export class Query {
   async run() {
     const query = this.input.value;
     if (!query.trim()) return;
+    this.suggestions.close();
     this.#request?.abort();
     const request = (this.#request = new AbortController());
     this.status.textContent = "Running";

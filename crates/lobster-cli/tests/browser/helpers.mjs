@@ -1,0 +1,152 @@
+// Tests of the linked records, the suggestions and the window for one field. See security.mjs.
+
+import assert from "node:assert/strict";
+import { after, afterEach, before, test } from "node:test";
+
+import { chrome, end, shop, sleep, web } from "./chrome.mjs";
+
+let app;
+let browser;
+const pages = new Set();
+
+before(async () => {
+  const data = await shop();
+  [app, browser] = await Promise.all([web(data), chrome()]);
+});
+after(end);
+afterEach(async () => {
+  for (const page of pages) await page.close();
+  pages.clear();
+});
+
+async function signIn(name) {
+  const page = await browser.open(app.found, await browser.newContext());
+  pages.add(page);
+  await page.send("Page.bringToFront");
+  await page.signIn(name);
+  await page.wait('[aria-label="Records of customers"] .grid-row:not(.waiting)');
+  return page;
+}
+
+/** Waits until a function in the page returns the expected value. */
+async function expect(page, work, expected) {
+  let found;
+  for (let i = 0; i < 200; i++) {
+    found = await page.run(work);
+    if (found === expected) return;
+    await sleep(25);
+  }
+  assert.equal(found, expected);
+}
+
+const ask = (page, query) => page.run(async (query) => {
+  const { call } = await import("/session.js");
+  return (await call("/api/query", { query })).rows;
+}, query);
+
+const write = (page, changes) => page.run(async (changes) => {
+  const { call } = await import("/session.js");
+  return call("/api/write", { changes }).then(() => "saved", (error) => error.status);
+}, changes);
+
+test("a record shows how many records link to it, and opens them", async () => {
+  const page = await signIn("anna");
+  const [[count]] = await ask(page, "orders | where customer = 1 | agg count()");
+  await page.run(async () => {
+    [...document.querySelectorAll(".grid-row")].find((row) => row.textContent.startsWith("1")).click();
+  });
+  await page.wait(".linked button");
+  assert.equal(await page.text(".linked button"), `orders: ${count}`);
+  await page.click(".linked button");
+  await page.wait('[aria-label="Records of orders"]');
+  assert.equal(await page.run(() => document.querySelector("#filter").value), "customer = 1");
+  await page.wait("#count");
+  await expect(page, () => document.querySelector("#count").textContent !== "", true);
+  assert.match(await page.text("#count"), new RegExp(`^${count} record`));
+});
+
+test("the editor suggests the words that fit, and the keyboard takes one", async () => {
+  const page = await signIn("anna");
+  const words = (text) => page.run(async (text) => {
+    const { suggest } = await import("/suggest.js");
+    const { call } = await import("/session.js");
+    return suggest(text, (await call("/api/schema")).collections);
+  }, text);
+  assert.deepEqual(await words("cust"), ["customers"]);
+  assert.deepEqual(await words("orders | wh"), ["where"]);
+  assert.deepEqual(await words("orders | where customer.na"), ["customer.name"]);
+  assert.deepEqual(await words('orders | where status = "wh'), []);
+  assert.deepEqual(await words("nothing | where a"), []);
+
+  await page.run(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "Ask a query").click());
+  await page.wait("#query");
+  await page.type("#query", "cust");
+  await page.wait("#suggestions:not([hidden]) li");
+  const key = (name) => page.run((name) => {
+    document.querySelector("#query").dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  }, name);
+  await key("ArrowDown");
+  assert.equal(await page.run(() => document.querySelector("#query").getAttribute("aria-activedescendant")), "suggestion-0");
+  await key("Enter");
+  assert.equal(await page.run(() => document.querySelector("#query").value), "customers");
+  assert.equal(await page.run(() => document.querySelector("#suggestions").hidden), true);
+});
+
+test("a removed choice needs a new one, and nothing changes before the yes", async () => {
+  const page = await signIn("anna");
+  const made = await write(page, [
+    { op: "create_collection", collection: "bills", fields: [{ name: "status", type: "choice [draft, sent, paid]" }, { name: "total", type: "decimal" }] },
+    { op: "insert", collection: "bills", record: { status: "draft", total: "10.50" } },
+    { op: "insert", collection: "bills", record: { status: "paid", total: "7" } },
+  ]);
+  assert.equal(made, "saved");
+  await page.goto(app.found);
+  await page.wait('[data-collection="bills"]');
+  await page.click('[data-collection="bills"]');
+  await page.wait('[aria-label="Records of bills"] .grid-row:not(.waiting)');
+
+  await page.click("#fields");
+  await page.wait("#field-text");
+  await page.run(() => {
+    const input = document.querySelector("#field-text");
+    input.value = "open\nsent\npaid";
+    input.dispatchEvent(new Event("input"));
+  });
+  // The form stays until the person says what the drafts get.
+  await page.click("#field-check");
+  assert.equal(await page.run(() => document.querySelector("#field-save")), null);
+  await page.run(() => (document.querySelector('[aria-label="Records with draft get"]').value = "= open"));
+  await page.click("#field-check");
+  await page.wait("#field-save");
+  assert.match(await page.text("dialog"), /1 record with "draft" gets "open"/);
+  assert.deepEqual(await ask(page, "bills | sort id | select status"), [["draft"], ["paid"]]);
+  await page.click("#field-save");
+  await expect(page, () => document.querySelector("dialog") === null, true);
+  assert.deepEqual(await ask(page, "bills | sort id | select status"), [["open"], ["paid"]]);
+
+  await page.wait('[aria-label="Records of bills"] .grid-row:not(.waiting)');
+  await page.click("#fields");
+  await page.wait("#field-text");
+  await page.run(() => {
+    const field = document.querySelector("#field");
+    field.value = "total";
+    field.dispatchEvent(new Event("change"));
+    document.querySelector("#field-text").value = "eur";
+  });
+  await page.click("#field-check");
+  await page.wait("#field-save");
+  await page.click("#field-save");
+  await expect(page, () => document.querySelector("dialog") === null, true);
+  const type = await page.run(async () => {
+    const { call } = await import("/session.js");
+    return (await call("/api/schema")).collections.find(({ name }) => name === "bills").fields[1].type;
+  });
+  assert.equal(type, "money EUR");
+});
+
+test("WEB-17: a person who can only read cannot change a field", async () => {
+  const page = await signIn("bo");
+  assert.equal(await page.run(() => document.querySelector("#fields")), null);
+  const change = { op: "set_choices", collection: "customers", field: "country", choices: ["DE"] };
+  assert.equal(await write(page, [change]), 403);
+});
