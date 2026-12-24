@@ -168,7 +168,7 @@ async fn a_label_that_cannot_be_used_stops_the_load() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_error_about_a_link_has_a_line_and_no_id() {
     let server = Server::start().await;
-    let first = create() + &person("ada", "").repeat(1) + &person("bo", "ada");
+    let first = create() + &person("ada", "") + &person("bo", "ada");
     assert_eq!(load(&server, Role::Write, &first).await.0, 200);
     let plain = |boss: u64| {
         json!({ "op": "insert", "collection": "people", "record": { "name": "x", "boss": boss.to_string() } })
@@ -226,7 +226,7 @@ async fn a_late_error_about_a_link_has_a_line_and_no_id() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_with_a_role_uses_labels_but_no_guessed_id() {
     let server = Server::start().await;
-    let first = create() + &person("bob", "").repeat(1) + &person("bo", "bob");
+    let first = create() + &person("bob", "") + &person("bo", "bob");
     assert_eq!(load(&server, Role::Write, &first).await.0, 200);
     let head = limited(&server, "write people where name = me() or name = \"x\"").await;
     let mine = |label: &str, boss: &Json| {

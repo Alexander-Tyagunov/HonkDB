@@ -260,6 +260,7 @@ async fn check_and_run(
     }
     let token = client.as_ref().and_then(|client| client.token.as_deref());
     let key = Key::read(&parts.headers, route, token, app.db.answer_life().is_some())?;
+    let has_key = key.is_some();
     let user = seen.user.clone();
     let mut ready =
         Ready { parts, body: Bytes::new(), held: None, file: None, load: None, user, client, key };
@@ -284,7 +285,7 @@ async fn check_and_run(
     reply.map_err(|reply| {
         let is_write = matches!(route, Route::Write | Route::Load | Route::PutFile | Route::Mcp);
         if is_write && reply.status == StatusCode::INTERNAL_SERVER_ERROR {
-            return reply.hint(if key.is_some() {
+            return reply.hint(if has_key {
                 "a write can be saved or not: send it again with the same Idempotency-Key"
             } else {
                 "a write can be saved or not: look at the data before you repeat it"
