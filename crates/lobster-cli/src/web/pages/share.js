@@ -151,6 +151,8 @@ export async function askChart(title, job, life, view, note = "") {
       }
       download(content, files.names[kind], life);
       dialog.close();
+      // The event of a closed window needs a frame, and a hidden page gets none.
+      requests.stop();
     } catch (error) {
       if (!requests.signal.aborted) showError(problem, error);
     } finally {
@@ -169,7 +171,8 @@ export async function askChart(title, job, life, view, note = "") {
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
-    files = null;
+    // The browser can hold a closed window until the next frame, and with it all that this function knows.
+    files = job = view = null;
     // A canvas without a size has no picture.
     if (seen) seen.width = 0;
     dialog.replaceChildren();
@@ -185,7 +188,9 @@ export async function askChart(title, job, life, view, note = "") {
   document.body.append(dialog);
   dialog.showModal();
   try {
-    files = await requests.call("/api/plot", job);
+    const answer = await requests.call("/api/plot", job);
+    requests.check();
+    files = answer;
     if (seen) Object.assign(files, files.solid);
     // The person sees the numbers that the files have, also when the data changed a moment ago.
     if (!seen) preview.replaceChildren(paint({ ...files.picture, spots: [] }, files.title));

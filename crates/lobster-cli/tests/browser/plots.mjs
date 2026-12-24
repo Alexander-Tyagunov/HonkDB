@@ -437,3 +437,53 @@ test("a picture that is ready after a sign-out is not saved", async () => {
   await sleep(200);
   assert.deepEqual(await page.run(remains), nothing);
 });
+
+test("a hidden page saves a picture, and keeps nothing of a chart after the end of its session", async () => {
+  for (const [tab, button] of [[2, '.first [title="Export this chart"]'], [3, '.plotting [title="Export this chart"]']]) {
+    const context = await browser.newContext();
+    const [front, page] = [await browser.open("about:blank", context), await browser.open(app.found, context)];
+    pages.add(front).add(page);
+    await page.send("Page.bringToFront");
+    await page.signIn("anna");
+    await page.wait(".grid-row:not(.waiting)");
+    await show(page, "orders");
+    await page.click(`.stage > header .tabs button:nth-of-type(${tab})`);
+    await page.wait(tab === 2 ? ".first .chart" : ".plotting:not([aria-busy]) .plot");
+    if (tab === 2) {
+      await in3d(page);
+      await expect(page, isOpen, true);
+    }
+    await watchAddresses(page);
+    await catchFiles(page);
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await front.send("Page.bringToFront");
+    await expect(page, () => document.visibilityState, "hidden");
+
+    await page.click(button);
+    assert.ok((await saved(page, "png")).size > 0);
+    await page.click(button);
+    await page.wait(".share footer .main:not([disabled])");
+    // Nothing here can wait for a frame: the page must be empty before the event returns.
+    await page.run(`() => { window.remains = ${remains}; }`);
+    const left = await page.run(() => {
+      const parts = document.querySelectorAll(".analysis, .stage3d, .plot, .share, .workspace canvas, .share canvas");
+      window.parts = [...parts].map((part) => new WeakRef(part));
+      window.light = document.querySelector(".stage3d canvas")?.getContext("webgl2");
+      dispatchEvent(new CustomEvent("lobster-signed-out", { detail: {} }));
+      const isLost = window.light?.isContextLost() ?? true;
+      delete window.light;
+      return { ...window.remains(), isLost };
+    });
+    assert.deepEqual(left, { ...nothing, files: 1, isLost: true });
+    await page.wait("#name");
+    assert.ok((await page.run(() => window.parts.length)) >= 3);
+    // Without a frame, the browser itself can hold an element. Then nothing may be in it.
+    const kept = () => window.parts.map((part) => part.deref())
+      .filter((part) => part && (part.childNodes.length || part.width || part.matches(".stage3d, .plot"))).length;
+    for (let i = 0; i < 20 && (await page.run(kept)); i++) {
+      await page.send("HeapProfiler.collectGarbage");
+      await sleep(100);
+    }
+    assert.equal(await page.run(kept), 0);
+  }
+});
