@@ -42,8 +42,36 @@ python3 scripts/site.py check target/release/lobster
 ```
 
 It runs the queries of the page and compares each number. It compares the policy, the headers, the links to other
-sites and the files in `site/` with fixed lists in the script. So a new file needs a new line there. It looks for
-tokens, keys and home folders in each file, and the first view must stay below 400 kB. The times in the table come from
+sites and the files in `site/` with fixed lists in the script. So a new file needs a new line there. The page can
+use only the elements and attributes on a list. A change of a script, an SVG picture or a font needs a new SHA-256 in
+the script: read the change first, because the content policy does not stop a script that sends a visitor to another
+site. The check also looks for tokens, keys and home folders in each file, and the first view must stay below 400 kB.
+The times in the table come from
 [docs/release-ready.md](../docs/release-ready.md).
 
 The still pictures `img/step-*.webp` are photos of the scene without its text. Take them again when the scene changes.
+
+## The fonts
+
+Both fonts have the [SIL Open Font License 1.1](https://openfontlicense.org), and neither licence reserves a font
+name. The licence text is next to each font.
+
+| File | Font and version | Source | Project |
+| --- | --- | --- | --- |
+| `fonts/inter.woff2` | Inter 4.001 | `crates/lobster-app/assets/InterVariable.ttf` | <https://github.com/rsms/inter> |
+| `fonts/jetbrains-mono.woff2` | JetBrains Mono 2.304 | `crates/lobster-app/assets/JetBrainsMonoVariable.ttf` | <https://github.com/JetBrains/JetBrainsMono> |
+
+They have only the characters and the weights that the page needs. We made them with fonttools 4.69.1 and brotli 1.2.1:
+
+```bash
+A=crates/lobster-app/assets
+fonttools varLib.instancer $A/InterVariable.ttf wght=400:700 -o inter.ttf
+fonttools varLib.instancer $A/JetBrainsMonoVariable.ttf wght=450 -o mono.ttf
+pyftsubset inter.ttf --flavor=woff2 --output-file=site/fonts/inter.woff2 \
+  --layout-features=kern,liga,calt,tnum,ccmp,locl,mark \
+  --unicodes=U+0020-007E,U+00A0-00FF,U+2013,U+2014,U+2018-201D,U+2022,U+2026,U+20AC,U+00B5,U+03BC,U+2192
+pyftsubset mono.ttf --flavor=woff2 --output-file=site/fonts/jetbrains-mono.woff2 \
+  --layout-features=kern,ccmp --unicodes=U+0020-007E
+```
+
+A new file differs from this one only in the time that it stores, so its SHA-256 changes too.

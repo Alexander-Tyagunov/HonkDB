@@ -8,6 +8,7 @@
 
 import functools
 import gzip
+import hashlib
 import html.parser
 import http.server
 import json
@@ -45,10 +46,34 @@ SERVED = {
 }  # fmt: skip
 FILES = SERVED | {"README.md", "_headers"}
 LINKS = {"https://rustup.rs"}
+# The policy does not stop a script of the page that sends the visitor to another site or stores data. So a change of
+# a script, and of a picture or a font that no person can read in a diff, needs a new SHA-256 here after a review.
+HASHES = {
+    "boot.js": "63c44fe38b1d45c09f5682e0f3c5f55479790da04378de54851457bd70d6ce02",
+    "lobster.js": "05a64415fc29d2feb54db7361c9307c28668d05a8ce1898e5c5828d5515935a8",
+    "main.js": "92f1e31f8be83e992d99dec46d448e8db415e2b7209dab1a509e50ee07eb2fcd",
+    "scene.js": "1399b07f751cff9ffa60934ce18f4cc24fddaa138d777ad951055a265d614e93",
+    "img/icon.svg": "ca01981038ff533141d0b683d757590b0663142f874da9a3f137edfaf1061195",
+    "img/lobster.svg": "38f3d4a327245c25e6a90fe491b5e1d655ecd306a52f06fd7ab43c29b80a8e35",
+    "fonts/inter.woff2": "d3b6f532913682f824f05db7eea6be0124d2d192ccb04c12174a8ded4e2255a8",
+    "fonts/jetbrains-mono.woff2": "8d2c67e2dfa949b65f72f18959834057fb74c6db58e08c5147fad0429270ac31",
+}
+# The elements of the page, and the attributes that each of them may have.
+ELEMENTS = {
+    "a": "class href", "button": "class type", "div": "aria-hidden class id", "dl": "class", "header": "class",
+    "html": "lang", "img": "alt height loading src width", "li": "class", "link": "as crossorigin href rel type",
+    "main": "id", "meta": "charset content http-equiv media name", "nav": "aria-label", "ol": "class", "p": "class",
+    "picture": "class", "pre": "class", "script": "src type", "section": "class id", "source": "media srcset",
+    "span": "", "table": "class", "th": "scope",
+    **dict.fromkeys(
+        "body canvas caption code dd dt footer h1 h2 head mark strong tbody td thead title tr ul".split(), ""
+    ),
+}  # fmt: skip
 # Tokens, keys, home folders, and code that can run text or keep data about a visitor.
 FORBIDDEN = [
     "lob_", "PRIVATE KEY", "/Users/", "/home/", "document.cookie", "document.write", "innerHTML", "outerHTML",
-    "insertAdjacentHTML", "eval(", "new Function", "sendBeacon", "localStorage", "sessionStorage", "@import",
+    "insertAdjacentHTML", "eval(", "new Function", "sendBeacon", "localStorage", "sessionStorage",
+    "indexedDB", "@import", "window.open", "location.href", "location.assign", "location.replace",
 ]  # fmt: skip
 # The one thing that the page may store: the choice of a visitor between 3D and still pictures.
 STORED = [b'localStorage.getItem("motion")', b'localStorage.setItem("motion"']
@@ -82,19 +107,22 @@ class Page(html.parser.HTMLParser):
     def __init__(self):
         super().__init__()
         self.text, self.loads, self.ids, self.anchors = [], [], set(), []
-        self.tags, self.metas, self.links = set(), [], set()
+        self.metas, self.links = [], set()
 
     def handle_starttag(self, tag, attrs):
+        names = [name for name, _ in attrs]
+        assert tag in ELEMENTS, f"<{tag}> is not on the list of elements"
+        extra = set(names) - set(ELEMENTS[tag].split())
+        assert not extra, f"<{tag}> must not have {sorted(extra)}"
+        # A browser uses the first of two equal attributes, and dict() the last.
+        assert len(names) == len(set(names)), f"<{tag}> has an attribute two times"
         attrs = dict(attrs)
-        self.tags.add(tag)
         self.ids.add(attrs.get("id"))
         if tag == "meta" and ("http-equiv" in attrs or attrs.get("name") == "referrer"):
             assert not self.loads, "the policy must come before the first file that the page loads"
             self.metas.append((attrs.get("http-equiv") or attrs["name"], attrs["content"]))
         assert tag != "script" or attrs.get("src"), "the policy refuses a script inside the page"
-        assert "referrerpolicy" not in attrs, f"<{tag}> changes the referrer policy"
-        inline = [name for name in attrs if name == "style" or name.startswith("on")]
-        assert not inline, f"the policy refuses {inline[0]} in <{tag}>"
+        assert tag != "link" or attrs["rel"] in {"icon", "preload", "stylesheet"}, f"a link is a {attrs['rel']}"
         if tag == "a":
             if attrs["href"].startswith("#"):
                 self.anchors.append(attrs["href"][1:])
@@ -119,6 +147,8 @@ def check_files():
         file = SITE / name
         assert not file.is_symlink(), f"{name} is a link"
         data = file.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        assert HASHES.get(name, digest) == digest, f"{name} changed. Its SHA-256 after a review: {digest}"
         for call in STORED:
             data = data.replace(call, b"")
         for word in FORBIDDEN:
@@ -128,7 +158,7 @@ def check_files():
             code = re.sub(r"^\s*//.*|\s//\s.*", "", code, flags=re.M)
             assert "//" not in code, f"{name} has an address of another host"
     lines = "".join(f"  {name}: {value}\n" for name, value in HEADERS.items())
-    assert (SITE / "_headers").read_text() == f"/*\n{lines}", "_headers does not have exactly the headers of this script"
+    assert (SITE / "_headers").read_text() == f"/*\n{lines}", "_headers differs from the headers of this script"
 
 
 def check(query):
@@ -163,8 +193,6 @@ def check(query):
     metas = [("Content-Security-Policy", POLICY), ("referrer", "no-referrer")]
     assert page.metas == metas, f"the page does not have exactly the policy of this script: {page.metas}"
     assert page.links == LINKS, f"the links to other sites differ from the list: {page.links ^ LINKS}"
-    refused = page.tags & {"form", "iframe", "object", "embed", "base", "style"}
-    assert not refused, f"the page must not have {refused}"
 
     first = ["index.html", "style.css", "boot.js", "main.js", "scene.js", "lobster.js", "orders.bin"]
     size = sum(len(gzip.compress((SITE / name).read_bytes())) for name in first)
