@@ -1,5 +1,9 @@
 //! What the contract in `docs/api` promises: names, limits for each client, and answers.
 
+use std::net::{Ipv6Addr, SocketAddr};
+
+use tokio::net::TcpListener;
+
 use super::*;
 
 /// Returns the head in small letters, and the body.
@@ -22,11 +26,17 @@ async fn only_a_known_host_gets_an_answer() {
         exchange(server.connect().await, text).await
     };
     let address = format!("Host: {}\r\n", server.address);
-    for host in ["Host: 127.0.0.1:1\r\n", "Host: [::1]\r\n", &address] {
+    let port = server.address.rsplit(':').next().unwrap();
+    let name = format!("Host: LocalHost:{port}\r\n");
+    for host in ["Host: 127.0.0.1:1\r\n", "Host: [::1]\r\n", &address, &name] {
         assert_eq!(ask(host, "/v1/info").await.0, 200, "{host}");
     }
     let two = "Host: 127.0.0.1\r\nHost: 127.0.0.1\r\n";
-    for host in ["Host: a.example\r\n", "Host: 127.0.0.1.a.example\r\n", "Host: \r\n", "", two] {
+    let dot = format!("Host: localhost.:{port}\r\n");
+    let below = format!("Host: a.localhost:{port}\r\n");
+    let others = ["Host: a.example\r\n", "Host: 127.0.0.1.a.example\r\n", "Host: \r\n", "", two];
+    let local = ["Host: localhost\r\n", "Host: localhost:1\r\n", &dot, &below];
+    for host in others.into_iter().chain(local) {
         let (status, body) = ask(host, "/v1/info").await;
         assert_eq!(status, 421, "{host}");
         assert!(body.contains("wrong_host") && !body.contains("a.example"), "{body}");
@@ -276,4 +286,42 @@ async fn a_backup_tells_only_its_name() {
     let name = answer["file"].as_str().unwrap();
     assert!(name.starts_with("shop-") && !name.contains(['/', '\\']), "{name}");
     server.stop().await;
+}
+
+/// IPv6 comes after the start, and nobody or another program has the port there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_takes_the_address_of_ipv6_later_or_stops() {
+    let start = async || {
+        let without = |address: SocketAddr| async move {
+            match address.ip().is_ipv6() {
+                true => Err(io::ErrorKind::AddrNotAvailable.into()),
+                false => TcpListener::bind(address).await,
+            }
+        };
+        let listeners = Listeners::with("127.0.0.1:0".parse().unwrap(), without).await.unwrap();
+        assert!(listeners.is_without_ipv6);
+        let port = listeners.addresses().unwrap()[0].port();
+        let dir = new_dir();
+        let db = Database::create(dir.join("shop.lobster")).unwrap();
+        (port, listeners, dir, db)
+    };
+    let (port, listeners, dir, db) = start().await;
+    let server = Server::start_on(listeners, dir, db, None, Limits::new(256 << 20));
+    let mut answer = None;
+    for _ in 0..100 {
+        sleep(Duration::from_millis(20)).await;
+        if let Ok(stream) = TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await {
+            answer = Some(exchange(stream, request("GET", "/healthz", "", "")).await.0);
+            break;
+        }
+    }
+    assert_eq!(answer, Some(200));
+    server.stop().await;
+
+    let (port, listeners, dir, db) = start().await;
+    let _other = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await.unwrap();
+    let server = Server::start_on(listeners, dir, db, None, Limits::new(256 << 20));
+    let state = timeout(Duration::from_secs(10), server.task).await.unwrap();
+    assert_eq!(state.unwrap(), State::Taken);
+    fs::remove_dir_all(&server.dir).unwrap();
 }

@@ -6,8 +6,10 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use rustls::ServerConfig;
+use rustls::client::verify_server_name;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::server::ParsedCertificate;
 use rustls::version::{TLS12, TLS13};
 use tokio_rustls::TlsAcceptor;
 
@@ -24,6 +26,8 @@ pub struct Tls {
 
 struct Current {
     config: Arc<ServerConfig>,
+    /// The certificate of the server itself, without the others of the chain.
+    own: CertificateDer<'static>,
     stamp: Stamp,
 }
 
@@ -31,12 +35,20 @@ impl Tls {
     pub fn load(cert: &Path, key: &Path) -> Result<Self> {
         warn_if_open(key);
         let stamp = stamp(cert, key);
-        let current = Mutex::new(Current { config: config(cert, key)?, stamp });
+        let (config, own) = config(cert, key)?;
+        let current = Mutex::new(Current { config, own, stamp });
         Ok(Self { cert: cert.into(), key: key.into(), current })
     }
 
     pub fn acceptor(&self) -> TlsAcceptor {
         Arc::clone(&self.lock().config).into()
+    }
+
+    /// Returns `true` when the certificate is for this name or address.
+    pub fn has_name(&self, name: &str) -> bool {
+        let Ok(name) = ServerName::try_from(name) else { return false };
+        let own = self.lock().own.clone();
+        ParsedCertificate::try_from(&own).is_ok_and(|own| verify_server_name(&own, &name).is_ok())
     }
 
     /// Uses the certificate that is in the files now, because free certificates change every few
@@ -47,9 +59,9 @@ impl Tls {
             return;
         }
         match config(&self.cert, &self.key) {
-            Ok(config) => {
+            Ok((config, own)) => {
                 warn_if_open(&self.key);
-                *self.lock() = Current { config, stamp };
+                *self.lock() = Current { config, own, stamp };
                 log::line(&serde_json::json!({ "event": "new certificate" }));
             }
             // The next look tries again: one of the two files can be old.
@@ -83,14 +95,14 @@ fn stamp(cert: &Path, key: &Path) -> Stamp {
     [cert, key].map(|path| path.metadata().and_then(|m| Ok((m.modified()?, m.len()))).ok())
 }
 
-fn config(cert: &Path, key: &Path) -> Result<Arc<ServerConfig>> {
+fn config(cert: &Path, key: &Path) -> Result<(Arc<ServerConfig>, CertificateDer<'static>)> {
     let cannot = |path: &Path| format!("cannot read {}", path.display());
     let chain: Vec<_> = CertificateDer::pem_file_iter(cert)
         .and_then(Iterator::collect)
         .with_context(|| cannot(cert))?;
-    if chain.is_empty() {
+    let Some(own) = chain.first().cloned() else {
         bail!("{} has no certificate", cert.display());
-    }
+    };
     let private = PrivateKeyDer::from_pem_file(key).with_context(|| cannot(key))?;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ServerConfig::builder_with_provider(provider)
@@ -99,5 +111,5 @@ fn config(cert: &Path, key: &Path) -> Result<Arc<ServerConfig>> {
         .with_single_cert(chain, private)
         .context("the certificate and the key do not fit")?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(Arc::new(config))
+    Ok((Arc::new(config), own))
 }

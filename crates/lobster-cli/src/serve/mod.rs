@@ -107,6 +107,8 @@ fn host(name: &str) -> Result<String, String> {
 enum State {
     Running,
     Stopping,
+    /// Another program has the port on the address of IPv6, which came after the start.
+    Taken,
     /// A sync failed, so nobody knows what is on the disk. Only a new start can tell.
     Failed,
 }
@@ -164,24 +166,30 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     log::flush();
     match state? {
         State::Failed => bail!("the disk failed during a commit, so the server stopped"),
+        State::Taken => bail!("the server cannot take its port on [::1], so it stopped"),
         _ => Ok(()),
     }
 }
 
 /// Serves until `stop` ends or the disk fails, and then finishes the running requests.
 async fn serve(
-    listeners: Listeners,
+    mut listeners: Listeners,
     tls: Option<Tls>,
-    app: App,
+    mut app: App,
     stop: impl Future<Output = ()>,
 ) -> Result<State> {
-    let (app, tls) = (Arc::new(app), tls.map(Arc::new));
+    let tls = tls.map(Arc::new);
+    let first = listeners.addresses()?[0];
+    app.hosts.local_port = first.ip().is_loopback().then_some(first.port());
+    app.hosts.tls.clone_from(&tls);
+    let app = Arc::new(app);
     let mut state = app.state.subscribe();
     let scheme = if tls.is_some() { "https" } else { "http" };
-    let mut addresses = listeners.addresses()?.into_iter().map(|at| format!("{scheme}://{at}"));
-    let first = addresses.next();
+    let show = |at: &SocketAddr| format!("{scheme}://{at}");
+    let addresses = listeners.addresses()?;
     log::line(&serde_json::json!({
-        "event": "start", "address": first, "also": addresses.collect::<Vec<_>>()
+        "event": "start", "address": show(&first),
+        "also": addresses[1..].iter().map(show).collect::<Vec<_>>()
     }));
     if listeners.is_without_ipv6 {
         log::line(&serde_json::json!({
@@ -192,6 +200,7 @@ async fn serve(
     let planned = tokio::spawn(planned::run_all(Arc::clone(&app)));
     let mut connections = JoinSet::new();
     tokio::pin!(stop);
+    let mut look = tokio::time::interval(LOOK_AGAIN);
     loop {
         let accepted = tokio::select! {
             accepted = listeners.accept() => accepted,
@@ -208,6 +217,26 @@ async fn serve(
             }
             _ = state.wait_for(|state| *state != State::Running) => break,
             Some(_) = connections.join_next() => continue,
+            _ = look.tick(), if listeners.is_without_ipv6 => {
+                match listeners.take_ipv6() {
+                    Ok(None) => {}
+                    Ok(Some(address)) => log::line(&serde_json::json!({
+                        "event": "IPv6", "address": show(&address)
+                    })),
+                    Err(error) => {
+                        log::error(&format!("{error:#}"));
+                        app.state.send_if_modified(|state| {
+                            let is_running = *state == State::Running;
+                            if is_running {
+                                *state = State::Taken;
+                            }
+                            is_running
+                        });
+                        break;
+                    }
+                }
+                continue;
+            }
         };
         let Ok((stream, from)) = accepted else {
             // Usually there are too many open files. Some connections must end first.

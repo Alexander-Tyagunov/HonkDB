@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
+use tokio_rustls::client::TlsStream;
 
 use super::api::App;
 use super::limits::Limits;
@@ -51,6 +52,17 @@ impl Server {
     }
 
     async fn start_within(dir: PathBuf, db: Database, tls: Option<Tls>, limits: Limits) -> Self {
+        let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        Self::start_on(listeners, dir, db, tls, limits)
+    }
+
+    fn start_on(
+        listeners: Listeners,
+        dir: PathBuf,
+        db: Database,
+        tls: Option<Tls>,
+        limits: Limits,
+    ) -> Self {
         db.change(|writer| {
             let fields = json!([{ "name": "name", "type": "string", "required": true }]);
             writer.create_collection("items", serde_json::from_value(fields).unwrap())
@@ -60,7 +72,6 @@ impl Server {
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
         let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
-        let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
         let address = listeners.addresses().unwrap()[0].to_string();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
@@ -949,6 +960,13 @@ async fn tls_works_and_takes_a_new_certificate() {
     let db = Database::create(dir.join("shop.lobster")).unwrap();
     let server = Server::start_with(dir, db, Some(tls)).await;
     assert_eq!(tls_health(&server, &first).await, Some(200));
+    // The name in the certificate is a name of the server.
+    let head = server.login(Role::Read);
+    for (host, status) in [("db.example", 200), ("DB.example:7600", 200), ("a.example", 421)] {
+        let text = request("GET", "/v1/info", &head, "").replace("127.0.0.1", host);
+        let stream = tls_connect(&server, &first).await.unwrap();
+        assert_eq!(exchange(stream, text).await.0, status, "{host}");
+    }
     // Without TLS, there is no answer in HTTP.
     let mut plain = server.connect().await;
     plain.write_all(request("GET", "/healthz", "", "").as_bytes()).await.unwrap();
@@ -968,8 +986,17 @@ async fn tls_works_and_takes_a_new_certificate() {
     server.stop().await;
 }
 
-/// Trusts only this certificate. Returns the status, or `None` when the handshake fails.
+/// Returns the status, or `None` when the handshake fails.
 async fn tls_health(server: &Server, certificate: &CertificateDer<'static>) -> Option<u16> {
+    let stream = tls_connect(server, certificate).await?;
+    Some(exchange(stream, request("GET", "/healthz", "", "")).await.0)
+}
+
+/// Trusts only this certificate.
+async fn tls_connect(
+    server: &Server,
+    certificate: &CertificateDer<'static>,
+) -> Option<TlsStream<TcpStream>> {
     let mut roots = RootCertStore::empty();
     roots.add(certificate.clone()).unwrap();
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -980,6 +1007,5 @@ async fn tls_health(server: &Server, certificate: &CertificateDer<'static>) -> O
         .with_no_client_auth();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let name = ServerName::try_from("db.example").unwrap();
-    let stream = connector.connect(name, server.connect().await).await.ok()?;
-    Some(exchange(stream, request("GET", "/healthz", "", "")).await.0)
+    connector.connect(name, server.connect().await).await.ok()
 }
