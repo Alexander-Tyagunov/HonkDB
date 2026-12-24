@@ -5,7 +5,8 @@
 #   scripts/check-all.sh all             all parts. The last four need Docker
 #   scripts/check-all.sh linux windows   only these parts
 #
-# code      format, clippy, tests, the known vulnerabilities of the libraries and the names in the API contract
+# code      documents, format, clippy, tests, the known vulnerabilities of the libraries and the names in
+#           the API contract
 # speed     the limits of speed in docs/release-ready.md, on a quiet computer. On a Mac also the syncs
 # fuzz      each fuzz target, for FUZZ_SECONDS (60)
 # linux     clippy and all tests on Linux, for each platform in LINUX (ARM and x86-64)
@@ -27,6 +28,8 @@ arm64 | aarch64) here=linux/arm64 ;;
 esac
 
 code() {
+    scripts/docs.py check
+    python3 scripts/test_docs.py
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked

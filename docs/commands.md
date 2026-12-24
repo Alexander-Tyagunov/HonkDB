@@ -1,0 +1,135 @@
+# Commands
+
+Each command of `lobster`, with its options. `lobster help COMMAND` shows the same on your computer. In the examples,
+`shop.lobster` is the shop that `lobster demo shop.lobster` makes.
+
+One program at a time can have a database open. While the app, `lobster mcp` or `lobster serve` has it, other commands
+stop with an error. Only the commands for [tokens](#serve-it) also work while the server runs.
+
+## Make a database
+
+| Command | Effect |
+| --- | --- |
+| `lobster new DB` | makes an empty database |
+| `lobster demo DB` | makes a database with about 100,000 records of a shop |
+
+## Bring data in and out
+
+| Command | Effect |
+| --- | --- |
+| `lobster import DB FILE` | shows a recipe for the file, and changes nothing |
+| `lobster import DB FILE --yes` | imports with that recipe |
+| `lobster import DB FILE --recipe RECIPE` | imports with a recipe that you saved |
+| `lobster import DB FILE --into COLLECTION` | imports one table, and makes the collection when it does not exist |
+| `lobster export DB QUERY` | writes a collection or the result of a query |
+
+An import is one change: it saves all records or none. These options work with `--into`:
+
+| Option | Effect |
+| --- | --- |
+| `--tab TAB` | takes this tab of a file with several |
+| `--step STEP` | cleans the data first, see [the steps](import.md) |
+| `--link COLUMN=COLLECTION` | makes the column a link. With `COLLECTION.FIELD`, it has the values of that field and not ids |
+| `--choice COLUMN` | makes the column a choice of the texts in the file |
+| `--index COLUMN` | adds an index |
+| `--update-by COLUMN` | changes the records with the same value in this column, and adds the others |
+
+An export goes to the standard output, or to a new file with `--output FILE`. The end of the file name selects the
+format, or `--format` with `xlsx`, `csv`, `json` or `jsonl`. `--step` changes the data in the file, and not in the
+database.
+
+## Ask
+
+| Command | Effect |
+| --- | --- |
+| `lobster describe DB` | shows the collections, fields, links and indexes |
+| `lobster query DB QUERY` | runs one [query](lobsterquery.md) and prints JSON |
+| `lobster shell DB` | reads queries that you type. `.schema` shows the collections, and `.quit` leaves |
+
+| Option of `query` | Effect |
+| --- | --- |
+| `--max-rows N` | returns at most N rows |
+| `--zone ZONE` | uses this time zone, such as `Europe/Berlin`, and not the one of the database |
+| `--params JSON` | gives the [values](lobsterquery.md#parameters) for the names with `$` |
+| `--role ROLE` | permits only what this role permits. Use it to try a role |
+| `--user NAME` | is the result of `me()` in the role. Without it, the name is `agent` |
+
+```bash
+lobster query shop.lobster 'orders | where status = $status | agg count()' --params '{"status": "paid"}'
+```
+
+## Rules of the database
+
+Without a name, each command shows what exists. With a name and a rule, it sets one. `--remove` removes it.
+
+| Command | Effect |
+| --- | --- |
+| `lobster zone DB ZONE` | sets the time zone |
+| `lobster trigger DB COLLECTION NAME RULE` | writes something after a write, in the same change |
+| `lobster schedule DB NAME RULE` | does something at a time. Only `lobster serve` runs it. `--run` runs it now |
+| `lobster role DB NAME RULE` | permits only some collections and records |
+
+[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the
+server](server.md#tokens) those of roles.
+
+## History
+
+| Command | Effect |
+| --- | --- |
+| `lobster history DB` | shows the last 50 changes. `--limit N` shows more |
+| `lobster history DB COLLECTION ID` | shows the changes of one record |
+| `lobster history DB --change N` | shows the records of one change |
+| `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
+| `lobster undo DB CHANGE` | takes one change back, as a new change |
+| `lobster purge DB COLLECTION ID` | deletes a record and all its earlier states |
+
+Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either.
+
+## Files in records
+
+```bash
+lobster file put shop.lobster bills 7 scan invoice.pdf
+```
+
+```bash
+lobster file get shop.lobster bills 7 scan copy.pdf
+```
+
+The record must exist and have a field of the type `file`. The demo has none, so these two need a database of your own.
+`get` writes only to a new file. `put` takes the name and the media type from the file, or from `--name` and `--type`.
+
+## Keep it safe
+
+| Command | Effect |
+| --- | --- |
+| `lobster check DB` | reads the complete file and reports damage |
+| `lobster backup DB TO` | copies the database to a new file, and checks the copy |
+| `lobster restore BACKUP DB` | checks a backup and makes a database from it. `--replace` keeps the old one as `DB.before-restore` |
+| `lobster upgrade DB` | writes the file again in the newest format. The old one stays as `DB.before-upgrade` |
+| `lobster key new`, `lobster key set`, `lobster key remove` | see [Encryption](encryption.md), which is experimental |
+
+For an encrypted database, each command takes `--key-file FILE` or `--password-file FILE`. The variable
+`LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read
+it.
+
+## Serve it
+
+| Command | Effect |
+| --- | --- |
+| `lobster mcp DB` | serves the database to one agent on this computer. The agent can only read |
+| `lobster serve DB` | serves it to many clients, on `127.0.0.1:7600` |
+| `lobster token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
+| `lobster token list DB` | shows the names, roles and last days, and not the tokens |
+| `lobster token remove DB NAME` | stops a token at the next request |
+
+With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
+in `query`.
+
+Do not print a token on the screen. [The server](server.md#tokens) shows how to write it to a private file, and
+describes `serve`. [Configuration](configuration.md) has its options and all other settings.
+
+## Result
+
+The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong. An answer
+goes to the standard output, and a message about an error to the standard error. `lobster query` is different: its
+error is JSON on the standard output, see [Errors](query-reference.md#errors).

@@ -117,6 +117,10 @@ The column `customer.name` of a query has the name `customer_name` in the file.
 An exported file has the ids of the records. So you can change it in Excel, and import it with
 `update by id`.
 
+A JSON file has whole numbers, decimals, amounts of money, links and ids as texts, such as `"19.90"`, because many
+programs round a JSON number. When you import it into a new collection, such a field becomes a text. Give its type in
+the recipe, one line for each field: `cast due to decimal`. The id is still read as an id.
+
 In a CSV file, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, because Excel would run it as
 a formula. Phone numbers such as `+46 70 123` stay as they are. An Excel file keeps all texts as they are,
 because it knows that they are text.

@@ -1,0 +1,54 @@
+# Documents
+
+LobsterDB is a small database in one file, for people, small businesses and agents. The command `lobster` and the
+desktop app use the file directly, and `lobster serve` gives it to other programs over HTTP and MCP.
+
+An agent reads the same pages through [llms.txt](llms.txt).
+
+## Start
+
+- [Start](start.md): install, import two tables, ask the first questions and connect an agent.
+
+## Use
+
+- [Tasks](tasks.md): make a report, change many records, look back, undo, and move to another computer.
+- [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
+- [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of the language.
+- [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.
+- [Commands](commands.md): each command of `lobster` with its options and exit codes.
+- [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
+- [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.
+- [Limits](limits.md): the largest file, record, query and import, each with its test.
+
+## Serve
+
+- [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
+- [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
+- [Install in a cloud](deploy.md): the steps that are the same for AWS, Google Cloud and Azure.
+- [AWS](deploy-aws.md): the machine, disk, firewall and bucket on AWS.
+- [Google Cloud](deploy-gcp.md): the machine, disk, firewall and bucket on Google Cloud.
+- [Azure](deploy-azure.md): the machine, disk, firewall and storage on Azure.
+
+## Keep data safe
+
+- [Back up and restore](backup.md): make a copy, check it, and use it again.
+- [Problems](problems.md): the messages of the program, their reasons and what to do.
+- [Encryption](encryption.md): encrypt the file, which is experimental, and what this does not protect.
+- [Security](../SECURITY.md): what the program protects, against what, and what stays your task.
+- [Releases](releases.md): check the signature of a download.
+
+## For contributors
+
+- [Writing guide](writing-guide.md): the rules for documents, web pages and examples.
+- [Documents for agents](agent-docs.md): the format of `llms.txt` and `agent/docs.json`.
+- [API contract](api/README.md): what `lobster serve` must do, for the authors of SDKs. The server does not do all of it yet.
+- [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover. None has a release yet.
+- [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe. It has no release yet.
+- [File format](format.md): each byte of the file.
+- [Release-ready](release-ready.md): the definition of a release, with proofs.
+- [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.
+- [Design of the app](design.md): colors, type and charts.
+- [A version for the browser](web-version.md): a test build and its result.
+- [Review of the server](reviews/server.md): what an independent reader found.
+- [Review of the roles](reviews/roles.md): what an independent reader found.
+- [Review of the encryption](reviews/encryption.md): what an independent reader found.
