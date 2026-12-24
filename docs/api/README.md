@@ -492,8 +492,9 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 
 - The server makes the collection in the transaction of the load. When the load fails, or in a dry run, there is no new collection.
 - It needs the same right as `create_collection` in `/v1/write`: the role `write` or `admin`, and with `--can` the operation `schema`. The inserts need `insert` too.
-- A token with a role of the database gets `403 not_allowed`. The server looks at this right before it reads the definition, so the answer does
-  not tell if a collection with this name exists.
+- A token with a role of the database, and one whose `--can` does not have `schema`, get `403 not_allowed`. The server looks at this right
+  before it looks at the name or the definition, so the answer does not tell if a collection with this name exists.
+- An unknown member of `create` is `400`. The check that a change of the schema shows a role nothing new is the same as in `/v1/write`.
 - A load can create one collection. The first line has at most 1 MiB, and its bytes and values count for the limits of the load.
 - The errors are those of `create_collection`, with the `position` 1. A name that is taken is an error, and the load does not change the old collection.
 
@@ -506,12 +507,17 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 
 - The server chooses the id. An insert with `ref` and `id` is `400 invalid_input`.
 - A label has 1 to 64 of the characters `A-Z`, `a-z`, `0-9`, `_` and `-`. It is valid only in this load. A load has at most 100,000 labels.
+  Before the write starts, the server reserves memory for the labels and for `refs`, which can have at most 16 MiB with the rest of the answer. Without
+  the memory, the answer is `413` or `503 busy`, and nothing is saved.
 - A label can be only in a field with the type `link`, in an `insert` or an `update`. The record of the label must be in an **earlier** line. In a field with
   the type `json`, `{"ref": "t1"}` is a normal value.
 - These are `400 invalid_input` with only the `position` of the line: a label that is there two times, one that no earlier line has, and one of
   another collection than the link. The error does not repeat the label, and no label goes to a log.
+- The server checks a label as it checks an id. When a trigger hides or deletes the record in between, the error is the same as for a label that is
+  not there.
 - The answer to a saved load has `refs`, with the id of each label: `"refs": {"t1": "981", "t2": "982"}`. A label of a record that the token cannot
-  read is not in it.
+  read is not in it. **Known limit:** `refs` gives a token with a role of the database the ids of its own saved records, as `inserted_ids` does.
+  Gaps between them can show how many records others add.
 - A dry run has no `refs`, for each token. For a token with a role of the database, no error and no answer of a load has the id of a record that was
   not saved, and an id that the client guesses gives the same error as a record that does not exist.
 

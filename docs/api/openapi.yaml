@@ -712,7 +712,48 @@ components:
             until /v1/info has load_create.
           x-state: draft
           type: object
+          additionalProperties: false
           required: [collection, fields]
+          properties:
+            collection: { type: string }
+            fields:
+              type: array
+              items: { $ref: "#/components/schemas/NewField" }
+            checks:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [condition]
+                properties:
+                  condition: { type: string }
+                  message: { type: string }
+            computed:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, expression]
+                properties:
+                  name: { type: string }
+                  expression: { type: string }
+            unique_together:
+              type: array
+              items: { type: array, items: { type: string } }
+    NewField:
+      x-state: draft
+      type: object
+      additionalProperties: false
+      required: [name, type]
+      properties:
+        name: { type: string }
+        type: { type: string, description: "Such as string, decimal or link customers" }
+        required: { type: boolean, default: false }
+        unique: { type: boolean, default: false }
+        indexed: { type: boolean, default: false }
+        default: { description: A value for new records }
+        default_expression: { type: string }
+        auto: { type: string, description: "A template for automatic numbers, such as INV-{year}-{0000}" }
     LoadLabel:
       description: A name for a new record, only in this load. No server has it until /v1/info has load_refs.
       x-state: draft
