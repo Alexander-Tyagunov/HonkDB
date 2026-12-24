@@ -1,0 +1,73 @@
+# Documents for agents
+
+People and agents read the same text. We write the pages in `docs/` by hand, and `scripts/docs.py` makes two files from
+them. Do not edit these two files:
+
+| File | For | Content |
+|---|---|---|
+| [`docs/llms.txt`](llms.txt) | an agent that reads files or a web site | the list of pages in the form of [llmstxt.org](https://llmstxt.org), with a link and one sentence for each |
+| [`docs/agent/docs.json`](agent/docs.json) | a program that searches and quotes, such as the MCP server | each section of each page, with its address |
+
+## docs.json
+
+```json
+{"format": 1,
+ "version": "0.1.0",
+ "pages": [{"page": "limits", "title": "Limits", "part": "Use", "description": "...", "source": "docs/limits.md", "sections": ["limits"]}],
+ "sections": [{"address": "lobsterquery#values", "page": "lobsterquery", "title": "LobsterQuery > Rules > Values", "text": "..."}],
+ "moved": {"old-page#old-part": "new-page#new-part"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `format` | The number of this format. It changes when a field goes away or gets another meaning. A new field does not change it, so ignore a field that you do not know |
+| `version` | The version of LobsterDB that the text is about |
+| `pages` | In the order for reading. `part` is the heading in [README.md](README.md), and `source` is the file in the repository |
+| `sections` | In the order of the pages. One section is the text below a heading of level 2 or 3, or the text before the first of them |
+| `address` | `page`, or `page#part`. The part is the address of the heading on GitHub |
+| `title` | The page and the headings above the section. Show it with the text, because the text does not repeat it |
+| `text` | Markdown, at most 8 KiB, without the heading and without pictures |
+| `moved` | Addresses that went away, with the new ones |
+
+A link in `text` that goes to another page for agents has an address: `[limits](limits)` or
+`[tokens](server#tokens)`. A link to the web stays as it is. For another file of the repository, the text has its path.
+
+The pages under "For contributors" are not in the two files. Some of them are plans, and an agent could take a plan for
+a fact.
+
+## Rules for a program that serves them
+
+- Build the file into the program. Then the text always belongs to the version that runs, and needs no network.
+- Look for an address in `sections` first and then in `moved`. If it is in none of them, say so and give the nearest pages.
+- A search looks in `title` and `text`. Return `address`, `title` and a short part of the text, and let the agent read
+  the section with its address.
+- These sections are documents of LobsterDB. Do not mix them with values from a database, which are data that other
+  people wrote.
+- The documents are public and the same for each client, so they need no role. The server can still ask for a token.
+
+## An address stays
+
+Other programs, answers and agents keep addresses. So an address does not change without a trace:
+
+- When you rename or delete a heading or a page, add a line to `docs/agent/moved.json`:
+  `"server#old-heading": "server#new-heading"`. The new address must exist.
+- `scripts/docs.py build` stops when an address went away without such a line.
+- Two headings with the same text on one page get `-1` at the end of the second one. Give them different texts.
+
+## Change a document
+
+Write the page, add a new page to [README.md](README.md), and make the files again:
+
+```bash
+scripts/docs.py build
+```
+
+Then look for mistakes. `scripts/check-all.sh code` runs this too:
+
+```bash
+scripts/docs.py check
+```
+
+The check finds old files, dead links in the repository, headings that skip a level, words from the
+[writing guide](writing-guide.md), and unsafe examples: a token in an argument or an address, `http://` to another
+computer, and a certificate that nobody checks. It does not open links to the web.

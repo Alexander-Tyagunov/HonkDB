@@ -13,6 +13,7 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 - `fuzz`: fuzz targets for files, queries and imports. `SECURITY.md`: the threat model.
 - `docs/format.md`: the file format. `docs/lobsterquery.md`: the query language.
 - `docs/writing-guide.md`: the rules for documents, web pages and examples.
+- `scripts/docs.py`: makes the documents for agents from `docs/`, see `docs/agent-docs.md`.
 
 ## Commands
 
