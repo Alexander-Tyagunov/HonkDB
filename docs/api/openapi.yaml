@@ -510,7 +510,7 @@ components:
       additionalProperties: false
       required: [cursor]
       properties:
-        cursor: { type: string }
+        cursor: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
     Export:
       type: object
       additionalProperties: false
@@ -526,7 +526,7 @@ components:
         columns: { type: array, items: { type: string } }
         types: { type: array, items: { type: string } }
         rows: { type: array, items: { $ref: "#/components/schemas/Row" } }
-        next: { type: string, x-state: draft, description: The cursor of the next page }
+        next: { type: string, x-state: draft, pattern: "^[A-Za-z0-9_-]{43}$", description: 256 random bits for the next page }
         stats:
           type: object
           required: [rows, truncated]
@@ -734,7 +734,7 @@ components:
       type: object
       required: [version, zone, caller, collections]
       properties:
-        version: { $ref: "#/components/schemas/Count" }
+        version: { type: string, description: Changes with each part of this answer except count. }
         zone: { type: string }
         history:
           description: Missing for a token with a role of the database
