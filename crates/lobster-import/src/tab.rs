@@ -66,7 +66,7 @@ pub fn read_tabs(path: &Path) -> Result<Vec<Tab>> {
                 let line = line?;
                 if !line.trim().is_empty() {
                     let record = serde_json::from_str(&line);
-                    records.push(record.map_err(|e| Error::Line { number: i + 1, source: e })?);
+                    records.push(record.map_err(|e| Error::Line { number: i + 1, cause: e })?);
                 }
             }
             vec![Tab::of_records(name, records)?]

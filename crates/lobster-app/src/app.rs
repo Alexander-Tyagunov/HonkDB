@@ -36,6 +36,8 @@ pub enum Action {
     Browse { collection: String, filter: String },
     /// Puts a query in the editor and runs it.
     Query(String),
+    /// Opens the export of a collection or of a query.
+    Export(String),
     /// The data changed, so all views must read it again.
     Changed(String),
     /// Closes the database.

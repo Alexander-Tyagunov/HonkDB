@@ -334,7 +334,13 @@ impl Export {
                 progress,
             );
         }
-        let mut writer = TableWriter::new(out, self.kind, name, first.columns.clone())?;
+        let mut columns = first.columns.clone();
+        let names = columns.iter().map(|column| column.name.as_str());
+        let names = Source::new(names, Vec::new(), false).names;
+        for (column, name) in columns.iter_mut().zip(names) {
+            column.name = name;
+        }
+        let mut writer = TableWriter::new(out, self.kind, name, columns)?;
         let mut batch = Some(first);
         while let Some(result) = batch {
             for row in &result.rows {
@@ -424,8 +430,9 @@ impl<'s> Batches<'s> {
 impl Source {
     /// Makes a table from the result of a query.
     pub fn from_result(result: &QueryResult) -> Result<Self> {
-        let mut table = Self::new(std::iter::empty(), Vec::new(), false);
-        table.names = result.columns.iter().map(|column| column.name.clone()).collect();
+        // `customer.name` becomes `customer_name`, as in an import of the file.
+        let names = result.columns.iter().map(|column| column.name.as_str());
+        let mut table = Self::new(names, Vec::new(), false);
         table.types = result.columns.iter().map(|column| Some(column.ty.clone())).collect();
         table.add_rows(result)?;
         Ok(table)

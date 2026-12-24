@@ -11,6 +11,7 @@ use lobster_core::{Database, Snapshot};
 use crate::analyze::Analysis;
 use crate::app::Action;
 use crate::command::{Command, CommandMenu};
+use crate::export::{ExportView, Outcome};
 use crate::grid::with_separators;
 use crate::history::HistoryView;
 use crate::import::Import;
@@ -33,6 +34,7 @@ pub struct Workspace {
     pub analysis: Option<Analysis>,
     pub query: QueryView,
     pub import: Import,
+    pub export: Option<ExportView>,
     pub history: HistoryView,
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
@@ -74,6 +76,7 @@ impl Workspace {
             menu: CommandMenu::default(),
             query: QueryView::default(),
             import: Import::default(),
+            export: None,
             history: HistoryView::default(),
             record: None,
             new_collection: None,
@@ -116,6 +119,7 @@ impl Workspace {
                 self.query.run(ctx, &self.db, text);
                 self.view = View::Query;
             }
+            Action::Export(query) => self.export = Some(ExportView::new(query)),
             // The app handles these.
             Action::Changed(_) | Action::Close | Action::Upgrade => {}
         }
@@ -186,13 +190,23 @@ impl Workspace {
                 }
             }
         }
+        if let Some(dialog) = &mut self.export {
+            match dialog.show(ui, &self.db) {
+                Outcome::Open => {}
+                Outcome::Closed => self.export = None,
+                Outcome::Done(action) => {
+                    actions.push(action);
+                    self.export = None;
+                }
+            }
+        }
         actions
     }
 
     fn open_dropped_file(&mut self, ui: &Ui) {
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
         if let Some(path) = dropped {
-            self.import.open(ui.ctx(), path);
+            self.import.open(ui.ctx(), &self.db, path);
             self.view = View::Import;
         }
     }

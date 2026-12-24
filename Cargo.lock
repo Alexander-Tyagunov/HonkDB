@@ -2342,6 +2342,7 @@ dependencies = [
  "lobster-core",
  "lobster-import",
  "rfd",
+ "rust_xlsxwriter",
 ]
 
 [[package]]

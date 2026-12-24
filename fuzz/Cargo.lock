@@ -485,6 +485,7 @@ dependencies = [
 name = "lobster-fuzz"
 version = "0.0.0"
 dependencies = [
+ "cfb",
  "libfuzzer-sys",
  "lobster-core",
  "lobster-import",

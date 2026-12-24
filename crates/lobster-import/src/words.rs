@@ -46,8 +46,15 @@ impl<'l> Words<'l> {
 
     /// The name of a column, or its title in quotes.
     pub fn column(&mut self) -> Result<String> {
-        let title = if self.rest.starts_with('"') { self.text()? } else { self.word()?.to_owned() };
-        Ok(column_name(&title))
+        if self.rest.starts_with('"') {
+            return Ok(column_name(&self.text()?));
+        }
+        let mut name = self.word()?.to_owned();
+        // A query calls the column of a link `customer.name`.
+        while self.eat(".") {
+            name = format!("{name}_{}", self.word()?);
+        }
+        Ok(column_name(&name))
     }
 
     /// Names with a comma between them.

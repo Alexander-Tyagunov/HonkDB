@@ -54,6 +54,11 @@ lobster import my.lobster shop.xlsx --recipe shop.recipe
 An import is one transaction. After an error, the database is as before, and the error names the tab, the
 step and the row.
 
+In the app, drop the file on the window. Each tab of the file has a list of its columns, its first rows and
+its steps. **Save the recipe** and **Use a recipe** work with the same files as the command.
+
+![The import of a workbook with three tabs](screenshots/import.png)
+
 ## The lines of a recipe
 
 A name can be the title in the file, such as `"Order No"`, or the name of the field, `order_no`. A line that
@@ -100,8 +105,14 @@ lobster export my.lobster 'orders | where status = "paid" | select id, customer.
 lobster export my.lobster orders --output orders.xlsx --step 'drop notes' --step 'set year = year(placed)'
 ```
 
+In the app, **Export** is next to the filter of a collection and next to the result of a query.
+
+![The export of the paid orders](screenshots/export.png)
+
 The end of the file name selects the kind of file. The steps are the same as in an import, and they do not
 change the database. The file must not exist, and only you can read it.
+
+The column `customer.name` of a query has the name `customer_name` in the file.
 
 An exported file has the ids of the records. So you can change it in Excel, and import it with
 `update by id`.

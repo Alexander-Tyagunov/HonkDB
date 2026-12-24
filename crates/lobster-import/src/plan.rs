@@ -136,7 +136,7 @@ impl Plan {
                 }
                 Ok(new)
             };
-            ids.push(write().map_err(|source| Error::Record { number: n + 1, source })?);
+            ids.push(write().map_err(|source| Error::Record { number: n + 1, cause: source })?);
         }
         for field in self.fields().filter(|field| field.indexed) {
             writer.create_index(&self.into, &field.name)?;

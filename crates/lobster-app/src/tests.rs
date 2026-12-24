@@ -15,6 +15,7 @@ use lobster_import::demo;
 
 use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
+use crate::export::ExportView;
 use crate::indexes::Indexes;
 use crate::layout::Layout;
 use crate::records::Records;
@@ -54,6 +55,7 @@ impl Shop {
             let workspace = self.ui.state_mut().workspace();
             let dialog = workspace.indexes.as_ref().is_none_or(Indexes::is_ready)
                 && workspace.rules.as_ref().is_none_or(Rules::is_ready);
+            let dialog = dialog && workspace.export.as_ref().is_none_or(ExportView::is_ready);
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
@@ -76,6 +78,12 @@ impl Shop {
 
     fn has(&self, text: &str) -> bool {
         self.ui.query_all_by_label_contains(text).next().is_some()
+    }
+
+    /// Finds the text of an input.
+    fn has_input(&self, text: &str) -> bool {
+        let mut inputs = self.ui.query_all_by_role(Role::TextInput);
+        inputs.any(|input| input.value().as_deref() == Some(text))
     }
 
     /// Scrolls the content of the page down.
@@ -104,6 +112,15 @@ impl Shop {
     fn go(&mut self, action: Action) {
         let ctx = self.ui.ctx.clone();
         self.ui.state_mut().workspace().go(&ctx, action);
+        self.settle();
+    }
+
+    fn import(&mut self, file: PathBuf) {
+        let ctx = self.ui.ctx.clone();
+        let workspace = self.ui.state_mut().workspace();
+        workspace.view = View::Import;
+        let db = workspace.database().clone();
+        workspace.import.open(&ctx, &db, file);
         self.settle();
     }
 
@@ -576,11 +593,7 @@ fn a_file_becomes_a_collection_with_links() {
     let mut shop = Shop::new("import");
     let file = shop.dir.join("Phone Calls.csv");
     std::fs::write(&file, "customer,when,minutes\n12,2025-01-31,4\n15,2025-02-01,7\n").unwrap();
-    let ctx = shop.ui.ctx.clone();
-    let workspace = shop.ui.state_mut().workspace();
-    workspace.view = View::Import;
-    workspace.import.open(&ctx, file);
-    shop.settle();
+    shop.import(file);
     shop.click("Import 2 records");
     assert!(shop.has("Imported 2 records"));
     let query = "phone_calls | where when = \"2025-02-01\" | select customer.id";
@@ -592,11 +605,7 @@ fn a_column_of_a_file_becomes_a_choice() {
     let mut shop = Shop::new("import-choice");
     let file = shop.dir.join("bills.csv");
     std::fs::write(&file, "state,total\nsent,1\ndraft,2\nsent,3\n").unwrap();
-    let ctx = shop.ui.ctx.clone();
-    let workspace = shop.ui.state_mut().workspace();
-    workspace.view = View::Import;
-    workspace.import.open(&ctx, file);
-    shop.settle();
+    shop.import(file);
     let types: Vec<_> = shop.ui.get_all_by_role(Role::ComboBox).map(|n| n.value()).collect();
     let text = types.iter().position(|value| value.as_deref() == Some("Text"));
     shop.ui.get_all_by_role(Role::ComboBox).nth(text.unwrap()).unwrap().click();
@@ -608,6 +617,81 @@ fn a_column_of_a_file_becomes_a_choice() {
     let catalog = db.read().unwrap().catalog().clone();
     let bills = catalog.collection("bills").unwrap();
     assert_eq!(bills.fields[0].ty.to_string(), "choice [sent, draft]");
+}
+
+/// A workbook as a small shop has it: a title above the orders, prices as text, and customers by
+/// their email.
+fn shop_workbook(path: &Path) {
+    let mut book = rust_xlsxwriter::Workbook::new();
+    let people = ["Ann Lee", "Bo Chen", "Cy Diaz", "Di Evans", "Ed Fox", "Flo Garcia", "Gus Hall"];
+    let email = |name: &str| format!("{}@example.org", name[..3].trim().to_lowercase());
+    let sheet = book.add_worksheet().set_name("Clients").unwrap();
+    sheet.write_row(0, 0, ["Full name", "Email", "City"]).unwrap();
+    for (row, name) in (1..).zip(people) {
+        let city = ["Oslo", "Lima", "Kyiv"][row as usize % 3];
+        sheet.write_row(row, 0, [name, &email(name), city]).unwrap();
+    }
+    let sheet = book.add_worksheet().set_name("Bills 2026").unwrap();
+    sheet.write(0, 0, "Bills of the shop").unwrap();
+    sheet.write_row(2, 0, ["Bill No", "Client", "Total", "Paid on", "State"]).unwrap();
+    for i in 0..40_u32 {
+        let total = format!("$1,{:03}.50", i * 7);
+        let day = format!("{}.{}.2026", i % 28 + 1, i % 12 + 1);
+        let state = ["paid", "open", "late"][i as usize % 3];
+        let number = format!("B-{:03}", i + 1);
+        let client = email(people[i as usize % people.len()]);
+        sheet.write_row(3 + i, 0, [&number, &client, &total, &day, state]).unwrap();
+    }
+    let sheet = book.add_worksheet().set_name("Notes").unwrap();
+    sheet.write_column(0, 0, ["Remember", "Call the bank"]).unwrap();
+    book.save(path).unwrap();
+}
+
+#[test]
+fn an_excel_file_with_several_tabs_becomes_linked_collections() {
+    let mut shop = Shop::new("import-excel");
+    let file = shop.dir.join("shop.xlsx");
+    shop_workbook(&file);
+    shop.import(file);
+    shop.click("Notes");
+    shop.click("Import this tab");
+    shop.click("Bills 2026");
+    assert!(shop.has_input("number total"));
+    // A column of the list gets another name, and a step leaves out a part of the rows.
+    shop.click("Leave out bill_no");
+    assert!(shop.has_input("drop bill_no"));
+    shop.click("Import 47 records from 2 tabs");
+    assert!(shop.has("Imported 47 records from 2 tabs"));
+    let query = "bills_2026 | where client.full_name = \"Bo Chen\" and state = \"open\" \
+                 | agg sum(total)";
+    assert_eq!(shop.value(query), "2162");
+    assert_eq!(shop.value("bills_2026 | sort -paid_on | select paid_on | take 1"), "2026-12-24");
+}
+
+#[test]
+fn a_query_becomes_an_excel_file() {
+    let mut shop = Shop::new("export");
+    let query = "orders | where status = \"paid\" | select id, customer.name, total | take 9";
+    shop.go(Action::Query(query.into()));
+    shop.click("Export");
+    shop.ui.get_all_by_role(Role::TextInput).last().unwrap().focus();
+    shop.ui.run_steps(2);
+    shop.ui.get_all_by_role(Role::TextInput).last().unwrap().type_text("drop customer_name");
+    shop.ui.run_steps(2);
+    shop.click("Add this step");
+    assert!(shop.has_input("drop customer_name"));
+    let path = shop.dir.join("paid.xlsx");
+    std::fs::write(&path, "an earlier file").unwrap();
+    let ctx = shop.ui.ctx.clone();
+    let workspace = shop.ui.state_mut().workspace();
+    let db = workspace.database().clone();
+    workspace.export.as_mut().unwrap().start(&ctx, &db, path.clone());
+    shop.settle();
+    assert!(shop.has("Exported 9 rows to paid.xlsx"));
+    let tabs = lobster_import::read_tabs(&path).unwrap();
+    let table = tabs[0].source(1).unwrap();
+    assert_eq!((table.names.join(" "), table.rows.len()), ("id total".into(), 9));
+    assert!(!shop.dir.join("paid.xlsx.part").exists());
 }
 
 #[test]
@@ -768,15 +852,14 @@ fn take_screenshots() {
     ));
     shop.save_picture("query.png");
 
-    let file = shop.dir.join("invoices.csv");
-    let row = |i: u32| format!("{i},{},2025-03-{:02},{}.50,open\n", i * 7, i % 28 + 1, i * 13);
-    let rows: String = (1..=120).map(row).collect();
-    std::fs::write(&file, format!("number,customer,due,amount,status\n{rows}")).unwrap();
-    let ctx = shop.ui.ctx.clone();
-    shop.ui.state_mut().workspace().import.open(&ctx, file);
-    shop.ui.state_mut().workspace().view = View::Import;
-    shop.settle();
+    let file = shop.dir.join("shop.xlsx");
+    shop_workbook(&file);
+    shop.import(file);
+    shop.click("Bills 2026");
     shop.save_picture("import.png");
+    shop.go(Action::Export("orders | where status = \"paid\"".into()));
+    shop.save_picture("export.png");
+    shop.ui.state_mut().workspace().export = None;
     shop.go(Action::Browse { collection: "orders".into(), filter: "total > 100".into() });
     shop.show("orders", 7);
     shop.save_picture("records.png");

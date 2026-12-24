@@ -108,6 +108,7 @@ impl QueryView {
         // The editor must not get this key, because it would add a line.
         let run_key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
         card(ui, |ui| self.show_editor(ui, snapshot));
+        let mut action = None;
         ui.horizontal(|ui| {
             let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
             if button(ui, icon::PLAY, "Run query", Look::Main).on_hover_text(shortcut).clicked()
@@ -119,6 +120,10 @@ impl QueryView {
                 ui.spinner();
             }
             self.show_status(ui, p);
+            let is_done = matches!(self.answer, Some(Ok(_)));
+            if is_done && button(ui, icon::EXPORT, "Export", Look::Ghost).clicked() {
+                action = Some(Action::Export(self.ran.clone()));
+            }
         });
         if self.answer.is_none() && self.running.is_none() {
             self.show_examples(ui, db, snapshot);
@@ -133,7 +138,7 @@ impl QueryView {
         }
         self.show_plates(ui, db);
         let Some(Ok(result)) = &self.answer else { return None };
-        grid::result(ui, snapshot, result)
+        action.or(grid::result(ui, snapshot, result))
     }
 
     fn show_plates(&mut self, ui: &mut Ui, db: &Database) {

@@ -85,7 +85,7 @@ impl Recipe {
                 continue;
             }
             read_line(line, &mut tabs)
-                .map_err(|source| Error::Recipe { number: i + 1, source: Box::new(source) })?;
+                .map_err(|source| Error::Recipe { number: i + 1, cause: Box::new(source) })?;
         }
         if tabs.is_empty() {
             return Err(InputError::new("the recipe is empty").into());
@@ -126,7 +126,7 @@ impl Recipe {
             let records = tab().map_err(|source| match source {
                 Error::Stopped => Error::Stopped,
                 source if recipe.tab.is_empty() => source,
-                source => Error::Tab { name: recipe.tab.clone(), source: Box::new(source) },
+                source => Error::Tab { name: recipe.tab.clone(), cause: Box::new(source) },
             })?;
             imported[i] = Imported { into: recipe.into.clone(), records };
             done += records;
@@ -251,7 +251,7 @@ impl TabRecipe {
         };
         clean().map_err(|source| match self.tab.is_empty() {
             true => source,
-            false => Error::Tab { name: tab.name.clone(), source: Box::new(source) },
+            false => Error::Tab { name: tab.name.clone(), cause: Box::new(source) },
         })
     }
 

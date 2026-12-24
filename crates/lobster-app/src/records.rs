@@ -104,9 +104,9 @@ impl Records {
                 .hint_text(hint)
                 .margin(eframe::egui::Margin::symmetric(12, 8))
                 .desired_width(if narrow {
-                    (ui.available_width() - 104.0).max(120.0)
+                    (ui.available_width() - 146.0).max(120.0)
                 } else {
-                    (ui.available_width() - 400.0).max(160.0)
+                    (ui.available_width() - 452.0).max(140.0)
                 });
             let response = ui.add(input);
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -131,6 +131,10 @@ impl Records {
             };
             if edit.clicked() {
                 actions.push(Action::Query(self.query()));
+            }
+            let export = icon_button(ui, icon::EXPORT, "Export");
+            if export.on_hover_text("Excel, CSV or JSON").clicked() {
+                actions.push(Action::Export(self.query()));
             }
             if narrow {
                 return;

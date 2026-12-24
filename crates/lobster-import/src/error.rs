@@ -18,49 +18,49 @@ pub enum Error {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     /// A line of a `.jsonl` file is not valid JSON.
-    #[error("line {number}: {source}")]
+    #[error("line {number}: {cause}")]
     Line {
         /// The first line is 1.
         number: usize,
         /// The problem in the line.
-        source: serde_json::Error,
+        cause: serde_json::Error,
     },
     /// The content does not fit a table.
     #[error("{0}")]
     Content(String),
     /// The database refused a record.
-    #[error("record {number} of the file: {source}")]
+    #[error("record {number} of the file: {cause}")]
     Record {
         /// The first record is 1.
         number: usize,
         /// The reason.
-        source: lobster_core::Error,
+        cause: lobster_core::Error,
     },
     /// A step cannot change the table.
-    #[error("step {number}, `{step}`: {source}")]
+    #[error("step {number}, `{step}`: {cause}")]
     Step {
         /// The first step is 1.
         number: usize,
         /// The text of the step.
         step: String,
         /// The reason.
-        source: Box<Self>,
+        cause: Box<Self>,
     },
     /// A line of a recipe is wrong.
-    #[error("line {number} of the recipe: {source}")]
+    #[error("line {number} of the recipe: {cause}")]
     Recipe {
         /// The first line is 1.
         number: usize,
         /// The reason.
-        source: Box<Self>,
+        cause: Box<Self>,
     },
     /// A tab cannot be imported.
-    #[error("tab '{name}': {source}")]
+    #[error("tab '{name}': {cause}")]
     Tab {
         /// The name of the tab.
         name: String,
         /// The reason.
-        source: Box<Self>,
+        cause: Box<Self>,
     },
     /// The database refused the collection or the commit.
     #[error(transparent)]

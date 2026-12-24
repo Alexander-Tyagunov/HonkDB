@@ -80,7 +80,7 @@ pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> O
     action
 }
 
-fn plain(ui: &mut Ui, text: impl Into<RichText>) {
+pub fn plain(ui: &mut Ui, text: impl Into<RichText>) {
     // A click on the text must select the row.
     ui.add(Label::new(text.into()).truncate().selectable(false).sense(Sense::empty()));
 }

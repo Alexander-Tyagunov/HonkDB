@@ -23,7 +23,7 @@ impl Source {
             self.apply(step, zone).map_err(|source| Error::Step {
                 number: i + 1,
                 step: step.to_string(),
-                source: Box::new(source),
+                cause: Box::new(source),
             })?;
         }
         Ok(())
