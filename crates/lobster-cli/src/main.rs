@@ -21,6 +21,7 @@ mod shell;
 mod table;
 mod term;
 mod token;
+mod values;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

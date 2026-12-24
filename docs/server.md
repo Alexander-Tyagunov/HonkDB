@@ -106,13 +106,16 @@ A write is one transaction: the server saves all changes in the list, or none.
 ]}
 ```
 
+Decimals and amounts of money must be texts such as `"19.90"`, because many programs round a JSON number. In an
+answer, whole numbers, links and ids are texts too, and `types` has the type of each field.
+
 Add `"dry_run": true` beside `changes` to see the result before you save it. The server checks all
 rules, saves nothing, and returns each record before and after. A changed record shows only the
 fields that differ, and the computed fields are included:
 
 ```json
-{"committed": false, "dry_run": true, "records": [
-  {"collection": "products", "id": 7, "before": {"price": 19.9}, "after": {"price": 24.5}}
+{"committed": false, "dry_run": true, "types": {"products": {"price": "decimal"}}, "records": [
+  {"collection": "products", "id": "7", "before": {"price": "19.9"}, "after": {"price": "24.5"}}
 ], "more": 0}
 ```
 

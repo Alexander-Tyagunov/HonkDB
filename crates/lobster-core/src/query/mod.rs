@@ -43,7 +43,7 @@ pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
 
 use crate::database::Snapshot;
-use crate::{InputError, Result, Type, Value, Zone, write_json_text};
+use crate::{InputError, Result, Value, Zone, write_json_text};
 
 /// Limits for one query.
 #[derive(Clone, Debug)]
@@ -190,12 +190,12 @@ impl QueryResult {
         let rows = self.rows.len();
         for (i, row) in self.rows.into_iter().enumerate() {
             out.push_str(if i > 0 { ",[" } else { "[" });
-            for (i, value) in row.iter().enumerate() {
+            for (i, (value, column)) in row.iter().zip(&self.columns).enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
                 if exact {
-                    value.write_exact_json(&mut out);
+                    value.write_exact_json(&column.ty, &mut out);
                 } else {
                     value.write_json(&mut out);
                 }
@@ -235,11 +235,7 @@ pub fn write_columns(columns: &[Column], out: &mut String) {
     out.push_str("\"columns\":[");
     list(out, columns, |out, column| write_json_text(&column.name, out));
     out.push_str("],\"types\":[");
-    list(out, columns, |out, column| match &column.ty {
-        // `describe` has the list, which can be long.
-        Type::Choice(_) => out.push_str("\"choice\""),
-        ty => write_json_text(&ty.to_string(), out),
-    });
+    list(out, columns, |out, column| write_json_text(&column.ty.short_name(), out));
     out.push(']');
 }
 

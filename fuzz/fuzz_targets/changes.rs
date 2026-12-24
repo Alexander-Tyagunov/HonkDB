@@ -12,6 +12,8 @@ mod changes;
 
 #[path = "../../crates/lobster-cli/src/history.rs"]
 mod history;
+#[path = "../../crates/lobster-cli/src/values.rs"]
+mod values;
 
 #[path = "../memory.rs"]
 mod memory;

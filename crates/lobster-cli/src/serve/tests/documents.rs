@@ -33,13 +33,13 @@ async fn write(server: &Server, body: &Json) -> Json {
 async fn shop(has_users: bool) -> (Server, Json) {
     let server = Server::start().await;
     let mut collections = vec![
-        ("products", "name string, price decimal", json!({ "name": "Desk", "price": 19.9 })),
-        ("orders", "total decimal, status string, owner string", json!({ "total": 120 })),
+        ("products", "name string, price decimal", json!({ "name": "Desk", "price": "19.9" })),
+        ("orders", "total decimal, status string, owner string", json!({ "total": "120" })),
         (
             "bills",
             "number string, status choice [draft, sent, paid], total decimal, issued date, \
              due date, scan file",
-            json!({ "status": "draft", "total": 5, "scan": { "name": "a.txt", "text": "a" } }),
+            json!({ "status": "draft", "total": "5", "scan": { "name": "a.txt", "text": "a" } }),
         ),
         ("budgets", "customer int, month date", json!({})),
     ];
@@ -60,7 +60,8 @@ async fn shop(has_users: bool) -> (Server, Json) {
         changes.extend(vec![insert; 9]);
     }
     write(&server, &json!({ "changes": changes })).await;
-    let pay = json!({ "op": "update", "collection": "orders", "id": 7, "record": { "total": 9 } });
+    let pay =
+        json!({ "op": "update", "collection": "orders", "id": 7, "record": { "total": "9" } });
     let change = write(&server, &json!({ "changes": [pay] })).await["change"].clone();
     assert!(change.is_u64(), "{change}");
     (server, change)
