@@ -16,6 +16,9 @@
 //! # }
 //! ```
 
+#![cfg_attr(test, allow(clippy::duplicate_mod, reason = "tests share the helpers of the store"))]
+
+mod answers;
 mod appointment;
 mod base64;
 mod catalog;
@@ -34,6 +37,7 @@ mod file;
 mod history;
 mod history_read;
 mod keys;
+mod links;
 mod money;
 mod numbers;
 mod pattern;
@@ -50,6 +54,9 @@ mod schedules;
 mod seen;
 mod sha256;
 mod shared;
+#[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
 mod time;
 mod together;
 mod triggers;
@@ -59,6 +66,7 @@ mod value;
 mod writer;
 mod zone;
 
+pub use answers::{Known, RequestKey, SavedAnswer};
 pub use appointment::Appointment;
 pub use base64::encode_base64;
 pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
@@ -73,6 +81,7 @@ pub use dry_run::FullRecord;
 pub use error::{Error, ErrorCode, InputError, Result};
 pub use file::{File, MAX_FILE, write_copy};
 pub use history::{ChangeInfo, History, RecordChange, State};
+pub use links::BrokenLink;
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
 pub use pattern::{Fit, Part, Pattern};

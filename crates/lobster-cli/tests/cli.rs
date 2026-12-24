@@ -6,19 +6,12 @@ mod common;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use common::directory;
 use serde_json::{Value, json};
-
-/// An empty directory for one test.
-fn directory(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).unwrap();
-    path
-}
 
 fn lobster(dir: &Path, args: &[&str]) -> String {
     let output = common::lobster().current_dir(dir).args(args).output().unwrap();
@@ -294,7 +287,6 @@ fn the_owner_sets_changes_and_removes_a_trigger() {
     let remove = ["trigger", "a.lobster", "notes", "one", "--remove"];
     assert_eq!(lobster(&dir, &remove), "");
     assert!(refused(&dir, &remove).contains("has no trigger 'one'"));
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -310,7 +302,6 @@ fn the_owner_sets_tries_and_removes_a_scheduled_action() {
     let remove = ["schedule", "a.lobster", "clean", "--remove"];
     assert_eq!(lobster(&dir, &remove), "");
     assert!(refused(&dir, &remove).contains("no scheduled action 'clean'"));
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -341,7 +332,6 @@ fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
     assert!(lobster(&dir, &token).contains("lob_"));
     assert!(lobster(&dir, &["token", "list", "a.lobster"]).contains("own"));
     assert_eq!(lobster(&dir, &["role", "a.lobster", "own", "--remove"]), "");
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {

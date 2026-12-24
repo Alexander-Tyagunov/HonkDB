@@ -8,7 +8,7 @@
 //! them: the first id and the number of ids. The tree `created/<collection>` finds the run of a
 //! record. A run has only ids that no record had before, so two runs never have the same id.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -129,8 +129,12 @@ pub(crate) struct OpenChange {
     /// The schema before the change of a client that must not change what a role shows.
     pub(crate) guarded: Option<Box<Catalog>>,
     pub(crate) links: Vec<WrittenLink>,
+    /// The fields of the record that the client writes now whose links can go to its new records.
+    pub(crate) own_links: Vec<usize>,
     /// For a collection: the first id of the records that this change added.
     pub(crate) added_from: BTreeMap<usize, u64>,
+    /// The number of the collection and the id of each record that this change purged.
+    pub(crate) purged: BTreeSet<(u32, u64)>,
     pub(crate) schema: bool,
     records: u64,
     pub(crate) log: Option<Log>,

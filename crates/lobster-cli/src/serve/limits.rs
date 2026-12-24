@@ -246,6 +246,11 @@ impl Limits {
         }
     }
 
+    /// The most that one token can take of [`Kind::Open`], in bytes. More would wait without an end.
+    pub fn most_open(&self) -> usize {
+        self.rooms[Kind::Open as usize].share * KIB
+    }
+
     /// Finds what this token uses now. `hash` is the one of the token.
     pub fn user(&self, hash: &str, is_admin: bool) -> Arc<User> {
         let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);

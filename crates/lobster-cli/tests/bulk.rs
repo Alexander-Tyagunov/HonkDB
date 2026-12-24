@@ -1,4 +1,4 @@
-//! Loads into the real server: a crash in the middle, and on request the memory and the time.
+//! Writes to the real server: a crash in the middle, and on request the memory and the time.
 //!
 //! ```bash
 //! BULK_MEMORY=1024 cargo test --release -p lobster-cli --test bulk -- --ignored --nocapture
@@ -11,10 +11,12 @@ mod common;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
+
+use common::{Server, TestDir};
 
 fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
     let output = common::lobster().args(command).arg(db).args(args).output().unwrap();
@@ -23,18 +25,16 @@ fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
 }
 
 /// A new database with one collection, and a token that can write.
-fn new_db(name: &str) -> (PathBuf, PathBuf, String) {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bulk-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+fn new_db(name: &str) -> (TestDir, PathBuf, String) {
+    let dir = common::directory(&format!("bulk-{name}"));
     let db = dir.join("shop.lobster");
     lobster(&["new"], &db, &[]);
     let token = lobster(&["token", "add"], &db, &["load", "--role", "admin"]);
     (dir, db, token.trim().to_owned())
 }
 
-fn start(db: &Path, args: &[&str]) -> (Child, String) {
-    let mut server = common::lobster()
+fn start(db: &Path, args: &[&str]) -> (Server, String) {
+    let child = common::lobster()
         .arg("serve")
         .arg(db)
         .args(["--listen", "127.0.0.1:0"])
@@ -42,6 +42,7 @@ fn start(db: &Path, args: &[&str]) -> (Child, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut server = Server(child);
     let mut log = BufReader::new(server.stderr.take().unwrap()).lines();
     let address = loop {
         let line = log.next().unwrap().unwrap();
@@ -55,9 +56,14 @@ fn start(db: &Path, args: &[&str]) -> (Child, String) {
 
 /// Returns the answer, or `None` when the server went away.
 fn send(address: &str, token: &str, method: &str, path: &str, body: &str) -> Option<String> {
+    send_with(address, token, &format!("{method} {path}"), "", body)
+}
+
+/// The same with more headers.
+fn send_with(address: &str, token: &str, to: &str, more: &str, body: &str) -> Option<String> {
     let mut stream = TcpStream::connect(address).ok()?;
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n\
+        "{to} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n{more}\
          Connection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
@@ -92,7 +98,7 @@ fn count(db: &Path) -> usize {
 #[test]
 fn a_crash_leaves_all_of_a_load_or_nothing() {
     const LINES: usize = 20_000;
-    let (dir, db, token) = new_db("crash");
+    let (_dir, db, token) = new_db("crash");
     let (mut server, mut address) = start(&db, &[]);
     add_collection(&address, &token);
     let body = "{}\n".to_owned() + &(0..LINES).map(line).collect::<String>();
@@ -119,7 +125,69 @@ fn a_crash_leaves_all_of_a_load_or_nothing() {
     }
     server.kill().unwrap();
     server.wait().unwrap();
-    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The server stops at different times of a write, also between the commit and the answer. The client
+/// sends the write again with the same key, and it must be there one time.
+#[test]
+fn a_write_with_a_key_survives_a_crash_one_time() {
+    /// So many records make the write long enough to stop it in the middle.
+    const LINES: usize = 500;
+    /// The most rounds until there are enough kills in the middle.
+    const MOST: usize = 120;
+    let (_dir, db, token) = new_db("key");
+    let (mut server, mut address) = start(&db, &[]);
+    add_collection(&address, &token);
+    let mut time = Duration::ZERO;
+    // The kills before the first page of the write, those in the middle, and those after the answer.
+    let mut seen = [0; 3];
+    for round in 0..MOST {
+        if round >= 24 && seen[1] >= 3 {
+            break;
+        }
+        let key = format!("Idempotency-Key: a-key-only-for-this-test-{round}\r\n");
+        let lines: Vec<_> = (0..LINES).map(|i| line(round * LINES + i)).collect();
+        let (to, body) = if round % 2 == 0 {
+            ("POST /v1/write", format!(r#"{{"changes":[{}]}}"#, lines.join(",")))
+        } else {
+            ("POST /v1/load", format!("{{}}\n{}", lines.concat()))
+        };
+        let before = fs::read(&db).unwrap();
+        let first = thread::scope(|scope| {
+            let begin = Instant::now();
+            let client = scope.spawn(|| send_with(&address, &token, to, &key, &body));
+            // The first two rounds wait for the answer, so their writes are there in any case.
+            let answer = if round < 2 {
+                let answer = client.join().unwrap();
+                time = begin.elapsed();
+                answer
+            } else {
+                thread::sleep(time * (round as u32 % 24) / 20);
+                server.kill().unwrap();
+                client.join().unwrap()
+            };
+            let _ = server.kill();
+            server.wait().unwrap();
+            answer
+        });
+        let is_answered = first.is_some_and(|answer| answer.contains("\"committed\":true"));
+        let has_begun = fs::read(&db).unwrap() != before;
+        (server, address) = start(&db, &[]);
+        let answer = send_with(&address, &token, to, &key, &body).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "round {round}: {answer}");
+        let is_replay = answer.to_lowercase().contains("lobster-replayed: yes");
+        assert!(is_replay || !is_answered, "round {round}: {answer}");
+        seen[if is_answered { 2 } else { usize::from(has_begun) }] += 1;
+        server.kill().unwrap();
+        server.wait().unwrap();
+        lobster(&["check"], &db, &[]);
+        assert_eq!(count(&db), (round + 1) * LINES, "round {round}, a replay: {is_replay}");
+        (server, address) = start(&db, &[]);
+    }
+    println!("kills before, in and after the write: {seen:?}");
+    assert!(seen[1] >= 3, "too few kills in the middle of a write: {seen:?}");
+    server.kill().unwrap();
+    server.wait().unwrap();
 }
 
 /// The memory that the server uses now, in MiB.
@@ -135,7 +203,7 @@ fn memory(id: u32) -> u64 {
 #[ignore = "it is a measurement"]
 fn refused_queries_do_not_fill_the_memory() {
     let number = env::var("BULK_REFUSED").map_or(1000, |text| text.parse::<usize>().unwrap());
-    let (dir, db, token) = new_db("refused");
+    let (_dir, db, token) = new_db("refused");
     let (mut server, address) = start(&db, &["--memory", "256"]);
     add_collection(&address, &token);
     let values = "1,".repeat(49_900 - 1) + "1";
@@ -155,7 +223,6 @@ fn refused_queries_do_not_fill_the_memory() {
     }
     server.kill().unwrap();
     server.wait().unwrap();
-    fs::remove_dir_all(dir).unwrap();
 }
 
 /// Shows the memory and the time of the largest load. `BULK_TOKENS` tokens send one each. While it
@@ -166,7 +233,7 @@ fn the_largest_load_stays_in_its_memory() {
     let number = |name: &str, usual: usize| {
         env::var(name).map_or(usual, |text| text.parse::<usize>().unwrap())
     };
-    let (dir, db, token) = new_db("memory");
+    let (_dir, db, token) = new_db("memory");
     let tokens: Vec<_> = (0..number("BULK_TOKENS", 1))
         .map(|n| lobster(&["token", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
         .collect();
@@ -226,5 +293,4 @@ fn the_largest_load_stays_in_its_memory() {
     });
     server.kill().unwrap();
     server.wait().unwrap();
-    fs::remove_dir_all(dir).unwrap();
 }

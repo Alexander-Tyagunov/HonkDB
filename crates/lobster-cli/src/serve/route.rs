@@ -111,6 +111,8 @@ pub struct Extra {
     /// The time for the header `Retry-After`.
     pub wait: Option<Duration>,
     pub memory: Memory,
+    /// It is the answer to an earlier try of the same write.
+    pub is_replay: bool,
     /// The body of an export, in place of `body`.
     pub lines: Option<Lines>,
 }

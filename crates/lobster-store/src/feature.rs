@@ -41,6 +41,10 @@ pub enum Feature {
     Schedules,
     /// Clients that see only some records.
     Roles,
+    /// Answers to writes that a client can repeat.
+    SavedAnswers,
+    /// Saved rules with a number such as `1e-7`, which release 0.1.0 cannot read.
+    QueryExponents,
     /// Rules, computed fields or roles with a pattern for a text.
     Patterns,
     /// All pages are encrypted. Only the envelope of such a file has this feature, see
@@ -49,7 +53,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 19] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -65,6 +69,8 @@ impl Feature {
         Self::Triggers,
         Self::Schedules,
         Self::Roles,
+        Self::SavedAnswers,
+        Self::QueryExponents,
         Self::Patterns,
         Self::Encryption,
     ];
@@ -87,6 +93,8 @@ impl Feature {
             Self::Triggers => "triggers",
             Self::Schedules => "schedules",
             Self::Roles => "roles",
+            Self::SavedAnswers => "saved_answers",
+            Self::QueryExponents => "query_exponents",
             Self::Patterns => "patterns",
             Self::Encryption => "encryption",
         }

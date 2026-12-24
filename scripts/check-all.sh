@@ -46,6 +46,9 @@ speed() {
 }
 
 fuzz() {
+    # Random bytes never become a database, so this target starts with real files.
+    mkdir -p fuzz/corpus/file
+    cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/
     for file in fuzz/fuzz_targets/*.rs; do
         target=$(basename "$file" .rs)
         cargo +nightly fuzz run "$target" -- "-max_total_time=${FUZZ_SECONDS:-60}" \

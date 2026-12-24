@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-cli", "crates/lobster-app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -42,7 +42,8 @@ rmcp = { version = "3", default-features = false, features = ["server", "transpo
 rust_xlsxwriter = { version = "0.107", default-features = false, features = ["streaming"] }
 rustyline = "19"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# Without `float_roundtrip`, a float can come back with another last digit.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 thiserror = "2"
 zeroize = "1"
 zip = { version = "9.1", default-features = false, features = ["deflate"] }

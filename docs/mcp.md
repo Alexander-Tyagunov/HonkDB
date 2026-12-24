@@ -59,6 +59,21 @@ Give an agent the smallest right that is sufficient:
 `write` with `{"op": "undo", "change": 12}` takes a change back. [History and undo](server.md#history-and-undo) has the
 rules.
 
+### Change a record only when it is still the same
+
+Between the query of an agent and its `write`, another client can change the record. With `expected`, an `update` or a
+`delete` has the values that the agent read:
+
+```json
+{"changes": [{"op": "update", "collection": "bills", "id": "7", "expected": {"status": "sent", "total": "24.50"},
+              "record": {"status": "paid"}}]}
+```
+
+When one of these values is different now, nothing is saved, and the error has the code `record_changed`. The agent
+reads the record again and decides. The error does not have the new values. A record that the client cannot see gets the
+same error as one that does not exist: `record_not_found`. This part is a draft, and
+[the HTTP API](api/README.md#a-change-only-when-the-record-is-still-the-same) has all its rules.
+
 ## Values in a query
 
 An agent must not write a value from a record, a file or a person into the text of a query. The text has a name such as

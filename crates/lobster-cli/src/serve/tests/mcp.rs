@@ -277,6 +277,52 @@ async fn a_saved_write_tells_nothing_about_hidden_values() {
     assert!(found >= 18, "only {found} queries had rows");
 }
 
+/// With `expected`, a client asks if a record has some values. For a hidden record, the answer must be
+/// the one for a record that does not exist, also when the values are right.
+#[tokio::test(flavor = "multi_thread")]
+async fn expected_values_tell_nothing_about_a_hidden_record() {
+    let (server, token) = shop("write orders where owner = me()", "2222222").await;
+    let try_one = async |id: &str, op: &str, expected: &Json, is_dry: bool| {
+        let mut change =
+            json!({ "op": op, "collection": "orders", "id": id, "expected": expected });
+        if op == "update" {
+            change["record"] = json!({ "note": "new" });
+        }
+        let args = json!({ "changes": [change], "dry_run": is_dry });
+        ask_all(&server, &token, "write", &args).await
+    };
+    // The client can compare its own record, and the error does not have the value.
+    let same = try_one("1", "update", &json!({ "total": "5" }), true).await;
+    assert!(same.contains("committed"), "{same}");
+    let changed = try_one("1", "update", &json!({ "total": "6" }), true).await;
+    assert!(changed.contains("record_changed") && changed.contains("change 1:"), "{changed}");
+    assert!(!changed.contains("mine") && !changed.contains("total"), "{changed}");
+
+    // Record 2 has the total 7 and the owner bob. There is no record 99.
+    for expected in [
+        json!({ "total": "7" }),
+        json!({ "total": "8" }),
+        json!({ "owner": "bob" }),
+        json!({ "total": "x" }),
+        json!({ "nothing": "1" }),
+        json!({}),
+    ] {
+        for (op, is_dry) in
+            [("update", true), ("update", false), ("delete", true), ("delete", false)]
+        {
+            let hidden = try_one("2", op, &expected, is_dry).await;
+            let missing = try_one("99", op, &expected, is_dry).await;
+            assert!(missing.contains("record_not_found"), "{op} {expected}: {missing}");
+            // The error repeats the id that the client sent.
+            let missing = missing.replace("record 99", "record 2");
+            assert_eq!(hidden, missing, "{op} {expected}");
+        }
+    }
+    let sum = server.db.query("orders | agg sum(total)", &QueryOptions::default()).unwrap();
+    assert_eq!(sum.rows[0][0].to_string(), "12");
+    server.stop().await;
+}
+
 /// The complete answer to a request, with the head.
 async fn raw(server: &Server, text: &str) -> String {
     let mut stream = server.connect().await;

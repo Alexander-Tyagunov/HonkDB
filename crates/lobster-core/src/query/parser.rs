@@ -511,10 +511,11 @@ fn balanced(op: BinaryOp, mut all: Vec<Expr>) -> Expr {
 }
 
 fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
-    let value = if digits.contains('.') {
-        // More than nine digits after the point do not fit a decimal.
+    let value = if digits.contains(['.', 'e', 'E']) {
+        // A decimal has no exponent, and at most nine digits after the point.
         let exact = digits.parse().ok().map(Value::Decimal);
-        exact.or_else(|| digits.parse().ok().map(Value::Float))
+        let float = || digits.parse().ok().filter(|v: &f64| v.is_finite()).map(Value::Float);
+        exact.or_else(float)
     } else {
         digits.parse().ok().map(Value::Int)
     };

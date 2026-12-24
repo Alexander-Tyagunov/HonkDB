@@ -32,6 +32,7 @@ impl Code {
     pub const RESULT_TOO_LARGE: Self = Self("result_too_large", StatusCode::UNPROCESSABLE_ENTITY);
     pub const RATE_LIMITED: Self = Self("rate_limited", StatusCode::TOO_MANY_REQUESTS);
     pub const BACKUP_RUNNING: Self = Self("backup_running", StatusCode::CONFLICT);
+    pub const KEY_REUSED: Self = Self("key_reused", StatusCode::CONFLICT);
     pub const NO_BACKUP_DIR: Self = Self("no_backup_dir", StatusCode::CONFLICT);
     pub const DISK_FULL: Self = Self("disk_full", StatusCode::INSUFFICIENT_STORAGE);
     pub const INTERNAL: Self = Self("internal", StatusCode::INTERNAL_SERVER_ERROR);

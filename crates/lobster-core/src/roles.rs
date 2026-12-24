@@ -211,8 +211,9 @@ impl Snapshot {
     }
 }
 
-/// A link that a client with a role wrote: the collection, the record, the field and the target.
-pub(crate) type WrittenLink = (usize, u64, usize, u64);
+/// A link that a client with a role wrote: the collection, the record, the field, the target, and if it
+/// is one of `own_links`.
+pub(crate) type WrittenLink = (usize, u64, usize, u64, bool);
 
 impl Writer<'_> {
     /// Replaces all roles. A client with a role that is gone can do nothing.
@@ -301,7 +302,8 @@ impl Writer<'_> {
                 let hint = format!("it is a link to {target}, which the role cannot read");
                 return Err(InputError::new(error).code(ErrorCode::NotAllowed).hint(hint).into());
             }
-            self.change.links.push((c, id, f, *to as u64));
+            let is_own = self.change.own_links.contains(&f);
+            self.change.links.push((c, id, f, *to as u64, is_own));
         }
         Ok(())
     }
@@ -374,12 +376,13 @@ impl Writer<'_> {
         if self.change.schema {
             self.refuse_role("change the schema")?;
         }
-        for (c, id, f, to) in std::mem::take(&mut self.change.links) {
+        for (c, id, f, to, is_own) in std::mem::take(&mut self.change.links) {
             let from = &self.catalog.collections[c];
             let Type::Link(target) = &from.fields[f].ty else { continue };
             let t = self.catalog.position(target)?;
-            if self.is_added(t, to) || self.is_hidden(t, to)? {
-                return Err(self.missing_link(c, id, target, to).into());
+            if (!is_own && self.is_added(t, to)) || self.is_hidden(t, to)? {
+                let error = self.missing_link(c, id, target, to);
+                return Err(error.link(self.broken_link(c, id, f, to)).into());
             }
         }
         Ok(())

@@ -4,18 +4,23 @@ use std::path::PathBuf;
 
 use lobster_core::{Database, Error, QueryOptions, QueryResult};
 
+#[path = "../../../test_dir.rs"]
+mod test_dir;
+
+use test_dir::TestDir;
+
 /// A new database in a private directory. Drop removes the directory.
 pub struct TestDb {
-    dir: PathBuf,
     pub db: Database,
+    /// The last one, because Windows removes no open file.
+    dir: TestDir,
 }
 
 impl TestDb {
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("lobster-core-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("core-{name}"));
         let db = Database::create(dir.join("test.lobster")).unwrap();
-        Self { dir, db }
+        Self { db, dir }
     }
 
     #[allow(dead_code, reason = "not all test files use it")]
@@ -41,11 +46,5 @@ impl TestDb {
             Err(Error::Input(error)) => error.to_string(),
             other => panic!("{text}: {other:?}"),
         }
-    }
-}
-
-impl Drop for TestDb {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
