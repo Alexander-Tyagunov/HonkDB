@@ -148,10 +148,28 @@ impl Tab {
         }
     }
 
+    /// The number of rows in the file, with the names and with empty rows.
+    pub fn len(&self) -> usize {
+        match &self.content {
+            Content::Cells { rows, .. } => rows.len(),
+            Content::Records(source) => source.rows.len(),
+        }
+    }
+
+    /// Returns `true` when there is no row.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Makes a table. The row with the number `header` has the names, and the data starts below.
     pub fn source(&self, header: usize) -> Result<Source> {
+        self.start(header, usize::MAX)
+    }
+
+    /// Makes a table with at most `most` rows, for a preview.
+    pub(crate) fn start(&self, header: usize, most: usize) -> Result<Source> {
         let (rows, text_only) = match &self.content {
-            Content::Records(source) => return Ok(source.clone()),
+            Content::Records(source) => return Ok(source.start(most)),
             Content::Cells { rows, text_only } => (rows, *text_only),
         };
         let first = header.checked_sub(1).and_then(|i| rows.get(i));
@@ -159,6 +177,7 @@ impl Tab {
             return Err(Error::Content(format!("row {header} has no names")));
         };
         let data = &rows[header..];
+        let data = &data[..data.len().min(most)];
         let width = if text_only {
             let numbers = data.iter().enumerate().map(|(i, row)| (header + i + 1, row));
             for (number, row) in numbers {

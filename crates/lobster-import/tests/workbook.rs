@@ -323,3 +323,10 @@ fn an_old_excel_file_can_be_read() {
     import(&db, &tabs, "into sales").unwrap();
     assert_eq!(query(&db, "sales | select day, total"), ["2025-12-09 12.5"]);
 }
+
+#[test]
+fn a_column_with_two_index_lines_has_one_index() {
+    let recipe = Recipe::read("index a\nindex b, a\ninto c").unwrap();
+    assert_eq!(recipe.to_string(), "index a, b\ninto c\n");
+    assert_eq!(Recipe::read(&recipe.to_string()).unwrap(), recipe);
+}

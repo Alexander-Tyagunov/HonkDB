@@ -91,7 +91,9 @@ impl Recipe {
             return Err(InputError::new("the recipe is empty").into());
         }
         if let Some(tab) = tabs.iter().find(|tab| tab.into.is_empty()) {
-            let error = format!("the tab '{}' has no collection", tab.tab);
+            let name =
+                if tab.tab.is_empty() { "file".into() } else { format!("tab '{}'", tab.tab) };
+            let error = format!("the {name} has no collection");
             return Err(InputError::new(error).hint("add a line: into orders").into());
         }
         Ok(Self { tabs })
@@ -123,6 +125,7 @@ impl Recipe {
             let mut tab = || recipe.fill(&mut writer, table, &mut keys, &mut progress);
             let records = tab().map_err(|source| match source {
                 Error::Stopped => Error::Stopped,
+                source if recipe.tab.is_empty() => source,
                 source => Error::Tab { name: recipe.tab.clone(), source: Box::new(source) },
             })?;
             imported[i] = Imported { into: recipe.into.clone(), records };
@@ -188,7 +191,14 @@ fn read_line(line: &str, tabs: &mut Vec<TabRecipe>) -> Result<()> {
             tab.header = Some(number.ok_or_else(|| InputError::new("header needs a row number"))?);
         }
         "into" => tab.into = words.column()?,
-        "index" => tab.indexes.extend(words.columns()?),
+        "index" => {
+            for column in words.columns()? {
+                // Two lines can name the same column.
+                if !tab.indexes.contains(&column) {
+                    tab.indexes.push(column);
+                }
+            }
+        }
         "update" => {
             words.expect("by")?;
             tab.update_by = Some(words.column()?);
@@ -228,13 +238,21 @@ impl TabRecipe {
 
     /// Reads the tab and applies the steps.
     pub fn table(&self, tabs: &[Tab], zone: Zone) -> Result<Source> {
+        self.preview(tabs, zone, usize::MAX)
+    }
+
+    /// Reads at most `most` rows of the tab, and applies the steps to them.
+    pub fn preview(&self, tabs: &[Tab], zone: Zone, most: usize) -> Result<Source> {
         let tab = self.find(tabs)?;
         let clean = || {
-            let mut source = tab.source(self.header.unwrap_or(tab.header))?;
+            let mut source = tab.start(self.header.unwrap_or(tab.header), most)?;
             source.clean(&self.steps, zone)?;
             Ok(source)
         };
-        clean().map_err(|source| Error::Tab { name: tab.name.clone(), source: Box::new(source) })
+        clean().map_err(|source| match self.tab.is_empty() {
+            true => source,
+            false => Error::Tab { name: tab.name.clone(), source: Box::new(source) },
+        })
     }
 
     /// Writes the table, and returns the number of records.

@@ -95,6 +95,17 @@ impl Source {
         })
     }
 
+    /// A table with only the first rows.
+    pub(crate) fn start(&self, most: usize) -> Self {
+        let rows = &self.rows[..self.rows.len().min(most)];
+        Self {
+            names: self.names.clone(),
+            rows: rows.to_vec(),
+            types: self.types.clone(),
+            text_only: self.text_only,
+        }
+    }
+
     /// A table with only one of the columns.
     pub(crate) fn clone_column(&self, name: &str) -> Result<Self> {
         let column = self.column(name)?;

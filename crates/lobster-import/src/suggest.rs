@@ -75,6 +75,10 @@ pub fn suggest(tabs: &[Tab], catalog: &Catalog) -> Result<Suggestion> {
         }
     }
     remove_circles(&mut suggestion.recipe);
+    if let ([_], [recipe]) = (tabs, &mut suggestion.recipe.tabs[..]) {
+        // The file of the next month has another name.
+        recipe.tab.clear();
+    }
     // A column with few different texts can be a link, so the choices come after the links.
     for (tab, table) in suggestion.recipe.tabs.iter_mut().zip(&tables) {
         if catalog.collection(&tab.into).is_ok() {
