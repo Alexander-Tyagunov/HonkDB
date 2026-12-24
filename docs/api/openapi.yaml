@@ -210,10 +210,11 @@ paths:
         content:
           application/x-ndjson:
             schema:
-              description: The first line is a LoadHead, and each other line is a RecordChange.
+              description: The first line is a LoadHead, and each other line is a RecordChange or a LabeledInsert.
               oneOf:
                 - $ref: "#/components/schemas/LoadHead"
                 - $ref: "#/components/schemas/RecordChange"
+                - $ref: "#/components/schemas/LabeledInsert"
       responses:
         "200":
           description: The records are on the disk, or the dry run found no problem
@@ -705,6 +706,30 @@ components:
       properties:
         dry_run: { type: boolean, default: false }
         reason: { type: string }
+        create:
+          description: >-
+            A new collection in the transaction of the load, with the members of the operation create_collection. No server has it
+            until /v1/info has load_create.
+          x-state: draft
+          type: object
+          required: [collection, fields]
+    LoadLabel:
+      description: A name for a new record, only in this load. No server has it until /v1/info has load_refs.
+      x-state: draft
+      type: string
+      pattern: "^[A-Za-z0-9_-]{1,64}$"
+    LabeledInsert:
+      x-state: draft
+      type: object
+      additionalProperties: false
+      required: [op, collection, ref, record]
+      properties:
+        op: { const: insert }
+        collection: { type: string }
+        ref: { $ref: "#/components/schemas/LoadLabel" }
+        record:
+          description: "A link can be {\"ref\": \"LABEL\"} with a label of an earlier line. This is also so in an update."
+          $ref: "#/components/schemas/Record"
     Loaded:
       type: object
       required: [committed, inserted, updated, deleted]
@@ -715,6 +740,11 @@ components:
         inserted: { $ref: "#/components/schemas/Count" }
         updated: { $ref: "#/components/schemas/Count" }
         deleted: { $ref: "#/components/schemas/Count" }
+        refs:
+          description: The id of each label. Never in a dry run.
+          x-state: draft
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/AnswerId" }
     HistoryRequest:
       type: object
       additionalProperties: false

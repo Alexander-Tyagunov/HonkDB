@@ -479,6 +479,42 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 - The answer is `{"committed": true, "change": 41, "inserted": 1000, "updated": 0, "deleted": 0}`. It has no ids. If you need them, send your own `id`
   in each record.
 
+### A new collection and labels in a load
+
+**This part is a draft, and no server has it yet.** A server that has it says so with `"load_create": true` and `"load_refs": true` in
+`/v1/info`. Another server refuses these members with `400`, and saves nothing.
+
+**A new collection.** The first line can have `create`, with the members of the operation `create_collection`:
+
+```
+{"reason": "import of May", "create": {"collection": "customers", "fields": [{"name": "name", "type": "string"}, {"name": "referrer", "type": "link customers"}]}}
+```
+
+- The server makes the collection in the transaction of the load. When the load fails, or in a dry run, there is no new collection.
+- It needs the same right as `create_collection` in `/v1/write`: the role `write` or `admin`, and with `--can` the operation `schema`. The inserts need `insert` too.
+- A token with a role of the database gets `403 not_allowed`. The server looks at this right before it reads the definition, so the answer does
+  not tell if a collection with this name exists.
+- A load can create one collection. The first line has at most 1 MiB, and its bytes and values count for the limits of the load.
+- The errors are those of `create_collection`, with the `position` 1. A name that is taken is an error, and the load does not change the old collection.
+
+**Labels.** An `insert` can have `ref` with a label. A link to this new record is `{"ref": "LABEL"}` in place of an id:
+
+```
+{"op": "insert", "collection": "customers", "ref": "t1", "record": {"name": "Ada"}}
+{"op": "insert", "collection": "customers", "ref": "t2", "record": {"name": "Bo", "referrer": {"ref": "t1"}}}
+```
+
+- The server chooses the id. An insert with `ref` and `id` is `400 invalid_input`.
+- A label has 1 to 64 of the characters `A-Z`, `a-z`, `0-9`, `_` and `-`. It is valid only in this load. A load has at most 100,000 labels.
+- A label can be only in a field with the type `link`, in an `insert` or an `update`. The record of the label must be in an **earlier** line. In a field with
+  the type `json`, `{"ref": "t1"}` is a normal value.
+- These are `400 invalid_input` with only the `position` of the line: a label that is there two times, one that no earlier line has, and one of
+  another collection than the link. The error does not repeat the label, and no label goes to a log.
+- The answer to a saved load has `refs`, with the id of each label: `"refs": {"t1": "981", "t2": "982"}`. A label of a record that the token cannot
+  read is not in it.
+- A dry run has no `refs`, for each token. For a token with a role of the database, no error and no answer of a load has the id of a record that was
+  not saved, and an id that the client guesses gives the same error as a record that does not exist.
+
 `POST /v1/export` takes `query`, `params` and `zone`, with the same rules and rights as `/v1/query`: `as of` needs the role `write`. It gives all rows as NDJSON from one snapshot:
 
 ```
