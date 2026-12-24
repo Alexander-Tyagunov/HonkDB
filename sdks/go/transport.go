@@ -45,7 +45,7 @@ func newTransport(scheme, host, token string, set settings) *transport {
 		set:       set,
 		http: &http.Transport{
 			// No Proxy: a variable of the environment must not send data to another computer.
-			DialContext:         newDialer(set.connect, scheme == "http").DialContext,
+			DialContext:         newDialer(set.connect, scheme == "http"),
 			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: set.roots},
 			TLSHandshakeTimeout: set.connect,
 			// An empty map turns HTTP/2 off. The server has only HTTP/1.1.

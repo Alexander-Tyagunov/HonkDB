@@ -30,8 +30,9 @@ for _, row := range result.Rows {
 }
 ```
 
-Plain `http` works only for `127.0.0.0/8`, `::1` and `localhost`. Each other server needs `https`. For a private
-certificate, give its authority to `WithRootCAs`. No option turns the check of a certificate off.
+Plain `http` works only for `127.0.0.0/8` and `[::1]`. The name `localhost` is always `127.0.0.1` there. Each other
+server needs `https`. For a private certificate, give its authority to `WithRootCAs`. No option turns the check of a
+certificate off.
 
 `result.Records()` gives maps from the name of a column to its value. `result.Stats.Truncated` is true when the limit
 of rows removed some. Decimal and money values have the type `Decimal`, which is exact.

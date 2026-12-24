@@ -97,7 +97,7 @@ func WithRootCAs(pem []byte) Option {
 }
 
 // New makes a client. It does not connect yet. The address is https://HOST[:PORT], or http:// with
-// 127.0.0.1, [::1] or localhost.
+// 127.0.0.1 or [::1]. The name localhost is 127.0.0.1.
 func New(address, token string, options ...Option) (*Client, error) {
 	scheme, host, err := parseAddress(address)
 	if err != nil {

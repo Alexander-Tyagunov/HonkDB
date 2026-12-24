@@ -79,20 +79,26 @@ func isLoopbackHost(name string) bool {
 	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.IsLoopback()
 }
 
-// newDialer makes connections. With onlyLoopback, it looks at each address after the name lookup and
-// before the connection, so a changed localhost cannot send a token to another computer.
-func newDialer(timeout time.Duration, onlyLoopback bool) *net.Dialer {
+// newDialer returns the function that makes connections. With onlyLoopback, localhost is 127.0.0.1 without
+// a lookup of the name, and each address is checked before the connection.
+func newDialer(timeout time.Duration, onlyLoopback bool) func(context.Context, string, string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: keepAliveProbe}
-	if onlyLoopback {
-		dialer.ControlContext = func(_ context.Context, _, address string, _ syscall.RawConn) error {
-			to, err := netip.ParseAddrPort(address)
-			if err != nil || !to.Addr().Unmap().IsLoopback() {
-				return errNotLoopback
-			}
-			return nil
-		}
+	if !onlyLoopback {
+		return dialer.DialContext
 	}
-	return dialer
+	dialer.ControlContext = func(_ context.Context, _, address string, _ syscall.RawConn) error {
+		to, err := netip.ParseAddrPort(address)
+		if err != nil || !to.Addr().Unmap().IsLoopback() {
+			return errNotLoopback
+		}
+		return nil
+	}
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if port, isLocalhost := strings.CutPrefix(address, "localhost:"); isLocalhost {
+			address = "127.0.0.1:" + port
+		}
+		return dialer.DialContext(ctx, network, address)
+	}
 }
 
 func checkToken(token string) error {

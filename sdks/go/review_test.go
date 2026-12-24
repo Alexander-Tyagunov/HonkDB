@@ -222,3 +222,70 @@ func TestSDK12_WrongNumberOfRows(t *testing.T) {
 		}
 	}
 }
+
+// listenOnBoth gives a listener for each loopback address, with the same port.
+func listenOnBoth(t *testing.T) (v4, v6 net.Listener) {
+	t.Helper()
+	for range 50 {
+		v6, err := net.Listen("tcp", "[::1]:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, port, _ := net.SplitHostPort(v6.Addr().String())
+		if v4, err := net.Listen("tcp", "127.0.0.1:"+port); err == nil {
+			return v4, v6
+		}
+		_ = v6.Close()
+	}
+	t.Fatal("no port is free on both addresses")
+	return nil, nil
+}
+
+func TestSDK02_AddressOfLocalhost(t *testing.T) {
+	for name, test := range map[string]struct {
+		host         string
+		hasV4, hasV6 bool
+		want         [2]int32
+	}{
+		"localhost":                {"localhost", true, true, [2]int32{1, 0}},
+		"localhost, no server":     {"localhost", false, true, [2]int32{0, 0}},
+		"127.0.0.1, no server":     {"127.0.0.1", false, true, [2]int32{0, 0}},
+		"the other one":            {"[::1]", true, true, [2]int32{0, 1}},
+		"the other one, no server": {"[::1]", true, false, [2]int32{0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v4, v6 := listenOnBoth(t)
+			_, port, _ := net.SplitHostPort(v4.Addr().String())
+			var connections [2]atomic.Int32
+			for i, listener := range []net.Listener{v4, v6} {
+				if i == 0 && !test.hasV4 || i == 1 && !test.hasV6 {
+					_ = listener.Close()
+					continue
+				}
+				server := &http.Server{
+					ReadHeaderTimeout: time.Second,
+					ConnState: func(_ net.Conn, state http.ConnState) {
+						if state == http.StateNew {
+							connections[i].Add(1)
+						}
+					},
+					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Host != test.host+":"+port {
+							t.Errorf("the header Host is %q", r.Host)
+						}
+						answerText(w, "ok")
+					}),
+				}
+				go func() { _ = server.Serve(listener) }()
+				defer func() { _ = server.Close() }()
+			}
+			_, err := newClient(t, "http://"+test.host+":"+port).Describe(t.Context())
+			if isAnswered := test.want != [2]int32{}; isAnswered != (err == nil) {
+				t.Errorf("got %v", err)
+			}
+			if got := [2]int32{connections[0].Load(), connections[1].Load()}; got != test.want {
+				t.Errorf("connections to 127.0.0.1 and ::1: %v, not %v", got, test.want)
+			}
+		})
+	}
+}
