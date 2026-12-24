@@ -193,7 +193,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | Type | In an answer | In a request |
 | --- | --- | --- |
 | `bool` | `true` | the same |
-| `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction. `"01"`, `"+1"` and `"-0"` are `400 invalid_value`, also for a `link` and an id |
+| `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction. `"01"`, `"+1"` and `"-0"` are `400 invalid_value`, also for a `link`. For an id, see [the id 0](#the-id-0) |
 | `float` | `1.5`, a JSON number | a JSON number or a string |
 | `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `400 invalid_value` |
 | `money EUR` | `"24.50"`, a string. The currency is in the type | only a string |
@@ -216,6 +216,40 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 - Counts and numbers of the server itself are JSON numbers: `change`, `rows`, `records`, `more`, `size`. They are
   always smaller than 2^53.
 - `int` has 64 bits with a sign. `decimal` has at most 9 digits after the point and 29 before it, and a client MUST NOT read it as a float.
+
+### The id 0
+
+The id of a record is from 1 to 9223372036854775807. `0` is never the id of a record.
+
+**In an answer**, `"0"` as an id means "no id". It is only in `inserted_ids` of a [repeated answer](#the-key-for-a-safe-write), in these cases:
+
+- Somebody removed the record with `purge`. This is so for each token.
+- A token with a role of the database cannot read the record now, or the record is gone.
+
+**In each other place, `"0"` is a wrong answer**, and an SDK reports it as one with an unknown result:
+
+- **`defaults`:** neither the `id` nor a link in `record` is ever `"0"`. A repeated answer has no `defaults`. When the client cannot read the new record, or a trigger deleted
+  it, `defaults` does not have this record.
+- **The `id` of a record in a query:** never `"0"`. A query can calculate another column and give it a name, and such a number can be 0.
+- **A link of a record**, in a query, an export, `defaults`, a dry run or the history: `null` or the id of a record, and never `"0"`, also when the client cannot read the
+  target. The server refuses to save a link with the value 0: `400 invalid_value`. It also refuses a `purge` when a link to the record stays. Only a query that returns
+  its own parameter can show a 0 with the type of a link.
+- **`refs` of a load:** the label is missing.
+- **A dry run:** a new record has no `id` for a token with a role.
+- **The history:** it has the id also after a `purge`, with `"purged"` in place of the values.
+
+**In a request**, the server answers the id 0 like an id that no record has:
+
+| Request | Answer |
+| --- | --- |
+| `update`, `delete` and `purge`, and `GET` and `PUT /v1/file` | `404 record_not_found` |
+| `/v1/history` of a record | `200` without changes |
+| a parameter of a query | `200`, and it finds nothing |
+
+An `insert` with its own `id` is different, because it does not look for a record: 0 is `400 invalid_input`.
+
+An id has only one text. `"01"` and `"+1"` are `400 invalid_request`, as each other text that is not an id. In the `record` of an `insert` they are values, so the
+code there is `400 invalid_value`.
 
 ## Queries
 
@@ -430,8 +464,8 @@ write. It is `null` for a database that has the first file format.
 - Before the server repeats an answer, it checks the token and its right to each collection and field of the request again. When one of these rights is gone, the client gets the
   error of a new write, and not the old answer. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
   role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
-- `"0"` is never the id of a record. It means that the answer does not tell the id. An SDK MUST NOT give it to the program as an id: it gives "no id" at this
-  position, for example `null`.
+- `"0"` in `inserted_ids` means "no id": the answer does not tell it. An SDK MUST NOT give it to the program as an id. It gives "no id" at this position, for example
+  `null`, and the other ids keep their positions. See [the id 0](#the-id-0).
 - A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
   has no `triggers`. `purge` of a record also removes its id from the stored answers: a repeated answer has `"0"` in its place, so the other ids keep their order.
 - `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server keeps it for 10 minutes more, and never removes it earlier to make place.

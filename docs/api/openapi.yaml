@@ -479,11 +479,20 @@ components:
               type: string
               description: The message with values, only with the request header Lobster-Error-Values. Do not write it to a log.
     Id:
-      description: In an answer, always a string. A request can also use a number.
+      description: >-
+        The id of a record in a request, from 1 to 9223372036854775807, as a string or a number. 0 is not an id. The server
+        answers it like an id that no record has. A zero in front, such as "01", is 400. README.md has the answer of each operation.
       type: [string, integer]
-      pattern: "^[0-9]{1,19}$"
-      minimum: 0
-    AnswerId: { type: string, pattern: "^[0-9]{1,19}$" }
+      pattern: "^[1-9][0-9]{0,18}$"
+      minimum: 1
+    AnswerId:
+      description: >-
+        The id of a record in an answer, always a string. "0" means "no id", and it is never the id of a record. It is only in
+        inserted_ids of a repeated answer (with the header Lobster-Replayed), in the place of an id that the answer does not tell.
+        The other ids keep their positions. An SDK MUST NOT give "0" to the program as an id. In refs, defaults, a dry run
+        and the history, "0" is a wrong answer: an id that the answer does not tell is missing there.
+      type: string
+      pattern: "^(0|[1-9][0-9]{0,18})$"
     Count: { type: integer, minimum: 0, maximum: 9007199254740991 }
     Decimal:
       description: For decimal and money, in both directions. Never a JSON number.
@@ -499,7 +508,8 @@ components:
       description: >
         int, link, decimal and money are strings in an answer. A decimal and money have the schema
         Decimal in a request too, and the server refuses a number for them. README.md has the form of
-        each type. The type of a value is in `types` of the answer or in /v1/schema.
+        each type. The type of a value is in `types` of the answer or in /v1/schema. A link of a record is
+        null or the id of a record, and never "0".
       type: [string, number, boolean, "null", object, array]
     Row:
       type: array
@@ -667,7 +677,10 @@ components:
       properties:
         committed: { const: true }
         inserted_ids:
-          description: In a replayed answer, "0" is in the place of a record that somebody removed with purge.
+          description: >-
+            One id for each insert, in the order of the request. In a repeated answer, "0" is in the place of a record that somebody
+            removed with purge. For a token with a role of the database, "0" is also in the place of a record that it cannot read now,
+            or that is gone.
           type: array
           items: { $ref: "#/components/schemas/AnswerId" }
         change: { $ref: "#/components/schemas/Count" }
