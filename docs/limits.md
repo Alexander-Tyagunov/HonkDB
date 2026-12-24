@@ -19,6 +19,8 @@ memory.
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
+| Patterns with `matches` | 1000 bytes, 32 levels and 256 KiB when built. 20 for each query, and 20 in all rules of a collection | `patterns.rs` |
+| Text for a pattern | 64 KiB. A longer one gives an error | `patterns.rs` |
 | Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |
 | A file to import | 256 MiB and 50 million cells. An `.xls` file: 32 MiB. Divide a larger one | `limits.rs` of the import |
 | A sheet to export | 1,048,575 records and 16,384 columns, as in Excel. CSV and JSON have no limit | |

@@ -19,6 +19,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
+| A pattern (regular expression) | Endless work, full memory | The search has no way back in the text, so its time grows only with the length of the text and the size of the pattern. A pattern has at most 1000 bytes, 32 levels and 256 KiB when built, and its search keeps at most 1 MiB. A query and the rules of a collection have at most 20. A text of more than 64 KiB is an error and never "does not fit", so `not` cannot let it through, and a role hides such a record. The search looks at the time of the query before each text of more than 1 KiB. With a server, the rules of one change have 30 seconds together; a new check reads all records in that time. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
@@ -129,7 +130,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
-- Eight fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids and
+- Nine fuzz targets take any file, query, pattern, import, Excel file, recipe, list of changes, list of ids and
   change of an encrypted file. They need a nightly compiler and `cargo-fuzz`:
 
   ```bash

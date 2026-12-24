@@ -38,6 +38,7 @@ mod money;
 mod numbers;
 mod pattern;
 mod pattern_rules;
+mod pattern_trial;
 mod query;
 mod record;
 mod repair;
@@ -75,6 +76,7 @@ pub use history::{ChangeInfo, History, RecordChange, State};
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
 pub use pattern::{Fit, Part, Pattern};
+pub use pattern_trial::{PatternBreak, PatternTrial};
 pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
     write_columns,

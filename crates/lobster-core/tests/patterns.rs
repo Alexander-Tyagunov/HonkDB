@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use common::TestDb;
 use lobster_core::{
-    Access, Check, Computed, Database, Error, ErrorCode, Field, Params, QueryOptions, Role,
-    Trigger, Type, Value, Zone,
+    Access, Check, Computed, Database, Error, ErrorCode, Field, Fit, Params, Pattern, QueryOptions,
+    Role, Trigger, Type, Value, Zone,
 };
 
 /// Slow, but legal: less than 1 MiB in a second.
@@ -348,4 +348,53 @@ fn a_new_name_is_not_a_word_of_the_language() {
         let rows = test.db.query(&query, &QueryOptions::default()).unwrap().rows;
         assert_eq!(rows, [[Value::Int(i as i64 + 1)]], "{query}");
     }
+}
+
+#[test]
+fn a_trial_tells_which_values_break_a_pattern() {
+    let test = people("pattern-trial");
+    let options = QueryOptions::default();
+    let pattern = Pattern::new(r"[A-Z]{2}-\d").unwrap();
+    let view = test.db.read().unwrap();
+    let trial = view.try_pattern("people", "code", &pattern, 10, &options).unwrap();
+    assert_eq!((trial.fits, trial.breaks, trial.empty), (1, 2, 1));
+    let found: Vec<_> = trial.examples.iter().map(|e| (e.id, &*e.value, e.fit)).collect();
+    assert_eq!(found, [(2, "FR-22", Fit::StopsAt(4)), (3, r"\d", Fit::StopsAt(0))]);
+    let trial = view.try_pattern("people", "size", &pattern, 1, &options).unwrap();
+    assert_eq!((trial.breaks, trial.examples.len()), (4, 1));
+    assert!(view.try_pattern("people", "boss", &pattern, 1, &options).is_err());
+    assert!(view.try_pattern("people", "name | take 1", &pattern, 1, &options).is_err());
+    // A client with a role gets only its records.
+    let mut writer = test.db.write().unwrap();
+    let rule = r#"read people where size = "small""#.to_owned();
+    writer.set_roles(vec![Role { name: "some".into(), rule }]).unwrap();
+    writer.commit().unwrap();
+    let access = Access { role: "some".into(), user: "me".into() };
+    let view = test.db.read_as(Some(&access)).unwrap();
+    let trial = view.try_pattern("people", "code", &pattern, 10, &options).unwrap();
+    assert_eq!((trial.fits, trial.breaks, trial.empty), (1, 0, 1));
+}
+
+#[test]
+fn the_condition_of_a_pattern_means_the_same_pattern() {
+    let test = people("pattern-condition");
+    let mut writer = test.db.write().unwrap();
+    writer.set_checks("people", Vec::new()).unwrap();
+    for (pattern, value) in [
+        (r"[A-Z]{2}-\d+", "DE-1"),
+        (r#"a"b"#, r#"a"b"#),
+        (r#"a"b'c"#, r#"a"b'c"#),
+        (r#"'\"\\"#, r#"'"\"#),
+        (r"\\", r"\"),
+        (r#"'\\""#, r#"'\""#),
+    ] {
+        let built = Pattern::new(pattern).unwrap();
+        assert!(built.fits(value).unwrap(), "{pattern}");
+        let condition = built.condition("code", false);
+        writer.set_checks("people", vec![Check { condition, message: None }]).unwrap();
+        writer.update("people", 1, &[(1, Value::Str(value.into()))]).unwrap();
+        assert!(writer.update("people", 1, &[(1, Value::Str("other".into()))]).is_err());
+        writer.update("people", 1, &[(1, Value::Null)]).unwrap();
+    }
+    assert_eq!(Pattern::new("a").unwrap().condition("code", true), r#"code matches "a""#);
 }

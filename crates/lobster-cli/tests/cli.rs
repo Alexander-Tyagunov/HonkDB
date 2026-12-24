@@ -535,3 +535,25 @@ fn an_agent_can_cancel_a_query() {
     drop(input);
     server.wait().unwrap();
 }
+
+#[test]
+fn a_pattern_runs_on_texts_and_on_a_field() {
+    let dir = directory("pattern");
+    let run = |args: &[&str]| {
+        let output = common::lobster().current_dir(&dir).args(args).output().unwrap();
+        (output.status.success(), String::from_utf8(output.stdout).unwrap())
+    };
+    let (is_ok, text) = run(&["pattern", r"[A-Z]{2}-\d+", "DE-1"]);
+    assert!(is_ok && text.contains("a digit 0-9") && text.contains("fits: DE-1"), "{text}");
+    let (is_ok, text) = run(&["pattern", r"[A-Z]{2}-\d+", "é-1", "DE"]);
+    assert!(!is_ok && text.contains("from character 1: é-1") && text.contains("ends too early"));
+    let (is_ok, text) = run(&["pattern", "é(b"]);
+    assert!(!is_ok && text == "  é(b\n   ^\n", "{text}");
+    assert!(run(&["demo", "shop.lobster"]).0);
+    let field = ["--db", "shop.lobster", "--field", "customers.email"];
+    let (is_ok, text) = run(&[&["pattern", "--json", ".*@.*"][..], &field].concat());
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert!(is_ok && answer["column"]["fits"] == 5000, "{text}");
+    let (is_ok, text) = run(&[&["pattern", "x"][..], &field].concat());
+    assert!(!is_ok && text.contains("0 values fit, 5000 do not"), "{text}");
+}

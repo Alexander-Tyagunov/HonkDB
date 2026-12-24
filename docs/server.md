@@ -131,6 +131,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
+| `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
 | `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Lobster-File-Name` | the number of the change |
@@ -286,6 +287,23 @@ the earlier file as `.before-repair`, which only its owner can read. No record c
 
 A purge does not change your backups. Free pages of the file can also have the values until
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
+
+
+## Try a pattern
+
+`POST /v1/pattern` explains a [pattern](lobsterquery.md#patterns) in plain words and tries it. It changes nothing.
+
+```json
+{"pattern": "[A-Z]{2}-\\d+", "values": ["DE-1", "DE"], "column": {"collection": "orders", "field": "status"}}
+```
+
+- `parts` has one line for each part of the pattern, and `values` one result for each text. `stops_at` is the byte of
+  the first character that does not fit. Without it, the text ends too early.
+- With `column`, the pattern runs on all values of the field: `fits`, `breaks` and `empty` are numbers of records,
+  and `examples` has the first 20 that do not fit. `condition` is the text for a check, when nothing breaks it.
+- A token with a role of the database gets only the records that it can see. Others can still break the rule.
+- One request tries at most 20 texts with 64 KiB together, and has the time and the memory of a query.
+- `lobster pattern '[A-Z]{2}-\d+' DE-1 --db shop.lobster --field orders.status` does the same without a server.
 
 ## Connect an agent
 

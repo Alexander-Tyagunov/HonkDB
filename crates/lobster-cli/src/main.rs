@@ -15,6 +15,7 @@ mod log;
 mod mcp;
 mod names;
 mod owner;
+mod pattern;
 mod pool;
 mod serve;
 mod shell;
@@ -110,6 +111,7 @@ enum Command {
         #[command(flatten)]
         access: owner::AccessArgs,
     },
+    Pattern(pattern::Args),
     /// Show the time zone of the database, or set it, for example Europe/Berlin
     Zone {
         db: PathBuf,
@@ -210,6 +212,7 @@ fn run(command: Command) -> Result<ExitCode> {
             let options = QueryOptions { max_rows, zone, params, ..QueryOptions::default() };
             return print_query(&view, &query, &options);
         }
+        Command::Pattern(args) => return pattern::run(args),
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::Trigger(command) => {
             let db = open(&command.db)?;

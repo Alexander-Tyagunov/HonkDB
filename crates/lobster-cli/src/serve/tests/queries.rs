@@ -79,3 +79,58 @@ async fn a_query_stops_when_its_client_goes_away() {
     assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
     server.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pattern_explains_itself_and_tries_values() {
+    let server = Server::start().await;
+    let ask = async |role, body: Json| {
+        let (status, body) = server.send(role, "POST", "/v1/pattern", &body.to_string()).await;
+        (status, serde_json::from_str::<Json>(&body).unwrap())
+    };
+    let changes = json!({ "changes": [
+        { "op": "create_collection", "collection": "parts", "fields": [
+            { "name": "code", "type": "string" }, { "name": "n", "type": "int" }
+        ] },
+        { "op": "insert", "collection": "parts", "record": { "code": "DE-1" } },
+        { "op": "insert", "collection": "parts", "record": { "code": "DE_2" } },
+        { "op": "insert", "collection": "parts", "record": {} },
+    ] });
+    let saved = server.send(Role::Write, "POST", "/v1/write", &changes.to_string()).await;
+    assert_eq!(saved.0, 200);
+    let column = json!({ "collection": "parts", "field": "code" });
+    let body = json!({ "pattern": r"[A-Z]+-\d", "values": ["A-1", "é", "A"], "column": column });
+    let (status, answer) = ask(Role::Read, body).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer["parts"].as_array().unwrap().len() >= 3, "{answer}");
+    let values = json!([{ "fits": true }, { "fits": false, "stops_at": 0 }, { "fits": false }]);
+    assert_eq!(answer["values"], values);
+    assert_eq!(
+        answer["column"],
+        json!({
+            "fits": 1, "breaks": 1, "empty": 1,
+            "examples": [{ "id": "2", "value": "DE_2", "cut": false, "fits": false, "stops_at": 2 }],
+            "condition": r#"code = null or code matches "[A-Z]+-\d""#,
+        })
+    );
+    // The condition works as a check, and the wrong record stops it.
+    let condition = answer["column"]["condition"].clone();
+    let check = json!({ "changes": [
+        { "op": "delete", "collection": "parts", "id": 2 },
+        { "op": "set_checks", "collection": "parts", "checks": [{ "condition": condition }] },
+    ] });
+    let saved = server.send(Role::Admin, "POST", "/v1/write", &check.to_string()).await;
+    assert_eq!(saved.0, 200, "{}", saved.1);
+
+    let (status, answer) = ask(Role::Read, json!({ "pattern": "ab(c" })).await;
+    assert_eq!((status, &answer["error"]["start"]), (400, &json!(2)), "{answer}");
+    for body in [
+        json!({ "pattern": "a", "values": vec!["a"; 21] }),
+        json!({ "pattern": "a", "values": ["a".repeat(70_000)] }),
+        json!({ "pattern": "a", "column": { "collection": "parts", "field": "n" } }),
+        json!({ "pattern": "a", "column": { "collection": "none", "field": "n" } }),
+        json!({ "pattern": "a", "other": 1 }),
+    ] {
+        assert_eq!(ask(Role::Read, body.clone()).await.0, 400, "{body}");
+    }
+    server.stop().await;
+}

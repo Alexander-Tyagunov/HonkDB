@@ -34,7 +34,7 @@ use crate::history;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
-use crate::{describe, log, mcp};
+use crate::{describe, log, mcp, pattern};
 
 const DEFAULT_ROWS: usize = 1000;
 pub(super) const MAX_ROWS: usize = 100_000;
@@ -216,6 +216,15 @@ impl App {
                 };
                 self.limits.pool.run(query).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
+            Route::Pattern => {
+                let place = take(Kind::Queries).await?;
+                let app = Arc::clone(&self);
+                let work = move || {
+                    let _held = (held, place);
+                    app.pattern(&body, &client)
+                };
+                self.limits.pool.run(work).await.unwrap_or_else(|| Err(Reply::crashed()))
+            }
             Route::Write => {
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
@@ -387,6 +396,20 @@ impl App {
             answer.push_str(&format!(",\"state\":\"{state}\"}}"));
         }
         Ok(Reply::json(answer))
+    }
+
+    /// Explains and tries a pattern. Without a column, it does not use the database.
+    fn pattern(&self, body: &[u8], client: &Client) -> Step<Reply> {
+        let request: pattern::Request = parse(body)?;
+        let options = QueryOptions {
+            cancel: Some(Arc::clone(&client.cancel)),
+            max_memory: self.limits.query_memory,
+            timeout: Some(self.limits.query_time),
+            ..QueryOptions::default()
+        };
+        let view = || self.db.read_as(client.author.access.as_ref());
+        let answer = request.answer(view, &options).map_err(|error| self.failed(error))?;
+        Ok(Reply::json(answer.to_string()))
     }
 
     /// A text that is another one when the query reads other data. A client cannot calculate it, or
