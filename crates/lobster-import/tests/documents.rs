@@ -7,7 +7,7 @@ use std::{env, fs, process};
 use lobster_core::{Database, Field, History, QueryOptions, Schedule, Trigger, Type};
 use lobster_import::{Recipe, STEPS, Step, demo};
 
-/// All lines in the code blocks of the documents, with their place.
+/// All lines in the code blocks of the documents, with their place. A block for the shell has none.
 fn examples() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = fs::read_dir(root.join("docs")).unwrap().map(|file| file.unwrap().path());
@@ -16,11 +16,11 @@ fn examples() -> Vec<(String, String)> {
     let files = files.filter(|path| path.extension().is_some_and(|name| name == "md"));
     let mut lines = Vec::new();
     for path in files.chain([root.join("README.md")]) {
-        let mut is_code = false;
+        let mut language = None;
         for (i, line) in fs::read_to_string(&path).unwrap().lines().enumerate() {
-            if line.starts_with("```") {
-                is_code = !is_code;
-            } else if is_code {
+            if let Some(name) = line.strip_prefix("```") {
+                language = if language.is_none() { Some(name.trim().to_owned()) } else { None };
+            } else if language.as_ref().is_some_and(|it| it != "bash") {
                 let name = path.file_name().unwrap().display();
                 lines.push((format!("{name}:{}", i + 1), line.to_owned()));
             }
