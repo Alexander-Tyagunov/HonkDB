@@ -1,5 +1,7 @@
 //! Each type of a value has one form in all answers.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{Value as Json, json};
 
 use super::Server;
@@ -236,6 +238,34 @@ async fn a_float_comes_back_with_the_same_bits() {
     assert!(texts.iter().any(|text| text.len() == 309));
     write_again(&server, &texts).await;
     assert_eq!(parts(&server).await, texts);
+    server.stop().await;
+}
+
+/// The longest list of choices, with the longest names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_that_is_not_in_a_list_gets_a_quick_answer() {
+    let server = Server::start().await;
+    let names: Vec<_> = (0..1000).map(|i| format!("{}{i:04}", "a".repeat(96))).collect();
+    let fields =
+        json!([{ "name": "state", "type": format!("choice [{}]", names.join(", ")) }]);
+    let new = json!({ "op": "create_collection", "collection": "long", "fields": fields });
+    let body = json!({ "changes": [new] }).to_string();
+    let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+    assert_eq!(status, 200, "{answer:.500}");
+    // One is very long, one is similar to no name, and one is similar to all of them.
+    for value in ["a".repeat(1 << 20), "b".repeat(100), "a".repeat(96) + "zzzz"] {
+        let start = Instant::now();
+        let param = json!({ "query": "long | where state = $v", "params": { "v": value } });
+        let (status, answer) = send(&server, "query", &param).await;
+        assert_eq!((status, &answer["error"]["code"]), (400, &json!("invalid_value")));
+        assert!(answer["error"]["message"].as_str().unwrap().len() < 1000);
+        let insert = json!({ "op": "insert", "collection": "long", "record": { "state": value } });
+        let (status, answer) = write(&server, insert, true).await;
+        assert_eq!((status, &answer["error"]["code"]), (400, &json!("invalid_value")));
+        assert!(answer["error"]["message"].as_str().unwrap().len() < 1000);
+        // It is much less than this. The bound is for a busy computer and a debug build.
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    }
     server.stop().await;
 }
 

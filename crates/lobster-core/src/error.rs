@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::num::NonZeroU32;
 use std::ops::Range;
 
@@ -172,32 +173,101 @@ impl InputError {
     /// An error for a name that is not there, with the most similar known name.
     pub fn unknown<'a>(what: &str, name: &str, known: impl IntoIterator<Item = &'a str>) -> Self {
         let known: Vec<&str> = known.into_iter().collect();
-        let nearest = known
-            .iter()
-            .map(|k| (edit_distance(name, k), *k))
-            .filter(|(distance, k)| *distance <= k.len().max(name.len()) / 3 + 1)
-            .min();
-        let error = Self::new(format!("unknown {what} '{name}'")).code(ErrorCode::UnknownName);
+        let nearest = nearest(name, &known);
+        let error =
+            Self::new(format!("unknown {what} '{}'", cut(name))).code(ErrorCode::UnknownName);
         match nearest {
-            Some((_, near)) => error.hint(format!("did you mean '{near}'?")),
+            Some(near) => error.hint(format!("did you mean '{near}'?")),
             None if known.is_empty() => error.hint(format!("there is no {what} yet")),
             None => error.hint(format!("available: {}", known.join(", "))),
         }
     }
 }
 
-/// Levenshtein distance without case.
-fn edit_distance(a: &str, b: &str) -> usize {
+/// The most bytes of a name in an error, and of one that gets a suggestion.
+const MAX_NAME: usize = 200;
+/// The most known names that one error compares.
+const MAX_COMPARED: usize = 1000;
+
+/// The start of a long name.
+fn cut(name: &str) -> Cow<'_, str> {
+    if name.len() <= MAX_NAME {
+        return name.into();
+    }
+    let end = (0..=MAX_NAME).rev().find(|i| name.is_char_boundary(*i)).unwrap_or(0);
+    format!("{}…", &name[..end]).into()
+}
+
+/// The most similar known name, if one is similar enough.
+fn nearest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
+    if name.len() > MAX_NAME {
+        return None;
+    }
+    let lower: Vec<char> = name.to_lowercase().chars().collect();
+    let compared = known.iter().filter(|k| k.len() <= MAX_NAME).take(MAX_COMPARED);
+    let similar = compared.filter_map(|k| {
+        let limit = k.len().max(name.len()) / 3 + 1;
+        edit_distance(&lower, k, limit).map(|distance| (distance, *k))
+    });
+    similar.min().map(|(_, near)| near)
+}
+
+/// Levenshtein distance to `b` without case. `a` has small letters already. It is `None` when the
+/// distance is larger than `limit`, and then the work ends early.
+fn edit_distance(a: &[char], b: &str, limit: usize) -> Option<usize> {
     let b: Vec<char> = b.to_lowercase().chars().collect();
+    if a.len().abs_diff(b.len()) > limit {
+        return None;
+    }
     let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.to_lowercase().chars().enumerate() {
+    for (i, ca) in a.iter().enumerate() {
         let mut diagonal = i;
         row[0] = i + 1;
+        let mut least = row[0];
         for (j, cb) in b.iter().enumerate() {
-            let replace = diagonal + usize::from(ca != *cb);
+            let replace = diagonal + usize::from(ca != cb);
             diagonal = row[j + 1];
             row[j + 1] = replace.min(row[j] + 1).min(diagonal + 1);
+            least = least.min(row[j + 1]);
+        }
+        // No later row can have a smaller number than this one.
+        if least > limit {
+            return None;
         }
     }
-    row[b.len()]
+    Some(row[b.len()]).filter(|distance| *distance <= limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hint(name: &str, known: &[&str]) -> String {
+        InputError::unknown("field", name, known.iter().copied()).hint.unwrap_or_default()
+    }
+
+    #[test]
+    fn a_similar_name_is_a_suggestion() {
+        let known = ["status", "total", "customer"];
+        for (name, near) in [("Statsu", "status"), ("totl", "total"), ("costumer", "customer")] {
+            assert_eq!(hint(name, &known), format!("did you mean '{near}'?"));
+        }
+        assert_eq!(hint("zzzzzzzz", &known), "available: status, total, customer");
+        assert_eq!(hint("a", &[]), "there is no field yet");
+        assert_eq!(hint("ÜBER", &["über"]), "did you mean 'über'?");
+        let lower = |text: &str| text.chars().collect::<Vec<_>>();
+        assert_eq!(edit_distance(&lower("kitten"), "Sitting", 3), Some(3));
+        assert_eq!(edit_distance(&lower("kitten"), "Sitting", 2), None);
+        assert_eq!(edit_distance(&[], "abc", 3), Some(3));
+    }
+
+    #[test]
+    fn a_long_name_is_cut() {
+        let longest = "a".repeat(MAX_NAME);
+        assert_eq!(hint(&longest, &[&longest]), format!("did you mean '{longest}'?"));
+        let long = "é".repeat(1 << 19) + "a";
+        let error = InputError::unknown("field", &format!("a{long}"), [long.as_str()]);
+        // The limit is in the middle of a character.
+        assert_eq!(error.message, format!("unknown field 'a{}…'", "é".repeat(99)));
+    }
 }
