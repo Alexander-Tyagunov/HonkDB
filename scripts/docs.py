@@ -52,11 +52,11 @@ def lines(text):
     """Each line with its number and the language of its code block, or None outside of a block."""
     fence = language = None
     for number, line in enumerate(text.splitlines(), 1):
-        mark = re.match(r"\s*(`{3,})\s*(\S*)", line)
+        mark = re.match(r"\s*(`{3,}|~{3,})\s*([^\s`]*)[^`]*$", line)
         if fence is None and mark:
             fence, language = mark[1], mark[2] or "text"
             yield number, line, "fence"
-        elif fence is not None and line.strip() == fence:
+        elif fence is not None and line.strip().startswith(fence) and not line.strip().strip(fence[0]):
             fence = None
             yield number, line, "fence"
         else:
@@ -191,21 +191,33 @@ def rel(path):
     return path.relative_to(DOCS).parts if path.is_relative_to(DOCS) else ("..",) + path.relative_to(ROOT).parts
 
 
-# Rules for code. A person or an agent copies an example as it is.
-UNSAFE = [
-    (r"\bcurl\b.*(\s-k\b|--insecure)|--no-check-certificate|verify\s*=\s*False|InsecureSkipVerify"
-     r"|rejectUnauthorized\W+false|NODE_TLS_REJECT_UNAUTHORIZED",
+# Rules for examples, in the whole text of a page. A person or an agent copies an example as it is. They know
+# only the common forms, and capital letters do not count.
+SHELL = r"(\S*/)?((ba|z|da|k|fi)?sh|(python|node|perl|ruby|php)[\d.]*)(?![\w.-])(?!\s+-m\s+json\.tool)"
+UNSAFE = [(re.compile(pattern, re.I), wrong) for pattern, wrong in [
+    (r"\bcurl\b[^|;&]*\s((?-i:-[A-Za-z]*k[A-Za-z]*)|--insecure)(?![\w-])|--no-check-certificate"
+     r"|\bverify\s*=\s*False|InsecureSkipVerify|rejectUnauthorized\W+false|NODE_TLS_REJECT_UNAUTHORIZED",
      "it turns off the check of the certificate"),
-    (r"(-H|--header)[ =]+[\"']?Authorization:", "the token is in the arguments of a program. Use -H @FILE"),
-    (r"lob_[0-9a-fA-F]{6,}", "this looks like a real token. Write lob_..."),
+    (r"(-H|--header)[ =]*[\"']?\s*Authorization\s*:", "the token is in the arguments of a program. Use -H @FILE"),
+    (r"lob_[0-9a-f]{6,}", "this looks like a real token. Write lob_..."),
     (r"[?&](token|key|password|secret)=", "a secret is in an address"),
-    (r"--(token|password)[ =]", "a secret is in the arguments of a program"),
-    (r"AKIA[0-9A-Z]{12,}|BEGIN [A-Z ]*PRIVATE KEY", "this looks like a real key"),
-    (r"http://(?!127\.0\.0\.1|localhost|\[::1\]|169\.254\.169\.254|metadata\.google\.internal)[\w$\[{]",
+    (r"--(token|password|oauth2-bearer)[ =]", "a secret is in the arguments of a program"),
+    (r"(?-i:AKIA[0-9A-Z]{12,})|BEGIN [A-Z ]*PRIVATE KEY", "this looks like a real key"),
+    (r"http://(?!127\.0\.0\.1(:(\d+|\$\w+|\$?\{\w+\}))?(?![\w@:-]|\.\w))[\w$\[{<]",
      "http:// goes only to 127.0.0.1. Use https://"),
-    (r"[\"']Authorization[\"']\s*:", "a token goes into a file of a project"),
-    (r"\b(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z|da)?sh\b", "it runs a download that nobody checked"),
-]
+    (r"https?://localhost(?![\w.-])", "use the address of the server, 127.0.0.1"),
+    # JSON, TOML, YAML and code. The file outside of a project gets its token from printf, with %s.
+    (r"(\bAuthorization\s*[=:]\s*[\"']|[\"']Authorization[\"']\s*[=:])(?!\s*[\"']?Bearer %s)"
+     r"|^\s*(-\s+)?Authorization\s*:\s*\S",
+     "a token goes into a file of a project"),
+    (r"\b(curl|wget)\b.*\|\s*((sudo|env|doas)\s+([^|;&\s]+\s+)*)?" + SHELL
+     + r"|(?<![\w.-])" + SHELL + r"[^|;&]*(<|\$)\(\s*(curl|wget)\b"
+     + r"|\b(source|eval)\b[^|;&]*(<|\$)\(\s*(curl|wget)\b",
+     "it runs a download that nobody checked"),
+    (r"\bcurl\b(?!.*--noproxy)[^|;&]*http://127\.0\.0\.1", "a proxy can get this request. Add --noproxy 127.0.0.1"),
+]]
+# The API contract says with this address how the server reads a name. It is not an example.
+NOT_AN_EXAMPLE = {"docs/api/README.md": "GET http://name/v1/info"}
 # An option that takes a protection away needs its reason in the text of the same section.
 EXPLAIN = ["--without-tls", "--no-end", "--allow-network-disk"]
 
@@ -214,7 +226,8 @@ WORDS = (
     "|delv(?:e|es|ing)|deep dive|pivotal|crucial|vital|meticulous(?:ly)?|intricate|tapestry|testament|landscape"
     "|vibrant|showcas(?:e|es|ing)|underscor(?:e|es|ing)|bolster(?:s|ed)?|foster(?:s|ing)?|boasts|serves as|stands as"
     "|functions as|cutting-edge|revolutionary|blazing(?:ly)?|world-class|state-of-the-art|game-chang\\w+|bulletproof"
-    "|unbreakable|unhackable|(?:fully|completely|100%) secure|military-grade|in summary|in conclusion|it is important to note|it's important to note|worth noting"
+    "|unbreakable|unhackable|(?:fully|completely|totally|entirely|absolutely|perfectly|100%) secure|military-grade"
+    "|in summary|in conclusion|it is important to note|it's important to note|worth noting"
     "|not just|not only|elevate|empower(?:s|ing)?|unlock(?:s|ing)? the|streamlin(?:e|es|ed)|comprehensive"
     "|i hope this helps|let me know|lorem ipsum")
 STYLE = [
@@ -231,9 +244,37 @@ def documents():
     return sorted(found)
 
 
+def commands(text):
+    """Each line with its number. A line that continues on the next one is one line."""
+    start, whole = None, ""
+    for number, line, code in lines(text):
+        start = start or number
+        whole += line
+        # A row of a table also ends with this sign.
+        if code not in (None, "fence") and line.rstrip().endswith("|"):
+            whole += " "
+        elif line.endswith("\\"):
+            whole = whole[:-1] + " "
+        else:
+            yield start, whole
+            start, whole = None, ""
+    if start:
+        yield start, whole
+
+
+def unsafe(text):
+    """The examples that take a risk: (number of the line, the reason, the line)."""
+    for number, line in commands(text):
+        for pattern, wrong in UNSAFE:
+            if pattern.search(line):
+                yield number, wrong, line.strip()
+
+
 def check_page(path):
     """The problems of one page."""
     text, name = path.read_text("utf-8"), path.relative_to(ROOT).as_posix()
+    for number, wrong, line in unsafe(text.replace(NOT_AN_EXAMPLE.get(name, "\0"), "")):
+        yield f"{name}:{number}: {wrong}: {line}"
     level = 0
     for number, now, title, _ in headings(text):
         if now == 1 and level != 0:
@@ -258,9 +299,6 @@ def check_page(path):
                 if match:
                     yield f"{name}:{number}: '{match[0]}' is {wrong}"
         elif code != "fence":
-            for pattern, wrong in UNSAFE:
-                if re.search(pattern, line):
-                    yield f"{name}:{number}: {wrong}: {line.strip()}"
             options |= {option: number for option in EXPLAIN if option in line}
 
 
@@ -306,4 +344,5 @@ def main():
     print("the documents are good")
 
 
-main()
+if __name__ == "__main__":
+    main()
