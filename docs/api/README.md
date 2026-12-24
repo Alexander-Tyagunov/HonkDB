@@ -339,7 +339,7 @@ Cache-Control: no-store
   `{"committed": false, "dry_run": true, "types": {...}, "records": [{"collection", "id", "before", "after"}], "more": 0}`. It has at most 100 records.
   For a token with a [role of the database](#what-a-client-cannot-see), a new record has no `id` there, no
   automatic number, and no computed field that uses one of them.
-- [server.md](../server.md#requests) describes all operations, also those that change the schema.
+- The field and schema docs describe all operations that change the schema, and [server.md](../server.md#requests) the others.
 
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
 1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above.
