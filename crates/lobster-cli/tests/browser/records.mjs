@@ -229,7 +229,8 @@ test("the flat chart, its table and the 3D view show the same numbers", async ()
 });
 
 test("the 3D view keeps its shape and its texts in each window size and turn", async () => {
-  const page = await charts("orders");
+  // This collection has the most rows in the picture.
+  const page = await charts("customers");
   await in3d(page);
   await expect(page, isOpen, true);
   const turn = (key, times) => page.run(async (name, count) => {
@@ -249,10 +250,14 @@ test("the 3D view keeps its shape and its texts in each window size and turn", a
           const box = text.getBoundingClientRect();
           return box.left < area.left - 1 || box.right > area.right + 1 || box.top < area.top - 1 || box.bottom > area.bottom + 1;
         });
+        const boxes = texts.filter((text) => !text.matches(".top")).map((text) => [text.textContent, text.getBoundingClientRect()]);
+        const touch = (a, b) => a.left < b.right && b.left < a.right && a.top + 2 < b.bottom && b.top + 2 < a.bottom;
+        const covered = boxes.flatMap(([name, box], i) => (
+          boxes.slice(0, i).filter(([, other]) => touch(box, other)).map(([other]) => `${other}, ${name}`)));
         const stretch = (canvas.width / canvas.height) / (area.width / area.height);
-        return { outside: outside.map((text) => text.textContent), isTrue: Math.abs(stretch - 1) < 0.01 };
+        return { outside: outside.map((text) => text.textContent), covered, isTrue: Math.abs(stretch - 1) < 0.01 };
       });
-      assert.deepEqual(found, { outside: [], isTrue: true }, `${width} ${key}`);
+      assert.deepEqual(found, { outside: [], covered: [], isTrue: true }, `${width} ${key}`);
     }
   }
 });

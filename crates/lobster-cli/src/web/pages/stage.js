@@ -12,11 +12,14 @@ const START = { turn: 0.3, tilt: 0.74 };
 /** From here, the picture looks almost like a flat table. */
 const ABOVE = { turn: 0, tilt: 1.35 };
 const TURN = [-0.55, 0.55];
-const TILT = [0.3, 1.25];
+/** Below the first number, the names of the rows would cover each other. */
+const TILT = [0.6, 1.25];
 const DISTANCE = 6.5;
 const OPEN = 1100;
 const TALL = 1.05;
 const SUN = unit([-0.45, 0.8, 0.42]);
+/** The room for the texts above and below the blocks, in pixels. */
+const PAD = { top: 76, bottom: 44 };
 const [NEAR, FAR] = [1, 20];
 const KEYS = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] };
 
@@ -216,10 +219,10 @@ export class Stage {
     if (!this.#frame && this.works) this.#frame = requestAnimationFrame((now) => this.#draw(now));
   }
 
-  /** Half of the size of the stage. A wide window gets a wide one. */
+  /** Half of the size of the stage. It has the shape of the free area, so the rows never get too close. */
   #half(width, height) {
-    const shape = limit(width / height, [1, 2.6]);
-    return [1.05 * shape, TALL, limit(this.table.names.length * 0.26, [0.7, 1.6])];
+    const shape = limit((width - 2 * this.side) / (height - PAD.top - PAD.bottom), [0.5, 2.6]);
+    return [1.05 * shape, TALL, limit(this.table.names.length * 0.26, [0.7, 1.9])];
   }
 
   #draw(now) {
@@ -246,9 +249,9 @@ export class Stage {
     const scale = Math.min(devicePixelRatio, 2);
     const [w, h] = [Math.round(width * scale), Math.round(height * scale)];
     if (this.canvas.width !== w || this.canvas.height !== h) Object.assign(this.canvas, { width: w, height: h });
-    this.half = this.#half(width, height);
     this.#measure(width);
-    this.camera = new Camera(view, this.half, this.#corners(), width, height, { side: this.side, top: 76, bottom: 44 });
+    this.half = this.#half(width, height);
+    this.camera = new Camera(view, this.half, this.#corners(), width, height, { ...PAD, side: this.side });
     this.light.draw(this.#cells(open), this.#values(open), w, h);
     this.#place(width, open);
     if (isMoving) this.#wake();
@@ -314,17 +317,23 @@ export class Stage {
       element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(${shiftX}%, ${shiftY}%)`;
     };
     this.labels.style.opacity = limit(open * 3 - 2, [0, 1]);
-    // The names are at the edge that no block hides, and the numbers at the other one.
-    const side = this.#shown.turn + START.turn >= 0 ? -1 : 1;
+    // All texts are at the side near the eye. At the other side, blocks can stand in front of them.
+    const side = this.#shown.turn + START.turn >= 0 ? 1 : -1;
+    const shift = side < 0 ? -100 : 0;
     this.names.forEach((name, r) => {
       const [, , z] = this.#at(r + 0.5, 0, 0);
       const [x, y] = camera.project([side * half[0], 0, z]);
-      put(name, [x + side * 14, y], side < 0 ? -100 : 0);
+      put(name, [x + side * 14, y], shift);
       name.classList.toggle("on", this.#pointed?.[0] === r);
     });
+    // Seen from above, the heights are close together, and a text must not cover another one.
+    let [, last] = camera.project([side * half[0], 0, -half[2]]);
     for (const { at, element } of this.levels) {
-      const [x, y] = camera.project([-side * half[0], at * half[1], -half[2]]);
-      put(element, [x - side * 12, y], side < 0 ? 0 : -100);
+      const [x, y] = camera.project([side * half[0], at * half[1], -half[2]]);
+      element.hidden = last - y < 16;
+      if (element.hidden) continue;
+      last = y;
+      put(element, [x + side * 14, y], shift);
     }
     let free = -Infinity;
     for (const { column, element, wide } of this.marks) {

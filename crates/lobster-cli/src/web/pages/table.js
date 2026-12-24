@@ -67,7 +67,7 @@ async function byStep(about, number, row) {
   const range = (c) => `${short(from(c))} to ${short(from(c + 1))}`;
   return build(cells, count, {
     row, query, what: `${name} by ${plain(number)} and ${plain(row)}. The highest 1% is not here`,
-    place: (c) => `at ${range(c)} ${number}`,
+    place: (c) => `at ${plain(number)} ${range(c)}`,
     name: range,
     filter: (c) => `${number} >= ${literal(from(c))} and ${number} < ${literal(from(c + 1))}`,
     marks: (most) => stepMarks(number, start, step, count, most),
