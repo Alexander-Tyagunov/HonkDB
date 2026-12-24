@@ -1,0 +1,51 @@
+//! Plots for the desktop app and the web app: one place for their rules, so both show the same.
+//!
+//! 1. [`check()`] says whether a [`Plot`] fits its [`Fields`]. [`suggest`] gives a first plot.
+//! 2. [`first_query`] is `None` for most kinds. A scatter plot and a histogram need its answer.
+//! 3. [`query()`] gives the text to run with at most [`MAX_ROWS`] rows. The database does the sums.
+//! 4. [`shape()`] makes the finished series, or an error. It never makes a part of a plot.
+//! 5. [`svg()`] and [`write_csv`] export what the plot shows.
+//!
+//! Run both queries on one snapshot. The crate does not read, write or draw by itself.
+
+mod amount;
+mod bins;
+mod buckets;
+mod check;
+mod export;
+mod fields;
+mod grid;
+mod plot;
+mod query;
+pub mod scale;
+mod shape;
+mod svg;
+
+pub use amount::Amount;
+pub use bins::Bins;
+pub use buckets::Bucket;
+pub use check::{check, suggest};
+pub use export::{Numbers, file_name, write_csv};
+pub use fields::Fields;
+pub use grid::{Group, GroupKind, Series};
+pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
+pub use query::{first_query, query};
+pub use shape::{Axis, Shape, shape};
+pub use svg::svg;
+
+use lobster_core::InputError;
+
+/// The most rows of an answer. The web server has the same limit.
+pub const MAX_ROWS: usize = 10_000;
+/// The most groups along the x axis. More do not fit on a screen.
+pub const MAX_GROUPS: usize = 1_200;
+/// The most series, with the one for all other groups.
+pub const MAX_SERIES: usize = 8;
+/// The most slices of a pie, with the one for all other groups.
+pub const MAX_SLICES: usize = 6;
+/// The most points of a scatter plot.
+pub const MAX_POINTS: usize = 5_000;
+/// The points of a scatter plot without a limit of its own.
+pub const DEFAULT_POINTS: usize = 2_000;
+
+type Result<T> = std::result::Result<T, InputError>;

@@ -1,0 +1,328 @@
+//! Plots of a small shop, from the settings to the finished numbers and files.
+
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use lobster_core::{Database, Field, InputError, QueryOptions, Type};
+use lobster_plot::{
+    Bars, Bucket, Fields, GroupKind, Kind, MAX_ROWS, Measure, Numbers, Order, Plot, Shape, Source,
+    check, file_name, first_query, query, shape, suggest, svg, write_csv,
+};
+use serde_json::json;
+
+struct Shop {
+    dir: PathBuf,
+    db: Database,
+}
+
+impl Drop for Shop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+type Sale<'a> = (Option<&'a str>, Option<&'a str>, &'a str, Option<i64>);
+
+/// Sales with a day, a status, a total and a number of items.
+fn shop(name: &str, sales: &[Sale<'_>]) -> Shop {
+    let dir = std::env::temp_dir().join(format!("lobster-plot-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = Database::create(dir.join("test.lobster")).unwrap();
+    let mut writer = db.write().unwrap();
+    let fields = vec![
+        Field::new("placed", Type::Date),
+        Field::new("status", Type::String),
+        Field::new("total", Type::Decimal),
+        Field::new("items", Type::Int),
+        Field::new("True", Type::Int),
+    ];
+    writer.create_collection("sales", fields).unwrap();
+    for (placed, status, total, items) in sales {
+        let sale = json!({"placed": placed, "status": status, "total": total, "items": items});
+        writer.insert_json("sales", sale.as_object().unwrap()).unwrap();
+    }
+    writer.commit().unwrap();
+    Shop { dir, db }
+}
+
+fn sales(kind: Kind) -> Plot {
+    Plot::new(Source::Collection("sales".into()), kind)
+}
+
+fn total() -> Measure {
+    Measure::Sum("total".into())
+}
+
+impl Shop {
+    fn draw_with(&self, plot: &Plot, max_rows: usize) -> Result<Shape, InputError> {
+        let snapshot = self.db.read().unwrap();
+        let options = QueryOptions { max_rows, ..QueryOptions::default() };
+        let run = |text: &str| snapshot.query(text, &options).unwrap();
+        let fields = match &plot.source {
+            Source::Collection(name) => Fields::of_collection(snapshot.catalog(), name)?,
+            Source::Query(text) => Fields::of_query(snapshot.catalog(), run(text).columns),
+        };
+        let first = first_query(plot, &fields)?.map(|text| run(&text));
+        let answer = run(&query(plot, &fields, first.as_ref())?);
+        shape(plot, &fields, first.as_ref(), &answer)
+    }
+
+    fn draw(&self, plot: &Plot) -> Shape {
+        self.draw_with(plot, MAX_ROWS).unwrap()
+    }
+
+    fn error(&self, plot: &Plot) -> String {
+        self.draw_with(plot, MAX_ROWS).unwrap_err().message
+    }
+}
+
+fn labels(shape: &Shape) -> Vec<&str> {
+    shape.groups.iter().map(|group| group.label.as_str()).collect()
+}
+
+/// The exact numbers of a series. A gap is `-`.
+fn numbers(shape: &Shape, series: usize) -> Vec<String> {
+    let show = |value: &Option<lobster_plot::Amount>| {
+        value.map_or("-".to_owned(), |value| value.show(&shape.value_type))
+    };
+    shape.series[series].values.iter().map(show).collect()
+}
+
+const THREE_MONTHS: [Sale<'_>; 5] = [
+    (Some("2025-01-02"), Some("paid"), "0.1", Some(0)),
+    (Some("2025-01-30"), Some("open"), "0.2", Some(4)),
+    (Some("2025-03-01"), Some("paid"), "5", Some(5)),
+    (Some("2025-03-02"), Some("paid"), "6", Some(100)),
+    (None, Some("paid"), "7", None),
+];
+
+#[test]
+fn dates_have_no_hidden_gaps_and_sums_are_exact() {
+    let shop = shop("dates", &THREE_MONTHS);
+    let by_month = |kind, measure| Plot {
+        x: Some("placed".into()),
+        bucket: Some(Bucket::Month),
+        measure,
+        ..sales(kind)
+    };
+    let bars = shop.draw(&by_month(Kind::Bars(Bars::Plain), total()));
+    assert_eq!(labels(&bars), ["2025-01", "2025-02", "2025-03", "Empty"]);
+    assert_eq!(numbers(&bars, 0), ["0.3", "0", "11", "7"]);
+
+    let line = shop.draw(&by_month(Kind::Line, Measure::Avg("total".into())));
+    assert_eq!(numbers(&line, 0), ["0.15", "-", "5.5"]);
+    assert_eq!(line.without_x[0].unwrap().show(&line.value_type), "7");
+
+    let running = shop.draw(&by_month(Kind::Progression, total()));
+    assert_eq!(numbers(&running, 0), ["0.3", "0.3", "11.3"]);
+
+    let weeks = Plot { bucket: Some(Bucket::Week), ..by_month(Kind::Line, Measure::Count) };
+    let weeks = shop.draw(&weeks);
+    assert_eq!((labels(&weeks)[0], labels(&weeks)[8]), ("2025-W01", "2025-W09"));
+    assert_eq!(numbers(&weeks, 0), ["1", "0", "0", "0", "1", "0", "0", "0", "2"]);
+}
+
+#[test]
+fn a_range_of_dates_that_does_not_fit_is_an_error() {
+    let ends = [(Some("0202-01-01"), None, "1", None), (Some("2025-01-01"), None, "1", None)];
+    let shop = shop("range", &ends);
+    let x = Some("placed".into());
+    let plot = Plot { x, bucket: Some(Bucket::Day), ..sales(Kind::Line) };
+    let error = shop.error(&plot);
+    assert!(error.starts_with("from 0202-01-01 to 2025-01-01 there are "), "{error}");
+}
+
+#[test]
+fn the_rest_of_a_pie_is_not_a_real_group_with_its_name() {
+    let list = [("a", "10"), ("b", "9"), ("c", "8"), ("d", "7"), ("Other", "6"), ("e", "3")];
+    let mut list: Vec<Sale<'_>> = list.map(|(name, n)| (None, Some(name), n, None)).to_vec();
+    list.extend([(None, Some("Other (3 groups)"), "2.5", None), (None, None, "0.5", None)]);
+    let shop = shop("pie", &list);
+    let pie = Kind::Pie { donut: false };
+    let plot = Plot { x: Some("status".into()), measure: total(), ..sales(pie) };
+    let pie = shop.draw(&plot);
+    assert_eq!(labels(&pie), ["a", "b", "c", "d", "Other", "Other (3 groups)"]);
+    assert_eq!(pie.groups[4].kind, GroupKind::Value);
+    assert_eq!(pie.groups[5].kind, GroupKind::Other { groups: 3 });
+    assert_eq!(numbers(&pie, 0), ["10", "9", "8", "7", "6", "6"]);
+}
+
+#[test]
+fn more_than_eight_series_have_a_rest_only_for_a_sum() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    let list: Vec<Sale<'_>> =
+        names.iter().map(|name| (Some("2025-01-01"), Some(*name), "2", Some(1))).collect();
+    let shop = shop("series", &list);
+    let plot = |measure| Plot {
+        x: Some("items".into()),
+        split: Some("status".into()),
+        measure,
+        ..sales(Kind::Bars(Bars::Grouped))
+    };
+    let shape = shop.draw(&plot(total()));
+    assert_eq!(shape.series.len(), 8);
+    assert_eq!(shape.series[7].group.as_ref().unwrap().kind, GroupKind::Other { groups: 2 });
+    assert_eq!(numbers(&shape, 7), ["4"]);
+    let average = plot(Measure::Avg("total".into()));
+    assert_eq!(shop.error(&average), "there are 9 series, and 8 fit");
+}
+
+#[test]
+fn a_wrong_or_partial_plot_is_an_error() {
+    let list = [(None, Some("a"), "-1", Some(1)), (None, Some("b"), "3", Some(2))];
+    let shop = shop("refuse", &list);
+    let by_status = |kind| Plot { x: Some("status".into()), measure: total(), ..sales(kind) };
+    let pie = by_status(Kind::Pie { donut: true });
+    assert_eq!(shop.error(&pie), "a pie cannot show negative numbers");
+    let average = Plot { measure: Measure::Avg("total".into()), ..pie };
+    assert_eq!(shop.error(&average), "a pie needs numbers that make a total");
+    let line = by_status(Kind::Line);
+    assert_eq!(shop.error(&line), "a line needs a date or a number, and 'status' is text");
+    let bars = by_status(Kind::Bars(Bars::Plain));
+    assert_eq!(numbers(&shop.draw(&bars), 0), ["-1", "3"]);
+    let cut = shop.draw_with(&bars, 1).unwrap_err().message;
+    assert_eq!(cut, "there are too many groups for a complete plot");
+}
+
+#[test]
+fn only_names_of_the_schema_go_into_a_query() {
+    let shop = shop("names", &THREE_MONTHS);
+    let snapshot = shop.db.read().unwrap();
+    let fields = Fields::of_collection(snapshot.catalog(), "sales").unwrap();
+    for name in ["status | take 1", "count()", "status, total", "$x", "", "status.x", "True"] {
+        let plot = Plot { x: Some(name.into()), ..sales(Kind::Bars(Bars::Plain)) };
+        assert!(check(&plot, &fields).is_err(), "{name}");
+    }
+    let source = Source::Collection("sales | take 1".into());
+    assert!(check(&Plot::new(source, Kind::Number), &fields).is_err());
+}
+
+#[test]
+fn a_comment_in_a_query_does_not_hide_the_plot() {
+    let shop = shop("source", &THREE_MONTHS);
+    let text = "sales | where total > 0.1 # not all ;\n ; # the end";
+    let plot = Plot {
+        x: Some("status".into()),
+        ..Plot::new(Source::Query(text.into()), Kind::Bars(Bars::Plain))
+    };
+    let shape = shop.draw(&plot);
+    assert_eq!(labels(&shape), ["open", "paid"]);
+    assert_eq!(numbers(&shape, 0), ["1", "3"]);
+}
+
+#[test]
+fn a_histogram_counts_each_number_one_time() {
+    let shop = shop("histogram", &THREE_MONTHS);
+    let shape = shop.draw(&Plot { x: Some("items".into()), ..sales(Kind::Histogram) });
+    assert_eq!((labels(&shape)[0], labels(&shape)[10]), ("0 to 10", "100 to 110"));
+    assert_eq!(numbers(&shape, 0), ["3", "0", "0", "0", "0", "0", "0", "0", "0", "0", "1"]);
+    assert_eq!(shape.without_x[0].unwrap().to_f64(), 1.0);
+}
+
+#[test]
+fn a_scatter_plot_tells_how_many_points_it_has() {
+    let shop = shop("scatter", &THREE_MONTHS);
+    let kind = Kind::Scatter { y: "total".into() };
+    let shape = shop.draw(&Plot { x: Some("items".into()), limit: Some(3), ..sales(kind) });
+    assert_eq!((shape.points.len(), shape.shown, shape.of), (3, 3, 4));
+    assert!(svg(&shape, 600, 400).contains("Shows 3 of 4 points"));
+}
+
+/// A file in memory.
+#[derive(Clone, Default)]
+struct Memory(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Memory {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_file_has_no_formula_no_markup_and_only_the_digits_of_the_picture() {
+    let list = [
+        (None, Some("</text><script>&\"'"), "12345.678", None),
+        (None, Some("=1+1"), "-2.5", None),
+    ];
+    let shop = shop("files", &list);
+    let x = Some("status".into());
+    let plot = Plot { x, measure: total(), ..sales(Kind::Bars(Bars::Plain)) };
+    let shape = shop.draw(&plot);
+    let csv = |numbers| {
+        let memory = Memory::default();
+        assert_eq!(write_csv(&shape, numbers, memory.clone()).unwrap(), 2);
+        let bytes = memory.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    };
+    let name = "\"</text><script>&\"\"'\"";
+    let file = |number| format!("status,Sum of total\n{name},{number}\n'=1+1,-2.5\n");
+    assert_eq!(csv(Numbers::Shown), file("12300"));
+    assert_eq!(csv(Numbers::Exact), file("12345.678"));
+    assert!(Numbers::Exact.note().is_some());
+
+    let picture = svg(&shape, 900, 400);
+    assert!(picture.contains("&lt;/text&gt;&lt;script&gt;&amp;&quot;&#39;"), "{picture}");
+    for wrong in ["<script", "href", "foreignObject", "12345", "style"] {
+        assert!(!picture.contains(wrong), "{wrong}");
+    }
+}
+
+#[test]
+fn a_file_name_has_no_path() {
+    for (title, name) in [
+        ("Sum of total by placed", "Sum of total by placed.svg"),
+        ("../../etc/passwd\0\n", "etc passwd.svg"),
+        ("NUL", "plot NUL.svg"),
+        ("...", "plot.svg"),
+    ] {
+        assert_eq!(file_name(title, "svg"), name);
+    }
+}
+
+#[test]
+fn each_kind_has_a_query_that_runs_and_a_picture() {
+    let full = shop("kinds", &THREE_MONTHS);
+    let empty = shop("no-records", &[]);
+    let of_time = |kind| Plot {
+        x: Some("placed".into()),
+        bucket: Some(Bucket::Quarter),
+        split: Some("status".into()),
+        ..sales(kind)
+    };
+    let of_status = |kind| Plot { x: Some("status".into()), ..sales(kind) };
+    let of_items = |kind| Plot { x: Some("items".into()), ..sales(kind) };
+    let plots = [
+        sales(Kind::Number),
+        Plot { order: Order::Largest, limit: Some(1), ..of_status(Kind::Bars(Bars::Plain)) },
+        of_time(Kind::Bars(Bars::Grouped)),
+        of_time(Kind::Bars(Bars::Stacked)),
+        of_time(Kind::Bars(Bars::Share)),
+        of_time(Kind::Line),
+        of_time(Kind::Area),
+        of_time(Kind::Progression),
+        of_time(Kind::Heatmap),
+        of_status(Kind::Pie { donut: true }),
+        of_items(Kind::Line),
+        of_items(Kind::Scatter { y: "total".into() }),
+        of_items(Kind::Histogram),
+    ];
+    for plot in plots {
+        for shop in [&full, &empty] {
+            let picture = svg(&shop.draw(&plot), 640, 400);
+            assert!(picture.ends_with("</svg>\n"), "{plot:?}");
+            assert!(!picture.contains("NaN") && !picture.contains("inf"), "{plot:?}: {picture}");
+        }
+    }
+    let snapshot = full.db.read().unwrap();
+    let fields = Fields::of_collection(snapshot.catalog(), "sales").unwrap();
+    let first = suggest(Source::Collection("sales".into()), &fields);
+    assert_eq!(first.x.as_deref(), Some("placed"));
+    assert_eq!(check(&first, &fields), Ok(()));
+}

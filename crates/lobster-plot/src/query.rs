@@ -1,0 +1,86 @@
+//! The queries of a plot. All names come from the schema, and all numbers from this crate.
+
+use lobster_core::{InputError, QueryResult, stages};
+
+use crate::shape::Known;
+use crate::{Bucket, DEFAULT_POINTS, Fields, Kind, Measure, Plot, Result, Source, check};
+
+/// The columns of an answer.
+pub(crate) const X: &str = "x";
+pub(crate) const SPLIT: &str = "s";
+pub(crate) const VALUE: &str = "n";
+
+/// The query to run before the one of the plot, or `None` when the plot does not need it.
+///
+/// A histogram needs the range of its numbers, and a scatter plot tells the number of all points.
+pub fn first_query(plot: &Plot, fields: &Fields<'_>) -> Result<Option<String>> {
+    check(plot, fields)?;
+    let source = source(&plot.source)?;
+    let x = plot.x.as_deref().unwrap_or_default();
+    Ok(match &plot.kind {
+        Kind::Scatter { y } => {
+            Some(format!("{source}| where {x} != null and {y} != null | agg n = count()"))
+        }
+        Kind::Histogram => {
+            Some(format!("{source}| agg n = count(), k = count({x}), a = min({x}), b = max({x})"))
+        }
+        _ => None,
+    })
+}
+
+/// The query of a plot. `first` is the answer to [`first_query`].
+///
+/// Run it with `max_rows` of [`crate::MAX_ROWS`]. The parameters of a [`Source::Query`] are the
+/// only ones.
+pub fn query(plot: &Plot, fields: &Fields<'_>, first: Option<&QueryResult>) -> Result<String> {
+    check(plot, fields)?;
+    let source = source(&plot.source)?;
+    let x = plot.x.as_deref().unwrap_or_default();
+    let value = match &plot.measure {
+        Measure::Count => "count()".to_owned(),
+        other => format!("{}({})", other.function(), other.field().unwrap_or_default()),
+    };
+    Ok(match &plot.kind {
+        Kind::Number => format!("{source}| agg {VALUE} = {value}"),
+        Kind::Scatter { y } => {
+            let points = plot.limit.unwrap_or(DEFAULT_POINTS);
+            format!(
+                "{source}| where {x} != null and {y} != null \
+                 | select {X} = {x}, {VALUE} = {y} | take {points}"
+            )
+        }
+        Kind::Histogram => {
+            let group = match Known::read(plot, fields, first)?.bins {
+                Some(bins) => bins.expression(x),
+                // There are no numbers, so the answer has no rows.
+                None => x.to_owned(),
+            };
+            format!("{source}| where {x} != null | group {X} = {group} | agg {VALUE} = {value}")
+        }
+        _ => {
+            let x = plot.bucket.map_or_else(|| x.to_owned(), |bucket| in_bucket(bucket, x));
+            let split = plot.split.as_ref().map(|split| format!(", {SPLIT} = {split}"));
+            let split = split.unwrap_or_default();
+            format!("{source}| group {X} = {x}{split} | agg {VALUE} = {value}")
+        }
+    })
+}
+
+fn in_bucket(bucket: Bucket, path: &str) -> String {
+    format!("{}({path})", bucket.function())
+}
+
+/// The text before the stages of the plot. A line break ends a comment, which could hide them.
+fn source(source: &Source) -> Result<String> {
+    let text = match source {
+        // `check` found the name in the schema.
+        Source::Collection(name) => return Ok(format!("{name} ")),
+        Source::Query(text) => text,
+    };
+    let end = stages(text)?.last().map_or(0, |stage| stage.end);
+    let text = text[..end].trim_end_matches(';').trim();
+    if text.is_empty() {
+        return Err(InputError::new("the query is empty").hint("start with a collection: orders"));
+    }
+    Ok(format!("{text}\n"))
+}
