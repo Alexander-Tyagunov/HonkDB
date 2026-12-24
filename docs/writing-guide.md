@@ -162,8 +162,8 @@ They do not read the folders in `docs/`, such as `docs/sdk`. They compare no ans
 
 `scripts/examples.py` runs the examples that have a mark, and no others. It runs only on macOS, and
 `scripts/check-all.sh` does not call it. To mark an example, read it and add its page and its exact command to
-`scripts/examples.json`, in the order of the page. When the example changes, the mark does not fit any more, and the
-runner stops.
+`scripts/examples.json`, in the order of the page. A person must confirm each new or changed mark before the runner
+runs it. When the example changes, the mark does not fit any more, and the runner stops.
 
 This shows the marks and starts nothing:
 
