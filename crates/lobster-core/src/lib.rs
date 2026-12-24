@@ -37,6 +37,7 @@ mod money;
 mod numbers;
 mod query;
 mod record;
+mod role_guard;
 mod roles;
 mod rules;
 mod schedules;

@@ -36,6 +36,7 @@ pub(crate) use every::{Plan, plan};
 pub use exec::RowSink;
 pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
+pub(crate) use lexer::{Token, tokenize};
 pub use params::Params;
 pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
@@ -90,7 +91,7 @@ pub struct QueryResult {
 }
 
 /// What a query did. An agent can use this to write a faster query.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Stats {
     /// How the query read the collection, for example `index orders.total`.
     pub plan: String,
@@ -101,6 +102,9 @@ pub struct Stats {
     pub truncated: bool,
     /// The time from the text to the last row.
     pub elapsed: Duration,
+    /// `true` for a client with a role. Then the plan, the number of rows that the query read and the
+    /// time are empty, because they depend on records that the client cannot see.
+    pub is_hidden: bool,
 }
 
 /// Runs a query. With a `sink`, the result has no rows, because the sink got them.
@@ -150,14 +154,14 @@ pub(crate) fn run(
     let sink = sink.map(|sink| sink as &mut dyn RowSink);
     let output = exec::execute(snapshot, &bound, &access, &links, &mut work, max_rows, sink)?;
     let (rows, truncated) = (output.rows, output.truncated);
-    let mut stats = Stats { plan, scanned: work.scanned, truncated, elapsed: start.elapsed() };
-    let reverse = bound.reverse.iter().map(|(collection, _)| *collection);
-    let mut used = bound.linked.iter().copied().chain(reverse).chain([bound.source]);
-    if !used.all(|collection| snapshot.sees_all(collection)) {
-        // They would tell how many records the client cannot see.
-        stats.plan = "hidden, because the role shows only some records".to_owned();
-        stats.scanned = 0;
-    }
+    let stats = if limits.is_some() {
+        // A client can still measure the time itself, so this makes such a measurement less exact,
+        // and not impossible.
+        Stats { truncated, is_hidden: true, ..Stats::default() }
+    } else {
+        let elapsed = start.elapsed();
+        Stats { plan, scanned: work.scanned, truncated, elapsed, is_hidden: false }
+    };
     Ok(QueryResult { columns: bound.columns, rows, stats })
 }
 
@@ -200,16 +204,28 @@ impl QueryResult {
             }
             out.push(']');
         }
-        out.push_str("],\"stats\":{\"plan\":");
-        write_json_text(&self.stats.plan, &mut out);
-        out.push_str(&format!(
-            ",\"rows\":{},\"scanned\":{},\"truncated\":{},\"elapsed_us\":{}}}}}",
-            rows,
-            self.stats.scanned,
-            self.stats.truncated,
-            self.stats.elapsed.as_micros()
-        ));
+        out.push_str("],\"stats\":");
+        self.stats.write_json(rows as u64, &mut out);
+        out.push('}');
         Some(out)
+    }
+}
+
+impl Stats {
+    /// Writes the object `stats` of a result with this number of rows.
+    pub fn write_json(&self, rows: u64, out: &mut String) {
+        out.push('{');
+        if !self.is_hidden {
+            out.push_str("\"plan\":");
+            write_json_text(&self.plan, out);
+            out.push(',');
+        }
+        out.push_str(&format!("\"rows\":{rows},\"truncated\":{}", self.truncated));
+        if !self.is_hidden {
+            let (scanned, time) = (self.scanned, self.elapsed.as_micros());
+            out.push_str(&format!(",\"scanned\":{scanned},\"elapsed_us\":{time}"));
+        }
+        out.push('}');
     }
 }
 

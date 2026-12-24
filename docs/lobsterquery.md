@@ -99,8 +99,7 @@ Never put text from a person or another program into the text of a query. Write 
 send the value apart from the query:
 
 ```
-lobster query shop.lobster 'orders | where status = $status and total > $least' \
-  --params '{"status": "paid", "least": {"type": "decimal", "value": "99.50"}}'
+lobster query shop.lobster 'orders | where total > $least' --params '{"least": {"type": "decimal", "value": "99.50"}}'
 ```
 
 The engine puts the value in its place after it has read the text. So a value cannot change what the

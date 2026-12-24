@@ -292,6 +292,7 @@ impl<'s> Writer<'s> {
     /// Checks all rules that wait for the end of a change, and writes its line in the history.
     pub(crate) fn end_change(&mut self) -> Result<()> {
         self.check_limits()?;
+        self.check_roles_are_kept()?;
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
