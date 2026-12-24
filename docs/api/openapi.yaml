@@ -644,7 +644,10 @@ components:
         triggers: { type: array, items: { type: object } }
     Difference:
       type: object
-      required: [collection, id, before, after]
+      required: [collection, before, after]
+      description: >-
+        In a dry run for a token with a role of the database, a new record has no id, no automatic number, and
+        no computed field that uses one of them.
       properties:
         collection: { type: string }
         id: { $ref: "#/components/schemas/AnswerId" }

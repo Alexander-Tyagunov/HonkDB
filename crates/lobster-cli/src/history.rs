@@ -48,7 +48,7 @@ impl Request {
                 for record in snapshot.changed_records(number, limit)? {
                     let (before, after) = (record.before, record.after);
                     let line =
-                        difference(&mut encoder, &record.collection, record.id, before, after)?;
+                        difference(&mut encoder, &record.collection, Some(record.id), before, after)?;
                     lines.add(line, limit);
                 }
                 lines.more += change.records.saturating_sub(lines.count());
@@ -126,13 +126,14 @@ fn info(change: &ChangeInfo) -> String {
 pub fn difference(
     encoder: &mut Encoder<'_>,
     collection: &str,
-    id: u64,
+    id: Option<u64>,
     before: State,
     after: State,
 ) -> Result<String> {
     let (before, after) = sides(encoder, collection, before, after)?;
-    let (collection, id) = (quoted(collection), encoder.form.id(id));
-    Ok(format!(r#"{{"collection":{collection},"id":{id},"before":{before},"after":{after}}}"#))
+    let id = id.map(|id| format!(r#""id":{},"#, encoder.form.id(id))).unwrap_or_default();
+    let collection = quoted(collection);
+    Ok(format!(r#"{{"collection":{collection},{id}"before":{before},"after":{after}}}"#))
 }
 
 fn sides(

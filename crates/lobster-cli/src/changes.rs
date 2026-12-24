@@ -304,11 +304,18 @@ impl Changes {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
                 let old = if is_old { before.full_record(collection, *id)? } else { None };
-                let new = writer.full_record(collection, *id)?;
+                let mut new = writer.full_record(collection, *id)?;
                 if old.is_none() && new.is_none() {
                     continue;
                 }
-                let line = difference(&mut encoder, collection, *id, state(old), state(new))?;
+                // The next id and number tell how many records there are, also the hidden ones.
+                let is_counted = old.is_none() && author.access.is_some();
+                if let Some(new) = new.as_mut().filter(|_| is_counted) {
+                    let counting = writer.counting_fields(collection)?;
+                    new.retain(|(name, _)| !counting.contains(name));
+                }
+                let id = Some(*id).filter(|_| !is_counted);
+                let line = difference(&mut encoder, collection, id, state(old), state(new))?;
                 lines.add(line, MAX_SHOWN);
             }
             let records = &lines.answer("records")[1..];

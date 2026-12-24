@@ -70,8 +70,9 @@ A client with a role can still learn this:
 - The names of all fields in its collections, and the names of the collections that they link to.
 - That a hidden record exists: a value of a `unique` field is taken, a hidden record links to a record
   that the client wants to delete, or a trigger stops a change.
-- How many records others made between two of its own: the `id` and an automatic number count for all
-  clients.
+- About how many records a collection has or had, from the `id` of the first record that it makes: a new one gets
+  the highest `id` plus one, and hidden records count too. From two of its own, it learns how many others made
+  between them. An automatic number shows the same. A dry run shows neither of them for a new record.
 - About how much hidden data there is, from the time of a query.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.

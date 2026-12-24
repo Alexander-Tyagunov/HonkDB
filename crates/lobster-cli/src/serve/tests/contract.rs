@@ -325,3 +325,45 @@ async fn the_server_takes_the_address_of_ipv6_later_or_stops() {
     assert_eq!(state.unwrap(), State::Taken);
     fs::remove_dir_all(&server.dir).unwrap();
 }
+
+/// The next id and the next number count hidden records too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dry_run_does_not_tell_a_role_how_many_records_there_are() {
+    let server = Server::start().await;
+    let changes = json!({ "changes": [
+        { "op": "create_collection", "collection": "bills",
+          "fields": [
+            { "name": "number", "type": "string", "auto": "B-{0000}" },
+            { "name": "owner", "type": "string" }],
+          "computed": [
+            { "name": "label", "expression": "number" },
+            { "name": "is_late", "expression": "id > 3" },
+            { "name": "is_mine", "expression": "owner = \"anna\"" }] },
+        { "op": "insert", "collection": "bills", "record": { "owner": "bob" } },
+        { "op": "insert", "collection": "bills", "record": { "owner": "anna" } },
+        { "op": "set_roles", "roles": [
+            { "name": "own", "rule": "write bills where owner = me()" }] },
+    ] });
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
+    assert_eq!(status, 200, "{body}");
+    let path = server.dir.join("shop.lobster");
+    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let dry_run = json!({ "dry_run": true, "changes": [
+        { "op": "insert", "collection": "bills", "record": { "owner": "anna" } },
+        { "op": "update", "collection": "bills", "id": 2, "record": { "owner": "anna" } },
+    ] })
+    .to_string();
+    let limited = exchange(server.connect().await, request("POST", "/v1/write", &head, &dry_run));
+    let (status, limited) = limited.await;
+    assert_eq!(status, 200, "{limited}");
+    let new = r#"{"collection":"bills","before":null,"after":{"owner":"anna","is_mine":true}}"#;
+    assert!(limited.contains(new), "{limited}");
+    // An old record of the client has its id.
+    assert!(limited.contains(r#""id":"2""#), "{limited}");
+    let (_, full) = server.send(Role::Write, "POST", "/v1/write", &dry_run).await;
+    for part in [r#""id":"3""#, r#""number":"B-0003""#, r#""label":"B-0003""#, "is_late"] {
+        assert!(full.contains(part) && !limited.contains(part), "{part}: {full} {limited}");
+    }
+    server.stop().await;
+}

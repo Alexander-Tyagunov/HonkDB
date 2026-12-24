@@ -309,6 +309,8 @@ Cache-Control: no-store
 - An answer with the status 200 comes after the data is on the disk.
 - With `"dry_run": true`, the server checks everything and saves nothing. The answer is
   `{"committed": false, "dry_run": true, "types": {...}, "records": [{"collection", "id", "before", "after"}], "more": 0}`. It has at most 100 records.
+  For a token with a [role of the database](#what-a-client-cannot-see), a new record has no `id` there, no
+  automatic number, and no computed field that uses one of them.
 - [server.md](../server.md#requests) describes all operations, also those that change the schema.
 
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
