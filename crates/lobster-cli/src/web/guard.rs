@@ -1,0 +1,155 @@
+//! Decides if a request comes from our own page, before anything else looks at it.
+
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use hyper::http::request::Parts;
+use hyper::{Method, StatusCode, Version};
+
+use super::route::Reply;
+
+/// The header with the proof of the page, see [`super::proofs`].
+const PROOF: HeaderName = HeaderName::from_static("x-lobster-proof");
+const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
+const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+/// Six months.
+const BROWSER_TIME: &str = "; Max-Age=15552000";
+
+/// The addresses that a browser can use for this server, and the names of its cookies.
+pub struct Site {
+    /// The host with its port, as the browser sends it.
+    hosts: [String; 3],
+    is_tls: bool,
+    session: String,
+    browser: String,
+}
+
+impl Site {
+    pub fn new(port: u16, is_tls: bool) -> Self {
+        let hosts = ["127.0.0.1", "localhost", "[::1]"].map(|host| format!("{host}:{port}"));
+        // `__Host-` makes a browser refuse a cookie from another host or without TLS. The port
+        // keeps two servers on this computer apart, because cookies ignore ports.
+        let prefix = if is_tls { "__Host-" } else { "" };
+        let name = format!("{prefix}lobster-{port}");
+        Self { hosts, is_tls, browser: format!("{name}-browser"), session: name }
+    }
+
+    /// Refuses a request that another web page could cause.
+    pub fn check(&self, parts: &Parts) -> Result<(), Reply> {
+        let refuse = |message| Err(Reply::error(StatusCode::FORBIDDEN, message));
+        // A name that points to this address must not make another page to our page.
+        let host = one(&parts.headers, &header::HOST).unwrap_or_default();
+        let is_ours = self.hosts.iter().any(|ours| ours == host);
+        if !is_ours || parts.uri.authority().is_some() || parts.version != Version::HTTP_11 {
+            return refuse("This address does not belong to the server.");
+        }
+        // The app has no service worker. One from a program that had this port before must not stay.
+        if parts.headers.contains_key(SERVICE_WORKER) {
+            return Err(Reply {
+                clears: true,
+                ..Reply::error(StatusCode::FORBIDDEN, "No worker.")
+            });
+        }
+        if parts.method == Method::GET {
+            return Ok(());
+        }
+        let scheme = if self.is_tls { "https" } else { "http" };
+        let origin = one(&parts.headers, &header::ORIGIN).unwrap_or_default();
+        // Old browsers do not send the second header. A value that we do not expect is not good.
+        let is_same_site = !parts.headers.contains_key(FETCH_SITE)
+            || one(&parts.headers, &FETCH_SITE) == Some("same-origin");
+        if origin != format!("{scheme}://{host}") || !is_same_site {
+            return refuse("This request does not come from the page of the server.");
+        }
+        // A form on another page cannot send this type.
+        if one(&parts.headers, &header::CONTENT_TYPE) != Some("application/json") {
+            let message = "Send JSON with the type application/json.";
+            return Err(Reply::error(StatusCode::UNSUPPORTED_MEDIA_TYPE, message));
+        }
+        Ok(())
+    }
+
+    /// The cookie of the session.
+    pub fn session<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        cookie(headers, &self.session)
+    }
+
+    pub fn browser<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        cookie(headers, &self.browser)
+    }
+
+    pub fn session_cookie(&self, value: &str) -> Option<HeaderValue> {
+        self.cookie(&self.session, value, "")
+    }
+
+    /// Removes the cookie from the browser.
+    pub fn no_session(&self) -> Option<HeaderValue> {
+        self.cookie(&self.session, "", "; Max-Age=0")
+    }
+
+    pub fn browser_cookie(&self, value: &str) -> Option<HeaderValue> {
+        self.cookie(&self.browser, value, BROWSER_TIME)
+    }
+
+    fn cookie(&self, name: &str, value: &str, end: &str) -> Option<HeaderValue> {
+        let secure = if self.is_tls { "; Secure" } else { "" };
+        let text = format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict{secure}{end}");
+        HeaderValue::from_str(&text).ok()
+    }
+
+    /// Says what a browser may do with an answer.
+    pub fn protect(&self, headers: &mut HeaderMap) {
+        for (name, value) in PROTECTION {
+            headers.insert(HeaderName::from_static(name), HeaderValue::from_static(value));
+        }
+        if self.is_tls {
+            let year = HeaderValue::from_static("max-age=31536000");
+            headers.insert(header::STRICT_TRANSPORT_SECURITY, year);
+        }
+    }
+}
+
+const PROTECTION: [(&str, &str); 8] = [
+    (
+        "content-security-policy",
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; \
+         font-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'; \
+         frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; \
+         trusted-types 'none'",
+    ),
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+    ("referrer-policy", "no-referrer"),
+    ("cross-origin-opener-policy", "same-origin"),
+    ("cross-origin-resource-policy", "same-origin"),
+    ("cross-origin-embedder-policy", "require-corp"),
+    (
+        "permissions-policy",
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=()",
+    ),
+];
+
+/// The address of the page. [`Site::check`] compared it.
+pub fn origin(headers: &HeaderMap) -> &str {
+    one(headers, &header::ORIGIN).unwrap_or_default()
+}
+
+pub fn proof(headers: &HeaderMap) -> Option<&str> {
+    one(headers, &PROOF)
+}
+
+/// The value of a header that must be there exactly one time.
+fn one<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(value)
+}
+
+/// Returns `None` for two cookies with the name: one of them can come from another program.
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let all = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok());
+    let mut ours = all
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter_map(|(found, value)| (found == name).then_some(value));
+    let value = ours.next()?;
+    ours.next().is_none().then_some(value)
+}

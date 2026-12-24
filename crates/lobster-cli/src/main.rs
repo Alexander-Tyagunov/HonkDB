@@ -18,6 +18,7 @@ mod serve;
 mod shell;
 mod table;
 mod token;
+mod web;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -135,6 +136,11 @@ enum Command {
     },
     /// Serve a database to many clients over HTTP and MCP
     Serve(serve::Args),
+    /// Give people a web page for a database that `lobster serve` has open
+    Web(web::Args),
+    /// Make, show and remove the accounts for `lobster web`
+    #[command(subcommand)]
+    WebAccount(web::accounts::Command),
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
@@ -147,7 +153,13 @@ fn main() -> ExitCode {
     let Args { key, command } = Args::parse();
     let is_new = matches!(command, Command::New { .. } | Command::Demo { .. });
     // These need no database, and the variable can name a file that `key new` must write.
-    let needs_key = !matches!(command, Command::Key(key::Command::New { .. }) | Command::Token(_));
+    let needs_key = !matches!(
+        command,
+        Command::Key(key::Command::New { .. })
+            | Command::Token(_)
+            | Command::Web(_)
+            | Command::WebAccount(_)
+    );
     let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
     match loaded.and_then(|()| run(command)) {
         Ok(code) => code,
@@ -219,6 +231,8 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Key(command) => key::run(command)?,
         Command::Token(command) => token::run(command)?,
+        Command::Web(args) => web::run(args)?,
+        Command::WebAccount(command) => web::accounts::run(command)?,
     }
     Ok(ExitCode::SUCCESS)
 }

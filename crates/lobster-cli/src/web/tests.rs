@@ -1,0 +1,221 @@
+//! Attacks on a web server in this process, with a real database server behind it.
+//!
+//! The names WEB-01 to WEB-27 are the rules in `docs/security/rules.md`.
+
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+use std::collections::HashMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use lobster_core::{Database, History};
+use serde_json::{Value as Json, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
+use tokio::task::JoinSet;
+
+use super::accounts::{self, Accounts};
+use super::api::App;
+use super::guard::Site;
+use super::identity::{SOCKET, Server};
+use super::proofs::Browser;
+use super::serve;
+use super::upstream::Upstream;
+use crate::serve::limits::Limits;
+use crate::token::{self, hex};
+
+mod identity;
+mod requests;
+mod sign_in;
+
+const PASSWORD: &str = "correct horse battery";
+
+struct Web {
+    port: u16,
+    dir: PathBuf,
+    db: PathBuf,
+    app_accounts: Accounts,
+    /// The servers stop with it.
+    _tasks: JoinSet<()>,
+}
+
+/// An answer: the status, the head in lower case, and the body.
+struct Answer {
+    status: u16,
+    headers: HashMap<String, Vec<String>>,
+    body: String,
+}
+
+impl Answer {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|all| all.first()).map(String::as_str)
+    }
+
+    fn json(&self) -> Json {
+        serde_json::from_str(&self.body).unwrap()
+    }
+
+    /// The name and the value of a cookie that the answer sets.
+    fn cookie(&self, end: &str) -> Option<String> {
+        let all = self.headers.get("set-cookie")?;
+        let pair = |line: &String| line.split(';').next().unwrap().to_owned();
+        all.iter().map(pair).find(|pair| pair.split('=').next().unwrap().ends_with(end))
+    }
+}
+
+/// A person at a browser.
+struct Person {
+    browser: Browser,
+    cookie: String,
+    known: String,
+    proof: String,
+}
+
+impl Person {
+    fn head(&self) -> String {
+        format!("Cookie: {}\r\nX-Lobster-Proof: {}\r\n", self.cookie, self.proof)
+    }
+}
+
+impl Web {
+    async fn start() -> Self {
+        Self::start_with(false).await
+    }
+
+    async fn start_with(is_tls: bool) -> Self {
+        let dir = new_dir();
+        let path = dir.join("shop.lobster");
+        let db = Database::create(&path).unwrap();
+        db.change(|writer| {
+            let fields = json!([{ "name": "name", "type": "string", "required": true }]);
+            writer.create_collection("items", serde_json::from_value(fields).unwrap())?;
+            writer.set_history(Some(History { days: None }))
+        })
+        .unwrap();
+        for (name, role) in [("anna", "write"), ("bo", "read")] {
+            accounts::add(&path, name, role, 1, PASSWORD).unwrap();
+        }
+        let mut tasks = JoinSet::new();
+        let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let behind = inner.local_addr().unwrap();
+        tasks.spawn(crate::serve::run_for_test(inner, None, db, path.clone()));
+        let socket = dir.join("run");
+        tasks.spawn(bridge(listen(&socket), behind));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let upstream = Upstream::new(Server::socket(socket).unwrap());
+        let (site, limits) = (Site::new(port, is_tls), Limits::new(256 << 20));
+        let app = App::new(site, Accounts::of(&path), upstream, limits);
+        tasks.spawn(async move {
+            serve(listener, None, app, std::future::pending()).await.unwrap();
+        });
+        Self { port, app_accounts: Accounts::of(&path), dir, db: path, _tasks: tasks }
+    }
+
+    fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// Sends exactly this text.
+    async fn raw(&self, request: &str) -> Answer {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
+        let mut bytes = Vec::new();
+        // The server can answer and close before it has the complete request.
+        let _ = stream.write_all(request.as_bytes()).await;
+        let _ = stream.read_to_end(&mut bytes).await;
+        read(&bytes)
+    }
+
+    /// Sends what a browser sends from the page of the app.
+    async fn post(&self, path: &str, head: &str, body: &str) -> Answer {
+        let origin = self.origin();
+        let head = format!("Origin: {origin}\r\nSec-Fetch-Site: same-origin\r\n{head}");
+        self.raw(&request("POST", path, &format!("127.0.0.1:{}", self.port), &head, body)).await
+    }
+
+    async fn call(&self, person: &Person, path: &str, body: &Json) -> Answer {
+        self.post(path, &person.head(), &body.to_string()).await
+    }
+
+    async fn try_sign_in(&self, name: &str, password: &str, head: &str) -> (Answer, Browser) {
+        let browser = Browser::new();
+        let public = hex(&browser.public());
+        let body = json!({ "name": name, "password": password, "browser": public });
+        (self.post("/api/sign-in", head, &body.to_string()).await, browser)
+    }
+
+    async fn sign_in(&self, name: &str) -> Person {
+        let (answer, browser) = self.try_sign_in(name, PASSWORD, "").await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        Person {
+            browser,
+            cookie: answer.cookie(&self.port.to_string()).unwrap(),
+            known: answer.cookie("-browser").unwrap(),
+            proof: answer.json()["proof"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    async fn is_signed_in(&self, person: &Person) -> bool {
+        let answer = self.call(person, "/api/me", &json!({})).await;
+        assert!([200, 401].contains(&answer.status), "{}", answer.body);
+        answer.status == 200
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> String {
+    format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n{head}\r\n{body}",
+        body.len()
+    )
+}
+
+fn read(bytes: &[u8]) -> Answer {
+    let text = String::from_utf8_lossy(bytes);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or_default();
+    let mut headers: HashMap<String, Vec<String>> = HashMap::new();
+    for (name, value) in head.lines().skip(1).filter_map(|line| line.split_once(": ")) {
+        headers.entry(name.to_lowercase()).or_default().push(value.to_owned());
+    }
+    let status = head.get(9..12).map_or(0, |status| status.parse().unwrap());
+    Answer { status, headers, body: body.to_owned() }
+}
+
+fn new_dir() -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    // The usual directory for tests has a path that is too long for a socket.
+    let dir = PathBuf::from(format!("/tmp/lobster-web-{}-{next}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    dir
+}
+
+/// Makes the directory and the socket as `lobster serve` must make them.
+fn listen(dir: &Path) -> UnixListener {
+    fs::create_dir_all(dir).unwrap();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    UnixListener::bind(dir.join(SOCKET)).unwrap()
+}
+
+/// Gives the server a socket, until `lobster serve` has its own.
+async fn bridge(listener: UnixListener, to: std::net::SocketAddr) {
+    loop {
+        let (mut from, _) = listener.accept().await.unwrap();
+        tokio::spawn(async move {
+            let mut to = TcpStream::connect(to).await.unwrap();
+            let _ = copy_bidirectional(&mut from, &mut to).await;
+        });
+    }
+}

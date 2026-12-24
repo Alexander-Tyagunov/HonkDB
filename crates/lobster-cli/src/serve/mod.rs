@@ -3,16 +3,16 @@
 //! The server uses HTTP/1.1 only. It is simple, and attacks on the streams of HTTP/2 cannot occur.
 
 mod api;
-mod held;
-mod io;
-mod limits;
+pub mod held;
+pub mod io;
+pub mod limits;
 mod metrics;
 pub mod place;
 mod planned;
 mod route;
 #[cfg(test)]
 mod tests;
-mod tls;
+pub mod tls;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -204,6 +204,13 @@ async fn serve(
     Ok(last)
 }
 
+/// A server for the tests of the web app. It runs until its task ends.
+#[cfg(test)]
+pub async fn run_for_test(listener: TcpListener, tls: Option<Tls>, db: Database, path: PathBuf) {
+    let app = App::new(db, path.clone(), Tokens::of(&path), Limits::new(256 << 20), None);
+    let _ = serve(listener, tls, app, std::future::pending()).await;
+}
+
 /// Looks at the files again and again, so that no request must wait for a slow disk.
 async fn watch(app: Arc<App>, tls: Option<Arc<Tls>>) {
     loop {
@@ -254,7 +261,7 @@ where
 }
 
 #[cfg(unix)]
-async fn stop_signal() {
+pub async fn stop_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     // A container and systemd send SIGTERM.
     match signal(SignalKind::terminate()) {
@@ -267,6 +274,6 @@ async fn stop_signal() {
 }
 
 #[cfg(not(unix))]
-async fn stop_signal() {
+pub async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }

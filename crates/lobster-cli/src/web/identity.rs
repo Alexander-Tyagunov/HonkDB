@@ -1,0 +1,212 @@
+//! Makes sure that the program at the other end is the real `lobster serve`, before it gets a token.
+//!
+//! Another account of this computer can take a port or replace a file in a shared directory. There
+//! are two ways to notice this, and no way without a check:
+//!
+//! - A Unix socket. The kernel says which user runs the program at the other end. It must be the
+//!   user of this program.
+//! - TLS with one exact certificate. A certificate is public, so the server also proves with its
+//!   signature in the handshake that it has the private key.
+//!
+//! A program of the same user passes the first check. It can also read the database file.
+
+use std::fs;
+use std::io::Read;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::version::TLS13;
+use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, Error, SignatureScheme};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+
+/// The name that `lobster serve` gives its socket.
+pub const SOCKET: &str = "lobster.sock";
+/// The most bytes of a path that each system permits for a socket.
+const MOST_PATH: usize = 103;
+const MOST_CERT: u64 = 64 << 10;
+
+pub trait Link: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Link for T {}
+
+/// A connection to a server that passed the check.
+pub type Stream = Box<dyn Link>;
+
+pub enum Server {
+    #[cfg(unix)]
+    Socket {
+        dir: PathBuf,
+        user: u32,
+    },
+    Pinned {
+        address: SocketAddr,
+        connector: TlsConnector,
+    },
+}
+
+impl Server {
+    #[cfg(unix)]
+    pub fn socket(dir: PathBuf) -> Result<Self> {
+        if std::os::unix::ffi::OsStrExt::as_bytes(dir.join(SOCKET).as_os_str()).len() > MOST_PATH {
+            bail!(
+                "the path of the socket is longer than {MOST_PATH} bytes: use a shorter directory"
+            );
+        }
+        Ok(Self::Socket { dir, user: rustix::process::geteuid().as_raw() })
+    }
+
+    #[cfg(not(unix))]
+    pub fn socket(_: PathBuf) -> Result<Self> {
+        bail!("this system has no Unix sockets. Use --server with --server-cert")
+    }
+
+    /// The certificate stays the same until the next start, so a changed file is never used by
+    /// itself.
+    pub fn pinned(address: SocketAddr, file: &Path) -> Result<Self> {
+        let pem = read_pin(file)?;
+        // In a chain, the first certificate is the one of the server.
+        let cert = CertificateDer::from_pem_slice(&pem)
+            .with_context(|| format!("{} has no certificate", file.display()))?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
+            .with_protocol_versions(&[&TLS13])?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinned { cert, provider }))
+            .with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Ok(Self::Pinned { address, connector: Arc::new(config).into() })
+    }
+
+    /// Connects and checks who answers. It sends no data of a person.
+    pub async fn connect(&self) -> Result<Stream> {
+        match self {
+            #[cfg(unix)]
+            Self::Socket { dir, user } => {
+                // This gives a clear error early. Only the check after it is a proof.
+                check_owner(dir, &fs::symlink_metadata(dir)?, &[*user], 0o077)?;
+                let stream = tokio::net::UnixStream::connect(dir.join(SOCKET)).await?;
+                check_peer(&stream, *user)?;
+                Ok(Box::new(stream))
+            }
+            Self::Pinned { address, connector } => {
+                let stream = TcpStream::connect(address).await?;
+                stream.set_nodelay(true)?;
+                let name = ServerName::IpAddress(address.ip().into());
+                let stream = connector.connect(name, stream).await;
+                Ok(Box::new(stream.context("the server is not the one of --server-cert")?))
+            }
+        }
+    }
+}
+
+/// Asks the system who runs the program at the other end.
+#[cfg(unix)]
+pub fn check_peer(stream: &tokio::net::UnixStream, user: u32) -> Result<()> {
+    let peer = stream.peer_cred().context("the system does not say who answers")?;
+    if peer.uid() != user {
+        bail!("another user, {}, answers at the socket", peer.uid());
+    }
+    Ok(())
+}
+
+/// Reads the certificate. A person who can change the file could give the place of the server to
+/// another program.
+fn read_pin(file: &Path) -> Result<Vec<u8>> {
+    let cannot = || format!("cannot read {}", file.display());
+    let opened = fs::File::open(file).with_context(cannot)?;
+    #[cfg(unix)]
+    {
+        let path = fs::canonicalize(file).with_context(cannot)?;
+        let users = [rustix::process::geteuid().as_raw(), 0];
+        let dir = path.parent().context("the certificate has no directory")?;
+        check_owner(dir, &fs::metadata(dir)?, &users, 0o022)?;
+        let data = opened.metadata()?;
+        if !data.is_file() {
+            bail!("{} is not a file", file.display());
+        }
+        check_rights(file, &data, &users, 0o022)?;
+    }
+    let mut pem = Vec::new();
+    opened.take(MOST_CERT).read_to_end(&mut pem).with_context(cannot)?;
+    Ok(pem)
+}
+
+/// Checks a directory. `data` must come from a function that does not follow a link, when a link is
+/// not permitted.
+#[cfg(unix)]
+fn check_owner(dir: &Path, data: &fs::Metadata, users: &[u32], others: u32) -> Result<()> {
+    if !data.is_dir() {
+        bail!("{} is not a directory", dir.display());
+    }
+    check_rights(dir, data, users, others)
+}
+
+/// `others` has the rights that no other user can have.
+#[cfg(unix)]
+fn check_rights(path: &Path, data: &fs::Metadata, users: &[u32], others: u32) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    if !users.contains(&data.uid()) {
+        bail!("{} belongs to another user", path.display());
+    }
+    if data.mode() & others != 0 {
+        let right = if others == 0o022 { "go-w" } else { "go-rwx" };
+        bail!("other users have rights for {0}. Run: chmod {right} {0}", path.display());
+    }
+    Ok(())
+}
+
+/// Accepts one certificate and no other one.
+#[derive(Debug)]
+struct Pinned {
+    cert: CertificateDer<'static>,
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        cert: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        if *cert == self.cert {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(CertificateError::ApplicationVerificationFailure.into())
+        }
+    }
+
+    // The configuration has only TLS 1.3, but the library needs this function.
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        let algorithms = &self.provider.signature_verification_algorithms;
+        verify_tls12_signature(message, cert, signed, algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        let algorithms = &self.provider.signature_verification_algorithms;
+        verify_tls13_signature(message, cert, signed, algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}

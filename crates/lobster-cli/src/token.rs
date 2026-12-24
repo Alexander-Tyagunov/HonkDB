@@ -17,6 +17,7 @@ use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use clap::{Subcommand, ValueEnum};
 use lobster_core::{Access, Date, sync_parent};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
@@ -95,7 +96,7 @@ pub fn run(command: Command) -> Result<()> {
             writeln!(out, "{secret}")?;
         }
         Command::List { db } => {
-            for token in read(&path(&db))?.tokens {
+            for token in read::<TokenFile>(&path(&db))?.tokens {
                 let end = match token.last_day.map(|day| Date::from_days(day.into())) {
                     None => "no end".into(),
                     Some(Some(day)) => format!("until {day}"),
@@ -107,14 +108,7 @@ pub fn run(command: Command) -> Result<()> {
             }
         }
         Command::Remove { db, name } => {
-            change(&db, |file| {
-                let before = file.tokens.len();
-                file.tokens.retain(|token| token.name != name);
-                if file.tokens.len() == before {
-                    bail!("there is no token '{name}'");
-                }
-                Ok(())
-            })?;
+            remove(&db, &name)?;
             writeln!(out, "removed {name}")?;
         }
     }
@@ -137,9 +131,7 @@ pub fn add(
     if !db.try_exists()? {
         bail!("there is no database {}", db.display());
     }
-    let mut bits = [0; 32];
-    SystemRandom::new().fill(&mut bits).map_err(|_| anyhow!("the system has no random numbers"))?;
-    let secret = format!("{PREFIX}{}", hex(&bits));
+    let secret = format!("{PREFIX}{}", hex(&random::<32>()?));
     let token = Token {
         name: name.into(),
         role,
@@ -157,45 +149,65 @@ pub fn add(
     Ok(secret)
 }
 
+/// Removes a token. A server refuses it from the next request.
+pub fn remove(db: &Path, name: &str) -> Result<()> {
+    change(db, |file| {
+        let before = file.tokens.len();
+        file.tokens.retain(|token| token.name != name);
+        if file.tokens.len() == before {
+            bail!("there is no token '{name}'");
+        }
+        Ok(())
+    })
+}
+
 fn path(db: &Path) -> PathBuf {
     with_suffix(db, ".tokens")
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);
     name.into()
 }
 
-fn read(path: &Path) -> Result<TokenFile> {
+/// Reads a small file with JSON. A file that is not there has the default content.
+pub fn read<T: Default + DeserializeOwned>(path: &Path) -> Result<T> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("{} is not a token file", path.display())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(TokenFile::default()),
+            .with_context(|| format!("{} has a wrong content", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
     }
 }
 
-/// Replaces the file in one step, so a server never reads a half of it.
 fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Result<()> {
-    let path = path(db);
-    let new = with_suffix(&path, ".new");
+    replace(&path(db), change)
+}
+
+/// Replaces a file with JSON in one step, so a server never reads a half of it. Only the owner can
+/// read the new file.
+pub fn replace<T: Default + Serialize + DeserializeOwned>(
+    path: &Path,
+    change: impl FnOnce(&mut T) -> Result<()>,
+) -> Result<()> {
+    let new = with_suffix(path, ".new");
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     // The new file is also the lock: two commands at the same time would lose one change.
     let mut out = options.open(&new).with_context(|| {
-        format!("cannot make {}. If no other command changes the tokens, delete it", new.display())
+        format!("cannot make {}. If no other command changes this file, delete it", new.display())
     })?;
     let result = (|| {
-        let mut file = read(&path)?;
+        let mut file = read(path)?;
         change(&mut file)?;
         out.write_all(&serde_json::to_vec_pretty(&file)?)?;
         out.sync_all()?;
-        fs::rename(&new, &path)?;
+        fs::rename(&new, path)?;
         // After a power cut, a removed token must not come back.
-        Ok(sync_parent(&path)?)
+        Ok(sync_parent(path)?)
     })();
     if result.is_err() {
         // This function made the file.
@@ -204,11 +216,20 @@ fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Resul
     result
 }
 
-fn hash(secret: &str) -> String {
+/// Bytes that nobody can guess.
+pub fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0; N];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| anyhow!("the system has no random numbers"))?;
+    Ok(bytes)
+}
+
+pub fn hash(secret: &str) -> String {
     hex(digest(&SHA256, secret.as_bytes()).as_ref())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -228,9 +249,9 @@ pub struct Tokens {
 
 /// The time, the size and the number of the file. Each change makes a new file, so the number
 /// changes also when the time and the size stay equal.
-type Stamp = (SystemTime, u64, u64);
+pub type Stamp = (SystemTime, u64, u64);
 
-fn stamp(file: &fs::Metadata) -> io::Result<Stamp> {
+pub fn stamp(file: &fs::Metadata) -> io::Result<Stamp> {
     #[cfg(unix)]
     let number = std::os::unix::fs::MetadataExt::ino(file);
     #[cfg(not(unix))]
@@ -255,7 +276,7 @@ impl Tokens {
         let stamp = fs::metadata(&self.path).and_then(|file| stamp(&file)).ok();
         if stamp.is_none() || stamp != loaded.stamp {
             *loaded = Loaded::default();
-            let tokens = read(&self.path)?.tokens;
+            let tokens = read::<TokenFile>(&self.path)?.tokens;
             let by_hash = tokens.into_iter().map(|token| (token.sha256.clone(), token)).collect();
             *loaded = Loaded { stamp, by_hash };
         }
@@ -265,7 +286,7 @@ impl Tokens {
     }
 
     pub fn is_empty(&self) -> bool {
-        read(&self.path).is_ok_and(|file| file.tokens.is_empty())
+        read::<TokenFile>(&self.path).is_ok_and(|file| file.tokens.is_empty())
     }
 }
 

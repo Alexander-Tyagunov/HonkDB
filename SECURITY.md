@@ -34,7 +34,7 @@ export. The app has no web view, does not use the network and never executes the
 
 ## The server
 
-`lobster serve` is the only part that uses the network. [docs/server.md](docs/server.md) has all limits.
+Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`. Another address needs TLS, or a flag that says what is wrong with it.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
@@ -49,6 +49,49 @@ export. The app has no web view, does not use the network and never executes the
   token, so a stranger cannot use it up.
 - An error does not show file names. The log has no token, query or value.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
+
+### The web app
+
+`lobster web` is a second program between a browser and `lobster serve`. It never opens the database.
+[docs/web.md](docs/web.md) shows how to start it.
+
+- **It works only on the same computer.** It refuses another address, also with TLS, until `lobster serve`
+  has a limit for each token, a list of permitted hosts and a limit for wrong tokens.
+- **Each person has an account with an own token.** The engine thus applies the role, and the history has the
+  name. An account cannot be `admin`. `DB.web-accounts` has the token encrypted with AES-256-GCM. The key
+  comes from the password with PBKDF2-HMAC-SHA-512, 1,000,000 passes and an own salt. There is no default
+  account and no page that makes the first one.
+- **The browser never gets the token.** It gets a cookie that scripts cannot read, and a proof that is only in
+  the memory of the page. Each request with data needs both. A session ends after 30 minutes without a
+  request, after 12 hours, at the sign-out, at a new password, and when the account or its token is gone.
+- **A page that loads again signs a random text** with a private key that no script can read. The browser made
+  it at the sign-in, and it belongs to this address and port. Without the key, the person signs in again.
+- **Requests from other pages get an error.** `Origin` and `Host` must be exact, with the port. All requests
+  with data are `POST` with JSON, so no value is in an address.
+- **Wrong passwords make the next try slower**, up to 60 seconds, for the name and for the address. A browser
+  that signed in before has its own count, so a stranger cannot make it wait. At most 2 checks run at one time
+  for strangers, and 2 for known browsers.
+- **The page loads nothing from another host**, and its policy permits no script in the text of a page.
+- **It checks the database server before it sends a token.** With a Unix socket, the system must say that the
+  same user runs the server. With TLS, the server must have one exact certificate and its private key. There is
+  no option without a check.
+
+What it does not protect:
+
+- On `127.0.0.1` without TLS, a browser cannot know that the page is genuine. While `lobster web` is stopped,
+  another program of this computer can take its port, show a false page and get the password. It can also leave
+  a service worker in the browser, which shows a false page after `lobster web` is back. In Chrome 159, the
+  browser then asked for the worker again, got an error, and removed it: two visits were false, and the third
+  was correct. We have not tested Safari and Firefox.
+- A tab that such a program opened keeps the same address. It stays open after `lobster web` is back, and can use
+  the next session, also with the key in the browser. Neither the proof nor the empty storage stops it. Close all
+  tabs of this address before you start `lobster web` again. On a shared computer, use `--tls-cert` with a certificate that the browser trusts.
+- A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait.
+- After a new password, an old copy of `DB.web-accounts` still opens with the old one. When both can be in
+  wrong hands, remove the account and make it again. This also makes a new token.
+- The memory of the token is empty after the session, but copies in buffers of the network libraries can stay
+  for a time.
+- A program of the same user can read all of this, and the database file too.
 
 ### Roles
 

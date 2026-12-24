@@ -1,0 +1,252 @@
+//! Requests from other pages, without a session, or for something that is not permitted.
+
+use super::*;
+use crate::web::pages::PAGES;
+use crate::web::route::API;
+
+const OPEN: [&str; 3] = ["/api/sign-in", "/api/challenge", "/api/resume"];
+
+/// WEB-02, WEB-26: a cookie that somebody copied is not sufficient.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_route_with_data_needs_a_cookie_and_a_proof() {
+    let web = Web::start().await;
+    let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
+    let heads = [
+        String::new(),
+        format!("Cookie: {}\r\n", anna.cookie),
+        format!("X-Lobster-Proof: {}\r\n", anna.proof),
+        format!("Cookie: {}\r\nX-Lobster-Proof: {}\r\n", anna.cookie, bo.proof),
+        // A cookie from another program on this computer.
+        format!("Cookie: {0}; {0}\r\nX-Lobster-Proof: {1}\r\n", anna.cookie, anna.proof),
+        format!("Cookie: {}\r\nCookie: {}\r\n", anna.cookie, bo.cookie),
+        format!("{0}X-Lobster-Proof: {1}\r\n", anna.head(), bo.proof),
+        format!("Cookie: lobster={}\r\nX-Lobster-Proof: {}\r\n", &anna.cookie[14..], anna.proof),
+    ];
+    let mut open = Vec::new();
+    for (path, _) in API {
+        for head in &heads {
+            let answer = web.post(path, head, "{}").await;
+            if OPEN.contains(&path) {
+                open.push(path);
+                // The cookie alone gives only a random text to sign.
+                let is_random =
+                    path == "/api/challenge" && answer.json().get("challenge").is_some();
+                assert!(answer.status != 200 || is_random, "{path} {head}: {}", answer.body);
+            } else {
+                assert_eq!(answer.status, 401, "{path} {head}");
+                assert_eq!(answer.json()["error"]["message"], "Sign in to continue.");
+            }
+        }
+    }
+    open.dedup();
+    assert_eq!(open, OPEN);
+    assert!(web.is_signed_in(&anna).await);
+}
+
+/// WEB-10, WEB-11, WEB-12, WEB-13
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_from_another_page_is_refused() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let port = web.port;
+    let (host, origin) = (format!("127.0.0.1:{port}"), web.origin());
+    let ours = format!("Origin: {origin}\r\n{}", anna.head());
+    let local = format!("Origin: http://localhost:{port}\r\n");
+    let with = |origin: &str| format!("Origin: {origin}\r\n{}", anna.head());
+    let site = |value: &str| format!("{ours}Sec-Fetch-Site: {value}\r\n");
+    for (path, _) in API {
+        for (host, head) in [
+            (host.as_str(), anna.head()),
+            (&host, with("null")),
+            (&host, with("http://evil.example")),
+            (&host, with(&format!("https://127.0.0.1:{port}"))),
+            (&host, with("http://127.0.0.1")),
+            (&host, with(&format!("http://127.0.0.1:{}", port ^ 1))),
+            (&host, with(&format!("{origin}.evil.example"))),
+            (&host, format!("{ours}Origin: {origin}\r\n")),
+            // The two names of this computer are two origins.
+            (&host, local.clone()),
+            (&host, site("cross-site")),
+            (&host, site("same-site")),
+            (&host, site("none")),
+            (&host, format!("{ours}Host: {host}\r\n")),
+            ("evil.example", ours.clone()),
+            (&format!("evil.example:{port}"), with(&format!("http://evil.example:{port}"))),
+            ("127.0.0.1", with("http://127.0.0.1")),
+            ("127.0.0.1:1", with("http://127.0.0.1:1")),
+        ] {
+            let answer = web.raw(&request("POST", path, host, &head, "{}")).await;
+            // hyper refuses two hosts or gives them to us, but nobody gets an answer with data.
+            assert!([400, 403].contains(&answer.status), "{path} {host} {head}: {}", answer.status);
+            assert!(answer.header("access-control-allow-origin").is_none());
+        }
+        let head = ours.replace("application/json", "text/plain");
+        let form =
+            request("POST", path, &host, &head, "{}").replace("application/json", "text/plain");
+        assert_eq!(web.raw(&form).await.status, 415);
+    }
+    // A name that changes to this address cannot read the pages. Neither can a preflight pass.
+    let evil = format!("evil.example:{port}");
+    assert_eq!(web.raw(&request("GET", "/", &evil, "", "")).await.status, 403);
+    let ask =
+        format!("Origin: http://evil.example\r\n{}", "Access-Control-Request-Method: POST\r\n");
+    let answer = web.raw(&request("OPTIONS", "/api/query", &host, &ask, "")).await;
+    assert_eq!(answer.status, 403);
+    assert!(answer.header("access-control-allow-origin").is_none());
+    assert!(web.is_signed_in(&anna).await);
+}
+
+/// WEB-10: a link or an image can only send `GET`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_get_request_reaches_only_the_pages() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let host = format!("127.0.0.1:{}", web.port);
+    let get = |path: &str| request("GET", path, &host, &anna.head(), "");
+    for path in API.map(|(path, _)| path).iter().chain(&[
+        "/app.js?x=1",
+        "/../Cargo.toml",
+        "//evil.example",
+        "/%2e%2e/shop.lobster",
+        "/shop.lobster.web-accounts",
+        "/app.js/",
+    ]) {
+        assert_eq!(web.raw(&get(path)).await.status, 404, "{path}");
+    }
+    for page in &PAGES {
+        assert_eq!(web.raw(&get(page.path)).await.status, 200);
+    }
+    for method in ["PUT", "DELETE", "PATCH", "HEAD", "TRACE"] {
+        let answer = web.raw(&request(method, "/api/query", &host, &anna.head(), "")).await;
+        assert_eq!(answer.status, 403, "{method}");
+    }
+}
+
+/// WEB-14, WEB-16, WEB-20
+#[tokio::test(flavor = "multi_thread")]
+async fn all_answers_have_the_protection_of_the_browser() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let host = format!("127.0.0.1:{}", web.port);
+    let mut answers = Vec::new();
+    for path in ["/", "/app.js", "/app.css", "/nothing"] {
+        answers.push(web.raw(&request("GET", path, &host, "", "")).await);
+    }
+    answers.push(web.raw(&request("GET", "/", "evil.example", "", "")).await);
+    let pages = 3;
+    answers.push(web.post("/api/me", "", "{}").await);
+    answers.push(web.call(&anna, "/api/query", &json!({ "query": "items" })).await);
+    answers.push(web.call(&anna, "/api/query", &json!({ "query": "nothing" })).await);
+    for (i, answer) in answers.iter().enumerate() {
+        let policy = answer.header("content-security-policy").unwrap();
+        assert!(policy.starts_with("default-src 'none'; "));
+        for part in ["object-src 'none'", "frame-ancestors 'none'", "base-uri 'none'"] {
+            assert!(policy.contains(part), "{part}");
+        }
+        for wrong in ["unsafe", "*", "http", "data:"] {
+            assert!(!policy.contains(wrong), "{wrong}");
+        }
+        for (name, value) in [
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+            ("cross-origin-opener-policy", "same-origin"),
+            ("cross-origin-resource-policy", "same-origin"),
+            ("cache-control", if i < pages { "no-cache" } else { "no-store" }),
+        ] {
+            assert_eq!(answer.header(name), Some(value), "{i} {name}");
+        }
+    }
+    for page in &PAGES {
+        let text = String::from_utf8_lossy(page.content);
+        for wrong in ["//cdn", "https://", "http://", "innerHTML", "document.write", "eval("] {
+            assert!(!text.contains(wrong), "{} has {wrong}", page.path);
+        }
+    }
+}
+
+/// WEB-27: a program that had this port before could leave a worker, which would control our page.
+#[tokio::test(flavor = "multi_thread")]
+async fn there_is_no_service_worker() {
+    let web = Web::start().await;
+    let host = format!("127.0.0.1:{}", web.port);
+    for path in ["/", "/app.js", "/sw.js"] {
+        let ask = request("GET", path, &host, "Service-Worker: script\r\n", "");
+        let answer = web.raw(&ask).await;
+        assert_eq!(answer.status, 403);
+        assert_eq!(answer.header("clear-site-data"), Some("\"storage\""));
+    }
+    // The page asks this first. Without a session, all that is stored goes away.
+    let answer = web.post("/api/challenge", "", "{}").await;
+    assert_eq!((answer.status, answer.header("clear-site-data")), (401, Some("\"storage\"")));
+    // A page with a session keeps its key, also when a second one opens.
+    let anna = web.sign_in("anna").await;
+    let head = format!("Cookie: {}\r\n", anna.cookie);
+    for _ in 0..2 {
+        let answer = web.post("/api/challenge", &head, "{}").await;
+        assert_eq!((answer.status, answer.header("clear-site-data")), (200, None));
+    }
+}
+
+/// WEB-17: the server decides, and the web app adds only limits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_can_do_only_what_the_account_permits() {
+    let web = Web::start().await;
+    let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
+    let insert = json!({ "op": "insert", "collection": "items", "record": { "name": "a" } });
+    let write = json!({ "changes": [insert] });
+    assert_eq!(web.call(&bo, "/api/write", &write).await.status, 403);
+    assert_eq!(web.call(&bo, "/api/history", &json!({})).await.status, 403);
+    assert_eq!(web.call(&anna, "/api/write", &write).await.status, 200);
+    let history = web.call(&anna, "/api/history", &json!({})).await;
+    assert!(history.body.contains("\"anna\""), "history {}", history.body);
+    let rows = web.call(&bo, "/api/query", &json!({ "query": "items | select name" })).await;
+    assert!(rows.body.contains("\"a\""), "{}", rows.body);
+    assert_eq!(web.call(&bo, "/api/describe", &json!({})).await.status, 200);
+
+    for op in [
+        "purge",
+        "set_roles",
+        "set_triggers",
+        "set_schedules",
+        "keep_history",
+        "remove_history",
+        "set_time_zone",
+        "set_numbers",
+        "",
+        "Insert",
+    ] {
+        let list = json!({ "changes": [insert, { "op": op, "collection": "items", "id": 1 }] });
+        assert_eq!(web.call(&anna, "/api/write", &list).await.status, 403, "{op}");
+    }
+    // The server must see the same operation that this program checked.
+    let two = r#"{"changes": [{"op": "purge", "op": "delete", "collection": "items", "id": 1}]}"#;
+    let answer = web.post("/api/write", &anna.head(), two).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let history = web.call(&anna, "/api/history", &json!({ "collection": "items", "id": 1 })).await;
+    assert_eq!(history.json()["changes"].as_array().unwrap().len(), 2, "{}", history.body);
+    for wrong in ["", "[]", "1", "{\"changes\": 1}", "{", "\u{0}"] {
+        assert_eq!(web.post("/api/write", &anna.head(), wrong).await.status, 400, "{wrong}");
+    }
+}
+
+/// WEB-21, SRV-15
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_or_slow_request_ends() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let large = "x".repeat(5000);
+    assert_eq!(web.post("/api/sign-in", "", &large).await.status, 413);
+    assert_eq!(web.post("/api/query", &anna.head(), &"x".repeat(65 << 10)).await.status, 413);
+    let host = format!("127.0.0.1:{}", web.port);
+    let head = format!("Origin: {}\r\n{}", web.origin(), anna.head());
+    let whole = request("POST", "/api/query", &host, &head, "{}");
+    let cut = whole.replace("Content-Length: 2", "Content-Length: 9");
+    assert_eq!(web.raw(&cut).await.status, 408);
+    let endless = whole.replace("Content-Length: 2", "Transfer-Encoding: chunked");
+    let endless =
+        endless.replace("\r\n\r\n{}", &format!("\r\n\r\n11170\r\n{}", "y".repeat(70_000)));
+    assert_eq!(web.raw(&endless).await.status, 413);
+    let long = request("GET", "/", &host, &format!("X: {}\r\n", "z".repeat(20 << 10)), "");
+    assert!([0, 400, 431].contains(&web.raw(&long).await.status));
+    assert!(web.is_signed_in(&anna).await);
+}
