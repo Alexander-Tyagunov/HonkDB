@@ -13,6 +13,7 @@ pub mod files;
 mod guard;
 mod identity;
 mod lane;
+mod limits;
 mod memory;
 mod pages;
 mod password;

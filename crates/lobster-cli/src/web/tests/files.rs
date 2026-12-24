@@ -255,6 +255,35 @@ async fn an_export_is_a_download_and_needs_a_recent_password() {
     assert_eq!(web.call(&anna, "/api/export", &export).await.status, 200);
 }
 
+/// WEB-21: the system must refuse more memory, also on macOS, which refuses a limit that is too small.
+///
+/// The limit is for a whole process, so this test starts itself again.
+#[test]
+fn the_file_process_has_a_limit_for_its_memory() {
+    use crate::web::files::Work;
+    use crate::web::limits::{MEMORY, limit};
+    const NAME: &str = "web::tests::files::the_file_process_has_a_limit_for_its_memory";
+    // It only asks for the addresses, and does not write to them.
+    let can_have = |size: u64| Vec::<u8>::new().try_reserve_exact(size as usize).is_ok();
+    if std::env::var_os("LOBSTER_TEST_LIMIT").is_some() {
+        assert!(can_have(MEMORY + (1 << 30)), "without the limit, there is enough");
+        limit(Work::Read).unwrap();
+        assert!(can_have(MEMORY / 2));
+        assert!(!can_have(MEMORY + (1 << 30)));
+        println!("limited");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([NAME, "--exact", "--nocapture"])
+        .env_clear()
+        .env("LOBSTER_TEST_LIMIT", "1")
+        .output()
+        .unwrap();
+    // A wrong name would run no test, and that is a success too.
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && text.contains("limited"), "{text}");
+}
+
 /// WEB-17, WEB-26: a file belongs to the person who asked, and the cookie alone gets none.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_export_needs_the_rights_and_the_proof_of_its_person() {

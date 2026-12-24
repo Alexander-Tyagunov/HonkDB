@@ -99,7 +99,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   can have the port.
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
   after the file. It cannot write a file or start a program. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
-  million cells and 60 seconds of processor time. The server counts the unpacked data while it reads.
+  million cells, 60 seconds of processor time and 4 GiB of memory. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
 - **An uploaded file has no name on the disk.** The program removes the name directly after it makes the file, so nothing
   stays after an error or a stop. Nothing is saved in the database before the person confirms it.
@@ -139,8 +139,7 @@ What it does not protect:
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
-  could thus give an attacker the rights of this user. On macOS, its memory has no fixed limit: only the limits for the
-  file apply.
+  could thus give an attacker the rights of this user.
 - A large import with a new collection makes the collection first. When the records are then refused, the empty collection
   stays, and the page says so.
 - An exported file has no protection. The browser puts it into its folder for downloads.

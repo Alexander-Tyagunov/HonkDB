@@ -17,11 +17,11 @@ use lobster_import::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
+use super::limits::limit;
+
 /// Smaller than for the own files of a person: several people can use the web server.
 pub const LIMITS: Limits =
     Limits { file: 64 << 20, unpacked: 512 << 20, cells: 5_000_000, text: 256 << 20 };
-/// The seconds of a processor. The web server has its own clock too.
-const CPU_TIME: u64 = 60;
 /// The largest file that an export writes.
 pub const MOST_EXPORT: u64 = 256 << 20;
 /// The file and this text about it are in one file, so the text needs an end.
@@ -202,32 +202,6 @@ pub fn explain(error: &Error) -> Json {
     let text = error.to_string();
     let end = hint.as_ref().map(|hint| format!(" ({hint})")).unwrap_or_default();
     json!({ "message": text.strip_suffix(&end).unwrap_or(&text), "hint": hint })
-}
-
-/// The system stops this process at these limits.
-#[cfg(unix)]
-fn limit(work: Work) -> Result<()> {
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-
-    let mut limits = vec![(Resource::Core, 0), (Resource::Cpu, CPU_TIME)];
-    match work {
-        // It writes no file and starts no process, whatever is in the uploaded file.
-        Work::Read => limits.extend([(Resource::Fsize, 0), (Resource::Nproc, 0)]),
-        Work::Write => limits.push((Resource::Fsize, MOST_EXPORT)),
-    }
-    // macOS accepts this limit and does not follow it.
-    #[cfg(target_os = "linux")]
-    limits.push((Resource::As, 4 << 30));
-    for (resource, most) in limits {
-        let most = Some(getrlimit(resource).maximum.map_or(most, |now| now.min(most)));
-        setrlimit(resource, Rlimit { current: most, maximum: most }).map_err(io::Error::from)?;
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn limit(_: Work) -> Result<()> {
-    Err(Error::Content("this works only on macOS and Linux".into()))
 }
 
 #[cfg(unix)]
