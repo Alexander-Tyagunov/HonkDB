@@ -26,6 +26,7 @@ use super::{State, serve};
 use crate::token::{self, Role, Tokens};
 
 mod documents;
+mod mcp;
 
 struct Server {
     address: String,

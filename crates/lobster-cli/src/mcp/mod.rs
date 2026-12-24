@@ -1,0 +1,306 @@
+//! The MCP server. An agent gets `describe` and `query`, and `write` only on request of the user.
+//!
+//! Each call checks the rights again: a client can call a tool that is not in its list. Each answer
+//! has a limit, and shows characters that a person cannot see.
+
+mod answer;
+mod quota;
+mod tools;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::Result;
+use lobster_core::{Access, Database, Error, InputError, QueryOptions, Snapshot, Zone};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::RequestContext;
+use rmcp::transport::async_rw::AsyncRwTransport;
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value as Json;
+
+use self::answer::{MAX_ANSWER, Part, short};
+pub use self::quota::Quota;
+
+use crate::changes::{Author, Changes};
+use crate::files::Place;
+use crate::pool::Pool;
+use crate::serve::place::{Disk, full_disk};
+use crate::token::Role;
+use crate::{describe, error_json, history, log, visible};
+
+const DEFAULT_ROWS: usize = 100;
+/// More rows than this fill the context of an agent and help nobody.
+const MAX_ROWS: usize = 1000;
+/// The most characters of an error, which can repeat a part of the question.
+const MAX_ERROR: usize = 1_000;
+/// The most bytes of one message on the standard input. The server has the same limit.
+const MAX_LINE: usize = crate::serve::limits::MAX_REQUEST;
+const MAX_MEMORY: usize = 256 << 20;
+pub const TIMEOUT: Duration = Duration::from_secs(30);
+/// The number of calls that run at the same time.
+const MAX_CALLS: usize = 4;
+/// The number of calls on the standard input that run or wait at the same time.
+const MAX_WAITING: usize = 32;
+
+#[derive(Clone)]
+pub struct Server {
+    pub db: Database,
+    /// For a client without a token, on the standard input.
+    pub allow_writes: bool,
+    pub access: Option<Access>,
+    pub max_memory: usize,
+    pub max_time: Duration,
+    pub disk: Disk,
+    pub pool: Pool,
+    pub quota: Quota,
+}
+
+/// The client of a request over HTTP.
+#[derive(Clone)]
+pub struct Client {
+    pub author: Author,
+    pub role: Role,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueryArgs {
+    query: String,
+    max_rows: Option<usize>,
+    zone: Option<String>,
+    text_from: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DescribeArgs {
+    collection: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileArgs {
+    collection: String,
+    id: u64,
+    field: String,
+    from: Option<usize>,
+}
+
+/// Serves the database until the client closes the connection.
+pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Access>) -> Result<()> {
+    // A wrong role must not wait for the first call.
+    db.read_as(access.as_ref())?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async {
+        let service = Server {
+            db,
+            allow_writes,
+            access,
+            max_memory: MAX_MEMORY,
+            max_time: TIMEOUT,
+            disk: Disk::new(path),
+            pool: Pool::new(MAX_CALLS),
+            quota: Quota::new(MAX_WAITING),
+        };
+        let transport = AsyncRwTransport::new_server(tokio::io::stdin(), tokio::io::stdout());
+        let service = service.serve(transport.with_max_line_length(MAX_LINE)).await?;
+        service.waiting().await?;
+        Ok(())
+    })
+}
+
+impl Server {
+    /// The client. Over HTTP, the token decides.
+    fn client(&self, context: &RequestContext<RoleServer>) -> Result<Client, ErrorData> {
+        if let Some(request) = context.extensions.get::<hyper::http::request::Parts>() {
+            let client = request.extensions.get::<Client>().cloned();
+            return client.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None));
+        }
+        let role = if self.allow_writes { Role::Write } else { Role::Read };
+        let access = self.access.clone();
+        let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
+        // An agent never is the owner, so it cannot hide what it did.
+        Ok(Client { author: Author { name, is_owner: false, access }, role })
+    }
+
+    /// The tools that the client can use, always in the same order.
+    fn tools(&self, client: &Client) -> Vec<Tool> {
+        let mut list = vec![tools::describe(), tools::query(), tools::read_file()];
+        let access = client.author.access.as_ref();
+        let can_write = |access| self.db.read_as(Some(access)).is_ok_and(|view| view.can_write());
+        if client.role >= Role::Write && access.is_none_or(can_write) {
+            list.push(tools::write());
+        }
+        if client.role >= Role::Write && access.is_none() {
+            list.push(tools::history());
+        }
+        list
+    }
+
+    fn call(&self, name: &str, args: JsonObject, client: Client) -> Result<String, Failure> {
+        let access = client.author.access.clone();
+        let view = || self.db.read_as(access.as_ref());
+        let author = (client.role >= Role::Write).then_some(client.author);
+        match name {
+            "describe" => {
+                let args: DescribeArgs = parse(args)?;
+                schema(&view()?, args.collection.as_deref())
+            }
+            "query" => {
+                let args: QueryArgs = parse(args)?;
+                let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
+                let options = QueryOptions {
+                    max_rows,
+                    max_memory: self.max_memory,
+                    timeout: Some(self.max_time),
+                    can_read_history: author.is_some(),
+                    zone: args
+                        .zone
+                        .map(|name| Zone::find(&name))
+                        .transpose()
+                        .map_err(Error::from)?,
+                };
+                let part = Part { from: args.text_from.unwrap_or(0), hides_work: access.is_some() };
+                let result = view()?.query(&args.query, &options)?;
+                answer::text(&result, part).map_err(Failure::tool)
+            }
+            "read_file" => {
+                let FileArgs { collection, id, field, from } = parse(args)?;
+                let place = Place { collection, id, field };
+                Ok(place.read_json(&view()?, from.unwrap_or(0), MAX_ANSWER)?)
+            }
+            "write" => match author {
+                Some(author) => {
+                    let changes = parse::<Changes>(args)?;
+                    if !changes.only_remove()
+                        && let Some(reason) = self.disk.refusal(&self.db, 0)
+                    {
+                        return Err(Failure::tool(reason));
+                    }
+                    Ok(answer::saved(changes.save_within(&self.db, author, MAX_ANSWER / 2)?))
+                }
+                None => Err(Failure::UnknownTool),
+            },
+            "history" if author.as_ref().is_some_and(|author| author.access.is_none()) => {
+                let request = parse::<history::Request>(args)?;
+                Ok(visible::json(request.answer_within(&view()?, MAX_ANSWER / 2)?))
+            }
+            _ => Err(Failure::UnknownTool),
+        }
+    }
+}
+
+/// Returns the complete schema, or only the names when it is too long.
+fn schema(view: &Snapshot, collection: Option<&str>) -> Result<String, Failure> {
+    if let Some(name) = collection {
+        let text = describe::collection(view, name)?;
+        return Ok(answer::within(text, "the rest of this collection is not shown"));
+    }
+    let text = describe::text(view)?;
+    if text.len() <= MAX_ANSWER {
+        return Ok(text);
+    }
+    let help = "The schema is long, so these are only the names. Call describe with a collection.";
+    let names = describe::names(view)?.join("\n");
+    Ok(answer::within(format!("{help}\n{names}\n"), "the other names are not shown"))
+}
+
+enum Failure {
+    /// The agent can correct this, so it gets the text as a tool result.
+    Tool(String),
+    UnknownTool,
+}
+
+impl Failure {
+    fn tool(message: &str) -> Self {
+        let text = serde_json::json!({ "error": { "message": message } }).to_string();
+        Self::Tool(visible::json(text))
+    }
+}
+
+impl Failure {
+    fn into_result(self) -> CallToolResult {
+        let text = match self {
+            Self::Tool(text) => text,
+            Self::UnknownTool => String::new(),
+        };
+        CallToolResult::error(vec![ContentBlock::text(text)])
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Input(input) => Self::Tool(visible::json(error_json(&InputError {
+                message: short(&input.message, MAX_ERROR),
+                hint: input.hint.map(|hint| short(&hint, MAX_ERROR)),
+                ..input
+            }))),
+            // The text can name files, which are for the owner and not for the client.
+            other => {
+                log::error(&other.to_string());
+                Self::tool(
+                    full_disk(&other).unwrap_or("the database cannot use its file, see the log"),
+                )
+            }
+        }
+    }
+}
+
+fn parse<T: DeserializeOwned>(args: JsonObject) -> Result<T, Failure> {
+    serde_json::from_value(Json::Object(args))
+        .map_err(|error| Failure::tool(&short(&format!("wrong arguments: {error}"), MAX_ERROR)))
+}
+
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(tools::INSTRUCTIONS);
+        config.server_info = Implementation::new("lobster", env!("CARGO_PKG_VERSION"));
+        config
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(self.tools(&self.client(&context)?)))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let (server, client) = (self.clone(), self.client(&context)?);
+        let call = match self.quota.start(&client.author.name) {
+            Ok(call) => call,
+            Err(reason) => return Ok(Failure::tool(&reason).into_result().into()),
+        };
+        let is_cancelled = context.ct.clone();
+        // A long query must not stop the protocol loop.
+        let work = move || {
+            // It counts until the work ends, also when the client does not wait for it.
+            let _call = call;
+            if is_cancelled.is_cancelled() {
+                return Err(Failure::tool("the client cancelled this call"));
+            }
+            server.call(&request.name, request.arguments.unwrap_or_default(), client)
+        };
+        let result = self.pool.run(work).await;
+        match result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))? {
+            Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
+            // The error does not repeat the name, which can be any text.
+            Err(Failure::UnknownTool) => {
+                Err(ErrorData::invalid_params("this client has no tool with this name", None))
+            }
+            Err(failure) => Ok(failure.into_result().into()),
+        }
+    }
+}

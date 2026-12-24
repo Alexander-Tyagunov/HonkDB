@@ -18,6 +18,7 @@ mod serve;
 mod shell;
 mod table;
 mod token;
+mod visible;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

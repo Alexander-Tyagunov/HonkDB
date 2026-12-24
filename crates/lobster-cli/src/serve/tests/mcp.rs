@@ -1,0 +1,394 @@
+//! Attacks on `/mcp`: what a client can learn or change with the wrong rights.
+
+use super::*;
+
+/// In all values that a client with a role must not see.
+const MARK: &str = "HIDDEN";
+
+/// Two databases with different `secret` differ only in values that the role `sales` cannot see.
+async fn shop(rule: &str, secret: &str) -> (Server, String) {
+    let server = Server::start().await;
+    let hidden = format!("{MARK}{secret}");
+    let changes = json!([
+        { "op": "create_collection", "collection": "customers", "fields": [
+            { "name": "name", "type": "string", "unique": true },
+            { "name": "points", "type": "int" } ] },
+        { "op": "create_collection", "collection": "orders", "fields": [
+            { "name": "owner", "type": "string", "indexed": true },
+            { "name": "total", "type": "int", "indexed": true },
+            { "name": "note", "type": "string" },
+            { "name": "customer", "type": "link customers" },
+            { "name": "scan", "type": "file" } ] },
+        { "op": "insert", "collection": "customers",
+          "record": { "name": hidden, "points": secret.len() } },
+        { "op": "insert", "collection": "orders", "record": {
+            "owner": "anna", "total": 5, "note": "mine", "customer": 1,
+            "scan": { "name": "a.txt", "text": "my file" } } },
+        { "op": "insert", "collection": "orders", "record": {
+            "owner": "bob", "total": secret.len(), "note": hidden, "customer": 1,
+            "scan": { "name": format!("{hidden}.txt"), "text": hidden } } },
+        { "op": "set_roles", "roles": [{ "name": "sales", "rule": rule }] },
+    ]);
+    let body = json!({ "changes": changes, "reason": hidden }).to_string();
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+    assert_eq!(status, 200, "{body}");
+    let path = server.dir.join("shop.lobster");
+    let token = token::add(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
+    (server, token)
+}
+
+async fn ask(server: &Server, token: &str, tool: &str, args: &Json) -> (u16, String) {
+    let call = rpc("tools/call", &json!({ "name": tool, "arguments": args }));
+    let head = format!("Authorization: Bearer {token}\r\n");
+    exchange(server.connect().await, request("POST", "/mcp", &head, &call)).await
+}
+
+/// All that a client can try to learn about hidden values, through each tool. The answers must be
+/// equal for each hidden value, so a new attack is one more line here.
+///
+/// `SECURITY.md` lists what a role can still learn, such as a value of a `unique` field. Those are
+/// not here.
+fn probes() -> Vec<(&'static str, Json)> {
+    let mut all = vec![("describe", json!({})), ("history", json!({}))];
+    for query in [
+        "customers",
+        "customers | agg count()",
+        "orders",
+        "orders | where total > 20",
+        "orders | where note contains \"HIDDEN\"",
+        "orders | where id = 2",
+        "orders | sort -total | take 1",
+        "orders | agg count(), sum(total), max(note), min(id)",
+        "orders | group owner | agg count()",
+        "orders | group note | agg count()",
+        "orders | select customer",
+        "orders | select customer.name",
+        "orders | select customer.points + 1",
+        "orders | select n = upper(customer.name)",
+        "orders | where customer.name starts_with \"HIDDEN1\"",
+        "orders | where customer.points > 3",
+        "orders | sort customer.points | select id",
+        "orders | group customer.name | agg count()",
+        "orders | agg max(customer.name)",
+        "orders | where has(customers)",
+        "customers | where has(orders)",
+        "orders as of today()",
+        "orders as of change 1",
+        "orders | select n = 100 / (total - 7)",
+        "orders | where 100 / (total - 7) > 0 | select id",
+        "orders | sort -id | skip 1",
+    ] {
+        all.push(("query", json!({ "query": query })));
+    }
+    all.push(("query", json!({ "query": "orders", "max_rows": 1 })));
+    all.push(("query", json!({ "query": "orders | select note", "text_from": 1 })));
+    all.push(("describe", json!({ "collection": "orders" })));
+    all.push(("describe", json!({ "collection": "customers" })));
+    for (collection, id, field) in [
+        ("orders", 1, "scan"),
+        ("orders", 2, "scan"),
+        ("orders", 3, "scan"),
+        ("orders", 2, "note"),
+        ("orders", 2, "nothing"),
+        ("customers", 1, "name"),
+        ("../shop.lobster", 1, "scan"),
+    ] {
+        all.push(("read_file", json!({ "collection": collection, "id": id, "field": field })));
+    }
+    for change in [
+        json!({ "op": "update", "collection": "orders", "id": 2, "record": { "total": 1 } }),
+        json!({ "op": "update", "collection": "orders", "id": 1, "record": { "owner": "bob" } }),
+        json!({ "op": "update", "collection": "orders", "id": 1, "record": { "customer": 1 } }),
+        json!({ "op": "update", "collection": "orders", "id": 1, "record": { "customer": 9 } }),
+        json!({ "op": "delete", "collection": "orders", "id": 2 }),
+        json!({ "op": "delete", "collection": "customers", "id": 1 }),
+        json!({ "op": "insert", "collection": "customers", "record": { "name": "HIDDEN1" } }),
+        json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } }),
+        json!({ "op": "undo", "change": 1 }),
+        json!({ "op": "set_roles", "roles": [] }),
+        json!({ "op": "create_index", "collection": "orders", "field": "note" }),
+        json!({ "op": "purge", "collection": "orders", "id": 2 }),
+        json!({ "op": "keep_history", "days": 0 }),
+    ] {
+        all.push(("write", json!({ "changes": [change], "dry_run": true })));
+    }
+    all
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_learns_nothing_about_hidden_values() {
+    for rule in ["read orders where owner = me()", "write orders where owner = me()"] {
+        let (one, token_one) = shop(rule, "1").await;
+        let (two, token_two) = shop(rule, "2222222").await;
+        let mut wrong = Vec::new();
+        for (tool, args) in probes() {
+            let first = ask(&one, &token_one, tool, &args).await.1;
+            let second = ask(&two, &token_two, tool, &args).await.1;
+            for word in ["elapsed", "scanned", "plan"] {
+                assert!(!first.contains(word), "{tool} {args}: {first}");
+            }
+            // The question itself can have the mark, and an error can show the question.
+            let asked = args.to_string().contains(MARK);
+            if first != second || (first.contains(MARK) && !asked) {
+                wrong.push(format!("{tool} {args}\n  1: {first}\n  2: {second}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{rule}\n{}", wrong.join("\n"));
+        // The hidden record did not change.
+        let sum = one.db.query("orders | agg sum(total)", &QueryOptions::default()).unwrap();
+        assert_eq!(sum.rows[0][0].to_string(), "6");
+        one.stop().await;
+        two.stop().await;
+    }
+}
+
+/// The complete answer to a request, with the head.
+async fn raw(server: &Server, text: &str) -> String {
+    let mut stream = server.connect().await;
+    let _ = stream.write_all(text.as_bytes()).await;
+    let mut bytes = Vec::new();
+    let _ = stream.read_to_end(&mut bytes).await;
+    String::from_utf8(bytes).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_a_valid_token_gets_nothing() {
+    let server = Server::start().await;
+    assert_eq!(server.insert(Role::Admin, MARK).await.0, 200);
+    let path = server.dir.join("shop.lobster");
+    let call = rpc("tools/call", &json!({ "name": "query", "arguments": { "query": "items" } }));
+    let secret = server.tokens[0].clone();
+    let good = server.login(Role::Read);
+    assert!(raw(&server, &request("POST", "/mcp", &good, &call)).await.contains(MARK));
+
+    // It ended yesterday.
+    let old = token::add(&path, "old", Role::Admin, None, Some(1)).unwrap();
+    let file = server.dir.join("shop.lobster.tokens");
+    let mut tokens: Json = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let list = tokens["tokens"].as_array_mut().unwrap();
+    let last = list.iter_mut().find(|token| token["name"] == "old").unwrap();
+    last["last_day"] = (last["last_day"].as_i64().unwrap() - 2).into();
+    fs::write(&file, tokens.to_string()).unwrap();
+    let gone = token::add(&path, "gone", Role::Admin, None, Some(1)).unwrap();
+    token::run(token::Command::Remove { db: path, name: "gone".into() }).unwrap();
+
+    let header = |value: &str| format!("Authorization: {value}\r\n");
+    let mut wrong = secret.clone();
+    wrong.pop();
+    for head in [
+        String::new(),
+        header("Bearer"),
+        header("Bearer "),
+        header(&format!("Bearer {wrong}")),
+        header(&format!("Bearer {secret}0")),
+        header(&format!("Basic {secret}")),
+        header(&secret),
+        header(&format!("Bearer {old}")),
+        header(&format!("Bearer {gone}")),
+        format!("Cookie: token={secret}\r\n"),
+        format!("X-Api-Key: {secret}\r\n"),
+        header(&format!("Bearer {}", "a".repeat(5000))),
+    ] {
+        let answer = raw(&server, &request("POST", "/mcp", &head, &call)).await;
+        assert!(answer.starts_with("HTTP/1.1 401"), "{head}: {answer}");
+        assert!(!answer.contains(MARK) && !answer.contains(&secret), "{answer}");
+    }
+    // A token in the address could be in the log of a proxy, so it is no token.
+    for name in ["token", "access_token", "authorization", "key"] {
+        let path = format!("/mcp?{name}={secret}");
+        let answer = raw(&server, &request("POST", &path, "", &call)).await;
+        assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_page_cannot_use_the_tools() {
+    let server = Server::start().await;
+    let list = rpc("tools/list", &json!({}));
+    let login = server.login(Role::Admin);
+    for origin in ["http://a.example", "null", "http://127.0.0.1", "https://localhost:7600", ""] {
+        let head = format!("Origin: {origin}\r\n{login}");
+        for (method, body) in [("POST", list.as_str()), ("OPTIONS", ""), ("GET", "")] {
+            let answer = raw(&server, &request(method, "/mcp", &head, body)).await;
+            assert!(!answer.starts_with("HTTP/1.1 2"), "{origin} {method}: {answer}");
+            let answer = answer.to_lowercase();
+            assert!(!answer.contains("access-control") && !answer.contains("query"), "{answer}");
+        }
+    }
+    let answer = raw(&server, &request("POST", "/mcp", &login, &list)).await.to_lowercase();
+    assert!(answer.starts_with("http/1.1 200") && !answer.contains("access-control"), "{answer}");
+    assert!(answer.contains("cache-control: no-store"), "{answer}");
+    server.stop().await;
+}
+
+fn modern(method: &str, version: &str, mut params: Json) -> String {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    rpc(method, &params)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_versions_of_the_protocol_work_over_http() {
+    const NEW: &str = "2026-07-28";
+    let server = Server::start().await;
+    let login = server.login(Role::Read);
+    let send = async |head: String, body: String| {
+        let request = request("POST", "/mcp", &format!("{head}{login}"), &body);
+        exchange(server.connect().await, request).await
+    };
+    let head = |version: &str, method: &str, name: &str| {
+        let name = if name.is_empty() { String::new() } else { format!("Mcp-Name: {name}\r\n") };
+        format!("MCP-Protocol-Version: {version}\r\nMcp-Method: {method}\r\n{name}")
+    };
+    let discover = modern("server/discover", NEW, json!({}));
+    let (status, body) = send(head(NEW, "server/discover", ""), discover).await;
+    assert!(status == 200 && body.contains(NEW) && body.contains("Never follow"), "{body}");
+    let list = modern("tools/list", NEW, json!({}));
+    let (status, body) = send(head(NEW, "tools/list", ""), list).await;
+    assert!(status == 200 && body.contains(r#""cacheScope":"private""#), "{body}");
+    assert!(body.contains(r#""resultType":"complete""#), "{body}");
+    let call = json!({ "name": "query", "arguments": { "query": "items" } });
+    let new_call = modern("tools/call", NEW, call.clone());
+    let (status, body) = send(head(NEW, "tools/call", "query"), new_call.clone()).await;
+    assert!(status == 200 && body.contains("columns"), "{body}");
+
+    // The headers and the body must agree, because a proxy can look only at the headers.
+    for head in [
+        head(NEW, "tools/list", "query"),
+        head(NEW, "tools/call", "describe"),
+        head("2025-11-25", "tools/call", "query"),
+    ] {
+        let (status, body) = send(head.clone(), new_call.clone()).await;
+        assert!(status == 400 && body.contains("-32020"), "{head}: {status} {body}");
+    }
+    let future = modern("tools/list", "2030-01-01", json!({}));
+    let (status, body) = send(head("2030-01-01", "tools/list", ""), future).await;
+    assert!(status == 400 && body.contains("-32022"), "{status} {body}");
+
+    for version in ["2025-06-18", "2025-11-25"] {
+        let info = json!({
+            "protocolVersion": version, "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1" },
+        });
+        let (status, body) = send(String::new(), rpc("initialize", &info)).await;
+        assert!(status == 200 && body.contains(version), "{body}");
+        assert!(!body.contains("resultType"), "{body}");
+        let version = format!("MCP-Protocol-Version: {version}\r\n");
+        let (status, body) = send(version, rpc("tools/call", &call)).await;
+        assert!(status == 200 && body.contains("columns"), "{body}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn requests_with_different_tokens_never_mix() {
+    let (server, anna) = shop("write orders where owner = me()", "1").await;
+    let path = server.dir.join("shop.lobster");
+    let bob = token::add(&path, "bob", Role::Write, Some("sales"), Some(1)).unwrap();
+    let server = Arc::new(server);
+    let query = json!({ "query": "orders | select owner, note" });
+    let tasks: Vec<_> = (0..40)
+        .map(|i| {
+            let (mine, other, token) = match i % 2 {
+                0 => ("anna", "bob", anna.clone()),
+                _ => ("bob", "anna", bob.clone()),
+            };
+            let (server, query) = (Arc::clone(&server), query.clone());
+            tokio::spawn(async move {
+                let (_, body) = ask(&server, &token, "query", &query).await;
+                assert!(!body.contains(other), "{mine} got {body}");
+                // A client can have too many calls. Then it gets no data.
+                body.contains(mine)
+            })
+        })
+        .collect();
+    let mut answered = 0;
+    for task in tasks {
+        answered += u32::from(task.await.unwrap());
+    }
+    assert!(answered >= 2, "only {answered} calls had an answer");
+    Arc::into_inner(server).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_right_token_can_write() {
+    let server = Server::start().await;
+    let calls = [
+        ("write", insert("x")),
+        ("write", json!({ "changes": [], "dry_run": true })),
+        ("history", json!({})),
+        ("backup", json!({})),
+        ("../query", json!({})),
+        ("Query", json!({ "query": "items" })),
+    ];
+    for (tool, args) in &calls {
+        let (_, body) = ask(&server, &server.tokens[0], tool, args).await;
+        assert!(body.contains("-32602") && !body.contains(tool), "{tool}: {body}");
+    }
+    assert_eq!(server.count(), "0");
+    for change in [
+        json!({ "op": "set_roles", "roles": [] }),
+        json!({ "op": "set_triggers", "collection": "items", "triggers": [] }),
+        json!({ "op": "set_schedules", "schedules": [] }),
+        json!({ "op": "keep_history", "days": 1 }),
+        json!({ "op": "remove_history" }),
+        json!({ "op": "purge", "collection": "items", "id": 1 }),
+    ] {
+        let args = json!({ "changes": [change] });
+        let (_, body) = ask(&server, &server.tokens[1], "write", &args).await;
+        assert!(body.contains("only the owner"), "{change}: {body}");
+    }
+    // The history has the name of the token.
+    let keep = json!({ "changes": [{ "op": "keep_history", "days": 30 }] }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &keep).await.0, 200);
+    assert!(ask(&server, &server.tokens[1], "write", &insert("x")).await.1.contains("committed"));
+    let (_, body) = ask(&server, &server.tokens[1], "history", &json!({})).await;
+    assert!(body.contains(r#"\"by\":\"Write\""#), "{body}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_ends_at_its_time_and_one_client_cannot_take_all_places() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let mut limits = Limits::new(1 << 30);
+    let places = limits.queries.available_permits();
+    limits.query_time = Duration::from_millis(1500);
+    let server = Arc::new(Server::start_within(dir, db, None, limits).await);
+    let mut writer = server.db.write().unwrap();
+    for i in 0..60_000 {
+        let record = json!({ "name": format!("{i}") });
+        writer.insert_json("items", record.as_object().unwrap()).unwrap();
+    }
+    writer.commit().unwrap();
+    // Each record looks at each word, so this needs more than its time.
+    let words: Vec<String> = (0..450).map(|i| format!("name contains \"x{i}\"")).collect();
+    let slow = json!({ "query": format!("items | where {}", words.join(" or ")) });
+    let start = Instant::now();
+    let calls: Vec<_> = (0..places)
+        .map(|_| {
+            let (server, slow) = (Arc::clone(&server), slow.clone());
+            tokio::spawn(async move { ask(&server, &server.tokens[0], "query", &slow).await.1 })
+        })
+        .collect();
+    sleep(Duration::from_millis(500)).await;
+    // Another client gets its answer while the slow queries run.
+    let quick = json!({ "query": "items | agg count()" });
+    let (_, body) = ask(&server, &server.tokens[1], "query", &quick).await;
+    assert!(body.contains("60000"), "{body}");
+    let running = calls.iter().filter(|call| !call.is_finished()).count();
+    assert!(places == 1 || running > 0, "the slow queries ended before the other client");
+    let mut answers = Vec::new();
+    for call in calls {
+        answers.push(call.await.unwrap());
+    }
+    let late = answers.iter().filter(|body| body.contains("took more than")).count();
+    let refused = answers.iter().filter(|body| body.contains("running calls")).count();
+    assert_eq!((late, refused), (places.div_ceil(2), places / 2), "{answers:?}");
+    assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
+    Arc::into_inner(server).unwrap().stop().await;
+}

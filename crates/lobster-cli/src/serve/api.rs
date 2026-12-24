@@ -75,6 +75,8 @@ impl App {
             max_time: limits.query_time,
             disk: disk.clone(),
             pool: limits.pool.clone(),
+            // One client leaves places for the others.
+            quota: mcp::Quota::new(limits.queries.available_permits().div_ceil(2)),
         };
         // Each request has a token, which a browser on another page does not add. Thus the name of
         // the host is not a protection here. `check_and_run` refuses all requests with an origin.

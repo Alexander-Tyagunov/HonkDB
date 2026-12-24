@@ -9,7 +9,7 @@ use serde::Deserialize;
 const MAX_LINES: usize = 1000;
 pub const DEFAULT_LINES: usize = 50;
 /// After this many bytes, an answer gets no more records.
-const MAX_BYTES: usize = 256 << 10;
+pub const MAX_BYTES: usize = 256 << 10;
 
 /// Which part of the history to show. Without a field, it is the log of the last changes.
 #[derive(Default, Deserialize)]
@@ -28,8 +28,13 @@ pub struct Request {
 impl Request {
     /// Returns the answer as JSON, with the newest change first.
     pub fn answer(&self, snapshot: &Snapshot) -> lobster_core::Result<String> {
+        self.answer_within(snapshot, MAX_BYTES)
+    }
+
+    /// The same, with at most `max` bytes of changes.
+    pub fn answer_within(&self, snapshot: &Snapshot, max: usize) -> lobster_core::Result<String> {
         let limit = self.limit.unwrap_or(DEFAULT_LINES).min(MAX_LINES);
-        let mut lines = Lines::default();
+        let mut lines = Lines::within(max);
         match (&self.collection, self.id, self.change, self.before) {
             (None, None, None, before) => {
                 for change in snapshot.changes(before, limit)? {
@@ -64,16 +69,20 @@ impl Request {
 }
 
 /// Parts of an answer up to a limit.
-#[derive(Default)]
 pub struct Lines {
     lines: Vec<String>,
     bytes: usize,
+    max: usize,
     more: u64,
 }
 
 impl Lines {
+    pub fn within(max: usize) -> Self {
+        Self { lines: Vec::new(), bytes: 0, max: max.min(MAX_BYTES), more: 0 }
+    }
+
     pub fn add(&mut self, line: String, limit: usize) {
-        if self.more > 0 || self.lines.len() == limit || self.bytes + line.len() > MAX_BYTES {
+        if self.more > 0 || self.lines.len() == limit || self.bytes + line.len() > self.max {
             self.more += 1;
             return;
         }

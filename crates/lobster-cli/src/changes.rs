@@ -10,7 +10,7 @@ use lobster_core::{
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-use super::history::{Lines, difference};
+use super::history::{Lines, MAX_BYTES, difference};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
@@ -223,8 +223,13 @@ impl Changes {
 
     /// Saves all changes, or none of them. Returns the answer as JSON.
     pub fn save(self, db: &Database, author: Author) -> Result<String> {
+        self.save_within(db, author, MAX_BYTES)
+    }
+
+    /// The same, but a dry run shows at most `max` bytes of records.
+    pub fn save_within(self, db: &Database, author: Author, max: usize) -> Result<String> {
         if self.dry_run {
-            return self.show(db, &author);
+            return self.show(db, &author, max);
         }
         let saved = db.change(move |writer| self.apply(writer, &author))?;
         let mut answer = serde_json::json!({ "committed": true, "inserted_ids": saved.ids });
@@ -242,7 +247,7 @@ impl Changes {
     }
 
     /// Returns each record before and after the changes, and saves nothing.
-    fn show(&self, db: &Database, author: &Author) -> Result<String> {
+    fn show(&self, db: &Database, author: &Author, max: usize) -> Result<String> {
         db.dry_run_as(author.access.as_ref(), |before, writer| {
             let saved = self.apply(writer, author)?;
             let state = |record| {
@@ -253,7 +258,7 @@ impl Changes {
                 touched.extend(ids.iter().map(|id| (collection.clone(), *id)));
             }
             let mut seen = HashSet::new();
-            let mut lines = Lines::default();
+            let mut lines = Lines::within(max);
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
