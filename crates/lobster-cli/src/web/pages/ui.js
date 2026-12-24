@@ -1,0 +1,50 @@
+// Small parts that all screens share.
+
+/** Makes an element. A text always stays a text: nothing here reads HTML. */
+export function make(name, values = {}, ...children) {
+  const element = Object.assign(document.createElement(name), values);
+  element.append(...children);
+  return element;
+}
+
+/** A picture from the list in the page. It says nothing to a screen reader, so a text is next to it. */
+export function icon(name) {
+  const list = document.querySelector("#icons");
+  const picture = document.createElementNS(list.namespaceURI, "svg");
+  const use = document.createElementNS(list.namespaceURI, "use");
+  use.setAttribute("href", `#icon-${name}`);
+  picture.setAttribute("class", "icon");
+  picture.setAttribute("aria-hidden", "true");
+  picture.append(use);
+  return picture;
+}
+
+/** A button with a picture. Without `text`, its name is only for the pointer and for a screen reader. */
+export function button({ name, text, look = "ghost", title = "", id = "" }, action) {
+  const element = make("button", { type: "button", className: look, id });
+  if (name) element.append(icon(name));
+  if (text) element.append(make("span", { textContent: text }));
+  if (title) element.title = title;
+  if (!text) element.setAttribute("aria-label", title);
+  element.addEventListener("click", action);
+  return element;
+}
+
+/** Adds separators to the digits: `31500` becomes `31,500`. It never makes a number from the text. */
+export function separated(text) {
+  const [, sign, whole, rest] = String(text).match(/^(-?)(\d*)(.*)$/s);
+  return sign + whole.replace(/\B(?=(\d{3})+$)/g, ",") + rest;
+}
+
+export function plural(count, one, many = `${one}s`) {
+  return `${separated(count)} ${count === 1 ? one : many}`;
+}
+
+/** Shows an error with its hint, or hides the place when there is none. */
+export function showError(place, failure) {
+  place.replaceChildren();
+  place.hidden = !failure;
+  if (!failure) return;
+  place.append(make("span", { textContent: failure.message }));
+  if (failure.hint) place.append(make("span", { className: "hint", textContent: failure.hint }));
+}

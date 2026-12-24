@@ -1,0 +1,118 @@
+// Ask a query: an editor, the result, and how the database found it.
+
+import { call } from "./session.js";
+import { button, make, plural, separated, showError } from "./ui.js";
+import { Grid } from "./grid.js";
+import { FixedRows } from "./rows.js";
+import { columnsOf, isNumber, show } from "./schema.js";
+
+/** A person cannot read more, and each row needs memory in the tab. */
+const MAX_ROWS = 10_000;
+
+/** Queries that work for this collection. */
+function examples(collection, columns) {
+  const number = columns.slice(1).find(({ type }) => isNumber(type));
+  const text = columns.slice(1).find(({ type }) => type === "string" || type.startsWith("choice"));
+  const list = [`${collection} | take 20`];
+  if (number) list.push(`${collection} | where ${number.name} > 100 | sort -${number.name} | take 10`);
+  if (text) list.push(`${collection} | group ${text.name} | agg n = count() | sort -n | take 10`);
+  return list;
+}
+
+/** Replaces a part of the text. The server counts the place in bytes of UTF-8. */
+function replaced(text, start, end, word) {
+  const bytes = new TextEncoder().encode(text);
+  const read = (from, to) => new TextDecoder().decode(bytes.slice(from, to));
+  return read(0, start) + word + read(end);
+}
+
+export class Query {
+  #request = null;
+
+  constructor(schema) {
+    this.schema = schema;
+    this.input = make("textarea", { id: "query", rows: 4, spellcheck: false, autocomplete: "off" });
+    this.input.setAttribute("aria-label", "Query");
+    this.input.setAttribute("autocapitalize", "off");
+    this.input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+      event.preventDefault();
+      this.run();
+    });
+    this.status = make("span", { id: "query-status", className: "note" });
+    this.status.setAttribute("role", "status");
+    this.error = make("p", { className: "problem", hidden: true });
+    this.error.setAttribute("role", "alert");
+    this.examples = make("div", { className: "examples" });
+    this.grid = new Grid("Result of the query");
+    this.grid.element.hidden = true;
+    const run = button({ name: "play", text: "Run query", look: "main", title: "Cmd or Ctrl and Enter" },
+      () => this.run());
+    this.element = make("section", { className: "records" },
+      make("p", { className: "note", textContent: "Reads your data and never changes it." }),
+      this.input, make("div", { className: "filter" }, run, this.status), this.error, this.examples,
+      this.grid.element);
+  }
+
+  async load() {
+    this.input.focus();
+    const [first] = this.schema.collections;
+    if (!first) return;
+    const list = examples(first.name, await this.schema.columns(first.name).catch(() => []));
+    this.examples.replaceChildren(
+      make("p", { textContent: "Start with a collection. Each | sends the rows to the next stage. For example:" }),
+      ...list.map((text) => button({ text, look: "quiet code" }, () => this.set(text))),
+    );
+  }
+
+  /** Puts a query in the editor and runs it. */
+  set(text) {
+    this.input.value = text;
+    return this.run();
+  }
+
+  async run() {
+    const query = this.input.value;
+    if (!query.trim()) return;
+    this.#request?.abort();
+    const request = (this.#request = new AbortController());
+    this.status.textContent = "Running";
+    showError(this.error, null);
+    const start = performance.now();
+    try {
+      const answer = await call("/api/query", { query, max_rows: MAX_ROWS }, request.signal);
+      const time = Math.max(1, Math.round(performance.now() - start));
+      const { rows, stats } = answer;
+      this.status.textContent = this.#summary(rows.length, time, stats);
+      const columns = columnsOf(answer).map(({ name, type }, i) => (
+        { name, type, text: (row) => show(row[i], type, this.schema.zone) }));
+      this.examples.hidden = true;
+      this.grid.element.hidden = false;
+      this.grid.show(columns, new FixedRows(rows));
+    } catch (error) {
+      if (request.signal.aborted) return;
+      this.status.textContent = "";
+      this.#showProblem(query, error);
+    }
+  }
+
+  /** A token with a role of the database does not get the plan. */
+  #summary(count, time, stats) {
+    const rows = stats.truncated ? `The first ${plural(count, "row")}` : plural(count, "row");
+    const read = stats.scanned === undefined
+      ? "" : ` Read ${plural(stats.scanned, "record")}: ${stats.plan}.`;
+    return `${rows} in ${separated(time)} ms.${read}`;
+  }
+
+  #showProblem(query, error) {
+    showError(this.error, error);
+    const word = error.hint?.match(/^did you mean '(.+)'\?$/)?.[1];
+    if (!word || error.start === undefined || error.end === undefined) return;
+    const text = replaced(query, error.start, error.end, word);
+    this.error.append(button({ text: `Use ${word}`, look: "quiet" }, () => this.set(text)));
+  }
+
+  stop() {
+    this.#request?.abort();
+  }
+}

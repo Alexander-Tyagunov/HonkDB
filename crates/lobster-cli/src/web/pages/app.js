@@ -1,12 +1,25 @@
 import { call, canSignIn, forget, resume, signIn, signOut } from "./session.js";
+import { make } from "./ui.js";
+import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
+let workspace = null;
 
-/** Makes an element. A text always stays a text: nothing here reads HTML. */
-function make(name, values = {}, ...children) {
-  const element = Object.assign(document.createElement(name), values);
-  element.append(...children);
-  return element;
+/** Replaces everything on the page. */
+function put(element) {
+  workspace?.stop();
+  workspace = null;
+  document.querySelectorAll("dialog:not(#lost)").forEach((dialog) => dialog.remove());
+  app.replaceChildren(element);
+}
+
+/** A page without data, in the middle of the window. */
+function gate(...children) {
+  return make("div", { className: "gate" }, make("div", {}, ...children));
+}
+
+function mascot() {
+  return make("img", { src: "/mascot.svg", alt: "", width: 180, height: 180 });
 }
 
 /** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
@@ -41,6 +54,12 @@ function showLost({ detail }) {
   dialog.showModal();
 }
 addEventListener("lobster-lost", showLost);
+addEventListener("lobster-signed-out", ({ detail }) => {
+  if (!workspace) return;
+  forget();
+  const isPlanted = detail.code === "cookies_changed";
+  showSignIn(isPlanted ? detail.message : "Your session ended. Sign in again.");
+});
 
 function showSignIn(message = "") {
   if (document.querySelector("#lost")) return;
@@ -55,7 +74,8 @@ function showSignIn(message = "") {
   const button = make("button", { textContent: "Sign in" });
   const form = make(
     "form",
-    {},
+    { className: "sign-in" },
+    mascot(),
     make("h1", { textContent: "LobsterDB" }),
     make("label", { htmlFor: "name", textContent: "Name" }),
     name,
@@ -78,33 +98,34 @@ function showSignIn(message = "") {
       password.value = "";
     }
   });
-  app.replaceChildren(form);
+  put(make("div", { className: "gate" }, form));
   name.focus();
 }
 
 async function showHome() {
   const { name } = await call("/api/me");
-  const button = make("button", { id: "sign-out", textContent: "Sign out" });
-  button.addEventListener("click", leave);
-  app.replaceChildren(make("p", { id: "who", textContent: `Signed in as ${name}` }), button);
+  const next = new Workspace(name, leave);
+  put(next.element);
+  workspace = next;
+  next.load();
 }
 
 /** Signs out. The data leaves the page at once, also when the server does not confirm. */
 async function leave() {
-  app.replaceChildren(make("p", { role: "status", textContent: "Signing out" }));
+  put(gate(make("p", { role: "status", textContent: "Signing out" })));
   try {
     await signOut();
     showSignIn();
   } catch (failure) {
-    const again = make("button", { id: "again", textContent: "Try again" });
+    const again = make("button", { id: "again", className: "main", textContent: "Try again" });
     again.addEventListener("click", leave);
-    app.replaceChildren(
+    put(gate(
       make("h1", { textContent: "You are not signed out yet" }),
       make("p", { id: "error", role: "alert", textContent: failure.message }),
       make("p", { textContent: "The server did not confirm the sign-out. Keep this page open and try "
         + "again. Without this, the session ends after 30 minutes without a request." }),
       again,
-    );
+    ));
     again.focus();
   }
 }
@@ -112,7 +133,7 @@ async function leave() {
 try {
   if (!canSignIn()) {
     const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
-    app.replaceChildren(make("h1", { textContent: "LobsterDB" }), make("p", { id: "no-key", textContent: text }));
+    put(gate(mascot(), make("h1", { textContent: "LobsterDB" }), make("p", { id: "no-key", textContent: text })));
   } else if (await resume()) {
     await showHome();
   } else {

@@ -21,6 +21,8 @@ export class Failure extends Error {
     this.status = status;
     this.code = answer?.error?.code;
     this.hint = answer?.error?.hint;
+    this.start = answer?.error?.start;
+    this.end = answer?.error?.end;
   }
 }
 
@@ -59,20 +61,22 @@ async function send(path, body, signal) {
   return answer;
 }
 
-async function read(path, body, signal) {
-  return (await send(path, body, signal)).json();
+async function read(path, body, signal, kind = "json") {
+  return (await send(path, body, signal))[kind]();
 }
 
-/** Sends a request of a person who is signed in, and returns the JSON of the answer. */
-export async function call(path, body = {}, signal) {
+/** Sends a request of a person who is signed in. Returns the answer: "json" or "text". */
+export async function call(path, body = {}, signal, kind) {
   if (performance.now() - proofStart > RENEW) await resume();
   try {
-    return await read(path, body, signal);
+    return await read(path, body, signal, kind);
   } catch (error) {
     // After a sleep of the computer, the proof can be too old. The server did nothing yet, so the
     // request can go out again, also a write.
-    if (!(error instanceof Failure) || error.status !== 401 || !(await resume())) throw error;
-    return read(path, body, signal);
+    if (!(error instanceof Failure) || error.status !== 401) throw error;
+    if (await resume()) return read(path, body, signal, kind);
+    if (!leaving) dispatchEvent(new CustomEvent("lobster-signed-out", { detail: error }));
+    throw error;
   }
 }
 

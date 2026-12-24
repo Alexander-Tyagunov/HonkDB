@@ -15,20 +15,34 @@ pub struct Page {
 
 macro_rules! page {
     ($path:literal, $kind:literal, $file:literal) => {
+        page!($path, $kind, in "pages/", $file)
+    };
+    ($path:literal, $kind:literal, in $dir:literal, $file:literal) => {
         Page {
             path: $path,
             kind: $kind,
-            content: include_bytes!(concat!("pages/", $file)),
+            content: include_bytes!(concat!($dir, $file)),
             tag: OnceLock::new(),
         }
     };
 }
 
-pub static PAGES: [Page; 4] = [
+pub static PAGES: [Page; 15] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
     page!("/session.js", "text/javascript; charset=utf-8", "session.js"),
+    page!("/ui.js", "text/javascript; charset=utf-8", "ui.js"),
+    page!("/schema.js", "text/javascript; charset=utf-8", "schema.js"),
+    page!("/rows.js", "text/javascript; charset=utf-8", "rows.js"),
+    page!("/grid.js", "text/javascript; charset=utf-8", "grid.js"),
+    page!("/records.js", "text/javascript; charset=utf-8", "records.js"),
+    page!("/query.js", "text/javascript; charset=utf-8", "query.js"),
+    page!("/workspace.js", "text/javascript; charset=utf-8", "workspace.js"),
+    page!("/inter.ttf", "font/ttf", in "../../../lobster-app/assets/", "InterVariable.ttf"),
+    page!("/mono.ttf", "font/ttf", in "../../../lobster-app/assets/", "JetBrainsMonoVariable.ttf"),
+    page!("/mark.svg", "image/svg+xml", in "../../../../assets/mascot/", "mark-tiny.svg"),
+    page!("/mascot.svg", "image/svg+xml", in "../../../../assets/mascot/", "night-rider.svg"),
 ];
 
 impl Page {
