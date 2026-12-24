@@ -144,14 +144,16 @@ impl Measure {
         format!("{what} of {}", in_words(self.field().unwrap_or_default()))
     }
 
-    pub(crate) fn function(&self) -> &'static str {
-        match self {
+    /// The text in a query: `sum(net_total)`.
+    pub fn expression(&self) -> String {
+        let function = match self {
             Self::Count => "count",
             Self::Sum(_) => "sum",
             Self::Avg(_) => "avg",
             Self::Min(_) => "min",
             Self::Max(_) => "max",
-        }
+        };
+        format!("{function}({})", self.field().unwrap_or_default())
     }
 }
 

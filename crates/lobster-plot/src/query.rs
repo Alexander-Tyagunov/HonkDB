@@ -3,7 +3,7 @@
 use lobster_core::{InputError, QueryResult, stages};
 
 use crate::shape::Known;
-use crate::{Bucket, DEFAULT_POINTS, Fields, Kind, Measure, Plot, Result, Source, check};
+use crate::{Bucket, DEFAULT_POINTS, Fields, Kind, Plot, Result, Source, check};
 
 /// The columns of an answer.
 pub(crate) const X: &str = "x";
@@ -36,10 +36,7 @@ pub fn query(plot: &Plot, fields: &Fields<'_>, first: Option<&QueryResult>) -> R
     check(plot, fields)?;
     let source = source(&plot.source)?;
     let x = plot.x.as_deref().unwrap_or_default();
-    let value = match &plot.measure {
-        Measure::Count => "count()".to_owned(),
-        other => format!("{}({})", other.function(), other.field().unwrap_or_default()),
-    };
+    let value = plot.measure.expression();
     Ok(match &plot.kind {
         Kind::Number => format!("{source}| agg {VALUE} = {value}"),
         Kind::Scatter { y } => {

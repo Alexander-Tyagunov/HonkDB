@@ -87,3 +87,16 @@ pub fn numbers(min: f64, max: f64, count: usize) -> Vec<Tick> {
     };
     (first..=last).take(MAX_TICKS).map(tick).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_round() {
+        let texts = |ticks: Vec<Tick>| ticks.into_iter().map(|t| t.text).collect::<Vec<_>>();
+        assert_eq!(texts(numbers(0.0, 930.0, 5)), ["0", "200", "400", "600", "800"]);
+        assert_eq!(texts(numbers(-3.0, 4.0, 4)), ["-2", "0", "2", "4"]);
+        assert_eq!(texts(numbers(5.0, 5.0, 4)), ["5"]);
+    }
+}

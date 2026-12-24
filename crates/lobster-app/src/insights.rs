@@ -4,7 +4,7 @@
 use lobster_core::{Collection, Date, Snapshot, Value};
 
 use crate::charts::{
-    Chart, Kind, LEAST_SPREAD, MAX_GROUPS, Measure, TOP, Time, or_empty, percent, plain, run,
+    Chart, Kind, LEAST_SPREAD, MAX_GROUPS, Measure, TOP, Time, agg, or_empty, percent, plain, run,
     sentence,
 };
 use crate::grid::{self, zone};
@@ -61,7 +61,7 @@ pub fn causes(
             schema.name,
             text[0],
             text[1],
-            measure.agg()
+            agg(measure)
         );
         let split = split(snapshot, &query, months[1])?;
         Some((path, query, split))
@@ -132,7 +132,7 @@ pub fn share(
     let query = format!(
         "{} | where {link} != null | group {link} | {} | sort -n",
         schema.name,
-        measure.agg()
+        agg(measure)
     );
     let rows = run(snapshot, &query)?.rows;
     let values: Vec<f64> = rows.iter().filter_map(|row| row[1].as_f64()).collect();
@@ -153,7 +153,7 @@ pub fn share(
 fn lower(measure: &Measure) -> String {
     match measure {
         Measure::Count => "the number of records".into(),
-        Measure::Sum(field) => format!("the sum of {field}"),
+        other => format!("the {}", other.name().to_lowercase()),
     }
 }
 
@@ -196,7 +196,7 @@ pub fn weekdays(
     let query = format!(
         "{} | where {date} != null | group d = weekday({date}) | {} | sort d",
         schema.name,
-        measure.agg()
+        agg(measure)
     );
     let counts = days_between(first, last)?;
     let mut bars = DAYS.map(|name| (name.to_owned(), 0.0));

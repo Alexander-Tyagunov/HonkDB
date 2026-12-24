@@ -10,7 +10,7 @@ use eframe::egui::{
 use lobster_core::{Collection, Snapshot, Type, Value, Zone};
 
 use crate::app::Action;
-use crate::charts::{Measure, categories, full_months, or_empty, plain, run, sentence};
+use crate::charts::{Measure, agg, categories, full_months, or_empty, plain, run, sentence};
 use crate::grid;
 use crate::scale::{
     Tick, exact, month_name, month_short, month_step, numbers, parse_month, round_step, short,
@@ -103,7 +103,7 @@ fn months(
     measure: &Measure,
 ) -> Option<Table> {
     let name = &schema.name;
-    let query = format!("{name} | group t = month({date}), c = {row} | {}", measure.agg());
+    let query = format!("{name} | group t = month({date}), c = {row} | {}", agg(measure));
     let (from, to) = full_months(snapshot, name, date)?;
     let first = from.max(to - MAX_MONTHS + 1);
     if to - first < 3 {

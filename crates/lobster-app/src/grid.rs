@@ -4,6 +4,7 @@ use eframe::egui::{Align, Frame, Label, Layout, RichText, ScrollArea, Sense, Str
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
 use lobster_core::{ID, QueryResult, Snapshot, Type, Value, Zone};
+pub use lobster_plot::scale::with_separators;
 
 use crate::app::Action;
 use crate::theme::{icons, note, palette};
@@ -31,20 +32,6 @@ pub fn text(value: &Value<'_>, zone: Zone) -> String {
 /// The time zone in which the app shows the database.
 pub fn zone(snapshot: &Snapshot) -> Zone {
     snapshot.catalog().zone().unwrap_or(Zone::UTC)
-}
-
-/// Adds separators to the digits: `31500` becomes `31,500`.
-pub fn with_separators(number: &str) -> String {
-    let (sign, rest) = number.strip_prefix('-').map_or(("", number), |rest| ("-", rest));
-    let (whole, fraction) = rest.split_at(rest.find('.').unwrap_or(rest.len()));
-    let mut out = String::from(sign);
-    for (i, digit) in whole.chars().enumerate() {
-        if i > 0 && (whole.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out + fraction
 }
 
 /// A name for a record: its `name` or `title`, or its first field when that is text, or its id.

@@ -174,7 +174,7 @@ fn fields<'a>(
     }
 }
 
-/// Runs the queries of a plot on one snapshot.
+/// Reads a plot from the newest data.
 fn load(
     db: &Database,
     plot: &Plot,
@@ -185,13 +185,24 @@ fn load(
     let fields = fields(snapshot.catalog(), &plot.source, columns)?;
     let options =
         QueryOptions { max_rows: MAX_ROWS, cancel: Some(stop), ..QueryOptions::default() };
-    let first = lobster_plot::first_query(plot, &fields)?;
-    let first = first.map(|text| snapshot.query(&text, &options)).transpose()?;
-    let query = lobster_plot::query(plot, &fields, first.as_ref())?;
-    let answer = snapshot.query(&query, &options)?;
-    let shape = lobster_plot::shape(plot, &fields, first.as_ref(), &answer)?;
+    let (query, shape) = read(&snapshot, plot, &fields, &options)?;
     let table = shape.table(Numbers::Exact);
     Ok(Drawn { shape, table, query })
+}
+
+/// Reads a plot, and returns its query too. `options` must have `max_rows` of [`MAX_ROWS`].
+pub fn read(
+    snapshot: &Snapshot,
+    plot: &Plot,
+    fields: &Fields<'_>,
+    options: &QueryOptions,
+) -> Result<(String, Shape), Error> {
+    let first = lobster_plot::first_query(plot, fields)?;
+    let first = first.map(|text| snapshot.query(&text, options)).transpose()?;
+    let query = lobster_plot::query(plot, fields, first.as_ref())?;
+    let answer = snapshot.query(&query, options)?;
+    let shape = lobster_plot::shape(plot, fields, first.as_ref(), &answer)?;
+    Ok((query, shape))
 }
 
 /// The title of the plot, and what a person can do with it.

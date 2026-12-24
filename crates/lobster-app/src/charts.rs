@@ -1,6 +1,10 @@
 //! The queries of the charts, and the answer that each chart gives in words.
 
 use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
+pub use lobster_plot::Measure;
+use lobster_plot::{
+    Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source,
+};
 
 use crate::grid::{self, record_name, with_separators, zone};
 use crate::insights::{self, signed};
@@ -10,7 +14,6 @@ use crate::scale::{exact, month_name, month_of, month_short, parse_month, short}
 /// A category with more values than this does not fit in a chart.
 pub const MAX_GROUPS: usize = 40;
 pub const TOP: usize = 8;
-const BINS: usize = 32;
 /// Bars that differ less than this say nothing.
 pub const LEAST_SPREAD: f64 = 1.2;
 
@@ -63,39 +66,33 @@ pub struct Page {
     pub charts: Vec<Chart>,
 }
 
-/// What a chart measures.
-#[derive(Clone, PartialEq, Eq)]
-pub enum Measure {
-    Count,
-    Sum(String),
-}
-
-impl Measure {
-    pub fn name(&self) -> String {
-        match self {
-            Self::Count => "Number of records".into(),
-            Self::Sum(field) => format!("Sum of {field}"),
-        }
-    }
-
-    pub fn agg(&self) -> String {
-        match self {
-            Self::Count => "agg n = count()".into(),
-            Self::Sum(field) => format!("agg n = sum({field})"),
-        }
-    }
+/// The stage of a query that computes a measure as `n`.
+pub fn agg(measure: &Measure) -> String {
+    format!("agg n = {}", measure.expression())
 }
 
 /// Selects the charts that say something about a collection, and runs their queries.
 pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Page {
-    let (name, agg, what) = (&schema.name, measure.agg(), measure.name());
+    let (name, agg, what) = (&schema.name, agg(measure), measure.name());
+    let Ok(fields) = Fields::of_collection(snapshot.catalog(), name) else {
+        return Page::default();
+    };
+    let options = QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() };
+    let read = |plot: &Plot| crate::plot::read(snapshot, plot, &fields, &options).ok();
+    let plot = |kind, x: &str| Plot {
+        x: Some(x.to_owned()),
+        ..Plot::new(Source::Collection(name.clone()), kind)
+    };
     let mut charts = Vec::new();
     let paths = categories(snapshot, schema);
-    let is_date = |ty: &Type| matches!(ty, Type::Date | Type::Timestamp);
-    for field in schema.fields.iter().filter(|f| is_date(&f.ty)) {
-        let query =
-            format!("{name} | where {0} != null | group t = month({0}) | {agg}", field.name);
-        let Some(time) = time(snapshot, name, &field.name, &query) else { continue };
+    for field in schema.fields.iter().filter(|f| f.ty.is_time()) {
+        let months = Plot {
+            bucket: Some(Bucket::Month),
+            measure: measure.clone(),
+            ..plot(lobster_plot::Kind::Line, &field.name)
+        };
+        let Some((query, shape)) = read(&months) else { continue };
+        let Some(time) = time(snapshot, name, &field.name, &shape) else { continue };
         let causes = insights::causes(snapshot, schema, &field.name, &time, measure, &paths);
         let weekdays = days(snapshot, name, &field.name)
             .and_then(|days| insights::weekdays(snapshot, schema, &field.name, days, measure));
@@ -112,22 +109,28 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         .and_then(|r| r.rows.first()?.first()?.as_f64())
         .unwrap_or_default();
     for path in paths {
-        let query = format!("{name} | group {path} | {agg} | sort -n");
-        if let Some(mut bars) = groups(snapshot, &query, None)
-            && bars.len() <= MAX_GROUPS
+        let bars = Plot {
+            measure: measure.clone(),
+            order: Order::Largest,
+            ..plot(lobster_plot::Kind::Bars(Bars::Plain), &path)
+        };
+        let Some((query, shape)) = read(&bars) else { continue };
+        let mut bars = bars_of(&shape);
+        if bars.len() <= MAX_GROUPS
             && bars.iter().filter(|(label, _)| !label.is_empty()).count() > 1
             && has_signal(&bars)
         {
             bars.truncate(TOP);
             let title = lead(&bars, total);
             let what = format!("{what} by {}", plain(&path));
+            let query = format!("{query} | sort -n");
             charts.push(Chart { title, what, query, kind: Kind::Bars { bars, total } });
         }
     }
     for field in &schema.fields {
         let Type::Link(target) = &field.ty else { continue };
         let query = format!("{name} | group {} | {agg} | sort -n | take {TOP}", field.name);
-        if let Some(bars) = groups(snapshot, &query, Some(target))
+        if let Some(bars) = linked(snapshot, &query, target)
             && bars.len() > 1
             && has_signal(&bars)
         {
@@ -142,9 +145,12 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         }
     }
     for field in schema.fields.iter().filter(|f| grid::is_number(&f.ty)) {
-        let query = format!("{name} | select {}", field.name);
-        if let Some(kind) = run(snapshot, &query).and_then(|result| histogram(&result))
-            && let Kind::Histogram { middle: (low, high), .. } = kind
+        let Some((query, shape)) = read(&plot(lobster_plot::Kind::Histogram, &field.name)) else {
+            continue;
+        };
+        let middle = middle(snapshot, name, &field.name);
+        if let Some((low, high)) = middle
+            && let Some(kind) = histogram(&shape, (low, high))
         {
             let title = format!("Half are between {} and {}", short(low), short(high));
             let what = format!("Records by {}", field.name);
@@ -180,20 +186,34 @@ pub fn run(snapshot: &Snapshot, query: &str) -> Option<QueryResult> {
     snapshot.query(query, &QueryOptions::default()).ok()
 }
 
-/// Reads rows of a group and a number. A link gets the name of its record.
-fn groups(snapshot: &Snapshot, query: &str, link: Option<&str>) -> Option<Vec<(String, f64)>> {
+/// Reads rows of a link and a number. The database sorts them, because a link can have more
+/// records than a plot can have groups.
+fn linked(snapshot: &Snapshot, query: &str, target: &str) -> Option<Vec<(String, f64)>> {
     let rows = run(snapshot, query)?.rows;
     let named = rows.iter().map(|row| {
-        let name = match (&row[0], link) {
-            (Value::Int(id), Some(target)) => {
-                // Two customers can have the same name.
-                format!("{} ({id})", record_name(snapshot, target, *id))
-            }
-            (value, _) => grid::text(value, zone(snapshot)),
+        let name = match &row[0] {
+            // Two customers can have the same name.
+            Value::Int(id) => format!("{} ({id})", record_name(snapshot, target, *id)),
+            _ => String::new(),
         };
         (name, row[1].as_f64().unwrap_or_default())
     });
     Some(named.collect())
+}
+
+/// The numbers of the only series. A group without a number has 0.
+fn values(shape: &Shape) -> Vec<f64> {
+    let values = shape.series.iter().take(1).flat_map(|series| &series.values);
+    values.map(|value| value.map_or(0.0, Amount::to_f64)).collect()
+}
+
+/// The names and numbers of a plot. The group of the nulls has no text.
+fn bars_of(shape: &Shape) -> Vec<(String, f64)> {
+    let names = shape.groups.iter().map(|group| match group.kind {
+        GroupKind::Empty => String::new(),
+        _ => group.label.clone(),
+    });
+    names.zip(values(shape)).collect()
 }
 
 /// Returns `false` when all bars are nearly equal, for example for the ids of orders.
@@ -235,25 +255,15 @@ pub fn percent(part: f64) -> String {
     if value.abs() < 10.0 { format!("{value:.1}%") } else { format!("{value:.0}%") }
 }
 
-fn time(snapshot: &Snapshot, name: &str, field: &str, query: &str) -> Option<Time> {
-    let points: Vec<(i64, f64)> = groups(snapshot, query, None)?
-        .iter()
-        .filter_map(|(month, value)| Some((parse_month(month)?, *value)))
-        .collect();
-    let first = points.iter().map(|p| p.0).min()?;
-    let last = points.iter().map(|p| p.0).max()?;
-    // More months than this do not fit on a screen, for example with one wrong year.
-    if !(2..1200).contains(&(last - first)) {
+fn time(snapshot: &Snapshot, name: &str, field: &str, shape: &Shape) -> Option<Time> {
+    let first = parse_month(&shape.groups.first()?.label)?;
+    let values = values(shape);
+    // Two points are not a line.
+    if values.len() < 3 {
         return None;
     }
-    // A month without records has the value 0, and not no value.
-    let mut values = vec![0.0; (last - first + 1) as usize];
-    for (month, value) in points {
-        values[(month - first) as usize] = value;
-    }
     let (starts_late, ends_early) = ends(snapshot, name, field)?.2;
-    let partial = [starts_late, ends_early];
-    Some(Time { first, values, partial })
+    Some(Time { first, values, partial: [starts_late, ends_early] })
 }
 
 /// The first and the last day.
@@ -305,33 +315,32 @@ impl Time {
     }
 }
 
-fn histogram(result: &QueryResult) -> Option<Kind> {
-    let mut values: Vec<f64> = result.rows.iter().filter_map(|row| row[0].as_f64()).collect();
-    values.retain(|v| v.is_finite());
-    values.sort_by(f64::total_cmp);
-    let (start, end) = (*values.first()?, *values.last()?);
-    if start >= end {
+/// Half of the records are between these two values.
+fn middle(snapshot: &Snapshot, name: &str, field: &str) -> Option<(f64, f64)> {
+    let query = format!("{name} | where {field} != null | select {field} | sort {field}");
+    let rows = run(snapshot, &query)?.rows;
+    let value = |i: usize| rows.get(i)?.first()?.as_f64();
+    Some((value(rows.len() / 4)?, value(rows.len() * 3 / 4)?))
+}
+
+fn histogram(shape: &Shape, middle: (f64, f64)) -> Option<Kind> {
+    let Axis::Steps(bins) = shape.axis else { return None };
+    let counts: Vec<u32> = values(shape).into_iter().map(|count| count as u32).collect();
+    if !has_form(&counts) {
         return None;
     }
-    let mut step = (end - start) / BINS as f64;
-    if values.iter().all(|v| v.fract() == 0.0) {
-        // A step with a part of a whole number would leave gaps between the bars.
-        step = ((end - start + 1.0) / BINS as f64).ceil();
-    }
-    let middle = (values[values.len() / 4], values[values.len() * 3 / 4]);
-    let mut counts = vec![0; BINS];
-    for value in values {
-        counts[(((value - start) / step) as usize).min(BINS - 1)] += 1;
-    }
-    // An id has the same number of records in each step, and that is no answer.
-    let full = counts.iter().filter(|count| **count > 0);
-    let (least, most) = full.fold((u32::MAX, 0), |(a, b), c| (a.min(*c), b.max(*c)));
-    if f64::from(most) < f64::from(least) * LEAST_SPREAD {
-        return None;
-    }
-    let used = counts.iter().rposition(|count| *count > 0)? + 1;
-    counts.truncate(used);
-    Some(Kind::Histogram { start, step, counts, middle })
+    let start = bins.edge(0).to_f64();
+    Some(Kind::Histogram { start, step: bins.edge(1).to_f64() - start, counts, middle })
+}
+
+/// Returns `false` when each step has nearly the same number of records, for example for an id.
+/// That is no answer.
+fn has_form(counts: &[u32]) -> bool {
+    let Some(most) = counts.iter().max().filter(|_| counts.len() > 1) else { return false };
+    // The numbers can start and end inside of a step, so the two ends can be lower.
+    let inner = if counts.len() > 2 { &counts[1..counts.len() - 1] } else { counts };
+    let least = inner.iter().filter(|count| **count > 0).min().unwrap_or(&0);
+    f64::from(*most) >= f64::from(*least) * LEAST_SPREAD
 }
 
 /// The middle of sorted values.
@@ -423,6 +432,14 @@ mod tests {
         assert!(!has_signal(&bars(&[12.0, 12.0, 12.0])));
         assert!(!has_signal(&bars(&[666.0, 663.0, 637.0])));
         assert!(has_signal(&bars(&[93.0, 39.0])));
+    }
+
+    #[test]
+    fn a_histogram_of_ids_has_no_form() {
+        assert!(!has_form(&[40, 100, 101, 100, 7]));
+        assert!(has_form(&[900, 100, 101, 100, 7]));
+        assert!(has_form(&[5, 40, 100, 35, 2]));
+        assert!(!has_form(&[12]));
     }
 
     #[test]
