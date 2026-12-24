@@ -40,6 +40,7 @@ func Example_write() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	// Warning: this changes product 1 and deletes item 1. Try it with the demo shop.
 	price, err := lobsterdb.ParseDecimal("24.50")
 	if err != nil {
 		log.Fatal(err)
@@ -47,7 +48,7 @@ func Example_write() {
 	changes := []lobsterdb.Change{
 		lobsterdb.Insert("products", lobsterdb.Record{"name": "Lamp", "price": price}),
 		lobsterdb.Update("products", 1, lobsterdb.Record{"price": price}),
-		lobsterdb.Delete("products", 2),
+		lobsterdb.Delete("items", 1),
 	}
 	preview, err := db.DryRun(context.Background(), changes, nil)
 	if err != nil {
@@ -64,19 +65,33 @@ func Example_write() {
 	fmt.Println(len(saved.InsertedIDs))
 }
 
-func Example_download() {
+func Example_files() {
 	db, err := lobsterdb.New("http://127.0.0.1:7600", os.Getenv("LOBSTER_TOKEN"))
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	// This makes the collection documents, so it works one time with a database.
+	documents := lobsterdb.Operation("create_collection", map[string]any{
+		"collection": "documents",
+		"fields": []any{
+			map[string]any{"name": "title", "type": "string"},
+			map[string]any{"name": "scan", "type": "file"},
+		},
+	})
+	scan := lobsterdb.NewFile{Name: "march.txt", Content: []byte("24.50 EUR\n")}
+	bill := lobsterdb.Insert("documents", lobsterdb.Record{"title": "Bill of March", "scan": scan})
+	saved, err := db.Write(context.Background(), []lobsterdb.Change{documents, bill}, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
 	file, err := db.DownloadFile(context.Background(),
-		lobsterdb.FilePlace{Collection: "products", ID: 1, Field: "manual"})
+		lobsterdb.FilePlace{Collection: "documents", ID: saved.InsertedIDs[0], Field: "scan"})
 	if err != nil {
 		log.Fatal(err)
 	}
 	// O_EXCL does not replace a file that exists.
-	out, err := os.OpenFile("manual.txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := os.OpenFile("bill.txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		log.Fatal(err)
 	}

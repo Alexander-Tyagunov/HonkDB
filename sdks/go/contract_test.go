@@ -134,7 +134,7 @@ func TestSDK10_Params(t *testing.T) {
 	want := `{"max_rows":5,"params":{"a":"x\" | drop $a","b":9007199254740993,"c":true,"d":null,` +
 		`"e":{"type":"float","value":1.5},"f":{"type":"decimal","value":"99.5"},"g":{"type":"date","value":"2026-01-31"},` +
 		`"h":{"type":"timestamp","value":"2026-01-02T03:04:05Z"},` +
-		`"i":{"type":"appointment","value":"2027-05-03T09:00[Europe/Paris]"},"j":{"type":"money EUR","value":"99.5"},` +
+		`"i":{"type":"appointment","value":"2027-05-03T09:00:00[Europe/Paris]"},"j":{"type":"money EUR","value":"99.5"},` +
 		`"k":{"type":"link customers","value":"981"},"l":{"type":"choice","value":"new"},` +
 		`"m":["a",{"type":"decimal","value":"99.5"},null],"n":["x"],"o":[],"p":7},` +
 		`"query":"t | where a = $a","zone":"Europe/Berlin"}`
@@ -190,8 +190,12 @@ func TestSDK11_HeadersOfAnUpload(t *testing.T) {
 
 func TestTypesOfRecords(t *testing.T) {
 	answer := ""
-	server := serve(t, func(w http.ResponseWriter, _ *http.Request) { answerJSON(w, answer) })
-	client := newClient(t, server.URL)
+	server := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Lobster-Request-Id", markID)
+		answerJSON(w, answer)
+	})
+	// The server repeats its request ID, so each request needs a new connection.
+	client := newClient(t, server.URL, WithReuseConnections(false))
 	const types = `"types":{"orders":{"total":"money EUR","customer":"link customers","n":"int","day":"date"}}`
 	const record = `{"id":"9","total":"24.50","customer":"981","n":"9007199254740993","day":"2026-12-24","new":[1]}`
 	want := Record{"id": int64(9), "total": Decimal{"24.5"}, "customer": int64(981), "n": int64(9007199254740993),
@@ -270,9 +274,16 @@ func TestExamples(t *testing.T) {
 			want = `{"params":{"least":{"type":"decimal","value":"5"}},"query":"products | where price \u003e $least | sort -price | select name, price"}`
 			answerJSON(w, `{"columns":["name","price"],"types":["string","decimal"],"rows":[["Pen","24.50"],["Lamp","24.50"]],"stats":{"rows":2,"truncated":false}}`)
 		case "POST /v1/write":
+			if bytes.Contains(body, []byte("documents")) {
+				want = `{"changes":[{"collection":"documents","fields":[{"name":"title","type":"string"},` +
+					`{"name":"scan","type":"file"}],"op":"create_collection"},{"collection":"documents","op":"insert",` +
+					`"record":{"scan":{"content":"MjQuNTAgRVVSCg==","name":"march.txt"},"title":"Bill of March"}}]}`
+				answerJSON(w, savedOne)
+				break
+			}
 			want = `{"changes":[{"collection":"products","op":"insert","record":{"name":"Lamp","price":"24.5"}},` +
 				`{"collection":"products","id":1,"op":"update","record":{"price":"24.5"}},` +
-				`{"collection":"products","id":2,"op":"delete"}],`
+				`{"collection":"items","id":1,"op":"delete"}],`
 			if bytes.Contains(body, []byte(`"dry_run":true`)) {
 				want += `"dry_run":true}`
 				change := `{"collection":"products","id":"1","before":null,"after":null}`
@@ -281,11 +292,11 @@ func TestExamples(t *testing.T) {
 			}
 			want += `"reason":"new prices"}`
 			answerJSON(w, savedOne)
-		case "GET /v1/file?collection=products&field=manual&id=1":
+		case "GET /v1/file?collection=documents&field=scan&id=1":
 			w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''a.txt")
 			w.Header().Set("Lobster-Api-Version", "1")
 			w.Header().Set("Content-Type", typeFile)
-			_, _ = w.Write([]byte("Read me."))
+			_, _ = w.Write([]byte("24.50 EUR\n"))
 		default:
 			t.Errorf("%s %s", r.Method, r.URL)
 		}
@@ -293,5 +304,5 @@ func TestExamples(t *testing.T) {
 			t.Errorf("the example sent %s", body)
 		}
 	})
-	runExamples(t, strings.TrimPrefix(server.URL, "http://"), markToken, "Read me.")
+	runExamples(t, strings.TrimPrefix(server.URL, "http://"), markToken, "Pen 24.5\nLamp 24.5\n")
 }

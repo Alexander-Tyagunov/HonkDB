@@ -396,3 +396,11 @@ type Backup struct {
 	// RequestID finds the call in the log of the server.
 	RequestID string `json:"-"`
 }
+
+func (b Backup) summary() string { return fmt.Sprintf("Backup(%d records)", b.Records) }
+
+// Format hides the name of the file.
+func (b Backup) Format(f fmt.State, _ rune) { hidden(f, b.summary()) }
+
+// LogValue hides the name of the file in log/slog.
+func (b Backup) LogValue() slog.Value { return slog.StringValue(b.summary()) }

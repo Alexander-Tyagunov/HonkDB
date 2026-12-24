@@ -46,7 +46,7 @@ func parseAddress(text string) (scheme, host string, err error) {
 		if !isLoopbackHost(name) {
 			return "", "", refuseConfig("plain http is only for this computer. Use https")
 		}
-		// With plain http, this name is always this address, without a lookup.
+		// The header Host has the address too. With https, it keeps the name, as the certificate does.
 		if strings.EqualFold(name, "localhost") {
 			name = "127.0.0.1"
 		}
@@ -84,12 +84,18 @@ func isLoopbackHost(name string) bool {
 	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.IsLoopback()
 }
 
-// newDialer returns the function that makes connections. With onlyLoopback, it checks each address before
-// the connection.
-func newDialer(timeout time.Duration, onlyLoopback bool) func(context.Context, string, string) (net.Conn, error) {
+// newDialer returns the function that makes connections. The name localhost is always 127.0.0.1, without a
+// lookup. With onlyLoopback, the function checks each address before the connection.
+func newDialer(timeout time.Duration, onlyLoopback bool) dialFunc {
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: keepAliveProbe}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if host, port, err := net.SplitHostPort(address); err == nil && strings.EqualFold(host, "localhost") {
+			address = net.JoinHostPort("127.0.0.1", port)
+		}
+		return dialer.DialContext(ctx, network, address)
+	}
 	if !onlyLoopback {
-		return dialer.DialContext
+		return dial
 	}
 	dialer.ControlContext = func(_ context.Context, _, address string, _ syscall.RawConn) error {
 		to, err := netip.ParseAddrPort(address)
@@ -98,7 +104,7 @@ func newDialer(timeout time.Duration, onlyLoopback bool) func(context.Context, s
 		}
 		return nil
 	}
-	return dialer.DialContext
+	return dial
 }
 
 func checkToken(token string) error {

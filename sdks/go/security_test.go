@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -157,7 +158,8 @@ func TestSDK06_SDK07_NoTokenOrValueInText(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"error":{"code":"some_code","detail":"%[1]s","message":"%[1]s %[2]s","hint":"%[1]s","start":2,"end":5,"position":3}}`,
 			markValue, markToken)
 	})
-	client := newClient(t, server.URL)
+	// The server repeats its request ID, so each request needs a new connection.
+	client := newClient(t, server.URL, WithReuseConnections(false))
 	noMarks(t, "client", client)
 	noMarks(t, "client in a struct", struct{ C *Client }{client})
 	noMarks(t, "client in a private field", struct{ c *Client }{client})
@@ -224,7 +226,7 @@ func TestSDK09_Tokens(t *testing.T) {
 func TestSDK03_SDK10_PublicFunctions(t *testing.T) {
 	// A new function must be looked at here: no option may turn a check off, and nothing may put a
 	// value into the text of a query.
-	want := strings.Fields(`Appointment.String Change.Format Change.LogValue Choice Client.Backup Client.Close Client.Describe
+	want := strings.Fields(`Appointment.String Backup.Format Backup.LogValue Change.Format Change.LogValue Choice Client.Backup Client.Close Client.Describe
 		Client.DownloadFile Client.DryRun Client.Format Client.Health Client.History Client.LogValue
 		Client.Query Client.Ready Client.UploadFile Client.Write Date.String Decimal.Rat Decimal.String
 		Defaults.Format Defaults.LogValue Delete DryRunResult.Format DryRunResult.LogValue Error.Error
@@ -234,7 +236,7 @@ func TestSDK03_SDK10_PublicFunctions(t *testing.T) {
 		NewFile.Format NewFile.LogValue Operation Param.Format Param.LogValue ParseDate ParseDecimal
 		Query.Format Query.LogValue Record.Format Record.LogValue RecordChange.Format RecordChange.LogValue
 		Result.Format Result.LogValue Result.Records State.Format State.LogValue Stats.Format Stats.LogValue
-		Undo Update WithConnectTimeout WithRootCAs WithTimeout WriteOptions.Format WriteOptions.LogValue
+		Undo Update WithConnectTimeout WithReuseConnections WithRootCAs WithTimeout WriteOptions.Format WriteOptions.LogValue
 		WriteResult.Format WriteResult.LogValue`)
 	var got []string
 	for _, file := range sources(t) {
@@ -255,6 +257,10 @@ func TestSDK03_SDK10_PublicFunctions(t *testing.T) {
 				owner := function.Recv.List[0].Type
 				if star, ok := owner.(*ast.StarExpr); ok {
 					owner = star.X
+				}
+				// Nobody else can call a method of a type with a small letter.
+				if !owner.(*ast.Ident).IsExported() {
+					continue
 				}
 				name = owner.(*ast.Ident).Name + "." + name
 			}
@@ -376,8 +382,8 @@ func sources(t *testing.T) []string {
 }
 
 func TestSDK17_BLD01_BLD06_FilesOfTheModule(t *testing.T) {
-	want := strings.Fields(`README.md address.go client.go contract_test.go decode.go encode.go errors.go example_test.go files.go go.mod
-		http_test.go params.go proxy_test.go records.go review_test.go security_test.go server_test.go tls_test.go transport.go types.go values.go values_test.go`)
+	want := strings.Fields(`README.md address.go client.go conn.go contract_test.go decode.go encode.go errors.go example_test.go files.go go.mod
+		http_test.go late_test.go params.go proxy_test.go records.go review_test.go security_test.go server_test.go tls_test.go transport.go types.go values.go values_test.go`)
 	files := sources(t)
 	slices.Sort(files)
 	if !slices.Equal(files, want) {
@@ -407,8 +413,13 @@ func answerText(w http.ResponseWriter, text string) {
 	_, _ = w.Write([]byte(text))
 }
 
+var lastID atomic.Uint64
+
+// answerJSON gives each answer a new ID, as the server does.
 func answerJSON(w http.ResponseWriter, text string) {
-	w.Header().Set("Lobster-Request-Id", markID)
+	if w.Header().Get("Lobster-Request-Id") == "" {
+		w.Header().Set("Lobster-Request-Id", fmt.Sprintf("%032x", lastID.Add(1)))
+	}
 	w.Header().Set("Lobster-Api-Version", "1")
 	w.Header().Set("Content-Type", typeJSON)
 	_, _ = w.Write([]byte(text))
@@ -427,5 +438,6 @@ func dataObjects() []any {
 		Choice(markValue), Param{reason: markValue},
 		DryRunResult{Triggers: raw}, RecordChange{Before: state},
 		History{Changes: []HistoryEntry{{Reason: markValue}}}, HistoryEntry{Before: state},
+		Backup{File: markValue}, &Backup{File: markValue},
 	}
 }

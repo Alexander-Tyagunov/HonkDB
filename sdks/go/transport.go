@@ -22,6 +22,7 @@ import (
 const (
 	// The server closes an idle connection after 10 s. Close it earlier, so no request meets that.
 	idleTime     = 5 * time.Second
+	maxConns     = 64
 	maxHead      = 32 << 10
 	maxErrorBody = 64 << 10
 	maxAttempts  = 3
@@ -39,6 +40,8 @@ type transport struct {
 }
 
 func newTransport(scheme, host, token string, set settings) *transport {
+	dial := newDialer(set.connect, scheme == "http")
+	config := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: set.roots}
 	return &transport{
 		scheme:    scheme,
 		host:      host,
@@ -46,14 +49,15 @@ func newTransport(scheme, host, token string, set settings) *transport {
 		set:       set,
 		http: &http.Transport{
 			// No Proxy: a variable of the environment must not send data to another computer.
-			DialContext:         newDialer(set.connect, scheme == "http"),
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: set.roots},
-			TLSHandshakeTimeout: set.connect,
+			DialContext:    quiet(dial),
+			DialTLSContext: quiet(secured(dial, config, set.connect)),
+			ReadBufferSize: readSize,
 			// An empty map turns HTTP/2 off. The server has only HTTP/1.1.
 			TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 			DisableCompression:     true,
-			MaxIdleConnsPerHost:    16,
-			MaxConnsPerHost:        64,
+			DisableKeepAlives:      !set.reuse,
+			MaxIdleConnsPerHost:    maxConns,
+			MaxConnsPerHost:        maxConns,
 			IdleConnTimeout:        idleTime,
 			MaxResponseHeaderBytes: maxHead,
 		},
@@ -142,18 +146,22 @@ func (t *transport) do(caller context.Context, call call) (answer, error) {
 // once sends a call one time. again is the least time before the next try, or negative when another
 // try cannot help.
 func (t *transport) once(ctx context.Context, call call) (_ answer, again time.Duration, _ *Error) {
-	isSent := false
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) { isSent = true },
-	})
+	use := &connUse{}
+	ctx = httptrace.WithClientTrace(ctx, use.trace())
 	// fail makes clear that a write that was sent can be saved.
 	fail := func(again time.Duration, err *Error) (answer, time.Duration, *Error) {
-		if !isSent {
+		if !use.wasSent() {
 			err = notSent(err)
 		} else if !call.isRead {
 			err = unknown(err)
 		}
 		return answer{}, again, err
+	}
+	late := func() (answer, time.Duration, *Error) {
+		use.close()
+		// The others are perhaps wrong in the same way.
+		t.http.CloseIdleConnections()
+		return fail(0, &Error{Kind: ErrConnection, Op: call.op, reason: "an answer to another request came"})
 	}
 	address := url.URL{Scheme: t.scheme, Host: t.host, Path: call.path, RawQuery: call.query.Encode()}
 	// The library sends a POST or a PUT again only when no byte of it went out. With a header
@@ -180,8 +188,11 @@ func (t *transport) once(ctx context.Context, call call) (_ answer, again time.D
 		return fail(lost(ctx, call.op, err))
 	}
 	defer func() { _ = response.Body.Close() }()
+	if !use.isFor(requestID(response.Header)) {
+		return late()
+	}
 	if response.StatusCode != http.StatusOK {
-		return refused(call, response)
+		return refused(call, response, use)
 	}
 	if !isFromAPI(response.Header) {
 		return fail(-1, protocolError(call.op, notFromAPI))
@@ -205,6 +216,9 @@ func (t *transport) once(ctx context.Context, call call) (_ answer, again time.D
 	if int64(len(body)) > call.max {
 		return fail(-1, tooLarge)
 	}
+	if !use.isAlone() {
+		return late()
+	}
 	return answer{response.Header, body}, -1, nil
 }
 
@@ -213,8 +227,12 @@ func readAll(response *http.Response, max int64) ([]byte, error) {
 	if size := response.ContentLength; size >= 0 {
 		// The caller compared the size with max.
 		body := make([]byte, size)
-		_, err := io.ReadFull(response.Body, body)
-		return body, err
+		if _, err := io.ReadFull(response.Body, body); err != nil {
+			return nil, err
+		}
+		// The library sees the end of the body at the latest now.
+		_, _ = response.Body.Read(make([]byte, 1))
+		return body, nil
 	}
 	return io.ReadAll(io.LimitReader(response.Body, max+1))
 }
@@ -228,14 +246,14 @@ func isFromAPI(header http.Header) bool {
 }
 
 // refused makes the error for a status other than 200.
-func refused(call call, response *http.Response) (answer, time.Duration, *Error) {
+func refused(call call, response *http.Response, use *connUse) (answer, time.Duration, *Error) {
 	status := response.StatusCode
 	failed := &Error{Kind: kindOf(status), Op: call.op, Status: status, reason: notFromAPI}
 	// Below 400 there is no error in the body. After 101, the body is the connection itself: it has no
 	// end, and the context does not stop it.
 	if status >= 400 && isFromAPI(response.Header) {
 		body, err := io.ReadAll(io.LimitReader(response.Body, maxErrorBody+1))
-		if err == nil && len(body) <= maxErrorBody {
+		if err == nil && len(body) <= maxErrorBody && use.isAlone() {
 			failed.addDetails(body)
 		}
 		failed.RequestID = requestID(response.Header)

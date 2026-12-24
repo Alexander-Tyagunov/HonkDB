@@ -34,7 +34,7 @@ const (
 	ErrProtocol Kind = "protocol"
 	// ErrUnknownOutcome: a write was sent, but there is no clear answer. It can be saved. Look at
 	// the data before you send it again. Such an error matches no other kind, so a program that
-	// repeats after ErrTimeout does not repeat a write.
+	// repeats after ErrTimeout does not repeat a write. It wraps no error.
 	ErrUnknownOutcome Kind = "unknown outcome"
 )
 
@@ -100,7 +100,8 @@ func (e *Error) Is(target error) bool {
 	return ok && kind == e.Kind
 }
 
-// Unwrap returns [context.Canceled], [context.DeadlineExceeded] or nil.
+// Unwrap returns [context.Canceled], [context.DeadlineExceeded] or nil. After a write was sent, it is nil: a
+// program that repeats after such an error could save the changes twice.
 func (e *Error) Unwrap() error { return e.cause }
 
 // ServerMessage returns the text of the server. It can have names of collections, fields and choices, and
@@ -138,9 +139,9 @@ func notLobster(op string) *Error {
 	return protocolError(op, "the answer is not one of a LobsterDB server")
 }
 
-// unknown makes an error of a write that was sent. It keeps the rest, such as the status.
+// unknown makes an error of a write that was sent. It keeps the rest, such as the status, but not the cause.
 func unknown(e *Error) *Error {
-	e.Kind = ErrUnknownOutcome
+	e.Kind, e.cause = ErrUnknownOutcome, nil
 	return e
 }
 

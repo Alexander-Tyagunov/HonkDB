@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -31,13 +32,19 @@ type realServer struct {
 // startServer runs the program in LOBSTER_BIN with an empty database.
 func startServer(t *testing.T, args ...string) *realServer {
 	t.Helper()
+	return startServerWith(t, "new", args...)
+}
+
+// startServerWith makes the database with a command of the program: new or demo.
+func startServerWith(t *testing.T, command string, args ...string) *realServer {
+	t.Helper()
 	bin := os.Getenv("LOBSTER_BIN")
 	if bin == "" {
 		t.Skip("LOBSTER_BIN is not set")
 	}
 	folder := t.TempDir()
 	server := &realServer{database: filepath.Join(folder, "test.lobster"), bin: bin, log: &bytes.Buffer{}, isTLS: len(args) > 0}
-	server.run(t, "new", server.database)
+	server.run(t, command, server.database)
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -45,18 +52,18 @@ func startServer(t *testing.T, args ...string) *realServer {
 	server.address = free.Addr().String()
 	_ = free.Close()
 	args = append([]string{"serve", server.database, "--listen", server.address, "--backup-dir", folder}, args...)
-	command := exec.Command(bin, args...)
-	command.Stdout, command.Stderr = server.log, server.log
-	command.Env = []string{}
-	if err := command.Start(); err != nil {
+	process := exec.Command(bin, args...)
+	process.Stdout, process.Stderr = server.log, server.log
+	process.Env = []string{}
+	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
 	stopped := false
 	server.stop = func() {
 		if !stopped {
 			stopped = true
-			_ = command.Process.Signal(os.Interrupt)
-			_ = command.Wait()
+			_ = process.Process.Signal(os.Interrupt)
+			_ = process.Wait()
 		}
 	}
 	t.Cleanup(server.stop)
@@ -441,7 +448,9 @@ func newClientWith(t *testing.T, address, token string) *Client {
 
 func TestServer_SDK03_TLS(t *testing.T) {
 	trusted := newAuthority(t)
-	der, key := sign(t, &x509.Certificate{IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}, &trusted)
+	der, key := sign(t, &x509.Certificate{
+		DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+	}, &trusted)
 	private, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatal(err)
@@ -460,28 +469,61 @@ func TestServer_SDK03_TLS(t *testing.T) {
 	if _, err := client.Write(t.Context(), []Change{newProducts()}, nil); err != nil {
 		t.Fatal(err)
 	}
+	// The server must accept the header Host with the name too.
+	_, port, _ := net.SplitHostPort(server.address)
+	token := server.token(t, "read")
+	for _, host := range []string{"localhost", "LOCALHOST"} {
+		named, err := New("https://"+host+":"+port, token, WithRootCAs(trusted.pem))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := named.Describe(t.Context()); err != nil {
+			t.Errorf("%s: %v", host, err)
+		}
+		named.Close()
+	}
 	_, err = newClient(t, "https://"+server.address).Describe(t.Context())
 	checkError(t, "unknown authority", err, ErrConnection)
 	_, err = newClient(t, "http://"+server.address).Describe(t.Context())
 	checkError(t, "plain http to TLS", err, ErrConnection)
 }
 
+// TestServer_Examples has the data that a reader has: the demo shop, as the program makes it.
 func TestServer_Examples(t *testing.T) {
 	t.Parallel()
-	server := startServer(t)
-	client := server.client(t, "http", "write")
-	price, _ := ParseDecimal("9.90")
-	_, err := client.Write(t.Context(), []Change{newProducts(), Insert("products", Record{
-		"name": "Pen", "price": price, "manual": NewFile{Name: "a.txt", Content: []byte("Write.\n")},
-	}), Insert("products", Record{"name": "Cap", "price": price})}, nil)
-	if err != nil {
-		t.Fatal(err)
+	server := startServerWith(t, "demo")
+	address, token := server.address, server.token(t, "admin")
+	client := newClientWith(t, "http://"+address, token)
+	// The first example writes. This text has the products after that.
+	rows := func() string {
+		least, _ := ParseDecimal("5")
+		result, err := client.Query(t.Context(), Query{
+			Text:   "products | where price > $least | sort -price | select name, price",
+			Params: map[string]any{"least": least},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text strings.Builder
+		for _, row := range result.Rows {
+			_, _ = fmt.Fprintln(&text, row[0], row[1])
+		}
+		return text.String()
 	}
-	runExamples(t, server.address, server.token(t, "admin"), "Write.\n")
+	before := rows()
+	out := runExamples(t, address, token, "")
+	if after := rows(); out != "3\n1\n"+after || after == before || !strings.Contains(after, "Lamp 24.5\n") {
+		t.Errorf("the examples printed %s", out)
+	}
+	result, err := client.Query(t.Context(), Query{Text: "items | where id = 1 | select id"})
+	if err != nil || len(result.Rows) != 0 {
+		t.Errorf("item 1 is still there: %v, %v", result, err)
+	}
 }
 
-// runExamples starts the examples as a program of their own, because log.Fatal ends it.
-func runExamples(t *testing.T, address, token, content string) {
+// runExamples starts the examples as a program of their own, because log.Fatal ends it. It returns the output, and
+// compares the rows if there are any.
+func runExamples(t *testing.T, address, token, rows string) string {
 	t.Helper()
 	folder := t.TempDir()
 	source, err := os.ReadFile("example_test.go")
@@ -490,7 +532,7 @@ func runExamples(t *testing.T, address, token, content string) {
 	}
 	program := strings.Replace(string(source), "package lobsterdb_test", "package main", 1)
 	program = strings.ReplaceAll(program, "127.0.0.1:7600", address)
-	program += "\nfunc main() {\n\tExample_write()\n\tExample()\n\tExample_download()\n}\n"
+	program += "\nfunc main() {\n\tExample_write()\n\tExample()\n\tExample_files()\n}\n"
 	module, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatal(err)
@@ -531,12 +573,13 @@ func runExamples(t *testing.T, address, token, content string) {
 	// BLD-11: nothing of the person who runs the test, such as a sign-in or a token, goes to the example.
 	command.Env = []string{"LOBSTER_TOKEN=" + token}
 	out, err := command.CombinedOutput()
-	if want := "3\n1\nPen 24.5\nLamp 24.5\n"; err != nil || string(out) != want {
+	if err != nil || rows != "" && string(out) != "3\n1\n"+rows {
 		t.Errorf("got %s, %v", out, err)
 	}
-	if text, err := os.ReadFile(filepath.Join(folder, "manual.txt")); err != nil || string(text) != content {
+	if text, err := os.ReadFile(filepath.Join(folder, "bill.txt")); err != nil || string(text) != "24.50 EUR\n" {
 		t.Errorf("the download is %q, %v", text, err)
 	}
+	return string(out)
 }
 
 // goEnvironment has only what the compiler needs. It downloads nothing.

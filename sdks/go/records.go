@@ -20,12 +20,16 @@ func newRecordReader(types []byte) (*recordReader, bool) {
 		return r, true
 	}
 	ok := members(types, func(collection string, raw []byte) bool {
+		if r.types[collection] != nil {
+			return false
+		}
 		fields := map[string]decoder{}
 		r.types[collection] = fields
 		return r.take() && members(raw, func(field string, raw []byte) bool {
 			name, ok := readText(raw)
+			isNew := fields[field] == nil
 			fields[field] = decoderOf(name)
-			return ok && r.take()
+			return ok && isNew && r.take()
 		})
 	})
 	return r, ok
@@ -48,7 +52,7 @@ func (r *recordReader) record(collection string, raw []byte) (Record, bool) {
 		}
 		read := types[field]
 		if read == nil && field == "id" {
-			read = decoderOf("int")
+			read = decoderOf("link")
 		} else if read == nil {
 			read = decoderOf("json")
 		}
@@ -77,10 +81,10 @@ func (r *recordReader) change(raw []byte) (RecordChange, bool) {
 		Before     json.RawMessage `json:"before"`
 		After      json.RawMessage `json:"after"`
 	}
-	if json.Unmarshal(raw, &read) != nil || read.Collection == "" {
+	if !readObject(raw, &read) || read.Collection == "" {
 		return RecordChange{}, false
 	}
-	id, hasID := readInt(read.ID)
+	id, hasID := readID(read.ID)
 	before, hasBefore := r.state(read.Collection, read.Before)
 	after, hasAfter := r.state(read.Collection, read.After)
 	return RecordChange{read.Collection, id, before, after}, hasID && hasBefore && hasAfter
@@ -92,10 +96,10 @@ func (r *recordReader) defaults(raw []byte) (Defaults, bool) {
 		ID         json.RawMessage `json:"id"`
 		Record     json.RawMessage `json:"record"`
 	}
-	if json.Unmarshal(raw, &read) != nil || read.Collection == "" {
+	if !readObject(raw, &read) || read.Collection == "" {
 		return Defaults{}, false
 	}
-	id, hasID := readInt(read.ID)
+	id, hasID := readID(read.ID)
 	record, hasRecord := r.record(read.Collection, read.Record)
 	return Defaults{read.Collection, id, record}, hasID && hasRecord
 }
@@ -113,7 +117,8 @@ func (r *recordReader) entry(collection string, raw []byte) (HistoryEntry, bool)
 		Before  json.RawMessage `json:"before"`
 		After   json.RawMessage `json:"after"`
 	}
-	if json.Unmarshal(raw, &read) != nil || read.Change <= 0 || read.At.IsZero() {
+	if !readObject(raw, &read) || read.Change <= 0 || read.At.IsZero() || read.Undoes < 0 ||
+		read.Records < 0 {
 		return HistoryEntry{}, false
 	}
 	entry := HistoryEntry{

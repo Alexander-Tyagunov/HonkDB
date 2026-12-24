@@ -83,8 +83,14 @@ type Appointment struct {
 	Zone string
 }
 
-// String returns the appointment as 2027-05-03T09:00[Europe/Paris].
-func (a Appointment) String() string { return a.Local + "[" + a.Zone + "]" }
+// String returns the appointment as 2027-05-03T09:00:00[Europe/Paris]. Local can be without the seconds.
+func (a Appointment) String() string {
+	local := a.Local
+	if _, err := time.Parse("2006-01-02T15:04", local); err == nil {
+		local += ":00"
+	}
+	return local + "[" + a.Zone + "]"
+}
 
 func parseAppointment(text string) (Appointment, bool) {
 	local, zone, ok := strings.Cut(text, "[")

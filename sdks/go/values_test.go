@@ -50,7 +50,7 @@ func TestEncode(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"collection":"t","op":"insert","record":{"a":null,"b":true,"c":"\"; drop | $x","d":9223372036854775807,` +
-		`"e":0.1,"f":"0.1","g":"2026-01-31","h":"2026-01-02T02:04:05.678901Z","i":"2027-05-03T09:00[Europe/Paris]",` +
+		`"e":0.1,"f":"0.1","g":"2026-01-31","h":"2026-01-02T02:04:05.678901Z","i":"2027-05-03T09:00:00[Europe/Paris]",` +
 		`"j":{"x":[1]},"k":{"content":"aGk=","name":"a.txt"},"l":{"content":"","name":"b","type":"text/plain"}}}`
 	if string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)

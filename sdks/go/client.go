@@ -53,6 +53,7 @@ func (c *Client) LogValue() slog.Value { return slog.StringValue("lobsterdb.Clie
 type settings struct {
 	connect, call, file time.Duration
 	roots               *x509.CertPool
+	reuse               bool
 }
 
 // Option changes a setting of a new [Client].
@@ -94,8 +95,18 @@ func WithRootCAs(pem []byte) Option {
 	}
 }
 
+// WithReuseConnections tells if a later call can use the connection of an earlier one. The default is true.
+// With false, each request gets a new connection, and calls take longer. Use false for a client shared by
+// several users behind a proxy.
+func WithReuseConnections(reuse bool) Option {
+	return func(s *settings) error {
+		s.reuse = reuse
+		return nil
+	}
+}
+
 // New makes a client. It does not connect yet. The address is https://HOST[:PORT], or http:// with
-// 127.0.0.1 or [::1]. For http, the name localhost is 127.0.0.1.
+// 127.0.0.1 or [::1]. The client connects to localhost as 127.0.0.1, never ::1.
 func New(address, token string, options ...Option) (*Client, error) {
 	scheme, host, err := parseAddress(address)
 	if err != nil {
@@ -104,7 +115,7 @@ func New(address, token string, options ...Option) (*Client, error) {
 	if err := checkToken(token); err != nil {
 		return nil, err
 	}
-	set := settings{connect: connectTimeout, call: callTimeout, file: fileTimeout}
+	set := settings{connect: connectTimeout, call: callTimeout, file: fileTimeout, reuse: true}
 	for _, option := range options {
 		if err := option(&set); err != nil {
 			return nil, err
@@ -170,6 +181,28 @@ func (c *Client) Write(
 	if err != nil {
 		return nil, err
 	}
+	return written("write", func() (*WriteResult, bool) { return readSaved(got, len(changes)) })
+}
+
+// written reads the answer to a write that was sent. A defect in the reader must not hide that the changes can be
+// saved, so this function also makes an error of a panic. The value of the panic can have a part of the answer.
+func written[T any](op string, read func() (T, bool)) (got T, err error) {
+	defer func() {
+		if recover() != nil {
+			var nothing T
+			got, err = nothing, unknown(protocolError(op, "the client failed with the answer"))
+		}
+	}()
+	got, ok := read()
+	if !ok {
+		var nothing T
+		return nothing, unknown(notLobster(op))
+	}
+	return got, nil
+}
+
+// readSaved reads the answer to a write with this number of changes.
+func readSaved(got answer, changes int) (*WriteResult, bool) {
 	var answer struct {
 		Committed   bool            `json:"committed"`
 		InsertedIDs json.RawMessage `json:"inserted_ids"`
@@ -179,24 +212,21 @@ func (c *Client) Write(
 		IsComplete  *bool           `json:"defaults_complete"`
 		Triggers    json.RawMessage `json:"triggers"`
 	}
-	if decode("write", got.body, &answer) != nil || !answer.Committed {
-		return nil, unknown(notLobster("write"))
+	if decode("write", got.body, &answer) != nil || !answer.Committed || answer.Change < 0 {
+		return nil, false
 	}
 	saved := &WriteResult{
 		Change: answer.Change, Triggers: answer.Triggers, RequestID: got.requestID(),
 		AreDefaultsCut: answer.IsComplete != nil && !*answer.IsComplete,
 	}
-	ids, hasIDs := list(answer.InsertedIDs, len(changes), readInt)
+	ids, hasIDs := list(answer.InsertedIDs, changes, readID)
 	records, hasTypes := newRecordReader(answer.Types)
 	hasDefaults := true
 	if answer.Defaults != nil {
-		saved.Defaults, hasDefaults = list(answer.Defaults, len(changes), records.defaults)
-	}
-	if !hasIDs || !hasTypes || !hasDefaults {
-		return nil, unknown(notLobster("write"))
+		saved.Defaults, hasDefaults = list(answer.Defaults, changes, records.defaults)
 	}
 	saved.InsertedIDs = ids
-	return saved, nil
+	return saved, hasIDs && hasTypes && hasDefaults
 }
 
 // DryRun checks the changes and shows what they would do. It saves nothing. options can be nil.
@@ -225,7 +255,7 @@ func (c *Client) DryRun(
 	}
 	reader, hasTypes := newRecordReader(answer.Types)
 	records, ok := list(answer.Records, maxEntries, reader.change)
-	if !ok || !hasTypes {
+	if !ok || !hasTypes || answer.More < 0 {
 		return nil, notLobster("dry run")
 	}
 	return &DryRunResult{records, answer.More, answer.Triggers, got.requestID()}, nil
@@ -296,7 +326,7 @@ func (c *Client) History(ctx context.Context, part HistoryRequest) (*History, er
 			return reader.entry(part.Collection, raw)
 		})
 	}
-	if !ok || !hasTypes || !isEntry {
+	if !ok || !hasTypes || !isEntry || answer.More < 0 {
 		return nil, notLobster("history")
 	}
 	return history, nil
@@ -329,14 +359,14 @@ func (c *Client) UploadFile(ctx context.Context, place FilePlace, file NewFile) 
 	if err != nil {
 		return 0, err
 	}
-	var saved struct {
-		Committed bool  `json:"committed"`
-		Change    int64 `json:"change"`
-	}
-	if decode("upload", answer.body, &saved) != nil || !saved.Committed {
-		return 0, unknown(notLobster("upload"))
-	}
-	return saved.Change, nil
+	return written("upload", func() (int64, bool) {
+		var saved struct {
+			Committed bool  `json:"committed"`
+			Change    int64 `json:"change"`
+		}
+		err := decode("upload", answer.body, &saved)
+		return saved.Change, err == nil && saved.Committed && saved.Change >= 0
+	})
 }
 
 // DownloadFile returns the file of a record in memory. It saves nothing: choose the path yourself, and
@@ -379,12 +409,11 @@ func (c *Client) Backup(ctx context.Context) (*Backup, error) {
 	if err != nil {
 		return nil, err
 	}
-	var backup Backup
-	if decode("backup", answer.body, &backup) != nil || backup.File == "" {
-		return nil, unknown(notLobster("backup"))
-	}
-	backup.RequestID = answer.requestID()
-	return &backup, nil
+	return written("backup", func() (*Backup, bool) {
+		backup := Backup{RequestID: answer.requestID()}
+		err := decode("backup", answer.body, &backup)
+		return &backup, err == nil && backup.File != "" && backup.Records >= 0
+	})
 }
 
 // Health returns nil while the server runs. It does not send the token.
@@ -431,7 +460,7 @@ func (c *Client) postJSON(ctx context.Context, call call, request map[string]any
 
 // decode reads JSON. The error does not have a part of it.
 func decode(op string, body []byte, into any) error {
-	if !utf8.Valid(body) || !isShallow(body, maxAnswerDepth) || json.Unmarshal(body, into) != nil {
+	if !utf8.Valid(body) || !isShallow(body, maxAnswerDepth) || !readObject(body, into) {
 		return notLobster(op)
 	}
 	return nil

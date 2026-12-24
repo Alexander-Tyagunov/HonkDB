@@ -151,3 +151,19 @@ func TestSDK03_NameLocalhost(t *testing.T) {
 		server.Close()
 	}
 }
+
+// TestSDK12_SlowHandshake has a server that takes the connection and never starts TLS.
+func TestSDK12_SlowHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client := newClient(t, "https://"+listener.Addr().String(), WithConnectTimeout(100*time.Millisecond), WithTimeout(20*time.Second))
+	start := time.Now()
+	_, err = client.Describe(t.Context())
+	checkError(t, "no handshake", err, ErrTimeout)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("it took %v", took)
+	}
+}

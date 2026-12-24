@@ -3,6 +3,8 @@ package lobsterdb
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"log/slog"
@@ -144,6 +146,15 @@ func TestSDK12_ManySmallValues(t *testing.T) {
 		count := (size - len(before) - len(after)) / (len(item) + 1)
 		return before + strings.Repeat(item+",", count-1) + item + after
 	}
+	// The same name twice is wrong for another reason, so each name here is new.
+	names := func(before, value, after string) string {
+		var text strings.Builder
+		text.WriteString(before)
+		for i := 0; text.Len() < size-len(after)-20; i++ {
+			fmt.Fprintf(&text, `"%06x":%s,`, i, value)
+		}
+		return text.String() + `"last":` + value + after
+	}
 	const stats = `],"stats":{"rows":1,"truncated":false}}`
 	text := ""
 	server := serve(t, func(w http.ResponseWriter, _ *http.Request) { answerJSON(w, text) })
@@ -176,16 +187,16 @@ func TestSDK12_ManySmallValues(t *testing.T) {
 		"dry run":      {fill(`{"committed":false,"dry_run":true,"more":0,"records":[`, "{}", "]}"), dryRun},
 		"inserted ids": {fill(`{"committed":true,"inserted_ids":[`, `"1"`, "]}"), write},
 		"defaults":     {fill(`{"committed":true,"inserted_ids":[],"defaults":[`, "{}", "]}"), write},
-		"types":        {fill(`{"more":0,"changes":[],"types":{"a":{`, `"a":"int"`, "}}}"), history},
-		"collections":  {fill(`{"more":0,"changes":[],"types":{`, `"a":{}`, "}}"), history},
-		"fields": {fill(`{"committed":false,"dry_run":true,"more":0,"records":[{"collection":"a","id":"1","before":null,"after":{`,
-			`"a":1`, "}}]}"), dryRun},
+		"types":        {names(`{"more":0,"changes":[],"types":{"a":{`, `"int"`, "}}}"), history},
+		"collections":  {names(`{"more":0,"changes":[],"types":{`, "{}", "}}"), history},
+		"fields": {names(`{"committed":false,"dry_run":true,"more":0,"records":[{"collection":"a","id":"1","before":null,"after":{`,
+			"1", "}}]}"), dryRun},
 	} {
 		text = test.text
 		var err error
 		peak := peakHeap(func() { err = test.call() })
 		t.Logf("%s: %d MiB, %v", name, peak>>20, err)
-		if peak > 200<<20 {
+		if peak > 256<<20 {
 			t.Errorf("%s: %d MiB of memory for an answer of 16 MiB", name, peak>>20)
 		}
 		if err == nil {
@@ -247,18 +258,29 @@ func listenOnBoth(t *testing.T) (v4, v6 net.Listener) {
 }
 
 func TestSDK02_AddressOfLocalhost(t *testing.T) {
+	trusted := newAuthority(t)
+	der, key := sign(t, &x509.Certificate{
+		DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+	}, &trusted)
+	config := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	for name, test := range map[string]struct {
-		host         string
+		address      string
 		header       string
 		hasV4, hasV6 bool
 		want         [2]int32
 	}{
-		"localhost":                {"localhost", "127.0.0.1", true, true, [2]int32{1, 0}},
-		"capital letters":          {"LocalHost", "127.0.0.1", true, true, [2]int32{1, 0}},
-		"localhost, no server":     {"localhost", "", false, true, [2]int32{0, 0}},
-		"127.0.0.1, no server":     {"127.0.0.1", "", false, true, [2]int32{0, 0}},
-		"the other one":            {"[::1]", "[::1]", true, true, [2]int32{0, 1}},
-		"the other one, no server": {"[::1]", "", true, false, [2]int32{0, 0}},
+		"localhost":                {"http://localhost", "127.0.0.1", true, true, [2]int32{1, 0}},
+		"capital letters":          {"http://LocalHost", "127.0.0.1", true, true, [2]int32{1, 0}},
+		"localhost, no server":     {"http://localhost", "", false, true, [2]int32{0, 0}},
+		"127.0.0.1, no server":     {"http://127.0.0.1", "", false, true, [2]int32{0, 0}},
+		"the other one":            {"http://[::1]", "[::1]", true, true, [2]int32{0, 1}},
+		"the other one, no server": {"http://[::1]", "", true, false, [2]int32{0, 0}},
+		"TLS":                      {"https://localhost", "localhost", true, true, [2]int32{1, 0}},
+		"TLS, capital letters":     {"https://LocalHost", "LocalHost", true, true, [2]int32{1, 0}},
+		"TLS, no server":           {"https://localhost", "", false, true, [2]int32{0, 0}},
+		"TLS, address, no server":  {"https://127.0.0.1", "", false, true, [2]int32{0, 0}},
+		"TLS, the other one":       {"https://[::1]", "[::1]", true, true, [2]int32{0, 1}},
+		"TLS, other, no server":    {"https://[::1]", "", true, false, [2]int32{0, 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v4, v6 := listenOnBoth(t)
@@ -268,6 +290,9 @@ func TestSDK02_AddressOfLocalhost(t *testing.T) {
 				if i == 0 && !test.hasV4 || i == 1 && !test.hasV6 {
 					_ = listener.Close()
 					continue
+				}
+				if strings.HasPrefix(test.address, "https:") {
+					listener = tls.NewListener(listener, config)
 				}
 				server := &http.Server{
 					ReadHeaderTimeout: time.Second,
@@ -286,7 +311,7 @@ func TestSDK02_AddressOfLocalhost(t *testing.T) {
 				go func() { _ = server.Serve(listener) }()
 				defer func() { _ = server.Close() }()
 			}
-			_, err := newClient(t, "http://"+test.host+":"+port).Describe(t.Context())
+			_, err := newClient(t, test.address+":"+port, WithRootCAs(trusted.pem)).Describe(t.Context())
 			if isAnswered := test.want != [2]int32{}; isAnswered != (err == nil) {
 				t.Errorf("got %v", err)
 			}

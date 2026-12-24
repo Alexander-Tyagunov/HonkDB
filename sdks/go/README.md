@@ -2,11 +2,15 @@
 
 A client for a [LobsterDB server](../../docs/server.md). It uses only the standard library.
 
-It needs Go 1.26.12, or 1.27.5 for Go 1.27. The protection of TLS and HTTP comes from the standard library, and
-older versions have known defects there. So build your program with one of these versions or a later patch.
+Use Go 1.26.12 or a later 1.26, or Go 1.27.5 or later. Earlier versions have known vulnerabilities in packages that this
+client uses, for example GO-2026-7049 in `net/http` and GO-2026-7038 in `encoding/json` (1.27 only). The current list is
+at <https://pkg.go.dev/vuln/>.
 
 There is no release yet, and the names can change until then. It follows version 1 of the
 [API contract](../../docs/api/README.md), and it refuses the answers of an older server.
+
+All examples work with the demo shop. `lobster demo shop.lobster` makes it, and the
+[server documentation](../../docs/server.md) tells how to start a server with it.
 
 ## Query
 
@@ -39,8 +43,7 @@ Give each value in `Params`, and never put one into `Text`. The server puts it i
 has read the query, so a value cannot change the query.
 
 `result.Records()` gives maps from the name of a column to its value. `result.Stats.Truncated` is true when the limit
-of rows removed some. `result.RequestID` finds the call in the
-log of the server.
+of rows removed some. `result.RequestID` finds the call in the log of the server.
 
 ## Values
 
@@ -67,12 +70,15 @@ log of the server.
 
 All changes of one call are saved, or none. This needs a token with the role `write`.
 
+**Warning: this example changes product 1 and deletes item 1.** Try it with the demo shop.
+
 ```go
 db, err := lobsterdb.New("http://127.0.0.1:7600", os.Getenv("LOBSTER_TOKEN"))
 if err != nil {
 	log.Fatal(err)
 }
 defer db.Close()
+// Warning: this changes product 1 and deletes item 1. Try it with the demo shop.
 price, err := lobsterdb.ParseDecimal("24.50")
 if err != nil {
 	log.Fatal(err)
@@ -80,7 +86,7 @@ if err != nil {
 changes := []lobsterdb.Change{
 	lobsterdb.Insert("products", lobsterdb.Record{"name": "Lamp", "price": price}),
 	lobsterdb.Update("products", 1, lobsterdb.Record{"price": price}),
-	lobsterdb.Delete("products", 2),
+	lobsterdb.Delete("items", 1),
 }
 preview, err := db.DryRun(context.Background(), changes, nil)
 if err != nil {
@@ -99,8 +105,11 @@ fmt.Println(len(saved.InsertedIDs))
 
 `DryRun` saves nothing and shows each record before and after.
 
-After `ErrUnknownOutcome`, the changes can be saved or not. Find out with a query for something that only this write
-has, such as the number of an order. Send the changes again only when it is not there.
+After `ErrUnknownOutcome`, the changes can be saved or not. This error wraps no other one, so `errors.Is` with
+`context.DeadlineExceeded` is false. A helper that repeats after a timeout then does not send a write again.
+
+Find out with a query for something that only this write has, such as the number of an order. Send the changes again
+only when it is not there.
 
 ## Files
 
@@ -113,13 +122,27 @@ if err != nil {
 	log.Fatal(err)
 }
 defer db.Close()
+// This makes the collection documents, so it works one time with a database.
+documents := lobsterdb.Operation("create_collection", map[string]any{
+	"collection": "documents",
+	"fields": []any{
+		map[string]any{"name": "title", "type": "string"},
+		map[string]any{"name": "scan", "type": "file"},
+	},
+})
+scan := lobsterdb.NewFile{Name: "march.txt", Content: []byte("24.50 EUR\n")}
+bill := lobsterdb.Insert("documents", lobsterdb.Record{"title": "Bill of March", "scan": scan})
+saved, err := db.Write(context.Background(), []lobsterdb.Change{documents, bill}, nil)
+if err != nil {
+	log.Fatal(err)
+}
 file, err := db.DownloadFile(context.Background(),
-	lobsterdb.FilePlace{Collection: "products", ID: 1, Field: "manual"})
+	lobsterdb.FilePlace{Collection: "documents", ID: saved.InsertedIDs[0], Field: "scan"})
 if err != nil {
 	log.Fatal(err)
 }
 // O_EXCL does not replace a file that exists.
-out, err := os.OpenFile("manual.txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+out, err := os.OpenFile("bill.txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 if err != nil {
 	log.Fatal(err)
 }
@@ -158,19 +181,31 @@ request.
 After a write, only an answer of the server itself with a code tells that nothing was saved. Each other answer, such
 as a `503` of a proxy, is `ErrUnknownOutcome`.
 
-`fmt` and `log/slog` show only a summary of a query, a record, a result and an error. JSON shows the values, because a
-program needs them. So a log that writes a struct of yours as JSON also writes a `Result` in it.
+`fmt` and `log/slog` show only a summary of a query, a record, a result and an error. There are two exceptions:
+
+- `%+v` of a struct of your own prints the data when a `Query`, `Record` or `Result` is in a field whose name starts
+  with a small letter. `fmt` cannot call the methods of such a field.
+- JSON shows the values, because a program needs them. So a log that writes a struct of yours as JSON also writes a
+  `Result` in it.
 
 ## Connection
 
-Plain `http` works only for `127.0.0.0/8` and `[::1]`. The name `localhost` is always `127.0.0.1` there. Each other
-server needs `https`. For a private certificate, give its authority to `WithRootCAs`. No option turns the check of a
-certificate off.
+Plain `http` works only for `127.0.0.0/8`, `[::1]` and `localhost`. Each other server needs `https`. For a private
+certificate, give its authority to `WithRootCAs`. No option turns the check of a certificate off.
+
+The client connects to `localhost` as 127.0.0.1, never ::1.
+
+Use plain http only on the same computer, and start the server before the client. On a computer that other people use,
+don't leave a client running while the server is stopped.
 
 A `Client` is safe for many goroutines and has at most 64 connections. Make one, and call `Close` at the end. The
 context of a call stops it, also while it waits for the server.
 
-It ignores the variables for a proxy, such as `HTTPS_PROXY`, and has no option for one.
+If a faulty server or proxy sends an answer that no request asked for, a reused connection can mix up answers. For a
+client shared by several users behind a proxy, turn on a new connection for every request. The option is
+`WithReuseConnections(false)`.
+
+The client ignores the variables for a proxy, such as `HTTPS_PROXY`, and has no option for one.
 
 ## Limits
 
