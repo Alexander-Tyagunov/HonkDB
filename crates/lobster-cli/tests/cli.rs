@@ -114,6 +114,16 @@ fn a_file_goes_in_a_record_and_comes_back() {
         })
         .unwrap();
     }
+    // Another test can start a program at this moment. Its process has a copy of the lock until the
+    // program runs.
+    let start = Instant::now();
+    let is_free = || {
+        let output = common::lobster().current_dir(&dir).args(["describe", "a.lobster"]).output();
+        output.unwrap().status.success()
+    };
+    while !is_free() {
+        assert!(start.elapsed() < Duration::from_secs(10), "the database stays locked");
+    }
     fs::write(dir.join("März.pdf"), [0, 1, 255]).unwrap();
     let field = ["a.lobster", "bills", "1", "scan"];
     let put = |rest: &[&str]| lobster(&dir, &[&["file", "put"], &field[..], rest].concat());
