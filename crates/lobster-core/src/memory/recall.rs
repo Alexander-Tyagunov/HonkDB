@@ -62,7 +62,7 @@ pub struct Recalled {
     pub notes: Vec<Note>,
     /// How many more notes fit, but have no place in the answer.
     pub more: usize,
-    /// How many notes of clients with other rights fit. [`Recall::from_others`] shows them.
+    /// How many notes of clients with a role of the database fit. [`Recall::from_others`] shows them.
     pub from_others: usize,
 }
 
@@ -89,8 +89,9 @@ impl Snapshot {
     /// Finds notes. A client with a role of the database gets only what the role shows, and no note
     /// about a collection that the role hides.
     ///
-    /// Notes of clients with fewer rights are not in the result, only their number: an agent with many
-    /// rights must not follow a text that anybody could write.
+    /// For a client without a role of the database, the notes of clients with one are not in the result,
+    /// only their number: an agent with many rights must not follow a text that anybody could write.
+    /// The owner gets the notes of the clients that can write all data.
     pub fn recall(&self, wanted: &Recall) -> Result<Recalled> {
         let Some(memory) = self.memory() else { return Ok(Recalled::default()) };
         if wanted.text.as_ref().is_some_and(|text| text.len() > MAX_QUESTION) {

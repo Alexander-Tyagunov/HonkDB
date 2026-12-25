@@ -78,8 +78,9 @@ ask again with another word. An agent that reads the notes can do both.
 | a token with the role `read`, or `lobster mcp` | nothing | the notes of `admin` and `write` |
 | a token with a role of the database | its own notes, when the rule has `write memories` | the notes of `admin`, `write` and its own role, when the rule has `memories` |
 
-- `from_others` in an answer counts the notes that fit and that clients with a role of the database wrote. To see them, ask with `from_others`. So a text of a
-  client with few rights does not come to an agent with many rights by itself.
+- `from_others` in an answer counts the notes that fit and that clients with a role of the database wrote. To see them, ask with `from_others`. So a text of such
+  a client does not come to an agent with `write` or `admin` by itself.
+- **An `admin` gets the notes of the `write` tokens without asking.** A `write` token can change all data, so give it only to programs that you trust as much. Each note shows its `role`.
 - A client with a role never gets a note of another role, and not the number of them.
 - `describe` shows only notes of the owner, and the number of the others. An agent reads it before its work, so nobody else can put a text there.
 - A client with a role gets no note about a collection that its role hides. For it, the memory has no name and is not in the schema.
