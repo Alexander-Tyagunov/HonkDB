@@ -134,6 +134,8 @@ line is JSON with the `name`, `type`, `size`, `width` and `height`. A name of mo
 - A damaged picture is no picture. It comes in base64 up to 256 KiB, as other files do.
 - `from` is only for text and base64, because a picture has no parts.
 - The client needs a model that can see images. Otherwise, it can leave the image out or refuse the answer.
+- The server reads only the structure of a picture. It does not check compressed text inside a PNG, such as a `zTXt`, `iTXt` or `iCCP`
+  part. A small one can become very large, so it can use much memory in a program of the agent that opens it.
 
 **The picture goes to the company that runs the model.** The server sends the file as it is, with all that is in it, such as
 the place and the time of a photo.

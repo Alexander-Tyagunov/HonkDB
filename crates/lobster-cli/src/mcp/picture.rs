@@ -1,6 +1,6 @@
 //! The answer of `read_file`: a part of the content as JSON, or a picture that a model can look at.
 
-use lobster_core::{Access, Database, File, InputError, encode_base64};
+use lobster_core::{Access, Database, InputError, encode_base64};
 use rmcp::model::ContentBlock;
 
 use super::answer::{MAX_ANSWER, short};
@@ -59,41 +59,42 @@ impl Read {
         let view = db.read_as(self.access.as_ref())?;
         let file = view.file(&self.place.collection, self.place.id, &self.place.field)?;
         let (size, is_small) = (file.size(), file.size() <= MAX_FOR_AGENT);
+        let name = short(file.name(), MAX_NAME);
+        // JSON quotes the name, so it cannot end its text and look like one of the server.
+        let shown = format!("the file {}", serde_json::Value::from(name.as_str()));
         if size > MAX_PICTURE {
-            return Err(too_large(&file).into());
+            return Err(too_large(&shown).into());
         }
-        if !is_small && size > most {
-            return Ok(Answer::NeedsMemory(self, size));
-        }
+        // The memory of a query is enough for this. So a file that is no picture does not wait.
         let content = view.content(&file)?;
         let image = match Image::read(&content) {
             Ok(image) => image,
             Err(Refusal::Animated) => {
                 let error =
-                    InputError::new(format!("{file} is a picture with more than one frame"));
+                    InputError::new(format!("{shown} is a picture with more than one frame"));
                 let hint = "you and a person could see different frames. A person can open it";
                 return Err(error.hint(hint).into());
             }
             Err(Refusal::NoPicture | Refusal::Damaged) if is_small => {
                 return Ok(Answer::Text(part_json(&file, &content, self.from, MAX_ANSWER)?));
             }
-            Err(Refusal::NoPicture | Refusal::Damaged) => return Err(too_large(&file).into()),
+            Err(Refusal::NoPicture | Refusal::Damaged) => return Err(too_large(&shown).into()),
         };
         let Image { kind, width, height } = image;
         if !image.fits(MAX_SIDE, u64::from(MAX_SIDE).pow(2)) {
-            let error = InputError::new(format!("{file} has {width} x {height} pixels"));
+            let error = InputError::new(format!("{shown} has {width} x {height} pixels"));
             let hint = format!("read_file shows a picture of at most {MAX_SIDE} x {MAX_SIDE}");
             return Err(error.hint(hint).into());
         }
         if self.from > 0 {
-            let error = InputError::new(format!("{file} is a picture, which has no parts"));
+            let error = InputError::new(format!("{shown} is a picture, which has no parts"));
             return Err(error.hint("call read_file without from").into());
         }
         if size > most {
             return Ok(Answer::NeedsMemory(self, size));
         }
         let about = serde_json::json!({
-            "name": short(file.name(), MAX_NAME), "type": kind.media_type(), "size": size,
+            "name": name, "type": kind.media_type(), "size": size,
             "width": width, "height": height,
         });
         Ok(Answer::Picture(Picture {
@@ -104,10 +105,10 @@ impl Read {
     }
 }
 
-fn too_large(file: &File) -> InputError {
+fn too_large(shown: &str) -> InputError {
     let kib = MAX_FOR_AGENT >> 10;
     InputError::new(format!(
-        "{file} is larger than {kib} KiB, and it is no PNG, JPEG, GIF or WebP picture of at most \
+        "{shown} is larger than {kib} KiB, and it is no PNG, JPEG, GIF or WebP picture of at most \
          {MAX_PICTURE} bytes"
     ))
     .hint("a person can save it: lobster file get, or the app")

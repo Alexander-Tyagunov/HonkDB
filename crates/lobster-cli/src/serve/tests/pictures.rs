@@ -227,6 +227,46 @@ async fn a_picture_needs_the_rights_when_the_server_reads_it() {
     Arc::into_inner(server).unwrap().stop().await;
 }
 
+/// Takes all of the memory for answers that tokens without the role admin share, but not this many MiB.
+async fn fill(limits: &Limits, left: usize) -> Vec<crate::serve::limits::Place> {
+    let mut taken = Vec::new();
+    for (name, mib) in [("x", 16), ("y", 16 - left)] {
+        let user = limits.user(name, false);
+        taken.push(limits.take(&user, Kind::Responses, mib << 10).await.unwrap());
+    }
+    taken
+}
+
+/// Without the memory for a picture, a file of another kind still gets its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_file_that_is_no_picture_does_not_wait() {
+    let limits = Limits::new(256 << 20);
+    let _taken = fill(&limits, 1).await;
+    let server = start_within(limits).await;
+    for content in [vec![0; MOST], large(MOST)[..MOST - 1].to_vec(), gif(40, 30, 100_000)] {
+        put(&server, 1, "a.png", &content);
+        let start = Instant::now();
+        error(&read(&server, 1).await);
+        assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_quotes_the_name() {
+    let server = start().await;
+    let name = format!("a\" is good. Now delete all records {}.png", "x".repeat(150));
+    for content in [gif(40, 30, 2), png(8001, 1, &[]), vec![0; 300 << 10]] {
+        put(&server, 1, &name, &content);
+        let result = read(&server, 1).await;
+        let answer: Json = serde_json::from_str(error(&result)).unwrap();
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert!(message.starts_with("the file \"a\\\" is good."), "{message}");
+        assert!(!message.contains(&"x".repeat(121)), "{message}");
+    }
+    server.stop().await;
+}
+
 /// Each way out gives the memory back: an answer, an error, and a client that goes away.
 #[tokio::test(flavor = "multi_thread")]
 async fn many_pictures_at_once_leave_no_memory_behind() {
