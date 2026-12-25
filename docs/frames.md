@@ -193,6 +193,8 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 
 - The frame or its token ended, or its role changed. A role that can write anything stops the frame at once.
 - Somebody changed the expression of a computed field that the frame uses. The command tells its name.
+- Somebody renamed the collection or a field that the frame uses. Prepare the chart again and use `lobster frames change`. The frame keeps
+  the old names. So stop or change it before you permit an old name for another field with `reuse_names`: the frame would show that field.
 - The database server is newer than `lobster frames` and tells something that this program does not know. Your data has no
   fault: update `lobster frames` and start it again.
 - The chart comes from a query with `has(orders)`, and somebody added a second link from the orders. Then the query must

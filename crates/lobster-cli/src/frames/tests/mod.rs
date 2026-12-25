@@ -33,6 +33,7 @@ mod computed;
 mod data;
 mod files;
 mod frames_of_files;
+mod renamed;
 mod secrets;
 
 const WEBSITE: &str = "https://shop.example";
