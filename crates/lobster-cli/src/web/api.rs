@@ -54,13 +54,13 @@ pub struct App {
     pub accounts: Arc<Accounts>,
     pub sessions: Sessions,
     pub upstream: Upstream,
-    pub memory: Memory,
+    pub memory: Arc<Memory>,
     pub throttle: Throttle,
     /// Strangers cannot take the places of browsers that signed in before.
     pub strangers: Lane,
     pub known: Lane,
     pub files: Files,
-    pub builds: Builds,
+    pub builds: Arc<Builds>,
 }
 
 impl App {
@@ -76,12 +76,12 @@ impl App {
             accounts: Arc::new(accounts),
             sessions: Sessions::default(),
             upstream,
-            memory,
+            memory: Arc::new(memory),
             throttle: Throttle::default(),
             strangers: Lane::new(),
             known: Lane::new(),
             files,
-            builds: Builds::new(),
+            builds: Arc::new(Builds::new()),
         }
     }
 
