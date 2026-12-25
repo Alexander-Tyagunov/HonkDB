@@ -6,6 +6,9 @@ A damaged file can refuse `lobster purge`. Then nothing was purged, and the newe
 an encrypted disk. When you must erase the data at once, follow all steps in their order. Delete no database and no
 backup before step 11.
 
+**Run `lobster upgrade` after the last purge, and make the backup only after it.** Do the same after
+`lobster history --keep none`, and after you remove or replace an attached file. Step 9 has the commands.
+
 The examples use these names, and the record is number 7 of `customers`:
 
 | File | Name | After step 10 |
@@ -131,6 +134,8 @@ LobsterDB refuses this while another record links to it. Change these links firs
 ```bash
 lobster purge restored.lobster customers 7
 ```
+
+Until the upgrade of step 9, use the new database only for these steps, and make no copy and no backup of it.
 
 ## 6. Import the newer data
 
@@ -297,7 +302,8 @@ Nobody has run the steps in the app in a trial.
 
 ## 9. Write the file again and check it
 
-After a purge, free pages can still have the data. The upgrade writes a file without them:
+After a purge, free pages can still have the data. The upgrade writes a file without them. Run it when steps 5 to 8 are
+complete:
 
 ```bash
 lobster upgrade restored.lobster
@@ -312,6 +318,8 @@ The check reads the complete file, but it cannot know what is missing. So look a
 - Compare the number of records, and look for the newest ones.
 - Get each file from step 2 out of the new database, and compare it with the saved one.
 - Look for the erased value one more time, as in step 7.
+
+**If you must correct a record or a file,** make no backup yet. Correct it, and then do points 5 and 6 of the next list.
 
 **If you still find the value,** make no backup yet:
 
@@ -337,6 +345,24 @@ When all is good, make a new backup:
 ```bash
 lobster backup restored.lobster shop-new.lobster
 ```
+
+**If you purge, remove or replace something after this backup,** also after step 10 or 11, run `lobster upgrade` again,
+and make a new backup only after it:
+
+1. Stop all programs that use the database.
+2. Give the earlier backup another name. `lobster backup` does not replace a file:
+
+   ```bash
+   mv -n shop-new.lobster shop-new-1.lobster
+   ```
+
+   Check that the old name is gone.
+
+3. Do the six points above, with the name that the database has now. If it has no file `.before-upgrade`, leave out
+   point 5. The last point also makes the new backup `shop-new.lobster`.
+4. Step 11 deletes the earlier backup and all files `.before-upgrade`. If you did step 11 before, do it again for them.
+
+Nobody has tried this after step 10 in a trial.
 
 ## 10. Give people access again
 
@@ -376,6 +402,8 @@ runs at this start:
 lobster schedule shop.lobster
 ```
 
+If you change or remove one, run `lobster upgrade` and make a new backup again, as at the end of step 9.
+
 The tokens of the server are not in the database, but in a file beside it. Under another name, no old token works.
 **When the new file has the old name, the tokens in `shop.lobster.tokens` work again.** So delete that file before you
 start the server and make new [tokens](server.md#tokens), or look at the old ones and remove each one that nobody may
@@ -401,15 +429,19 @@ delete nothing.
 **If a collection or some records could not be exported, their newer data is only in the damaged file.** Delete it only
 if you accept that loss.
 
-**Keep these two:** the new database, which is now `shop.lobster`, and its new backup `shop-new.lobster`.
+**Keep these two:** the new database, which is now `shop.lobster`, and its new backup `shop-new.lobster`. You must
+have made this backup after the last `lobster upgrade`, and purged, removed or replaced nothing since. If not, first do
+the end of step 9 again.
 
 Then delete these in each place where you keep them:
 
 - the damaged file `shop-damaged.lobster` and each copy of it, also copies that you made for this work
 - all old backups that have the record, also `shop-copy.lobster`, the backup that you restored from in step 3
+- each backup of the new database from before its last upgrade, such as `shop-new-1.lobster`
 - the exports, also the ones that you changed, the saved attached files, and the texts from steps 2 and 4
 - the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and the new database, also those
   with a new name from step 9 or 10. The file of the new database is still `restored.lobster.before-upgrade`.
+  An upgrade after step 10 makes `shop.lobster.before-upgrade`.
   [Saved answers](format.md#saved-answers) has the complete list of such files
 - files that somebody made with a spreadsheet program from an export, and exports that other people made
 - Time Machine and other snapshots of the disk
