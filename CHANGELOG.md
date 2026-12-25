@@ -27,6 +27,15 @@ New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.
 
+New in the desktop app and the web app:
+
+- The Plot page makes a plot from the fields that you select, for a collection or for the result of a query: one number, bars, a line, an area, a
+  progression, a pie, points, a histogram or a table of colors. **Open as a plot** opens most of the automatic charts there.
+- **Export this chart** saves a plot or an automatic chart as a PNG or SVG picture, as a web page without a script, or as CSV. The window lists the
+  fields in the file.
+- A 3D view is saved as a PNG picture, as a web page that a reader can turn, or as CSV.
+- A web page of a chart needs nothing from the internet, and the window shows the code that puts it in another page.
+
 Corrected:
 
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
