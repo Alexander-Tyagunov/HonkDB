@@ -274,7 +274,9 @@ Only the owner can change a computed field, a list of choices, a currency or the
 records. The dry run of the owner lists these roles. Another client gets an error without the name of the role.
 
 A role permits a collection with all its fields, also the ones that somebody adds later. So a new field needs a clear yes when a
-role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. Put values that a role
+role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. The yes in a request is
+`"roles_can_use": true`. Set it only after the owner of the database agreed. The server cannot check this: it accepts it from each token that
+can change the schema. Put values that a role
 must not see in their own collection. A client without the role `admin` that adds a field does not learn the names of the roles or of a saved
 rule that stops it, only that there is one.
 

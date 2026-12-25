@@ -101,8 +101,9 @@ and all rules. `edit` uses `expected`, which is still a
 older server refuses `add_fields` and this `expected`, and saves nothing then.
 
 - `add_fields` adds fields to a collection that exists. **Do a dry run first.** It shows how many records get a value,
-  and if a role of the database can use the new field. When there is such a role, the server saves nothing until
-  the owner of the database agrees, see [Change a collection](../fields.md#change-a-collection).
+  and if a role of the database can use the new field. When there is such a role, the server saves nothing without
+  `roles_can_use`. Set it only after the owner of the database agreed. The server cannot check this: it accepts it from
+  each token that can change the schema. See [Change a collection](../fields.md#change-a-collection).
 - `secondLinks` in the result is a warning: a saved query with `has` must name the link now.
 - `schemaChanges` in the answer of `info` shows if the server has `add_fields`.
 - An upload with `expected` replaces only the file with the hash that you read. With `NO_FILE`, it saves the file only

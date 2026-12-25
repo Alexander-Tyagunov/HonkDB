@@ -504,9 +504,9 @@ These metrics need an alarm:
 
 - `lobster_disk_free_bytes`: below 128 MiB, or 5% of a small disk, the server refuses new data with the status 507. Reading
   and deleting still work. A deleted record stays in the history, so this gives no space back. To get
-  space, give the server a larger disk. You can also purge records, or keep the history for fewer days. Then stop the
-  server and follow [After a purge or a deleted history](after-purge.md). For its step `lobster upgrade`, the disk needs
-  space for both files, until you delete the earlier one, `.before-upgrade`. For space alone, keep your older backups.
+  space, give the server a larger disk. You can also purge records, or keep the history for fewer days. For space
+  alone, keep your older backups. Then stop the server and follow [After a purge or a deleted history](after-purge.md).
+  For its step `lobster upgrade`, the disk needs space for both files, until you delete the earlier one, `.before-upgrade`.
 - `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup.
 - `lobster_requests_total` with a status of 500 or more.
 - `lobster_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.
