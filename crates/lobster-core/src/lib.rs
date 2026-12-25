@@ -97,6 +97,7 @@ pub use schedules::{Schedule, ScheduleRun, ScheduleState};
 pub use time::{Date, Timestamp};
 pub use together::Together;
 pub use triggers::{Trigger, TriggerRun};
+pub use undo::Undone;
 pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
 pub use writer::{JsonTexts, Writer, id_from_text};

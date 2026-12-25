@@ -293,11 +293,14 @@ pub fn zone(db: &Database, name: Option<&str>) -> Result<()> {
 }
 
 pub fn undo(db: &Database, change: u64) -> Result<()> {
-    let records = db.change_alone(|writer| {
+    let undone = db.change_alone(|writer| {
         writer.sign(BY, None);
         writer.undo(change)
     })?;
-    term::line(format_args!("took back change {change}: {} records", records.len()))?;
+    term::line(format_args!("took back change {change}: {} records", undone.records.len()))?;
+    if undone.keeps_schema {
+        term::line(format_args!("what it changed in the schema stays, for example a new field"))?;
+    }
     Ok(())
 }
 

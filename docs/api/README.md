@@ -523,7 +523,10 @@ An SDK MUST NOT send the write again on its own after `record_changed`. The prog
 `"second_links": [{"collection": "orders", "field": "billed_to", "target": "customers", "use": "has(orders.customer)"}]`. It is only a warning: a
 query with `has(orders)` must now name the link, as in `use`.
 
-A repeated answer to the same `Idempotency-Key` has neither `added_fields` nor `second_links`.
+**Undo.** An undo gives records their earlier values, and it never removes a field. When the change also did something to the schema, the dry run and the
+answer have `"schema_kept": true`. When a state of a record is from before the new field, the undo is an error that says that the schema changed.
+
+A repeated answer to the same `Idempotency-Key` has none of `added_fields`, `second_links` and `schema_kept`.
 
 ## When to send a request again
 

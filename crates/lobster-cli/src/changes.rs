@@ -248,7 +248,12 @@ pub struct Saved {
     triggers: Vec<TriggerRun>,
     /// The new fields of collections that were there before.
     added: Vec<Added>,
+    /// An undo took back only the records of a change that also changed the schema.
+    keeps_schema: bool,
 }
+
+/// The member of the answer to an undo when new fields and other changes of the schema stay.
+const SCHEMA_KEPT: &str = r#""schema_kept":true"#;
 
 fn insert(
     writer: &mut Writer<'_>,
@@ -366,6 +371,10 @@ impl Saved {
         if let Some(added) = added.strip_suffix(',') {
             json.push(',');
             json.push_str(added);
+        }
+        if self.keeps_schema {
+            json.push(',');
+            json.push_str(SCHEMA_KEPT);
         }
         json.push('}');
         json
@@ -629,7 +638,11 @@ impl Changes {
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             let types = encoder.types();
-            let added = added::members(&saved.added, true, author.is_owner);
+            let mut added = added::members(&saved.added, true, author.is_owner);
+            if saved.keeps_schema {
+                added.push_str(SCHEMA_KEPT);
+                added.push(',');
+            }
             Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{added}{records}"#))
         })
     }
@@ -822,9 +835,10 @@ impl<'a> Run<'a> {
                 saved.answer.deleted += 1;
                 writer.delete(collection, *id)
             }
-            Change::Undo { change } => {
-                writer.undo(*change).map(|records| saved.records.extend(records))
-            }
+            Change::Undo { change } => writer.undo(*change).map(|undone| {
+                saved.records.extend(undone.records);
+                saved.keeps_schema |= undone.keeps_schema;
+            }),
             Change::Purge { collection, id } => {
                 saved.records.push((collection.clone(), *id));
                 writer.purge(collection, *id)
