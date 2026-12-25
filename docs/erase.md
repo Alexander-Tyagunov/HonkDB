@@ -203,8 +203,9 @@ The history still has the removed file, and also the old version of a file that 
 must be erased, there are two ways:
 
 - Remove the complete history, as at the end of this step.
-- Export this one record without its file fields, purge it, and import it as in step 6. Then put its other files back.
-  LobsterDB refuses the purge while another record links to it.
+- First save each other file of this record from the new database with `lobster file get`. Then export the record
+  without its file fields, purge it, and import it as in step 6. Put its other files back, and compare them with the
+  saved ones. LobsterDB refuses the purge while another record links to it. Nobody has tried this way in a trial.
 
 The content goes only when no record and no history uses it, so also look for the same file in other records. The free
 pages can have it until step 9. Nobody has run this part about files in a trial.
