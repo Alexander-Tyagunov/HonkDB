@@ -20,6 +20,9 @@ The examples use these names, and the record is number 7 of `customers`:
 
 When a database is encrypted, each command also needs its `--key-file` or `--password-file`.
 
+Some steps say what a trial covered. This trial ran with an earlier build of 0.2.0. Nobody has tried in a trial to add a
+field, to use `lobster schema apply`, or to look at the accounts of the web app.
+
 ## 1. Stop all writes
 
 Stop the server, the app, the agents and all programs that use `shop.lobster`. From now on, nobody may write to it: you
@@ -150,8 +153,20 @@ lobster describe restored.lobster
   decimals, amounts and links become texts, and no message tells you.
 - **A field has another type**, for example an amount that was a decimal number. Change it now in the app, under
   **Rules**.
-- **A field is missing.** LobsterDB cannot add a field to a collection, so this is a computed field, or the backup is
-  of another database. Add a computed field under **Rules**. In the other case, stop and look for the correct backup.
+- **A field is missing**, because somebody added it after the last good backup. Look at its line in the text from
+  step 2. When the line has `:=`, it is a computed field: add it in the app, under **Rules**, **Computed fields**. Add
+  any other field with a command, with the same type and rules:
+
+  ```bash
+  lobster field add restored.lobster customers phone string
+  ```
+
+  The records that are there get null in the new field, and the import brings the values from the export. Put a type
+  with a space between quotes, such as `'money EUR'`. Add `--unique`, `--indexed` or `--default VALUE` when the line has
+  this rule. LobsterDB refuses `--required` here, because the records have no value yet: set this rule in step 8. Add an
+  automatic number as `string`. When a role can use the collection, the command asks first. Step 8 compares the roles.
+- **Many collections or fields are different.** Then the backup can be of another database. Stop, and look for the
+  correct backup.
 
 In a trial, this comparison found a missing collection, and the tool `write` made it. Nobody has tried a field with
 another type or a missing computed field in a trial.
@@ -167,6 +182,13 @@ Each record keeps its id, so links stay correct. For this, the export must have 
 - An import cannot write attached files and computed fields. Leave them out of the export with `--step 'drop NAME'`.
 - LobsterDB refuses an import with a link to a record that does not exist, and saves nothing of it. This can be the
   purged record or a lost one. Empty such links in the export first.
+- **If the import asks to add a field, answer `n`.** It then saves nothing. First add the field with its correct type,
+  as above, and import again. Never answer `y` for a computed field: it would become a stored field.
+- LobsterDB refuses a `json` value with more than 64 lists or objects in each other, which an earlier version could
+  save. It then saves nothing of the import. The error has the column, and the number of the record in the export.
+  Export the collection again to another file without this record, for example with `where id != 7 and id != 12`. Write
+  down its id. The newer data of this record is then only in the damaged file and in the first export, and step 11
+  deletes both.
 
 Then put each saved file back, before the triggers run again. The database uses the name on the disk. Add `--name` when
 the file had another one:
@@ -269,6 +291,14 @@ Then change the type back to **Automatic number** in the app, with the same text
 
 ```json
 {"changes": [{"op": "set_numbers", "collection": "bills", "field": "number", "auto": "INV-{year}-{0000}"}]}
+```
+
+This reads all records of the collection. One request of the tool can read at most 128 MiB of records, and take at most
+30 seconds. When it refuses a larger collection, use the app. Or stop the agent, save the same JSON in a file, and run
+this command, which does not have these limits:
+
+```bash
+lobster schema apply restored.lobster --file numbers.json
 ```
 
 **Triggers.** Add them in the order of the saved text. Put the rule, without the part before it, between single quotes.
@@ -418,6 +448,24 @@ lobster token list shop.lobster
 lobster token remove shop.lobster website
 ```
 
+**The accounts of the web app work again in the same way.** They are in the file `shop.lobster.web-accounts`, and each
+one has a token with the same name in `shop.lobster.tokens`. So `lobster token list` also shows the role and the last
+day of each account. Look at the accounts, and remove each one that nobody may use. This also removes its token:
+
+```bash
+lobster web-account list shop.lobster
+```
+
+```bash
+lobster web-account remove shop.lobster anna
+```
+
+If you deleted the file with the tokens, nobody can sign in with an old account. Remove all old accounts, and make new
+ones for the people who need them, see [Accounts](web.md#accounts).
+
+If `lobster web` still runs, stop it before you start the server. It keeps the open sessions only in its memory, so they
+end when it stops. When only the server stopped, they can continue.
+
 A trial ran the new names and the checks after them, and listed and removed an old token. Nobody has tried to delete the
 file with the tokens, to send a request with a token, or to start the server for the first time in a trial.
 
@@ -433,8 +481,8 @@ lobster check shop-new.lobster
 
 If not, delete nothing.
 
-**If a collection or some records could not be exported, their newer data is only in the damaged file.** Delete it only
-if you accept that loss.
+**If a collection or some records could not be exported or imported, their newer data is not in the new database.**
+Delete the damaged file only if you accept that loss.
 
 **Keep these two:** the new database, which is now `shop.lobster`, and its new backup `shop-new.lobster`. You must
 have made this backup after the last `lobster upgrade`, and purged, removed or replaced nothing since. If not, first do
