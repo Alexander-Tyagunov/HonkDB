@@ -41,7 +41,8 @@ pub struct Data {
 ///
 /// # Errors
 ///
-/// Returns an error for a name that is not there, and for an axis that is not a number or a date.
+/// Returns an error for a name that is not there, for an axis that is not a number or a date, and for
+/// a color that has no groups, as a file.
 pub fn find_axes(
     fields: &Fields<'_>,
     collection: &str,
@@ -50,7 +51,11 @@ pub fn find_axes(
 ) -> Result<[Axis; 3]> {
     fields.check_collection(collection)?;
     if let Some(color) = color {
-        fields.find(color)?;
+        let ty = fields.find(color)?;
+        if !ty.has_order() {
+            let text = format!("'{color}' is a {}, which has no groups", ty.short_name());
+            return Err(InputError::new(text));
+        }
     }
     let axis = |path: &str| match fields.find(path)? {
         Type::Date | Type::Timestamp => Ok(Axis { path: path.to_owned(), is_date: true }),

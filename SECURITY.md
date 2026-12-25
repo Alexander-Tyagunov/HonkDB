@@ -143,6 +143,7 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
 - **A plot has the same rights and checks as a query.** `/api/plot` takes names and settings, and looks for each name in
   the schema that this person can see. No text of a setting goes into a query. A hidden collection is the same as a
   missing one. The queries go to the database server with the token of the person, and at most 10,000 rows come back.
+  A plot cannot use a field with files. The program takes only the name of a file from an answer, and no hash of its content.
 - **The files of a chart are only downloads.** The server makes them from the numbers that the chart shows, and the page
   never opens one. A plot, a 3D view, the export dialog and a file that is not ready yet go away with the session, and an
   answer that comes later is not drawn or saved. While the page covers its data, it also covers these parts, a finished file
@@ -236,6 +237,8 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - **A frame shows only the fields that it had when it was published.** The definition has their names, also the name of the
   field that names a linked record. A field that somebody adds later is thus not in the frame, also when its name is `name`.
   An answer with another, a missing or an additional column is an error, and the frame then shows nothing.
+- **A frame cannot use a field with files**, also not as the color of a 3D view. The program takes only the name of a file from an
+  answer, so a reader never gets the hash of its content, with which somebody could test a guess about the file.
 - **A changed computed field stops the frame.** A token with the role `write` can change the expression of such a field. So
   the definition also has the text of each computed field that the frame uses, and the program compares it with the
   database before the first query, after the last one, and at each check of the token. After a change the program deletes the
