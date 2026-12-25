@@ -7,7 +7,8 @@ import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
-import { answer, CLOCKS, covered, isEmpty, move, ROWS, until } from "./parts/covers.mjs";
+import { answer, CLOCKS, covered, isEmpty, move, ROWS, shown, until } from "./parts/covers.mjs";
+import { filesIn, hasNoFiles } from "./parts/memory.mjs";
 
 /** The page notes each file that it gives to the browser. A test can stop its timer, so that the file is
  * there before the page looks at a clock, and it can hold a question for longer. */
@@ -206,4 +207,126 @@ test("a server that stops before its yes, or a person who cancels, gets no file 
   await page.wait("#lost[open]");
   assert.match(await page.text("#lost"), /Not exported, so export it again:x\.xlsx/);
   await hasNoFile(page);
+});
+
+const cancel = (page) => page.run(() => {
+  [...document.querySelectorAll("dialog.ask button")].find((one) => one.textContent === "Cancel").click();
+});
+const ENDS = {
+  "after a save": async (page, yes) => {
+    await yes();
+    await until(() => page.run(() => window.saved.length), "a file");
+  },
+  "after Cancel": async (page, yes) => {
+    await cancel(page);
+    await yes();
+  },
+  // A page out of sight gets no event for the closed window, so here the file goes after 5 minutes.
+  "after Cancel on a page out of sight": async (page, yes) => {
+    await hide(page);
+    await cancel(page);
+    await yes();
+    await page.send("Fetch.disable");
+    await move(page, { day: 6 * 60 * 1000 });
+  },
+  "after the end of the session on a page out of sight": async (page, yes) => {
+    await hide(page);
+    await yes();
+    await move(page, { day: 31 * 60 * 1000 });
+    await until(() => page.run(() => !document.querySelector(".workspace")), "a page without data");
+  },
+};
+for (const [name, finish] of Object.entries(ENDS)) {
+  test(`WEB-07: the page keeps no file in memory ${name}`, async () => {
+    const page = await signIn();
+    const { next, file } = await startExport(page, "/api/challenge");
+    await file();
+    await isReady(page);
+    assert.equal(await filesIn(page), 1, "the page holds the file before");
+    await finish(page, await next("/api/challenge"));
+    await hasNoFiles(page, name);
+  });
+}
+
+/** The window says that the file is gone, and nothing gave it to the browser. */
+async function saysTooOld(page) {
+  await shown(page);
+  assert.match(await page.text("dialog.ask"), /The file waited for more than 5 minutes, so the page threw it away\. Export it again\./);
+  await hasNoFile(page);
+  assert.ok(await page.run(() => Boolean(document.querySelector(".workspace"))), "the session goes on");
+}
+
+test("WEB-07: a covered page drops the file after 5 minutes, also with a yes each minute", async () => {
+  const page = await signIn();
+  const { file } = await startExport(page);
+  await hide(page);
+  await file();
+  await isReady(page);
+  const asked = () => page.requests.filter((url) => url.endsWith("/api/challenge")).length;
+  for (let minute = 1; minute <= 6; minute++) {
+    const before = asked();
+    await move(page, { day: minute * 61_000, steady: minute * 61_000 });
+    await until(() => asked() > before, `the question of minute ${minute}`);
+    await sleep(200);
+    if (minute === 4) assert.equal(await filesIn(page), 1, "the file still waits");
+  }
+  await hasNoFiles(page, "after 6 minutes");
+  await page.send("Page.bringToFront");
+  await saysTooOld(page);
+});
+
+test("WEB-07: a covered page gives no file to the browser after a sleep of 6 minutes", async () => {
+  for (const by of [{ day: 6 * 60 * 1000 }, { steady: 6 * 60 * 1000 }]) {
+    const page = await signIn();
+    const { file } = await startExport(page);
+    await hide(page);
+    await file();
+    await isReady(page);
+    // The person is back before the page looks at a clock.
+    await page.run(() => void (window.isStill = true));
+    await move(page, by);
+    await page.send("Page.bringToFront");
+    await saysTooOld(page);
+    await hasNoFiles(page, "after the sleep");
+  }
+});
+
+test("only the name of a dropped file stays, and it goes with the window, a sign-out or a new export", async () => {
+  const names = (page) => page.run(async () => [...(await import("/ui.js")).openExports]);
+  const press = (page, text) => page.run((text) => {
+    [...document.querySelectorAll("dialog.ask button")].find((one) => one.textContent === text).click();
+  }, text);
+  const ways = {
+    window: (page) => press(page, "Cancel"),
+    async "sign-out"(page) {
+      await page.click("#sign-out");
+      await page.wait("#name");
+      assert.deepEqual(await names(page), []);
+      await page.signIn("cleo");
+      await page.wait(".workspace");
+    },
+    async export(page) {
+      await page.send("Fetch.disable");
+      await page.run(() => void (document.querySelector("#export-name").value = "y"));
+      await press(page, "Export");
+      await until(() => page.run(() => window.saved.length), "the new file");
+      assert.deepEqual(await page.run(() => window.saved), ["y.xlsx"]);
+    },
+  };
+  for (const [name, leave] of Object.entries(ways)) {
+    const page = await signIn();
+    const { next, file } = await startExport(page, "/api/challenge");
+    await file();
+    await isReady(page);
+    // The answer to the question comes too late.
+    await page.run(() => void (window.isStill = true));
+    await move(page, { day: 6 * 60 * 1000 });
+    await (await next("/api/challenge"))();
+    await page.run(() => void (window.isStill = false));
+    await until(async () => /more than 5 minutes/.test(await page.text("dialog.ask")), `the message before: ${name}`);
+    assert.deepEqual(await names(page), ["x.xlsx"]);
+    await hasNoFiles(page, `before: ${name}`);
+    await leave(page);
+    await until(async () => (await names(page)).length === 0, `no name after: ${name}`);
+  }
 });

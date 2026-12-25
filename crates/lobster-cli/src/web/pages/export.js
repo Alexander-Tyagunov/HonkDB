@@ -45,7 +45,9 @@ export function askExport(query, name) {
       + "Everybody who gets the file can read it." }),
     make("pre", { className: "code", textContent: query }), form);
   dialog.setAttribute("aria-labelledby", "export-title");
+  let target = "";
   dialog.addEventListener("close", () => {
+    openExports.delete(target);
     request.abort();
     password.value = "";
     dialog.remove();
@@ -54,7 +56,9 @@ export function askExport(query, name) {
     event.preventDefault();
     showError(problem, null);
     save.disabled = true;
-    const target = `${file.value}.${kind.value}`;
+    openExports.delete(target);
+    target = `${file.value}.${kind.value}`;
+    let isDropped = false;
     try {
       if (!confirm.hidden) {
         const text = password.value;
@@ -69,8 +73,10 @@ export function askExport(query, name) {
       openExports.add(target);
       const content = await call("/api/export", job, request.signal, "blob");
       status.textContent = "The file is ready. The page asks if your session is still good";
+      isDropped = true;
       // The event of a closed window comes with the next picture, and a page out of sight has none.
       await whenConfirmed(() => dialog.open && download(content, target), request.signal);
+      isDropped = false;
       dialog.close();
     } catch (error) {
       if (request.signal.aborted) return;
@@ -81,7 +87,8 @@ export function askExport(query, name) {
         password.focus();
       }
     } finally {
-      openExports.delete(target);
+      // The name of a dropped file stays as long as its window, so the message at an end can still name it.
+      if (!isDropped || !dialog.open) openExports.delete(target);
       status.textContent = "";
       save.disabled = false;
     }

@@ -140,8 +140,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
 - **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived,
-  also before it shows a preview. Behind a cover, the file of an export waits, and it goes away with the data of the page. A cover
-  stops a preview and the download of a file in a record, and the person starts it again.
+  also before it shows a preview. Behind a cover, the file of an export waits for at most 5 minutes, and it goes away earlier with
+  the data of the page. A cover stops a preview and the download of a file in a record, and the person starts it again.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now.
 - **A change of a file compares its name, type and size first.** The server refuses it when the page shows other values than the

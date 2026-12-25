@@ -340,8 +340,11 @@ function check() {
 export function whenConfirmed(work, signal) {
   const session = current.signal;
   return new Promise((done, fail) => {
+    // A listener that stays would keep the file of an export in memory.
+    const over = new AbortController();
     const stop = (error) => {
       waiting.delete(one);
+      over.abort();
       fail(error);
     };
     const one = {
@@ -349,6 +352,7 @@ export function whenConfirmed(work, signal) {
       fail: stop,
       run() {
         waiting.delete(one);
+        over.abort();
         try {
           done(work());
         } catch (error) {
@@ -359,11 +363,18 @@ export function whenConfirmed(work, signal) {
     if (isLost || !known) return stop(new Failure(0));
     if (signal.aborted) return stop(signal.reason);
     waiting.add(one);
-    session.addEventListener("abort", () => stop(new Failure(401)), { once: true });
-    signal.addEventListener("abort", () => stop(signal.reason), { once: true });
+    session.addEventListener("abort", () => stop(new Failure(401)), { signal: over.signal });
+    signal.addEventListener("abort", () => stop(signal.reason), { signal: over.signal });
     if (isOver()) drop();
     else check();
   });
+}
+
+/** Ends the wait of a file after 5 minutes, also when the server says yes all the time. */
+function dropOld() {
+  for (const one of [...waiting]) {
+    if (elapsed(one.from) > GIVE_UP) one.fail(new Failure(0, { error: { message: "The file waited for more than 5 minutes, so the page threw it away. Export it again." } }));
+  }
 }
 
 async function look({ asked, stop }) {
@@ -388,6 +399,7 @@ async function look({ asked, stop }) {
   tabs.postMessage({ alive: asked[1], session: own });
   if (isCovered && isSeen()) uncover();
   if (isCovered) return;
+  dropOld();
   for (const one of [...waiting]) if (asked[0] >= one.from[0]) one.run();
 }
 
@@ -410,6 +422,7 @@ function comeBack() {
 
 setInterval(() => {
   if (!known) return;
+  dropOld();
   // After a key uncovered a page that the browser calls hidden, no new event tells that the person left.
   if (!isCovered && document.visibilityState !== "visible" && age(touched) > LOOK_AGAIN) cover();
   // The page behind the message of a stopped server stays for a person who copies an edit, but not
