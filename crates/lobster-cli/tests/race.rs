@@ -78,12 +78,15 @@ impl Shop {
             .spawn()
             .unwrap();
         let mut program = common::Server(child);
-        let mut log = BufReader::new(program.stderr.take().unwrap());
-        let mut first = String::new();
-        log.read_line(&mut first).unwrap();
-        let address = first.split("http://").nth(1).unwrap().split('"').next().unwrap().to_owned();
+        let mut log = BufReader::new(program.stderr.take().unwrap()).lines();
+        let address = loop {
+            let line = log.next().unwrap().unwrap();
+            if let Some((_, rest)) = line.split_once("http://") {
+                break rest.split('"').next().unwrap().to_owned();
+            }
+        };
         // Without a reader, the server loses lines of the log.
-        thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
+        thread::spawn(move || log.for_each(drop));
         let shop = Self { program, address, token, db, _dir: dir };
         let fields = json!([{ "name": "n", "type": "int" }, { "name": "note", "type": "string" }]);
         let changes = json!({ "changes": [
