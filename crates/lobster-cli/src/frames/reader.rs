@@ -191,6 +191,9 @@ struct Info {
     /// does not have it, and a later one can have more texts. Another form is an error.
     #[serde(default)]
     schema_changes: Vec<String>,
+    /// The server knows the operations for notes. It gives no right.
+    #[serde(default)]
+    memory: bool,
     limits: IgnoredAny,
 }
 
@@ -230,6 +233,9 @@ struct Caller {
 struct Part {
     name: String,
     access: String,
+    /// The notes of people and agents.
+    #[serde(default)]
+    memory: bool,
     is_filtered: bool,
     count: IgnoredAny,
     fields: Vec<Field>,
@@ -326,6 +332,13 @@ fn rights(info: &[u8], schema: &[u8]) -> Result<Told> {
     if let Some(part) = collections.iter().find(|part| part.access != "read") {
         bail!(
             "the role {role} can write to {}. A frame needs a role that can only read",
+            part.name
+        );
+    }
+    // The access of the notes is always `read`, also for a role that can write them.
+    if let Some(part) = collections.iter().find(|part| part.memory) {
+        bail!(
+            "the role {role} can use the notes in {}. A frame needs a role without them",
             part.name
         );
     }
@@ -466,6 +479,17 @@ mod tests {
         for changes in others {
             assert!(ask_with(changes.clone()).is_err(), "{changes}");
         }
+    }
+
+    #[test]
+    fn a_role_that_can_use_the_notes_is_not_for_a_frame() {
+        let mut info = info();
+        info["memory"] = true.into();
+        assert!(ask(&info, &schema()).is_ok());
+        let mut schema = schema();
+        schema["collections"][0]["memory"] = true.into();
+        let error = ask(&info, &schema).err().unwrap().to_string();
+        assert!(error.contains("a role without them"), "{error}");
     }
 
     #[test]
