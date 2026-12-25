@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PLACE_TEXTS, placeIn } from "../../src/web/pages/place.js";
+import { Count, MOST_READ, PLACE_TEXTS, placeIn } from "../../src/web/pages/place.js";
 
 const bytes = (...parts) => new Uint8Array(Buffer.concat(parts.map((part) => (
   typeof part === "string" ? Buffer.from(part, "latin1") : Buffer.from(part)))));
@@ -39,7 +39,15 @@ const part = (name, ...body) => {
   const content = bytes(...body);
   return bytes(name, size(content.length, "writeUInt32LE"), content, content.length % 2 ? [0] : []);
 };
-const webp = (...parts) => bytes("RIFF", [0, 0, 0, 0], "WEBP", ...parts);
+const webp = (...parts) => {
+  const content = bytes("WEBP", ...parts);
+  return bytes("RIFF", size(content.length, "writeUInt32LE"), content);
+};
+/** The answer for a file, and the bytes that the check read for it. */
+const check = (file) => {
+  const count = new Count();
+  return [placeIn(file, count), count.read];
+};
 
 const XMP = '<rdf:Description exif:GPSLatitude="52,30N"/>';
 const WIDE = Buffer.from(XMP, "utf16le");
@@ -61,6 +69,7 @@ test("a photo with a place gives a warning", () => {
     webp: webp(part("VP8 ", "abc"), part("EXIF", exif([2]))),
     "webp with a longer form of EXIF": webp(part("EXIF", "Exif\0\0", exif([2]))),
     "webp with XMP": webp(part("XMP ", XMP)),
+    "webp with XMP in UTF-32": webp(part("XMP ", Buffer.from([...XMP].join("\0\0\0")))),
   })) assert.equal(placeIn(file), "found", name);
 });
 
@@ -79,15 +88,83 @@ test("the page never says none for a file that it cannot read", () => {
   const good = jpeg(segment(0xe1, "Exif\0\0", exif([0])));
   const packed = png(chunk("iTXt", TEXT, [1, 0, 0, 0], "packed"));
   const old = png(chunk("zTXt", "Raw profile type exif\0"));
+  const packedText = png(chunk("zTXt", TEXT, [0], "packed"));
   const wrong = exif([2]);
   wrong.writeUInt32LE(0xffffffff, 4);
-  for (const file of [bytes(""), bytes("%PDF-1.7"), bytes("\0\0\0\x18ftypheic"), bytes("<svg/>"), packed, old,
+  for (const file of [bytes(""), bytes("%PDF-1.7"), bytes("\0\0\0\x18ftypheic"), bytes("<svg/>"), packed, old, packedText,
     jpeg(segment(0xe1, "Exif\0\0", wrong)), jpeg(segment(0xe1, "Exif\0\0", "text")), png().slice(0, -12)]) {
     assert.equal(placeIn(file), "unknown");
   }
   for (let end = 0; end < good.length - 23; end++) assert.equal(placeIn(good.slice(0, end)), "unknown", `cut at ${end}`);
+  const whole = webp(part("VP8 ", "abcd"), part("EXIF", exif([0])));
+  assert.equal(placeIn(whole), "none");
+  for (let end = 0; end < whole.length; end++) assert.equal(placeIn(whole.slice(0, end)), "unknown", `WebP cut at ${end}`);
   assert.match(PLACE_TEXTS.none, /can still have one/);
-  assert.match(PLACE_TEXTS.unknown, /cannot check/);
+  assert.match(PLACE_TEXTS.unknown, /^This file may contain the place where it was made\./);
+});
+
+/** EXIF whose first list has `lists` fields, and each one names the same second list of `fields` fields. */
+function lists(lists, fields) {
+  const second = 10 + lists * 12;
+  const out = Buffer.alloc(second + 2 + fields * 12);
+  out.write("II");
+  out.writeUInt32LE(8, 4);
+  out.writeUInt16LE(lists, 8);
+  for (let i = 0; i < lists; i++) {
+    out.writeUInt16LE(0x8825, 10 + i * 12);
+    out.writeUInt32LE(second, 18 + i * 12);
+  }
+  out.writeUInt16LE(fields, second);
+  return out;
+}
+
+test("the check of one file reads a fixed number of bytes at most", () => {
+  const long = " ".repeat(65_000);
+  const times = (count, one) => Buffer.concat(Array(count).fill(one));
+  const text = chunk("iTXt", TEXT, [0, 0, 0, 0], long);
+  for (const [name, file] of Object.entries({
+    png: png(chunk("eXIf", lists(20_000, 20_000))),
+    jpeg: jpeg(segment(0xe1, "Exif\0\0", lists(2_700, 2_700))),
+    webp: webp(part("EXIF", lists(20_000, 20_000))),
+    "many parts with EXIF": jpeg(times(200, segment(0xe1, "Exif\0\0", lists(80, 80)))),
+    "png with many texts": png(times(130, text)),
+    "jpeg with many texts": jpeg(times(130, segment(0xe1, APP, long))),
+    "webp with many texts": webp(times(130, part("XMP ", long))),
+    "one long text": webp(part("XMP ", Buffer.alloc(MOST_READ + 1))),
+    "texts and EXIF together": png(times(100, text), chunk("eXIf", lists(400, 400))),
+    "many small chunks": png(times(180_000, chunk("abcd"))),
+    "many small segments": jpeg(times(180_000, segment(0xe0))),
+    "many small parts": webp(times(180_000, part("abcd"))),
+    "a long filler": bytes([0xff, 0xd8], Buffer.alloc(200_000, 0xff)),
+  })) {
+    const [place, read] = check(file);
+    assert.equal(place, "unknown", name);
+    // The count stops at the first step above the limit, before it reads.
+    assert.ok(read > MOST_READ && read <= MOST_READ + 65_536, `${name}: ${read}`);
+  }
+});
+
+test("a place after the limit is unknown, and one before it is found", () => {
+  const long = chunk("iTXt", TEXT, [0, 0, 0, 0], Buffer.alloc(MOST_READ, 32));
+  const place = chunk("eXIf", exif([2]));
+  assert.equal(placeIn(png(long, place)), "unknown");
+  assert.equal(placeIn(png(place, long)), "found");
+});
+
+test("a large photo needs few steps", () => {
+  const pixels = Buffer.alloc(20 * 2 ** 20, 0x55);
+  const photo = (tags) => [
+    bytes(jpeg(segment(0xe0, "JFIF"), segment(0xe1, "Exif\0\0", exif(tags)), segment(0xe1, APP, " ".repeat(20_000))), pixels),
+    png(chunk("eXIf", exif(tags)), ...Array(320).fill(chunk("IDAT", pixels.subarray(0, 65_536)))),
+    webp(part("VP8 ", pixels), part("EXIF", exif(tags))),
+  ];
+  for (const [tags, expected] of [[[0, 1, 2, 3, 4], "found"], [[0, 29], "none"]]) {
+    for (const file of photo(tags)) {
+      const [place, read] = check(file);
+      assert.equal(place, expected);
+      assert.ok(read < MOST_READ / 100, `${read}`);
+    }
+  }
 });
 
 test("random changes never stop the page", () => {
