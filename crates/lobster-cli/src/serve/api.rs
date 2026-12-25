@@ -13,7 +13,8 @@ use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, StatusCode};
 use lobster_core::{
-    Database, Error, Known, QueryOptions, RequestKey, Snapshot, StoreError, Timestamp, Zone,
+    Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Snapshot, StoreError, Timestamp,
+    Zone,
 };
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
@@ -23,7 +24,7 @@ use tokio::sync::watch;
 use super::State;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_RESPONSE};
+use super::limits::{Kind, Limits, MAX_RESPONSE, Turn};
 use super::load;
 use super::metrics::Metrics;
 use super::place::{self, Disk};
@@ -65,6 +66,8 @@ pub struct App {
     /// The result of the last look at the disk. It is one independent value, so the order of
     /// other memory does not matter.
     pub is_ready: AtomicBool,
+    /// Long changes stop when this is `true`.
+    pub is_stopping: Arc<AtomicBool>,
 }
 
 impl App {
@@ -88,6 +91,7 @@ impl App {
             disk: disk.clone(),
             pool: limits.pool.clone(),
             quota: mcp::Quota::new(mcp::MAX_WAITING),
+            schema_turn: Turn::default(),
         };
         // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
@@ -118,6 +122,7 @@ impl App {
             mcp,
             state,
             is_ready,
+            is_stopping: Arc::default(),
         }
     }
 
@@ -126,7 +131,12 @@ impl App {
     }
 
     pub(super) fn failed(&self, error: Error) -> Reply {
+        let is_stopping = self.is_stopping.load(Ordering::Relaxed);
         match error {
+            // The client did not cancel it, and it can try again after the start.
+            Error::Input(input) if input.code == ErrorCode::Canceled && is_stopping => {
+                Reply::busy()
+            }
             Error::Input(input) => Reply::problem(Problem::of(input)),
             // The text can name files and pages, which are for the owner and not for the client.
             error => {
@@ -252,6 +262,10 @@ impl App {
                     {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
+                    let _turn = match changes.needs_turn() {
+                        true => Some(client.schema_turn.wait().ok_or_else(Reply::busy)?),
+                        false => None,
+                    };
                     let is_saved = !changes.is_dry_run();
                     let is_owner = client.author.is_owner;
                     let (db, author, form) = (&app.db, client.author, Form::EXACT);

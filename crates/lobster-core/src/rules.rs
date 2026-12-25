@@ -258,7 +258,9 @@ impl Writer<'_> {
         let mut range = records.range(&[], None, Direction::Forward)?;
         let (mut count, mut ids) = (0, Vec::new());
         while let Some(entry) = range.next_entry()? {
-            if Reader::new(&entry.value()?, 0).nth(f)?.is_null() {
+            let bytes = entry.value()?;
+            self.change.work.step(bytes.len())?;
+            if Reader::new(&bytes, 0).nth(f)?.is_null() {
                 count += 1;
                 if ids.len() < SHOWN {
                     ids.push(keys::id_of(entry.key()).ok_or_else(damaged_schema)?);
@@ -276,6 +278,7 @@ impl Writer<'_> {
         let mut range = index.range(&keys::after_nulls(), None, Direction::Forward)?;
         let (mut count, mut ids, mut last) = (0, Vec::new(), Vec::new());
         while let Some(entry) = range.next_entry()? {
+            self.change.work.step(entry.key().len())?;
             let (value, id) = entry.key().split_last_chunk::<8>().ok_or_else(damaged_schema)?;
             if value == last {
                 count += 1;
@@ -299,6 +302,7 @@ impl Writer<'_> {
         changes: &[(Vec<u8>, bool)],
     ) -> Result<()> {
         for (entry, _) in changes.iter().filter(|(_, add)| *add) {
+            self.change.work.tick()?;
             let (value, _) = entry.split_last_chunk::<8>().ok_or_else(damaged_schema)?;
             if self.two_with(c, f, value)?.is_some() {
                 self.doubts.insert((c, f, value.to_vec()));
@@ -319,6 +323,7 @@ impl Writer<'_> {
             }
         }
         for (c, f, value) in std::mem::take(&mut self.doubts) {
+            self.change.work.tick()?;
             let collection = &self.catalog.collections[c];
             // A later change can remove the rule.
             if !collection.is_unique(f) {

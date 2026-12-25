@@ -1,17 +1,20 @@
 //! The commands with which the owner of a database reads and changes its history.
 
+use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use clap::Args;
+use clap::{Args, Subcommand};
 use lobster_core::{
     Access, Database, Error, History, InputError, Role, Schedule, StoreError, Timestamp, Trigger,
     Zone,
 };
 
+use crate::changes::{Author, Changes};
 use crate::history::{DEFAULT_LINES, Request, setting};
-use crate::term;
+use crate::values::Form;
+use crate::{names, term};
 
 /// The arguments of `lobster history`.
 #[derive(Args)]
@@ -64,6 +67,41 @@ impl HistoryArgs {
 
 /// The name of a person at the command line in the history.
 const BY: &str = "command line";
+
+/// The person at the command line, who can do everything.
+pub fn author() -> Author {
+    Author { name: BY.into(), is_owner: true, access: None, stops: Vec::new() }
+}
+
+/// The commands of `lobster schema`.
+#[derive(Subcommand)]
+pub enum SchemaCommand {
+    /// Make the changes of a JSON file, for example a new index of a very large collection
+    ///
+    /// The file has the same form as the body of `/v1/write`: `{"changes": [...]}`. All changes
+    /// are saved, or none. They can take any time and change any number of records, and no server or
+    /// app can use the database until they end. A new index needs about its size in memory.
+    Apply {
+        db: PathBuf,
+        /// The JSON file with the changes
+        #[arg(long)]
+        file: PathBuf,
+    },
+}
+
+impl SchemaCommand {
+    pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
+        let Self::Apply { db, file } = self;
+        let wrong = || format!("{} has no correct changes", file.display());
+        let text = fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+        names::check(&text).with_context(wrong)?;
+        let changes: Changes = serde_json::from_slice(&text).with_context(wrong)?;
+        let changes = changes.with_text(text).without_limits();
+        let answer = changes.save_as(&open(&db)?, author(), Form::EXACT)?;
+        term::line(format_args!("{answer}"))?;
+        Ok(())
+    }
+}
 
 /// The arguments of `lobster trigger`.
 #[derive(Args)]

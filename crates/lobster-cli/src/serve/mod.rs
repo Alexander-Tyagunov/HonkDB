@@ -303,6 +303,8 @@ async fn serve(
     drop(listeners);
     watch.abort();
     planned.abort();
+    // A change of many records would need more time than the stop has. Nothing of it is saved.
+    app.is_stopping.store(true, Ordering::Relaxed);
     let all = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(STOP_TIME, all).await;
     let last = *app.state.borrow();

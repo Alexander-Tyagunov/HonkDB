@@ -34,6 +34,7 @@ pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
 use crate::changes::{Author, Changes};
 use crate::files::Place;
 use crate::pool::Pool;
+use crate::serve::limits::Turn;
 use crate::serve::place::{Disk, full_disk};
 use crate::token::{Role, Token};
 use crate::{describe, error_json, history, lines, log, values, visible};
@@ -62,6 +63,8 @@ pub struct Server {
     pub disk: Disk,
     pub pool: Pool,
     pub quota: Quota,
+    /// For a client without a token. A clone is the same turn.
+    pub schema_turn: Turn,
 }
 
 /// The client of a request over HTTP.
@@ -72,6 +75,8 @@ pub struct Client {
     pub token: Option<Arc<Token>>,
     /// The query of this client stops soon after this is `true`.
     pub cancel: Arc<AtomicBool>,
+    /// All requests of a token share it.
+    pub schema_turn: Turn,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +144,7 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
             disk: Disk::new(path),
             pool: Pool::new(MAX_CALLS),
             quota: Quota::new(MAX_WAITING),
+            schema_turn: Turn::default(),
         };
         let (input, output, writer) = lines::checked(tokio::io::stdin(), tokio::io::stdout());
         let service = service.serve((input, output)).await?;
@@ -159,8 +165,9 @@ impl Server {
         let access = self.access.clone();
         let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
         // An agent never is the owner, so it cannot hide what it did.
-        let author = Author { name, is_owner: false, access };
-        Ok(Client { author, role, token: None, cancel: Arc::default() })
+        let cancel = Arc::<AtomicBool>::default();
+        let author = Author { name, is_owner: false, access, stops: vec![Arc::clone(&cancel)] };
+        Ok(Client { author, role, token: None, cancel, schema_turn: self.schema_turn.clone() })
     }
 
     /// The tools that the client can use, always in the same order.
@@ -181,6 +188,7 @@ impl Server {
         let Sent { values: args, text } = sent;
         let access = client.author.access.clone();
         let view = || self.db.read_as(access.as_ref());
+        let turn = client.schema_turn;
         let author = (client.role >= Role::Write).then_some(client.author);
         match name {
             "describe" => {
@@ -225,6 +233,11 @@ impl Server {
                     {
                         return Err(Failure::tool(reason));
                     }
+                    let is_busy = "another change of the schema by this client runs: try again";
+                    let _turn = match changes.needs_turn() {
+                        true => Some(turn.wait().ok_or_else(|| Failure::tool(is_busy))?),
+                        false => None,
+                    };
                     Ok(answer::saved(changes.save_as(&self.db, author, FORM)?))
                 }
                 None => Err(Failure::UnknownTool),

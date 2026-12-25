@@ -72,7 +72,8 @@ fuzz_target!(|bytes: &[u8]| {
     let mut states = Vec::new();
     for (i, request) in requests.into_iter().enumerate() {
         let before = db.read().unwrap();
-        let author = changes::Author { name: "fuzz".to_owned(), is_owner: true, access: access(i) };
+        let (name, access) = ("fuzz".to_owned(), access(i));
+        let author = changes::Author { name, is_owner: true, access, stops: Vec::new() };
         if request.save(&db, author).is_err() {
             continue;
         }

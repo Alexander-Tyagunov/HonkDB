@@ -250,8 +250,10 @@ async fn check_and_run(
         let is_owner = token.role == Role::Admin;
         let access = token.access();
         let role = token.role;
-        let author = Author { name: token.name.clone(), is_owner, access };
-        client = Some(Client { author, role, token: Some(Arc::new(token)), cancel });
+        let stops = vec![Arc::clone(&cancel), Arc::clone(&app.is_stopping)];
+        let author = Author { name: token.name.clone(), is_owner, access, stops };
+        let (token, schema_turn) = (Some(Arc::new(token)), user.schema_turn.clone());
+        client = Some(Client { author, role, token, cancel, schema_turn });
     }
     if request_check(&parts.headers).is_err() {
         let message =

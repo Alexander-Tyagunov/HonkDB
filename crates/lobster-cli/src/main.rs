@@ -124,6 +124,9 @@ enum Command {
     Schedule(owner::ScheduleArgs),
     /// Show the roles, or set or remove one. A role permits only some collections and records
     Role(owner::RoleArgs),
+    /// Change the schema of a database that is too large for a change through the server
+    #[command(subcommand)]
+    Schema(owner::SchemaCommand),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -226,6 +229,7 @@ fn run(command: Command) -> Result<ExitCode> {
             let db = open(&command.db)?;
             command.run(&db)?;
         }
+        Command::Schema(command) => command.run(open)?,
         Command::History(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;

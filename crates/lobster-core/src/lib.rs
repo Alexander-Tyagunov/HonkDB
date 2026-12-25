@@ -35,6 +35,7 @@ mod dry_run;
 mod error;
 mod expected;
 mod file;
+mod fill;
 mod history;
 mod history_read;
 mod json_numbers;

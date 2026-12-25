@@ -12,7 +12,7 @@ use lobster_core::{
 use serde::Deserialize;
 
 use crate::changes::{Author, TRIGGER_TIME};
-use crate::{term, values, visible};
+use crate::{owner, term, values, visible};
 
 /// The largest file that an agent can read. A larger one fills its context and helps nobody.
 const MAX_FOR_AGENT: u64 = 256 << 10;
@@ -61,8 +61,7 @@ impl Command {
                 let file = File::from_disk(&file, name.as_deref(), media_type.as_deref())
                     .with_context(|| format!("cannot use {}", file.display()))?;
                 let shown = file.to_string();
-                let author = Author { name: "command line".into(), is_owner: true, access: None };
-                Place { collection, id, field }.save(&open(&db)?, file, author)?;
+                Place { collection, id, field }.save(&open(&db)?, file, owner::author())?;
                 term::line(format_args!("saved {shown}"))?;
             }
             Self::Get { db, collection, id, field, to } => {

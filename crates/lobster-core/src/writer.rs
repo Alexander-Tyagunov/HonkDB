@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use lobster_store::{Bytes, Direction, Error as StoreError, Feature, WriteTxn};
+use lobster_store::{Bytes, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
 
 use crate::ages::Ages;
@@ -30,7 +30,7 @@ pub(crate) const COMPACT_INDEXES: bool = true;
 const MAX_INDEX_CHANGES: usize = 1 << 16;
 
 /// Keys of an index, with `true` to add the key and `false` to remove it.
-type KeyChanges = Vec<(Vec<u8>, bool)>;
+pub(crate) type KeyChanges = Vec<(Vec<u8>, bool)>;
 
 /// For names of `json` fields: the value as the client wrote it, without spaces between its parts. A
 /// parser rounds some numbers, and the text has all their digits. It must be the same value as in the
@@ -48,8 +48,10 @@ pub struct Writer<'s> {
     pub(crate) txn: WriteTxn<'s>,
     pub(crate) catalog: Catalog,
     pub(crate) schema_changed: bool,
-    /// The schema changed after the last look at all records.
+    /// The schema changed after the last look at its formulas.
     pub(crate) must_check_all: bool,
+    /// The collections whose records can break a check or a computed field after a change of the schema.
+    pub(crate) must_read: BTreeSet<usize>,
     /// The next free id of each collection that this transaction used.
     next_ids: BTreeMap<usize, u64>,
     /// For a collection and a field, or a group of fields: the keys to add and to remove, in the order of the changes.
@@ -84,6 +86,7 @@ impl<'s> Writer<'s> {
             catalog,
             schema_changed: false,
             must_check_all: false,
+            must_read: BTreeSet::new(),
             next_ids: BTreeMap::new(),
             index_changes: BTreeMap::new(),
             doubts: BTreeSet::new(),
@@ -127,22 +130,20 @@ impl<'s> Writer<'s> {
             return Ok(());
         }
         check_indexable(&target.fields[f].clone().indexed())?;
-
-        let mut entries = Vec::new();
-        let records = self.txn.tree(&target.records_tree())?;
-        let mut range = records.range(&[], None, Direction::Forward)?;
-        while let Some(entry) = range.next_entry()? {
-            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
-            let bytes = entry.value()?;
-            let value = Choices::decode(Reader::new(&bytes, 0).nth(f)?, &target.fields[f].ty)?;
-            check_index_text(field, &value)?;
-            entries.push((keys::index(&value, id), true));
-        }
-        self.index_changes.insert((c, f), entries);
-        self.write_index(c, f)?;
+        self.build_index(c, f)?;
         self.catalog.collections[c].fields[f].indexed = true;
         self.change_schema();
         Ok(())
+    }
+
+    /// Fills the empty index of a field from the records.
+    pub(crate) fn build_index(&mut self, c: usize, f: usize) -> Result<()> {
+        self.fill_index(c, f, |collection, id, bytes| {
+            let field = &collection.fields[f];
+            let value = Choices::decode(Reader::new(bytes, 0).nth(f)?, &field.ty)?;
+            check_index_text(&field.name, &value)?;
+            Ok(Some(keys::index(&value, id)))
+        })
     }
 
     /// Adds a record. Without an id, it gets the next free id. Returns the id.

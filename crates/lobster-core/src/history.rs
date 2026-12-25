@@ -404,6 +404,10 @@ impl Writer<'_> {
             let error = "a trigger failed, so this change cannot be saved";
             return Err(InputError::new(error).into());
         }
+        if self.change.work.is_partial() {
+            let error = "a change stopped before its end, so it cannot be saved";
+            return Err(InputError::new(error).into());
+        }
         while let Some(c) = self.change.runs.keys().next().copied() {
             self.write_run(c)?;
         }

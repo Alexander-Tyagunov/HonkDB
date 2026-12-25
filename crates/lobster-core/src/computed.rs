@@ -87,6 +87,7 @@ impl Writer<'_> {
             self.txn.use_feature(Feature::Computed)?;
         }
         self.catalog.collections[c] = new;
+        self.must_read.insert(c);
         self.change_schema();
         Ok(())
     }

@@ -219,6 +219,7 @@ impl Writer<'_> {
         let tree = self.txn.tree(SCHEMA_TREE)?;
         let mut range = tree.range(&start, end.as_deref(), Direction::Forward)?;
         while let Some(entry) = range.next_entry()? {
+            self.change.work.step(entry.key().len())?;
             old.push(entry.key().to_vec());
         }
         for key in old {
@@ -238,6 +239,7 @@ impl Writer<'_> {
         let mut range = records.range(&[], None, Direction::Forward)?;
         while let Some(entry) = range.next_entry()? {
             let bytes = entry.value()?;
+            self.change.work.step(bytes.len())?;
             if let Value::Str(text) = Reader::new(&bytes, 0).nth(f)?
                 && let Some((period, number)) = template.read(&text)
             {

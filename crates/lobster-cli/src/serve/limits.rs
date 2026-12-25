@@ -7,6 +7,7 @@ use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 
 use lobster_core::MAX_FILE;
+use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::guard::Bucket;
@@ -151,7 +152,28 @@ pub struct User {
     own: [Arc<Semaphore>; KINDS],
     /// For [`Growing::rest`], one for requests and one for files. The third is for a load.
     turns: [Arc<Semaphore>; 3],
+    /// The only place for a change of the schema or an undo, also for a dry run.
+    pub schema_turn: Turn,
     bucket: Mutex<Bucket>,
+}
+
+/// One place for work that all other writers wait for.
+#[derive(Clone)]
+pub struct Turn(Arc<Semaphore>);
+
+impl Default for Turn {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(1)))
+    }
+}
+
+impl Turn {
+    /// Waits for the place, but not for long. Call it only on a thread of the runtime that can block.
+    pub fn wait(&self) -> Option<OwnedSemaphorePermit> {
+        let place = Arc::clone(&self.0).acquire_owned();
+        let place = async { tokio::time::timeout(WAIT, place).await };
+        Handle::current().block_on(place).ok()?.ok()
+    }
 }
 
 pub struct Limits {
@@ -295,7 +317,8 @@ impl Limits {
         let bucket = Bucket::new(self.burst(), Instant::now());
         let own = std::array::from_fn(|i| Arc::new(Semaphore::new(self.rooms[i].share)));
         let turns = std::array::from_fn(|_| Arc::new(Semaphore::new(1)));
-        let user = Arc::new(User { is_admin, own, turns, bucket: Mutex::new(bucket) });
+        let (schema_turn, bucket) = (Turn::default(), Mutex::new(bucket));
+        let user = Arc::new(User { is_admin, own, turns, schema_turn, bucket });
         users.insert(hash.to_owned(), Arc::clone(&user));
         user
     }

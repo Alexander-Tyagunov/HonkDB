@@ -301,6 +301,34 @@ fn the_owner_sets_changes_and_removes_a_trigger() {
 }
 
 #[test]
+fn the_owner_changes_the_schema_with_a_file() {
+    let dir = directory("schema");
+    fs::write(dir.join("notes.csv"), "text,size\na,1\nb,2\n").unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    lobster(&dir, &["import", "a.lobster", "notes.csv", "--into", "notes"]);
+    let apply = ["schema", "apply", "a.lobster", "--file", "changes.json"];
+    assert!(refused(&dir, &apply).contains("cannot read changes.json"));
+    let index = r#"{"op": "create_index", "collection": "notes", "field": "text"}"#;
+    let before = lobster(&dir, &["describe", "a.lobster"]);
+    for (wrong, expected) in [
+        ("{".to_owned(), "has no correct changes"),
+        (r#"{"changes": [], "changes": []}"#.to_owned(), "has no correct changes"),
+        (r#"{"changes": [{"op": "none"}]}"#.to_owned(), "has no correct changes"),
+        // The first change is correct, but nothing of the file is saved.
+        (format!(r#"{{"changes": [{index}, {}]}}"#, index.replace("text", "none")), "none"),
+    ] {
+        fs::write(dir.join("changes.json"), &wrong).unwrap();
+        let error = refused(&dir, &apply);
+        assert!(error.contains(expected), "{wrong}: {error}");
+        assert_eq!(lobster(&dir, &["describe", "a.lobster"]), before, "{wrong}");
+    }
+    fs::write(dir.join("changes.json"), format!(r#"{{"changes": [{index}]}}"#)).unwrap();
+    let answer: Value = serde_json::from_str(&lobster(&dir, &apply)).unwrap();
+    assert_eq!(answer["committed"], true);
+    assert_ne!(lobster(&dir, &["describe", "a.lobster"]), before);
+}
+
+#[test]
 fn the_owner_sets_tries_and_removes_a_scheduled_action() {
     let dir = directory("schedule");
     fs::write(dir.join("notes.csv"), "text,size\na,1\nb,2\n").unwrap();

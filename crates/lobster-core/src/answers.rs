@@ -344,6 +344,7 @@ impl Writer<'_> {
         let answers = self.txn.tree(ANSWERS_TREE)?;
         let mut range = answers.range(&[], None, Direction::Forward)?;
         while let Some(found) = range.next_entry()? {
+            self.change.work.tick()?;
             let mut entry = Entry::read(&found.value()?)?;
             if entry.answer.has_one_of(&purged) {
                 entry.answer.keep_only(|of, id| Ok(!purged.contains(&(of, id))))?;

@@ -202,6 +202,8 @@ impl Writer<'_> {
         if self.catalog.zone.is_some() {
             self.txn.use_feature(Feature::TimeZone)?;
         }
+        // A timestamp can have another day now.
+        self.must_read.extend(0..self.catalog.collections.len());
         self.change_schema();
         Ok(())
     }

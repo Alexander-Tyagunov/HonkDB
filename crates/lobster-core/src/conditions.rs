@@ -117,11 +117,13 @@ impl Writer<'_> {
             return Ok(());
         }
         self.catalog.collections[c] = new;
+        self.must_read.insert(c);
         self.change_schema();
         self.use_rules(c)
     }
 
-    /// Makes the commit write the schema.
+    /// Makes the commit write the schema. When the change can give a formula another value for the same
+    /// record, also add the collection to `must_read`.
     pub(crate) fn change_schema(&mut self) {
         self.schema_changed = true;
         self.must_check_all = true;
@@ -185,12 +187,14 @@ impl Writer<'_> {
         Err(if has_empty { error.hint(hint) } else { error }.into())
     }
 
-    /// After a change of the schema, reads all records of the collections with checks or computed
-    /// fields. A new order of choices, for example, can change the result of a check.
+    /// After a change of the schema, looks at all formulas, and reads the records of the collections
+    /// where one can have another value now. A new order of choices, for example, can change the
+    /// result of a check.
     pub(crate) fn check_all_conditions(&mut self) -> Result<()> {
         if !std::mem::take(&mut self.must_check_all) {
             return Ok(());
         }
+        let must_read = std::mem::take(&mut self.must_read);
         self.catalog.plans()?;
         self.catalog.check_roles()?;
         for c in 0..self.catalog.collections.len() {
@@ -201,6 +205,10 @@ impl Writer<'_> {
                 continue;
             }
             self.load_formulas(c)?;
+            // A formula uses only fields of its own record.
+            if !must_read.contains(&c) {
+                continue;
+            }
             let conditions = &self.formulas[&c].checks;
             let collection = &self.catalog.collections[c];
             let records = self.txn.tree(&collection.records_tree())?;
@@ -209,6 +217,7 @@ impl Writer<'_> {
             while let Some(entry) = range.next_entry()? {
                 let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
                 let bytes = entry.value()?;
+                self.change.work.step(bytes.len())?;
                 let mut reader = Reader::new(&bytes, 0);
                 let fields = collection.fields.iter();
                 let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));

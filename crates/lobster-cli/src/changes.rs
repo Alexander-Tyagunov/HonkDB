@@ -7,6 +7,8 @@ mod repeat;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use lobster_core::{
@@ -33,7 +35,7 @@ pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 /// writers wait. A record counts each time. It is far more than the bytes of a request, so only many
 /// changes of large records come near it.
 pub const MAX_WORK: u64 = 128 << 20;
-/// No new change of a request starts after this time.
+/// No new change of a request starts after this time, and a change of many records stops.
 const MAX_TIME: Duration = Duration::from_secs(30);
 /// The error about `"expected": null`.
 pub const NULL_EXPECTED: &str =
@@ -47,6 +49,8 @@ pub struct Author {
     pub is_owner: bool,
     /// The role that limits the changes to some records.
     pub access: Option<Access>,
+    /// A long change stops soon after one of these is `true`.
+    pub stops: Vec<Arc<AtomicBool>>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +65,8 @@ pub struct Changes {
     /// The JSON that these changes come from, see [`Changes::with_text`].
     #[serde(skip)]
     text: Option<Box<dyn AsRef<[u8]> + Send>>,
+    #[serde(skip)]
+    has_no_limits: bool,
 }
 
 #[derive(Deserialize)]
@@ -427,6 +433,21 @@ impl Changes {
         self
     }
 
+    /// Lets the changes read and write any number of records, for as long as they need. It is only for
+    /// the owner at the computer of the file, because all other writers wait.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn without_limits(mut self) -> Self {
+        self.has_no_limits = true;
+        self
+    }
+
+    /// Returns `true` when one of the changes can read or write all records of a collection. A client
+    /// can run only one such request at a time.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn needs_turn(&self) -> bool {
+        self.changes.iter().any(|change| !change.is_for_records())
+    }
+
     /// Returns `true` when the changes need no place for new data.
     #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn only_remove(&self) -> bool {
@@ -484,6 +505,8 @@ impl Changes {
             let mut lines = Lines::within(form.max);
             let mut encoder = Encoder::new(writer.catalog(), form);
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
+                // An undo can touch very many records.
+                writer.check_stop()?;
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
                 let old = if is_old { before.full_record(collection, *id)? } else { None };
@@ -515,6 +538,9 @@ impl Changes {
     fn apply(&self, writer: &mut Writer<'_>, author: &Author, form: Form) -> Result<Saved> {
         let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
         run.is_dry = self.dry_run;
+        if self.has_no_limits {
+            writer.limit_work(u64::MAX, None);
+        }
         self.run_all(run, writer)
     }
 
@@ -575,6 +601,7 @@ impl<'a> Run<'a> {
         }
         writer.limit_triggers(TRIGGER_TIME);
         writer.limit_work(MAX_WORK, Some(MAX_TIME));
+        writer.stop_when(&author.stops);
         Ok(Self { author, form, is_dry: false, saved: Saved::default(), has_begun: false })
     }
 
@@ -621,7 +648,8 @@ impl<'a> Run<'a> {
         own: &[String],
         texts: &JsonTexts,
     ) -> Result<Option<u64>> {
-        // The first change always runs, because nobody can split it.
+        // The first change always starts, because nobody can split it. A change of the schema and an
+        // undo look at the limits themselves, for each record.
         if std::mem::replace(&mut self.has_begun, true) {
             writer.check_work().map_err(|error| at(error, i))?;
         }

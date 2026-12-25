@@ -118,7 +118,9 @@ impl Writer<'_> {
         let mut range = records.range(&[], None, Direction::Forward)?;
         let (mut count, mut ids) = (0, Vec::new());
         while let Some(entry) = range.next_entry()? {
-            if !Reader::new(&entry.value()?, 0).nth(f)?.fits(&new.ty) {
+            let bytes = entry.value()?;
+            self.change.work.step(bytes.len())?;
+            if !Reader::new(&bytes, 0).nth(f)?.fits(&new.ty) {
                 count += 1;
                 if ids.len() < SHOWN {
                     ids.push(keys::id_of(entry.key()).ok_or_else(damaged_schema)?);
@@ -135,6 +137,7 @@ impl Writer<'_> {
         )?;
         // The records and the index have decimals already.
         self.catalog.collections[c].fields[f] = new;
+        self.must_read.insert(c);
         self.change_schema();
         Ok(self.txn.use_feature(Feature::Money)?)
     }
