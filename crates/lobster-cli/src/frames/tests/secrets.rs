@@ -7,7 +7,9 @@ use super::super::passes::{
     MOST_PASSES, MOST_SESSIONS, PASS_TIME, Passes, QUIET_TIME, SESSION_TIME, Swap, Use,
 };
 use super::super::prepared::Prepared;
+use super::super::{Command, Place, run_after};
 use super::*;
+use crate::web::user::check_users;
 
 fn definition() -> Definition {
     let text = prepared("Orders", &bars()).to_string();
@@ -217,6 +219,33 @@ async fn a_key_is_only_good_at_the_private_socket() {
         let answer = frames.raw_socket(&request(method, path, &host, &head, &body)).await;
         assert_eq!(answer.status, status, "{method} {path} {host}");
     }
+}
+
+#[test]
+fn root_hears_it_before_the_program_opens_anything() {
+    let dir = new_dir();
+    let folder = dir.join("frames");
+    let place = || Place { folder: Some(folder.clone()) };
+    let (id, name) = (|| "1".repeat(32), || "chart".to_owned());
+    let commands = [
+        Command::Start { port: 7710, place: place() },
+        Command::Publish { name: name(), from: Origin::default(), place: place() },
+        Command::List { place: place() },
+        Command::Test { id: id(), place: place() },
+        Command::Change { id: id(), name: name(), from: Origin::default(), place: place() },
+        Command::Stop { id: id(), place: place() },
+        Command::ReplaceKey { id: id(), place: place() },
+    ];
+    // The real, the effective and the saved user.
+    for (i, command) in commands.into_iter().enumerate() {
+        let mut users = [501; 3];
+        users[i % 3] = 0;
+        let error = run_after(|| check_users(&users), command).unwrap_err();
+        assert_eq!(error.to_string(), "Don't run this command as root. Start it as a normal user.");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    }
+    run_after(|| check_users(&[501; 3]), Command::List { place: place() }).unwrap();
+    assert!(folder.is_dir(), "a normal user gets to the folder");
 }
 
 #[tokio::test(flavor = "multi_thread")]

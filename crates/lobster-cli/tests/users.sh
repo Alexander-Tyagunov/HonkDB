@@ -9,8 +9,8 @@
 # At the end, the containers and the temporary folder with the program are gone.
 #
 # This cannot show a file or a port that a start as root opens for a moment and closes again. The test
-# `root_hears_it_before_the_program_opens_anything` shows for `lobster web` that the look at the user
-# comes first.
+# `root_hears_it_before_the_program_opens_anything` shows for `lobster web` and for `lobster frames`
+# that the look at the user comes first.
 set -eu
 
 fail() {
@@ -45,6 +45,7 @@ make_traps() {
 start_web="web traps/shop.lobster --socket traps/run --tls-cert traps/cert --tls-key traps/key"
 add_account="web-account add traps/shop.lobster anna --from traps/password"
 list_accounts="web-account list traps/shop.lobster"
+start_frames="frames start --folder traps/frames"
 
 # Everything that a start could leave: names, times and sizes of files, and open sockets.
 look() {
@@ -57,18 +58,18 @@ look() {
 as_root() {
     make_traps
     look >before
-    for command in "$start_web" "$add_account" "$list_accounts"; do
+    for command in "$start_web" "$add_account" "$list_accounts" "$start_frames"; do
         code=0
         # shellcheck disable=SC2086
         timeout 10 ./lobster $command >output 2>&1 </dev/null || code=$?
         test "$code" = 1 || fail "$command as root ended with $code"
-        grep -qF "Don't run the web app as root. Start it as a normal user." output ||
+        grep -qF "Don't run this command as root. Start it as a normal user." output ||
             fail "$command: $(cat output)"
     done
     look >after
     cmp before after || fail "a start as root left something"
     reads_nothing 70 env
-    echo "ok: root cannot start the web app, and its file process reads nothing"
+    echo "ok: root cannot start the web app or the frames, and its file process reads nothing"
 }
 
 # with_right RIGHT MASK

@@ -11,6 +11,8 @@ else, export it as a web page or as a picture.
 
 ## Publish a frame
 
+Use a normal user for all commands here. `lobster frames` refuses to run as root.
+
 1. Make a role that can only read what the chart needs, and a token for this one frame. The token must have a last day,
    which is also the last day of the frame:
 

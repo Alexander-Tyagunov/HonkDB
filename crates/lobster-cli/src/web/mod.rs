@@ -41,7 +41,7 @@ mod throttle;
 mod transfer;
 mod upload;
 pub(crate) mod upstream;
-mod user;
+pub(crate) mod user;
 mod wanted;
 
 use std::io::{self, Write};

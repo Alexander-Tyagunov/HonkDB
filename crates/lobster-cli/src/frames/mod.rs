@@ -42,6 +42,7 @@ use crate::term::line;
 use crate::web::listen;
 use crate::web::memory::Memory;
 use crate::web::ports::Ports;
+use crate::web::user;
 use api::App;
 use commands::Origin;
 use definition::Folder;
@@ -130,6 +131,12 @@ pub enum Command {
 }
 
 pub fn run(command: Command) -> Result<()> {
+    run_after(user::check_start, command)
+}
+
+/// The look at the user comes before all others, so root opens no file and no port.
+fn run_after(check_user: impl FnOnce() -> Result<()>, command: Command) -> Result<()> {
+    check_user()?;
     let ask = &mut commands::ask_terminal;
     let downloads = home().ok().map(|home| home.join("Downloads"));
     let downloads = downloads.as_deref();

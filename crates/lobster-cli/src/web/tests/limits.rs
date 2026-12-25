@@ -45,7 +45,7 @@ fn root_cannot_start_the_web_app() {
         let mut users = [501; 4];
         users[place] = 0;
         let error = check_users(&users).unwrap_err().to_string();
-        assert_eq!(error, "Don't run the web app as root. Start it as a normal user.");
+        assert_eq!(error, "Don't run this command as root. Start it as a normal user.");
         let process = Process { users: users.to_vec(), has_rights: false };
         assert_eq!(check_process_of(Some(process)), Err(Stop::Root), "{users:?}");
     }
@@ -68,7 +68,7 @@ fn root_hears_it_before_the_program_opens_anything() {
     };
     let is_refused = |result: anyhow::Result<()>| {
         let error = format!("{:#}", result.unwrap_err());
-        error == "Don't run the web app as root. Start it as a normal user."
+        error == "Don't run this command as root. Start it as a normal user."
     };
     // The first address is open to other computers, and the second one needs the certificate.
     for listen in ["0.0.0.0:7700", "127.0.0.1:0"] {

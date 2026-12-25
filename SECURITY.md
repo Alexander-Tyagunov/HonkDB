@@ -279,7 +279,8 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 
 - **It works only on the same computer.** It listens on `127.0.0.1` and `[::1]` and has no option for another address. It
   uses the name `frames.localhost`, which no other program of LobsterDB uses, because browsers share cookies between the
-  ports of one name. `Host` must be exactly this name and the port. It does not start on Windows.
+  ports of one name. `Host` must be exactly this name and the port. It does not start on Windows. Each of its commands
+  refuses to run as root before it opens a file or a port.
 - **Only a command on this computer publishes, changes or stops a frame.** There is no address for administration. The
   apps only write a file with the settings. The command does not trust this file: it checks each value, refuses a title
   with hidden characters, shows what other people will see, and asks at a real terminal. The file and the command have no
