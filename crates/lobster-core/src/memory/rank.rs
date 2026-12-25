@@ -1,0 +1,205 @@
+//! Finds the notes that fit some words best.
+//!
+//! The rank is BM25 (Robertson and Zaragoza, 2009) with the parameters k1 = 0.9 and b = 0.4, and with
+//! an IDF that is never negative, because a memory can have very few notes. It reads all notes that the
+//! client can see, and keeps no index. So a rank never depends on a note that the client cannot see:
+//! statistics over hidden texts would tell about them.
+//!
+//! Two words also fit when only their ends are different, such as `refund` and `refunds`. This needs no
+//! rules for a language. `docs/memory.md` has the measurements for these choices.
+
+/// The most different words of a question. More of them cost time and find nothing new.
+pub(super) const MAX_WORDS: usize = 32;
+/// The most bytes of a word. The rest of a longer one does not count.
+const MAX_WORD: usize = 64;
+const K1: f32 = 0.9;
+const B: f32 = 0.4;
+/// How much a word counts that has only the same start.
+const SAME_START: f32 = 0.8;
+/// The shortest start that two different words can share.
+const MIN_START: usize = 4;
+
+/// Words that nearly each question has. Only a question loses them, and only when it has others.
+const COMMON: &[&str] = &[
+    "a", "about", "an", "and", "are", "as", "at", "be", "by", "can", "did", "do", "does", "for",
+    "from", "had", "has", "have", "he", "her", "his", "how", "i", "in", "is", "it", "its", "me",
+    "my", "of", "on", "or", "our", "she", "should", "that", "the", "their", "them", "there",
+    "they", "this", "to", "us", "was", "we", "were", "what", "when", "where", "which", "who",
+    "whom", "whose", "why", "will", "with", "you", "your", "s",
+];
+
+/// Scripts that write no spaces between words. Each two neighbours are a word there.
+fn has_no_spaces(c: char) -> bool {
+    matches!(u32::from(c), 0x0e00..=0x0eff | 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
+        | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x3ffff)
+}
+
+/// Gives each word of a text in small letters to `use_word`.
+pub(super) fn words(text: &str, mut use_word: impl FnMut(&str)) {
+    let mut word = String::with_capacity(MAX_WORD);
+    let mut before = None;
+    for c in text.chars().chain([' ']) {
+        let is_part = c.is_alphanumeric();
+        let is_dense = is_part && has_no_spaces(c);
+        if is_part && !is_dense {
+            if word.len() < MAX_WORD {
+                word.extend(c.to_lowercase());
+            }
+        } else if !word.is_empty() {
+            use_word(&word);
+            word.clear();
+        }
+        if is_dense {
+            word.extend(before);
+            word.push(c);
+            use_word(&word);
+            word.clear();
+        }
+        before = is_dense.then_some(c);
+    }
+}
+
+/// The different words of a question.
+pub(super) fn question(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    words(text, |word| {
+        if !found.iter().any(|other| other == word) {
+            found.push(word.to_owned());
+        }
+    });
+    if found.iter().any(|word| !COMMON.contains(&word.as_str())) {
+        found.retain(|word| !COMMON.contains(&word.as_str()));
+    }
+    found.truncate(MAX_WORDS);
+    found
+}
+
+/// How well two words fit, from 0 to 1.
+fn fit(asked: &str, found: &str) -> f32 {
+    let (a, b) = (asked.as_bytes(), found.as_bytes());
+    // Most words end here.
+    if a.first() != b.first() {
+        return 0.0;
+    }
+    if a == b {
+        return 1.0;
+    }
+    let same = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
+    let has_same_start = same >= MIN_START && same + 2 >= short && same * 10 >= long * 6;
+    // Two numbers with the same start are different numbers.
+    let is_number = |word: &[u8]| word.iter().any(u8::is_ascii_digit);
+    if has_same_start && !is_number(a) && !is_number(b) { SAME_START } else { 0.0 }
+}
+
+/// What the rank needs from one note.
+struct Seen<T> {
+    note: T,
+    /// How often it has each word of the question.
+    counts: Vec<f32>,
+    length: f32,
+}
+
+/// Collects notes, and then sorts the ones that fit.
+pub(super) struct Rank<T> {
+    question: Vec<String>,
+    seen: Vec<Seen<T>>,
+    notes: usize,
+    length: f64,
+}
+
+impl<T> Rank<T> {
+    pub(super) fn new(question: Vec<String>) -> Self {
+        Self { question, seen: Vec::new(), notes: 0, length: 0.0 }
+    }
+
+    /// Adds a note. Each part of its text has a weight.
+    pub(super) fn add(&mut self, parts: &[(&str, f32)], note: impl FnOnce() -> T) {
+        let mut counts = vec![0.0; self.question.len()];
+        let mut length = 0.0;
+        for (text, weight) in parts {
+            words(text, |word| {
+                length += weight;
+                for (count, asked) in counts.iter_mut().zip(&self.question) {
+                    *count += weight * fit(asked, word);
+                }
+            });
+        }
+        self.notes += 1;
+        self.length += f64::from(length);
+        if counts.iter().any(|count| *count > 0.0) {
+            self.seen.push(Seen { note: note(), counts, length });
+        }
+    }
+
+    /// The notes that have a word of the question, the best one first. `tie` sorts two equal ones.
+    pub(super) fn sorted<K: Ord>(self, tie: impl Fn(&T) -> K) -> Vec<T> {
+        let notes = self.notes as f32;
+        let average = (self.length / self.notes.max(1) as f64).max(1.0) as f32;
+        let weights: Vec<f32> = (0..self.question.len())
+            .map(|i| {
+                let with = self.seen.iter().filter(|seen| seen.counts[i] > 0.0).count() as f32;
+                (1.0 + (notes - with + 0.5) / (with + 0.5)).ln()
+            })
+            .collect();
+        let score = |seen: &Seen<T>| -> f32 {
+            let limit = K1 * (1.0 - B + B * seen.length / average);
+            seen.counts.iter().zip(&weights).map(|(n, weight)| weight * n / (n + limit)).sum()
+        };
+        let mut scored: Vec<_> =
+            self.seen.into_iter().map(|seen| (score(&seen), seen.note)).collect();
+        scored.sort_by(|(a, first), (b, second)| {
+            b.total_cmp(a).then_with(|| tie(second).cmp(&tie(first)))
+        });
+        scored.into_iter().map(|(_, note)| note).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all(text: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        words(text, |word| found.push(word.to_owned()));
+        found
+    }
+
+    #[test]
+    fn a_text_becomes_words() {
+        assert_eq!(all("Order_total is 24.50, OK?"), ["order", "total", "is", "24", "50", "ok"]);
+        assert_eq!(all("Größe ÉTÉ"), ["größe", "été"]);
+        assert_eq!(all("東京都 is"), ["東", "東京", "京都", "is"]);
+        assert!(all("").is_empty() && all("-- !").is_empty());
+        assert!(all(&"x".repeat(9000))[0].len() <= MAX_WORD + 4);
+    }
+
+    #[test]
+    fn only_a_question_with_other_words_loses_the_common_ones() {
+        assert_eq!(question("What is the refund refund rule?"), ["refund", "rule"]);
+        assert_eq!(question("who are you"), ["who", "are", "you"]);
+    }
+
+    #[test]
+    fn words_with_other_ends_fit() {
+        for (a, b) in [("refund", "refunds"), ("shipping", "shipped"), ("rechnung", "rechnungen")] {
+            assert!(fit(a, b) > 0.0 && fit(b, a) > 0.0, "{a} {b}");
+        }
+        for (a, b) in
+            [("order", "ordinary"), ("cat", "cats2"), ("2025", "2026"), ("10001", "10002")]
+        {
+            assert!(fit(a, b) == 0.0, "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn a_rare_word_counts_more_than_a_frequent_one() {
+        let mut rank = Rank::new(question("customer iban"));
+        for i in 0..20 {
+            let text =
+                if i == 7 { "the iban is on file" } else { "customer customer prefers mail" };
+            rank.add(&[(text, 1.0)], || i);
+        }
+        assert_eq!(rank.sorted(|i| *i)[0], 7);
+    }
+}

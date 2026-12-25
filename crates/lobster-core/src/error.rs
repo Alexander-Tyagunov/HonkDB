@@ -45,6 +45,8 @@ pub enum ErrorCode {
     CheckFailed,
     /// A record does not have the values any more that the client read.
     RecordChanged,
+    /// The memory has another note with this topic, see [`crate::NewNote::replaces`].
+    NoteExists,
     /// The client has no right to do this.
     NotAllowed,
     /// The query needs too much memory.
@@ -83,6 +85,7 @@ impl ErrorCode {
             Self::BrokenLink => "broken_link",
             Self::CheckFailed => "check_failed",
             Self::RecordChanged => "record_changed",
+            Self::NoteExists => "note_exists",
             Self::NotAllowed => "not_allowed",
             Self::QueryTooLarge => "query_too_large",
             Self::QueryTimeout => "query_timeout",

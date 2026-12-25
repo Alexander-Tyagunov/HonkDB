@@ -193,6 +193,7 @@ impl<'s> Writer<'s> {
     ) -> Result<u64> {
         let c = self.writable(collection)?;
         self.note_touched(c);
+        self.check_note(c, None, Some(values))?;
         if id.is_some() {
             self.refuse_id()?;
         }
@@ -280,6 +281,7 @@ impl<'s> Writer<'s> {
         for (f, value) in changes {
             new[*f] = value.clone().into_owned();
         }
+        self.check_note(c, Some(&old), Some(&new))?;
         let target = &self.catalog.collections[c];
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
@@ -316,6 +318,7 @@ impl<'s> Writer<'s> {
         self.note_touched(c);
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
+        self.check_note(c, Some(&old), None)?;
         numbers::check_delete(&self.catalog.collections[c], id, &old)?;
         self.keep(c, id, Some(&old), false)?;
         self.txn.delete(&self.catalog.collections[c].records_tree(), &keys::record(id))?;
@@ -449,6 +452,9 @@ impl<'s> Writer<'s> {
     pub(crate) fn end_change(&mut self) -> Result<()> {
         self.check_limits()?;
         self.check_roles_are_kept()?;
+        if self.change.schema {
+            self.catalog.check_memory()?;
+        }
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;

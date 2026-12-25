@@ -129,6 +129,9 @@ pub struct Collection {
     /// The old names of its fields. It is there in each collection after the first rename in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) retired: Option<Vec<Retired>>,
+    /// It has the notes of people and agents, see [`crate::Writer::create_memory`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory: bool,
 }
 
 impl Collection {
@@ -143,6 +146,7 @@ impl Collection {
             together: Vec::new(),
             triggers: Vec::new(),
             retired: None,
+            memory: false,
         }
     }
 
@@ -264,6 +268,7 @@ impl Catalog {
         // First, because each pattern needs time to build.
         self.check_patterns()?;
         self.validate_retired()?;
+        self.check_memory()?;
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;
@@ -324,6 +329,7 @@ impl Catalog {
             together: Vec::new(),
             triggers: Vec::new(),
             retired: self.retired.as_ref().map(|_| Vec::new()),
+            memory: false,
         };
         collection.validate()?;
         if is_one_of(name, &SQL_WORDS) {

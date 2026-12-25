@@ -131,6 +131,7 @@ fn has_same_formulas(
         // The groups and the triggers are only for writes.
         together: _,
         triggers: _,
+        memory: _,
         // No formula can use an old name.
         retired: _,
     } = old;

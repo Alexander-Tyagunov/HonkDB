@@ -69,10 +69,13 @@ pub struct Access {
 /// What a client can do, with the types checked.
 #[derive(Debug)]
 pub(crate) struct Limits {
-    role: String,
+    pub(crate) role: String,
     rule: String,
     /// The schema that the client can see.
     pub(crate) catalog: Arc<Catalog>,
+    /// The memory, when the role can read it. It is not in the schema of the client, because its notes
+    /// can name what the role hides. Only the operations of the memory leave these out.
+    pub(crate) memory: Option<Collection>,
     /// By the number of the collection. Another collection can have its name later.
     grants: BTreeMap<u32, Granted>,
 }
@@ -107,7 +110,9 @@ impl Limits {
     }
 
     fn can_write(&self, name: &str) -> std::result::Result<(), InputError> {
-        if self.can_write_number(self.catalog.collection(name)?.number) {
+        let memory = self.memory.as_ref().filter(|memory| memory.name == name);
+        let of = memory.map_or_else(|| self.catalog.collection(name), Ok)?;
+        if self.can_write_number(of.number) {
             return Ok(());
         }
         Err(InputError::new(format!("the role '{}' cannot write {name}", self.role))
@@ -257,10 +262,12 @@ impl Catalog {
     pub(crate) fn limits(&self, access: &Access) -> std::result::Result<Limits, InputError> {
         let (role, grants) = self.rights(access)?;
         // Triggers, scheduled actions and roles name other collections and what is in them.
-        let seen = self.collections.iter().filter(|c| grants.contains_key(&c.number));
+        let is_seen = |c: &&Collection| grants.contains_key(&c.number);
         // The old names can be of collections that the client cannot see.
         let without =
             |c: &Collection| Collection { triggers: Vec::new(), retired: None, ..c.clone() };
+        let memory = self.memory().filter(is_seen).map(without);
+        let seen = self.collections.iter().filter(|c| is_seen(c) && !c.memory);
         let collections = seen.map(without).collect();
         let catalog = Catalog {
             collections,
@@ -271,7 +278,7 @@ impl Catalog {
             ..self.clone()
         };
         let Role { name, rule } = role.clone();
-        Ok(Limits { role: name, rule, catalog: Arc::new(catalog), grants })
+        Ok(Limits { role: name, rule, catalog: Arc::new(catalog), memory, grants })
     }
 
     /// The role of a client and its rights. This is the only way to them, so a role that does not work

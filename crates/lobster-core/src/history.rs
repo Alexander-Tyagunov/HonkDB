@@ -137,6 +137,8 @@ pub(crate) struct OpenChange {
     pub(crate) undoes: Option<u64>,
     /// An undo gives a record a state of the history now, so its values are not new.
     pub(crate) gives_back: bool,
+    /// An operation of the memory writes now, so a note is not a normal record.
+    pub(crate) writes_note: bool,
     pub(crate) triggers: Triggers,
     pub(crate) rule_time: RuleTime,
     pub(crate) work: ChangeWork,
@@ -175,6 +177,13 @@ pub(crate) struct OpenChange {
     pub(crate) log: Option<Log>,
     /// For a collection: the first id and the number of ids of the run that still grows.
     pub(crate) runs: BTreeMap<usize, (u64, u64)>,
+}
+
+impl OpenChange {
+    /// The name of the token or of the program.
+    pub(crate) fn author(&self) -> Option<&str> {
+        self.by.as_deref()
+    }
 }
 
 /// A time in the file is a number.

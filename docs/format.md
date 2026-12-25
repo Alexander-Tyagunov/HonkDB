@@ -54,6 +54,7 @@ would lose the last commit.
 | `schedules` | writes at planned times |
 | `roles` | which records a client can read and write |
 | `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
+| `memory` | one collection has the notes of people and agents, see [the memory](#the-memory) |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
 | `patterns` | `matches` in a rule: a check, a default, a computed field, a trigger, a scheduled action or a role |
 | `changed_schema` | the old names of fields and collections, see [old names](#old-names) |
@@ -308,6 +309,15 @@ such as `renamed customers.phone to customers.mobile`. A member without a value 
 The state after a change is the state before the next change of the record, or the record of today.
 A commit removes the changes that are too old, at most 1000 states in one commit. Changes before the
 first one in `schema` can still have states, which no program shows.
+
+### The memory
+
+`"memory": true` in the schema marks the collection with the notes, see [Memory](memory.md). There is at most one, and it needs the feature `memory`, because an older
+program would let each client write who wrote a note. Its fields are always these, in this order: `topic`, `text`, `also`, `about`, `space`,
+`source`, `pinned`, `until`, `by`, `role`, `version`, `created` and `updated`. A file with other fields, or with checks, triggers or computed fields there, does not open.
+
+`about` is the number of a collection, as in the names of the trees, and not its name. A note with a number that no collection has is not in
+an answer. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.
 
 ### Saved answers
 
