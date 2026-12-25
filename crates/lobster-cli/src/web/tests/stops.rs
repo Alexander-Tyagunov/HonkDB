@@ -234,9 +234,8 @@ async fn an_upload_ends_with_its_session() {
 async fn a_file_on_its_way_ends_with_its_session() {
     // No connection of this system keeps so much between the two programs.
     const SIZE: usize = 24 << 20;
-    let (web, _) = record_files::start().await;
-    let bo = web.sign_in("bo").await;
-    assert_eq!(web.put(&bo, &record_files::scan(1), "a.bin", &vec![7; SIZE]).await.status, 200);
+    let (web, anna) = record_files::start().await;
+    assert_eq!(web.put(&anna, &record_files::scan(1), "a.bin", &vec![7; SIZE]).await.status, 200);
     for is_sign_out in [false, true] {
         let anna = web.sign_in("anna").await;
         let head = format!("Origin: {}\r\n{}", web.origin(), anna.head());
