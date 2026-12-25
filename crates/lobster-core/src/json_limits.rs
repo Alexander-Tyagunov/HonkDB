@@ -19,15 +19,23 @@ const MAX_DIGITS: usize = 1000;
 ///
 /// A value that stays the same is not checked: an earlier version could save it, and it must not stop a
 /// change of another field.
+///
+/// `is_checked` tells for a position that [`check`] saw this value a moment ago, when the writer read it
+/// from JSON. A long text would only cost the same time again.
 pub(crate) fn check_new(
     fields: &[Field],
     old: Option<&[Value<'_>]>,
     new: &[Value<'_>],
+    is_checked: impl Fn(usize) -> bool,
 ) -> Result<(), InputError> {
     for (f, (field, value)) in fields.iter().zip(new).enumerate() {
         if let Value::Json(text) = value
             && old.is_none_or(|old| old.get(f) != Some(value))
         {
+            if is_checked(f) {
+                debug_assert!(check(text).is_ok(), "nobody checked '{}'", field.name);
+                continue;
+            }
             check(text).map_err(|error| error.context(format!("field '{}'", field.name)))?;
         }
     }
@@ -175,6 +183,9 @@ mod tests {
         let trigger = Trigger { name: "copy".into(), rule };
         db.change(move |w| w.set_triggers("notes", vec![trigger.clone()])).unwrap();
         refuse(update(1, Value::Int(1)));
+        // The values of a request are checked already, but not the ones of the trigger that it starts.
+        let request = serde_json::json!({ "n": 1 });
+        refuse(db.change(move |w| w.update_json("notes", 1, request.as_object().unwrap())));
         db.change(|w| w.set_triggers("notes", Vec::new())).unwrap();
         update(1, Value::Int(2)).unwrap();
         undo(last()).unwrap();

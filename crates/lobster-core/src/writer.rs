@@ -165,6 +165,18 @@ impl<'s> Writer<'s> {
         id: Option<u64>,
         values: &[Value<'_>],
     ) -> Result<u64> {
+        self.insert_values(collection, id, values, &[])
+    }
+
+    /// The same. `is_checked` has `true` for each value that [`Writer::fields_from_json`] made, because
+    /// that looked at the limits of `json` values already. Without an entry, a value gets the check here.
+    fn insert_values(
+        &mut self,
+        collection: &str,
+        id: Option<u64>,
+        values: &[Value<'_>],
+        is_checked: &[bool],
+    ) -> Result<u64> {
         let c = self.writable(collection)?;
         if id.is_some() {
             self.refuse_id()?;
@@ -192,7 +204,8 @@ impl<'s> Writer<'s> {
         }
         check_values(&self.catalog.collections[c], values)?;
         if !self.change.gives_back {
-            json_limits::check_new(&self.catalog.collections[c].fields, None, values)?;
+            let is_checked = |f: usize| is_checked.get(f) == Some(&true);
+            json_limits::check_new(&self.catalog.collections[c].fields, None, values, is_checked)?;
         }
         self.check_new(c, id, None, values)?;
         self.check_conditions(c, id, values)?;
@@ -232,6 +245,18 @@ impl<'s> Writer<'s> {
         id: u64,
         changes: &[(usize, Value<'_>)],
     ) -> Result<()> {
+        self.update_values(collection, id, changes, false)
+    }
+
+    /// The same. `is_checked` is only `true` when all changes come from [`Writer::fields_from_json`],
+    /// because that looked at the limits of `json` values already.
+    fn update_values(
+        &mut self,
+        collection: &str,
+        id: u64,
+        changes: &[(usize, Value<'_>)],
+        is_checked: bool,
+    ) -> Result<()> {
         let c = self.writable(collection)?;
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
@@ -243,7 +268,7 @@ impl<'s> Writer<'s> {
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
         if !self.change.gives_back {
-            json_limits::check_new(&target.fields, Some(&old), &new)?;
+            json_limits::check_new(&target.fields, Some(&old), &new, |_| is_checked)?;
         }
         self.check_new(c, id, Some(&old), &new)?;
         self.check_conditions(c, id, &new)?;
@@ -286,6 +311,8 @@ impl<'s> Writer<'s> {
         self.fire(c, On::Delete, id, Some(&old), None)
     }
 
+    /// Reads the fields of a JSON object. [`Value::from_sent`] and [`Value::from_json`] refuse a `json`
+    /// value outside its limits, so the writer does not look at these values again.
     fn fields_from_json<'j>(
         &self,
         collection: &'j Collection,
@@ -344,7 +371,8 @@ impl<'s> Writer<'s> {
             is_given[f] = true;
         }
         self.calculate_defaults(collection, &mut values, |f| is_given[f])?;
-        self.insert(collection, id_from_json(object)?, &values)
+        // A default did not come from the caller, so it gets the check of the writer.
+        self.insert_values(collection, id_from_json(object)?, &values, &is_given)
     }
 
     /// Changes the fields of a record that are in the JSON object.
@@ -369,7 +397,8 @@ impl<'s> Writer<'s> {
             return Err(InputError::new("the id of a record cannot change").into());
         }
         let zone = self.catalog.zone()?;
-        self.update(collection, id, &self.fields_from_json(&target, object, texts, zone)?)
+        let changes = self.fields_from_json(&target, object, texts, zone)?;
+        self.update_values(collection, id, &changes, true)
     }
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
