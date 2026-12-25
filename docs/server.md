@@ -24,6 +24,8 @@ client, write the literal address, such as `127.0.0.1`.
 While the server runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the running
 requests first.
 
+Run the server as an ordinary user that owns only the database folder. As `root`, it starts with a warning.
+
 ### A socket and no port
 
 On Linux and macOS, the server can use a Unix socket:
@@ -280,7 +282,11 @@ too. [LobsterQuery](lobsterquery.md#earlier-data) has the rules.
 
 `{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
 Send it with `dry_run` first to see them. An undo follows all rules, and you can undo it too. It fails
-when a later change touched one of the records, or when the change also changed the schema.
+when a later change touched one of the records. The schema always stays as it is, see
+[Change a collection](fields.md#change-a-collection).
+
+An undo can need more memory than the write that it takes back. When the server answers `write_too_large`, nothing was saved. Then
+stop the server and run `lobster undo shop.lobster 1841`, which does not have this limit. [Limits](limits.md#a-large-undo) has an example.
 
 Only a token with the role `admin`, or the owner of the file, can remove a part of the history:
 

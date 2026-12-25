@@ -62,6 +62,10 @@ The session is a random cookie as in the OWASP Session Management Cheat Sheet. T
    its memory and sends it in the header `X-Lobster-Proof`. The server stores only the SHA-256 of both.
 3. After a reload, the memory is empty. The page gets a challenge of 256 random bits, signs it, and gets a new proof.
 
+All tabs share one place for the key, so each page also keeps the key of its session in memory. It renews the session
+with this key, and stores it again after each yes of the server. The key leaves the memory with the session. A page that
+starts without a session removes no key, because another tab can be in the middle of a sign-in.
+
 The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
 time, for 30 seconds, in one session.
 
@@ -75,6 +79,10 @@ of the cookie. It is not a secret and gives no access. The page sends it back in
 - `/api/resume` gives no new proof to a page that names another session. A page that starts has no data and names none.
 - `/api/challenge` answers with the value of the cookie. When this is another one, the page removes its data at once and
   starts again. It does not repeat its last request.
+- When somebody signs in while a page still asks for the last session, the page drops these answers and goes on with the
+  new session. After a sign-out in another tab, it asks for a sign-in.
+- When another tab reports a sign-in or an end while a page signs in, the page asks `/api/challenge` before it stores its key
+  and shows data. When the cookie has another session by then, the page goes on with that one.
 
 | DPoP, RFC 9449 | Here | Reason |
 | --- | --- | --- |
@@ -129,14 +137,15 @@ token, and gives the same answer for each reason. The question does not count as
   sleep, the page thus asks one time before it removes an edit.
 - When 30 minutes without a use or 12 hours are over, the data leaves the page without a question. `/api/me` gives the age
   of the session, so a page that loaded again also knows the 12 hours.
-- The message at an end names the open edits in two groups. "Not saved" is for an edit that never went out, or that the
-  server refused. "Perhaps saved" is for a change without a clear answer, because the answer does not reach the page any more.
+- The message at an end has fixed texts and numbers, and no name of a record, a chart or a file. It counts the edits that
+  never went out, or that the server refused, as not saved. It counts the changes without a clear answer separately, because
+  the answer does not reach the page any more, and it tells about an import that stopped after its first step.
 - When the file of an export has arrived, the page asks one more time, and gives the file to the browser only after a yes to
   this question and without a cover. Until then, the file has no address. It waits for at most 5 minutes, also when the server
-  says yes in this time. When the data leaves the page first, the file goes too, and the message names it under "Not exported".
+  says yes in this time. When the data leaves the page first, the file goes too, and the message counts it as not exported.
 
-After the end by time, the page keeps the place of the person for the next sign-in: the name of the screen and the
-collection, and the text of the filter or query. No page shows it. It is for one account, and not for one name. `/api/me` gives
+After the end by time, the page keeps the place of the person for the next sign-in: only the name of the screen and the
+collection. The text of a filter or query is gone. No page shows the place. It is for one account, and not for one name. `/api/me` gives
 the SHA-256 of `lobster web account id v1`, a zero byte and the version of the account. The version is random, it is not the
 salt, and it is new for each account and each password. The page deletes the place after 12 hours.
 
@@ -156,7 +165,7 @@ server ends it, because its browser cannot use it any more. The answer has the c
 ## When the server is gone
 
 After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
-says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. The data leaves the page when
+says that LobsterDB stopped, counts the edits that are not saved, and never asks for a password. The data leaves the page when
 the person leaves the tab or the time of the session is over. It leaves at once when another program answers, or when the
 connection breaks after more than one second. A browser does not tell a page why a connection failed, so the page takes a
 failure within one second as a port without a program.

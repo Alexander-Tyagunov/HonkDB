@@ -116,11 +116,14 @@ disk yet.
 
 Each tree is a B+tree. After the header, a tree page has a sorted array of u16 slots.
 Each slot gives the position of a cell. Cells grow from the end of the page.
+The engine writes a page with zeros in all bytes that it does not use, and a backup has zeros there too. A page from an
+earlier version can have other bytes there, and `garbage` counts the ones between the cells. A program must ignore them.
 
 - Leaf cell: key length u16, value length u32, key, value. When the top bit of the
   value length is set, the value is a u64 page number of an overflow chain.
 - Branch cell: key length u16, child page u64, number of keys below the child u48, key. The key
-  is the lower limit of the child. The first key of a branch is not used.
+  is the lower limit of the child. The first key of a branch is not used. A lower limit can be a part of a value that no
+  record has any more, until `lobster upgrade` writes each key into a new file. A backup copies it.
 
 All pages of one tree have the same layout. In layout 0, which version 1 uses, a branch cell does not
 have the number of keys.

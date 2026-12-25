@@ -48,8 +48,14 @@ use `dry_run`, but its effect on existing records is not in the answer.
 **Roles can use the field at once.** A [role](server.md#tokens) permits a collection with all its fields. So a dry run shows which roles can read and
 write the new field, and the real request then needs `"roles_can_use": true`. Put values that a role must not see in their own collection.
 
-An `as of` time before the change shows null in the new field. An undo of the change itself is refused, because an undo does not remove a field. An
-undo of an older delete brings the record back with null in the new field, and it fails when the field is `required`.
+An `as of` time before the change shows null in the new field. An undo never removes a field:
+
+- An undo of the change itself is refused when it has only the new fields and their fill. The error says that the schema changed.
+- A request can also add a field and change records. An undo then gives the records their earlier values. The field stays, and the dry run and the
+  answer say so with `"schema_kept": true`.
+- An undo of an older delete brings the record back with null in the new field. It fails when the field is `required`.
+- A record that comes back has no [automatic number](#automatic-numbers) when the field is newer than its delete. An undo never gives a number a second
+  time.
 
 A field, a computed field or a collection cannot have the name `true`, `false`, `null` or `not`, with capital letters or without. A link cannot have
 the name `old` or `new`. A database that has such a name already still opens.
@@ -93,7 +99,8 @@ If a record has a value without a place in the list, nothing changes, and the er
 
 `"auto": "INV-{year}-{0000}"` gives each new record of a string field the next number, and the answer shows it. The
 numbers start again each year, or each month with `{month}`. A write that fails leaves no gap. Nobody can write or
-change a number, and a record that has one cannot be deleted.
+change a number, and a record that has one cannot be deleted. A record without a number can be, and an undo of that delete
+brings it back without one. If its text in this field is from before the numbers, the undo is refused.
 
 `set_numbers` starts this for an existing field, after the highest number in its records:
 

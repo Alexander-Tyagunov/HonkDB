@@ -343,7 +343,59 @@ fn an_undo_of_a_delete_fails_when_the_new_field_is_required() {
     let error = test.db.change_alone(|w| w.undo(deleted).map(drop)).unwrap_err();
     let (code, message) = input(error);
     assert_eq!(code, ErrorCode::Required);
-    assert!(message.contains("age"), "{message}");
+    assert!(message.contains("age") && message.contains("the schema changed"), "{message}");
+}
+
+#[test]
+fn an_undo_tells_that_a_new_field_stays() {
+    let test = shop("add-undo-mixed");
+    let renamed = object(json!({ "name": "Eve" }));
+    let update = |w: &mut Writer<'_>| w.update_json("customers", 1, &renamed);
+    test.db.change_alone(update).unwrap();
+    let only_records = last(&test);
+    assert!(!test.db.change_alone(|w| w.undo(only_records)).unwrap().keeps_schema);
+
+    test.db
+        .change_alone(|w| {
+            w.add_fields("customers", vec![field("age", "int")], &Map::new())?;
+            w.update_json("customers", 1, &object(json!({ "name": "Eve", "age": 5 })))
+        })
+        .unwrap();
+    let mixed = last(&test);
+    let undone = test.db.change_alone(|w| w.undo(mixed)).unwrap();
+    assert!(undone.keeps_schema);
+    assert_eq!(undone.records, [("customers".to_owned(), 1)]);
+    assert_eq!(test.rows("customers | where id = 1"), r#"[[1,"Ada",null]]"#);
+    test.db.check().unwrap();
+
+    // With the record first, its earlier state is from before the field.
+    test.db
+        .change_alone(|w| {
+            w.update_json("customers", 2, &renamed)?;
+            w.add_fields("customers", vec![field("size", "int")], &Map::new()).map(drop)
+        })
+        .unwrap();
+    let (_, message) = input(test.db.change_alone(|w| w.undo(last(&test))).unwrap_err());
+    assert!(message.contains("changed the schema"), "{message}");
+}
+
+/// A deleted record cannot take a number that another record has now.
+#[test]
+fn an_undo_of_a_delete_never_uses_a_number_again() {
+    let test = shop("add-undo-number");
+    let sixth = object(json!({ "name": "C-6" }));
+    test.db.change_alone(|w| w.update_json("customers", 2, &sixth)).unwrap();
+    let seventh = insert(&test, "customers", json!({ "name": "C-7" })).unwrap();
+    test.db.change_alone(|w| w.delete("customers", seventh)).unwrap();
+    let deleted = last(&test);
+    // The numbers go on after the highest one of the records, so the next record gets the deleted text.
+    test.db.change_alone(|w| w.set_numbers("customers", "name", Some("C-{0}"))).unwrap();
+    insert(&test, "customers", json!({})).unwrap();
+    assert_eq!(test.rows("customers | where name = \"C-7\" | select id"), "[[5]]");
+    let (_, message) = input(test.db.change_alone(|w| w.undo(deleted)).unwrap_err());
+    assert!(message.contains("automatically"), "{message}");
+    assert_eq!(test.rows("customers | where name = \"C-7\" | select id"), "[[5]]");
+    test.db.check().unwrap();
 }
 
 #[test]

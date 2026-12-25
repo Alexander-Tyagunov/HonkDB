@@ -5,6 +5,7 @@
 //! Each request has a new random value, and the answer must repeat it. So one person never gets the
 //! answer to a request of another one, also when a connection has one answer too many.
 
+use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -20,7 +21,7 @@ use super::chunks::Chunks;
 use super::identity::{Server, Stream};
 use super::memory::{Full, Memory};
 use super::secret::ServerToken;
-use crate::files::{FILE_NAME, Place, encode};
+use crate::files::{FILE_EXPECTED, FILE_NAME, Place, encode};
 use crate::serve::limits::MAX_RESPONSE;
 use crate::token::{hex, random};
 
@@ -41,13 +42,20 @@ const MOST_IDLE: usize = 16;
 pub enum Call {
     Describe,
     Query,
-    Write,
+    /// Explains a pattern, and counts the values that fit.
+    Pattern,
+    /// With `is_dry`, the server only checks the changes.
+    Write {
+        is_dry: bool,
+    },
     History,
     /// The limits of the server, and the rights of the token.
     Info,
     Schema,
     /// Many records in one transaction, as lines of JSON.
-    Load,
+    Load {
+        is_dry: bool,
+    },
     /// All rows of a query. Only [`Upstream::open`] can read its answer.
     Export,
     /// The two calls of [`Upstream::file`] and [`Upstream::save_file`].
@@ -60,9 +68,17 @@ struct Head<'h> {
     call: Call,
     /// The place of a file, when the call has one. It is not in an error or in the log.
     place: Option<&'h Place>,
-    /// The name of a new file.
-    name: Option<&'h str>,
+    new: Option<NewFile<'h>>,
     token: &'h ServerToken,
+}
+
+/// A new file, without its content.
+#[derive(Clone, Copy)]
+pub struct NewFile<'f> {
+    pub name: &'f str,
+    /// The SHA-256 of the file that it replaces, or `None` when there must be no file. The server
+    /// compares it in the transaction of the save.
+    pub replaces: Option<&'f str>,
 }
 
 impl Call {
@@ -70,11 +86,12 @@ impl Call {
         match self {
             Self::Describe => ("GET", "/v1/describe"),
             Self::Query => ("POST", "/v1/query"),
-            Self::Write => ("POST", "/v1/write"),
+            Self::Pattern => ("POST", "/v1/pattern"),
+            Self::Write { .. } => ("POST", "/v1/write"),
             Self::History => ("POST", "/v1/history"),
             Self::Info => ("GET", "/v1/info"),
             Self::Schema => ("GET", "/v1/schema"),
-            Self::Load => ("POST", "/v1/load"),
+            Self::Load { .. } => ("POST", "/v1/load"),
             Self::Export => ("POST", "/v1/export"),
             // The place comes after these.
             Self::GetFile => ("GET", "/v1/file"),
@@ -84,12 +101,18 @@ impl Call {
 
     /// Nobody may send it two times on its own.
     pub fn is_write(self) -> bool {
-        matches!(self, Self::Write | Self::Load | Self::PutFile)
+        matches!(self, Self::Write { .. } | Self::Load { .. } | Self::PutFile)
+    }
+
+    /// The server can have saved something when its answer does not arrive.
+    fn can_save(self) -> bool {
+        self.is_write()
+            && !matches!(self, Self::Write { is_dry: true } | Self::Load { is_dry: true })
     }
 
     fn kind(self) -> &'static str {
         match self {
-            Self::Load => "application/x-ndjson",
+            Self::Load { .. } => "application/x-ndjson",
             // The server then uses the ending of the name, and nobody has to believe a browser.
             Self::PutFile => "application/octet-stream",
             _ => "application/json",
@@ -102,7 +125,17 @@ impl Call {
     }
 
     fn time(self) -> Duration {
-        if self == Self::Load { LOAD_TIME } else { ANSWER_TIME }
+        if matches!(self, Self::Load { .. }) { LOAD_TIME } else { ANSWER_TIME }
+    }
+}
+
+/// The error of a change that went out without a complete answer. Nobody knows if the server saved it.
+#[derive(Debug)]
+pub struct NoAnswer;
+
+impl fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the answer to a change did not arrive")
     }
 }
 
@@ -151,7 +184,7 @@ impl Upstream {
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call, place: None, name: None, token };
+        let head = Head { call, place: None, new: None, token };
         self.send_with(&head, body, memory, may_go).await
     }
 
@@ -163,20 +196,20 @@ impl Upstream {
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call: Call::GetFile, place: Some(place), name: None, token };
+        let head = Head { call: Call::GetFile, place: Some(place), new: None, token };
         self.send_with(&head, b"", memory, may_go).await
     }
 
-    /// Saves a file with this name in a record that exists.
+    /// Saves a file in a record that exists.
     pub async fn save_file(
         &self,
-        (place, name): (&Place, &str),
+        (place, new): (&Place, NewFile<'_>),
         token: &ServerToken,
         content: &[u8],
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call: Call::PutFile, place: Some(place), name: Some(name), token };
+        let head = Head { call: Call::PutFile, place: Some(place), new: Some(new), token };
         self.send_with(&head, content, memory, may_go).await
     }
 
@@ -195,7 +228,10 @@ impl Upstream {
         {
             return Ok(answer);
         }
-        self.exchange(self.connect().await?, head, body, memory, may_go).await
+        // Without a connection, nothing went out, so this error is not a missing answer.
+        let stream = self.connect().await?;
+        let answer = self.exchange(stream, head, body, memory, may_go).await;
+        if head.call.can_save() { answer.context(NoAnswer) } else { answer }
     }
 
     /// Starts an export. The connection ends together with the result, and then the server stops too.
@@ -212,7 +248,7 @@ impl Upstream {
         }
         let work = async {
             let check = hex(&random::<16>()?);
-            let head = Head { call: Call::Export, place: None, name: None, token };
+            let head = Head { call: Call::Export, place: None, new: None, token };
             self.write(&mut stream, &head, &check, body).await?;
             let (head, rest) = read_head(&mut stream, &check, MOST).await?;
             match head.length {
@@ -239,16 +275,25 @@ impl Upstream {
         body: &[u8],
     ) -> Result<()> {
         let (method, path) = head.call.address();
-        // Both are encoded, so no text of a person can end the line.
-        let path = head.place.map_or_else(|| path.to_owned(), Place::address);
-        let name = head.name.map(|name| format!("{FILE_NAME}: {}\r\n", encode(name)));
+        // Both are encoded, and the hash has only hex digits, so no text of a person can end the line.
+        let mut path = head.place.map_or_else(|| path.to_owned(), Place::address);
+        let mut more = String::new();
+        if let Some(NewFile { name, replaces }) = head.new {
+            more = format!("{FILE_NAME}: {}\r\n", encode(name));
+            if let Some(hash) = replaces {
+                path += "&expected=sha256";
+                more += &format!("{FILE_EXPECTED}: {hash}\r\n");
+            } else {
+                path += "&expected=null";
+            }
+        }
         let head = Zeroizing::new(format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
              Lobster-Request-Check: {check}\r\nContent-Type: {}\r\n{}Content-Length: {}\r\n\r\n",
             self.server.host(),
             head.token.expose(),
             head.call.kind(),
-            name.unwrap_or_default(),
+            more,
             body.len()
         ));
         stream.write_all(head.as_bytes()).await?;

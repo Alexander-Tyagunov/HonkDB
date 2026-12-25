@@ -15,12 +15,14 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::{Child, Command};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::api::{broken, not_valid};
-use super::files::{NO_LIMITS, Work};
+use super::files::Work;
+use super::limits::Stop;
 use super::memory::Memory;
 use super::route::{Reply, Step};
 use crate::names;
@@ -36,6 +38,9 @@ const READ_MEMORY: usize = 128 << 20;
 /// The processes at one time. Each one can need a processor and much memory.
 const PROCESSES: usize = 2;
 const WAIT: Duration = Duration::from_secs(10);
+/// A person who cancels and starts again can be here before the server sees the end of the first
+/// request.
+const PERSON_WAIT: Duration = Duration::from_secs(1);
 /// The clock for one process.
 const PROCESS_TIME: Duration = Duration::from_secs(90);
 /// The first line of an upload. It can have a recipe.
@@ -76,8 +81,7 @@ pub struct Turns {
 
 /// The place of one person. A person has at most one, so nobody can take the places of the others.
 pub struct Turn {
-    name: String,
-    people: Arc<Mutex<HashSet<String>>>,
+    _person: Person,
     place: Option<OwnedSemaphorePermit>,
 }
 
@@ -88,16 +92,27 @@ impl Turn {
     }
 }
 
-impl Drop for Turn {
+/// The name of a person in [`Turns::people`].
+struct Person {
+    name: String,
+    people: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Drop for Person {
     fn drop(&mut self) {
         self.people.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.name);
     }
 }
 
-/// A process that ends together with this value.
+/// A process that ends together with this value. Its place is free only when the system has removed
+/// the process.
 pub struct Running {
-    pub child: Child,
-    _place: OwnedSemaphorePermit,
+    pub input: Option<ChildStdin>,
+    output: Option<ChildStdout>,
+    errors: Option<ChildStderr>,
+    end: JoinHandle<io::Result<ExitStatus>>,
+    /// The end of this value stops the process.
+    _stop: oneshot::Sender<()>,
 }
 
 impl Files {
@@ -127,18 +142,20 @@ impl Files {
         }
         command.stdin(input).stdout(output).stderr(Stdio::piped()).kill_on_drop(true);
         let child = command.spawn();
-        let child =
+        let mut child =
             child.map_err(|error| broken(&format!("cannot start the file process: {error}")))?;
-        Ok(Running { child, _place: place })
+        let (input, output, errors) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let (stop, stopped) = oneshot::channel();
+        let end = tokio::spawn(keep(child, place, stopped));
+        Ok(Running { input, output, errors, end, _stop: stop })
     }
 
     /// Runs the process on a file with a job, and returns what it wrote. An answer with more than
     /// `most` bytes ends the process.
     pub async fn read(&self, file: File, most: usize) -> Step<Vec<u8>> {
         let mut running = self.start(Work::Read, file.into(), Stdio::piped()).await?;
-        let (Some(output), Some(errors)) =
-            (running.child.stdout.take(), running.child.stderr.take())
-        else {
+        let (Some(output), Some(errors)) = (running.output.take(), running.errors.take()) else {
             return Err(broken("the file process has no output"));
         };
         let work = async {
@@ -149,9 +166,9 @@ impl Files {
             if output.len() > most {
                 return Ok((None, errors?, output));
             }
-            io::Result::Ok((Some(running.child.wait().await?), errors?, output))
+            io::Result::Ok((Some(running.status().await?), errors?, output))
         };
-        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow())?;
+        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow(Work::Read))?;
         let (status, errors, output) =
             done.map_err(|error| broken(&format!("the file process stopped: {error}")))?;
         let Some(status) = status else {
@@ -177,30 +194,62 @@ impl Turns {
     }
 
     pub async fn enter(&self, name: &str) -> Step<Turn> {
+        // The person comes first, so a second request of one person takes no place while it waits.
+        let end = Instant::now() + PERSON_WAIT;
+        let person = loop {
+            if let Some(person) = self.person(name) {
+                break person;
+            }
+            if Instant::now() >= end {
+                let message = "Another file of this account is still on its way. Wait for it.";
+                return Err(Reply::error(StatusCode::CONFLICT, message));
+            }
+            sleep(Duration::from_millis(20)).await;
+        };
         let place = timeout(WAIT, Arc::clone(&self.places).acquire_owned()).await;
         let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
+        Ok(Turn { _person: person, place: Some(place) })
+    }
+
+    fn person(&self, name: &str) -> Option<Person> {
         let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
-        if !people.insert(name.to_owned()) {
-            let message = "Another file of this account is still on its way. Wait for it.";
-            return Err(Reply::error(StatusCode::CONFLICT, message));
-        }
-        Ok(Turn { name: name.to_owned(), people: Arc::clone(&self.people), place: Some(place) })
+        let is_new = people.insert(name.to_owned());
+        is_new.then(|| Person { name: name.to_owned(), people: Arc::clone(&self.people) })
     }
 }
 
 impl Running {
     /// Waits for the end after the caller closed the input.
     pub async fn end(mut self) -> Step<()> {
-        let Some(errors) = self.child.stderr.take() else {
+        let Some(errors) = self.errors.take() else {
             return Err(broken("the file process has no output"));
         };
         let work =
-            async { io::Result::Ok((take(errors, MOST_ERROR).await?, self.child.wait().await?)) };
-        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow())?;
+            async { io::Result::Ok((take(errors, MOST_ERROR).await?, self.status().await?)) };
+        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow(Work::Write))?;
         let (errors, status) =
             done.map_err(|error| broken(&format!("the file process stopped: {error}")))?;
         check(Work::Write, status, &errors)
     }
+
+    async fn status(&mut self) -> io::Result<ExitStatus> {
+        (&mut self.end).await.map_err(io::Error::other)?
+    }
+}
+
+/// Holds the place of a process until the system has removed it. The process ends by itself, or when
+/// `stopped` says that nobody needs it any more.
+async fn keep(
+    mut child: Child,
+    _place: OwnedSemaphorePermit,
+    stopped: oneshot::Receiver<()>,
+) -> io::Result<ExitStatus> {
+    tokio::select! {
+        status = child.wait() => return status,
+        _ = stopped => {}
+    }
+    child.kill().await?;
+    child.wait().await
 }
 
 async fn take(from: impl AsyncRead + Unpin, most: u64) -> io::Result<Vec<u8>> {
@@ -209,8 +258,30 @@ async fn take(from: impl AsyncRead + Unpin, most: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn too_slow() -> Reply {
-    with_hint("The file needs too much time.", "Split it into smaller files.")
+/// The file is good, so the person must not look for a fault in it.
+fn too_slow(work: Work) -> Reply {
+    match work {
+        Work::Read => with_hint(
+            "It took too long to read this file.",
+            "Use a smaller file, or a file with fewer columns.",
+        ),
+        Work::Write => with_hint(
+            "It took too long to write the file.",
+            "Export fewer records or fewer columns with a query.",
+        ),
+    }
+}
+
+/// The system stopped the process at the limit for the processor, see [`super::limits`].
+#[cfg(unix)]
+fn is_too_slow(status: ExitStatus) -> bool {
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    signal == Some(rustix::process::Signal::XCPU.as_raw())
+}
+
+#[cfg(not(unix))]
+fn is_too_slow(_: ExitStatus) -> bool {
+    false
 }
 
 /// An error about the content of a file.
@@ -232,8 +303,12 @@ fn check(work: Work, status: ExitStatus, errors: &[u8]) -> Step<()> {
     if status.success() {
         return Ok(());
     }
-    if status.code() == Some(NO_LIMITS.into()) {
-        return Err(broken("the file process stopped, because the system gave it no limits"));
+    if let Some(stop) = Stop::of(status.code()) {
+        return Err(broken(&format!("the file process read nothing: {}", stop.reason())));
+    }
+    if is_too_slow(status) {
+        crate::log::error("the file process needed too much time of the processor");
+        return Err(too_slow(work));
     }
     match serde_json::from_slice::<Explained>(errors) {
         Ok(error) => Err(with_hint(&error.message, error.hint.as_deref().unwrap_or_default())),

@@ -78,7 +78,7 @@ impl Changes {
             Ok(match found {
                 None => {
                     let mut saved = self.count_time(|| self.run_all(run, writer))?;
-                    let defaults = saved.defaults_json(writer.catalog(), form)?;
+                    let defaults = saved.defaults_json(writer.catalog(), form)? + &self.note();
                     writer.keep_answer(&key, now, saved.answer.clone())?;
                     Once::New(saved.json(&defaults, form, has_role))
                 }
@@ -88,6 +88,7 @@ impl Changes {
                     if answer.had_defaults {
                         json.push_str(r#","defaults_complete":false"#);
                     }
+                    json.push_str(&self.note());
                     json.push('}');
                     Once::Repeated(json)
                 }

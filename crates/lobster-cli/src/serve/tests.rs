@@ -1004,6 +1004,17 @@ async fn a_stop_finishes_the_running_request_and_takes_no_new_one() {
     server.stop().await;
 }
 
+#[cfg(unix)]
+#[test]
+fn only_root_gets_the_warning_about_root() {
+    let expected = "lobster serve is running as root. Run it as an ordinary user that owns only the \
+                    database folder.";
+    assert_eq!(super::root_warning(0), Some(expected));
+    for user in [1, 501, 1000, u32::MAX] {
+        assert_eq!(super::root_warning(user), None, "{user}");
+    }
+}
+
 /// The server of these tests has one thread, so one call that waits on it stops all others.
 async fn assert_reads_work(server: &Server) {
     let query = json!({ "query": "items | agg n = count()" }).to_string();

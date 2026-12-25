@@ -8,7 +8,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const KIB: usize = 1 << 10;
 /// A request waits for its place. After this time, it gets "busy".
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 /// Answers up to this size need no place. With all connections, they are 6 MiB.
 const SMALL: usize = 16 << 10;
 
