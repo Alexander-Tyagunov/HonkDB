@@ -44,6 +44,9 @@ function clear() {
   });
 }
 
+/** The browser keeps the last text that a pattern fits, for example a query. After this, it is an empty one. */
+const forgetMatch = () => void /^/.test("");
+
 /** Replaces everything on the page. */
 function put(element) {
   clear();
@@ -54,8 +57,9 @@ function put(element) {
   // A screen that failed to stop can leave the name of its edit here.
   unsaved.clear();
   openExports.clear();
-  // The browser keeps the last text that a pattern fits, for example a query. Now this is an empty one.
-  /^/.test("");
+  forgetMatch();
+  // An answer that came just before the end can still go through its last steps.
+  setTimeout(forgetMatch);
   dispatchEvent(new CustomEvent("lobster-cleared"));
   app.replaceChildren(element);
 }
@@ -312,9 +316,12 @@ async function leave() {
 }
 
 /** The reason of an error on a page without data. The web server writes the texts of these answers. In
- * another one, a text of the database server can repeat a name or a value. */
-const reason = ({ status, message }) => ([undefined, 0, 401, 429, 500, 502, 503].includes(status)
-  ? message : "The server refused the request.");
+ * another one, a text of the database server can repeat a name or a value. An error without a status is
+ * from the browser, and it can quote an answer that the page cannot read. */
+function reason({ status, message }) {
+  if (status === undefined) return "This page had an error. Try again.";
+  return [0, 401, 429, 500, 502, 503].includes(status) ? message : "The server refused the request.";
+}
 
 /** Goes on with the session of this browser, or asks for a sign-in. `ended` is the message after a
  * session whose time is over. Only then, the same account can come back to its place. */

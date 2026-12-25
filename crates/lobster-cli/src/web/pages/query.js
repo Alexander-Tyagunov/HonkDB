@@ -131,5 +131,6 @@ export class Query {
 
   stop() {
     this.#request?.abort();
+    this.grid.stop();
   }
 }
