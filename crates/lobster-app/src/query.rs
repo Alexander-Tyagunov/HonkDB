@@ -4,7 +4,8 @@ use std::ops::Range;
 
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{
-    Context, FontId, Frame, Key, Modifiers, RichText, Stroke, TextBuffer, TextEdit, Ui,
+    Context, EventFilter, FocusDirection, FontId, Frame, Key, Modifiers, RichText, Stroke,
+    TextBuffer, TextEdit, Ui, accesskit::Live,
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{
@@ -39,6 +40,18 @@ pub struct QueryView {
     /// The number of rows after each stage.
     counts: Vec<Option<u64>>,
     counting: Option<Task<Vec<Option<u64>>>>,
+    /// The suggestions take these keys. The last frame showed them, so a key does what the user saw.
+    keys: SuggestionKeys,
+    /// The text for which the user closed the suggestions.
+    closed: Option<String>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SuggestionKeys {
+    /// Tab fills in the first suggestion. Without a hint, Tab moves the focus.
+    tab: bool,
+    /// Escape closes the suggestions.
+    escape: bool,
 }
 
 /// Why a query failed. An input error has a position in the text.
@@ -172,6 +185,17 @@ impl QueryView {
             job.wrap.max_width = width;
             ui.fonts_mut(|fonts| fonts.layout_job(job))
         };
+        // The editor must not get these keys, because it would add a tab.
+        let (back, fill, close) = ui.input_mut(|i| {
+            let SuggestionKeys { tab, escape } = self.keys;
+            // Shift+Tab is first, because a search for Tab also finds it.
+            let back = tab && i.consume_key(Modifiers::SHIFT, Key::Tab);
+            let fill = tab && i.consume_key(Modifiers::NONE, Key::Tab);
+            (back, fill, escape && i.consume_key(Modifiers::NONE, Key::Escape))
+        });
+        if back {
+            ui.memory_mut(|m| m.move_focus(FocusDirection::Previous));
+        }
         let output = TextEdit::multiline(&mut self.text)
             .id_salt("query")
             .hint_text("orders | where total > 100 | sort -total | take 10")
@@ -187,13 +211,47 @@ impl QueryView {
             let at = at.unwrap_or(self.text.len());
             (at, suggest(&self.text[..at], snapshot.catalog()))
         });
-        let (at, words) = words.unwrap_or_default();
-        let mut chosen = None;
+        let (at, mut words) = words.unwrap_or_default();
+        if close {
+            self.closed = Some(self.text.clone());
+        } else if output.response.gained_focus() || self.closed.as_ref() != Some(&self.text) {
+            self.closed = None;
+        }
+        if self.closed.is_some() {
+            words.clear();
+        }
+        // Before the first letter each word is only a guess, and Tab must still leave the editor.
+        // In the middle of a word, the rest of that word would stay.
+        let rest = &self.text[at..];
+        let is_at_end = word_start(rest) > 0 || rest.is_empty();
+        let is_started = word_start(&self.text[..at]) < at && is_at_end;
+        let has_focus = output.response.has_focus();
+        self.keys = SuggestionKeys {
+            tab: has_focus && is_started && !words.is_empty(),
+            escape: has_focus && !words.is_empty(),
+        };
+        // Without this, egui moves the focus before the editor sees the key.
+        ui.memory_mut(|m| {
+            let SuggestionKeys { tab, escape } = self.keys;
+            let arrows =
+                EventFilter { horizontal_arrows: true, vertical_arrows: true, tab, escape };
+            m.set_focus_lock_filter(output.response.id, arrows);
+        });
+        let mut chosen = words.first().filter(|_| fill && self.keys.tab).cloned();
         // The line keeps its height without words, so that the buttons below do not move.
         ui.horizontal(|ui| {
             ui.set_min_height(ui.spacing().interact_size.y);
-            for word in words {
-                if ui.button(RichText::new(&word).monospace().size(12.5)).clicked() {
+            for (i, word) in words.into_iter().enumerate() {
+                let is_clicked = ui.button(RichText::new(&word).monospace().size(12.5)).clicked();
+                // The hint is next to the word that Tab fills in.
+                if i == 0 && self.keys.tab {
+                    let hint = ui.label(note("Press Tab to autofill", p));
+                    ui.ctx().accesskit_node_builder(hint.id, |node| {
+                        node.set_value(format!("Press Tab to autofill {word}"));
+                        node.set_live(Live::Polite);
+                    });
+                }
+                if is_clicked {
                     chosen = Some(word);
                 }
             }
