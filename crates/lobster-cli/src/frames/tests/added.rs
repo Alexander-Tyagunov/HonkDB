@@ -244,7 +244,9 @@ pub(super) fn shown(answer: &Answer) -> Json {
 }
 
 fn check_without_late(name: &str, text: &str) {
-    for late in [LATE, VALUE, "late field", "customer name", "customer.name", "newest_field"] {
+    let fields = [LATE, VALUE, "late field", "customer name", "customer.name", "newest_field"];
+    // What the server says about its own changes is not for a reader.
+    for late in fields.into_iter().chain(["schema_changes", "add_fields"]) {
         assert!(!text.contains(late), "{name}: {late} is in {text}");
     }
 }

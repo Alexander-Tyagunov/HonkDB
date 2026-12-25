@@ -185,9 +185,10 @@ struct Info {
     request_check: IgnoredAny,
     load_create: IgnoredAny,
     load_refs: IgnoredAny,
-    /// It tells which changes of the structure the server knows, and gives no right.
+    /// It tells which changes of the structure the server knows, and gives no right. An older server
+    /// does not have it, and a later one can have more texts. Another form is an error.
     #[serde(default)]
-    schema_changes: IgnoredAny,
+    schema_changes: Vec<String>,
     limits: IgnoredAny,
 }
 
@@ -444,6 +445,25 @@ mod tests {
         info["new_part"] = true.into();
         let error = ask(&info, &schema).err().unwrap().to_string();
         assert!(error.contains("update the program") && error.contains("new_part"), "{error}");
+    }
+
+    #[test]
+    fn the_kinds_of_changes_are_a_list_of_texts() {
+        // An older server does not tell them.
+        assert!(info().get("schema_changes").is_none() && ask(&info(), &schema()).is_ok());
+        let ask_with = |changes: Json| {
+            let mut info = info();
+            info["schema_changes"] = changes;
+            ask(&info, &schema())
+        };
+        for changes in [json!([]), json!(["add_fields"]), json!(["add_fields", "rename_field"])] {
+            assert!(ask_with(changes.clone()).is_ok(), "{changes}");
+        }
+        let others =
+            [Json::Null, json!(true), json!("add_fields"), json!({ "can": [] }), json!([["a"]])];
+        for changes in others {
+            assert!(ask_with(changes.clone()).is_err(), "{changes}");
+        }
     }
 
     #[test]
