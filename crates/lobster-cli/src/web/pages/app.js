@@ -133,7 +133,7 @@ addEventListener("lobster-lost", showLost);
 /** The time of the session is over, or nobody confirmed it for too long. The data goes at once. */
 addEventListener("lobster-unconfirmed", ({ detail }) => {
   if (!workspace) return uncover();
-  const lost = notSaved();
+  const lost = notSaved(true);
   clear();
   if (document.querySelector("#lost")) {
     // This page never goes on, so nobody comes back to a place.
@@ -157,7 +157,7 @@ function askAgain(message) {
     start();
   });
   putEmpty(gate(make("h1", { textContent: "LobsterDB does not answer" }),
-    make("p", { id: "error", role: "alert", textContent: message }), again));
+    make("p", { id: "error", role: "alert", textContent: allowed(message) }), again));
   again.focus();
 }
 
@@ -165,7 +165,7 @@ addEventListener("lobster-signed-out", ({ detail }) => {
   if (!workspace) return uncover();
   const { error, isByTime } = detail;
   // The data leaves the page now, so the person must know what is gone.
-  const lost = notSaved();
+  const lost = notSaved(isByTime);
   clear();
   if (isByTime) keepPlace();
   else earlier = null;
@@ -177,11 +177,13 @@ addEventListener("lobster-signed-out", ({ detail }) => {
 /** Another tab signed in or out. The data here belongs to the last session, so it goes at once. */
 addEventListener("lobster-other-tab", ({ detail }) => {
   // After a sign-out, the next person must not see where the last one was.
-  if (detail !== "expired") earlier = null;
+  if (detail !== "expired") {
+    earlier = null;
+    hideNames();
+  }
   if (!workspace) return uncover();
-  const lost = detail === "left" ? notSavedWithoutNames() : notSaved();
+  const lost = notSaved(detail === "expired");
   clear();
-  if (detail === "left") document.querySelectorAll("#lost .edits").forEach((part) => part.remove());
   if (detail === "expired") keepPlace();
   if (detail === "started") {
     putEmpty(gate(make("p", { role: "status", textContent: `Another tab signed in.${lost}` })));
@@ -206,18 +208,35 @@ function openEdits() {
   ].filter(([, , group]) => group.length);
 }
 
-function notSaved() {
-  return openEdits().map(([, text, names]) => ` ${text}: ${names.join(", ")}.`).join("");
+const WITHOUT_NAMES = {
+  unsaved: "Some of your changes were not saved.",
+  unanswered: "A save had no answer yet, so look at the data before you make the change again.",
+  unexported: "An export did not finish.",
+};
+/** The last text with names, and the same without them. */
+const told = { named: "", plain: "", isHidden: false };
+
+/** Says what is lost. A name can have the text of a query or of a file. So it is there only when nobody
+ * else can be at this browser: the time of a session is over, or the server does not confirm it. */
+function notSaved(hasNames) {
+  const edits = openEdits();
+  const plain = edits.map(([id]) => ` ${WITHOUT_NAMES[id]}`).join("");
+  if (!hasNames) return plain;
+  const named = edits.map(([, text, names]) => ` ${text}: ${names.join(", ")}.`).join("");
+  Object.assign(told, { named, plain, isHidden: false });
+  return named;
 }
 
-/** After a sign-out, somebody else can sit here, and a name can have the text of a query or of a file. */
-function notSavedWithoutNames() {
-  const texts = {
-    unsaved: "Some of your changes were not saved.",
-    unanswered: "A save had no answer yet, so look at the data before you make the change again.",
-    unexported: "An export did not finish.",
-  };
-  return openEdits().map(([id]) => ` ${texts[id]}`).join("");
+const allowed = (text) => (told.isHidden && told.named ? text.replace(told.named, () => told.plain) : text);
+
+/** Takes the names out of a message that is on the page, and out of one that still comes. */
+function hideNames() {
+  told.isHidden = true;
+  document.querySelectorAll("#lost .edits").forEach((part) => part.remove());
+  for (const part of app.querySelectorAll("[role=alert], [role=status]")) {
+    const text = allowed(part.textContent);
+    if (text !== part.textContent) part.textContent = text;
+  }
 }
 
 function showSignIn(message = "") {
@@ -229,7 +248,7 @@ function showSignIn(message = "") {
     autocomplete: "current-password",
     required: true,
   });
-  const error = make("p", { id: "error", role: "alert", textContent: message });
+  const error = make("p", { id: "error", role: "alert", textContent: allowed(message) });
   const button = make("button", { textContent: "Sign in" });
   const picture = new Scene();
   const form = make(

@@ -98,6 +98,89 @@ test("WEB-07: after a sign-out in another tab, no message has the name of a file
   await page.close();
 });
 
+/** A tab with an edit, a save without an answer and an export. Each of them has a name. */
+async function tabWithNames(context) {
+  const page = await browser.open(app.found, context);
+  await page.signIn("anna");
+  await seesRows(page);
+  await page.run(async () => {
+    const { NO_ANSWER, openExports, unsaved } = await import("/ui.js");
+    unsaved.add("The import of secret-1.csv").add(`The import of secret-2.csv (${NO_ANSWER})`);
+    openExports.add("secret-3.xlsx");
+  });
+  return page;
+}
+const names = (page) => page.run(() => document.documentElement.textContent.match(/secret-\d/g)?.length ?? 0);
+
+/** Waits until the page has this number of names, and some text again. */
+async function hasNames(page, expected, what) {
+  let found;
+  for (let i = 0; i < 200; i++) {
+    found = await names(page);
+    if (found === expected && await page.run(() => document.body.innerText.trim() !== "")) return;
+    await sleep(25);
+  }
+  assert.equal(found, expected, what);
+}
+
+test("WEB-07: a person who signs in at another tab reads no name of the work of the last one", async () => {
+  // The first tab has its data until the new person signs in.
+  const context = await browser.newContext();
+  const first = await tabWithNames(context);
+  const second = await browser.open(app.found, context);
+  await seesRows(second);
+  // A page that shows the names for a moment would have them in one of these texts.
+  await first.run(() => {
+    window.texts = "";
+    new MutationObserver(() => (window.texts += document.body.textContent)).observe(document, { childList: true, characterData: true, subtree: true });
+  });
+  const signIn = (page) => page.run(async (password) => {
+    await (await import("/session.js")).signIn("bo", password);
+  }, PASSWORD);
+  await signIn(second);
+  for (let i = 0; i < 200 && !/bo/.test(await first.text("#who").catch(() => "")); i++) await sleep(25);
+  assert.equal(await names(first), 0);
+  assert.match(await first.run(() => window.texts), /Another tab signed in\. Some of your changes were not saved\./);
+  assert.doesNotMatch(await first.run(() => window.texts), /secret/);
+  await Promise.all([first.close(), second.close()]);
+
+  // The time was over first, so the names are there until somebody signs in, or another end comes.
+  for (const next of ["started", "left", "ended"]) {
+    const context = await browser.newContext();
+    const page = await tabWithNames(context);
+    await page.run(() => new BroadcastChannel("lobster-session").postMessage("expired"));
+    await page.wait("#name");
+    await hasNames(page, 3, "after the time, the person reads what is lost");
+    if (next === "started") {
+      const other = await browser.open(app.found, context);
+      await signIn(other);
+      await hasNames(page, 0, next);
+      await other.close();
+    } else {
+      await page.run((next) => new BroadcastChannel("lobster-session").postMessage(next), next);
+      await hasNames(page, 0, next);
+    }
+    assert.match(await page.text("#error"), /^Your session ended\. Sign in again\. Some of your changes were not saved\./);
+    await page.close();
+  }
+
+  // The message comes later than the new person: the page still waits for the server.
+  const late = await tabWithNames(await browser.newContext());
+  await late.run(() => {
+    window.fetch = (_, { signal }) => new Promise((_, fail) => {
+      window.stopWaiting = () => fail(new TypeError("no connection"));
+      signal?.addEventListener("abort", () => fail(signal.reason));
+    });
+    dispatchEvent(new CustomEvent("lobster-unconfirmed", { detail: { isByTime: true } }));
+    dispatchEvent(new CustomEvent("lobster-other-tab", { detail: "started" }));
+  });
+  for (let i = 0; i < 200 && !(await late.run(() => Boolean(window.stopWaiting))); i++) await sleep(25);
+  await late.run(() => window.stopWaiting?.());
+  await sleep(300);
+  assert.equal(await names(late), 0);
+  await late.close();
+});
+
 test("WEB-07: a new password clears the other tabs at once", async () => {
   const [first, second] = await twoTabs("bo");
   await first.run(() => [...document.querySelectorAll(".foot button")].find((one) => /password/.test(one.textContent)).click());

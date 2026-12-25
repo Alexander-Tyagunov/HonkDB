@@ -395,7 +395,7 @@ test("WEB-09: the end of a session during a save says that a part can be saved",
   const page = await signIn("anna");
   await askSave(page, null);
   await expect(page, () => window.saves, 1);
-  await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+  await page.run(() => new BroadcastChannel("lobster-session").postMessage("expired"));
   await page.wait("#name");
   assert.match(await page.text("#error"), /Perhaps saved: The import of customers.csv \(its save had no answer yet, so all or a part of it can be saved\)/);
   assert.equal(await page.run(() => document.querySelectorAll("dialog, .workspace").length), 0);

@@ -173,7 +173,7 @@ test("a record without a field to compare can be deleted, and the question says 
 
 test("an edit does not get lost without a question", async () => {
   const page = await signIn("anna");
-  const id = await openNew(page, { name: "Cleo", email: "cleo@edit.test", country: "DE" });
+  await openNew(page, { name: "Cleo", email: "cleo@edit.test", country: "DE" });
   await page.type("#field-name", "Cleo Marsh");
   await page.click('[data-collection="orders"]');
   await page.wait("#leave");
@@ -189,7 +189,7 @@ test("an edit does not get lost without a question", async () => {
     await call("/api/me").catch(() => {});
   });
   await page.wait("#name");
-  assert.match(await page.text("#error"), new RegExp(`Not saved: customers ${id}\\.`));
+  assert.match(await page.text("#error"), /^Your session ended\. Sign in again\. Some of your changes were not saved\.$/);
   assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
 });
 
@@ -243,7 +243,7 @@ test("WEB-09: the end of a session during a save says that the change can be sav
       await expect(page, () => window.writes, 1);
       if (kind !== "late") await page.wait(".problem:not([hidden])");
       if (kind === "unknown") assert.match(await page.text(".problem:not([hidden])"), /can be saved/);
-      await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+      await page.run(() => new BroadcastChannel("lobster-session").postMessage("expired"));
       await page.wait("#name");
       const text = await page.text("#error");
       const label = `Perhaps saved: ${name} (its save had no answer yet, so it can be saved).`;

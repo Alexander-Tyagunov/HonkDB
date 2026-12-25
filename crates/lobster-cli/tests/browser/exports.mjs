@@ -153,7 +153,8 @@ test("WEB-09: after a change of the account, the browser gets no file", async ()
     await sleep(5100);
     assert.ok(await page.run(() => Boolean(document.querySelector(".workspace"))), "the page knows nothing yet");
     await file();
-    await isEmpty(page, ENDED);
+    // Somebody else can sit here now, so the message does not name the file.
+    await isEmpty(page, /^Your session ended\. Sign in again\. An export did not finish\.$/);
     await hasNoFile(page);
   }
 });
