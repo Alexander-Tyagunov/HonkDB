@@ -6,6 +6,7 @@ mod test_dir;
 
 use std::fs::{self, File};
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 use lobster_core::{Database, Field, Type, Value};
 use lobster_import::{Plan, Source, read_tabs};
@@ -122,10 +123,10 @@ fn a_small_excel_file_cannot_unpack_to_a_large_one() {
     assert!(error.contains("unpacks to too much data"), "{error}");
 }
 
-#[test]
-fn a_cell_that_covers_the_sheet_does_not_fill_the_memory() {
+/// Reads a workbook with this content of its one sheet.
+fn read_sheet(name: &str, content: &str) -> Result<usize, String> {
     let dir = TestDir::new("import");
-    let path = dir.join("merged.xlsx");
+    let path = dir.join(name);
     let mut zip = ZipWriter::new(File::create(&path).unwrap());
     let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
     let links = format!(
@@ -134,9 +135,7 @@ fn a_cell_that_covers_the_sheet_does_not_fill_the_memory() {
     let start =
         links.replace("worksheet\"", "officeDocument\"").replace("worksheets/a", "xl/workbook");
     let book = r#"<workbook xmlns:r="r"><sheets><sheet name="A" sheetId="1" r:id="r1"/></sheets></workbook>"#;
-    let sheet = r#"<worksheet><sheetData><row r="1"><c r="A1"><v>7</v></c><c r="XFD1"><v>1</v></c></row>
-        <row r="1048576"><c r="A1048576"><v>1</v></c></row></sheetData>
-        <mergeCells><mergeCell ref="A1:XFC1048575"/></mergeCells></worksheet>"#;
+    let sheet = &format!("<worksheet>{content}</worksheet>");
     for (name, text) in [
         ("_rels/.rels", &start[..]),
         ("xl/_rels/workbook.xml.rels", &links),
@@ -147,6 +146,39 @@ fn a_cell_that_covers_the_sheet_does_not_fill_the_memory() {
         zip.write_all(text.as_bytes()).unwrap();
     }
     zip.finish().unwrap();
-    let error = read_tabs(&path).unwrap_err().to_string();
+    let tabs = read_tabs(&path);
+    let source = tabs.and_then(|tabs| tabs[0].source(tabs[0].header));
+    source.map(|source| source.rows.len()).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_cell_that_covers_the_sheet_does_not_fill_the_memory() {
+    let sheet = r#"<sheetData><row r="1"><c r="A1"><v>7</v></c><c r="XFD1"><v>1</v></c></row>
+        <row r="90000"><c r="A90000"><v>1</v></c></row></sheetData>
+        <mergeCells><mergeCell ref="A1:XFC89999"/></mergeCells>"#;
+    let error = read_sheet("merged.xlsx", sheet).unwrap_err();
     assert!(error.contains("too many cells"), "{error}");
+}
+
+/// WEB-21: one cell in the last row makes a million rows from a file of 1 KB.
+#[test]
+fn a_far_cell_does_not_keep_the_program_busy() {
+    let start = Instant::now();
+    let names = r#"<c r="A1" t="str"><v>a</v></c><c r="B1" t="str"><v>b</v></c>"#;
+    let sheet = |row: usize, column: &str| {
+        format!(
+            r#"<sheetData><row r="1">{names}</row><row r="2"><c r="A2"><v>1</v></c></row>
+            <row r="{row}"><c r="{column}{row}"><v>1</v></c></row></sheetData>"#
+        )
+    };
+    let error = read_sheet("last-row.xlsx", &sheet(1_048_576, "A")).unwrap_err();
+    assert!(error.contains("row 1048576 is after 1048573 empty rows"), "{error}");
+    // The last column and many rows, below the limit for the gap.
+    assert_eq!(read_sheet("far-cell.xlsx", &sheet(100_000, "XFD")), Ok(2));
+    let first = read_sheet(
+        "first-row.xlsx",
+        r#"<sheetData><row r="1048576"><c r="A1048576"><v>1</v></c></row></sheetData>"#,
+    );
+    assert!(first.unwrap_err().contains("empty rows"));
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
 }

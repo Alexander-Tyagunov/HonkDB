@@ -1,0 +1,133 @@
+// Small parts that all screens share.
+
+/** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
+export const unsaved = new Set();
+
+/** The names of the files that the browser did not get yet. The message at the end of a session has them. */
+export const openExports = new Set();
+
+/** Asks before an edit gets lost. Returns true when the person can go on. */
+export function mayLeave() {
+  if (!unsaved.size) return true;
+  return new Promise((done) => {
+    let isLeaving = false;
+    const stay = button({ text: "Stay here", look: "main" }, () => dialog.close());
+    const leave = button({ text: "Leave without saving", look: "quiet" }, () => {
+      isLeaving = true;
+      dialog.close();
+    });
+    const dialog = make("dialog", { className: "ask", id: "leave" },
+      make("h2", { id: "leave-title", textContent: "This is not saved yet" }),
+      make("ul", {}, ...[...unsaved].map((name) => make("li", { textContent: name }))),
+      make("footer", {}, leave, stay));
+    dialog.setAttribute("aria-labelledby", "leave-title");
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      done(isLeaving);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    stay.focus();
+  });
+}
+
+/** Makes an element. A text always stays a text: nothing here reads HTML. */
+export function make(name, values = {}, ...children) {
+  const element = Object.assign(document.createElement(name), values);
+  element.append(...children);
+  return element;
+}
+
+/** A picture from the list in the page. It says nothing to a screen reader, so a text is next to it. */
+export function icon(name) {
+  const list = document.querySelector("#icons");
+  const picture = document.createElementNS(list.namespaceURI, "svg");
+  const use = document.createElementNS(list.namespaceURI, "use");
+  use.setAttribute("href", `#icon-${name}`);
+  picture.setAttribute("class", "icon");
+  picture.setAttribute("aria-hidden", "true");
+  picture.append(use);
+  return picture;
+}
+
+/** A button with a picture. Without `text`, its name is only for the pointer and for a screen reader. */
+export function button({ name, text, look = "ghost", title = "", id = "" }, action) {
+  const element = make("button", { type: "button", className: look, id });
+  if (name) element.append(icon(name));
+  if (text) element.append(make("span", { textContent: text }));
+  if (title) element.title = title;
+  if (!text) element.setAttribute("aria-label", title);
+  element.addEventListener("click", action);
+  return element;
+}
+
+/** Adds separators to the digits: `31500` becomes `31,500`. It never makes a number from the text. */
+export function separated(text) {
+  const [, sign, whole, rest] = String(text).match(/^(-?)(\d*)(.*)$/s);
+  return sign + whole.replace(/\B(?=(\d{3})+$)/g, ",") + rest;
+}
+
+export function plural(count, one, many = `${one}s`) {
+  return `${separated(count)} ${count === 1 ? one : many}`;
+}
+
+/** Shows an error with its hint, or hides the place when there is none. */
+export function showError(place, failure) {
+  place.replaceChildren();
+  place.hidden = !failure;
+  if (!failure) return;
+  place.append(make("span", { textContent: failure.message }));
+  if (failure.hint) place.append(make("span", { className: "hint", textContent: failure.hint }));
+}
+
+/** Says that the server refused a change. After any other error it can have saved it, so nothing may send it again. */
+export const isRefused = ({ status }) => status !== 0 && status < 500;
+
+export const MAYBE_SAVED = "Look at the data before you try again: the change can be saved.";
+
+/** A name in `unsaved` with this text is a change that went out. The server can have saved it. */
+export const NO_ANSWER = "its save had no answer yet";
+
+/**
+ * One change on its way to the server. The answer never reaches a page whose session ended, so the
+ * list of unsaved edits names the change until its result is known, or until its window is gone.
+ */
+export class Save {
+  #label;
+  #isRunning = false;
+  #isGone = false;
+
+  constructor(name) {
+    this.name = name;
+    this.#label = `${name} (${NO_ANSWER}, so it can be saved)`;
+  }
+
+  /** Runs `send`, and gives its answer or its error. */
+  async run(send) {
+    unsaved.add(this.#label);
+    this.#isRunning = true;
+    let isKnown = true;
+    try {
+      return await send();
+    } catch (error) {
+      isKnown = isRefused(error);
+      throw error;
+    } finally {
+      this.#isRunning = false;
+      if (isKnown || this.#isGone) unsaved.delete(this.#label);
+    }
+  }
+
+  /** The window of this change is gone. A change that still waits for its answer keeps its name. */
+  stop() {
+    this.#isGone = true;
+    if (!this.#isRunning) unsaved.delete(this.#label);
+  }
+}
+
+/** A place for an error, which a screen reader reads at once. */
+export function makeProblem() {
+  const place = make("p", { className: "problem", hidden: true });
+  place.setAttribute("role", "alert");
+  return place;
+}
