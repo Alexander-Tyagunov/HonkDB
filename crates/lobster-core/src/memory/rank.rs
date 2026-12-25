@@ -132,8 +132,8 @@ impl<T> Rank<T> {
         }
     }
 
-    /// The notes that have a word of the question, the best one first. `tie` sorts two equal ones.
-    pub(super) fn sorted<K: Ord>(self, tie: impl Fn(&T) -> K) -> Vec<T> {
+    /// The notes that have a word of the question with their scores, the best one first. `tie` sorts two equal ones.
+    pub(super) fn sorted<K: Ord>(self, tie: impl Fn(&T) -> K) -> Vec<(f32, T)> {
         let notes = self.notes as f32;
         let average = (self.length / self.notes.max(1) as f64).max(1.0) as f32;
         let weights: Vec<f32> = (0..self.question.len())
@@ -151,7 +151,7 @@ impl<T> Rank<T> {
         scored.sort_by(|(a, first), (b, second)| {
             b.total_cmp(a).then_with(|| tie(second).cmp(&tie(first)))
         });
-        scored.into_iter().map(|(_, note)| note).collect()
+        scored
     }
 }
 
@@ -200,6 +200,6 @@ mod tests {
                 if i == 7 { "the iban is on file" } else { "customer customer prefers mail" };
             rank.add(&[(text, 1.0)], || i);
         }
-        assert_eq!(rank.sorted(|i| *i)[0], 7);
+        assert_eq!(rank.sorted(|i| *i)[0].1, 7);
     }
 }

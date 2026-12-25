@@ -1,5 +1,6 @@
 //! A note, and how it becomes a record.
 
+use super::links;
 use crate::database::damaged_schema;
 use crate::record::Reader;
 use crate::{Field, Result, Timestamp, Type, Value};
@@ -20,6 +21,7 @@ pub(super) enum Place {
     Version,
     Created,
     Updated,
+    Links,
 }
 
 /// The fields of the memory, in the order of [`Place`].
@@ -41,8 +43,9 @@ pub(super) fn fields() -> Vec<Field> {
         must(Field::new("version", Type::Int)),
         must(Field::new("created", Type::Timestamp)),
         must(Field::new("updated", Type::Timestamp)),
-        // For the next version, so that it opens the same files. This one writes no value there.
+        // The numbers of other notes, with a space between them.
         text("links"),
+        // For the next change, so that it opens the same files.
         text("model"),
         text("vector"),
     ]
@@ -69,6 +72,9 @@ pub struct NewNote {
     pub pinned: Option<bool>,
     /// Nobody gets the note after this time.
     pub until: Option<Timestamp>,
+    /// The ids of other notes that belong to this one. A recall that finds one of them also finds the
+    /// others.
+    pub links: Vec<u64>,
     /// The version of the note that this one replaces. Without it, a note with other content is an
     /// error, because the client did not see it.
     pub replaces: Option<u64>,
@@ -116,6 +122,8 @@ pub struct Note {
     pub created: Timestamp,
     /// The time of this version.
     pub updated: Timestamp,
+    /// The ids of the linked notes. A recall has only the ones that the client can get.
+    pub links: Vec<u64>,
     /// The number of the collection in `about`.
     pub(super) number: Option<u32>,
 }
@@ -124,8 +132,8 @@ impl Note {
     /// Reads a note, without the name of its collection.
     pub(super) fn read(id: u64, bytes: &[u8]) -> Result<Self> {
         let mut reader = Reader::new(bytes, 0);
-        let mut values = Vec::with_capacity(13);
-        for _ in 0..13 {
+        let mut values = Vec::with_capacity(14);
+        for _ in 0..14 {
             values.push(reader.value()?);
         }
         Self::of(id, &values)
@@ -160,6 +168,7 @@ impl Note {
             version: version.ok_or_else(damaged_schema)?,
             created: time(Place::Created).ok_or_else(damaged_schema)?,
             updated: time(Place::Updated).ok_or_else(damaged_schema)?,
+            links: links::from_text(text(Place::Links).as_deref())?,
             number: match at(Place::About) {
                 Value::Null => None,
                 Value::Int(number) => Some(u32::try_from(*number).map_err(|_| damaged_schema())?),
@@ -185,7 +194,7 @@ impl Note {
             Value::Int(self.version as i64),
             Value::Timestamp(self.created),
             Value::Timestamp(self.updated),
-            Value::Null,
+            optional(&links::to_text(&self.links)),
             Value::Null,
             Value::Null,
         ]
@@ -197,8 +206,8 @@ impl Note {
 
     pub(super) fn has_content_of(&self, other: &Self) -> bool {
         let content = |note: &Self| {
-            let Self { text, also, source, pinned, until, .. } = note.clone();
-            (text, also, source, pinned, until)
+            let Self { text, also, source, pinned, until, links, .. } = note.clone();
+            (text, also, source, pinned, until, links)
         };
         content(self) == content(other)
     }

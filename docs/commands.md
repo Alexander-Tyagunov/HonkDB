@@ -108,6 +108,7 @@ server](server.md#tokens) those of roles.
 | --- | --- |
 | `--about COLLECTION`, `--space SPACE` | the collection or the space of the note. Both `remember` and `recall` have them |
 | `--also WORDS`, `--source TEXT`, `--pinned`, `--until TIME` | other parts of a new note |
+| `--link ID` | a note that belongs to the new one. Up to 8 times |
 | `--replaces VERSION` | replaces the note with this version |
 | `--topic TOPIC`, `--from-others`, `--limit N` | for `recall`: one topic, also notes of clients with a role, and at most N notes |
 

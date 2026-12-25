@@ -463,3 +463,62 @@ fn an_upgrade_and_a_backup_keep_the_writer_of_a_note() {
     assert_eq!(code(AGENT.remember(&db, note("vat", "7%"))), ErrorCode::NotAllowed);
     db.check().unwrap();
 }
+
+#[test]
+fn a_recall_follows_the_links_of_a_note() {
+    let test = shop("links");
+    let db = &test.db;
+    let linked = |topic: &str, text: &str, links: &[u64]| NewNote {
+        links: links.to_vec(),
+        ..note(topic, text)
+    };
+    let price = OWNER.remember(db, note("vat", "Books have 7 percent.")).unwrap().id;
+    let rule = OWNER.remember(db, linked("refund rule", "14 days.", &[price])).unwrap().id;
+    OWNER.remember(db, note("greeting", "Say hello.")).unwrap();
+    // The other note has no word of the question. A link works in both directions.
+    assert_eq!(AGENT.topics(db, ask("refund")), ["refund rule", "vat"]);
+    assert_eq!(AGENT.topics(db, ask("books")), ["vat", "refund rule"]);
+    assert_eq!(AGENT.recall(db, ask("refund")).notes[0].links, [price]);
+    // Without the links, the note is another one. A repeated one changes nothing.
+    let again = OWNER.remember(db, linked("refund rule", "14 days.", &[price, price])).unwrap();
+    assert!(!again.is_changed);
+    let other = OWNER.remember(db, note("refund rule", "14 days."));
+    assert_eq!(code(other), ErrorCode::NoteExists);
+    // A deleted note leaves no trace in the answer.
+    OWNER.forget(db, price).unwrap();
+    let left = AGENT.recall(db, ask("refund"));
+    assert_eq!((left.notes.len(), left.notes[0].id, left.notes[0].links.len()), (1, rule, 0));
+    let missing = OWNER.remember(db, linked("a", "b", &[price]));
+    assert_eq!(code(missing), ErrorCode::RecordNotFound);
+    let many = OWNER.remember(db, linked("a", "b", &[1, 2, 3, 4, 5, 6, 7, 8, 9]));
+    assert_eq!(code(many), ErrorCode::InvalidValue);
+}
+
+#[test]
+fn a_link_shows_no_hidden_note() {
+    let test = shop("hidden links");
+    let db = &test.db;
+    let hidden = OWNER.remember(db, about("salaries", "pay", "The pay day is Friday.")).unwrap().id;
+    let far = OWNER.remember(db, NewNote { links: vec![hidden], ..note("bonus", "In June.") });
+    let far = far.unwrap().id;
+    let near = NewNote { links: vec![hidden, far], ..note("office", "It opens at nine.") };
+    OWNER.remember(db, near).unwrap();
+    // The way through the hidden note does not exist for the role, and its id is not in the answer.
+    let found = SHOP.recall(db, ask("office"));
+    assert_eq!(found.notes[0].links, [far]);
+    assert!(found.notes.iter().all(|note| !note.links.contains(&hidden)));
+    let way = NewNote { links: vec![hidden], ..note("menu", "Soup.") };
+    OWNER.remember(db, way).unwrap();
+    assert_eq!(SHOP.topics(db, ask("soup")), ["menu"]);
+    assert_eq!(OWNER.topics(db, ask("soup")), ["menu", "pay", "bonus", "office"]);
+    // A link to a hidden note is the same error as one to a missing note.
+    let error = |id| {
+        let new = NewNote { links: vec![id], ..note("mine", "Text.") };
+        SHOP.remember(db, new).unwrap_err().to_string().replace(&id.to_string(), "ID")
+    };
+    assert_eq!(error(hidden), error(999));
+    // The note of a client with fewer rights comes to nobody by a link.
+    let own = NewNote { links: vec![far], ..note("mine", "Text.") };
+    SHOP.remember(db, own).unwrap();
+    assert!(!AGENT.topics(db, ask("june")).contains(&"mine".to_owned()));
+}

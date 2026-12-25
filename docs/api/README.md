@@ -618,8 +618,9 @@ which can be in one list with others and in a dry run:
 {"committed": true, "inserted_ids": [], "change": 42, "notes": [{"id": "12", "version": 1, "changed": true}]}
 ```
 
-- `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until` and `replaces` are optional. `until` is a date or a timestamp.
+- `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until`, `links` and `replaces` are optional. `until` is a date or a timestamp.
   An empty or blank text in one of them is `400 invalid_value`. Leave it out, or send `null`.
+- `links` is a list of at most 8 ids of other notes. A note that is gone, or that the client cannot get, is `404 record_not_found`.
 - `notes` has one item for each `remember`, in their order, and is missing without one. `changed` is `false` when the same note was there. In a dry run, the `id` of a
   new note is `null`.
 - `forget` needs `id` and `version`, the version that the client read. With another one now, the error is `409 record_changed`, so nobody deletes a newer text by accident.
@@ -652,7 +653,8 @@ which can be in one list with others and in a dry run:
   this space to those without one, and an empty one is `400 invalid_value`.
 - `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
 - A recall has 30 seconds, as a query has. A role with a slow pattern for the notes can need more, and the error is `422 query_timeout`.
-- `also`, `about`, `space`, `source`, `pinned` and `until` are missing in a note that does not have them.
+- `also`, `about`, `space`, `source`, `pinned`, `until` and `links` are missing in a note that does not have them. `links` has only the notes that the client can get.
+- With `text`, a note that has a link to a note that fits can also be in the answer, without a word of the question. The link works in both directions.
 - `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with a role of the database, and `"from_others": true` in the request adds
   them. For a client with such a role, the number is always 0, and it never gets the notes of another role.
 - A database without a memory, or a role that does not permit it, gives an empty list.

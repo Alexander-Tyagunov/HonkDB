@@ -66,5 +66,8 @@
   {"name": "memory: delete it again", "path": "/v1/write", "token": "write", "json": {"changes": [{"op": "forget", "id": "3", "version": 1}]}, "answer": {"status": 404, "code": "record_not_found"}},
   {"name": "memory: the schema", "path": "/v1/query", "token": "read", "json": {"query": "memories | where id = $id | select topic, version", "params": {"id": {"type": "int", "value": "4"}}}, "answer": {"status": 200, "has": {"rows": [["vat", "1"]]}}},
   {"name": "memory: the schema says if the token read can save notes", "method": "GET", "path": "/v1/schema", "token": "read", "answer": {"status": 200, "has": {"caller": {"name": "read", "role": "read", "database_role": null}}}},
-  {"name": "memory: the schema says if the token write can save notes", "method": "GET", "path": "/v1/schema", "token": "write", "answer": {"status": 200, "has": {"caller": {"name": "write", "role": "write", "database_role": null, "can_remember": true}}}}
+  {"name": "memory: the schema says if the token write can save notes", "method": "GET", "path": "/v1/schema", "token": "write", "answer": {"status": 200, "has": {"caller": {"name": "write", "role": "write", "database_role": null, "can_remember": true}}}},
+  {"name": "memory: a note with a link", "path": "/v1/write", "token": "write", "json": {"changes": [{"op": "remember", "topic": "bank transfer", "text": "It needs three days.", "links": ["4"]}]}, "answer": {"status": 200, "has": {"committed": true}}},
+  {"name": "memory: a recall follows the link", "path": "/v1/recall", "token": "read", "json": {"text": "transfer"}, "answer": {"status": 200, "has": {"notes": [{"topic": "bank transfer", "links": ["4"]}, {"id": "4", "topic": "vat"}]}}},
+  {"name": "memory: a link to a missing note", "path": "/v1/write", "token": "write", "json": {"changes": [{"op": "remember", "topic": "a", "text": "b", "links": ["999"]}]}, "answer": {"status": 404, "code": "record_not_found"}}
 ]}

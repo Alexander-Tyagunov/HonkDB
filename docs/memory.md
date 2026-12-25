@@ -38,6 +38,7 @@ An agent has the tools `remember`, `recall` and `forget` of [the MCP server](mcp
 | `source` | where the writer has it from, up to 400 bytes. Nobody checks it |
 | `pinned` | the note comes first when somebody asks without a question. A pinned note of the owner is also in `describe` |
 | `until` | no recall shows the note after this time. A query, the history and a backup still have it |
+| `links` | the ids of at most 8 other notes that belong to this one |
 | `by`, `role` | the name of the token and its role. The engine writes them, and nobody can choose them |
 | `version`, `created`, `updated` | the engine writes these too |
 
@@ -64,12 +65,16 @@ memories ID` removes a note with all its versions for ever, but it does not chan
 1. It takes the notes that the client can read, that are not over, and that are for everybody or for the `space` of the question.
 2. It compares the words. A word that few notes have counts more, and a word in the topic counts two times. `refunds` also finds `refund`.
    Words such as `the` do not count.
-3. It returns the best 5 notes with at most 8,000 bytes. `limit` goes to 50 and `max_bytes` to 32,000. `more` counts the others that fit.
+3. It follows the links. A note without a word of the question also fits when it has a link to a note that fits, or the other way round. It gets
+   70% of the score of that note, or more when it has some of the words itself. So the first note is always one that has the words.
+4. It returns the best 5 notes with at most 8,000 bytes. `limit` goes to 50 and `max_bytes` to 32,000. `more` counts the others that fit.
 
 Without a question, the pinned notes come first, and then the newest ones.
 
+A client never gets a note through one that it cannot see.
+
 **It finds words, not meanings.** A question about "money back" does not find a note that says only "refund". Write the other words in `also`, or
-ask again with another word. An agent that reads the notes can do both.
+ask again with another word. An agent that reads the notes can do both. A link helps too: the rule about returns can name the one about bank transfers.
 
 ## Who can write and read
 
@@ -130,6 +135,10 @@ and for 64.4% with both.
 **A topic has one note.** [StaleBench](https://arxiv.org/html/2611.19752) kept all versions of a fact and searched with BM25. An old version came first for
 59.2% of the questions. With one place for each name, it was 0.4%. This works only when the writer and the reader use the same name: with short forms of the
 names, the right answers fell from 97.2% to 16.9%. This is why `note_exists` shows the note that is there, and `remember` shows notes with a similar topic.
+
+**A link brings a second note.** We measured this on five public sets of questions. The right texts were in the first 5 results for 61.3% with words alone, and for 69.8% with
+links. The gain was 1.8 to 7.2 points in two sets with conversations, and 4.0 to 19.0 in three sets with texts from Wikipedia. Those three have questions that need two linked texts,
+so they are better for links than most memories. On other questions of the same sets, shares of 60% and 70% were the best ones.
 
 **No model rewrites the notes.** In [one study](https://arxiv.org/html/2605.12978v2), a model solved 19 problems without a memory, and only about half of them after ten rounds in which it rewrote its own notes.
 

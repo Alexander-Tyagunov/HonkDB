@@ -77,6 +77,9 @@ pub struct Remember {
     /// Nobody gets the note after this date or time
     #[arg(long, value_name = "TIME")]
     until: Option<String>,
+    /// The id of a note that belongs to this one. Use it up to 8 times
+    #[arg(long = "link", value_name = "ID")]
+    links: Vec<u64>,
     /// The version of the note that this one replaces
     #[arg(long, value_name = "VERSION")]
     replaces: Option<u64>,
@@ -115,6 +118,7 @@ impl Command {
                 source,
                 pinned,
                 until,
+                links,
                 replaces,
             }) => {
                 let saved = send(
@@ -122,7 +126,7 @@ impl Command {
                     &json!({
                         "op": "remember", "topic": topic, "text": text, "also": also, "about": about,
                         "space": space, "source": source, "pinned": pinned.then_some(true), "until": until,
-                        "replaces": replaces,
+                        "links": links, "replaces": replaces,
                     }),
                 )?;
                 term::line(format_args!("{}", saved["notes"][0]))?;

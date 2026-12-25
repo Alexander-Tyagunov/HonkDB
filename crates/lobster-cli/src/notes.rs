@@ -70,6 +70,9 @@ pub fn one(note: &Note, form: Form) -> Json {
     add("about", note.about.as_deref().into());
     add("space", note.space.as_deref().into());
     add("source", note.source.as_deref().into());
+    if !note.links.is_empty() {
+        add("links", note.links.iter().map(|id| form.id(*id)).collect());
+    }
     if note.pinned {
         add("pinned", true.into());
     }

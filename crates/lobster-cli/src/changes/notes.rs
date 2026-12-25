@@ -19,6 +19,9 @@ pub struct Sent {
     pinned: Option<bool>,
     /// A date or a time. Without an offset, it is a local time of the database.
     until: Option<String>,
+    /// The ids of other notes.
+    #[serde(default, deserialize_with = "values::id::list")]
+    links: Vec<u64>,
     replaces: Option<u64>,
 }
 
@@ -39,6 +42,7 @@ impl Sent {
             source: self.source.clone(),
             pinned: self.pinned,
             until: self.until.as_ref().map(read).transpose()?,
+            links: self.links.clone(),
             replaces: self.replaces,
         };
         writer.remember(&new, is_owner)

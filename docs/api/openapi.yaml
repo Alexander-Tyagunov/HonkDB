@@ -857,6 +857,7 @@ components:
             source: { type: [string, "null"], description: "Where the writer has it from, at most 400 bytes" }
             pinned: { type: [boolean, "null"], description: "Without it, a note that replaces another one keeps its pin" }
             until: { type: [string, "null"], description: A date or a timestamp }
+            links: { type: array, maxItems: 8, items: { $ref: "#/components/schemas/Id" }, description: The ids of other notes that belong to this one }
             replaces: { type: [integer, "null"], description: The version of the note that this one replaces }
         - type: object
           additionalProperties: false
@@ -915,6 +916,7 @@ components:
         about: { type: string }
         space: { type: string }
         source: { type: string }
+        links: { type: array, items: { $ref: "#/components/schemas/Id" }, description: The linked notes that the client can get }
         pinned: { const: true }
         until: { type: string, format: date-time }
         by: { type: string, description: The name of the token that wrote it }

@@ -121,6 +121,13 @@ pub mod id {
         }
     }
 
+    /// The same for a list of ids.
+    pub fn list<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u64>, D::Error> {
+        #[derive(Deserialize)]
+        struct Given(#[serde(with = "super::id")] u64);
+        Ok(Vec::<Given>::deserialize(from)?.into_iter().map(|id| id.0).collect())
+    }
+
     /// The same for an id that can be missing.
     pub fn optional<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Error> {
         #[derive(Deserialize)]

@@ -198,6 +198,10 @@ pub fn remember() -> Tool {
                 "description": "It comes first in a recall. Only for what everybody must know. A note that replaces another one keeps its pin"
             },
             "until": { "type": "string", "description": "After this date or time, nobody gets it" },
+            "links": {
+                "type": "array", "maxItems": 8, "items": { "type": ["string", "integer"] },
+                "description": "The ids of other notes that somebody needs together with this one, from recall or similar. A recall that finds one also finds the other"
+            },
             "replaces": {
                 "type": "integer",
                 "description": "The version of the note that you read and that this one replaces"

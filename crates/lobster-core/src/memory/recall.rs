@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use lobster_store::Direction;
 
+use super::links::{follow, from_text as links_of};
 use super::rank::{Rank, question};
 use super::{MAX_SPACE, Note, OWNER, WRITER, can_see, check_text, rank, topic_of};
 use crate::database::damaged_schema;
@@ -108,6 +109,7 @@ impl Snapshot {
         let end = Deadline::within(wanted.timeout);
         space.map(|space| check_text("space", space, MAX_SPACE)).transpose()?;
         let now = Timestamp::now();
+        let (mut can_follow, mut links) = (Vec::new(), Vec::new());
         let mut own = Rank::new(words.clone());
         let mut others = Rank::new(words);
         let (mut listed, mut listed_others, mut not_shown) = (Vec::new(), 0, 0);
@@ -138,6 +140,10 @@ impl Snapshot {
                     (head.text, IN_TEXT),
                     (head.also.unwrap_or_default(), IN_TEXT),
                 ];
+                if is_trusted {
+                    can_follow.push(id);
+                    links.extend(links_of(head.links)?.into_iter().map(|other| (id, other)));
+                }
                 let to = if is_trusted { &mut own } else { &mut others };
                 to.add(&parts, || (place, id));
             } else if is_trusted {
@@ -148,18 +154,19 @@ impl Snapshot {
             Ok(())
         })?;
         let (found, from_others) = if has_question {
-            (
-                own.sorted(|(place, _): &(Newest, u64)| *place),
-                others.sorted(|(place, _)| *place).len(),
-            )
+            let ranked = own.sorted(|(place, _): &(Newest, u64)| *place);
+            let ranked: Vec<_> = ranked.into_iter().map(|(score, (_, id))| (score, id)).collect();
+            // The scan reads the notes in the order of their ids.
+            links.retain(|(_, other)| can_follow.binary_search(other).is_ok());
+            (follow(&ranked, &links, MAX_NOTES), others.sorted(|(place, _)| *place).len())
         } else {
             listed.sort_unstable_by(|a, b| b.cmp(a));
-            (listed, listed_others)
+            (listed.into_iter().map(|(_, id)| id).collect(), listed_others)
         };
         let most = wanted.limit.unwrap_or(DEFAULT_NOTES).clamp(1, MAX_NOTES);
         let mut free = wanted.max_bytes.unwrap_or(DEFAULT_BYTES).clamp(1, MAX_BYTES);
         let mut notes = Vec::new();
-        for (_, id) in &found {
+        for id in &found {
             if notes.len() == most {
                 break;
             }
@@ -168,6 +175,7 @@ impl Snapshot {
             let mut note = Note::read(*id, &bytes)?;
             let about = note.number.and_then(|number| self.catalog().numbered(number));
             note.about = about.map(|collection| collection.name.clone());
+            note.links = self.links_to_show(memory, &note, wanted.from_others, end)?;
             let more = [&note.also, &note.about, &note.space, &note.source];
             let more: usize = more.into_iter().flatten().map(String::len).sum();
             let size = note.topic.len() + note.text.len() + more;
@@ -179,6 +187,35 @@ impl Snapshot {
             notes.push(note);
         }
         Ok(Recalled { more: found.len() - notes.len() + not_shown, notes, from_others })
+    }
+
+    /// The links of a note to the notes that the client can get.
+    fn links_to_show(
+        &self,
+        memory: &Collection,
+        note: &Note,
+        from_others: bool,
+        end: Deadline,
+    ) -> Result<Vec<u64>> {
+        let (now, mut links) = (Timestamp::now(), Vec::new());
+        for id in &note.links {
+            let Some(bytes) = self.records(memory)?.get(&keys::record(*id))? else { continue };
+            let head = Head::read(&bytes)?;
+            let is_shown = match &self.limits {
+                Some(limits) => {
+                    limits.shows(memory, *id, &bytes, end)? && can_see(&limits.role, head.role)
+                }
+                None => from_others || rank(head.role) >= rank(WRITER),
+            };
+            let is_over = head.until.is_some_and(|until| until <= now);
+            if is_shown
+                && !is_over
+                && head.about.is_none_or(|number| self.catalog().numbered(number).is_some())
+            {
+                links.push(*id);
+            }
+        }
+        Ok(links)
     }
 
     /// Reads each note that the role of the client shows.
@@ -226,6 +263,7 @@ struct Head<'a> {
     until: Option<Timestamp>,
     role: &'a str,
     updated: Timestamp,
+    links: Option<&'a str>,
 }
 
 impl<'a> Head<'a> {
@@ -246,7 +284,8 @@ impl<'a> Head<'a> {
         let role = text(&mut reader)?.ok_or_else(damaged_schema)?;
         let (_version, _created) = (reader.value()?, reader.value()?);
         let updated = time(&mut reader)?.ok_or_else(damaged_schema)?;
-        Ok(Self { topic, text: content, also, about, space, pinned, until, role, updated })
+        let links = text(&mut reader)?;
+        Ok(Self { topic, text: content, also, about, space, pinned, until, role, updated, links })
     }
 }
 

@@ -7,6 +7,7 @@
 //!
 //! A note belongs to a collection (`about`), to a space such as `user:42`, to both or to none.
 
+mod links;
 mod note;
 mod rank;
 mod recall;
@@ -22,6 +23,7 @@ use crate::error::{ErrorCode, InputError, cut};
 use crate::invisible::is_invisible;
 use crate::{Catalog, Collection, Result, Timestamp, Value, Writer, keys};
 
+use links::MAX_LINKS;
 pub use note::{NewNote, Note, SavedNote};
 use note::{Place, fields};
 pub use recall::{Recall, Recalled};
@@ -320,12 +322,43 @@ impl Writer<'_> {
             pinned: new.pinned == Some(true),
             until: new.until,
             by: self.change.author().unwrap_or("unknown").to_owned(),
-            role,
             version: 1,
             created: now,
             updated: now,
+            links: self.links_of(new, &role)?,
+            role,
             number: about.map(|collection| collection.number),
         })
+    }
+
+    /// Checks the links of a new note. A note that the client cannot get is the same as a missing one.
+    fn links_of(&self, new: &NewNote, role: &str) -> Result<Vec<u64>> {
+        let mut links = new.links.clone();
+        links.sort_unstable();
+        links.dedup();
+        if links.len() > MAX_LINKS {
+            let error = InputError::new(format!("a note has at most {MAX_LINKS} links"));
+            return Err(error.code(ErrorCode::InvalidValue).into());
+        }
+        let c = self.writable_memory()?;
+        for id in &links {
+            let can_get = match self.stored(c, *id)? {
+                Some(bytes) if !self.is_hidden(c, *id)? => {
+                    let note = Note::read(*id, &bytes)?;
+                    let is_of_other_role =
+                        self.change.limits.is_some() && !can_see(role, &note.role);
+                    !is_of_other_role && self.shows_about(&note)
+                }
+                _ => false,
+            };
+            if !can_get {
+                return Err(InputError::new(format!("the memory has no note {id} for a link"))
+                    .code(ErrorCode::RecordNotFound)
+                    .hint("use the ids that recall shows")
+                    .into());
+            }
+        }
+        Ok(links)
     }
 
     /// Finds the note that a new one replaces: the same topic, collection and space, from a client with
