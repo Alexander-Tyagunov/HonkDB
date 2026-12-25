@@ -16,6 +16,9 @@ use crate::{Error, Result};
 const WRITE_RUN: usize = 256;
 /// The most memory to reserve for a value before its pages are read.
 const MAX_RESERVE: usize = 1 << 20;
+/// The bytes that a private page needs in the memory, more than its own: its counter and its place in
+/// the map, which has free places too.
+const PAGE_COST: usize = 64;
 
 pub(crate) struct Disk {
     pub(crate) file: PageFile,
@@ -199,6 +202,12 @@ impl<'s> Workspace<'s> {
         if self.state.meta.version == OLD_VERSION { Layout::Plain } else { Layout::Counted }
     }
 
+    /// The bytes that this transaction holds in the memory. The page cache is not in the number.
+    pub(crate) fn memory(&self) -> usize {
+        let ids = self.taken.len() + self.freed.len() + self.recycled.len();
+        self.dirty.len() * (PAGE_SIZE + PAGE_COST) + ids * size_of::<PageId>()
+    }
+
     pub(crate) fn is_clean(&self) -> bool {
         self.dirty.is_empty() && self.freed.is_empty()
     }
@@ -330,6 +339,7 @@ impl<'s> Workspace<'s> {
                 start = id;
             }
             let page = Arc::make_mut(page);
+            page.clear_unused();
             page.seal(id, txid);
             run.extend_from_slice(page.bytes());
         }

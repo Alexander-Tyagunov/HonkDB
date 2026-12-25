@@ -47,7 +47,7 @@ impl HistoryView {
             ui.label("This database does not keep its earlier changes.");
             ui.add_space(8.0);
             if button(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Keep a history", Look::Main).clicked() {
-                let result = db.change(|writer| {
+                let result = db.change_alone(|writer| {
                     writer.sign(BY, None);
                     writer.set_history(Some(History { days: Some(DAYS) }))
                 });
@@ -219,7 +219,7 @@ fn take_back(
     };
     let undo = button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Take back", Look::Quiet);
     if undo.on_hover_text(hover).clicked() {
-        let result = db.change(move |writer| {
+        let result = db.change_alone(|writer| {
             writer.sign(BY, None);
             writer.undo(number)
         });

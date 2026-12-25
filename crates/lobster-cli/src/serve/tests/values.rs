@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use lobster_core::QueryOptions;
 use serde_json::{Value as Json, json};
 
 use super::Server;
@@ -160,9 +161,12 @@ async fn write_again(server: &Server, texts: &[String]) {
         )
     };
     let changes: Vec<_> = texts.iter().enumerate().map(update).collect();
-    let body = format!(r#"{{"changes":[{}]}}"#, changes.join(","));
-    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
-    assert_eq!(status, 200, "{answer:.500}");
+    // All of them are more than one request can have.
+    for part in changes.chunks(2000) {
+        let body = format!(r#"{{"changes":[{}]}}"#, part.join(","));
+        let (status, answer) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{answer:.500}");
+    }
 }
 
 /// Most of these are very large or very small. The start is fixed, so each run has the same ones.
@@ -234,6 +238,8 @@ async fn a_float_comes_back_with_the_same_bits() {
     for (sent, got) in TEXTS.into_iter().zip(&texts) {
         assert_eq!(bits(sent), bits(got), "{sent} came back as {got}");
     }
+    // `bits` also takes `-0`, but some JSON parsers read that as the integer 0.
+    assert!(texts.iter().any(|text| text == "-0.0"));
     // The server writes the largest float with 309 digits, and must accept that too.
     assert!(texts.iter().any(|text| text.len() == 309));
     write_again(&server, &texts).await;
@@ -252,7 +258,7 @@ async fn a_value_that_is_not_in_a_list_gets_a_quick_answer() {
     let (status, answer) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
     assert_eq!(status, 200, "{answer:.500}");
     // One is very long, one is similar to no name, and one is similar to all of them.
-    for value in ["a".repeat(1 << 20), "b".repeat(100), "a".repeat(96) + "zzzz"] {
+    for value in ["a".repeat(1_000_000), "b".repeat(100), "a".repeat(96) + "zzzz"] {
         let start = Instant::now();
         let param = json!({ "query": "long | where state = $v", "params": { "v": value } });
         let (status, answer) = send(&server, "query", &param).await;
@@ -265,6 +271,162 @@ async fn a_value_that_is_not_in_a_list_gets_a_quick_answer() {
         // It is much less than this. The bound is for a busy computer and a debug build.
         assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
     }
+    server.stop().await;
+}
+
+/// A parser changes each of these numbers, or writes it in another form.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_in_a_json_field_keeps_its_text() {
+    const NUMBERS: [&str; 7] = [
+        "0.1234567890123456789012345",
+        "18446744073709551616",
+        "-123456789012345678901234567890",
+        "-0",
+        "1.5e3",
+        "1.50",
+        "1E-7",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let random = std::iter::repeat_with(move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        f64::from_bits(state)
+    });
+    let numbers = NUMBERS.map(str::to_owned).into_iter();
+    // Each one has 17 digits.
+    let random = random.filter(|v| v.is_finite()).take(200).map(|v| format!("{v:.16e}"));
+    let numbers: Vec<_> = numbers.chain(random).collect();
+    let sent =
+        |n: &String| format!(r#"{{ "n" : [ {n} , "] }} \" , " ] ,"\u0065" : {{"m":{n}}} }}"#);
+    let kept = |n: &String| format!(r#"{{"n":[{n},"] }} \" , "],"\u0065":{{"m":{n}}}}}"#);
+
+    let server = Server::start().await;
+    let fields = json!([{ "name": "data", "type": "json" }, { "name": "text", "type": "string" }]);
+    let changes = json!([
+        { "op": "keep_history", "days": 90 },
+        { "op": "create_collection", "collection": "notes", "fields": fields }
+    ]);
+    let body = json!({ "changes": changes }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &body).await.0, 200);
+    let post = async |path: &str, body: &str| {
+        let (status, answer) = server.send(Role::Write, "POST", path, body).await;
+        assert_eq!(status, 200, "{path}: {answer:.500}");
+        answer
+    };
+    let read = async || -> Vec<String> {
+        let answer = post("/v1/export", r#"{"query":"notes | sort id | select data"}"#).await;
+        // The other lines are the columns, the end, and the sizes of the pieces of the answer.
+        answer.lines().filter(|line| line.starts_with('[')).map(str::to_owned).collect()
+    };
+    let row = |n: &String| format!("[{}]", kept(n));
+    // The names of the members are also in other values, and one is written with `\u`.
+    let insert = |n: &String| {
+        format!(
+            r#"{{"op":"insert","collection":"notes","record":{{"text":"\"data\": 1, \"record\"","d\u0061ta":{}}}}}"#,
+            sent(n)
+        )
+    };
+    let inserts: Vec<_> = numbers.iter().map(insert).collect();
+    let body = format!(
+        r#"{{"reason":"\"changes\":[1]","changes":[{{"op":"delete","collection":"notes","id":"1"}},{}]}}"#,
+        inserts.join(" , ")
+    );
+    // The first change has no record, and the first id is gone.
+    post("/v1/write", &format!(r#"{{"changes":[{}]}}"#, insert(&"1".to_owned()))).await;
+    post("/v1/write", &body).await;
+    let mut wanted: Vec<_> = numbers.iter().map(row).collect();
+    assert_eq!(read().await, wanted);
+
+    post("/v1/load", &format!("{{}}\n{}\n", inserts.join("\n"))).await;
+    wanted.extend(numbers.iter().map(row));
+    assert_eq!(read().await, wanted);
+
+    // Each record gets the number of another one.
+    let updates = numbers.iter().rev().enumerate().map(|(i, n)| {
+        let (id, data) = (i + 2, sent(n));
+        format!(r#"{{"op":"update","collection":"notes","id":"{id}","record":{{"data":{data}}}}}"#)
+    });
+    let updates: Vec<_> = updates.collect();
+    let body = format!(r#"{{"dry_run":true,"changes":[{}]}}"#, updates[200..].join(","));
+    let answer = post("/v1/write", &body).await;
+    for n in &numbers[..7] {
+        assert!(
+            answer.contains(&format!(r#""after":{{"data":{}}}"#, kept(n))),
+            "{n}: {answer:.900}"
+        );
+    }
+    let call = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"write","arguments":{{"changes":[{}]}}}}}}"#,
+        updates.join(",")
+    );
+    let answer = post("/mcp", &call).await;
+    assert!(answer.contains("committed"), "{answer:.500}");
+    for (row, n) in wanted.iter_mut().zip(numbers.iter().rev()) {
+        *row = format!("[{}]", kept(n));
+    }
+    assert_eq!(read().await, wanted);
+
+    let answer = post("/v1/history", r#"{"collection":"notes","id":"2"}"#).await;
+    for n in [&numbers[0], &numbers[206]] {
+        assert!(answer.contains(&kept(n)), "{n}: {answer}");
+    }
+    let null =
+        r#"{"changes":[{"op":"update","collection":"notes","id":"2","record":{"data": null}}]}"#;
+    post("/v1/write", null).await;
+    assert_eq!(read().await[0], "[null]");
+    server.stop().await;
+}
+
+/// The server sends the text of a number back, and some JSON readers cannot read each number.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_in_a_json_field_has_limits() {
+    let server = Server::start().await;
+    let fields = json!([{ "name": "data", "type": "json" }]);
+    let create = json!({ "op": "create_collection", "collection": "notes", "fields": fields });
+    let first = json!({ "op": "insert", "collection": "notes", "record": { "data": 1 } });
+    let body = json!({ "changes": [create, first] }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &body).await.0, 200);
+
+    let long = |digits: usize| format!("0.{}", "9".repeat(digits - 1));
+    let good = ["1e-400".to_owned(), "0e400".to_owned(), "0E+0000400".to_owned(), long(1000)];
+    let bad = [
+        "1e-401".to_owned(),
+        "0e401".to_owned(),
+        "1e-9999999999999999999999".to_owned(),
+        "0e9999999999999999999999".to_owned(),
+        "1e-999999999".to_owned(),
+        long(1001),
+    ];
+    for (numbers, is_good) in [(&good[..], true), (&bad[..], false)] {
+        for number in numbers {
+            let record = format!(r#""record":{{"data":{{"a":["\"",{number}]}}}}"#);
+            for change in [
+                format!(r#"{{"op":"insert","collection":"notes",{record}}}"#),
+                format!(r#"{{"op":"update","collection":"notes","id":"1",{record}}}"#),
+            ] {
+                let write = format!(r#"{{"changes":[{change}]}}"#);
+                let dry = format!(r#"{{"dry_run":true,"changes":[{change}]}}"#);
+                let load = format!("{{}}\n{change}\n");
+                for (path, body) in
+                    [("/v1/write", &dry), ("/v1/write", &write), ("/v1/load", &load)]
+                {
+                    let (status, answer) = server.send(Role::Write, "POST", path, body).await;
+                    assert_eq!(status, if is_good { 200 } else { 400 }, "{path} {number:.50}");
+                    assert!(is_good || answer.contains(r#""code":"invalid_value""#), "{answer}");
+                }
+                let call = format!(
+                    r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"write","arguments":{write}}}}}"#
+                );
+                let (_, answer) = server.send(Role::Write, "POST", "/mcp", &call).await;
+                assert_eq!(answer.contains(r#"\"committed\":true"#), is_good, "{answer:.500}");
+                assert!(is_good || answer.contains("invalid_value"), "{answer:.500}");
+            }
+        }
+    }
+    let count = server.db.query("notes | agg count()", &QueryOptions::default()).unwrap();
+    // One is there before, and each good number comes from two inserts and a load.
+    assert_eq!(count.rows[0][0].to_string(), "13");
     server.stop().await;
 }
 

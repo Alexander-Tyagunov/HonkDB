@@ -272,6 +272,12 @@ impl<'s> WriteTxn<'s> {
         self.pages.state.meta.txid + 1
     }
 
+    /// The bytes of the pages that this transaction changed until now. They stay in the memory until
+    /// its end.
+    pub fn memory(&self) -> usize {
+        self.pages.memory()
+    }
+
     /// Returns `true` when this transaction wrote to the tree.
     pub fn has_changed(&self, name: &str) -> bool {
         self.changed.contains_key(name)

@@ -134,12 +134,26 @@ impl Database {
         }
     }
 
+    /// Makes one change in a commit of its own, and returns when it is durable. It is for a change
+    /// that can be slow, such as one of the schema or an undo: it runs exactly one time, because no
+    /// other change can fail in its commit.
+    pub fn change_alone<T>(&self, change: impl FnOnce(&mut Writer<'_>) -> Result<T>) -> Result<T> {
+        let mut writer = self.write()?;
+        let value = change(&mut writer)?;
+        writer.commit()?;
+        Ok(value)
+    }
+
     fn commit_all(&self, mut changes: Vec<Box<dyn Change>>) {
         // A change that fails halfway leaves its first part in the transaction. The others then
         // run again in a new one, without it. After some time, only those before it do that, and
         // the rest gets its own commit. So many failures cannot repeat a slow change many times.
         let mut start = Instant::now();
         let mut later = Vec::new();
+        // These failed after other changes in the same transaction. Their error can be about a value
+        // that is not saved yet, so their callers get it only after the commit. The number is the
+        // position: how many of `changes` ran before it in its transaction.
+        let mut refused: Vec<(usize, Box<dyn Change>, Error)> = Vec::new();
         loop {
             if changes.is_empty() {
                 if later.is_empty() {
@@ -149,17 +163,32 @@ impl Database {
                 start = Instant::now();
             }
             match self.try_all(&mut changes).map_err(|failure| *failure) {
-                Ok(()) => changes.drain(..).for_each(|change| change.finish(Ok(()))),
+                Ok(()) => {
+                    changes.drain(..).for_each(|change| change.finish(Ok(())));
+                    refused.drain(..).for_each(|(_, change, error)| change.finish(Err(error)));
+                }
                 Err((Some(failed), error)) => {
+                    let change = changes.remove(failed);
+                    // A change refused after this one saw a state that is no longer coming, so it
+                    // runs again. After the time below, it waits for a later commit like the rest,
+                    // and each commit is the end of at least one change, so this ends.
+                    let again = refused.extract_if(.., |(position, ..)| *position > failed);
+                    changes.extend(again.map(|(_, change, _)| change));
                     if start.elapsed() > REPEAT_TIME {
-                        let mut rest = changes.split_off(failed + 1);
+                        let mut rest = changes.split_off(failed);
                         rest.append(&mut later);
                         later = rest;
                     }
-                    changes.remove(failed).finish(Err(error));
+                    if failed == 0 {
+                        change.finish(Err(error));
+                    } else {
+                        refused.push((failed, change, error));
+                    }
                 }
                 Err((None, error)) => {
-                    changes.drain(..).for_each(|change| change.finish(Err(copy(&error))));
+                    let refused = refused.drain(..).map(|(_, change, _)| change);
+                    let all = changes.drain(..).chain(refused);
+                    all.for_each(|change| change.finish(Err(copy(&error))));
                 }
             }
         }

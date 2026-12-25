@@ -9,10 +9,12 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Collection, ID, Type};
 use lobster_import::{
-    DateOrder, Link, Otherwise, Plan, Source, Step, Tab, TabRecipe, Target, cell_text, column_name,
+    DateOrder, Link, NewField, Otherwise, Plan, Source, Step, Tab, TabRecipe, Target, cell_text,
+    column_name,
 };
 
 use crate::grid::{Grid, plain};
+use crate::import_fields::Consent;
 use crate::schema::{CHOICE, type_name};
 use crate::steps::StepList;
 use crate::task::{Task, finished};
@@ -48,6 +50,7 @@ pub struct TabView {
     names: Vec<String>,
     part: Part,
     preview: Option<Preview>,
+    consent: Consent,
     error: Option<String>,
     loading: Option<Task<Result<Preview, String>>>,
     is_stale: bool,
@@ -67,6 +70,8 @@ struct Preview {
     plan: Plan,
     /// The type of each column, for the table with the rows.
     types: Vec<Type>,
+    /// The fields that the import adds to a collection that exists.
+    new_fields: Vec<NewField>,
     /// The table has all rows of the file.
     is_complete: bool,
 }
@@ -94,6 +99,7 @@ impl TabView {
             names: Vec::new(),
             part: Part::Columns,
             preview: None,
+            consent: Consent::default(),
             error: None,
             loading: None,
             is_stale: true,
@@ -109,8 +115,24 @@ impl TabView {
         self.is_stale || self.loading.is_some()
     }
 
-    pub fn is_ready(&self) -> bool {
-        !self.is_old() && self.error.is_none()
+    /// The import can start: the preview is of this recipe, and the person said yes to new fields.
+    pub fn is_ready(&self, catalog: &Catalog) -> bool {
+        let fields = self.preview.as_ref().map_or(&[][..], |preview| &preview.new_fields);
+        !self.is_old()
+            && self.error.is_none()
+            && self.consent.is_given(catalog, &self.recipe.into, fields)
+    }
+
+    /// The yes of the person to the new fields.
+    pub fn consent(&self) -> Consent {
+        self.consent.clone()
+    }
+
+    /// Asks about the fields that all rows give. The preview knows only the first rows.
+    pub fn ask(&mut self, fields: Vec<NewField>) {
+        if let Some(preview) = &mut self.preview {
+            preview.new_fields = fields;
+        }
     }
 
     /// The number of records, and `true` when it is exact.
@@ -167,6 +189,9 @@ impl TabView {
         }
         if let Some(error) = &self.error {
             problem(ui, error);
+        }
+        if let Some(preview) = self.preview.as_ref().filter(|_| !self.is_old()) {
+            self.consent.show(ui, catalog, &self.recipe.into, &preview.new_fields);
         }
         ui.add_space(6.0);
         let narrow = is_narrow(ui) || ui.available_width() < STEPS_WIDTH * 2.3;
@@ -322,7 +347,8 @@ impl Preview {
             }
         };
         let types = plan.targets.iter().zip(&table.names).map(ty).collect();
-        Ok(Self { table, plan, types, is_complete })
+        let new_fields = recipe.fields_to_add(&table, catalog);
+        Ok(Self { table, plan, types, new_fields, is_complete })
     }
 
     /// The first values of a column.
@@ -378,7 +404,8 @@ impl ColumnLine<'_> {
             }
             return;
         };
-        let is_known = existing.fields.iter().any(|field| field.name == *column);
+        let is_known =
+            existing.fields.iter().any(|field| field.name == *column) || self.new_field().is_some();
         let text = if is_known { RichText::new(column) } else { RichText::new("Choose a field") };
         ComboBox::from_id_salt(("field", self.i)).width(NAME_WIDTH).selected_text(text).show_ui(
             ui,
@@ -394,13 +421,23 @@ impl ColumnLine<'_> {
         );
     }
 
+    /// The field that the import adds for this column, after a yes.
+    fn new_field(&self) -> Option<&NewField> {
+        let column = &self.preview.table.names[self.i];
+        self.preview.new_fields.iter().find(|field| field.name == *column)
+    }
+
     fn show_type(&self, ui: &mut Ui, recipe: &mut TabRecipe) {
         let (column, ty) = (&self.preview.table.names[self.i], &self.preview.types[self.i]);
         if let Some(existing) = self.existing {
             let known = existing.fields.iter().find(|field| field.name == *column);
-            match known {
-                Some(field) => ui.label(type_name(&field.ty)),
-                None => ui.label(note(format!("'{column}' has no field"), palette(ui))),
+            match (known, self.new_field()) {
+                (Some(field), _) => ui.label(type_name(&field.ty)),
+                (None, Some(field)) => {
+                    let text = format!("Will be added: {}", type_name(&field.ty));
+                    ui.label(note(text, palette(ui)))
+                }
+                (None, None) => ui.label(note(format!("'{column}' has no field"), palette(ui))),
             };
             return;
         }

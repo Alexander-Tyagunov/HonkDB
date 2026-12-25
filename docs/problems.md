@@ -46,7 +46,7 @@ number. No step on this page deletes data.
 | `... exists already`, or `File exists` | no command replaces a file that you did not name for it | choose another name. `lobster restore` has `--replace`, which keeps the old file |
 | `an Excel file needs a name` | an Excel file cannot go to the screen | add `--output FILE.xlsx` |
 | `the history has no change ...` | the number is wrong, or the change is older than the history | see the numbers with `lobster history` |
-| `nothing was changed or purged: ...` | the file is damaged, so the record is still there | do not delete the file, see [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged) |
+| `nothing was changed or purged: ...` | the file is damaged, so the record is still there | do not delete the file, see [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged). All steps are in [Erase a record from a damaged file](erase.md) |
 | `there is a token '...' already` | each name can have one token | remove the old one, or choose another name |
 
 ## An import stops
@@ -56,8 +56,10 @@ An import saves everything or nothing, so correct the reason and start it again.
 | Message | Reason | What to do |
 | --- | --- | --- |
 | `the file has several tabs` | `--into` takes one tab | add `--tab`, or import without `--into` to get a recipe for all tabs |
-| `unknown field in ...` | the file has a column that the collection does not have | correct the name of the column, or remove it with the step `drop` |
+| `the column '...' has no field`, or `unknown field in ...` | the file has a column that the collection does not have | correct the name of the column, remove it with the step `drop`, or add it with the line `new fields` in the recipe |
+| `nobody can answer the question here` | a script cannot say yes to a new field | read the text above the message, then use the option that it names |
 | `... is not a valid decimal`, or another type | a cell does not fit | correct the cell, or add `or empty` to the step, as the message says |
+| `the empty cell would remove the file of record ...` | the record has a file, and the file that you import has no value for it | leave the column out with the step `drop`, or [put the file into the cell](import.md#a-column-with-files) |
 | `--choice works only for a new collection` | the collection exists | leave out `--choice` |
 
 [Import and export](import.md) has all steps.
@@ -100,4 +102,5 @@ When a connection breaks before the answer to a write, the server can have saved
 | Code with status 409 | What to do |
 | --- | --- |
 | `record_changed` | another client changed the record after you read it. Read it again and decide |
+| `roles_can_use` | a role can use the collection, and so also its new field. Look at a dry run, then see [Change a collection](fields.md#change-a-collection) |
 | `key_reused` | the same `Idempotency-Key` came with another request, and this one was not saved. Make a new random key for each write |

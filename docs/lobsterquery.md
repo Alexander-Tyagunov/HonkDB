@@ -67,7 +67,8 @@ customers | where email starts_with "ada" or name contains "Ada"
 
 - Each record has an `id`. Without `select` or `agg`, the result has all fields.
 - A path keeps its text as its name: `select customer.name` gives the column `customer.name`.
-- An aggregate without a name gets one: `sum(total)` is `sum_total` and `count()` is `count`.
+- An aggregate without a name gets one: `sum(total)` is `sum_total` and `count()` is `count`. After `agg count()`, the
+  name `count` is the number of records, and not a field with this name.
 - Later stages use these names. After `select` or `agg`, only the new columns exist.
 - `where` after `agg` filters the groups. SQL needs `HAVING` for this.
 
@@ -88,6 +89,8 @@ customers | where email starts_with "ada" or name contains "Ada"
 - A choice compares with a text: `status = "paid"`. A name that is not in the list is an error. `<`,
   `>`, `sort`, `min` and `max` use the order of the list; `lower(status)` gives text.
 - Aggregates ignore null. The sum of no values is 0; the other results are null.
+- A sum or an average whose sum is too large for its type is an error. The sum must fit after each record: the sum of the
+  floats `1e308`, `1e308` and `-1e308` is an error.
 - `month(d)`, `quarter(d)` and `week(d)` give text such as `"2025-03"`, `"2025-Q1"` and `"2025-W09"`,
   which sorts correctly. A week starts on Monday, and its number is that of ISO 8601. `weekday(d)` is
   1 for Monday and 7 for Sunday.
@@ -213,7 +216,7 @@ collection: `customer.overdue` is an error.
 ## Not in v0
 
 - Filters inside `json` fields and in the content of files. You can select these fields and compare them
-  with null. A file shows its name, type and size.
+  with null. A file shows its name, type, size and `sha256`.
 - The orders of a customer as a column, or a condition in `has()`. Start from `orders` and group by
   `customer`: `orders | where status = "paid" | group customer | agg count()`.
 - Writes. Use `import`, the Rust API, or the `write` tool of the MCP server.

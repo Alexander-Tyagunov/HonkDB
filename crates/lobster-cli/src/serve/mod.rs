@@ -3,27 +3,29 @@
 //! The server uses HTTP/1.1 only. It is simple, and attacks on the streams of HTTP/2 cannot occur.
 
 mod api;
+mod clock;
 mod errors;
 mod export;
 mod guard;
-mod held;
+pub mod held;
 mod info;
-mod io;
+pub mod io;
 mod labels;
 pub mod limits;
 mod listen;
 mod load;
 mod metrics;
+pub mod pictures;
 pub mod place;
 mod planned;
 mod repeat;
 mod request;
 mod route;
 mod schema;
-mod socket;
+pub mod socket;
 #[cfg(test)]
 mod tests;
-mod tls;
+pub mod tls;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -124,8 +126,22 @@ enum State {
     Failed,
 }
 
+/// The warning for a server whose user is `root`. An error in it could then reach the complete
+/// computer.
+#[cfg(unix)]
+fn root_warning(user: u32) -> Option<&'static str> {
+    (user == 0).then_some(
+        "lobster serve is running as root. Run it as an ordinary user that owns only the database \
+         folder.",
+    )
+}
+
 /// `open` gets the path of the database and the bytes for the page cache.
 pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(warning) = root_warning(rustix::process::geteuid().as_raw()) {
+        eprintln!("{warning}");
+    }
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
         _ => None,
@@ -303,6 +319,8 @@ async fn serve(
     drop(listeners);
     watch.abort();
     planned.abort();
+    // A change of many records would need more time than the stop has. Nothing of it is saved.
+    app.is_stopping.store(true, Ordering::Relaxed);
     let all = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(STOP_TIME, all).await;
     let last = *app.state.borrow();
@@ -310,6 +328,21 @@ async fn serve(
         "event": "stop", "reason": format!("{last:?}").to_lowercase()
     }));
     Ok(last)
+}
+
+/// A server for the tests of the web app, on a socket in the folder `dir`. It runs until its task
+/// ends.
+#[cfg(test)]
+pub async fn run_for_test(
+    db: Database,
+    path: PathBuf,
+    dir: PathBuf,
+    ready: tokio::sync::oneshot::Sender<()>,
+) {
+    let listeners = Listeners::open(None, Some(&dir)).await.unwrap();
+    ready.send(()).unwrap();
+    let app = App::new(db, path.clone(), Tokens::of(&path), Limits::new(256 << 20), None);
+    let _ = serve(listeners, None, app, std::future::pending()).await;
 }
 
 /// Looks at the files again and again, so that no request must wait for a slow disk.
@@ -382,7 +415,7 @@ where
 }
 
 #[cfg(unix)]
-async fn stop_signal() {
+pub async fn stop_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     // A container and systemd send SIGTERM.
     match signal(SignalKind::terminate()) {
@@ -395,6 +428,6 @@ async fn stop_signal() {
 }
 
 #[cfg(not(unix))]
-async fn stop_signal() {
+pub async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }

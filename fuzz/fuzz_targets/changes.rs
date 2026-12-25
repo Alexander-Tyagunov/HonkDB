@@ -72,7 +72,8 @@ fuzz_target!(|bytes: &[u8]| {
     let mut states = Vec::new();
     for (i, request) in requests.into_iter().enumerate() {
         let before = db.read().unwrap();
-        let author = changes::Author { name: "fuzz".to_owned(), is_owner: true, access: access(i) };
+        let (name, access) = ("fuzz".to_owned(), access(i));
+        let author = changes::Author { name, is_owner: true, access, stops: Vec::new() };
         if request.save(&db, author).is_err() {
             continue;
         }
@@ -103,6 +104,7 @@ fuzz_target!(|bytes: &[u8]| {
             });
         }
     }
+    add_field(&db, bytes[0]);
     db.check().unwrap();
     // Each record and its history are readable, also with its computed fields.
     let snapshot = db.read().unwrap();
@@ -111,7 +113,9 @@ fuzz_target!(|bytes: &[u8]| {
     }
     // `as of` gives the same rows as a query at that time, except for the ones that are purged.
     for (number, collection, then) in states {
-        let is_same = snapshot.catalog().collections.contains(&collection);
+        // A new field is behind the ones that were there.
+        let now = snapshot.catalog().collection(&collection.name);
+        let is_same = now.is_ok_and(|now| now.fields.starts_with(&collection.fields));
         if is_same && let Ok(now) = rows(&snapshot, &collection, &format!("as of change {number}"))
         {
             assert!(now == then || now.contains("removed for ever"), "{now}\n{then}");
@@ -124,6 +128,41 @@ fuzz_target!(|bytes: &[u8]| {
         }
     }
 });
+
+/// Adds a field to both collections. The values that were there stay the same.
+fn add_field(db: &Database, choice: u8) {
+    let types = [
+        ("int", "7"),
+        ("string", "\"x\""),
+        ("money EUR", "\"1.50\""),
+        ("date", "\"today()\""),
+        ("link t", "1"),
+        ("choice [x, y]", "\"y\""),
+        ("json", "null"),
+    ];
+    let (ty, value) = types[usize::from(choice) % types.len()];
+    for name in ["t", "u"] {
+        let mut field = Field::new("zz", ty.parse().unwrap());
+        field.indexed |= choice & 64 != 0;
+        field.required = choice & 32 != 0;
+        let mut fill = serde_json::Map::new();
+        if choice & 128 != 0 {
+            fill.insert("zz".into(), serde_json::from_str(value).unwrap());
+        }
+        let before = db.read().unwrap();
+        if db.change_alone(|writer| writer.add_fields(name, vec![field.clone()], &fill)).is_err() {
+            continue;
+        }
+        let after = db.read().unwrap();
+        let fields = &before.catalog().collection(name).unwrap().fields;
+        let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+        let query = format!("{name} | select id, {}", names.join(", "));
+        let rows = |view: &Snapshot| {
+            format!("{:?}", view.query(&query, &QueryOptions::default()).unwrap().rows)
+        };
+        assert_eq!(rows(&before), rows(&after), "{ty}");
+    }
+}
 
 fn role() -> Role {
     Role { name: "some".into(), rule: "read u; write t where a = null or a < 50".into() }

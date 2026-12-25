@@ -18,6 +18,8 @@
 
 #![cfg_attr(test, allow(clippy::duplicate_mod, reason = "tests share the helpers of the store"))]
 
+mod add_fields;
+mod ages;
 mod answers;
 mod appointment;
 mod base64;
@@ -34,8 +36,10 @@ mod dry_run;
 mod error;
 mod expected;
 mod file;
+mod fill;
 mod history;
 mod history_read;
+mod json_limits;
 mod keys;
 mod links;
 mod money;
@@ -59,9 +63,11 @@ mod triggers;
 mod undo;
 mod upgrade;
 mod value;
+mod work;
 mod writer;
 mod zone;
 
+pub use add_fields::{AddedFields, SecondLink};
 pub use answers::{Known, RequestKey, SavedAnswer};
 pub use appointment::Appointment;
 pub use base64::encode_base64;
@@ -74,9 +80,9 @@ pub use crypt::Secret;
 pub use database::{DEFAULT_CACHE, Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use dry_run::FullRecord;
-pub use error::{Error, ErrorCode, InputError, Result};
+pub use error::{Error, ErrorCode, InputError, Result, cut};
 pub use file::{File, MAX_FILE, write_copy};
-pub use history::{ChangeInfo, History, RecordChange, State};
+pub use history::{AFTER_PURGE, ChangeInfo, History, RecordChange, State};
 pub use links::BrokenLink;
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
@@ -91,7 +97,8 @@ pub use schedules::{Schedule, ScheduleRun, ScheduleState};
 pub use time::{Date, Timestamp};
 pub use together::Together;
 pub use triggers::{Trigger, TriggerRun};
+pub use undo::Undone;
 pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
-pub use writer::{Writer, id_from_text};
+pub use writer::{JsonTexts, Writer, id_from_text};
 pub use zone::{Zone, ZoneSetting};

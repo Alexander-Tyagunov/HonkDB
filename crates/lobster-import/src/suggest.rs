@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use lobster_core::{Catalog, Collection, ID, Type, Zone};
 use serde_json::Value as Json;
 
+use crate::detect::has_extra_zero;
 use crate::error::Result;
 use crate::plan::{is_name_of, suggest_link};
 use crate::read_value::{DateOrder, read_date, read_number};
@@ -27,6 +28,19 @@ pub struct Suggestion {
     pub recipe: Recipe,
     /// The questions and remarks.
     pub notes: Vec<Note>,
+    /// Steps that only a person can decide about. They are not in the recipe.
+    pub offers: Vec<Offer>,
+}
+
+/// A step that is possible, but that can be wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// The name of the tab.
+    pub tab: String,
+    /// The column.
+    pub column: String,
+    /// The step.
+    pub step: Step,
 }
 
 /// A question or a remark about a tab.
@@ -36,6 +50,9 @@ pub struct Note {
     pub tab: String,
     /// The remark.
     pub text: String,
+    /// For a column without a field: only the problem, for a program that cannot add fields. The text
+    /// also says which line of the recipe adds the field.
+    pub problem: Option<String>,
 }
 
 /// Suggests a recipe for all tabs of a file.
@@ -55,17 +72,26 @@ pub fn suggest(tabs: &[Tab], catalog: &Catalog) -> Result<Suggestion> {
         }
         // The texts have parts of the file, which must not control a terminal.
         let clean = |text: &str| text.replace(char::is_control, " ");
-        let notes = notes.iter().map(|text| Note { tab: clean(&tab.name), text: clean(text) });
-        suggestion.notes.extend(notes);
+        let note = |text: &String| Note { tab: clean(&tab.name), text: clean(text), problem: None };
+        suggestion.notes.extend(notes.iter().map(note));
         suggestion.recipe.tabs.push(recipe);
         tables.push(table);
     }
+    // The recipe of a file with one tab has no name for it.
+    let names: Vec<String> = suggestion.recipe.tabs.iter().map(|tab| tab.tab.clone()).collect();
     let into: Vec<String> = suggestion.recipe.tabs.iter().map(|tab| tab.into.clone()).collect();
     let keys: Vec<Vec<KeyColumn>> = tables.iter().map(key_columns).collect();
     for (i, recipe) in suggestion.recipe.tabs.iter_mut().enumerate() {
         // The types of an existing collection decide.
         if let Ok(known) = catalog.collection(&recipe.into) {
             recipe.links = known_links(known, &tables[i], &into, &keys);
+            for field in recipe.missing_fields(&tables[i], catalog) {
+                let (name, ty) = (&field.name, &field.ty);
+                let problem = format!("{} has no field '{name}'.", recipe.into);
+                let text = format!("{problem} To add it as {ty}, write: new fields {name}");
+                let tab = recipe.tab.replace(char::is_control, " ");
+                suggestion.notes.push(Note { tab, text, problem: Some(problem) });
+            }
             continue;
         }
         for column in 0..tables[i].names.len() {
@@ -78,6 +104,18 @@ pub fn suggest(tabs: &[Tab], catalog: &Catalog) -> Result<Suggestion> {
     if let ([_], [recipe]) = (tabs, &mut suggestion.recipe.tabs[..]) {
         // The file of the next month has another name.
         recipe.tab.clear();
+    }
+    for (i, (tab, table)) in suggestion.recipe.tabs.iter().zip(&tables).enumerate() {
+        let known = catalog.collection(&tab.into).ok();
+        for (column, name) in table.names.iter().enumerate() {
+            let has_type = known.is_some_and(|known| known.field(name).is_ok());
+            let is_link = tab.links.iter().any(|link| link.column == *name);
+            if !has_type && !is_link && name != ID && has_only_digits(table, column) {
+                let (column, or) = (name.clone(), Otherwise::Error);
+                let step = Step::Cast { column: column.clone(), ty: Some(Type::Int), or };
+                suggestion.offers.push(Offer { tab: names[i].clone(), column, step });
+            }
+        }
     }
     // A column with few different texts can be a link, so the choices come after the links.
     for (tab, table) in suggestion.recipe.tabs.iter_mut().zip(&tables) {
@@ -154,6 +192,9 @@ fn suggest_number(table: &Source, column: usize) -> Option<Step> {
     let mut is_marked = false;
     let mut can_be = [true, true];
     for text in texts(table, column) {
+        if has_extra_zero(text) {
+            return None;
+        }
         for (has_comma, can_be) in [false, true].into_iter().zip(&mut can_be) {
             *can_be &= read_number(text, has_comma).is_some();
         }
@@ -164,6 +205,19 @@ fn suggest_number(table: &Source, column: usize) -> Option<Step> {
     }
     let column = table.names[column].clone();
     is_marked.then_some(Step::Number { column, has_comma: !can_be[0], or: Otherwise::Error })
+}
+
+/// Returns `true` for texts such as `"981"` in a JSON file. The writer of the file chose a text, and
+/// it can be a code or a number.
+fn has_only_digits(table: &Source, column: usize) -> bool {
+    let is_number =
+        |text: &str| !has_extra_zero(text) && text.parse::<i64>().is_ok() && !text.is_empty();
+    table.detect_type(column) == Type::String
+        && texts(table, column).next().is_some()
+        && table.rows.iter().all(|row| match &row[column] {
+            Json::Null => true,
+            cell => cell.as_str().is_some_and(is_number),
+        })
 }
 
 fn suggest_date(table: &Source, column: usize, notes: &mut Vec<String>) -> Option<Step> {

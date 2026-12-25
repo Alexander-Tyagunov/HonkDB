@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use lobster_core::{Catalog, Database, ID, InputError, QueryOptions, Type, Value};
+use lobster_core::{Catalog, ID, InputError, QueryOptions, Snapshot, Type, Value};
 use serde_json::Value as Json;
 
 use crate::error::Result;
@@ -15,36 +15,46 @@ use crate::steps::Otherwise;
 pub(crate) struct Keys(HashMap<(String, String), HashMap<u64, String>>);
 
 impl Keys {
-    /// Reads the records that are in the database already. The caller must hold the writer, so
-    /// that no other write comes between.
-    pub fn read(db: &Database, recipe: &Recipe) -> Result<Self> {
-        let snapshot = db.read()?;
+    /// Reads the records that are in the database already. The caller must hold the writer since before
+    /// the snapshot, so that no other write comes between.
+    pub fn read(snapshot: &Snapshot, recipe: &Recipe) -> Result<Self> {
         let mut keys = HashMap::new();
-        for tab in &recipe.tabs {
-            let links = tab.links.iter().filter_map(|link| Some((&link.to, link.by.as_ref()?)));
-            let update = tab.update_by.as_ref().map(|column| (&tab.into, column));
-            for (collection, field) in links.chain(update) {
-                let name = (collection.clone(), field.clone());
-                if keys.contains_key(&name) {
-                    continue;
-                }
-                let mut texts = HashMap::new();
-                let known = snapshot.catalog().collection(collection);
-                if known.is_ok_and(|c| field == ID || c.field(field).is_ok()) {
-                    let query = format!("{collection} | select id, {field}");
-                    let query = if field == ID { &query[..query.len() - 4] } else { &query };
-                    for row in snapshot.query(query, &QueryOptions::default())?.rows {
-                        if let (Some(Value::Int(id)), Some(key)) = (row.first(), row.last())
-                            && !key.is_null()
-                        {
-                            texts.insert(id.unsigned_abs(), key.to_string());
-                        }
+        for (collection, field) in recipe.key_names() {
+            let mut texts = HashMap::new();
+            let known = snapshot.catalog().collection(&collection);
+            if known.is_ok_and(|c| field == ID || c.field(&field).is_ok()) {
+                let query = format!("{collection} | select id, {field}");
+                let query = if field == ID { &query[..query.len() - 4] } else { &query };
+                for row in snapshot.query(query, &QueryOptions::default())?.rows {
+                    if let (Some(Value::Int(id)), Some(key)) = (row.first(), row.last())
+                        && !key.is_null()
+                    {
+                        texts.insert(id.unsigned_abs(), key.to_string());
                     }
                 }
-                keys.insert(name, texts);
             }
+            keys.insert((collection, field), texts);
         }
         Ok(Self(keys))
+    }
+
+    /// The same without records. The caller adds them with [`Keys::add_one`].
+    pub fn without_records(recipe: &Recipe) -> Self {
+        Self(recipe.key_names().into_iter().map(|name| (name, HashMap::new())).collect())
+    }
+
+    /// The collections and fields.
+    pub fn names(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.keys().map(|(collection, field)| (collection.as_str(), field.as_str()))
+    }
+
+    /// Adds a record of the database.
+    pub fn add_one(&mut self, collection: &str, field: &str, id: u64, key: &Value<'_>) {
+        if let Some(texts) = self.0.get_mut(&(collection.to_owned(), field.to_owned()))
+            && !key.is_null()
+        {
+            texts.insert(id, key.to_string());
+        }
     }
 
     /// The records by the text of a field.

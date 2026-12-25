@@ -22,6 +22,7 @@ use crate::error::InputError;
 use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
 use crate::triggers::Triggers;
+use crate::work::ChangeWork;
 use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
@@ -43,6 +44,14 @@ pub(crate) const RUN: u8 = 3;
 
 /// The most characters of a name or a reason in the log.
 const MAX_LOG_TEXT: usize = 500;
+
+/// The steps after a purge or after the history is removed, in their order. All programs show this
+/// text. A backup from before the upgrade is one of the older copies. A damaged file can be the only
+/// place of newer data.
+pub const AFTER_PURGE: &str = "Older bytes can remain in the file and in copies. Run lobster \
+    upgrade, make a new backup and check it with lobster check, then delete all older copies, also \
+    .before-upgrade. But keep a damaged file, also one that is now .before-restore, while newer \
+    data can be only in it.";
 
 /// The setting of a database that keeps its history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +130,10 @@ pub(crate) struct OpenChange {
     by: Option<String>,
     reason: Option<String>,
     pub(crate) undoes: Option<u64>,
+    /// An undo gives a record a state of the history now, so its values are not new.
+    pub(crate) gives_back: bool,
     pub(crate) triggers: Triggers,
+    pub(crate) work: ChangeWork,
     /// The role of the client, and the links that it wrote.
     pub(crate) limits: Option<Arc<Limits>>,
     /// The schema before the change of a client that must not change what a role shows.
@@ -133,6 +145,10 @@ pub(crate) struct OpenChange {
     pub(crate) added_from: BTreeMap<usize, u64>,
     /// The number of the collection and the id of each record that this change purged.
     pub(crate) purged: BTreeSet<(u32, u64)>,
+    /// This change added fields to a collection.
+    pub(crate) adds_fields: bool,
+    /// The collection and the field that each new record must have a value for since this change.
+    pub(crate) now_required: BTreeSet<(usize, usize)>,
     pub(crate) schema: bool,
     records: u64,
     pub(crate) log: Option<Log>,
@@ -172,6 +188,14 @@ impl Collection {
             Some((&RUN, count)) => Ok((decode_number(count)?, State::Absent)),
             _ => Ok((1, self.state(bytes)?)),
         }
+    }
+
+    /// Returns `true` when an entry of the history is a record from before the last fields came. A state
+    /// has a value for each field of its time.
+    pub(crate) fn is_before_fields(&self, entry: &[u8]) -> Result<bool> {
+        let Some((&RECORD, values)) = entry.split_first() else { return Ok(false) };
+        let Some(others) = self.fields.len().checked_sub(1) else { return Ok(false) };
+        Ok(!record::has_more_values(values, others)?)
     }
 
     /// Reads a state with the names and the types of today.
@@ -368,7 +392,8 @@ impl Writer<'_> {
         }
         let tree = collection.history_tree();
         let key = two(number, id);
-        if self.txn.tree(&tree)?.get(&key)?.is_some() {
+        // The state can be large, so this does not read it.
+        if self.txn.tree(&tree)?.value_len(&key)?.is_some() {
             return Ok(());
         }
         let mut state = vec![ABSENT];
@@ -377,6 +402,7 @@ impl Writer<'_> {
             record::encode_plain(values, &mut state);
             self.add_files(values)?;
         }
+        self.change.work.add(state.len());
         self.txn.put(&tree, &key, &state)?;
         self.change.records += 1;
         self.change_index(c, HISTORY_SLOT, two(id, number), true)
@@ -398,6 +424,10 @@ impl Writer<'_> {
         if self.change.triggers.has_failed {
             // The caller did not look at the error. The first write is there, and the rest is not.
             let error = "a trigger failed, so this change cannot be saved";
+            return Err(InputError::new(error).into());
+        }
+        if self.change.work.is_partial() {
+            let error = "a change stopped before its end, so it cannot be saved";
             return Err(InputError::new(error).into());
         }
         while let Some(c) = self.change.runs.keys().next().copied() {

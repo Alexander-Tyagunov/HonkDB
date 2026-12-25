@@ -69,6 +69,10 @@ until you add `--allow-writes`. See [docs/mcp.md](docs/mcp.md) for the tools, ri
 `lobster serve shop.lobster` gives the database to many programs and agents over HTTP and MCP, with
 tokens, roles and TLS. See [docs/server.md](docs/server.md).
 
+`lobster web` lets people use the database in Google Chrome on the same computer. They sign in, look at records and
+change them, ask queries, see charts flat and in 3D, add and preview files, import and export, make collections, and
+take changes back. See [docs/web.md](docs/web.md).
+
 ## Keep your data safe
 
 `lobster backup shop.lobster copy.lobster` copies the database and checks all of the copy. `lobster

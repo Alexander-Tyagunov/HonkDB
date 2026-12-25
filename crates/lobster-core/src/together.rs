@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use lobster_store::{Direction, Feature, MAX_KEY_LEN};
+use lobster_store::{Feature, MAX_KEY_LEN};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::MAX_FIELDS;
@@ -68,12 +68,17 @@ impl Together {
     }
 }
 
+fn check_groups(count: usize) -> std::result::Result<(), InputError> {
+    if count > MAX_GROUPS {
+        let error = format!("a collection can have at most {MAX_GROUPS} unique groups");
+        return Err(InputError::new(error));
+    }
+    Ok(())
+}
+
 impl Collection {
     pub(crate) fn validate_together(&self) -> std::result::Result<(), InputError> {
-        if self.together.len() > MAX_GROUPS {
-            let error = format!("a collection can have at most {MAX_GROUPS} unique groups");
-            return Err(InputError::new(error));
-        }
+        check_groups(self.together.len())?;
         for (i, group) in self.together.iter().enumerate() {
             if !(2..=MAX_GROUP_FIELDS).contains(&group.fields.len()) {
                 let error = format!("a unique group has 2 to {MAX_GROUP_FIELDS} fields");
@@ -85,7 +90,7 @@ impl Collection {
                     return Err(InputError::new(format!("{ty} field '{name}' cannot be unique")));
                 }
                 if group.fields[..n].contains(name) {
-                    return Err(InputError::new(format!("'{name}' is there twice in {group}")));
+                    return Err(InputError::new(format!("'{name}' is there twice in a group")));
                 }
             }
             let is_same = |g: &Together| g.number == group.number || g.fields == group.fields;
@@ -131,6 +136,8 @@ impl Writer<'_> {
         groups: Vec<Vec<String>>,
     ) -> Result<()> {
         let c = self.catalog.position(collection)?;
+        // The steps below compare each group with each other one.
+        check_groups(groups.len())?;
         let old = self.catalog.collections[c].clone();
         let mut new = Collection { together: Vec::new(), ..old.clone() };
         // A group that stays keeps its index.
@@ -168,38 +175,16 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Removes all entries of an index, also the ones that wait for a write.
-    fn clear_index(&mut self, c: usize, slot: usize) -> Result<()> {
-        self.index_changes.remove(&(c, slot));
-        let tree = self.txn.tree(&self.catalog.collections[c].index_tree(slot))?;
-        let mut range = tree.range(&[], None, Direction::Forward)?;
-        let mut entries = Vec::new();
-        while let Some(entry) = range.next_entry()? {
-            entries.push((entry.key().to_vec(), false));
-        }
-        self.index_changes.insert((c, slot), entries);
-        self.write_index(c, slot)
-    }
-
     /// Writes the index of a group again from the records.
     fn build_group(&mut self, c: usize, slot: usize) -> Result<()> {
         self.clear_index(c, slot)?;
-        let collection = &self.catalog.collections[c];
-        let group = collection.group(slot).ok_or_else(damaged_schema)?;
-        let records = self.txn.tree(&collection.records_tree())?;
-        let mut range = records.range(&[], None, Direction::Forward)?;
-        let mut entries = Vec::new();
-        while let Some(entry) = range.next_entry()? {
-            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
-            let bytes = entry.value()?;
-            let mut reader = Reader::new(&bytes, 0);
+        self.fill_index(c, slot, |collection, id, bytes| {
+            let group = collection.group(slot).ok_or_else(damaged_schema)?;
+            let mut reader = Reader::new(bytes, 0);
             let fields = collection.fields.iter();
             let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
-            let values = values.collect::<Result<Vec<_>>>()?;
-            entries.extend(group.key(collection, &values, id)?.map(|key| (key, true)));
-        }
-        self.index_changes.insert((c, slot), entries);
-        self.write_index(c, slot)
+            group.key(collection, &values.collect::<Result<Vec<_>>>()?, id)
+        })
     }
 
     /// Writes the groups with this field again, because the keys of its values changed.

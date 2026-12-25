@@ -3,7 +3,6 @@
 //! The file can come from anybody. A small file can unpack to a very large one, so this module
 //! measures the unpacked size first, and counts the cells and the text while it reads.
 
-use std::fs::File;
 use std::io::{self, BufReader, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -15,21 +14,22 @@ use serde_json::{Number, Value as Json};
 use zip::ZipArchive;
 
 use crate::error::{Error, Result};
-use crate::source::MAX_CELLS;
+use crate::limits::Limits as Most;
+use crate::part::Part;
 use crate::tab::Tab;
 
-/// The most unpacked bytes of the complete file, and of the part that stays in memory.
-const MAX_UNPACKED: u64 = 2 << 30;
+/// The most unpacked bytes of the part that stays in memory.
 const MAX_SHARED: u64 = 256 << 20;
-/// The most bytes of text in all cells. Many cells can use the same text of the file.
-const MAX_TEXT: usize = 1 << 30;
 /// The old format has no limit for its texts, so its file must be small.
 const MAX_XLS: u64 = 32 << 20;
 const MAX_XLS_CELLS: usize = 10_000_000;
 const MAX_ROWS: u32 = 1_048_576;
 const MAX_COLUMNS: u32 = 16_384;
+/// More empty rows between two cells are a mistake, or an attack: one cell in the last row makes a
+/// million rows, and each step of the import goes through all of them.
+const MAX_GAP: usize = 100_000;
 
-type Input = BufReader<File>;
+type Input = BufReader<Part>;
 
 /// Reads the visible sheets that have content.
 pub fn read_xlsx(file: Input) -> Result<Vec<Tab>> {
@@ -77,7 +77,7 @@ fn read_new(mut file: Input) -> Result<Vec<Tab>> {
 }
 
 fn read_old(file: Input) -> Result<Vec<Tab>> {
-    if file.get_ref().metadata()?.len() > MAX_XLS {
+    if file.get_ref().size() > MAX_XLS {
         let limit = MAX_XLS >> 20;
         let error = format!("an .xls file can have at most {limit} MiB, save it as .xlsx");
         return Err(Error::Content(error));
@@ -111,7 +111,7 @@ fn sheets<R: Read + Seek>(book: &impl Reader<R>) -> Vec<String> {
 
 /// Unpacks all parts and throws them away. The sizes that the file tells can be wrong.
 fn measure(archive: &mut ZipArchive<&mut Input>) -> Result<()> {
-    let mut left = MAX_UNPACKED;
+    let mut left = Most::now().unpacked;
     for i in 0..archive.len() {
         let part = archive.by_index(i).map_err(failed)?;
         // The reader streams a sheet, and keeps the other parts.
@@ -140,7 +140,8 @@ struct Limits {
 impl Limits {
     fn text(&mut self, text: &str) -> Result<Json> {
         self.text = self.text.saturating_add(text.len());
-        if self.text > MAX_TEXT {
+        // Many cells can use the same text of the file.
+        if self.text > Most::now().text {
             return Err(Error::Content("the file has too much text, split it first".into()));
         }
         Ok(if text.is_empty() { Json::Null } else { Json::from(text) })
@@ -166,7 +167,7 @@ impl Limits {
     /// Adds the cells that a row needs. Empty ones use memory too.
     fn grow(&mut self, cells: usize) -> Result<()> {
         self.cells = self.cells.saturating_add(cells);
-        if self.cells > MAX_CELLS {
+        if self.cells > Most::now().cells {
             return Err(Error::Content("the file has too many cells, split it first".into()));
         }
         Ok(())
@@ -217,7 +218,15 @@ impl Grid {
         }
         let (row, column) = (at.0 as usize, at.1 as usize);
         if self.rows.len() <= row {
-            limits.grow(row + 1 - self.rows.len())?;
+            let gap = row - self.rows.len();
+            if gap > MAX_GAP {
+                let number = row + 1;
+                let error = format!(
+                    "row {number} is after {gap} empty rows, delete the empty rows or this row"
+                );
+                return Err(Error::Content(error));
+            }
+            limits.grow(gap + 1)?;
             self.rows.resize_with(row + 1, Vec::new);
         }
         let cells = &mut self.rows[row];

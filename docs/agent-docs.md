@@ -12,7 +12,7 @@ them. Do not edit these two files:
 
 ```json
 {"format": 1,
- "version": "0.1.0",
+ "version": "0.2.0",
  "pages": [{"page": "limits", "title": "Limits", "part": "Use", "description": "...", "source": "docs/limits.md", "sections": ["limits"]}],
  "sections": [{"address": "lobsterquery#values", "page": "lobsterquery", "title": "LobsterQuery > Rules > Values", "text": "..."}],
  "moved": {"old-page#old-part": "new-page#new-part"}}

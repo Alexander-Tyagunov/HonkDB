@@ -175,7 +175,7 @@ A record with an automatic number cannot be deleted. It stays with the status `v
   a query, a sort and a change of another field never read it.
 - The same content in two records takes its space one time. The history keeps an earlier file, so an
   undo gives it back. The content goes away with the last record and the last state that use it.
-- A query returns the name, the type and the size and never the bytes. An export too: only a backup has
+- A query returns the name, the type, the size and the SHA-256, and never the bytes. An export too: only a backup has
   the content.
 - The database does not look in a file. The server sends it as a download and never shows it as a page,
   so an HTML file cannot run in the browser. The app saves a copy and never opens it.

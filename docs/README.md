@@ -24,6 +24,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Serve
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
+- [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
 - [Install in a cloud](deploy.md): the steps that are the same for AWS, Google Cloud and Azure.
 - [AWS](deploy-aws.md): the machine, disk, firewall and bucket on AWS.
@@ -33,6 +34,8 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Keep data safe
 
 - [Back up and restore](backup.md): make a copy, check it, and use it again.
+- [After a purge or a deleted history](after-purge.md): write the file again, make and check a new backup, and delete the older copies.
+- [Erase a record from a damaged file](erase.md): save the newer data, purge the record in a new database, and delete the old files last.
 - [Problems](problems.md): the messages of the program, their reasons and what to do.
 - [Encryption](encryption.md): encrypt the file, which is experimental, and what this does not protect.
 - [Security](../SECURITY.md): what the program protects, against what, and what stays your task.
@@ -53,6 +56,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.
 - [Design of the app](design.md): colors, type and charts.
+- [Security design of the web app](web-design.md): the published design behind each part of `lobster web`, for a review.
 - [A version for the browser](web-version.md): a test build and its result.
 - [Review of the server](reviews/server.md): what an independent reader found.
 - [Review of the roles](reviews/roles.md): what an independent reader found.

@@ -70,6 +70,9 @@ The clients for [JavaScript and TypeScript](sdk/javascript.md#change-a-record-wi
 reads, runs your function and writes with `expected`. When one of the fields changed in the meantime, it starts again,
 with at most 5 runs in total.
 
+A file in a record has the same protection. `PUT /v1/file` compares the SHA-256 of the old file when the request asks for it: see
+[Replace only the file that you read](api/README.md#replace-only-the-file-that-you-read).
+
 This request is an example of the form. The demo shop has no collection `bills`, and no test runs this exact text. Tests
 send similar requests to the server, one after the other.
 
@@ -100,8 +103,9 @@ When the connection breaks before the answer, the write can be saved or not. The
 
 A key works for `/v1/write` and `/v1/load`, and not for `/mcp` or `/v1/file`. `GET /v1/info` has the time that a
 key lives in `idempotency`, which is one hour. Stop well before its end, because later the same request is a new write.
-The time comes from the clock of the server's computer. When that clock jumps forward by more than 10 minutes, a key can
-end earlier.
+When the clock of the server's computer jumps forward, the keys of all writes since the start of the server still live
+for this time. A key can end earlier only when the server starts again after the write, and the clock jumps forward by
+about 7 days or more in total, before or after that start.
 
 An error of the second try tells only about the second try: the first one can be saved. A database that you restored
 from a backup does not have the later keys, so a repeated write can be saved a second time there.
