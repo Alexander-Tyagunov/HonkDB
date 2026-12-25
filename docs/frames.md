@@ -202,6 +202,11 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 - The server of the website runs as another user, or looks for the socket in another folder. Then it gets no pass.
 - The page of the website is older than 5 minutes and loaded again without a new pass.
 
+After a reading that gave no numbers, the program waits before it reads this frame again: 5 seconds at first, and two
+times as long after each further failure, up to 5 minutes. So a frame can need up to 5 minutes until it shows numbers
+again, and the reader must then load the page of the website again. `lobster frames change` ends this pause, and so does
+a new start of the program.
+
 ## Limits
 
 | Limit | Value |
@@ -216,6 +221,7 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 | Records in the 3D view of single records | 100,000 |
 | The numbers and names of one chart | 8 MiB |
 | The stored results of all frames together | 512 MiB |
+| The pause of a frame after a failed reading | 5 seconds, then longer each time, up to 5 minutes |
 
 The log has a line when a frame is published, changed or stopped, when its key changes, and the number of new passes. It
 never has a pass, a key or a value.

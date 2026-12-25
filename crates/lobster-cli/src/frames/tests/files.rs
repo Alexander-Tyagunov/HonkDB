@@ -166,6 +166,7 @@ fn only_the_reader_can_reach_the_database_server() {
         ("mod", include_str!("../mod.rs")),
         ("page", include_str!("../page.rs")),
         ("passes", include_str!("../passes.rs")),
+        ("pause", include_str!("../pause.rs")),
         ("prepared", include_str!("../prepared.rs")),
         ("results", include_str!("../results.rs")),
         ("watch", include_str!("../watch.rs")),

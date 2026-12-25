@@ -19,6 +19,7 @@ mod drawn;
 mod kept;
 mod page;
 mod passes;
+mod pause;
 mod prepared;
 mod reader;
 mod results;

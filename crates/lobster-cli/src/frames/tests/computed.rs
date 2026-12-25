@@ -139,17 +139,8 @@ async fn a_changed_formula_stops_a_frame_until_it_is_back() {
         assert!(reason.contains(&format!("the computed field '{field}'")), "{name}: {reason}");
 
         write(&frames, &token, PUBLISHED).await;
-        let mut last = Json::Null;
-        until(name, async || {
-            let answer = frames.data(&frame.id, &frames.open(&frame).await).await;
-            let is_back = answer.status == 200;
-            if is_back {
-                last = shown(&answer);
-            }
-            is_back
-        })
-        .await;
-        assert_eq!(last, first, "{name}");
+        let answer = frames.comes_back(&frame).await;
+        assert_eq!(shown(&answer), first, "{name}");
     }
 }
 

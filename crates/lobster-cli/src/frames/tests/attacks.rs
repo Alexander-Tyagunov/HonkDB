@@ -197,13 +197,7 @@ async fn a_change_ends_all_pages_of_the_earlier_version() {
     let (session, pass) = (frames.open(&frame).await, frames.pass(&frame).await);
     assert_eq!(frames.data(&frame.id, &session).await.status, 200);
     frames.write("new", &prepared("Another title", &plot("number", None)));
-    let (folder, id) = (frames.folder.clone(), frame.id.to_string());
-    let downloads = frames.dir.join("downloads");
-    let work = move || {
-        let ask = &mut |_: &str| Ok("yes".to_owned());
-        commands::change(&folder, &id, "new", Some(&downloads), Origin::default(), ask)
-    };
-    tokio::task::spawn_blocking(work).await.unwrap().unwrap();
+    frames.change(&frame.id, "new").await;
     assert_eq!(frames.data(&frame.id, &session).await.status, 403);
     assert_eq!(frames.swap(&frame.id, &pass).await.status, 403);
     // The key stays.

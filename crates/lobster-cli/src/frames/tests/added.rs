@@ -334,8 +334,5 @@ async fn a_member_that_can_be_a_right_ends_a_frame_until_it_is_gone() {
     let reason = format!("{:#}", frames.tested(&frame.id).await.unwrap_err());
     assert!(reason.contains("update the program for frames"), "{reason}");
     mock.set(added);
-    until("the frame does not come back", async || {
-        frames.data(&frame.id, &frames.open(&frame).await).await.status == 200
-    })
-    .await;
+    frames.comes_back(&frame).await;
 }

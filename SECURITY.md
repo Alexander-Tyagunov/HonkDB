@@ -330,6 +330,9 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   that leave the program have only the digits that the chart shows. The largest answer of a frame has the same limit as
   a plot of the web app: 8 MiB, two at one time, and their memory is taken before the program opens the rows. The stored
   results of all frames have at most 512 MiB together, with their names and numbers.
+- **A frame that cannot read asks the database less and less.** After a failure it pauses for 5 seconds, and after each
+  further one two times as long, up to 5 minutes. Only a result or a new publishing makes the pause short again. A reader
+  who loads the page again and again, or leaves during a reading, changes nothing.
 
 ### What live frames do not protect
 

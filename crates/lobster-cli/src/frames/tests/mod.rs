@@ -18,6 +18,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use super::api::App;
 use super::commands::{self, Origin};
 use super::definition::{Folder, Id};
+use super::pause;
 use crate::serve::socket::Socket;
 use crate::token;
 use crate::web::identity::SOCKET;
@@ -33,6 +34,7 @@ mod computed;
 mod data;
 mod files;
 mod frames_of_files;
+mod readings;
 mod secrets;
 
 const WEBSITE: &str = "https://shop.example";
@@ -220,6 +222,17 @@ impl Frames {
         Ok(Published { id, key })
     }
 
+    /// Publishes something else in a frame, with the command and a file from [`Self::write`].
+    async fn change(&self, id: &Id, name: &'static str) {
+        let (folder, id) = (self.folder.clone(), id.to_string());
+        let downloads = self.dir.join("downloads");
+        let work = move || {
+            let ask = &mut |_: &str| Ok("yes".to_owned());
+            commands::change(&folder, &id, name, Some(&downloads), Origin::default(), ask)
+        };
+        tokio::task::spawn_blocking(work).await.unwrap().unwrap();
+    }
+
     fn file(&self, id: &Id, end: &str) -> PathBuf {
         self.dir.join("frames").join(format!("{id}.{end}"))
     }
@@ -312,6 +325,20 @@ impl Frames {
         let answer = self.data(&frame.id, &session).await;
         assert_eq!(answer.status, 200, "{}", answer.body);
         answer.body
+    }
+
+    /// Waits until a frame shows numbers again. The clock goes on, so no try is in a pause.
+    async fn comes_back(&self, frame: &Published) -> Answer {
+        let start = Instant::now();
+        loop {
+            self.app.results.clock.go(pause::MOST);
+            let answer = self.data(&frame.id, &self.open(frame).await).await;
+            if answer.status == 200 {
+                return answer;
+            }
+            assert!(start.elapsed() < LONG, "the frame does not come back: {}", answer.body);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
     }
 
     /// The database server gets a new query for the next reader.

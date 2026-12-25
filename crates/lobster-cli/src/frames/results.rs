@@ -13,6 +13,8 @@
 //! - A change of the role or of the schema during a query: the version after the last query is not the
 //!   one from before the first, so there is no result. A change that is undone in between has the old
 //!   version again. It changes no number, see [`super::kept`].
+//! - A reader who leaves during a query: the query goes on. Its result is for the next reader, and its
+//!   failure starts a [`super::pause`] as each other one.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,9 +24,10 @@ use std::time::Duration;
 use anyhow::anyhow;
 use serde_json::json;
 
-use super::clock::Moment;
+use super::clock::{Clock, Moment};
 use super::definition::{Definition, Folder, Id};
 use super::drawn::{Drawn, Finished};
+use super::pause::Pause;
 use super::reader::{Reader, Rights, Told, Trouble};
 use crate::log;
 use crate::web::builds::{Builds, Reading};
@@ -34,8 +37,6 @@ use crate::web::memory::Memory;
 const CHECK: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 30_000 });
 /// Without a good check for this time, a result goes away.
 const LOST: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 60_000 });
-/// The time until the next try after a refusal.
-const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 /// A request waits for the query of another one. After this time, it gets "busy".
 const TURN: Duration = Duration::from_secs(10);
 /// A result of a role that reads only some records does not get older than this. The version of the
@@ -69,7 +70,9 @@ struct State {
     stored: Option<Stored>,
     /// The version and the start of the last good check of the token.
     checked: Option<(u64, Moment)>,
-    refused: Option<(u64, Moment)>,
+    /// The version that the last look at the token or the data refused.
+    refused: Option<u64>,
+    pause: Pause,
     /// The number of refusals.
     epoch: u64,
     is_checking: bool,
@@ -78,7 +81,7 @@ struct State {
 #[derive(Default)]
 struct Slot {
     /// The one query of the frame that can run.
-    turn: tokio::sync::Mutex<()>,
+    turn: Arc<tokio::sync::Mutex<()>>,
     state: Mutex<State>,
 }
 
@@ -101,10 +104,11 @@ impl State {
         (!next.is_zero()).then_some(Found { drawn, number: stored.number, next })
     }
 
-    fn refuse(&mut self, version: u64) {
+    fn refuse(&mut self, version: u64, now: Moment) {
         self.stored = None;
         self.checked = None;
-        self.refused = Some((version, Moment::now()));
+        self.refused = Some(version);
+        self.pause.fail(version, Nothing::Refused, now);
         self.epoch += 1;
     }
 
@@ -146,11 +150,13 @@ pub struct Results {
     slots: Mutex<HashMap<Id, Arc<Slot>>>,
     /// The number of the last result.
     last: AtomicU64,
+    pub(super) clock: Clock,
 }
 
 impl Results {
     pub fn new(folder: Folder, memory: Arc<Memory>, builds: Arc<Builds>) -> Self {
-        Self { folder, memory, builds, slots: Mutex::default(), last: AtomicU64::new(0) }
+        let (slots, last, clock) = (Mutex::default(), AtomicU64::new(0), Clock::default());
+        Self { folder, memory, builds, slots, last, clock }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Id, Arc<Slot>>> {
@@ -162,28 +168,40 @@ impl Results {
     }
 
     /// The numbers of a frame.
-    pub async fn get(&self, id: &Id, definition: &Definition) -> Result<Found, Nothing> {
+    pub async fn get(self: &Arc<Self>, id: &Id, definition: &Definition) -> Result<Found, Nothing> {
         let slot = self.slot(id);
-        if let Some(found) = Self::now(&slot, definition) {
+        if let Some(found) = self.now(&slot, definition) {
             return found;
         }
-        let turn = tokio::time::timeout(TURN, slot.turn.lock()).await;
-        let _turn = turn.map_err(|_| Nothing::Later)?;
+        let turn = tokio::time::timeout(TURN, Arc::clone(&slot.turn).lock_owned()).await;
+        let turn = turn.map_err(|_| Nothing::Later)?;
         // The request before this one can have done the work.
-        if let Some(found) = Self::now(&slot, definition) {
+        if let Some(found) = self.now(&slot, definition) {
             return found;
         }
-        let (epoch, start) = (slot.lock().epoch, Moment::now());
+        let (own, id, definition) = (Arc::clone(self), id.clone(), definition.clone());
+        // The request ends when its reader leaves. The reading must go on, or nobody sees its failure.
+        let reading = tokio::spawn(async move {
+            let _turn = turn;
+            own.renew(&slot, &id, &definition).await
+        });
+        reading.await.unwrap_or(Err(Nothing::Later))
+    }
+
+    /// Reads new numbers and stores them. The caller has the turn of the frame.
+    async fn renew(&self, slot: &Slot, id: &Id, definition: &Definition) -> Result<Found, Nothing> {
+        let (epoch, start) = (slot.lock().epoch, self.clock.now());
         let read = self.read(id, definition).await;
         let is_current = self.is_current(id, definition);
         let stored = self.stored_bytes(id);
-        let mut state = slot.lock();
+        let (mut state, now) = (slot.lock(), self.clock.now());
         if state.epoch != epoch || !is_current {
             return Err(Nothing::Refused);
         }
         match read {
             Ok((_, drawn)) if stored + drawn.size() > MOST_BYTES => {
                 log::error("the results of all frames need too much memory");
+                state.pause.fail(definition.version, Nothing::Later, now);
                 Err(Nothing::Later)
             }
             Ok((told, drawn)) => {
@@ -191,15 +209,19 @@ impl Results {
                 // Only its difference from the others counts, and not the order of other memory.
                 let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
                 let lasts = lasts(definition, told.is_filtered);
-                let next = lasts.saturating_sub(Moment::now().since(start));
+                let next = lasts.saturating_sub(now.since(start));
                 let found = Found { drawn: Arc::clone(&drawn), number, next };
                 state.accept(version, start, &schema);
+                state.pause.end();
                 state.stored = Some(Stored { version, number, schema, drawn, made: start, lasts });
                 Ok(found)
             }
-            Err(Trouble::Later(_)) => Err(Nothing::Later),
+            Err(Trouble::Later(_)) => {
+                state.pause.fail(definition.version, Nothing::Later, now);
+                Err(Nothing::Later)
+            }
             Err(Trouble::Refused(_)) => {
-                state.refuse(definition.version);
+                state.refuse(definition.version, now);
                 drop(state);
                 log_refusal(id);
                 Err(Nothing::Refused)
@@ -208,16 +230,10 @@ impl Results {
     }
 
     /// The answer without a query, or `None` when only a query can give one.
-    fn now(slot: &Slot, definition: &Definition) -> Option<Result<Found, Nothing>> {
-        let (state, now) = (slot.lock(), Moment::now());
-        // Each page asks again after a refusal, and the server must not get all of these requests.
-        let is_refused =
-            |(own, at): (u64, Moment)| own == definition.version && now.since(at) < AGAIN;
-        if state.refused.is_some_and(is_refused) {
-            return Some(Err(Nothing::Refused));
-        }
-        let found = state.young(definition.version, now)?;
-        state.is_checked(definition.version, now).then_some(Ok(found))
+    fn now(&self, slot: &Slot, definition: &Definition) -> Option<Result<Found, Nothing>> {
+        let (state, now, version) = (slot.lock(), self.clock.now(), definition.version);
+        let found = state.young(version, now).filter(|_| state.is_checked(version, now));
+        found.map(Ok).or_else(|| state.pause.now(version, now).map(Err))
     }
 
     /// Checks the token, and then reads the data.
@@ -261,10 +277,10 @@ impl Results {
     pub fn allows(&self, id: &Id, definition: &Definition, number: u64) -> Result<(), Nothing> {
         let slot = self.lock().get(id).cloned().ok_or(Nothing::Later)?;
         let state = slot.lock();
-        if state.refused.is_some_and(|(own, _)| own == definition.version) {
+        if state.refused == Some(definition.version) {
             return Err(Nothing::Refused);
         }
-        if !state.is_checked(definition.version, Moment::now()) {
+        if !state.is_checked(definition.version, self.clock.now()) {
             return Err(Nothing::Later);
         }
         let is_same = state.stored.as_ref().is_some_and(|own| own.number == number);
@@ -281,7 +297,7 @@ impl Results {
             }
             state.epoch
         };
-        let start = Moment::now();
+        let start = self.clock.now();
         let result = match self.reader(id, definition) {
             Ok(reader) => check(&reader, definition).await,
             Err(trouble) => Err(trouble),
@@ -295,7 +311,7 @@ impl Results {
             Ok(told) => state.accept(definition.version, start, &told.version),
             Err(Trouble::Later(_)) => {}
             Err(Trouble::Refused(_)) => {
-                state.refuse(definition.version);
+                state.refuse(definition.version, self.clock.now());
                 drop(state);
                 log_refusal(id);
             }
@@ -307,7 +323,7 @@ impl Results {
         let slot = self.lock().remove(id);
         if let Some(slot) = slot {
             // A query that runs now must not store its result.
-            slot.lock().refuse(0);
+            slot.lock().refuse(0, self.clock.now());
         }
     }
 
@@ -326,7 +342,7 @@ impl Results {
                 self.end(&id);
                 continue;
             };
-            let (mut state, now) = (slot.lock(), Moment::now());
+            let (mut state, now) = (slot.lock(), self.clock.now());
             let version = definition.version;
             if state.young(version, now).is_none() || !state.is_checked(version, now) {
                 state.stored = None;

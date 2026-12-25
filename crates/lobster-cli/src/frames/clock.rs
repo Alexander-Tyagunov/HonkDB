@@ -26,6 +26,30 @@ impl Moment {
     }
 }
 
+/// Gives the time. A test can move it forward.
+#[derive(Default)]
+pub struct Clock {
+    #[cfg(test)]
+    ahead: std::sync::Mutex<Duration>,
+}
+
+impl Clock {
+    #[cfg(not(test))]
+    pub fn now(&self) -> Moment {
+        Moment::now()
+    }
+
+    #[cfg(test)]
+    pub fn now(&self) -> Moment {
+        Moment::now().after(*self.ahead.lock().expect("no test stopped here"))
+    }
+
+    #[cfg(test)]
+    pub fn go(&self, time: Duration) {
+        *self.ahead.lock().expect("no test stopped here") += time;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -66,10 +66,7 @@ async fn a_role_that_gains_a_right_to_write_ends_the_frame() {
     assert!(!String::from_utf8_lossy(&seen).contains("/v1/query"), "no query with this token");
 
     frames.set_role(READS);
-    until("the frame does not come back", async || {
-        frames.data(&frame.id, &frames.open(&frame).await).await.status == 200
-    })
-    .await;
+    frames.comes_back(&frame).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -98,10 +95,7 @@ async fn a_role_that_loses_a_right_to_read_ends_its_numbers() {
 
     // The numbers come back, and a page with the earlier ones must load them.
     frames.set_role("read orders");
-    until("the frame does not come back", async || {
-        frames.data(&frame.id, &frames.open(&frame).await).await.status == 200
-    })
-    .await;
+    frames.comes_back(&frame).await;
     assert!(is_old(&first["result"]).await);
 }
 
@@ -136,7 +130,7 @@ async fn a_server_that_goes_away_takes_the_result_with_it() {
     assert_eq!(answer.status, 503);
     assert!(!answer.body.contains("north"), "{}", answer.body);
     frames.start_server();
-    frames.numbers(&frame).await;
+    frames.comes_back(&frame).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
