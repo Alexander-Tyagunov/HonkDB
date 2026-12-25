@@ -446,7 +446,6 @@ test("WEB-07: after the time of a session, only the same person comes back to th
   }, minutes);
   await filter(page, "total > 300");
   await expect(page, () => document.querySelector("#count").textContent !== "31,500 records", true);
-  const count = await page.text("#count");
   await endSession();
   await page.wait("#name");
   // WEB-24: no data stays on the page.
@@ -454,16 +453,18 @@ test("WEB-07: after the time of a session, only the same person comes back to th
   assert.match(await page.text("#error"), /Your session ended/);
   await page.signIn("anna");
   await page.wait('[aria-label="Records of orders"] .grid-row:not(.waiting)');
-  assert.equal(await page.text("#count"), count);
+  // The collection is open again, but without the filter, because its text can have data.
+  assert.equal(await page.run(() => document.querySelector("#filter").value), "");
+  await expect(page, () => document.querySelector("#count").textContent, "31,500 records");
 
   await page.click(".side button:nth-of-type(2)");
   await page.type("#query", "orders | take 3");
   await endSession();
   await page.signIn("anna");
   await page.wait("#query");
-  await expect(page, () => document.querySelector("#query").value, "orders | take 3");
+  assert.equal(await page.run(() => document.querySelector("#query").value), "");
 
-  // The text can have data, so no page shows it before the sign-in.
+  await page.type("#query", "orders | take 3");
   await endSession();
   await page.wait("#name");
   const shown = await page.run(() => [document.documentElement.outerHTML, document.title, location.href,

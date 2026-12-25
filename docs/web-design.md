@@ -136,8 +136,8 @@ token, and gives the same answer for each reason. The question does not count as
   this question and without a cover. Until then, the file has no address. It waits for at most 5 minutes, also when the server
   says yes in this time. When the data leaves the page first, the file goes too, and the message counts it as not exported.
 
-After the end by time, the page keeps the place of the person for the next sign-in: the name of the screen and the
-collection, and the text of the filter or query. No page shows it. It is for one account, and not for one name. `/api/me` gives
+After the end by time, the page keeps the place of the person for the next sign-in: only the name of the screen and the
+collection. The text of a filter or query is gone. No page shows the place. It is for one account, and not for one name. `/api/me` gives
 the SHA-256 of `lobster web account id v1`, a zero byte and the version of the account. The version is random, it is not the
 salt, and it is new for each account and each password. The page deletes the place after 12 hours.
 

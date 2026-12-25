@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
+use tokio::sync::watch;
 
 use super::clock::{Clock, Moment};
 use super::proofs::{Proofs, Signature};
@@ -42,6 +43,23 @@ pub struct Session {
     checked: Moment,
     /// The person typed the password at this time.
     confirmed: Moment,
+    /// It goes away with the session, whatever ends it, and each [`End`] sees that.
+    alive: watch::Sender<()>,
+}
+
+/// Sees at once when a session is not in the list any more.
+#[derive(Clone)]
+pub struct End(watch::Receiver<()>);
+
+impl End {
+    pub async fn wait(mut self) {
+        // Nobody sends a value, so this returns only when the sender is gone.
+        let _ = self.0.changed().await;
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.0.has_changed().is_err()
+    }
 }
 
 /// What a request needs from its session.
@@ -59,6 +77,7 @@ pub struct Signed {
     pub needs_look: bool,
     /// The password is too long ago for an export of all data.
     pub needs_password: bool,
+    pub end: End,
 }
 
 /// The two secrets of a new session.
@@ -131,6 +150,7 @@ impl Sessions {
             used: now,
             checked: now,
             confirmed: now,
+            alive: watch::Sender::new(()),
         };
         all.insert(hash(&issued.cookie), session);
         Ok(issued)
@@ -155,10 +175,14 @@ impl Sessions {
     /// Finds the session of a page that asks if it is over. This is not a use. The result is not for
     /// a request with data: the cookie alone gives none.
     pub fn peek(&self, cookie: &str) -> Option<Signed> {
-        let id = hash(cookie);
+        self.peek_at(&hash(cookie))
+    }
+
+    /// The same for [`Signed::id`], while the server works for a request.
+    pub fn peek_at(&self, id: &str) -> Option<Signed> {
         let (all, now) = self.lock();
-        let session = all.get(&id).filter(|session| session.is_alive(now))?;
-        Some(session.signed(id, now, LOOK_AGAIN_FOR_PAGE))
+        let session = all.get(id).filter(|session| session.is_alive(now))?;
+        Some(session.signed(id.to_owned(), now, LOOK_AGAIN_FOR_PAGE))
     }
 
     /// Runs a function on the living session of a cookie. The cookie alone gives no data.
@@ -234,6 +258,7 @@ impl Session {
             age: self.start.elapsed(now).unwrap_or(LONGEST),
             needs_look: !self.checked.is_within(look_again, now),
             needs_password: !self.confirmed.is_within(CONFIRMED, now),
+            end: End(self.alive.subscribe()),
         }
     }
 }
@@ -407,6 +432,32 @@ mod tests {
         let alive = all.iter().filter(|s| sessions.find(&s.cookie, &s.proof).is_some()).count();
         assert_eq!(alive, MOST_FOR_ONE);
         assert!(sessions.find(&other.cookie, &other.proof).is_some());
+    }
+
+    /// WEB-07: the work for a request can see the end, whatever the reason is.
+    #[test]
+    fn each_end_of_a_session_is_seen_at_once() {
+        let ends: [(&str, fn(&Sessions, &str)); 4] = [
+            ("sign-out", |sessions, id| sessions.end(id)),
+            ("new password", |sessions, _| sessions.end_all("anna")),
+            ("lost port", |sessions, _| sessions.clear()),
+            ("time", |sessions, _| sessions.sweep()),
+        ];
+        for (name, end) in ends {
+            let hands = Hands::still();
+            let sessions = Sessions::new(hands.clock());
+            let other = begin(&sessions, "bo", Vec::new());
+            let one = begin(&sessions, "anna", Vec::new());
+            let signed = sessions.peek(&one.cookie).unwrap();
+            assert!(!signed.end.is_over(), "{name}");
+            assert!(sessions.peek_at(&signed.id).is_some(), "{name}");
+            sessions.end(&hash(&other.cookie));
+            assert!(!signed.end.is_over(), "{name}: another person left");
+            hands.at(if name == "time" { IDLE } else { Duration::ZERO });
+            end(&sessions, &signed.id);
+            assert!(signed.end.is_over(), "{name}");
+            assert!(sessions.peek_at(&signed.id).is_none(), "{name}");
+        }
     }
 
     /// WEB-18

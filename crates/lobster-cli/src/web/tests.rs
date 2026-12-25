@@ -40,6 +40,7 @@ mod file_limits;
 mod file_races;
 mod files;
 mod identity;
+mod limits;
 mod plots;
 mod plots_of_files;
 mod record_files;
@@ -48,6 +49,7 @@ mod review;
 mod roles;
 mod second_review;
 mod sign_in;
+mod stops;
 
 const PASSWORD: &str = "correct horse battery";
 

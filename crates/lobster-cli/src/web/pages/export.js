@@ -58,7 +58,7 @@ export function askExport(query, name) {
   const kind = make("select", { id: "export-kind" },
     ...KINDS.map(([value, text]) => make("option", { value, textContent: text })));
   const file = make("input", { id: "export-name", type: "text", value: name, required: true, autocomplete: "off" });
-  const steps = make("textarea", { id: "export-steps", className: "code", rows: 3, spellcheck: false });
+  const steps = make("textarea", { id: "export-steps", className: "code", rows: 3, spellcheck: false, autocomplete: "off" });
   const password = make("input", { id: "export-password", type: "password", autocomplete: "current-password" });
   const confirm = make("div", { hidden: true },
     make("label", { htmlFor: "export-password", textContent: "Your password" }), password);

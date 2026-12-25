@@ -11,6 +11,7 @@ import { FileField } from "./file.js";
 import { canMake } from "./collection.js";
 import { askFields, changeable } from "./fields.js";
 import { linkedFrom } from "./links.js";
+import { askRules } from "./rules.js";
 import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
@@ -94,10 +95,12 @@ export class Records {
         () => askExport(this.query, this.collection)),
       button({ name: "reload", title: RELOAD }, () => this.load(true)), this.count);
     if (schema.canWrite(collection)) {
-      if (canMake(schema) && changeable(schema, collection).length) {
-        line.append(button({ name: "list", title: "Choices and currency of a field", id: "fields" }, async () => {
-          if (await mayLeave()) askFields(this.schema, collection, () => this.go.changed());
-        }));
+      const change = (name, title, id, ask) => button({ name, title, id }, async () => {
+        if (await mayLeave()) ask(this.schema, collection, () => this.go.changed());
+      });
+      if (canMake(schema)) {
+        line.append(change("toggle", "Rules and indexes", "rules", askRules));
+        if (changeable(schema, collection).length) line.append(change("list", "Choices and currency of a field", "fields", askFields));
       }
       line.append(button({ name: "plus", text: "Add a record", look: "main", id: "add" }, async () => {
         if (await mayLeave()) this.#edit(null);
@@ -123,9 +126,9 @@ export class Records {
     return query;
   }
 
-  /** What a person needs to come back to this screen. The filter can have data. */
+  /** What a person needs to come back to this screen. The filter can have data, so it is not here. */
   get place() {
-    return { screen: "records", collection: this.collection, filter: this.#filter };
+    return { screen: "records", collection: this.collection };
   }
 
   #apply() {

@@ -77,7 +77,7 @@ class Field {
     } else if (target) {
       [this.input, list] = linkInput(schema, target, requests);
     } else if (kind === "string" || kind === "json") {
-      this.input = make("textarea", { rows: 1, spellcheck: kind === "string" });
+      this.input = make("textarea", { rows: 1, spellcheck: kind === "string", autocomplete: "off" });
     } else {
       this.input = make("input", { type: kind === "date" ? "date" : "text", autocomplete: "off" });
       if (isNumber(field.type)) this.input.inputMode = "decimal";

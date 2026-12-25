@@ -19,9 +19,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, defect, no_server, not_valid, object};
+use super::api::{App, From, broken, defect, no_answer, no_server, not_valid, object};
 use super::chunks::Chunks;
 use super::content::Download;
 use super::errors;
@@ -31,6 +32,7 @@ use super::route::{Reply, Step};
 use super::sizes::Sizes;
 use super::upload::{unnamed_file, with_hint};
 use super::upstream::{Answer, Call, Opened};
+use super::wanted::Gone;
 use crate::names;
 
 /// A preview has its own limits, and they are smaller.
@@ -80,8 +82,35 @@ struct Ready {
 /// The fields with files, by the name of the collection.
 type FileFields = HashMap<String, Vec<String>>;
 
+/// What the file process gave.
+enum Done {
+    /// The answer for the page.
+    Answer(Reply),
+    /// The changes for a save. They hold their place in the memory.
+    Changes(Ready, Sizes, OwnedSemaphorePermit),
+}
+
 impl App {
-    pub async fn import(&self, from: &From, job: Job, file: File) -> Step<Reply> {
+    /// A look and a check stop when nobody wants the result any more, and so does a save before its first
+    /// write. After that, the save goes on to its end: nobody could say what a half of it saved.
+    pub async fn import(&self, from: &From, job: Job, file: File, gone: Gone) -> Step<Reply> {
+        let is_save = job.act == Act::Save;
+        let work = async {
+            match self.read(from, job, file).await? {
+                Done::Changes(ready, sizes, _held) if !is_save => {
+                    self.save(from, ready, &sizes, true).await.map(Done::Answer)
+                }
+                done => Ok(done),
+            }
+        };
+        match self.while_wanted(&from.signed, gone, work).await? {
+            Done::Answer(reply) => Ok(reply),
+            Done::Changes(ready, sizes, _held) => self.save(from, ready, &sizes, false).await,
+        }
+    }
+
+    /// Lets the file process read an upload.
+    async fn read(&self, from: &From, job: Job, file: File) -> Step<Done> {
         let Job { act, name, extension, recipe } = job;
         let schema: Schema = self.ask(Call::Schema, from, b"").await?;
         let read = |recipe: &str| {
@@ -127,12 +156,12 @@ impl App {
         });
         let file = file.await?;
         // The output can be in the memory two times: as the lines, and as the request.
-        let _held = self.memory.answer(most).await.ok_or_else(Reply::busy)?;
+        let held = self.memory.answer(most).await.ok_or_else(Reply::busy)?;
         let output = self.files.read(file, most).await?;
         let Some(sizes) = sizes else {
             let is_json = serde_json::from_slice::<serde::de::IgnoredAny>(&output).is_ok();
             return if is_json {
-                Ok(Reply::new(StatusCode::OK, "application/json", output))
+                Ok(Done::Answer(Reply::new(StatusCode::OK, "application/json", output)))
             } else {
                 Err(broken("the file process wrote no JSON"))
             };
@@ -147,7 +176,7 @@ impl App {
                 "Leave this column out, and change the files one by one.",
             ));
         }
-        self.save(from, ready, &sizes, act == Act::Check).await
+        Ok(Done::Changes(ready, sizes, held))
     }
 
     /// Sends the changes. With `is_dry`, the server only checks them.
@@ -195,7 +224,8 @@ impl App {
         let may_go = || self.is_still_signed(headers, signed);
         let answer =
             self.upstream.send(call, &signed.token, body, self.memory.room(0), &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer =
+            answer.map_err(|error| no_answer(call, &error))?.ok_or_else(Reply::signed_out)?;
         let answer = self.good(from, answer)?;
         serde_json::from_slice(&answer.body)
             .map_err(|_| broken("the database server answered in another form"))
@@ -288,7 +318,8 @@ impl App {
         let body = query.to_string();
         let opened =
             self.upstream.open(&signed.token, body.as_bytes(), &self.memory, &may_go).await;
-        match opened.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)? {
+        let opened = opened.map_err(|error| no_answer(Call::Export, &error))?;
+        match opened.ok_or_else(Reply::signed_out)? {
             Opened::Lines(lines) => Ok(lines),
             Opened::Refused(answer) => {
                 self.good(from, answer)?;
@@ -297,8 +328,12 @@ impl App {
         }
     }
 
-    /// Writes all rows of a query as a file for the browser.
-    pub async fn export(&self, from: &From, body: &[u8]) -> Step<Reply> {
+    /// Writes all rows of a query as a file for the browser, as long as somebody wants it.
+    pub async fn export(&self, from: &From, body: &[u8], gone: Gone) -> Step<Reply> {
+        self.while_wanted(&from.signed, gone, self.write_file(from, body)).await
+    }
+
+    async fn write_file(&self, from: &From, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -337,7 +372,7 @@ impl App {
         let job = WriteJob { kind, name, steps, zone: schema.zone };
         let job = serde_json::to_string(&job).map_err(|error| defect(&error.into()))?;
         let mut running = self.files.start(Work::Write, Stdio::piped(), output.into()).await?;
-        let input = running.child.stdin.take();
+        let input = running.input.take();
         let mut input = input.ok_or_else(|| broken("the file process has no input"))?;
         send(&mut input, format!("{job}\n").as_bytes(), lines).await?;
         // The process sees the end of its input only when nobody has it any more.
@@ -354,7 +389,8 @@ impl App {
         })
         .await?;
         let reply = Reply::new(StatusCode::OK, "application/octet-stream", "");
-        Ok(Reply { file: Some(Box::new(Download { file, size, turn })), ..reply })
+        let end = from.signed.end.clone();
+        Ok(Reply { file: Some(Box::new(Download { file, size, turn, end })), ..reply })
     }
 }
 

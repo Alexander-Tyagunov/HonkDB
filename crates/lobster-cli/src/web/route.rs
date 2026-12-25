@@ -26,6 +26,8 @@ pub enum Route {
     /// The collections and fields as JSON.
     Schema,
     Query,
+    /// Explains a pattern, and counts the values that fit. It changes nothing.
+    Pattern,
     Write,
     History,
     /// Looks at an uploaded file, checks it, or saves its records.
@@ -43,7 +45,7 @@ pub enum Route {
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 18] = [
+pub const API: [(&str, Route); 19] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -54,6 +56,7 @@ pub const API: [(&str, Route); 18] = [
     ("/api/describe", Route::Describe),
     ("/api/schema", Route::Schema),
     ("/api/query", Route::Query),
+    ("/api/pattern", Route::Pattern),
     ("/api/write", Route::Write),
     ("/api/history", Route::History),
     ("/api/import", Route::Import),
@@ -87,6 +90,7 @@ impl Route {
             Self::Describe => "describe",
             Self::Schema => "schema",
             Self::Query => "query",
+            Self::Pattern => "pattern",
             Self::Write => "write",
             Self::History => "history",
             Self::Import => "import",
@@ -107,7 +111,7 @@ impl Route {
     pub fn most(self) -> usize {
         match self {
             Self::Write => 4 << 20,
-            Self::Query | Self::History | Self::Export | Self::Plot => 64 << 10,
+            Self::Query | Self::Pattern | Self::History | Self::Export | Self::Plot => 64 << 10,
             _ => 4 << 10,
         }
     }

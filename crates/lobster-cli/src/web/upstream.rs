@@ -41,6 +41,8 @@ const MOST_IDLE: usize = 16;
 pub enum Call {
     Describe,
     Query,
+    /// Explains a pattern, and counts the values that fit.
+    Pattern,
     Write,
     History,
     /// The limits of the server, and the rights of the token.
@@ -78,6 +80,7 @@ impl Call {
         match self {
             Self::Describe => ("GET", "/v1/describe"),
             Self::Query => ("POST", "/v1/query"),
+            Self::Pattern => ("POST", "/v1/pattern"),
             Self::Write => ("POST", "/v1/write"),
             Self::History => ("POST", "/v1/history"),
             Self::Info => ("GET", "/v1/info"),
