@@ -81,9 +81,11 @@ server](server.md#tokens) those of roles.
 | `lobster history DB --change N` | shows the records of one change |
 | `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
 | `lobster undo DB CHANGE` | takes one change back, as a new change |
-| `lobster purge DB COLLECTION ID` | deletes a record and all its earlier states |
+| `lobster purge DB COLLECTION ID` | removes a record, and its earlier states from the history. `lobster upgrade` must follow |
 
-Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either.
+Nobody can undo a purge. `--keep none` stops the history and removes all changes from it, and nobody can undo that
+either. To erase data, one of these commands alone is not enough. Run `lobster upgrade` after the last purge, and make
+the backup only after it. Do the same after `--keep none`.
 
 ## Files in records
 

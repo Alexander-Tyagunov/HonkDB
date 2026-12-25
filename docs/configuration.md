@@ -14,8 +14,13 @@ They stay in the file, so they are also valid in the app, on the server and in a
 | Time zone: when a day starts, for `today()` and for reports | `UTC` | `lobster zone shop.lobster Europe/Berlin` |
 | History: how long you can look back and undo | 90 days | `lobster history shop.lobster --keep 365` |
 
-`--keep forever` never removes old states, so the file grows with each change. `--keep none` removes the complete
-history at once, and nobody can bring it back. Before that, make a [backup](backup.md).
+`--keep forever` never removes old states, so the file grows with each change. `--keep none` stops the history
+and removes all changes from it. Only a backup can bring them back, so make a [backup](backup.md) before it. This older
+backup still has the history.
+
+To erase the history, `--keep none` alone is not enough. Run `lobster upgrade` after it, and make a new backup only
+after the upgrade. When somebody has checked the new file, delete the older backups and the file `.before-upgrade`: they
+still have the history.
 
 A shorter time also shortens how far you can undo a mistake.
 
