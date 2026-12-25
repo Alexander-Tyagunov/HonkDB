@@ -70,5 +70,21 @@ and all rules. `edit` uses `expected`, which is still a
 
 - Give each value as a [parameter](../lobsterquery.md#parameters), and never put it into the text of the query.
 - `BigDecimal` keeps each digit of an amount. A `double` does not, so do not use it for money.
+- `expected` needs at least one value. The client refuses an empty one before it sends anything.
 - By default, the client never sends a write again. After a broken connection, a write can be saved or not, and the
-  client has an error of its own for this. Look at the data before you send the write again.
+  client has an error of its own for this. Look at the data before you send the write again. See
+  [Send a write again safely](#send-a-write-again-safely).
+- An answer over a limit of the client gives an error with the code `answer_too_large`. Ask for fewer rows or fields.
+  After a write, it means that the write can be saved or not.
+
+## Send a write again safely
+
+With the option `writeKeys(true)`, the client can send a write again after a lost answer, and the server saves it only
+one time. **The option is off by default, and its long tests are not finished, so we do not recommend it yet.**
+
+- Turn keys on only if the server's clock is kept right automatically. If the server's clock jumps forward, a repeated
+  write can be saved twice.
+- LobsterDB 0.1.0 cannot open a database after the first write with a key. Make a backup before it if you perhaps need
+  that version again.
+- In the result of a write, `replayed()` is `true` when the server repeated its answer to an earlier try.
+- A write can still end without a clear answer. Look at the data before you send it again: a new call has a new key.
