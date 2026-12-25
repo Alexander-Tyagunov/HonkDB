@@ -317,8 +317,8 @@ every 15 minutes skip missed do delete sessions where ends < now()
   planned time. After a stop of the server, a missed action runs one time, and not one time for each
   day. With `skip missed`, a run that is more than 10 minutes late does not happen.
 - A new or changed action runs the first time at its next planned time.
-- A run changes at most 100,000 records in at most 5 seconds, with its triggers. Other writers wait for
-  this time.
+- A run changes at most 100,000 records in at most 5 seconds, with its triggers. The checks and
+  computed fields of these records have 5 seconds too. Other writers wait for this time.
 - When a run fails, it saves nothing. `lobster describe` shows the error, and the next try is at the
   next planned time.
 - The history shows each run with the name `schedule` and the name of the action.

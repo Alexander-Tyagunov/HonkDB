@@ -34,6 +34,7 @@ mod labels;
 mod load;
 mod mcp;
 mod memory;
+mod planned;
 mod queries;
 mod repeat;
 #[cfg(unix)]
