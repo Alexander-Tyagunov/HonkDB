@@ -159,7 +159,7 @@ impl Files {
             }
             io::Result::Ok((Some(running.status().await?), errors?, output))
         };
-        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow())?;
+        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow(Work::Read))?;
         let (status, errors, output) =
             done.map_err(|error| broken(&format!("the file process stopped: {error}")))?;
         let Some(status) = status else {
@@ -181,7 +181,7 @@ impl Running {
         };
         let work =
             async { io::Result::Ok((take(errors, MOST_ERROR).await?, self.status().await?)) };
-        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow())?;
+        let done = timeout(PROCESS_TIME, work).await.map_err(|_| too_slow(Work::Write))?;
         let (errors, status) =
             done.map_err(|error| broken(&format!("the file process stopped: {error}")))?;
         check(Work::Write, status, &errors)
@@ -213,8 +213,30 @@ async fn take(from: impl AsyncRead + Unpin, most: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn too_slow() -> Reply {
-    with_hint("The file needs too much time.", "Split it into smaller files.")
+/// The file is good, so the person must not look for a fault in it.
+fn too_slow(work: Work) -> Reply {
+    match work {
+        Work::Read => with_hint(
+            "It took too long to read this file.",
+            "Use a smaller file, or a file with fewer columns.",
+        ),
+        Work::Write => with_hint(
+            "It took too long to write the file.",
+            "Export fewer records or fewer columns with a query.",
+        ),
+    }
+}
+
+/// The system stopped the process at the limit for the processor, see [`super::limits`].
+#[cfg(unix)]
+fn is_too_slow(status: ExitStatus) -> bool {
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    signal == Some(rustix::process::Signal::XCPU.as_raw())
+}
+
+#[cfg(not(unix))]
+fn is_too_slow(_: ExitStatus) -> bool {
+    false
 }
 
 /// An error about the content of a file.
@@ -238,6 +260,10 @@ fn check(work: Work, status: ExitStatus, errors: &[u8]) -> Step<()> {
     }
     if status.code() == Some(NO_LIMITS.into()) {
         return Err(broken("the file process stopped, because the system gave it no limits"));
+    }
+    if is_too_slow(status) {
+        crate::log::error("the file process needed too much time of the processor");
+        return Err(too_slow(work));
     }
     match serde_json::from_slice::<Explained>(errors) {
         Ok(error) => Err(with_hint(&error.message, error.hint.as_deref().unwrap_or_default())),

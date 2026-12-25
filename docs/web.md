@@ -108,6 +108,8 @@ these two types, there is nothing to compare, and the question before the deleti
 when you change a step, leave the screen, close the page or sign out, and when your session ends. A save that is on its way to
 the database has no **Cancel**, and it goes on to its end.
 
+When it takes too long to read a file, the page says so. Use a smaller file, or a file with fewer columns.
+
 **Save the recipe** writes your tabs, steps and links to a file. For the file of the next month, open that file first, and
 then select **Use a recipe**. It replaces the steps on the page. A recipe for a file with other tabs changes nothing, and the
 page says so. The desktop app and `lobster import` use the same recipes, see [import.md](import.md).

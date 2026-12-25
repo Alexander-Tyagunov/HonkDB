@@ -8,6 +8,9 @@ use super::files::{MOST_EXPORT, Work};
 
 /// The seconds of a processor. The web server has its own clock too.
 const CPU_TIME: u64 = 60;
+/// At [`CPU_TIME`], the system sends `SIGXCPU`, which tells the web server the reason of the end. When
+/// both limits are the same, Linux sends `SIGKILL`, which has many reasons.
+const CPU_REST: u64 = 2;
 /// The memory that a file process can take.
 pub const MEMORY: u64 = 4 << 30;
 
@@ -37,8 +40,11 @@ pub fn limit_with(work: Work, set: Set<'_>) -> Result<()> {
     });
     limits.push((Resource::As, used_addresses(set)? + MEMORY));
     for (resource, most) in limits {
-        let most = Some(getrlimit(resource).maximum.map_or(most, |now| now.min(most)));
-        set(resource, Rlimit { current: most, maximum: most }).map_err(io::Error::from)?;
+        let rest = if matches!(resource, Resource::Cpu) { CPU_REST } else { 0 };
+        let now = getrlimit(resource).maximum;
+        let [current, maximum] =
+            [most, most + rest].map(|most| Some(now.map_or(most, |now| now.min(most))));
+        set(resource, Rlimit { current, maximum }).map_err(io::Error::from)?;
     }
     // A system can accept a limit and not follow it. This asks for addresses, and uses no memory.
     let too_much = usize::try_from(MEMORY + (1 << 30)).unwrap_or(usize::MAX);
