@@ -191,7 +191,8 @@ program asked for it.
 
 When a value in `params` or in a record is wrong, `message` names its place, and only `detail` has the value.
 
-A client MUST accept a code that it does not know, and use the status. The server sends a `413` before it reads a
+A client MUST accept a code that it does not know. For a read, it uses the status. For a write, a code that it does not know, `internal` or no readable code
+means that [the write may have been saved](#when-to-send-a-request-again), whatever the status. The server sends a `413` before it reads a
 body whose `Content-Length` is too large, and takes the rest of the body for a short time, so that the client can read
 the answer.
 
@@ -540,11 +541,12 @@ This table is only for an answer that has the header `Lobster-Api-Version` **and
 | Answer | Did a write save something? |
 | --- | --- |
 | 200 | yes |
-| each 4xx, 507 | no |
-| 503 | **no, never** |
-| 500 | perhaps |
+| 4xx or 507, with a code that the client knows from [Errors](#errors) | no |
+| 503 with the code `busy` | **no, never** |
+| 500 `internal` | perhaps |
+| each status with a code that the client does not know | perhaps |
 
-In all other cases, **the result of a write is unknown**: a `502`, `503`, `504` or `408` from a proxy, a broken connection, no answer in time, or an
+In all other cases, also when the client cannot read the code, **the result of a write is unknown**: a `502`, `503`, `504` or `408` from a proxy, a broken connection, no answer in time, or an
 answer that is not complete. An SDK MUST report this as its own kind of error, so that the program can look at the data.
 
 The server decides that it is busy before the commit. After a commit, it always sends the 200.
