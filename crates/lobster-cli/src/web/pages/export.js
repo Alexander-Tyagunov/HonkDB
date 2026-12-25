@@ -7,8 +7,8 @@ import { STEPS } from "./steps.js";
 const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
 
 /**
- * Gives a file to the browser. The browser never opens it as a page. After `life` ends, there is no
- * file any more.
+ * Gives a file to the browser. The browser never opens it as a page. A file with a `life` has no
+ * address any more after this signal, or when the page covers its data.
  */
 export function download(content, name, life) {
   if (life?.aborted) return;
@@ -18,7 +18,9 @@ export function download(content, name, life) {
   const forget = () => URL.revokeObjectURL(address);
   setTimeout(forget, 60_000);
   addEventListener("lobster-cleared", forget, { once: true });
-  life?.addEventListener("abort", forget, { once: true });
+  if (!life) return;
+  life.addEventListener("abort", forget, { once: true });
+  addEventListener("lobster-cover", forget, { once: true });
 }
 
 /** Exports all rows of a query. `name` is a start for the name of the file. */

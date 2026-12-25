@@ -145,7 +145,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   missing one. The queries go to the database server with the token of the person, and at most 10,000 rows come back.
 - **The files of a chart are only downloads.** The server makes them from the numbers that the chart shows, and the page
   never opens one. A plot, a 3D view, the export dialog and a file that is not ready yet go away with the session, and an
-  answer that comes later is not drawn or saved. The files need no new password, because the page already has these
+  answer that comes later is not drawn or saved. While the page covers its data, it also covers these parts, a finished file
+  waits until the server confirms the session, and the file before it has no address any more. The files need no new password, because the page already has these
   numbers. For a plot, the server asks the database again, with the same session, rights and limits as for the drawing:
   at most 5,000 points, or 1,200 groups with 8 series. A person can save parts of the data one after the other, but only
   of records that `/api/query` shows to the same person.

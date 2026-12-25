@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 
 import { allCharts, chrome, end, shop, sleep, web } from "./chrome.mjs";
+import {
+  catchFiles, expect, in3d, isOpen, nothing, remains, saved, show, showCharts, showPlot, watchAddresses,
+} from "./parts/charts.mjs";
 
 let app;
 let browser;
@@ -38,67 +41,15 @@ async function open(collection) {
   return page;
 }
 
-async function show(page, collection) {
-  await page.click(`[data-collection="${collection}"]`);
-  await page.wait(`[aria-label="Records of ${collection}"] .grid-row:not(.waiting)`);
-}
-
-/** Waits until a function in the page returns the expected value. */
-async function expect(page, work, expected) {
-  let found;
-  for (let i = 0; i < 200; i++) {
-    found = await page.run(work);
-    if (found === expected) return;
-    await sleep(25);
-  }
-  assert.equal(found, expected);
-}
-
-/** Opens the charts of a collection and waits until all of them are there. */
 async function charts(collection) {
-  const page = await open(collection);
-  await page.click(".stage > header .tabs button:nth-of-type(2)");
-  await page.wait(".first .chart");
-  await allCharts(page);
+  const page = await signIn("anna");
+  await showCharts(page, collection);
   return page;
 }
 
-const in3d = (page) => page.click(".first .tabs button:last-child");
-/** The picture is complete when its texts are visible. */
-const isOpen = () => document.querySelector(".labels")?.style.opacity === "1";
-
-/** Keeps the files that the page gives to the browser, and does not write them to the disk. */
-const catchFiles = (page) => page.run(() => {
-  window.files = [];
-  const make = URL.createObjectURL;
-  URL.createObjectURL = (content) => {
-    window.content = content;
-    return make.call(URL, content);
-  };
-  HTMLAnchorElement.prototype.click = function () {
-    window.files.push({ name: this.download, content: window.content });
-  };
-});
-
-/** Saves one kind of file in the open window, and returns its name, its type and its text. */
-async function saved(page, kind) {
-  const last = () => window.files.length;
-  const count = await page.run(last);
-  await page.click(`.share [data-name="${kind}"]`);
-  await page.wait(".share footer .main:not([disabled])");
-  await page.click(".share footer .main");
-  await expect(page, last, count + 1);
-  await expect(page, () => document.querySelectorAll("dialog").length, 0);
-  return page.run(async () => {
-    const { name, content } = window.files.at(-1);
-    return { name, type: content.type, size: content.size, text: await content.text() };
-  });
-}
-
 async function plot(collection) {
-  const page = await open(collection);
-  await page.click(".stage > header .tabs button:nth-of-type(3)");
-  await page.wait(".plotting:not([aria-busy]) .plot");
+  const page = await signIn("anna");
+  await showPlot(page, collection);
   return page;
 }
 
@@ -276,30 +227,6 @@ test("an automatic chart opens as the same plot", async () => {
   }
   assert.ok(kinds.size >= 4, [...kinds].join(", "));
   assert.deepEqual(page.console, []);
-});
-
-/** What a page can still show or give away: pictures, windows, numbers at the pointer and files. */
-const remains = () => ({
-  data: document.querySelectorAll(".analysis, .plot, .stage3d, .labels, .share, dialog").length,
-  tip: document.querySelector(".tip")?.textContent ?? "",
-  files: window.files.length,
-  addresses: window.addresses.size,
-});
-const nothing = { data: 0, tip: "", files: 0, addresses: 0 };
-
-/** Counts the addresses of files that the page did not remove yet. */
-const watchAddresses = (page) => page.run(() => {
-  window.addresses = new Set();
-  const [make, remove] = [URL.createObjectURL, URL.revokeObjectURL];
-  URL.createObjectURL = (content) => {
-    const address = make.call(URL, content);
-    window.addresses.add(address);
-    return address;
-  };
-  URL.revokeObjectURL = (address) => {
-    window.addresses.delete(address);
-    remove.call(URL, address);
-  };
 });
 
 test("a sign-out in one tab removes the charts, the export and its files in another tab", async () => {
@@ -501,7 +428,7 @@ test("a picture that is ready after a sign-out is not saved", async () => {
   assert.deepEqual(await page.run(remains), nothing);
 });
 
-test("a hidden page saves a picture, and keeps nothing of a chart after the end of its session", async () => {
+test("a hidden page keeps nothing of a chart after the end of its session", async () => {
   for (const [tab, button] of [[2, '.first [title="Export this chart"]'], [3, '.plotting [title="Export this chart"]']]) {
     const context = await browser.newContext();
     const [front, page] = [await browser.open("about:blank", context), await browser.open(app.found, context)];
@@ -518,21 +445,20 @@ test("a hidden page saves a picture, and keeps nothing of a chart after the end 
     }
     await watchAddresses(page);
     await catchFiles(page);
-    await page.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-    await front.send("Page.bringToFront");
-    await expect(page, () => document.visibilityState, "hidden");
-
     await page.click(button);
     assert.ok((await saved(page, "png")).size > 0);
     await page.click(button);
     await page.wait(".share footer .main:not([disabled])");
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await front.send("Page.bringToFront");
+    await expect(page, () => document.visibilityState, "hidden");
     // Nothing here can wait for a frame: the page must be empty before the event returns.
     await page.run(`() => { window.remains = ${remains}; }`);
     const left = await page.run(() => {
       const parts = document.querySelectorAll(".analysis, .stage3d, .plot, .share, .workspace canvas, .share canvas");
       window.parts = [...parts].map((part) => new WeakRef(part));
       window.light = document.querySelector(".stage3d canvas")?.getContext("webgl2");
-      dispatchEvent(new CustomEvent("lobster-signed-out", { detail: {} }));
+      dispatchEvent(new CustomEvent("lobster-signed-out", { detail: { error: {} } }));
       const isLost = window.light?.isContextLost() ?? true;
       delete window.light;
       return { ...window.remains(), isLost };

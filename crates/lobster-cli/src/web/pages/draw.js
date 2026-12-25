@@ -24,6 +24,8 @@ export function hideTip() {
   // The numbers must not stay on a page without a session.
   tip.replaceChildren();
 }
+// The person comes back to a page without its pointer at this place.
+addEventListener("lobster-cover", hideTip);
 
 export function showTip(x, y, value, ...lines) {
   putTip(x, y, make("strong", { textContent: value }),

@@ -132,6 +132,7 @@ After a session ends, the server answers no request of it. A download that start
 
 **The page hides its data when you leave the tab.** When you come back, it asks the server, and shows the data again after
 the server confirms your session. Unsaved text stays behind the cover during this time.
+A file of a chart that becomes ready behind the cover is saved after you come back.
 
 | What happened | What the page does |
 | --- | --- |
@@ -190,7 +191,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,owners,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,owners,covered,plots,records,edit,files,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

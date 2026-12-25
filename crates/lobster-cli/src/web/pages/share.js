@@ -83,6 +83,18 @@ function choices(label, list, select) {
   return { element, press };
 }
 
+/** Waits while the page covers its data. The wait fails when `signal` ends. */
+function uncovered(signal) {
+  return new Promise((done, stop) => {
+    if (!document.documentElement.classList.contains("covered")) {
+      done();
+      return;
+    }
+    signal.addEventListener("abort", () => stop(signal.reason), { once: true });
+    addEventListener("lobster-cover", ({ detail }) => detail === null && done(), { signal });
+  });
+}
+
 /**
  * Exports a chart. `job` is the request for its files, and each file is a request of its own. A view in 3D gives `view()`, which returns a
  * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
@@ -219,6 +231,8 @@ export async function askChart(title, job, life, view, note = "") {
         requests.check();
         content = new Blob([text], { type: TYPES[kind] });
       }
+      // No file leaves the page before the server confirms the session again.
+      await uncovered(requests.signal);
       download(content, files.names[kind], life);
       dialog.close();
       // The event of a closed window needs a frame, and a hidden page gets none.
