@@ -14,7 +14,10 @@ const NUMBERS = "the numbers";
 const GONE = "This chart is not available now";
 /** The names that the page takes from the views before it. */
 const VIEWS = `const tip = document.createElement("div"); const hideTip = () => {};
-  const paint = () => Object.assign(document.createElement("p"), { textContent: "${NUMBERS}" });\n`;
+  const paint = () => {
+    /numbers/.test("${NUMBERS}");
+    return Object.assign(document.createElement("p"), { textContent: "${NUMBERS}" });
+  };\n`;
 /** Two clocks that a test can move. */
 const CLOCKS = `window.moved = [0, 0];
   for (const [i, of] of [Date, performance].entries()) {
@@ -84,7 +87,7 @@ async function until(is, what) {
 
 const isCleared = (page) => page.run((numbers, gone) => {
   const text = document.body.innerText;
-  return text.includes(gone) && !text.includes(numbers) && !text.includes("Sales");
+  return text.includes(gone) && !text.includes(numbers) && !text.includes("Sales") && !RegExp.input;
 }, NUMBERS, GONE);
 
 test("a clock that goes back does not stop the checks", async () => {

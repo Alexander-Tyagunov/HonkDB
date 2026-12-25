@@ -91,6 +91,8 @@ function end() {
   clearView();
   show(title, "");
   show(note, "");
+  // The browser keeps the last text that a pattern fits, for example a number. Now this is an empty one.
+  /^/.test("");
   say(GONE);
 }
 
