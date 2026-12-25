@@ -1,7 +1,7 @@
-//! Gives the commit of the source to `lobster --version`.
+//! Gives the commit of the source to `lobster --version` and to `/v1/info`.
 //!
-//! A build without git, or outside a checkout, works too. The version then has no commit, unless
-//! the variable `LOBSTER_COMMIT` gives one.
+//! A build without git, or outside a checkout, works too. The commit is then `unknown`, unless the
+//! variable `LOBSTER_COMMIT` gives one.
 
 use std::env;
 use std::path::Path;
@@ -20,14 +20,14 @@ const SOURCES: [&str; 6] = [
 fn main() {
     println!("cargo::rerun-if-env-changed=LOBSTER_COMMIT");
     let given = env::var("LOBSTER_COMMIT").ok().filter(|commit| is_commit(commit));
-    let commit = given.or_else(from_git);
-    let text = commit.map(|commit| format!(" ({commit})")).unwrap_or_default();
-    println!("cargo::rustc-env=LOBSTER_VERSION={}{text}", env!("CARGO_PKG_VERSION"));
+    let commit = given.or_else(from_git).unwrap_or_else(|| "unknown".to_owned());
+    println!("cargo::rustc-env=LOBSTER_SOURCE_COMMIT={commit}");
+    println!("cargo::rustc-env=LOBSTER_VERSION={} ({commit})", env!("CARGO_PKG_VERSION"));
 }
 
 /// Git has ids of two lengths, for SHA-1 and SHA-256.
 fn is_commit(text: &str) -> bool {
-    [40, 64].contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+    [40, 64].contains(&text.len()) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The commit of this checkout, with a remark when a file is different from it.
@@ -52,8 +52,10 @@ fn from_git() -> Option<String> {
     Some(if is_changed { format!("{commit}, changed") } else { commit })
 }
 
+/// A build only reads the repository, so it takes no lock that another command of git needs.
 fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
+    let mut command = Command::new("git");
+    let output = command.arg("--no-optional-locks").arg("-C").arg(root).args(args).output().ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
     output.status.success().then(|| text.trim().to_owned())
 }

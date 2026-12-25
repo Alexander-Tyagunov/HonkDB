@@ -4,6 +4,7 @@
 
 use std::io::{Cursor, Write};
 
+use lobster_core::{Field, Type};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 use super::*;
@@ -71,6 +72,112 @@ async fn a_file_is_saved_only_after_the_last_step() {
     // The number is a code, so its zeros stay.
     let rows = web.rows(&anna, "bills | sort id | select number").await;
     assert_eq!(rows, json!([["0017"], ["0018"]]));
+}
+
+/// WEB-09, WEB-21: a large import saves its new collections first. The session ends during this step,
+/// so the records never go out. The answer must say so, and must not look like a request that did
+/// nothing: the page sends such a request again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_that_stops_after_its_first_step_says_what_is_saved() {
+    let web = Web::start().await;
+    let bo = web.sign_in("bo").await;
+    // More than one request to `/v1/write` can have, and less than one load.
+    let file = format!("name\n{}", format!("{}\n", "a".repeat(20_000)).repeat(80));
+    let recipe = "into bills";
+    // The time until the first step is not known. Before it, the answer is 401 and nothing is saved.
+    // The step waits for at most three seconds, so a longer try cannot miss it.
+    for time in (500..60_000).step_by(1000) {
+        let anna = web.sign_in("anna").await;
+        let is_held = Arc::new(AtomicU32::new(1));
+        let (held, database) = (Arc::clone(&is_held), web.database.clone());
+        // While this change runs, the one of the import waits.
+        let other = std::thread::spawn(move || {
+            database.change(move |_| {
+                while held.load(Ordering::Relaxed) == 1 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            })
+        });
+        let end = async {
+            tokio::time::sleep(Duration::from_millis(time)).await;
+            let answer = web.call(&anna, "/api/sign-out", &json!({})).await;
+            is_held.store(0, Ordering::Relaxed);
+            answer.status
+        };
+        let (answer, signed_out) =
+            tokio::join!(web.import(&anna, "save", Some(recipe), &file), end);
+        other.join().unwrap().unwrap();
+        assert_eq!(signed_out, 200);
+        let count = json!({ "query": "bills | agg count()" });
+        let saved = web.call(&bo, "/api/query", &count).await;
+        if answer.status == 401 {
+            assert_eq!(saved.status, 400, "after 401, nothing is saved: {}", saved.body);
+            continue;
+        }
+        assert_eq!(answer.status, 409, "{}", answer.body);
+        let body = answer.json();
+        let error = &body["error"];
+        assert_eq!(error["code"], "half_saved");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("collections are saved, but without the records"), "{message}");
+        let count = saved.json()["rows"][0][0].to_string();
+        assert_eq!(count.trim_matches('"'), "0", "{}", saved.body);
+        return;
+    }
+    panic!("the first step never ran");
+}
+
+/// WEB-21: the server of this test has 256 MiB, so a request can have only 1 MiB.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_follows_the_limits_of_a_server_with_little_memory() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let name = "a".repeat(20_000);
+    // Together, the changes have between 1 MiB and 2 MiB.
+    let file = format!("name\n{}", format!("{name}\n").repeat(80));
+    let check = web.import(&anna, "check", Some("into items"), &file).await;
+    assert_eq!((check.status, &check.json()["is_complete"]), (200, &json!(true)), "{}", check.body);
+    let save = web.import(&anna, "save", Some("into items"), &file).await;
+    assert_eq!(save.status, 200, "{}", save.body);
+    assert_eq!(
+        web.rows(&anna, "items | agg count()").await[0][0].to_string().trim_matches('"'),
+        "80"
+    );
+    // More than one load can have. The page must hear this before anything goes to the server.
+    let file = format!("name\n{}", format!("{name}\n").repeat(110));
+    let save = web.import(&anna, "save", Some("into items"), &file).await;
+    assert_eq!(save.status, 422, "{}", save.body);
+    assert!(save.body.contains("more than about 2 MiB of records"), "{}", save.body);
+}
+
+/// WEB-21: small changes of large records can be too much work for one request.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_with_too_much_work_says_to_divide_the_file() {
+    const RECORDS: usize = 70;
+    let web = Web::start_of(program(), |writer| {
+        let fields = ["code", "state", "text"].map(|name| Field::new(name, Type::String));
+        writer.create_collection("papers", fields.into())?;
+        let text = "a".repeat(1 << 20);
+        for i in 0..RECORDS {
+            let record = json!({ "code": format!("c{i}"), "state": "old", "text": text });
+            writer.insert_json("papers", record.as_object().unwrap())?;
+        }
+        Ok(())
+    })
+    .await;
+    let anna = web.sign_in("anna").await;
+    let lines: String = (0..RECORDS).map(|i| format!("c{i},new\n")).collect();
+    let file = format!("code,state\n{lines}");
+    for act in ["check", "save"] {
+        let answer = web.import(&anna, act, Some("into papers\nupdate by code"), &file).await;
+        assert_eq!(answer.status, 422, "{act}: {}", answer.body);
+        let error = answer.json()["error"].clone();
+        assert_eq!(error["code"], "write_too_large", "{act}: {}", answer.body);
+        assert_eq!(error["hint"], "Divide the file into smaller ones.");
+    }
+    let old = web.rows(&anna, "papers | where state = \"old\" | agg count()").await;
+    assert_eq!(old[0][0].to_string().trim_matches('"'), RECORDS.to_string(), "nothing is saved");
 }
 
 /// WEB-17, WEB-21
@@ -248,7 +355,7 @@ async fn an_export_is_a_download_and_needs_a_recent_password() {
     assert_eq!(web.call(&anna, "/api/export", &wrong).await.status, 400);
 
     // In a test, a password is recent for 5 seconds.
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    web.hands.at(Duration::from_secs(5));
     let answer = web.call(&anna, "/api/export", &export).await;
     let code = answer.json()["error"]["code"].clone();
     assert_eq!((answer.status, code), (403, json!("password_needed")));
@@ -362,7 +469,7 @@ async fn an_export_needs_the_rights_and_the_proof_of_its_person() {
     let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
     let export = json!({ "query": "items", "kind": "csv", "name": "items" });
     assert_eq!(web.call(&bo, "/api/export", &export).await.status, 200);
-    let head = format!("Cookie: {}\r\n", anna.cookie);
+    let head = anna.named();
     let answer = web.post("/api/export", &head, &export.to_string()).await;
     assert_eq!(answer.status, 401, "{}", answer.body);
     // The session of one person does not work with the proof of another one.

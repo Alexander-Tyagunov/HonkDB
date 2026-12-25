@@ -125,7 +125,9 @@ impl Files {
         let (status, errors, output) =
             done.map_err(|error| broken(&format!("the file process stopped: {error}")))?;
         let Some(status) = status else {
-            let message = format!("The file has more than {} MiB of records.", most >> 20);
+            // The limit can be a little below a whole number.
+            let most = most.div_ceil(1 << 20);
+            let message = format!("The file has more than about {most} MiB of records.");
             return Err(with_hint(&message, "Split it into smaller files."));
         };
         check(Work::Read, status, &errors)?;

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use lobster_store::Direction;
 
 use crate::database::{SCHEMA_TREE, Snapshot, damaged_schema, decode_u64};
-use crate::error::InputError;
+use crate::error::{InputError, cut};
 use crate::record::Reader;
 use crate::writer::Writer;
 use crate::{Collection, Date, Field, Result, Type, Value, keys};
@@ -34,8 +34,8 @@ enum Part<'t> {
 impl<'t> Template<'t> {
     pub(crate) fn new(text: &'t str) -> Input<Self> {
         let wrong = |why: &str| {
-            Err(InputError::new(format!("'{text}' is not a template for numbers: {why}"))
-                .hint(EXAMPLE))
+            let error = format!("'{}' is not a template for numbers: {why}", cut(text));
+            Err(InputError::new(error).hint(EXAMPLE))
         };
         if text.len() > MAX_TEMPLATE || text.contains(char::is_control) || text.trim() != text {
             return wrong("it is too long, or has a space at the start or the end");

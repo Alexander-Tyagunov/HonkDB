@@ -14,14 +14,15 @@ use serde_json::{Value as Json, json};
 
 use super::accounts::Accounts;
 use super::builds::Builds;
+use super::clock::Clock;
 use super::content::Content;
 use super::errors;
-use super::guard::{Site, proof};
+use super::guard::{Site, is_from, proof};
 use super::lane::Lane;
 use super::memory::Memory;
 use super::places::Place;
 use super::route::{Reply, Route, Step};
-use super::sessions::{Sessions, Signed};
+use super::sessions::{Sessions, Signed, session_value};
 use super::throttle::Throttle;
 use super::upload::{Files, receive};
 use super::upstream::{Call, Upstream};
@@ -70,14 +71,15 @@ impl App {
         upstream: Upstream,
         memory: Memory,
         files: Files,
+        clock: Clock,
     ) -> Self {
         Self {
             site,
             accounts: Arc::new(accounts),
-            sessions: Sessions::default(),
+            sessions: Sessions::new(clock.clone()),
             upstream,
             memory: Arc::new(memory),
-            throttle: Throttle::default(),
+            throttle: Throttle::new(clock),
             strangers: Lane::new(),
             known: Lane::new(),
             files,
@@ -85,9 +87,14 @@ impl App {
         }
     }
 
-    /// Finds the session with the cookie and the proof of a request.
+    /// Finds the session with the cookie and the proof of a request. The page must also name this
+    /// session: a page with the data of one person must not read or write for another one.
     fn of_page(&self, headers: &HeaderMap) -> Option<Signed> {
-        self.sessions.find(self.site.session(headers)?, proof(headers)?)
+        let cookie = self.site.session(headers)?;
+        if !is_from(headers, &session_value(cookie)) {
+            return None;
+        }
+        self.sessions.find(cookie, proof(headers)?)
     }
 
     /// Ends the session of a browser that loses its cookies. The page can send no request with it any
@@ -105,20 +112,7 @@ impl App {
     /// Finds the session of a request. The account and the token must still be good.
     async fn signed(&self, headers: &HeaderMap) -> Step<Signed> {
         let signed = self.of_page(headers).ok_or_else(Reply::signed_out)?;
-        let version = self.accounts.version(&signed.name).map_err(|error| defect(&error))?;
-        if version.as_ref() != Some(&signed.version) {
-            self.sessions.end(&signed.id);
-            return Err(Reply::signed_out());
-        }
-        if signed.needs_look {
-            if let Err(reply) = self.look(&signed.token).await {
-                if reply.status == StatusCode::UNAUTHORIZED {
-                    self.sessions.end(&signed.id);
-                }
-                return Err(reply);
-            }
-            self.sessions.looked(&signed.id);
-        }
+        self.keep(&signed).await?;
         Ok(signed)
     }
 
@@ -157,7 +151,7 @@ impl App {
             return Err(Reply::signed_out());
         }
         match route {
-            Route::Me => Ok(Reply::json(&json!({ "name": signed.name }))),
+            Route::Me => Ok(Self::describe(signed)),
             Route::ChangePassword => self.change_password(signed, &body).await,
             Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,
@@ -355,7 +349,7 @@ async fn check_and_run(
             };
             tokio::spawn(task).await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }
-        Route::Challenge => app.challenge(&parts.headers),
+        Route::Challenge => app.challenge(&parts.headers).await,
         Route::Resume => app.resume(&parts.headers, &read(app, route, body).await?),
         Route::Import => {
             let signed = app.signed(&parts.headers).await?;

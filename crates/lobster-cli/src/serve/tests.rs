@@ -33,11 +33,13 @@ mod export;
 mod labels;
 mod load;
 mod mcp;
+mod memory;
 mod queries;
 mod repeat;
 #[cfg(unix)]
 mod socket;
 mod values;
+mod work;
 
 struct Server {
     address: String,
@@ -883,9 +885,12 @@ async fn a_query_that_needs_too_much_memory_fails_alone() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_does_not_read_loses_its_connection() {
-    let server = Server::start().await;
-    let text = "x".repeat(1 << 20);
-    for _ in 0..8 {
+    // With 256 MiB, a query has less memory than these rows need.
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let server = Server::start_within(dir, db, None, Limits::new(1 << 30)).await;
+    let text = "x".repeat(1_000_000);
+    for _ in 0..12 {
         assert_eq!(server.insert(Role::Write, &text).await.0, 200);
     }
     let mut stream = server.connect().await;

@@ -1,7 +1,7 @@
 // The window that makes a collection. It shows what the server is going to make, and then asks.
 
 import { call } from "./session.js";
-import { button, isRefused, make, makeProblem, MAYBE_SAVED, plural, showError } from "./ui.js";
+import { button, isRefused, make, makeProblem, MAYBE_SAVED, plural, Save, showError } from "./ui.js";
 
 const TYPES = [["string", "Text"], ["int", "Whole number"], ["decimal", "Exact number"], ["float", "Number"],
   ["bool", "Yes or no"], ["date", "Date"], ["timestamp", "Date and time"], ["appointment", "Appointment"], ["json", "JSON"]];
@@ -95,7 +95,9 @@ export function askCollection(schema, done) {
   const dialog = make("dialog", { className: "ask form wide" },
     make("h2", { id: "collection-title", textContent: "New collection" }), form, summary, problem);
   dialog.setAttribute("aria-labelledby", "collection-title");
+  let sent = null;
   dialog.addEventListener("close", () => {
+    sent?.stop();
     request.abort();
     dialog.remove();
   });
@@ -115,7 +117,9 @@ export function askCollection(schema, done) {
       save.disabled = back.disabled = true;
       showError(problem, null);
       try {
-        await send(collection, fields, false);
+        sent?.stop();
+        sent = new Save(`The new collection ${collection}`);
+        await sent.run(() => send(collection, fields, false));
       } catch (error) {
         if (request.signal.aborted) return;
         back.disabled = false;

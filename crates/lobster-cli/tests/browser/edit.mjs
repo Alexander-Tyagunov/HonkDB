@@ -148,6 +148,87 @@ test("an edit does not get lost without a question", async () => {
   assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
 });
 
+test("WEB-09: the end of a session during a save says that the change can be saved", async () => {
+  // Each step prepares a change, and returns its name and the button that sends it.
+  const steps = [
+    async (page) => {
+      await page.click("#add");
+      await page.wait("#field-name");
+      await page.type("#field-name", "Eve");
+      return ["A new record in customers", () => page.click("#save")];
+    },
+    async (page) => {
+      const id = await openNew(page, { name: "Fay", email: `fay${Math.random()}@edit.test`, country: "DE" });
+      await page.type("#field-name", "Fay Ito");
+      return [`customers ${id}`, () => page.click("#save")];
+    },
+    async (page) => {
+      const id = await openNew(page, { name: "Gil", email: `gil${Math.random()}@edit.test`, country: "DE" });
+      await page.click("#delete");
+      await page.wait("dialog.ask");
+      return [`The deletion of customers ${id}`, () => press(page, "dialog", "Delete")];
+    },
+    async (page) => {
+      await write(page, { op: "insert", collection: "customers", record: { name: "Hal", email: `hal${Math.random()}@edit.test` } });
+      await press(page, "body", "History");
+      await page.wait(".changes li[data-change]");
+      const change = await page.run(() => document.querySelector(".changes li").dataset.change);
+      await press(page, ".changes li:first-child", "Take back");
+      await page.wait("dialog.ask");
+      return [`The undo of change ${change}`, () => press(page, "dialog", "Take back")];
+    },
+  ];
+  for (const step of steps) {
+    // The answer comes after the end of the session, or an error comes before it, or a refusal.
+    for (const kind of ["late", "unknown", "refused"]) {
+      const page = await signIn("anna");
+      const [name, send] = await step(page);
+      await page.run((kind) => {
+        const { fetch } = window;
+        window.writes = 0;
+        window.fetch = async (path, options) => {
+          if (path !== "/api/write") return fetch(path, options);
+          window.writes++;
+          if (kind === "late") await new Promise((done) => (window.release = done));
+          const error = { code: "internal", message: "No answer." };
+          return new Response(JSON.stringify({ error }), { status: kind === "refused" ? 422 : 500 });
+        };
+      }, kind);
+      await send();
+      await expect(page, () => window.writes, 1);
+      if (kind !== "late") await page.wait(".problem:not([hidden])");
+      if (kind === "unknown") assert.match(await page.text(".problem:not([hidden])"), /can be saved/);
+      await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+      await page.wait("#name");
+      const text = await page.text("#error");
+      const label = `Perhaps saved: ${name} (its save had no answer yet, so it can be saved).`;
+      assert.equal(text.includes(label), kind !== "refused", `${name}, ${kind}: ${text}`);
+      // An edit that the server refused is not saved. A deletion and an undo have no edit.
+      const isEdit = /^(A new record|customers)/.test(name);
+      assert.equal(text.includes(`Not saved: ${name}.`), kind === "refused" && isEdit, `${name}, ${kind}: ${text}`);
+      // The late answer changes nothing on the next page.
+      await page.run(() => window.release?.());
+      await sleep(100);
+      assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
+      assert.equal(await page.run(() => document.querySelectorAll("dialog, .workspace").length), 0);
+    }
+  }
+});
+
+test("a server that stops during a save leaves the change in the list of perhaps saved ones", async () => {
+  const page = await signIn("anna");
+  await openNew(page, { name: "Ida", email: "ida@edit.test", country: "DE" });
+  await page.type("#field-name", "Ida Roth");
+  await page.run(() => {
+    const { fetch } = window;
+    window.fetch = (path, options) => (path === "/api/write" ? Promise.reject(new TypeError("gone")) : fetch(path, options));
+  });
+  await page.click("#save");
+  await page.wait("#lost[open]");
+  assert.match(await page.text("#unanswered"), /customers \d+ \(its save had no answer yet/);
+  assert.equal(await page.run(() => document.querySelector("#unsaved")), null);
+});
+
 test("a save without an answer does not go out again", async () => {
   const page = await signIn("anna");
   await openNew(page, { name: "Dan", email: "dan@edit.test", country: "DE" });

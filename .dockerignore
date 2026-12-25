@@ -1,6 +1,7 @@
-# The build needs only the code.
+# The build needs only the code, and the documents that the program contains.
 *
 !Cargo.toml
 !Cargo.lock
 !LICENSE
 !crates
+!docs/agent/docs.json

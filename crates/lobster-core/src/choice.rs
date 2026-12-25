@@ -13,7 +13,7 @@ use lobster_store::{Direction, Error as StoreError, Feature};
 use serde_json::Value as Json;
 
 use crate::database::damaged_schema;
-use crate::error::{ErrorCode, InputError};
+use crate::error::{ErrorCode, InputError, cut};
 use crate::record::{self, Reader};
 use crate::writer::{Writer, check_values};
 use crate::{Field, Result, Type, Value, keys};
@@ -63,10 +63,10 @@ impl Choices {
                 && name.trim() == name
                 && !name.contains(char::is_control);
             if !is_valid {
-                return Err(InputError::new(format!("{name:?} is not a valid name for a choice"))
-                    .hint(format!(
-                        "use 1 to {MAX_NAME} bytes, without a space at the start or the end"
-                    )));
+                let error = format!("{:?} is not a valid name for a choice", cut(name));
+                return Err(InputError::new(error).hint(format!(
+                    "use 1 to {MAX_NAME} bytes, without a space at the start or the end"
+                )));
             }
             if !names.insert(name) || !numbers.insert(number) {
                 return Err(InputError::new(format!("the choice '{name}' is there twice")));
@@ -198,7 +198,7 @@ impl FromStr for Choices {
 
     fn from_str(text: &str) -> Input<Self> {
         let wrong = || {
-            InputError::new(format!("'{text}' is not a list of choices"))
+            InputError::new(format!("'{}' is not a list of choices", cut(text)))
                 .hint("for example: choice [draft, sent, paid]")
         };
         let inner = text.trim().strip_prefix('[').and_then(|text| text.strip_suffix(']'));
@@ -336,7 +336,7 @@ impl Writer<'_> {
             if position == Some(None) {
                 count += 1;
                 if unknown.len() < SHOWN {
-                    unknown.insert(format!("{:?}", value.to_string()));
+                    unknown.insert(format!("{:?}", cut(&value.to_string())));
                 }
             }
             let old_key = if field.indexed { keys::index(&value, id) } else { Vec::new() };

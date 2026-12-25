@@ -1,13 +1,19 @@
 //! `/v1/schema`: the structure of the database for a program. `/v1/describe` is for a reader.
 
+use aws_lc_rs::hmac;
 use lobster_core::{Collection, Field, Snapshot, Type, Value, Zone};
 use serde_json::{Map, Value as Json, json};
 
 use crate::mcp::Client;
 use crate::token::{self, Role};
 
-/// The answer has only what the snapshot shows, so a role sees nothing of the other collections.
-pub(super) fn text(view: &Snapshot, client: &Client) -> lobster_core::Result<String> {
+/// The answer has only what the snapshot shows, so a role sees nothing of the other collections. `key`
+/// is the secret of this start of the server.
+pub(super) fn text(
+    view: &Snapshot,
+    client: &Client,
+    key: Option<&hmac::Key>,
+) -> lobster_core::Result<String> {
     let catalog = view.catalog();
     let zone = catalog.zone()?;
     let mut answer = json!({
@@ -25,7 +31,19 @@ pub(super) fn text(view: &Snapshot, client: &Client) -> lobster_core::Result<Str
     let collections = catalog.collections.iter().map(|of| collection(view, client, of, zone));
     answer["collections"] = collections.collect::<lobster_core::Result<_>>()?;
     // The version is about this answer, so a change of something hidden does not change it.
-    answer["version"] = token::hash(&answer.to_string())[..16].into();
+    let shown = answer.to_string();
+    answer["version"] = match (view.role_rule(), key) {
+        // Another rule shows other records. With a plain hash, a client could test guesses of the rule.
+        (Some(rule), Some(key)) => {
+            let mut context = hmac::Context::with_key(key);
+            context.update(shown.as_bytes());
+            // JSON never has this byte, so the two texts cannot run into each other.
+            context.update(&[0]);
+            context.update(rule.as_bytes());
+            token::hex(&context.sign().as_ref()[..8]).into()
+        }
+        _ => token::hash(&shown)[..16].into(),
+    };
     let shown = answer["collections"].as_array_mut().into_iter().flatten();
     for (shown, of) in shown.zip(&catalog.collections) {
         if view.sees_all(of) {

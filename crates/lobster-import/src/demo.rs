@@ -6,6 +6,8 @@ const CUSTOMERS: u64 = 5_000;
 const PRODUCTS: u64 = 500;
 const ORDERS: u64 = 31_500;
 const DAYS: u64 = 730;
+/// The newest orders, from about ten days. A fixed number gives the same shop on each day.
+const RECENT: u64 = 937;
 
 const FIRST: [&str; 12] =
     ["Ada", "Bo", "Carla", "Dan", "Elif", "Finn", "Grace", "Hugo", "Ines", "Jun", "Kofi", "Lena"];
@@ -152,7 +154,7 @@ pub fn fill(db: &Database) -> Result<u64> {
         w.insert("products", None, &[text(name), text(category), cents(price)])?;
     }
     let mut items = 0;
-    for before in order_days(today) {
+    for (i, before) in (0..ORDERS).zip(order_days(today)) {
         // The lower of two random numbers: some products sell much more than others.
         let mut product = || rng.below(PRODUCTS).min(rng.below(PRODUCTS));
         let products = [product(), product(), product()];
@@ -164,8 +166,9 @@ pub fn fill(db: &Database) -> Result<u64> {
         let customer = Value::Int(1 + rng.below(CUSTOMERS) as i64);
         // Later orders have higher ids, as in a real shop.
         let placed = day_before(before);
-        // Both use one random number, so the other values do not depend on the day.
-        let status = text(if before < 10 { rng.pick(&NEW) } else { rng.pick(&OLD) });
+        // Both use one random number, so the other values do not depend on it.
+        let is_recent = i >= ORDERS - RECENT;
+        let status = text(if is_recent { rng.pick(&NEW) } else { rng.pick(&OLD) });
         let order = w.insert("orders", None, &[customer, status, placed, cents(total), note])?;
         for (product, quantity) in lines {
             let link = |id: u64| Value::Int(id as i64);

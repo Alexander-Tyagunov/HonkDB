@@ -77,7 +77,7 @@ export async function shop() {
   const address = (program) => program.log.match(/https:\/\/([\d.]+:\d+)/)?.[1];
   const args = ["serve", "shop.lobster", "--listen", "127.0.0.1:0", ...tls];
   const server = await start(LOBSTER, args, address, { cwd: dir });
-  return { dir, address: server.found, server };
+  return { dir, address: server.found, server, run };
 }
 
 /** Starts `lobster web`. `found` is the address for the browser. */

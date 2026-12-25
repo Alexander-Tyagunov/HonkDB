@@ -67,7 +67,7 @@ export class Workspace {
     }, { signal });
   }
 
-  /** The place of the person in the app, for the next sign-in. It has no data of the database. */
+  /** The place of the person in the app, for the next sign-in. The text of a filter or query can have data. */
   get place() {
     return this.#screen?.place;
   }

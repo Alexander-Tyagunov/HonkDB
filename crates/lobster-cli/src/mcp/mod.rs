@@ -4,6 +4,7 @@
 //! has a limit, and shows characters that a person cannot see.
 
 mod answer;
+mod docs;
 mod quota;
 mod split;
 mod tools;
@@ -27,8 +28,8 @@ use serde_json::Value as Json;
 
 use self::answer::{MAX_ANSWER, short};
 pub use self::quota::Quota;
-use self::split::Arguments;
-pub use self::split::{Held, MAX_MESSAGE, MAX_REST, split};
+use self::split::{Arguments, Sent, unpack};
+pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
 
 use crate::changes::{Author, Changes};
 use crate::files::Place;
@@ -164,7 +165,7 @@ impl Server {
 
     /// The tools that the client can use, always in the same order.
     fn tools(&self, client: &Client) -> Vec<Tool> {
-        let mut list = vec![tools::describe(), tools::query(), tools::read_file()];
+        let mut list = vec![tools::describe(), tools::query(), tools::read_file(), tools::docs()];
         let access = client.author.access.as_ref();
         let can_write = |access| self.db.read_as(Some(access)).is_ok_and(|view| view.can_write());
         if client.role >= Role::Write && access.is_none_or(can_write) {
@@ -176,7 +177,8 @@ impl Server {
         list
     }
 
-    fn call(&self, name: &str, args: JsonObject, client: Client) -> Result<String, Failure> {
+    fn call(&self, name: &str, sent: Sent, client: Client) -> Result<String, Failure> {
+        let Sent { values: args, text } = sent;
         let access = client.author.access.clone();
         let view = || self.db.read_as(access.as_ref());
         let author = (client.role >= Role::Write).then_some(client.author);
@@ -211,9 +213,13 @@ impl Server {
                 let place = Place { collection, id, field };
                 Ok(place.read_json(&view()?, from.unwrap_or(0), MAX_ANSWER)?)
             }
+            "docs" => {
+                let request: docs::Request = parse(args)?;
+                Ok(visible::json(request.answer().map_err(Error::from)?.to_string()))
+            }
             "write" => match author {
                 Some(author) => {
-                    let changes = parse::<Changes>(args)?;
+                    let changes = parse::<Changes>(args)?.with_text(text);
                     if !changes.only_remove()
                         && let Some(reason) = self.disk.refusal(&self.db, 0)
                     {
@@ -316,7 +322,7 @@ impl ServerHandler for Server {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
+        mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let (server, client) = (self.clone(), self.client(&context)?);
         let call = match self.quota.start(&client.author.name) {
@@ -324,11 +330,16 @@ impl ServerHandler for Server {
             Err(reason) => return Ok(Failure::tool(&reason).into_result().into()),
         };
         let parts = context.extensions.get::<hyper::http::request::Parts>();
-        let sent = parts.and_then(|parts| parts.extensions.get::<Arguments>());
-        let is_write = sent.is_some_and(|sent| sent.is_write);
+        let is_write = request.name == "write";
         let held = parts.and_then(|parts| parts.extensions.get::<Held>()?.take());
-        let arguments = sent.and_then(Arguments::take);
-        let arguments = arguments.or(request.arguments).unwrap_or_default();
+        let sent = match parts {
+            Some(parts) => parts.extensions.get::<Arguments>().and_then(Arguments::take),
+            None => unpack(&mut context.meta),
+        };
+        let sent = sent.unwrap_or_else(|| Sent {
+            values: request.arguments.unwrap_or_default(),
+            ..Sent::default()
+        });
         let cancel = Arc::clone(&client.cancel);
         let stop = StopOnDrop(Arc::clone(&cancel));
         // A long query must not stop the protocol loop.
@@ -338,7 +349,7 @@ impl ServerHandler for Server {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Failure::tool("the client cancelled this call"));
             }
-            server.call(&request.name, arguments, client)
+            server.call(&request.name, sent, client)
         };
         // A write can wait for a long one. On the threads for queries, it would stop the reads.
         let call = async {

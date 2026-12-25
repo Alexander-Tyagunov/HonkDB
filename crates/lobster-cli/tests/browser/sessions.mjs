@@ -100,13 +100,17 @@ test("WEB-07: a page that nobody touches finds the end of its session itself", a
   const context = await browser.newContext();
   const page = await browser.open("about:blank", context);
   // One minute is too long for a test.
-  const source = "const real = setInterval; window.setInterval = (work, time) => real(work, time === 60000 ? 200 : time);"
-    + "const now = performance.now.bind(performance); performance.now = () => now() * 300;";
+  const source = "const real = setInterval; window.setInterval = (work, time) => real(work, time === 5000 ? 100 : time);"
+    + "const now = performance.now.bind(performance); window.minutes = 0; performance.now = () => now() + minutes * 61000;";
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source });
   await page.goto(app.found);
   await page.signIn("cleo");
   await seesRows(page);
-  await sleep(1000);
+  const before = asked(page);
+  await page.run(() => void (window.minutes = 1));
+  for (let i = 0; i < 200 && asked(page) === before; i++) await sleep(25);
+  await sleep(500);
+  assert.equal(asked(page), before + 1, "one question each minute");
   assert.ok(await page.run(() => Boolean(document.querySelector("#who"))), "a living session stays");
 
   // Another browser changes the password, and this one hears nothing of it.
@@ -114,6 +118,7 @@ test("WEB-07: a page that nobody touches finds the end of its session itself", a
   await other.signIn("cleo");
   await seesRows(other);
   assert.equal(await newPassword(other, PASSWORD, NEXT), true);
+  await page.run(() => void (window.minutes = 2));
   await isEmpty(page, /session ended/);
 
   // A person who comes back to a tab does not wait for the clock.

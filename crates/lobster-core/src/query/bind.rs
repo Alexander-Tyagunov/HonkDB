@@ -6,7 +6,7 @@ use super::expr::{Expr, Hop};
 use super::functions::{self, Step, move_date};
 use super::past::{self, Moment};
 use super::types::{fold, is_number, is_text, type_of, unify};
-use crate::error::InputError;
+use crate::error::{InputError, cut};
 use crate::{Catalog, Collection, Field, ID, Timestamp, Type, Value, Zone};
 
 pub(super) type Result<T> = std::result::Result<T, InputError>;
@@ -363,7 +363,8 @@ impl<'c> Binder<'c> {
         let mut hops = Vec::new();
         for (previous, name) in path[used - 1..].iter().zip(&path[used..]) {
             let Type::Link(target) = &ty else {
-                return Err(InputError::new(format!("'{}' is a {ty}, not a link", previous.text))
+                let error = format!("'{}' is a {ty}, not a link", cut(&previous.text));
+                return Err(InputError::new(error)
                     .hint("only a link can have a dot after it")
                     .at(name.span.clone()));
             };
@@ -553,7 +554,7 @@ fn dotted(path: &[Name]) -> String {
 
 fn add_column(columns: &mut Vec<Column>, column: Column, span: &Span) -> Result<()> {
     if columns.iter().any(|c| c.name == column.name) {
-        return Err(InputError::new(format!("two columns have the name '{}'", column.name))
+        return Err(InputError::new(format!("two columns have the name '{}'", cut(&column.name)))
             .hint("give one a different name: other = ...")
             .at(span.clone()));
     }
@@ -578,7 +579,7 @@ fn has_order(ty: Option<&Type>, action: &str, span: &Span) -> Result<()> {
 fn quote_hint(error: InputError, expr: &ast::Expr) -> InputError {
     match &expr.kind {
         ExprKind::Path(path) if path.len() == 1 => {
-            let hint = format!("put text in quotes: \"{}\"", path[0].text);
+            let hint = format!("put text in quotes: \"{}\"", cut(&path[0].text));
             InputError { hint: Some(hint), ..error }
         }
         _ => error,

@@ -14,10 +14,11 @@ export function download(content, name, life) {
   if (life?.aborted) return;
   const address = URL.createObjectURL(content);
   make("a", { href: address, download: name }).click();
-  // The browser reads the address after this function ends.
-  const remove = () => URL.revokeObjectURL(address);
-  setTimeout(remove, 60_000);
-  life?.addEventListener("abort", remove, { once: true });
+  // The browser reads the address after this function ends. The file must not outlive the data of the page.
+  const forget = () => URL.revokeObjectURL(address);
+  setTimeout(forget, 60_000);
+  addEventListener("lobster-cleared", forget, { once: true });
+  life?.addEventListener("abort", forget, { once: true });
 }
 
 /** Exports all rows of a query. `name` is a start for the name of the file. */
