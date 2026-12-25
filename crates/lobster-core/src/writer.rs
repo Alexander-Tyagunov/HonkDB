@@ -1,6 +1,7 @@
 //! The write transaction: records, indexes, links and schema changes.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
 use lobster_store::{Bytes, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
@@ -50,6 +51,8 @@ pub struct Writer<'s> {
     pub(crate) schema_changed: bool,
     /// The schema changed after the last look at its formulas.
     pub(crate) must_check_all: bool,
+    /// The schema at the last call of [`Writer::change_schema`], or of the last commit.
+    pub(crate) last_schema: Arc<Catalog>,
     /// The collections whose records can break a check or a computed field after a change of the schema.
     pub(crate) must_read: BTreeSet<usize>,
     /// The next free id of each collection that this transaction used.
@@ -77,15 +80,16 @@ pub struct Writer<'s> {
 impl<'s> Writer<'s> {
     pub(crate) fn new(
         txn: WriteTxn<'s>,
-        catalog: Catalog,
+        catalog: Arc<Catalog>,
         last_changes: LastChanges,
         ages: Ages,
     ) -> Self {
         Self {
             txn,
-            catalog,
+            catalog: Catalog::clone(&catalog),
             schema_changed: false,
             must_check_all: false,
+            last_schema: catalog,
             must_read: BTreeSet::new(),
             next_ids: BTreeMap::new(),
             index_changes: BTreeMap::new(),

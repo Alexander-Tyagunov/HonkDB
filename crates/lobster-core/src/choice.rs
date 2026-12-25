@@ -292,7 +292,6 @@ impl Writer<'_> {
             }
         }
         self.catalog.collections[c].fields[f] = new;
-        self.must_read.insert(c);
         self.change_schema();
         self.txn.use_feature(Feature::Choices)?;
         let mut next = Some(0);

@@ -13,7 +13,7 @@ use crate::record::Reader;
 use crate::rules::{SHOWN, broken};
 use crate::triggers::Ready;
 use crate::writer::Writer;
-use crate::{Catalog, Choices, Collection, Column, Result, Value, keys, write_json_text};
+use crate::{Catalog, Choices, Collection, Column, Field, Result, Value, keys, write_json_text};
 
 /// The most checks of a collection. Each write computes all of them.
 const MAX_CHECKS: usize = 100;
@@ -92,6 +92,20 @@ impl Catalog {
     }
 }
 
+/// Returns `true` when each check and each computed field has the same value for the same record.
+///
+/// A formula uses the stored fields of its own record, their types, and the time zone, which is not a
+/// part of a collection. A type has the choices, the currency and the target of a link. Formulas that
+/// use another record do not exist, see `own_record` in `query/formula.rs`.
+fn has_same_formulas(old: &Collection, new: &Collection) -> bool {
+    let is_same = |(old, new): (&Field, &Field)| old.name == new.name && old.ty == new.ty;
+    old.number == new.number
+        && old.checks == new.checks
+        && old.computed == new.computed
+        && old.fields.len() == new.fields.len()
+        && old.fields.iter().zip(&new.fields).all(is_same)
+}
+
 /// Finds the first check that a record breaks.
 pub(crate) fn broken_check<'c>(
     collection: &'c Collection,
@@ -117,19 +131,43 @@ impl Writer<'_> {
             return Ok(());
         }
         self.catalog.collections[c] = new;
-        self.must_read.insert(c);
         self.change_schema();
         self.use_rules(c)
     }
 
-    /// Makes the commit write the schema. When the change can give a formula another value for the same
-    /// record, also add the collection to `must_read`.
+    /// Makes the commit write the schema. Call it after each change of the catalog, and before the next
+    /// write of a record.
     pub(crate) fn change_schema(&mut self) {
         self.schema_changed = true;
         self.must_check_all = true;
         self.note_schema();
         // A condition has the positions of fields and choices.
         self.formulas.clear();
+        self.note_formulas();
+    }
+
+    /// Notes the collections where a check or a computed field can have another value now for the same
+    /// record. It compares all that a formula can use, so a new kind of schema change needs nothing here.
+    fn note_formulas(&mut self) {
+        let last = Arc::make_mut(&mut self.last_schema);
+        // A timestamp can have another day in another zone.
+        let has_other_zone = last.zone != self.catalog.zone;
+        if has_other_zone {
+            last.zone.clone_from(&self.catalog.zone);
+        }
+        for (c, new) in self.catalog.collections.iter().enumerate() {
+            let is_same = last.collections.get(c).is_some_and(|old| has_same_formulas(old, new));
+            if is_same && !has_other_zone {
+                continue;
+            }
+            // It stays in the list, also when a later change takes this one back: the records between
+            // them followed other checks.
+            self.must_read.insert(c);
+            match last.collections.get_mut(c) {
+                Some(old) => old.clone_from(new),
+                None => last.collections.push(new.clone()),
+            }
+        }
     }
 
     pub(crate) fn load_formulas(&mut self, c: usize) -> Result<()> {

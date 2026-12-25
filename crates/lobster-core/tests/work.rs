@@ -11,7 +11,7 @@ use std::time::Duration;
 use common::TestDb;
 use lobster_core::{
     Access, Check, Computed, Error, ErrorCode, Field, History, Replace, Result, Role, Rules,
-    Trigger, Type, Writer, Zone,
+    Schedule, Trigger, Type, Writer, Zone,
 };
 use serde_json::{Value as Json, json};
 
@@ -197,6 +197,81 @@ fn a_change_of_all_records_stops_at_the_limit_and_saves_nothing() {
         test.db.dry_run(|_, w| change(w)).unwrap_or_else(|error| panic!("{name}: {error}"));
     }
     test.db.check().unwrap();
+}
+
+/// A check and a computed field use only the fields of their own record, the types of these fields and
+/// the time zone. Only a change of one of these reads all records again at its end.
+#[test]
+fn the_records_are_read_again_only_when_a_formula_can_have_another_value() {
+    fn change(run: impl Fn(&mut Writer<'_>) -> Result<()> + Send + Sync + 'static) -> Change {
+        Arc::new(run)
+    }
+    let (test, _) = papers("work-again");
+    let others = |w: &mut Writer<'_>| {
+        let fields = [("name", Type::String), ("total", Type::Decimal)];
+        w.create_collection("others", fields.map(|(name, ty)| Field::new(name, ty)).to_vec())
+    };
+    test.db.change(others).unwrap();
+    let check = |text: &str| vec![Check { condition: text.into(), message: None }];
+    let (positive, short) = (check("n > 0"), check("name != \"x\""));
+    let twice = Computed { name: "twice".into(), expression: "n * 2".into() };
+    let rule = |when: &str| format!("{when} do delete others where true");
+    let trigger = Trigger { name: "clean".into(), rule: rule("on delete") };
+    let schedule = Schedule { name: "clean".into(), rule: rule("every day at 09:00") };
+    let role = Role { name: "some".into(), rule: "read others".into() };
+    let pair = vec!["kind".to_owned(), "n".to_owned()];
+    // The number is how many times a change reads all papers. An index reads them one time itself, and
+    // a currency and the automatic numbers look at the values first.
+    let changes = [
+        ("check", 1, change(move |w| w.set_checks("papers", positive.clone()))),
+        ("no check", 0, change(|w| w.set_checks("papers", Vec::new()))),
+        ("computed", 1, change(move |w| w.set_computed("papers", vec![twice.clone()]))),
+        ("currency", 2, change(|w| w.set_currency("papers", "total", "EUR"))),
+        ("zone", 1, change(|w| w.set_zone(Zone::find("Europe/Berlin")?))),
+        ("index", 1, change(|w| w.create_index("papers", "kind"))),
+        ("together", 1, change(move |w| w.set_unique_together("papers", vec![pair.clone()]))),
+        ("numbers", 2, change(|w| w.set_numbers("papers", "no", Some("{year}/{00}")))),
+        ("trigger", 0, change(move |w| w.set_triggers("papers", vec![trigger.clone()]))),
+        ("schedule", 0, change(move |w| w.set_schedules(vec![schedule.clone()]))),
+        ("role", 0, change(move |w| w.set_roles(vec![role.clone()]))),
+        ("history", 0, change(|w| w.set_history(Some(History { days: Some(30) })))),
+        (
+            "collection",
+            0,
+            change(|w| w.create_collection("third", vec![Field::new("n", Type::Int)])),
+        ),
+        ("other index", 0, change(|w| w.create_index("others", "name"))),
+        ("other check", 0, change(move |w| w.set_checks("others", short.clone()))),
+        ("other currency", 0, change(|w| w.set_currency("others", "total", "EUR"))),
+    ];
+    for (name, times, change) in changes {
+        let run = |max_bytes: u64| {
+            test.db.dry_run(|_, w| {
+                w.limit_work(max_bytes, None);
+                change(w)
+            })
+        };
+        // All papers together have a little more than 4 MiB.
+        run((4 * times + 2) * MIB).unwrap_or_else(|error| panic!("{name}: {error}"));
+        if times > 0 {
+            let error = run((4 * times - 2) * MIB).expect_err(name);
+            assert_eq!(code(error), ErrorCode::WriteTooLarge, "{name}");
+        }
+    }
+}
+
+/// The schema is the same before and after this change, but one record came without the check.
+#[test]
+fn a_check_that_was_away_for_a_moment_looks_at_all_records() {
+    let (test, _) = papers("work-moment");
+    let error = test.db.change(|w| {
+        let checks = w.catalog().collection("papers")?.checks.clone();
+        w.set_checks("papers", Vec::new())?;
+        w.update_json("papers", 3, json!({ "n": -1 }).as_object().unwrap())?;
+        w.set_checks("papers", checks)
+    });
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("break the check 'n >= 0'"), "{error}");
 }
 
 /// A caller that does not look at the error must not save the first part of a change.
