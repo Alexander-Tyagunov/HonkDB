@@ -244,7 +244,13 @@ impl AggState {
                     return Ok(());
                 }
                 (sum, _) => {
-                    *sum = binary(BinaryOp::Add, sum, value)?;
+                    let next = binary(BinaryOp::Add, sum, value)?;
+                    // Both are numbers, so only a sum of floats without an end has no value. The next
+                    // record must not start a new sum.
+                    if next.is_null() {
+                        return Err(overflow().into());
+                    }
+                    *sum = next;
                     return Ok(());
                 }
             },
