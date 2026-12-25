@@ -36,6 +36,13 @@ New in the desktop app and the web app:
 - A 3D view is saved as a PNG picture, as a web page that a reader can turn, or as CSV.
 - A web page of a chart needs nothing from the internet, and the window shows the code that puts it in another page.
 
+New in the `lobster` command:
+
+- `lobster frames` shows a plot or a 3D view in the page of a website, and reads new numbers again and again, see [live frames](docs/frames.md). It
+  works only on this computer, with macOS or Linux, and not on Windows. It is off until you start it. You prepare a frame in the window
+  **Export this chart**, and a command shows what other people will see and asks before it publishes. Everybody with a pass from the website can see
+  and copy the numbers.
+
 Corrected:
 
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
