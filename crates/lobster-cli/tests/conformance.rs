@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -148,10 +148,14 @@ impl Server {
         let _ = stream.write_all(self.request(case).as_bytes());
         let mut bytes = Vec::new();
         let mut part = [0; 4096];
-        while let Ok(n) = stream.read(&mut part)
-            && n > 0
-        {
-            bytes.extend_from_slice(&part[..n]);
+        loop {
+            match stream.read(&mut part) {
+                Ok(0) => break,
+                Ok(n) => bytes.extend_from_slice(&part[..n]),
+                // A signal can stop a read that has a time limit.
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
         }
         let text = String::from_utf8(bytes).unwrap();
         let (head, body) = text.split_once("\r\n\r\n").expect("the server gave no answer");
