@@ -133,7 +133,9 @@ fn the_history_keeps_an_earlier_file_until_it_goes_away() {
         let states = db.read().unwrap().record_history("bills", id, 100).unwrap();
         states.iter().flat_map(|change| [&change.before, &change.after]).any(|state| {
             let State::Record(fields) = state else { return false };
-            fields.iter().any(|(_, value)| value.to_json().to_string().contains(&hash))
+            fields
+                .iter()
+                .any(|(_, value)| matches!(value, Value::File(file) if file.sha256_text() == hash))
         })
     };
     assert!(has_hash(id, b"one") && has_hash(id, b"two") && has_hash(other, b"two"));

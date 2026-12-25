@@ -74,7 +74,8 @@ async fn put(
 
 /// Returns the content, and the hash in the head.
 async fn get(server: &Server, token: &str, id: u64) -> (String, String) {
-    let (status, head, body) = ask(server, token, "GET", &format!("{PAPERS}&id={id}"), "", "").await;
+    let (status, head, body) =
+        ask(server, token, "GET", &format!("{PAPERS}&id={id}"), "", "").await;
     assert_eq!(status, 200, "{body}");
     let sent = head.lines().find_map(|line| line.strip_prefix("lobster-file-sha256: "));
     (body, sent.unwrap().to_owned())
@@ -155,8 +156,7 @@ async fn a_hidden_file_is_like_a_missing_one() {
     }
     for expected in [Json::Null, json!(hidden), json!(hash("other")), json!("x")] {
         let ask = async |id: u64, op: &str| {
-            let mut change =
-                json!({ "op": op, "collection": "papers", "id": id, "expected": { "scan": expected } });
+            let mut change = json!({ "op": op, "collection": "papers", "id": id, "expected": { "scan": expected } });
             if op == "update" {
                 change["record"] = json!({ "scan": null });
             }
@@ -246,7 +246,8 @@ async fn a_hash_gives_nobody_the_content() {
             }
         }
     }
-    let papers = server.db.query("papers | sort id | select scan", &QueryOptions::default()).unwrap();
+    let papers =
+        server.db.query("papers | sort id | select scan", &QueryOptions::default()).unwrap();
     assert_eq!(papers.rows.len(), 3);
     assert_eq!(papers.rows[2][0].to_string(), "null");
     server.stop().await;
@@ -269,15 +270,15 @@ async fn a_purge_removes_the_hash() {
     let answer: Json = serde_json::from_str(&answer).unwrap();
     assert_eq!(answer["inserted_ids"], json!(["4"]));
     assert_eq!(put(&server, &admin, 4, Some(&first), "PurgeMarker 2").await.0, 200);
-    let update = json!([{ "op": "update", "collection": "papers", "id": 4, "record": { "pages": 2 } }]);
+    let update =
+        json!([{ "op": "update", "collection": "papers", "id": 4, "record": { "pages": 2 } }]);
     let (_, answer) = write(&server, &admin, &update).await;
     let change = serde_json::from_str::<Json>(&answer).unwrap()["change"].as_u64().unwrap();
 
     let all = async || {
         let mut all = String::new();
         let undo = json!({ "dry_run": true, "changes": [{ "op": "undo", "change": change }] });
-        let purge =
-            json!({ "dry_run": true, "changes": [{ "op": "purge", "collection": "papers", "id": 4 }] });
+        let purge = json!({ "dry_run": true, "changes": [{ "op": "purge", "collection": "papers", "id": 4 }] });
         for (path, body) in [
             ("/v1/history", json!({ "collection": "papers", "id": "4" })),
             ("/v1/history", json!({ "change": change })),

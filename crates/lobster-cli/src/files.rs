@@ -177,7 +177,8 @@ impl Place {
         let missing = || wrong_address("needs collection, id and field");
         // An id has only one text, as in the body of a request.
         let id = id_from_text(&id.ok_or_else(missing)?);
-        let id = id.ok_or_else(|| wrong_address("needs a number as id, without a zero in front"))?;
+        let id =
+            id.ok_or_else(|| wrong_address("needs a number as id, without a zero in front"))?;
         let (collection, field) = (collection.ok_or_else(missing)?, field.ok_or_else(missing)?);
         Ok(Self { collection, id, field })
     }

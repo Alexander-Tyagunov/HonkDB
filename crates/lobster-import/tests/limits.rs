@@ -64,9 +64,9 @@ fn an_import_saves_at_most_64_levels() {
 fn an_import_does_not_take_a_hash_for_a_file() {
     let dir = TestDir::new("import-hash");
     let db = Database::create(dir.join("a.lobster")).unwrap();
-    let file = lobster_core::File::new("a.txt", None, b"BobMarker").unwrap();
+    let file = lobster_core::File::new("a.txt", None, &b"BobMarker"[..]).unwrap();
     let hash = file.sha256_text();
-    db.change(|writer| {
+    db.change(move |writer| {
         writer.create_collection("papers", vec![Field::new("scan", Type::File)])?;
         writer.insert("papers", None, &[Value::File(Box::new(file.clone()))]).map(drop)
     })
