@@ -25,6 +25,10 @@ pub(super) fn text(
             "database_role": client.author.access.as_ref().map(|access| &access.role),
         },
     });
+    // A client with a role does not see the memory in the collections.
+    if client.role >= Role::Write && view.can_remember() {
+        answer["caller"]["can_remember"] = true.into();
+    }
     if client.author.access.is_none() {
         answer["history"] = catalog.history.map_or(Json::Null, |kept| json!({ "days": kept.days }));
     }

@@ -1277,6 +1277,7 @@ components:
         name: { type: string }
         role: { enum: [read, write, admin] }
         database_role: { type: [string, "null"] }
+        can_remember: { const: true, x-state: draft, description: This token can use remember and forget. Missing when it cannot }
     Info:
       type: object
       required: [name, version, api, instance, token, idempotency, limits]

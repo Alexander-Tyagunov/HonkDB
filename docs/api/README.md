@@ -628,6 +628,8 @@ which can be in one list with others and in a dry run:
 - A note of a client with more rights is `403 not_allowed` for `remember` with its topic and for `forget`. The three levels are `admin`, `write` and the roles of the database.
 - `insert`, `update` and `delete` for this collection are `403 not_allowed`, and `400 unknown_name` for a client with a role, as for a name that nobody has. In `/v1/schema`, it has `"memory": true` and the access `read`. A query can read it, and there `about` is the number of a
   collection.
+- `caller` in `/v1/schema` has `"can_remember": true` when this token can use `remember` and `forget`, and no such member when it cannot. A client with a role does not
+  see the memory in `collections`, so a program that wants a token without write access must look at this member too.
 - An answer that comes back for [a key](#the-key-for-a-safe-write) has no `notes`. The same `remember` a second time saves nothing and has `"changed": false`, also with
   the same `replaces`, so an SDK can send a request that has only
   `remember` again without a key. The rule about an error of the second try stays.

@@ -260,6 +260,27 @@ async fn a_role_sees_and_writes_only_its_part_of_the_memory() {
 }
 
 #[tokio::test]
+async fn the_schema_says_who_can_write_notes() {
+    for (rule, is_writer) in [("write memories", true), ("read goods; read memories", false)] {
+        let (server, anna) = shop(rule).await;
+        for (token, expected) in [
+            (server.tokens[Role::Read as usize].as_str(), false),
+            (server.tokens[Role::Write as usize].as_str(), true),
+            (server.tokens[Role::Admin as usize].as_str(), true),
+            (&anna, is_writer),
+        ] {
+            let head = format!("Authorization: Bearer {token}\r\n");
+            let (_, text) =
+                exchange(server.connect().await, request("GET", "/v1/schema", &head, "")).await;
+            let schema: Json = serde_json::from_str(&text).unwrap();
+            let expected = expected.then_some(&Json::Bool(true));
+            assert_eq!(schema["caller"].get("can_remember"), expected, "{rule}: {text}");
+            assert!(!text.contains(r#""access":"write""#) || token != anna, "{text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn no_other_way_writes_a_note() {
     let (server, anna) = shop("write goods; write memories").await;
     let head = |token: &str| format!("Authorization: Bearer {token}\r\n");
