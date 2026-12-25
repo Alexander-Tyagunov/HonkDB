@@ -124,7 +124,9 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   earlier values and files. It cannot change your backups. Only a client that can write reads the history, also
   with `as of` in a query.
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
-  `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
+  `lobster upgrade` writes a file without them. Run `lobster upgrade` after the last purge, and make a new backup only
+  after it. Backups made earlier, and the copy of the old file that the upgrade keeps (`.before-upgrade`), can still
+  hold the erased values. Delete them when you no longer need them.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
