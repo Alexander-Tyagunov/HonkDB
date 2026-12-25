@@ -133,5 +133,12 @@ fn rules_have_a_largest_number() {
         (1..=count).map(|n| vec!["f0".to_owned(), format!("f{}", n), "f22".into()]).collect()
     };
     refused(db, "at most 20 unique groups", move |w| w.set_unique_together("a", groups(21)));
+    // The limit comes before the work, also when all groups are the same.
+    let same = vec![vec!["f0".to_owned(), "f1".to_owned()]; 100_000];
+    refused(db, "at most 20 unique groups", move |w| w.set_unique_together("a", same.clone()));
+    // An error does not repeat the other names, which can be long.
+    let names = vec!["f0".to_owned(), "f0".to_owned(), "x".repeat(1 << 20)];
+    let error = db.change(move |w| w.set_unique_together("a", vec![names.clone()])).unwrap_err();
+    assert_eq!(error.to_string(), "'f0' is there twice in a group");
     db.change(move |w| w.set_unique_together("a", groups(20))).unwrap();
 }

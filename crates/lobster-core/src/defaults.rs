@@ -60,7 +60,7 @@ impl Writer<'_> {
             return Ok(Vec::new());
         }
         // A trigger can delete the new record, or give it to somebody else.
-        if self.stored(c, id)?.is_none() || self.is_hidden(c, id)? {
+        if !self.exists(c, id)? || self.is_hidden(c, id)? {
             return Ok(Vec::new());
         }
         let values = fields.iter().zip(self.load(c, id)?);

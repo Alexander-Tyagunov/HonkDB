@@ -10,13 +10,10 @@ use serde_json::{Map, Value as Json};
 
 use crate::detect::{self, positive_id};
 use crate::error::{Error, Result};
+use crate::limits::Limits;
 
-/// The import keeps the file in memory. A small part of a prepared file can need many times its
-/// size, so the limits are for the file and for the cells.
-pub(crate) const MAX_FILE: u64 = 256 << 20;
 /// The most bytes of a name, with room for a number after it.
 const MAX_NAME: usize = 90;
-pub(crate) const MAX_CELLS: usize = 50_000_000;
 
 /// The rows of a file. CSV cells are text, and JSON cells keep their type.
 #[derive(Clone, Debug)]
@@ -163,12 +160,13 @@ impl Source {
     }
 }
 
-/// Stops before the rows need too much memory. Each JSON record can add new columns to all rows.
+/// Stops before the rows need too much memory. A small part of a prepared file can need many times
+/// its size, so there are limits for the file and for the cells. Each JSON record can add new columns to all rows.
 pub(crate) fn check_size(columns: usize, rows: usize) -> Result<()> {
     if columns > MAX_FIELDS {
         return Err(Error::Content(format!("the file has more than {MAX_FIELDS} columns")));
     }
-    if columns.saturating_mul(rows) > MAX_CELLS {
+    if columns.saturating_mul(rows) > Limits::now().cells {
         return Err(Error::Content("the file has too many cells, split it first".into()));
     }
     Ok(())

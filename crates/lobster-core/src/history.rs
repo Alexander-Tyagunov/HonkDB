@@ -24,6 +24,7 @@ use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
 use crate::rule_time::RuleTime;
 use crate::triggers::Triggers;
+use crate::work::ChangeWork;
 use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
@@ -125,6 +126,7 @@ pub(crate) struct OpenChange {
     pub(crate) undoes: Option<u64>,
     pub(crate) triggers: Triggers,
     pub(crate) rule_time: RuleTime,
+    pub(crate) work: ChangeWork,
     /// The role of the client, and the links that it wrote.
     pub(crate) limits: Option<Arc<Limits>>,
     /// The place for the patterns of the role.
@@ -373,7 +375,8 @@ impl Writer<'_> {
         }
         let tree = collection.history_tree();
         let key = two(number, id);
-        if self.txn.tree(&tree)?.get(&key)?.is_some() {
+        // The state can be large, so this does not read it.
+        if self.txn.tree(&tree)?.value_len(&key)?.is_some() {
             return Ok(());
         }
         let mut state = vec![ABSENT];
@@ -382,6 +385,7 @@ impl Writer<'_> {
             record::encode_plain(values, &mut state);
             self.add_files(values)?;
         }
+        self.change.work.add(state.len());
         self.txn.put(&tree, &key, &state)?;
         self.change.records += 1;
         self.change_index(c, HISTORY_SLOT, two(id, number), true)

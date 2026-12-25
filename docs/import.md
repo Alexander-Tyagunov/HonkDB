@@ -51,6 +51,10 @@ lobster import my.lobster shop.xlsx > shop.recipe
 lobster import my.lobster shop.xlsx --recipe shop.recipe
 ```
 
+A program that adds many records through the server uses
+[`/v1/load`](api/README.md#a-new-collection-and-labels-in-a-load). It can create a collection and link the new records
+to each other. This part of the API is a draft.
+
 An import is one transaction. After an error, the database is as before, and the error names the tab, the
 step and the row.
 
@@ -122,10 +126,16 @@ programs round a JSON number. When you import it into a new collection, such a f
 the recipe, one line for each field: `cast due to decimal`. The id is still read as an id.
 
 In a CSV file, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, because Excel would run it as
-a formula. Phone numbers such as `+46 70 123` stay as they are. An Excel file keeps all texts as they are,
-because it knows that they are text.
+a formula. Spaces before the sign, and signs of full width such as `＝`, make no difference. Phone numbers such as
+`+46 70 123` stay as they are. An Excel file keeps all texts as they are, because it knows that they are text.
 
-A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer number becomes a text.
+**For data from other people, use an Excel file.** Some spreadsheets split a CSV file at semicolons or tabs, and not at commas. The
+text `a;=1+1` then gives a cell with the formula `=1+1`. A text with a semicolon or a tab has quotes around it in the
+file, but they prevent this only in the first column. When you open a CSV file, select the comma as the separator.
+
+A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer whole number or decimal becomes a text. A
+`float` stays a number, and Excel shows at most 15 digits of it. CSV and JSON have all digits of a `float`, so a field
+with the type `float` gets the same number back.
 
 ## Limits
 
@@ -134,6 +144,7 @@ A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer nu
 | A file | 256 MiB. An `.xls` file: 32 MiB |
 | Cells | 50 million. An `.xls` file: 10 million |
 | Columns | 1000 |
+| Empty rows between two rows of an Excel sheet | 100,000 |
 | An Excel file, unpacked | 2 GiB, and 256 MiB for the list of texts |
 
 Formulas are not calculated: the import takes the last result that Excel saved. A cell with an error such as

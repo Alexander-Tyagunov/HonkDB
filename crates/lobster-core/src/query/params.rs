@@ -10,7 +10,7 @@ use serde_json::Value as Json;
 
 use super::ast::{Literal, Span};
 use super::lexer::Token;
-use crate::error::{ErrorCode, InputError};
+use crate::error::{ErrorCode, InputError, cut};
 use crate::writer::inexact;
 use crate::{Type, Value, Zone};
 
@@ -76,9 +76,11 @@ impl Params {
         }
         let mut params = BTreeMap::new();
         for (name, json) in json {
-            let read = |json| one(json, zone).map_err(|error| error.context(format!("${name}")));
+            let place = |error: InputError| error.context(format!("${}", cut(name)));
+            let read = |json| one(json, zone).map_err(place);
             let param = match json {
                 Json::Array(list) if list.len() > MAX_LIST => {
+                    let name = cut(name);
                     let message = format!("the list ${name} has more than {MAX_LIST} values");
                     return Err(InputError::new(message));
                 }
@@ -99,6 +101,7 @@ impl Params {
             {
                 *uses += 1;
                 if *uses > MAX_USES {
+                    let name = cut(name);
                     let error = format!("the query uses ${name} more than {MAX_USES} times");
                     return Err(InputError::new(error).at(span.clone()));
                 }
@@ -111,7 +114,8 @@ impl Params {
                 Some(Param::One(value)) => Token::Value(Arc::clone(value)),
                 Some(Param::List(values)) => Token::List(Arc::clone(values)),
                 None => {
-                    let error = InputError::new(format!("the query has no value for ${name}"));
+                    let error = format!("the query has no value for ${}", cut(name));
+                    let error = InputError::new(error);
                     let hint = "send it in the parameters of the query";
                     return Err(error.code(ErrorCode::UnknownName).hint(hint).at(span.clone()));
                 }
@@ -119,9 +123,11 @@ impl Params {
         }
         match uses.iter().find(|(_, uses)| **uses == 0) {
             None => Ok(()),
-            Some((name, _)) => Err(InputError::new(format!("the query does not use ${name}"))
-                .code(ErrorCode::UnknownName)
-                .hint("remove the parameter, or correct its name")),
+            Some((name, _)) => {
+                Err(InputError::new(format!("the query does not use ${}", cut(name)))
+                    .code(ErrorCode::UnknownName)
+                    .hint("remove the parameter, or correct its name"))
+            }
         }
     }
 

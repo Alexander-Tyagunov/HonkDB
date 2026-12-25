@@ -10,6 +10,7 @@ use lobster_store::{
     Bytes, Error as StoreError, PAGE_SIZE, ReadTxn, Storage, Store, Tree, Usage, sync_parent,
 };
 
+use crate::ages::Ages;
 use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::crypt::{self, Secret};
@@ -48,6 +49,7 @@ pub struct Database {
     catalog: Arc<Mutex<Arc<Catalog>>>,
     pub(crate) queue: Arc<Queue>,
     last_changes: LastChanges,
+    pub(crate) ages: Ages,
 }
 
 impl Database {
@@ -107,6 +109,7 @@ impl Database {
             catalog: Arc::default(),
             queue: Arc::default(),
             last_changes: LastChanges::default(),
+            ages: Ages::default(),
         }
     }
 
@@ -114,7 +117,8 @@ impl Database {
     pub fn read(&self) -> Result<Snapshot> {
         let txn = self.store.read()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
-        Ok(Snapshot { txn, catalog, limits: None, last_changes: self.last_changes.clone() })
+        let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
+        Ok(Snapshot { txn, catalog, limits: None, last_changes, ages })
     }
 
     /// Takes a snapshot that shows only what the role of the client permits.
@@ -132,7 +136,8 @@ impl Database {
     pub fn write(&self) -> Result<Writer<'_>> {
         let txn = self.store.write()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
-        Ok(Writer::new(txn, Arc::unwrap_or_clone(catalog), self.last_changes.clone()))
+        let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
+        Ok(Writer::new(txn, Arc::unwrap_or_clone(catalog), last_changes, ages))
     }
 
     /// Runs one query on a new snapshot.
@@ -269,6 +274,7 @@ pub struct Snapshot {
     catalog: Arc<Catalog>,
     pub(crate) limits: Option<Limits>,
     last_changes: LastChanges,
+    pub(crate) ages: Ages,
 }
 
 /// The trees that a query reads: a snapshot, or a transaction with its changes until now.

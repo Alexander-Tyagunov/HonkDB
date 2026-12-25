@@ -68,12 +68,17 @@ impl Together {
     }
 }
 
+fn check_groups(count: usize) -> std::result::Result<(), InputError> {
+    if count > MAX_GROUPS {
+        let error = format!("a collection can have at most {MAX_GROUPS} unique groups");
+        return Err(InputError::new(error));
+    }
+    Ok(())
+}
+
 impl Collection {
     pub(crate) fn validate_together(&self) -> std::result::Result<(), InputError> {
-        if self.together.len() > MAX_GROUPS {
-            let error = format!("a collection can have at most {MAX_GROUPS} unique groups");
-            return Err(InputError::new(error));
-        }
+        check_groups(self.together.len())?;
         for (i, group) in self.together.iter().enumerate() {
             if !(2..=MAX_GROUP_FIELDS).contains(&group.fields.len()) {
                 let error = format!("a unique group has 2 to {MAX_GROUP_FIELDS} fields");
@@ -85,7 +90,7 @@ impl Collection {
                     return Err(InputError::new(format!("{ty} field '{name}' cannot be unique")));
                 }
                 if group.fields[..n].contains(name) {
-                    return Err(InputError::new(format!("'{name}' is there twice in {group}")));
+                    return Err(InputError::new(format!("'{name}' is there twice in a group")));
                 }
             }
             let is_same = |g: &Together| g.number == group.number || g.fields == group.fields;
@@ -131,6 +136,8 @@ impl Writer<'_> {
         groups: Vec<Vec<String>>,
     ) -> Result<()> {
         let c = self.catalog.position(collection)?;
+        // The steps below compare each group with each other one.
+        check_groups(groups.len())?;
         let old = self.catalog.collections[c].clone();
         let mut new = Collection { together: Vec::new(), ..old.clone() };
         // A group that stays keeps its index.

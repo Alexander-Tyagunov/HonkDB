@@ -87,7 +87,12 @@ it for the answer to its next request. `Lobster-Request-Check` finds this:
 
 A client that sent a value MUST compare it. When the value is missing or different, the client cannot know that the answer is for this
 request. A server from before the first release can also be the reason, and an error of an SDK can say so. The client closes the connection and does not use the answer. It can send a read again one time, on a new
-connection. For a write, it reports that the result is unknown.
+connection. For a write without an `Idempotency-Key`, it reports that the result is unknown.
+
+**A write with an `Idempotency-Key`** is the exception. An SDK can send it again on a new connection, with the same key, exactly the same bytes and a new
+value of `Lobster-Request-Check`, before the [time of the key](#the-key-for-a-safe-write) ends. It MUST NOT do this when `idempotency` in `/v1/info` is `null` or missing, which is so for
+a database with the first file format. The answer to the repeated write then counts, when its value is right: a 200 means that the write is saved one time.
+An error [tells only about the second try](#the-key-for-a-safe-write), so without a 200 the result stays unknown.
 
 ## Tokens
 
@@ -140,7 +145,8 @@ These rules are for tokens with a role of the database, on each route, in MCP an
   this id gives the same error as for a record that does not exist. An error calls it "a new record", without its id.
   [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
 - A cursor works only with the token that got it, and it has no information in it.
-- The `version` of `/v1/schema` does not change when only hidden parts of the schema change.
+- The `version` of `/v1/schema` does not change when only hidden parts of the schema change. It changes when the rule of the role of this token
+  changes, but it tells nothing about the rule.
 
 ## Errors
 
@@ -174,7 +180,7 @@ program asked for it.
 | 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`; `record_changed` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
-| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
+| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large` |
 | 429 | `rate_limited`, with `Retry-After` |
 | 500 | `internal`. The log of the server has the reason under the request ID. When a damaged file stops a `/v1/write` of an `admin`, `message` also has the reason, and starts with `nothing was changed or purged` |
 | 503 | `busy`, with `Retry-After` |
@@ -194,7 +200,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | --- | --- | --- |
 | `bool` | `true` | the same |
 | `int` | `"9007199254740993"`, a string | a string, or a JSON number without a fraction. `"01"`, `"+1"` and `"-0"` are `400 invalid_value`, also for a `link`. For an id, see [the id 0](#the-id-0) |
-| `float` | `1.5`, a JSON number | a JSON number or a string. A 64-bit float comes back as exactly the same float, perhaps in another form: `1.50` as `1.5`. A number with more digits becomes the nearest float. An answer has all digits and no exponent, so the largest float has 309 digits |
+| `float` | `1.5`, a JSON number | a JSON number or a string. A 64-bit float comes back as exactly the same float, perhaps in another form: `1.50` as `1.5`. A number with more digits becomes the nearest float. An answer has all digits and no exponent, so the largest float has 309 digits. The negative zero is `-0.0`, because some JSON parsers read `-0` as the integer 0. It is equal to `0` in a search, a sort and `expected` |
 | `decimal` | `"1234567890123.123456789"`, a string | **only a string**. A JSON number gets `400 invalid_value` |
 | `money EUR` | `"24.50"`, a string. The currency is in the type | only a string |
 | `string`, `choice` | `"text"` | a string |
@@ -203,7 +209,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `appointment` | `"2027-05-03T09:00:00[Europe/Paris]"`, always with seconds | the same, also without the seconds. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
 | `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
-| `json` | any JSON | any JSON. The server keeps whole numbers from -2^63 to 2^64 - 1 exactly. It rounds each other number in it to a 64-bit float, without an error, and can write it in another form: `1.50` comes back as `1.5`. Some languages, such as JavaScript, already lose digits of a whole number above 2^53. Send a number that must keep all its digits as a string, or use a `decimal` field |
+| `json` | any JSON | any JSON. The server keeps the text of each number and each string, and removes only the spaces between the parts: `1.50` comes back as `1.50`, and a whole number above 2^64 keeps all its digits. A number has at most 1,000 digits, with the ones of its exponent, and an exponent from -400 to 400. Others are `400 invalid_value`, because some programs cannot read them. A number above the largest 64-bit float, such as `1e400`, is `400 invalid_request`. In a `default`, the server still rounds a number to a 64-bit float. Many languages round numbers when they read or write JSON. JavaScript already loses digits of a whole number above 2^53. A number that must keep all its digits in each language is a string, or a value in a `decimal` field |
 
 - Each type can be `null`.
 - `types` is next to the values in each answer, so a client does not need the schema to read them. In a result it is a list with one type
@@ -396,14 +402,18 @@ An `update` or a `delete` can have `expected`: the values that the client read b
 
 - The server compares inside the transaction of the write. When one value is different, it saves nothing of the request. The answer is
   `409 record_changed` with the `position` of the change.
-- `expected` has at least one field, and only stored fields. An empty object is `400 invalid_input`.
+- `expected` has at least one field, and only stored fields. An empty object is `400 invalid_input`, and `null` is `400 invalid_request`. In both cases
+  the server saves nothing. Only a change without the member `expected` gets no comparison.
 - **Before it compares anything**, the server checks each `expected` of the request, in this order:
   1. The client can **read** the record. A record that does not exist, or that the client can write but not see, is `404 record_not_found`. This is about
      the time before the request, so it is also `404` when an earlier change of the request would make the record visible.
   2. The client can read each field. A field that does not exist, and one that the client can write but not see, get the same `400 unknown_name`,
      whatever the type of the field and the value in the request.
   3. The fields and values are right. A computed field, a field with the type `file` or `json` and a value with a wrong format are `400 invalid_value`.
-- The rights for all changes of the request also come first. When one change is refused, the answer is its error and never `record_changed`.
+- The first change with a different value stops the request, and the changes after it do not run. An error that only a later change would find, such as
+  a record that does not exist, is then not in the answer.
+- The rights to write to the collections of all changes are more important. When the client has no right to one of them, the answer is that error and
+  never `record_changed`.
 - Just before it compares a change, the server checks again that the client can read the record, because an earlier change of the request
   can hide it. Then the answer is `404 record_not_found`.
 - The answer never has a value, the name of a field that differs, or the record. `detail` does not have them either, and they never go to a log.
@@ -475,8 +485,11 @@ write. It is `null` for a database that has the first file format.
 - A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
   has no `triggers`. `purge` of a record also removes its id from the stored answers: a repeated answer has `"0"` in its place, so the other ids keep their order.
 - `seconds` is the time that a key lives, from the first try. An SDK MUST stop well before its end. The server keeps it for 10 minutes more, and never removes it earlier to make place.
-  **Known limit:** the time comes from the clock of the computer. When that clock jumps forward by more than 10 minutes, a key can end before `seconds`.
-- When a token has 200,000 keys, its next write with a key gets `503 busy`, and nothing is saved. In 70 minutes, this is about 47 writes in a second.
+  The server must also have run for these 70 minutes since the write, or since its own start for an earlier write. A key from before the start also ends when it is
+  older than 7 days by the clock of the computer. **Known limit:** when the server starts again after a write and the clock jumps forward by about 7 days or more, before or
+  after that start, the key can end before `seconds`.
+- When a token has 200,000 keys, its next write with a key gets `503 busy`, and nothing is saved. In 70 minutes, this is about 47 writes in a second. After a start of the
+  server, only keys older than 7 days go away in the first 70 minutes, so the others from before the start count for longer.
 - A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
 
 **An error of a second try tells only about the second try.** The first one can be saved. For example, the token can end between the two, and then the second
@@ -506,6 +519,8 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 
 - It has only the collections that the token can see. A field with a link has the name of its collection, also when the token cannot see that one. `is_filtered` is `true` when a role shows only some records. Then `count` is `null`.
 - `version` is a text that changes when something in this answer changes, apart from `count`. The server makes it only from the parts that the token can see.
+  For a token with a role of the database, it also changes when the rule of this role changes, because the token can then see other records, and after
+  each start of the server.
 - `history` is `null` when the database keeps none. `days` is `null` when it keeps it forever. A token with a role of the database does not get the member
   `history`.
 - A field can also have `default`, `default_expression` and `auto`. `default` has the format of [Values](#values). For a date it can be
@@ -514,8 +529,8 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line
 is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one `insert`, `update` or `delete` as in `/v1/write`.
 
-- The checks, roles and limits are those of `/v1/write`. A line has at most 4 MiB, and the body at most `load_bytes` of `/v1/info`. With 256 MiB of memory for
-  the server, this is 2 MiB. With 1 GiB it is 14 MiB, with 8 GiB 126 MiB, and never more than 256 MiB.
+- The checks, roles and limits are those of `/v1/write`. A line has at most `request_bytes` of `/v1/info`, and the body at most `load_bytes`. With 256 MiB of memory for
+  the server, a load can have 2 MiB. With 1 GiB it is 14 MiB, with 8 GiB 126 MiB, and never more than 256 MiB.
 - The server takes the complete body and looks at all lines before it starts to write, so a slow client does not stop other writers. A token can send one load at a
   time, and the server writes one load at a time. Others wait for 10 s, and then get `503 busy`.
 - Other writes wait while the server writes the load. On a laptop with an M-series processor, a small write waited at most 0.1 s for a load of 2 MiB, 0.4 s
@@ -597,15 +612,21 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 `GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 
 ```json
-{"name": "lobsterdb", "version": "0.2.0", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
+{"name": "lobsterdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
  "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true,
- "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "file_bytes": 26214400, "load_bytes": 14680064,
+ "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "write_work_bytes": 134217728, "file_bytes": 26214400, "load_bytes": 14680064,
             "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}
 ```
 
-`request_check`, `load_bytes` and `mcp_request_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
+`commit` is the commit of the source. It ends with `, changed` when the source had other changes, and it is `unknown` for a build without a
+git repository. It is only information: a client MUST NOT choose what it does by the commit.
+
+`commit`, `request_check`, `load_bytes`, `mcp_request_bytes` and `write_work_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
+
+`request_bytes` and `load_bytes` depend on the memory of the server. `request_bytes` is 4194304, or 1048576 with less than 512 MiB. A client that
+divides its writes MUST read them here, and not use a fixed number.
 
 ## Agents: `/mcp`
 
@@ -614,8 +635,8 @@ These parts differ, because the reader of an answer is a model:
 
 | | `/mcp` | `/v1` |
 | --- | --- | --- |
-| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write`. A line for `lobster mcp` has at most 16 MiB | 4 MiB |
-| Values in the JSON of a message | 50,000, also for `lobster mcp` | 200,000 |
+| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write`. A line for `lobster mcp` has at most 16 MiB | see [the limits](#limits) |
+| Values in the JSON of a message | 50,000, also for `lobster mcp` | see [the limits](#limits) |
 | Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
 | Bytes of an answer | at most 40,000 | see [the limits](#limits) |
 | Calls of one token. For `lobster mcp`, which has no token, it is one running program | 10 in a second, and 60 at once | see [the limits](#limits) |
@@ -627,9 +648,10 @@ The [formats of values](#values) are the same.
 
 | Limit | Value | Error |
 | --- | --- | --- |
-| A body | 4 MiB; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
+| A body | `request_bytes` of `/v1/info`: 4 MiB, or 1 MiB when the server has less than 512 MiB of memory; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
 | An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
+| The work of one write | `write_work_bytes` of `/v1/info`: 128 MiB of records that its changes read and write. A record counts each time, also for `expected`, a trigger, a role and the history. No new change starts after 30 s. One change of a very large record is still possible. A load can have 64 bytes more for each byte of its body, and has no limit for the time | 422 `write_too_large`. Nothing is saved. Send fewer changes in one request |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |
@@ -638,7 +660,7 @@ The [formats of values](#values) are the same.
 | The depth of JSON | 64 lists or objects inside each other | 400 |
 | The values in one list of JSON | 100,000 | 413 |
 | The names in one object of JSON | 2,000 | 413 |
-| The values in the JSON of one request | 200,000. Each list, object and simple value counts. A message to `/mcp` can have 50,000 | 413 |
+| The values in the JSON of one request | 200,000, or 120,000 when the server has less than 512 MiB of memory. Each list, object and simple value counts. A message to `/mcp` can have 50,000 | 413 |
 | The levels of an expression in a query or a rule | 100. A chain of `and`, or one of `or`, needs only a few | 400 |
 | The stages of a query | 100 | 400 |
 

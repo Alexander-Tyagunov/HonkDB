@@ -98,7 +98,11 @@ fn request_check(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
 }
 
 /// Checks and runs one request, and writes one line to the log.
-pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Response<Held> {
+pub async fn answer(
+    app: Arc<App>,
+    peer: Peer,
+    request: Request<Incoming>,
+) -> Response<Held<Place>> {
     let start = Instant::now();
     let id = random_id();
     let route = Route::find(request.method(), request.uri().path());
@@ -341,11 +345,18 @@ async fn read_body(
     let (max, time) = match route {
         Route::PutFile => (MAX_FILE, FILE_TIME),
         Route::Mcp => (mcp::MAX_MESSAGE, BODY_TIME),
-        _ => (MAX_REQUEST, BODY_TIME),
+        _ => (app.limits.request_bytes, BODY_TIME),
     };
     let too_large = || {
         let message = format!("a request can have {} MiB", max >> 20);
         let reply = Reply::error(Code::REQUEST_TOO_LARGE, &message);
+        if max < MAX_REQUEST && route != Route::Mcp {
+            return reply.hint(&format!(
+                "send it in parts of at most {max} bytes. With --memory 512 or more, the server \
+                 takes {} MiB",
+                MAX_REQUEST >> 20
+            ));
+        }
         if route != Route::Mcp {
             return reply;
         }
@@ -395,7 +406,8 @@ async fn read_body(
     let size = if route == Route::Mcp {
         limits::open_size(2 * bytes.len(), 2 * errors::check_agent(&bytes)?)
     } else {
-        limits::open_size(bytes.len(), errors::check(&bytes)?)
+        let values = errors::check_request(&bytes, app.limits.request_values)?;
+        limits::open_size(bytes.len(), values)
     };
     let open = app.limits.take_bytes(user, Kind::Open, size).await;
     Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?), None))

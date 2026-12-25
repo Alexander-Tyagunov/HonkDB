@@ -17,6 +17,8 @@ memory.
 | Groups of fields that are unique together | 20 for each collection, with 2 to 8 fields | `sizes.rs` |
 | Checks and triggers | 100 of each for each collection | `sizes.rs` |
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
+| Size of a request to the server | 4 MiB with 200,000 values. With less than 512 MiB of memory for the server: 1 MiB with 120,000 values. `/v1/info` shows the bytes | `memory.rs` |
+| Work of the changes in one request | 128 MiB of records that they read and write, and 30 seconds. A load can have more | `work.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
 | Patterns with `matches` | 1000 bytes, 32 levels and 256 KiB when built. 20 for each query, 20 in all rules of a collection or a role, 20 in all scheduled actions, and 500 in all rules of a database. The rules of one change use at most 40 at once, also in triggers that start each other. That is at most 80 MiB, and each search of a trigger can use 64 MiB more | `patterns.rs` |
@@ -25,7 +27,8 @@ memory.
 | A file to import | 256 MiB and 50 million cells. An `.xls` file: 32 MiB. Divide a larger one | `limits.rs` of the import |
 | A sheet to export | 1,048,575 records and 16,384 columns, as in Excel. CSV and JSON have no limit | |
 
-An import is one commit: all of the file is saved, or nothing.
+An import is one commit: all of the file is saved, or nothing. [Parallel use](parallel-use.md) explains the limits for
+readers and programs.
 
 The step `cast … to choice … or empty` compares each text that is not in the list with the names of the list. An import with many such
 texts and a long list of choices takes longer.

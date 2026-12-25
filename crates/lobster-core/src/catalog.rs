@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::computed::MAX_COMPUTED;
-use crate::error::InputError;
+use crate::error::{InputError, cut};
 use crate::history::History;
 use crate::query::{Deadline, Token, tokenize};
 use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
@@ -16,6 +16,9 @@ pub const ID: &str = "id";
 
 /// The most fields of a collection.
 pub const MAX_FIELDS: usize = 1000;
+
+/// The most bytes in the name of a collection, a field or a rule.
+pub(crate) const MAX_NAME: usize = 100;
 
 /// Words with a meaning in LobsterQuery. A field cannot use them as its name.
 const RESERVED: [&str; 11] =
@@ -321,8 +324,8 @@ impl Catalog {
 pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
     let mut chars = name.chars();
     let starts_well = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
-    if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > 100 {
-        return Err(InputError::new(format!("'{name}' is not a valid name"))
+    if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > MAX_NAME {
+        return Err(InputError::new(format!("'{}' is not a valid name", cut(name)))
             .hint("use letters, digits and _, and start with a letter"));
     }
     if RESERVED.contains(&name) {

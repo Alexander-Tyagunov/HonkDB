@@ -18,11 +18,13 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Commands](commands.md): each command of `lobster` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.
+- [Parallel use and crashes](parallel-use.md): what readers and writers see at the same time, and when a write is safe.
 - [Limits](limits.md): the largest file, record, query and import, each with its test.
 
 ## Serve
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
+- [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
 - [Install in a cloud](deploy.md): the steps that are the same for AWS, Google Cloud and Azure.
 - [AWS](deploy-aws.md): the machine, disk, firewall and bucket on AWS.
@@ -44,10 +46,12 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [API contract](api/README.md): what `lobster serve` must do, for the authors of SDKs. The server does not do all of it yet.
 - [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover. None has a release yet.
 - [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe. It has no release yet.
+- [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe. It has no release yet.
 - [File format](format.md): each byte of the file.
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.
 - [Design of the app](design.md): colors, type and charts.
+- [Security design of the web app](web-design.md): the published design behind each part of `lobster web`, for a review.
 - [A version for the browser](web-version.md): a test build and its result.
 - [Review of the server](reviews/server.md): what an independent reader found.
 - [Review of the roles](reviews/roles.md): what an independent reader found.

@@ -127,7 +127,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 
 | Request | Role | Body | Answer |
 | --- | --- | --- | --- |
-| `GET /v1/info` | read | | the version of the server, the role of the token and the limits |
+| `GET /v1/info` | read | | the version and the commit of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
@@ -159,7 +159,8 @@ Never join text from a person or another program to the text of a query. Write a
 
 ### Writes
 
-A write is one transaction: the server saves all changes in the list, or none.
+A write is one transaction: the server saves all changes in the list, or none. [Parallel use](parallel-use.md) tells what
+happens when several clients write at the same time.
 
 ```json
 {"changes": [
@@ -422,8 +423,11 @@ This checks the backup before it changes anything, and keeps the earlier databas
 The image has only the program, runs as user 65532 and keeps its data in `/data`:
 
 ```bash
-docker build -t lobsterdb .
+docker build --build-arg LOBSTER_COMMIT="$(git rev-parse HEAD)" -t lobsterdb .
 ```
+
+The build cannot see the repository, so it gets the commit as an argument. `docker run --rm lobsterdb --version` shows it.
+Without the argument, it shows `unknown`.
 
 ```bash
 docker run --rm -v lobster:/data lobsterdb demo /data/main.lobster
@@ -455,12 +459,13 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Time for the body of a request | 30 s, and 120 s for a file. In each 10 s, 32 KiB or the end of the body must arrive |
 | Time to send an answer to a slow client | 120 s, and at most 120 s more when it stops reading |
 | Time for a query | 30 s |
-| Size of a request | 4 MiB, and 25 MiB for a file. A load of many records can have 2 MiB with 256 MiB of memory, 14 MiB with 1 GiB, 126 MiB with 8 GiB, and at most 256 MiB |
-| Values in the JSON of a request | 200,000, at most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
+| Size of a request | 4 MiB, or 1 MiB with less than 512 MiB of memory. 1 MiB for `/mcp`, and 25 MiB for a file. A load of many records can have 2 MiB with 256 MiB of memory, 14 MiB with 1 GiB, 126 MiB with 8 GiB, and at most 256 MiB |
+| Work of the changes in one request | 128 MiB of records that they read and write, and no new change after 30 s. A load can have 64 bytes more for each of its bytes, and has no limit for the time. Then the answer is `write_too_large`, and nothing is saved |
+| Values in the JSON of a request | 200,000, or 120,000 with less than 512 MiB of memory. At most 100,000 in one list, and 64 levels. 50,000 for `/mcp` |
 | Size of an answer | 16 MiB, 25 MiB for a file, and 40,000 bytes for an agent |
 | Files at the same time | one for each 1.2 GiB of memory, at least 1 and at most 8. Others wait for 10 s |
 | Requests of one token | `--rate`, 1,000 in a second without it, and twice as many at once |
-| Writes with an `Idempotency-Key` | 200,000 of one token in 70 minutes, which is about 47 in a second. More get "503", and nothing is saved |
+| Writes with an `Idempotency-Key` | 200,000 of one token in 70 minutes, which is about 47 in a second. More get "503", and nothing is saved. Keys from before a start of the server count until it has run for 70 minutes, or until they are 7 days old |
 | Wrong tokens of one address | 20, and then 1 in a second. After that, the address waits for 1 s, and up to 60 s. A valid token always works |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
@@ -472,13 +477,20 @@ there without an error. Use a local disk or a block volume of the cloud.
 While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries, for exports and for loads, and one sixteenth for files. One file
-needs 75 MiB, so with less than 1.2 GiB the queries give the rest. A query that needs more gets an error, and the others continue.
+for the rows and groups of queries, for exports and for loads, an eighth for answers, and one sixteenth for files. One file
+needs 75 MiB, so with less than 1.2 GiB the queries give the rest. The answers have at least 48 MiB, which the queries also
+give. With 256 MiB, one query then has about 6 MiB for its rows and groups. A query that needs more gets an error, and the others continue.
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory
-that the program gave back. Give such a container a limit of 512 MiB or more.
+that the program gave back. Give such a container a limit of 512 MiB or more. A larger value has the same effect, but
+less of it: with 32 busy clients on a Mac, a server with 512 MiB used up to 700 MiB, and one with 1024 MiB up to 1280 MiB.
+So the limit of a container must be higher than `--memory`. Without `--memory`, the 70% leave enough space.
+
+In the table, "memory" is this value of the server. A container with 512 MiB and no `--memory` gives the server 358 MiB, so
+its largest request has 1 MiB. `request_bytes` in `/v1/info` shows the number of a server.
 
 One token can use only a part of the connections, the memory for requests and answers, and the places for queries,
-writes and files. So a client that sends its request slowly, or many of them, does not stop the others. Some places are
+writes and files. Of the memory for complete requests and for answers, it is at most half of what the tokens without the
+role `admin` share. So a client that sends its request slowly, or many of them, does not stop the others. Some places are
 only for tokens with the role `admin`. With less than 512 MiB of memory, there is one place for queries and
 one for files, and then a client can still delay the others.
 

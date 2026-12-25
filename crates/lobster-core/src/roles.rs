@@ -55,6 +55,7 @@ pub struct Access {
 #[derive(Debug)]
 pub(crate) struct Limits {
     role: String,
+    rule: String,
     /// The schema that the client can see.
     pub(crate) catalog: Arc<Catalog>,
     /// By the name of the collection.
@@ -182,7 +183,8 @@ impl Catalog {
             roles: Vec::new(),
             ..self.clone()
         };
-        Ok(Limits { role: role.name.clone(), catalog: Arc::new(catalog), grants })
+        let Role { name, rule } = role.clone();
+        Ok(Limits { role: name, rule, catalog: Arc::new(catalog), grants })
     }
 }
 
@@ -210,6 +212,12 @@ impl Snapshot {
         self.limits
             .as_ref()
             .is_none_or(|limits| limits.grants.values().any(|granted| granted.write.is_some()))
+    }
+
+    /// The rule of the role of the client, or `None` for a client without a role. It is not for the
+    /// client: it can name things that the client cannot see.
+    pub fn role_rule(&self) -> Option<&str> {
+        self.limits.as_ref().map(|limits| limits.rule.as_str())
     }
 }
 
@@ -383,6 +391,8 @@ impl Writer<'_> {
             self.refuse_role("change the schema")?;
         }
         for (c, id, f, to, is_own) in std::mem::take(&mut self.change.links) {
+            // Many links can go to one large record.
+            self.check_work()?;
             let from = &self.catalog.collections[c];
             let Type::Link(target) = &from.fields[f].ty else { continue };
             let t = self.catalog.position(target)?;

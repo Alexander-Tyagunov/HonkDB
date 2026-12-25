@@ -53,6 +53,7 @@ Give an agent the smallest right that is sufficient:
 | `describe` | `collection` | collections, fields, links, rules and counts as text. A schema of more than 40,000 bytes comes as a list of names. Then ask for one collection |
 | `query` | `query`, `params`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
 | `read_file` | `collection`, `id`, `field`, `from` | a file of a record, of at most 256 KiB, as text or base64. A long one comes in parts: `next` is the `from` of the next part, or null |
+| `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source` |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
 | `history` | `limit`, `before`, or `collection` and `id`, or `change` | who changed what |
 
@@ -71,7 +72,8 @@ Between the query of an agent and its `write`, another client can change the rec
 
 When one of these values is different now, nothing is saved, and the error has the code `record_changed`. The agent
 reads the record again and decides. The error does not have the new values. A record that the client cannot see gets the
-same error as one that does not exist: `record_not_found`. This part is a draft, and
+same error as one that does not exist: `record_not_found`. An `expected` that is empty or `null` is also an error, and
+nothing is saved. This part is a draft, and
 [the HTTP API](api/README.md#a-change-only-when-the-record-is-still-the-same) has all its rules.
 
 ## Values in a query
@@ -88,6 +90,16 @@ The server reads the text first and puts the value in after that, so a value can
 Strings, whole numbers, `true`, `false`, `null` and lists of them need no type. The others have the types of
 [the HTTP API](api/README.md#queries). Nothing forces a model to use `params`. A model that writes a value into the text can
 get a wrong query, but `query` can never write, and the rights are the same.
+
+Many clients lose digits of a plain JSON number above 2^53. Send such an `int` as a text with its type, and it stays exact.
+A list for `in` can have such values too:
+
+```json
+{"query": "events | where number in $numbers",
+ "params": {"numbers": [{"type": "int", "value": "9007199254740993"}, {"type": "int", "value": "5"}]}}
+```
+
+A text without a type is a `string`, also when it has only digits. The server then answers `cannot compare int with string`.
 
 ## The answer of a query
 
@@ -116,7 +128,9 @@ get a wrong query, but `query` can never write, and the rights are the same.
 | Rows | 100 without `max_rows`, and at most 1,000 |
 | An answer | 40,000 bytes. Some clients put a longer one into a file or cut it |
 | Time of a query | 30 s |
+| Time of a write | no limit for the complete write. A chain of triggers has 1 s |
 | Memory of a query | 256 MiB, or the part that `lobster serve` gives to a query |
+| Work of one `write` | 128 MiB of records that its changes read and write, and 30 s. Then the error has the code `write_too_large`, and nothing is saved. Send fewer changes in one call |
 | Calls of one client | 10 in a second, with bursts of up to 60 |
 | Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
@@ -126,13 +140,16 @@ Over a limit of calls, the answer is an error that says so, and nothing runs.
 
 ## Stop a call
 
-- Over HTTP, a message that cancels a call does nothing. Close the connection of the call: its query stops in about 0.1 s.
-- Nothing stops a `write` that has started, also not a cancelled call or a closed connection. It can be saved without an answer. Look at the data before you
-  repeat it.
+- **Over standard input,** `notifications/cancelled` with the id of the call stops a query. The call gets no answer.
+- **Over HTTP,** close the connection of the call. This stopped a query in about 0.1 s in a test. The server answers
+  `notifications/cancelled` with `202`, but the query runs on until it is ready or its 30 s are over.
+- **A write that has started runs to its end** in both cases, and it can be saved without an answer to the client. Before
+  you send it again, read the records, or `history` if the client has this tool. Without that, the same change can be
+  there two times.
 
 A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
 of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a
-request can have 4 MiB.
+request can have 4 MiB, or 1 MiB when the server has less than 512 MiB of memory. `request_bytes` in `/v1/info` has the number.
 
 ## Text in a record can lie
 

@@ -12,6 +12,10 @@ A release has these files:
 | `BUILD.txt` | the commit, the compilers and the checksum of each program |
 | `SHA256SUMS`, `SHA256SUMS.sig` | the checksum of each file above, and the signature |
 
+`lobster --version` shows the version and the commit of the source. After the commit, `changed` means that somebody built it with
+other changes. `unknown` means that the build had no git repository: set the variable `LOBSTER_COMMIT` to give it a commit.
+The text is only information, and not a proof: the signature is.
+
 First check the signature. The file `release-signers` in the repository has the public key, so take it from there and
 not from the download:
 
