@@ -9,7 +9,7 @@ use lobster_plot::{
 use crate::grid::{self, record_name, with_separators, zone};
 use crate::insights::{self, signed};
 use crate::relief::{self, Table};
-use crate::scale::{exact, month_name, month_of, month_short, parse_month, short};
+use crate::scale::{exact, month_name, month_of, month_short, short};
 
 /// A category with more values than this does not fit in a chart.
 pub const MAX_GROUPS: usize = 40;
@@ -267,13 +267,12 @@ pub fn percent(part: f64) -> String {
 }
 
 fn time(snapshot: &Snapshot, name: &str, field: &str, shape: &Shape) -> Option<Time> {
-    let first = parse_month(&shape.groups.first()?.label)?;
     let values = values(shape);
     // Two points are not a line.
     if values.len() < 3 {
         return None;
     }
-    let (starts_late, ends_early) = ends(snapshot, name, field)?.2;
+    let (first, _, (starts_late, ends_early)) = ends(snapshot, name, field)?;
     Some(Time { first, values, partial: [starts_late, ends_early] })
 }
 
