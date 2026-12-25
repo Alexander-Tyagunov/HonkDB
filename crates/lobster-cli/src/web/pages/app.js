@@ -2,7 +2,7 @@ import {
   canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, resume, signIn, signOut, uncover, whoIsIt,
 } from "./session.js";
 import { Scene } from "./scene.js";
-import { make, NO_ANSWER, unsaved } from "./ui.js";
+import { make, NO_ANSWER, openExports, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
@@ -53,6 +53,7 @@ function put(element) {
   attempt(() => picture?.stop());
   // A screen that failed to stop can leave the name of its edit here.
   unsaved.clear();
+  openExports.clear();
   dispatchEvent(new CustomEvent("lobster-cleared"));
   app.replaceChildren(element);
 }
@@ -193,12 +194,15 @@ addEventListener("lobster-other-tab", ({ detail }) => {
 });
 
 /** The names of the open edits in two groups. Nobody may think that a change is not saved, and make it
- * two times, while its save can still arrive. */
+ * two times, while its save can still arrive. A third group has the files that the browser did not get. */
 function openEdits() {
   const isSent = (name) => name.includes(NO_ANSWER);
   const names = [...unsaved];
-  return [["unsaved", "Not saved", names.filter((name) => !isSent(name))], ["unanswered", "Perhaps saved", names.filter(isSent)]]
-    .filter(([, , group]) => group.length);
+  return [
+    ["unsaved", "Not saved", names.filter((name) => !isSent(name))],
+    ["unanswered", "Perhaps saved", names.filter(isSent)],
+    ["unexported", "Not exported, so export it again", [...openExports]],
+  ].filter(([, , group]) => group.length);
 }
 
 function notSaved() {

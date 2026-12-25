@@ -1,7 +1,7 @@
 // The window that writes records to a file. The server makes the file, with the rights of the person.
 
-import { call } from "./session.js";
-import { button, make, makeProblem, showError } from "./ui.js";
+import { call, whenConfirmed } from "./session.js";
+import { button, make, makeProblem, openExports, showError } from "./ui.js";
 import { STEPS } from "./steps.js";
 
 const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
@@ -54,6 +54,7 @@ export function askExport(query, name) {
     event.preventDefault();
     showError(problem, null);
     save.disabled = true;
+    const target = `${file.value}.${kind.value}`;
     try {
       if (!confirm.hidden) {
         const text = password.value;
@@ -65,8 +66,11 @@ export function askExport(query, name) {
       status.textContent = "Writing the file";
       const lines = steps.value.split("\n").map((line) => line.trim()).filter(Boolean);
       const job = { query, kind: kind.value, name: file.value, steps: lines };
+      openExports.add(target);
       const content = await call("/api/export", job, request.signal, "blob");
-      download(content, `${file.value}.${kind.value}`);
+      status.textContent = "The file is ready. The page asks if your session is still good";
+      // The event of a closed window comes with the next picture, and a page out of sight has none.
+      await whenConfirmed(() => dialog.open && download(content, target), request.signal);
       dialog.close();
     } catch (error) {
       if (request.signal.aborted) return;
@@ -77,6 +81,7 @@ export function askExport(query, name) {
         password.focus();
       }
     } finally {
+      openExports.delete(target);
       status.textContent = "";
       save.disabled = false;
     }
