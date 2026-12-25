@@ -158,6 +158,8 @@ async function isEmpty({ page, work }, selector = "#name, #again") {
 /** Another person, who cannot see the collection with the mark, signs in at this browser. */
 async function signInElsewhere(page) {
   const other = await open(app, page.context);
+  // The tab goes on with the last session by itself. owners.mjs has the sign-in during that.
+  await other.wait("#who, #name, #again");
   await other.run(async (password) => {
     await (await import("/session.js")).signIn("cleo", password);
   }, PASSWORD);

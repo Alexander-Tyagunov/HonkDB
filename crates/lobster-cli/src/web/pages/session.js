@@ -33,6 +33,10 @@ let leaving = null;
 let isEnding = false;
 /** Stops with the session. An answer for an earlier session never reaches a screen. */
 let current = new AbortController();
+/** The signals of the sessions that ended because of a new sign-in, in this tab or another one. */
+const replaced = new WeakSet();
+/** The sign-in of this page that is under way: true when it succeeds. */
+let entering = null;
 /** When the page sent the last request that confirmed this session, or null without data on the page. */
 let known = null;
 /** The same for the last request that the server counts as a use. */
@@ -156,8 +160,13 @@ async function read(path, body, signal, kind = "json", session = current.signal)
   }
 }
 
+/** The code of an error when a new sign-in took the place of the session. */
+export const REPLACED = "session_replaced";
+
 function checkOpen(session) {
-  if (session.aborted) throw new Failure(401, { error: { message: "This session is over." } });
+  if (!session.aborted) return;
+  const code = replaced.has(session) ? REPLACED : undefined;
+  throw new Failure(401, { error: { code, message: "This session is over." } });
 }
 
 /** 256 bits, as the server writes them. */
@@ -256,8 +265,9 @@ function confirm(asked) {
   if (known && asked[0] >= known[0]) known = asked;
 }
 
-/** Drops all that runs for the session of this page. */
-function stopSession() {
+/** Drops all that runs for the session of this page. `isReplaced` says that a new sign-in is the reason. */
+function stopSession(isReplaced = false) {
+  if (isReplaced) replaced.add(current.signal);
   current.abort();
   current = new AbortController();
   renewal = known = used = started = null;
@@ -284,7 +294,7 @@ function makeWay(kind) {
   // During a sign-out, the page has no data, and still needs its key and the name of its session.
   if (isEnding) return;
   hide();
-  stopSession();
+  stopSession(kind === "started");
   proof = own = "";
   dispatchEvent(new CustomEvent("lobster-other-tab", { detail: kind }));
 }
@@ -454,8 +464,10 @@ addEventListener("focus", notice);
 addEventListener("pointerdown", touch, true);
 addEventListener("keydown", touch, true);
 
-/** Gets a new proof for the session. Returns false when the person must sign in. */
+/** Gets a new proof for the session. Returns false when the person must sign in. During a sign-in of this
+ * page, it waits for the new session, and touches neither its key nor its requests. */
 export function resume() {
+  if (entering) return entering;
   if (!renewal) {
     const mine = renew().finally(() => renewal === mine && (renewal = null));
     renewal = mine;
@@ -474,6 +486,7 @@ async function renew() {
       return false;
     }
     const key = leaving ?? (await stored((keys) => keys.get("browser"), "readonly"));
+    checkOpen(session);
     if (!key) return false;
     const text = new TextEncoder().encode(`${PURPOSE}\n${location.origin}\n${challenge}`);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, text);
@@ -489,6 +502,8 @@ async function renew() {
     confirm(asked);
     return true;
   } catch (error) {
+    // Nobody may take this for a missing session, and remove the key of the new one.
+    if (replaced.has(session)) checkOpen(session);
     // The person must know why the session ended when another program changed the cookies.
     const isExpected = error.status === 401 && error.code !== "cookies_changed";
     if (error instanceof Failure && !isExpected) throw error;
@@ -502,14 +517,26 @@ export function canSignIn() {
 }
 
 /** Makes a new key and signs in. Without a place for the key, there is no sign-in. */
-export async function signIn(name, password) {
-  stopSession();
+export function signIn(name, password) {
+  const work = enter(name, password);
+  const mine = work.then(() => true, () => false);
+  entering = mine;
+  return work.finally(() => entering === mine && (entering = null));
+}
+
+async function enter(name, password) {
+  stopSession(true);
   own = "";
+  const session = current.signal;
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
-  await stored((keys) => keys.put(pair.privateKey, "browser"), "readwrite");
+  const keep = () => stored((keys) => keys.put(pair.privateKey, "browser"), "readwrite");
+  await keep();
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const asked = clocks();
-  const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof");
+  const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof", undefined, session);
+  // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.
+  await keep();
+  checkOpen(session);
   proof = answer.proof;
   own = answer.session;
   known = used = started = proofStart = asked;

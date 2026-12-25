@@ -75,6 +75,8 @@ of the cookie. It is not a secret and gives no access. The page sends it back in
 - `/api/resume` gives no new proof to a page that names another session. A page that starts has no data and names none.
 - `/api/challenge` answers with the value of the cookie. When this is another one, the page removes its data at once and
   starts again. It does not repeat its last request.
+- When somebody signs in while a page still asks for the last session, the page drops these answers and goes on with the
+  new session. After a sign-out in another tab, it asks for a sign-in.
 
 | DPoP, RFC 9449 | Here | Reason |
 | --- | --- | --- |

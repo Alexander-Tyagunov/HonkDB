@@ -1,5 +1,6 @@
 import {
-  canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, resume, signIn, signOut, uncover, whoIsIt,
+  canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, REPLACED, resume, signIn, signOut, uncover,
+  whoIsIt,
 } from "./session.js";
 import { Scene } from "./scene.js";
 import { HALF_SAVED, make, NO_ANSWER, openExports, unsaved } from "./ui.js";
@@ -340,6 +341,8 @@ async function start(ended = "") {
       showSignIn(ended);
     }
   } catch (failure) {
+    // Somebody signed in while this page asked, so it goes on with the new session.
+    if (failure.code === REPLACED) return start(ended);
     // The session can still be good when only the database server does not answer.
     if (failure.status >= 429) return askAgain(`${ended} ${reason(failure)}`.trim());
     earlier = null;

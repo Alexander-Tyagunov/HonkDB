@@ -108,6 +108,91 @@ test("a write of one person never goes out for another one", async () => {
   }
 });
 
+/** Counts how often the page shows who Anna is. */
+const SEES_ANNA = `window.leaks = 0;
+  new MutationObserver(() => {
+    if (/Signed in as anna/.test(document.body?.textContent)) window.leaks++;
+  }).observe(document, { childList: true, subtree: true, characterData: true });`;
+
+/** A new tab goes on with the session of Anna, and the answer for `path` waits. Returns the tab, and a
+ * function that lets the answer go. */
+async function starting(context, path) {
+  const page = await browser.open("about:blank", context);
+  pages.add(page);
+  const held = [];
+  let isFree = false;
+  const go = (requestId) => page.send("Fetch.continueRequest", { requestId }).catch(() => {});
+  page.paused = ({ requestId }) => (isFree ? go(requestId) : held.push(requestId));
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: `*${path}`, requestStage: "Response" }] });
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: CLOCKS + SEES_ANNA });
+  await page.goto(app.found);
+  await until(() => held.length, `the request for ${path}`);
+  const free = async () => {
+    isFree = true;
+    await Promise.all(held.map(go));
+  };
+  return [page, free];
+}
+
+const signInAsHugo = (page) => page.run(async (password) => {
+  await (await import("/session.js")).signIn("hugo", password);
+}, PASSWORD);
+
+const isHugo = (page, what) => until(async () => /Signed in as hugo/.test((await page.text("#who")) ?? ""), what);
+
+test("a person who signs in while a page starts gets this page, and the last one does not", async () => {
+  for (const path of ["/api/challenge", "/api/resume", "/api/me"]) {
+    for (const where of ["the same tab", "another tab"]) {
+      const what = `${path}, ${where}`;
+      const first = await signIn();
+      const [page, free] = await starting(first.context, path);
+      await signInAsHugo(where === "the same tab" ? page : first);
+      // The answer for Anna comes after the sign-in of Hugo.
+      await free();
+      await isHugo(page, `the page of Hugo: ${what}`);
+      assert.equal(await page.run(() => window.leaks), 0, what);
+      // The cookie, the key and the session value belong together, so a new start needs no password.
+      await page.reload();
+      await isHugo(page, `Hugo after a new start: ${what}`);
+      for (const open of [first, page]) await open.close();
+    }
+  }
+});
+
+test("a sign-out in another tab while a page starts leads to the sign-in", async () => {
+  for (const path of ["/api/challenge", "/api/resume", "/api/me"]) {
+    const first = await signIn();
+    const [page, free] = await starting(first.context, path);
+    // The server did not end the session yet, so its answers would still bring Anna back.
+    await first.run(() => new BroadcastChannel("lobster-session").postMessage("left"));
+    await page.wait("#name");
+    await free();
+    await sleep(300);
+    assert.ok(await page.run(() => Boolean(document.querySelector("#name"))), path);
+    assert.equal(await page.run(() => window.leaks), 0, path);
+    for (const open of [first, page]) await open.close();
+  }
+});
+
+test("a sign-in keeps its key when another tab removes it at the same time", async () => {
+  const page = await signIn();
+  const held = [];
+  page.paused = ({ requestId }) => held.push(requestId);
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/sign-in", requestStage: "Response" }] });
+  const signed = signInAsHugo(page);
+  await until(() => held.length, "the answer of the sign-in");
+  const other = await tab(page.context);
+  await other.run(() => new Promise((done) => {
+    const request = indexedDB.deleteDatabase("lobster");
+    request.onsuccess = request.onerror = request.onblocked = done;
+  }));
+  await page.send("Fetch.continueRequest", { requestId: held[0] });
+  await signed;
+  await page.send("Fetch.disable");
+  await page.reload();
+  await isHugo(page, "Hugo after a new start");
+});
+
 test("the page takes only a complete answer for a yes", async () => {
   const texts = ["{}", "null", "[]", "", "hello", '"text"', `{"challenge":"${VALUE}"}`, `{"session":"${VALUE}"}`,
     `{"challenge":"${VALUE}","session":"abc"}`, `{"challenge":["${VALUE}"],"session":"${VALUE}"}`,
