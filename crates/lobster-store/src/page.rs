@@ -322,6 +322,25 @@ impl Page {
         self.set_u16(18, 0);
     }
 
+    /// Fills all bytes that the content does not use with zeros. The cells of a tree page can move.
+    ///
+    /// This is the only place that does it, and each page goes through here before a write. Not
+    /// `remove_cell`: in a prepared file, two cells can share bytes, and zeros in one of them would give
+    /// the other one a new length.
+    pub(crate) fn clear_unused(&mut self) {
+        let unused = match self.0[4] {
+            1 | 2 => {
+                if self.garbage() > 0 {
+                    self.compact();
+                }
+                HEADER + self.count() * SLOT..self.heap_start()
+            }
+            3 | 4 => HEADER + self.count()..PAGE_SIZE,
+            _ => return,
+        };
+        self.0[unused].fill(0);
+    }
+
     fn cell_header(&self) -> usize {
         if self.is(Kind::Leaf) { LEAF_CELL_HEADER } else { self.layout().branch_header() }
     }
@@ -462,3 +481,6 @@ pub(crate) fn leaf_cell(key: &[u8], value: &[u8], overflow: Option<PageId>) -> V
     cell.extend_from_slice(stored);
     cell
 }
+
+#[cfg(test)]
+mod tests;
