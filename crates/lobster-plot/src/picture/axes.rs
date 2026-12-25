@@ -170,7 +170,7 @@ impl Picture {
             let paint = shape.paint(s);
             // A gap ends a line, and the next number starts a new one. Each line has the position of its
             // first group.
-            let mut runs: Vec<(usize, Vec<(f64, f64, f64)>)> = vec![(0, Vec::new())];
+            let mut runs = vec![(0, Vec::new())];
             for (i, value) in series.values.iter().enumerate() {
                 let part = match parts.get(s) {
                     Some(part) => Some(part[i]),
