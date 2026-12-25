@@ -1,6 +1,6 @@
 //! New fields of a collection in the answer to a write, and the yes that a role can use them.
 
-use lobster_core::{AddedFields, ErrorCode, InputError, Renamed, Result, Writer};
+use lobster_core::{AddedFields, ErrorCode, InputError, Renamed, Result, RoleChange, Writer};
 use serde_json::{Value as Json, json};
 
 /// The new fields of one change.
@@ -61,10 +61,25 @@ impl Added {
         Ok(())
     }
 
-    /// Refuses to save the fields when a role can use them and the client did not say yes to it. Only
+    /// Refuses to save the fields when a role can use them and the client did not say yes to it. The
+    /// same is true for `changed`, the roles that work again with the new names of the request. Only
     /// the owner sees the names of the roles.
-    pub fn check_yes(&self, is_owner: bool) -> Result<()> {
-        if self.has_yes || self.readers.is_empty() {
+    pub fn check_yes(&self, is_owner: bool, changed: &[RoleChange]) -> Result<()> {
+        if self.has_yes {
+            return Ok(());
+        }
+        if is_owner && !changed.is_empty() {
+            let changed: Vec<_> = changed.iter().map(RoleChange::to_string).collect();
+            let error = format!("with this request, {}", changed.join("; "));
+            return Err(InputError::new(error)
+                .code(ErrorCode::RolesCanUse)
+                .hint(
+                    "nothing was saved. Send roles_can_use when the clients of these roles must have \
+                     their rights back. Otherwise correct or remove the roles first",
+                )
+                .into());
+        }
+        if self.readers.is_empty() {
             return Ok(());
         }
         let collection = &self.fields.collection;

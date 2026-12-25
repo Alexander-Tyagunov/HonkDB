@@ -205,6 +205,60 @@ fn only_the_owner_makes_a_broken_role_work() {
     assert_eq!(input(db.read_as(Some(&access("broken")))), no_rights());
 }
 
+/// Before a change and in it, the owner gets the same list, with what the role can then use.
+#[test]
+fn the_owner_learns_which_role_a_change_makes_work() {
+    let dir = TestDir::new("broken-role-changes");
+    let rule = "read orders where secret_field = 1; write goods";
+    let db = shop(&dir, rule);
+    let before = db.read().unwrap().catalog().clone();
+    let field = |name: &str| vec![Field::new(name, Type::Int)];
+    // Each of both is not enough.
+    let goods = before.with_fields("goods", &field("n"));
+    assert!(before.roles_changed(&goods).is_empty());
+    assert!(before.roles_changed(&before.with_fields("orders", &field("secret_field"))).is_empty());
+    let after = goods.with_fields("orders", &field("secret_field"));
+    let expected = RoleChange {
+        name: "broken".into(),
+        works: true,
+        reads: vec!["orders".into(), "goods".into()],
+        writes: vec!["goods".into()],
+    };
+    assert_eq!(before.roles_changed(&after), [expected.clone()]);
+    let text = expected.to_string();
+    assert!(text.contains("read: orders, goods. It can write: goods"), "{text}");
+    // The opposite direction, and a role with a new rule.
+    let back = after.roles_changed(&before);
+    assert!(back.len() == 1 && back[0].name == "broken" && !back[0].works, "{back:?}");
+    assert!(back[0].reads.is_empty() && back[0].writes.is_empty(), "{back:?}");
+    let mut other = after.clone();
+    other.roles[0].rule = "read orders, goods".into();
+    assert!(before.roles_changed(&other).is_empty());
+    // A field that is there stays.
+    let same = before.with_fields("orders", &[Field::new("total", Type::String)]);
+    assert_eq!(same, before);
+
+    let found = db.dry_run(|_, w| {
+        w.create_collection("goods", field("n"))?;
+        assert!(w.roles_changed().is_empty());
+        w.rename_field("orders", "total", "secret_field")?;
+        let found = w.roles_changed();
+        // Now the rule gets a new text, but it is still the role that did not work before.
+        w.rename_collection("goods", "things")?;
+        assert_eq!(w.roles_changed()[0].writes, ["things"]);
+        assert_eq!(w.changed_roles()?, ["broken"]);
+        Ok(found)
+    });
+    assert_eq!(found.unwrap(), [expected]);
+    // Another client gets nothing, also when it can change records.
+    let records = db.dry_run(|_, w| {
+        w.keep_roles();
+        w.insert("orders", None, &[Value::Str("anna".into()), Value::Int(3)])?;
+        Ok(w.roles_changed())
+    });
+    assert!(records.unwrap().is_empty());
+}
+
 #[test]
 fn the_owner_can_remove_a_broken_role() {
     let dir = TestDir::new("broken-role-remove");

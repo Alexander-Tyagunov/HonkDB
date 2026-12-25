@@ -4,6 +4,8 @@
 //! server cannot forget it. For a client with a role, a collection without a line does not exist,
 //! and neither does a record that the condition refuses.
 
+mod changes;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -18,6 +20,8 @@ use crate::record::Reader;
 use crate::triggers::MAX_RULE;
 use crate::writer::{Writer, no_record};
 use crate::{Catalog, Choices, Collection, Result, Snapshot, Type, Value};
+
+pub use changes::RoleChange;
 
 /// The most roles of a database.
 const MAX_ROLES: usize = 100;

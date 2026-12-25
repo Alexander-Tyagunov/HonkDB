@@ -50,6 +50,10 @@ use `dry_run`, but its effect on existing records is not in the answer.
 write the new field. The owner of the database decides if they can, and the real request then needs `"roles_can_use": true`. Put values that a role must
 not see in their own collection.
 
+A new field can also have the name that a role needs whose rule [does not work](#rename-a-field-or-a-collection). The role then works again, and its clients
+have their rights back. The owner gets the names of these roles and what they can read and write, and the request also needs `"roles_can_use": true`. `lobster field add`,
+`lobster import` and the import of the app ask the same question.
+
 An `as of` time before the change shows null in the new field. An undo never removes a field:
 
 - An undo of the change itself is refused when it has only the new fields and their fill. The error says that the schema changed.
@@ -88,7 +92,8 @@ A query with the old name gets the error `unknown_name`. This is also so for a q
 or a token with the role `admin`. Others get `owner_only`. A client with a role of the database cannot rename.
 
 **A role that does not work** keeps its text in a rename, and `roles_not_changed` names it for the owner. While there is such a role, only the owner can
-add or rename fields and collections. [Correct the role](problems.md#the-server-refuses-a-request) first.
+add or rename fields and collections, or change types, choices, computed fields and the time zone. Others get `owner_only`, and the error names neither the
+role nor its rule. [Correct the role](problems.md#the-server-refuses-a-request) first.
 
 **Undo.** There is no undo of a rename. Rename it back, which always works for its own old name. An undo of an older change of a record still works.
 

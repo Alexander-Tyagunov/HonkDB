@@ -38,7 +38,10 @@ New in the server, see [the API](docs/api/README.md):
 - A database opens when the rule of a role does not work. The clients of this role get an error for each request, and all others work. `lobster check`, the
   log of the server and `describe` for the owner name the role. Before, nobody could open the file. Until the owner corrects the role, only the owner can
   add or rename fields and collections.
-- A client whose role is gone gets the error `the role of this client does not work`. Before, the error had the name of the role.
+- When a new field makes such a role work again, the owner must say yes first: with `roles_can_use` in `add_fields`, with `--roles-can-use` in
+  `lobster field add` and `lobster import`, and with a checkbox in the import of the app. The question names the role and what it can read and write.
+- A client whose role is gone gets the error `the role of this client does not work`. Before, the error had the name of the role. The server looks at the
+  role before the body of the request, so a wrong body gives the same error.
 - `/v1/describe` and the MCP tool `describe` show the roles and their rules only to the owner. Before, each client without a role of the database saw them.
 - The dry run of a load with `create` has `roles_changed` for an `admin`, as `/v1/write` does.
 - A repeated write whose client lost its right or its role gets `409 saved_answer_unavailable`: the write is saved, and its answer can't be shown. Before, the

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use common::{TestDir, directory};
+use lobster_store::Store;
 
 /// Runs a command that nobody can answer. Returns whether it worked, and its text.
 fn run(dir: &Path, args: &[&str]) -> (bool, String) {
@@ -81,6 +82,53 @@ fn a_script_must_say_yes_for_the_roles() {
     good(&dir, &[&phone[..], &["--roles-can-use"]].concat());
     // No role can use the other collection.
     good(&dir, &add(&["bills", "note", "string"]));
+}
+
+/// Changes the text of the saved schema, so that the rule of the role `staff` does not work. No version
+/// of the program saves such a rule.
+fn break_staff(dir: &Path, old: &str, new: &str) {
+    let store = Store::open(dir.join("a.lobster")).unwrap();
+    let bytes = store.read().unwrap().tree("schema").unwrap().get(b"catalog").unwrap().unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains(old), "{text}");
+    let mut txn = store.write().unwrap();
+    txn.put("schema", b"catalog", text.replace(old, new).as_bytes()).unwrap();
+    txn.commit().unwrap();
+}
+
+/// A new name can be the one that the rule needs. Each way to add it must name the role first.
+#[test]
+fn a_role_works_again_only_after_a_yes() {
+    let rule = ["role", "a.lobster", "staff", "read people where name = \"Ann\""];
+    let files = |dir: &Path| {
+        fs::write(dir.join("more.csv"), "name,phone\nCy,+46 70\n").unwrap();
+        fs::write(dir.join("a.recipe"), "new fields phone\ninto people\n").unwrap();
+    };
+    let phone = add(&["people", "phone", "string"]);
+    let more = ["import", "a.lobster", "more.csv"];
+    let direct = [&more[..], &["--into", "people", "--add-fields"]].concat();
+    let recipe = [&more[..], &["--recipe", "a.recipe"]].concat();
+    let new = [&more[..], &["--into", "goods"]].concat();
+    let field = ("where name", "where phone", "people | select phone");
+    let collection = ("read people", "read goods", "goods | select name");
+    let ways = [(phone, field), (direct, field), (recipe, field), (new, collection)];
+    for (i, (args, (old, wrong, query))) in ways.into_iter().enumerate() {
+        let dir = shop(&format!("field-role-works-{i}"));
+        files(&dir);
+        good(&dir, &rule);
+        break_staff(&dir, old, wrong);
+        let query = ["query", "a.lobster", query];
+        let text = refused(&dir, &args);
+        for part in ["the role 'staff' works again", "It can read: ", "--roles-can-use"] {
+            assert!(text.contains(part), "{args:?}, {part}: {text}");
+        }
+        refused(&dir, &query);
+        // A script has the names in its output too.
+        let text = good(&dir, &[&args[..], &["--roles-can-use"]].concat());
+        assert!(text.contains("the role 'staff' works again"), "{args:?}: {text}");
+        good(&dir, &query);
+        good(&dir, &["check", "a.lobster"]);
+    }
 }
 
 #[test]

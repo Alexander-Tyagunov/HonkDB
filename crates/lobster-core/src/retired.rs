@@ -117,6 +117,7 @@ impl Catalog {
         for collection in &mut self.collections {
             collection.retired.get_or_insert_default();
         }
+        let before = self.count_old_names();
         let list = self.old_names_mut(collection);
         for one in list.iter_mut().filter(|one| one.to.as_deref() == Some(old)) {
             one.to = to.map(str::to_owned);
@@ -131,6 +132,12 @@ impl Catalog {
         // A second use of the name ends here. Two things had it, so from now on it belongs to none.
         if let Some(one) = list.iter_mut().find(|one| one.name == old) {
             *one = Retired { to: None, ..new };
+            return Ok(is_first);
+        }
+        // A rename back takes the place of the name that is in use again. The list does not grow, so this
+        // also works when only the owner can add more.
+        if count < before {
+            list.push(new);
             return Ok(is_first);
         }
         let most = |all: usize, for_owner: usize| if is_owner { all } else { all - for_owner };
@@ -299,6 +306,9 @@ mod tests {
         }
         refuse(&mut catalog, None, "a", true);
         refuse(&mut catalog, Some(1), "n", true);
+        catalog.retire(None, "a", Some("c200"), false).unwrap();
+        catalog.retire(None, "c200", Some("a"), false).unwrap();
+        assert_eq!(catalog.count_old_names(), MAX_IN_FILE);
         catalog.validate_retired().unwrap();
     }
 
@@ -322,6 +332,14 @@ mod tests {
             catalog.retire(Some(0), &format!("n{i}"), Some("n"), true).unwrap();
         }
         assert!(catalog.clone().retire(Some(0), "more", Some("n"), true).is_err());
+        // The owner used the last places, and a rename back still needs none.
+        for is_owner in [false, true] {
+            catalog.retire(Some(0), "n", Some("n5"), is_owner).unwrap();
+            assert_eq!(catalog.collections[0].old_names().len(), MAX_IN_COLLECTION);
+            catalog.retire(Some(0), "n5", Some("n"), is_owner).unwrap();
+            assert_eq!(catalog.collections[0].old_names().len(), MAX_IN_COLLECTION);
+        }
+        assert!(catalog.clone().retire(Some(0), "n", Some("other"), false).is_err());
         catalog.validate_retired().unwrap();
     }
 

@@ -4,15 +4,13 @@
 //! of links, in the unique groups and in the texts of the saved rules. This part writes each text again
 //! and makes sure that it means the same as before. Otherwise nothing changes.
 
-use std::sync::Arc;
-
 use crate::add_fields::SOME_RULE;
 use crate::catalog::validate_new_name;
 use crate::conditions::MAX_TEXT;
 use crate::error::{ErrorCode, InputError};
 use crate::query::{FormulaKind, Resolved};
 use crate::triggers::MAX_RULE;
-use crate::{Catalog, Error, Result, Role, Type, Writer};
+use crate::{Catalog, Error, Result, Type, Writer};
 
 type Input<T> = std::result::Result<T, InputError>;
 
@@ -161,13 +159,7 @@ impl Writer<'_> {
         self.catalog = after;
         // Each role that worked has the same places as before, see `rewritten`. A new name can be the
         // one that another role needs.
-        let (before, now) = (&self.checked_schema, &self.catalog);
-        let is_new = |role: &&Role| {
-            before.roles.contains(role) && !before.role_works(role) && now.role_works(role)
-        };
-        let works_again = now.roles.iter().filter(is_new).map(|role| role.name.clone());
-        self.change.changed_roles.extend(works_again);
-        self.checked_schema = Arc::new(self.catalog.clone());
+        self.note_checked_schema();
         let Renamed { collection, field, to, .. } = &renamed;
         let line = match field {
             Some(field) => format!("renamed {collection}.{field} to {collection}.{to}"),
@@ -259,7 +251,7 @@ impl Writer<'_> {
             if !before.role_works(one) {
                 // Its names mean nothing, so its text stays. The owner must write this rule again, and
                 // learns it here. With a name that the rule needs, it works again: then it is in
-                // `changed_roles`.
+                // `roles_changed`.
                 self.check_broken(&after)?;
                 if self.is_owner() && !after.role_works(one) {
                     self.hold(one.name.len() + size_of::<String>())?;

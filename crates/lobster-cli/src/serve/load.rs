@@ -23,10 +23,10 @@ use crate::changes::{self, Author, Change, MAX_WORK, Once, Run};
 use crate::values::Form;
 
 /// The time for the body, and one second more for each [`PER_SECOND`] bytes that arrived.
-const TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
-const PER_SECOND: usize = 512 << 10;
+pub const TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+pub const PER_SECOND: usize = 512 << 10;
 /// The time without a new byte.
-const IDLE: Duration = Duration::from_secs(10);
+pub const IDLE: Duration = Duration::from_secs(10);
 
 /// The most bytes of the first line.
 pub const MAX_HEAD: usize = 1 << 20;

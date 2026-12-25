@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use clap::{Subcommand, ValueEnum};
-use lobster_core::{Access, Database, Date, sync_parent};
+use lobster_core::{Access, Database, Date, StoreError, sync_parent};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -158,17 +158,18 @@ pub fn add(
 }
 
 /// What a look into the database tells about a role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Found {
     Works,
     Missing,
-    /// A server can have the file open, or the file can be encrypted.
-    Unknown,
+    /// This command cannot read the database, with the reason. A damaged file has another reason than
+    /// one that a server has open.
+    Unknown(String),
 }
 
 impl Found {
     /// What the person who makes a token for this role must know.
-    fn note(self, role: &str) -> String {
+    fn note(&self, role: &str) -> String {
         match self {
             Self::Works => {
                 format!("The token works only while the database has the role '{role}'.")
@@ -177,10 +178,9 @@ impl Found {
                 "The database has no role '{role}'. The server refuses this token until the role \
                  exists: make it with lobster role."
             ),
-            Self::Unknown => format!(
-                "The role '{role}' was not checked, because this command cannot read the database now: \
-                 another program has it open, or it is encrypted. The server refuses this token until \
-                 the role exists and works."
+            Self::Unknown(reason) => format!(
+                "The role '{role}' was not checked, because {reason}. The server refuses this token \
+                 until the role exists and works."
             ),
         }
     }
@@ -189,13 +189,27 @@ impl Found {
 /// Looks for a role, and refuses one whose rule does not work. Without a look, the server still refuses
 /// each client of such a role.
 fn look_for(db: &Path, role: &str) -> Result<Found> {
-    let Ok(view) = Database::open(db).and_then(|db| db.read()) else { return Ok(Found::Unknown) };
+    let view = match Database::open(db).and_then(|db| db.read()) {
+        Ok(view) => view,
+        Err(error) => return Ok(Found::Unknown(why_unread(&error))),
+    };
     let catalog = view.catalog();
     if let Some(broken) = catalog.broken_roles().iter().find(|broken| broken.name == role) {
         bail!("does not work: {}. Correct it first: lobster role", broken.reason);
     }
     let is_there = catalog.roles.iter().any(|one| one.name == role);
     Ok(if is_there { Found::Works } else { Found::Missing })
+}
+
+/// Why this command cannot read the database.
+fn why_unread(error: &lobster_core::Error) -> String {
+    match error {
+        lobster_core::Error::Store(StoreError::Locked) => {
+            "another program has the database open".to_owned()
+        }
+        lobster_core::Error::Store(StoreError::Encrypted) => "the database is encrypted".to_owned(),
+        error => format!("the database cannot be read: {error}. Look at it with lobster check"),
+    }
 }
 
 pub fn new_secret() -> Result<String> {
@@ -501,13 +515,24 @@ mod tests {
         })
         .unwrap();
         let look = |role: &str| look_for(&path, role).unwrap();
-        assert_eq!((look("clerk"), look("other")), (Found::Unknown, Found::Unknown));
+        let open = look("clerk");
+        assert!(matches!(open, Found::Unknown(_)));
+        assert_eq!(open, look("other"));
         drop(db);
         assert_eq!((look("clerk"), look("other")), (Found::Works, Found::Missing));
+        fs::write(&path, "this is no database").unwrap();
+        let damaged = look("clerk");
 
         assert!(Found::Missing.note("other").contains("has no role 'other'"));
-        assert!(Found::Unknown.note("other").contains("was not checked"));
-        for found in [Found::Missing, Found::Unknown] {
+        let reasons = [(&open, "another program has"), (&damaged, "lobster check")];
+        for (found, reason) in reasons {
+            let note = found.note("other");
+            assert!(note.contains("was not checked, because"), "{note}");
+            assert!(note.contains(reason), "{note}");
+            assert_eq!(note.contains("another program"), *found == open, "{note}");
+            assert!(!note.contains("encrypted"), "{note}");
+        }
+        for found in [Found::Missing, open, damaged] {
             let note = found.note("other");
             assert!(note.contains("The server refuses this token until the role exists"), "{note}");
         }

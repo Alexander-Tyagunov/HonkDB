@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use lobster_core::{Catalog, Database, Type};
+use lobster_core::{Catalog, Database, Field, RoleChange, Type};
 use serde_json::{Value as Json, json};
 
 use crate::changes::Changes;
@@ -90,7 +90,8 @@ pub struct Add {
     /// Add an index
     #[arg(long)]
     indexed: bool,
-    /// Do not ask when a role can use the collection. It is for scripts
+    /// Do not ask when a role can use the collection, or works again with the new field. It is for
+    /// scripts
     #[arg(long)]
     roles_can_use: bool,
 }
@@ -175,7 +176,14 @@ fn send(db: &Database, change: &Json, is_dry: bool) -> Result<Json> {
 
 impl Add {
     fn run(&self, db: &Database) -> Result<()> {
-        let is_agreed = self.roles_can_use || agree(db.read()?.catalog(), &self.collection)?;
+        let before = db.read()?;
+        let catalog = before.catalog();
+        // A wrong name is an error before the first question.
+        catalog.collection(&self.collection)?;
+        let field = Field::new(self.name.as_str(), self.ty.clone());
+        let after = catalog.with_fields(&self.collection, &[field]);
+        let is_agreed = agree_to_roles(&catalog.roles_changed(&after), self.roles_can_use)?
+            && (self.roles_can_use || agree(catalog, &self.collection)?);
         if !is_agreed {
             bail!("nothing was changed");
         }
@@ -239,6 +247,24 @@ pub fn agree(catalog: &Catalog, collection: &str) -> Result<bool> {
         "These roles can read each new field of {collection}: {}. These can write it: {writers}.",
         readers.join(", ")
     );
+    ask(&text, "Continue?", "--roles-can-use")
+}
+
+/// Names the roles that work again with the new names, and asks if their clients can have their rights
+/// back. A script says yes with an option, and then the names are still in the output. Returns `true`
+/// when there is no such role.
+pub fn agree_to_roles(changed: &[RoleChange], has_yes: bool) -> Result<bool> {
+    // The database refuses a change after which a role stops working.
+    let lines = changed.iter().filter(|role| role.works);
+    let lines: Vec<_> = lines.map(|role| format!("with this change, {role}")).collect();
+    if lines.is_empty() {
+        return Ok(true);
+    }
+    let text = lines.join("\n");
+    if has_yes {
+        term::line(format_args!("{text}"))?;
+        return Ok(true);
+    }
     ask(&text, "Continue?", "--roles-can-use")
 }
 

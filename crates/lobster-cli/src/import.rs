@@ -54,7 +54,7 @@ pub struct Args {
     /// scripts
     #[arg(long)]
     add_fields: bool,
-    /// Do not ask when a role can use the new fields. It is for scripts
+    /// Do not ask when a role can use the new fields, or works again with them. It is for scripts
     #[arg(long)]
     roles_can_use: bool,
 }
@@ -191,6 +191,11 @@ fn import(
             let fields = tab.new_fields.join(", ");
             writeln!(out, "note: a recipe keeps this choice with the line: new fields {fields}")?;
         }
+    }
+    // A new collection can also have the name that a role needs, so this looks at all tabs.
+    let changed = recipe.roles_changed(before.catalog(), &tables);
+    if !field::agree_to_roles(&changed, args.roles_can_use)? {
+        bail!("nothing was imported");
     }
     let has_text_ids =
         |table: &Source| table.column("id").is_ok_and(|column| !table.has_valid_ids(column));

@@ -38,14 +38,15 @@ pub fn find(
         }
         Known::OtherRequest => Ok(Some(Once::OtherRequest)),
         Known::Saved(answer) if can_repeat(&answer)? => Ok(Some(Once::Repeated(answer))),
-        Known::Saved(_) => {
-            let error = "This write was saved earlier. Its answer can't be shown.";
-            Err(InputError::new(error)
-                .code(ErrorCode::SavedAnswerUnavailable)
-                .hint("do not send the write again with a new key, because it is saved")
-                .into())
-        }
+        Known::Saved(_) => Err(answer_unavailable().into()),
     }
+}
+
+/// The error for a client that can't have the answer of its saved write any more.
+pub fn answer_unavailable() -> InputError {
+    InputError::new("This write was saved earlier. Its answer can't be shown.")
+        .code(ErrorCode::SavedAnswerUnavailable)
+        .hint("do not send the write again with a new key, because it is saved")
 }
 
 /// Looks for the key of a client whose role is gone, before the error about the role. When the write is

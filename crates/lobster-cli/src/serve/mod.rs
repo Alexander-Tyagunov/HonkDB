@@ -20,6 +20,7 @@ pub mod place;
 mod planned;
 mod repeat;
 mod request;
+mod role_check;
 mod route;
 mod schema;
 pub mod socket;

@@ -5,7 +5,6 @@
 //! hide. This part does not try to find out if a change shows more or less: each one needs the owner.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use crate::add_fields::SOME_RULE;
 use crate::conditions::is_same_type;
@@ -99,7 +98,7 @@ impl Writer<'_> {
         }
         let changed = self.changed_since_check()?;
         self.change.changed_roles.extend(changed);
-        self.checked_schema = Arc::new(self.catalog.clone());
+        self.note_checked_schema();
         Ok(())
     }
 
@@ -146,12 +145,13 @@ impl Writer<'_> {
 
     /// The roles whose clients can see other records or fields after this change, although the owner did
     /// not write a new rule: a condition uses a computed field, a list of choices or the time zone, and
-    /// this is another one now. Also a role that did not work before.
+    /// this is another one now. Also the roles of [`Writer::roles_changed`].
     ///
     /// Only the owner may see the names. For all others, the list is empty.
     pub fn changed_roles(&self) -> Result<Vec<String>> {
         let mut names = self.change.changed_roles.clone();
         names.extend(self.changed_since_check()?);
+        names.extend(self.roles_changed().into_iter().map(|role| role.name));
         // A later change of the same request can remove a role.
         names.retain(|name| self.catalog.roles.iter().any(|role| role.name == *name));
         Ok(names.into_iter().collect())
@@ -165,12 +165,7 @@ impl Writer<'_> {
         }
         for role in &now.roles {
             let Some(old) = before.roles.iter().find(|old| old.name == role.name) else { continue };
-            let is_changed = if before.role_works(old) {
-                shows_other(before, now, old)?
-            } else {
-                old == role && now.role_works(role)
-            };
-            if is_changed {
+            if before.role_works(old) && shows_other(before, now, old)? {
                 names.insert(role.name.clone());
             }
         }

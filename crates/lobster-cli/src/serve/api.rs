@@ -13,8 +13,8 @@ use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, StatusCode};
 use lobster_core::{
-    Access, Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Snapshot, StoreError,
-    Timestamp, Zone,
+    Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Snapshot, StoreError, Timestamp,
+    Zone,
 };
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
@@ -34,7 +34,7 @@ use super::repeat;
 use super::request::{Ready, random_id};
 use super::route::{Memory, Reply, Route, Step};
 use super::schema;
-use crate::changes::{self, Changes, Once};
+use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
 use crate::history;
 use crate::lines::Unread;
@@ -196,28 +196,8 @@ impl App {
         task.await.unwrap_or_else(|_| Err(Reply::crashed()))
     }
 
-    /// Refuses a client whose role is gone or does not work, at each address and before the server uses
-    /// a name from the request. The work of the request looks again at the role.
-    async fn check_role(self: &Arc<Self>, access: Option<Access>, has_key: bool) -> Step<()> {
-        let Some(access) = access else { return Ok(()) };
-        let app = Arc::clone(self);
-        let task = tokio::task::spawn_blocking(move || {
-            let view = app.db.read().map_err(|error| app.failed(error))?;
-            let checked = view.catalog().check_access(&access);
-            // A write with a key can be saved already. `changes::check_saved` tells it to the client.
-            let can_be_saved = has_key && !changes::has_role(view.catalog(), &access);
-            match checked {
-                Err(error) if !can_be_saved => Err(app.failed(error.into())),
-                _ => Ok(()),
-            }
-        });
-        task.await.unwrap_or_else(|_| Err(Reply::crashed()))
-    }
-
     /// Answers a request that passed all checks.
     pub async fn run(self: Arc<Self>, route: Route, ready: Ready) -> Step<Reply> {
-        let access = ready.client.as_ref().and_then(|client| client.author.access.clone());
-        self.check_role(access, ready.key.is_some()).await?;
         if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
             return self.export(ready, &user).await;
         }

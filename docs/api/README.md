@@ -53,7 +53,9 @@ MUST and MUST NOT are requirements.
 - A request with an `Origin`, whatever its value, gets `403 forbidden`. No answer has a CORS header. A web page
   must use a server of its own, such as `lobster web`.
 - The order of the checks is: address (404), host (421), method (405), `Origin` (403), token (401 or 429), role
-  (403), rate (429), address parameters (400), `Lobster-Request-Check` (400), body.
+  (403), rate (429), address parameters (400), `Lobster-Request-Check` (400), `Idempotency-Key` (400), the role of the database (403), body. A client whose
+  role is gone or does not work gets the same `403 not_allowed` for each body, also for one that is not JSON. Only a [saved write](#the-key-for-a-safe-write) with its key has another
+  answer.
 
 Each answer has these headers:
 
@@ -528,6 +530,8 @@ An SDK MUST NOT send the write again on its own after `record_changed`. The prog
 - In a dry run, `visible_to_roles` and `writable_by_roles` have the names of these roles for an `admin`. Another token gets `true` or `false`.
 - When there is such a role at the end of the request, the request needs `"roles_can_use": true`. Without it, the answer is `409 roles_can_use`, and
   nothing is saved. A dry run works without it.
+- A new field can also make a role work again that did not work before. An `admin` then gets `409 roles_can_use` too, and `message` names each of these roles and
+  what it can read and write. `roles_changed` in the dry run has their names.
 - An SDK MUST NOT add `roles_can_use` on its own, and an agent does not either. The owner of the database decides.
 
 **A second link.** When a collection gets a second link to the same collection, the answer also has
@@ -634,7 +638,8 @@ write. It is `null` for a database that has the first file format.
 - Before the server repeats an answer, it checks the token again, and its right to the operations and to write to the collections that the first try changed. It knows them
   by their numbers, so a [rename](#rename-a-field-or-a-collection) in between changes nothing. When one of these rights or the complete role of the database is gone, the answer is
   `409 saved_answer_unavailable`: the write is saved, and the client MUST NOT send it with a new key. When the role is there but does not work, the answer is
-  `403 not_allowed` and says nothing about the key. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
+  `403 not_allowed` and says nothing about the key. After the role is gone, a new key, and a known key with another request, also get this `403` and not
+  `key_reused`. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
   role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
 - `"0"` in `inserted_ids` means "no id": the answer does not tell it. An SDK MUST NOT give it to the program as an id. It gives "no id" at this position, for example
   `null`, and the other ids keep their positions. See [the id 0](#the-id-0).

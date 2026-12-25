@@ -95,7 +95,7 @@ pub use query::{
 pub use rename::Renamed;
 pub use repair::Refused;
 pub use retired::Retired;
-pub use roles::{Access, BrokenRole, Role};
+pub use roles::{Access, BrokenRole, Role, RoleChange};
 pub use rules::Rules;
 pub use schedules::{Schedule, ScheduleRun, ScheduleState};
 pub use time::{Date, Timestamp};

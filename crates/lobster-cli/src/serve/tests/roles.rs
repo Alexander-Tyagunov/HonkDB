@@ -153,10 +153,16 @@ async fn the_owner_can_remove_a_role_that_does_not_work() {
     server.stop().await;
 }
 
-/// The lines of the head without the ones that differ for each request, and the body.
-async fn compared(server: &Server, secret: &str, of: &(&str, &str, String)) -> (String, String) {
+/// The lines of the head without the ones that differ for each request, and the body. `more` has more
+/// lines for the head of the request.
+async fn compared(
+    server: &Server,
+    secret: &str,
+    more: &str,
+    of: &(&str, &str, String),
+) -> (String, String) {
     let (method, path, body) = of;
-    let head = format!("Authorization: Bearer {secret}\r\n");
+    let head = format!("Authorization: Bearer {secret}\r\n{more}");
     let (head, body) = whole(server, request(method, path, &head, body)).await;
     let own = ["date:", "lobster-request-id:"];
     let lines = head.lines().filter(|line| !own.iter().any(|name| line.starts_with(name)));
@@ -171,10 +177,136 @@ async fn a_missing_role_and_one_that_does_not_work_give_the_same_answer() {
     let path = server.dir.join("shop.lobster");
     let carl = token::add(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
     for request in &requests() {
-        let broken = compared(&server, &anna, request).await;
+        let broken = compared(&server, &anna, "", request).await;
         assert!(broken.0.starts_with("http/1.1 403"), "{request:?}: {broken:?}");
-        assert_eq!(broken, compared(&server, &carl, request).await, "{request:?}");
+        assert_eq!(broken, compared(&server, &carl, "", request).await, "{request:?}");
     }
+    server.stop().await;
+}
+
+/// Neither the body, nor a new key, nor the kind of the role changes the answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_answer_about_the_role_comes_before_the_body() {
+    let (server, [anna, _]) = start().await;
+    let server = server.restart_after(break_clerk).await;
+    let path = server.dir.join("shop.lobster");
+    let carl = token::add(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
+    let good = insert("a");
+    let dry = json!({ "changes": good["changes"], "dry_run": true });
+    let unknown = json!({ "changes": [{ "op": "delete", "collection": "gone", "id": 1 }] });
+    let bodies = [
+        String::new(),
+        "{".into(),
+        "[]".into(),
+        r#"{"other": 1}"#.into(),
+        "[".repeat(10_000),
+        dry.to_string(),
+        unknown.to_string(),
+        good.to_string(),
+        format!("{{}}\n{}\n", good["changes"][0]),
+        format!("{{\"dry_run\": true}}\n{}\n", good["changes"][0]),
+    ];
+    let refused = compared(&server, &anna, "", &("GET", "/v1/describe", String::new())).await;
+    assert!(refused.0.starts_with("http/1.1 403"), "{refused:?}");
+    let key = format!("Idempotency-Key: {KEY}\r\n");
+    for body in bodies {
+        for path in ["/v1/write", "/v1/load"] {
+            let request = ("POST", path, body.clone());
+            for (secret, more) in [(&anna, ""), (&anna, &*key), (&carl, ""), (&carl, &*key)] {
+                let answer = compared(&server, secret, more, &request).await;
+                assert_eq!(answer, refused, "{more} {request:?}");
+            }
+        }
+    }
+    assert_eq!(server.count(), "0");
+    server.stop().await;
+}
+
+/// Only the client that made a key learns that its write is saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_without_its_role_learns_nothing_about_the_key_of_another_one() {
+    let (server, [anna, bert]) = start().await;
+    let body = insert("a").to_string();
+    let load = format!("{{}}\n{}\n", insert("b")["changes"][0]);
+    let load_key = KEY.to_lowercase();
+    let ask = async |secret: &str, key: &str, path: &str, body: &str| {
+        let head = format!("Authorization: Bearer {secret}\r\nIdempotency-Key: {key}\r\n");
+        exchange(server.connect().await, request("POST", path, &head, body)).await
+    };
+    let with_key = async |secret: &str| ask(secret, KEY, "/v1/write", &body).await;
+    let keep = async |roles: Json| {
+        let changes = json!({ "changes": [{ "op": "set_roles", "roles": roles }] });
+        let (status, body) =
+            server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
+        assert_eq!(status, 200, "{body}");
+    };
+    let first = with_key(&bert).await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    let first = ask(&bert, &load_key, "/v1/load", &load).await;
+    assert_eq!(first.0, 200, "{}", first.1);
+
+    // The role of anna is gone, and the one of bert is not.
+    keep(json!([{ "name": "helper", "rule": "write items" }])).await;
+    let refused = send(&server, &anna, "GET", "/v1/describe", "").await;
+    assert!(refused.0 == 403 && refused.1.contains("does not work"), "{}", refused.1);
+    assert_eq!(with_key(&anna).await, refused);
+    assert_eq!(with_key(&bert).await.0, 200);
+
+    // Now both are gone, and only bert made the key.
+    keep(json!([])).await;
+    assert_eq!(with_key(&anna).await, refused);
+    let own = with_key(&bert).await;
+    assert!(own.0 == 409 && own.1.contains("saved_answer_unavailable"), "{}", own.1);
+    assert_eq!(ask(&bert, &load_key, "/v1/load", &load).await, own);
+    // The key is known, but the request is another one, or it is no request at all.
+    for other in [&*insert("c").to_string(), &load, "{", ""] {
+        assert_eq!(ask(&bert, KEY, "/v1/write", other).await, refused, "{other}");
+    }
+    assert_eq!(ask(&bert, KEY, "/v1/load", &body).await, refused);
+    assert_eq!(server.count(), "2");
+    server.stop().await;
+}
+
+/// The owner must say yes before a role works again, because its clients then have their rights back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_field_that_makes_a_role_work_needs_a_yes() {
+    let (server, [anna, _]) = start().await;
+    // The helper has no rights in `items` now, so only the role that does not work can need a yes.
+    let changes = |file: &Path| {
+        break_clerk(file);
+        replace(file, r#""write items""#, r#""write goods""#);
+    };
+    let server = server.restart_after(changes).await;
+    let add = |name: &str, yes: Option<bool>, is_dry: bool| {
+        let fields = json!([{ "name": name, "type": "string" }]);
+        let mut change = json!({ "op": "add_fields", "collection": "items", "fields": fields });
+        if let Some(yes) = yes {
+            change["roles_can_use"] = yes.into();
+        }
+        json!({ "changes": [change], "dry_run": is_dry }).to_string()
+    };
+    let write = async |body: &str| server.send(Role::Admin, "POST", "/v1/write", body).await;
+    let describe = async || send(&server, &anna, "GET", "/v1/describe", "").await.0;
+
+    // Another field changes no role.
+    let (status, body) = write(&add("other", None, false)).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = write(&add("gone", None, true)).await;
+    assert!(status == 200 && body.contains(r#""roles_changed":["clerk"]"#), "{body}");
+    for yes in [None, Some(false)] {
+        let (status, body) = write(&add("gone", yes, false)).await;
+        assert_eq!(status, 409, "{body}");
+        let answer: Json = serde_json::from_str(&body).unwrap();
+        assert_eq!(answer["error"]["code"], "roles_can_use", "{body}");
+        let message = answer["error"]["message"].as_str().unwrap();
+        for part in ["the role 'clerk' works again", "It can read: items", "It can write: items"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        assert_eq!(describe().await, 403);
+    }
+    let (status, body) = write(&add("gone", Some(true), false)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(describe().await, 200);
     server.stop().await;
 }
 

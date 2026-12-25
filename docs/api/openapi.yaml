@@ -722,7 +722,8 @@ components:
         roles_can_use:
           description: >-
             The owner of the database decided that each role that can use the collection can use its new fields. Without it, the
-            answer is 409 roles_can_use when there is such a role. A dry run works without it. An SDK MUST NOT add it on its own.
+            answer is 409 roles_can_use when there is such a role. An admin also gets this answer when a role that did not work
+            works again with the new fields. A dry run works without it. An SDK MUST NOT add it on its own.
           type: boolean
           default: false
         reuse_names: { $ref: "#/components/schemas/ReuseNames" }

@@ -32,7 +32,7 @@ use super::values::{self, Encoder, Form, quoted};
 use added::Added;
 use renamed::Renames;
 #[allow(unused_imports, reason = "the fuzz target does not use it")]
-pub use repeat::{Once, check_saved, find, has_role};
+pub use repeat::{Once, answer_unavailable, check_saved, find, has_role};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
@@ -956,11 +956,12 @@ impl<'a> Run<'a> {
 
     pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {
         let Self { author, mut saved, is_dry, .. } = self;
+        let changed = if saved.added.is_empty() { Vec::new() } else { writer.roles_changed() };
         for added in &mut saved.added {
             let i = added.change;
             added.find_roles(writer).map_err(|error| at(error, i))?;
             if !is_dry {
-                added.check_yes(author.is_owner).map_err(|error| at(error, i))?;
+                added.check_yes(author.is_owner, &changed).map_err(|error| at(error, i))?;
             }
         }
         if author.access.is_none() && !saved.only_counts {

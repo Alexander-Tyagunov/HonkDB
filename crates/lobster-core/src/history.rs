@@ -142,6 +142,8 @@ pub(crate) struct OpenChange {
     /// The first part of [`Writer::changed_roles`], until the last call of
     /// [`Writer::check_places_of_roles`].
     pub(crate) changed_roles: BTreeSet<String>,
+    /// The same for [`Writer::roles_changed`].
+    pub(crate) working_roles: BTreeSet<String>,
     pub(crate) links: Vec<WrittenLink>,
     /// The fields of the record that the client writes now whose links can go to its new records.
     pub(crate) own_links: Vec<usize>,

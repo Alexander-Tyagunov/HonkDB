@@ -37,6 +37,9 @@ An import is one change: it saves all records or none. These options work with `
 When the file has a column that the collection does not have, the command shows it and asks if it can add a field. For a script, `--add-fields` says
 yes to each new field, and `--roles-can-use` says yes when a role can use the collection. Both also work with `--yes` and `--recipe`.
 
+A new field or collection can also have the name that a role needs whose rule does not work. The command names this role and what it can read and write
+afterwards, and asks first. `--roles-can-use` says yes to this too.
+
 An export goes to the standard output, or to a new file with `--output FILE`. The end of the file name selects the
 format, or `--format` with `xlsx`, `csv`, `json` or `jsonl`. `--step` changes the data in the file, and not in the
 database.
@@ -86,7 +89,7 @@ server](server.md#tokens) those of roles.
 | `--fill VALUE` | gives this value to the records that are there. The command tries it first, and shows their number |
 | `--default VALUE` | is the value of a new record without this field |
 | `--required`, `--unique`, `--indexed` | set the rules of the field |
-| `--roles-can-use` | does not ask when a role can use the collection. It is for scripts |
+| `--roles-can-use` | does not ask when a role can use the collection, or works again with the new field. It is for scripts |
 
 ```bash
 lobster field add shop.lobster customers country string --fill DE --default DE --required
