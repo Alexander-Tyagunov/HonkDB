@@ -116,8 +116,9 @@ the place, and it does not look at other data. So a file in which the page finds
 record can download the complete file.
 
 **Two people can change the same file.** Directly before a change, the server compares the name, type, size and SHA-256 of the file
-with those that your page got. When one of them is different, it saves nothing. It does not notice a change that somebody saves at the
-same moment as you.
+with those that your page got. When one of them is different, it saves nothing. The save itself compares the SHA-256 once more. So when
+somebody saves another file at the same moment as you, only one of the two is saved, and the other person gets a message. The same
+holds when you add the first file, and when you remove one.
 
 When your database has a history, it keeps the earlier file. An import that changes records cannot change their files.
 

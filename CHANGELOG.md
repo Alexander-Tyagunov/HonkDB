@@ -40,6 +40,7 @@ New in the commands:
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
 - A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
+- When two people change the file of a record at the same moment, only one change is saved, and the other person gets a message.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
 

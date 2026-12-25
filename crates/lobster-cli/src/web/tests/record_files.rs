@@ -40,14 +40,14 @@ pub(super) fn scan(id: u64) -> Json {
 }
 
 /// What the page shows for a file.
-fn value(name: &str, kind: &str, content: &[u8]) -> Json {
+pub(super) fn value(name: &str, kind: &str, content: &[u8]) -> Json {
     let hash = lobster_core::File::new("a", None, content).unwrap().sha256_text();
     json!({ "name": name, "type": kind, "size": content.len(), "sha256": hash })
 }
 
 impl Web {
     /// Sends the first line of a change and the content, as the page does.
-    async fn change_file(&self, person: &Person, job: &Json, content: &[u8]) -> Answer {
+    pub(super) async fn change_file(&self, person: &Person, job: &Json, content: &[u8]) -> Answer {
         let body = [format!("{job}\n").as_bytes(), content].concat();
         let head = format!("Origin: {}\r\n{}", self.origin(), person.head());
         let whole = request("POST", "/api/file-change", &self.host(), &head, "");
@@ -72,7 +72,7 @@ impl Web {
         self.call(person, "/api/file", &json!({ "as": form, "place": place })).await
     }
 
-    async fn scan_of(&self, person: &Person, id: u64) -> Json {
+    pub(super) async fn scan_of(&self, person: &Person, id: u64) -> Json {
         self.rows(person, &format!("papers | where id = {id} | select scan")).await[0][0].clone()
     }
 }

@@ -8,7 +8,8 @@ import { button, icon, isRefused, make, makeProblem, Save, showError, unsaved } 
 import { changeFile, FilePicker } from "./file.js";
 import { idOf, isNumber, linkTarget, typeIcon } from "./schema.js";
 
-/** The server cannot compare these, so a change here could hide the change of another person. */
+/** The server cannot compare JSON, so a change here could hide the change of another person. A file has its
+ * own buttons, and the server compares it when it saves the change. */
 const FIXED = ["json", "file"];
 const HINTS = {
   timestamp: "For example 2026-12-24T09:30:00Z. Without Z, it is the time in the zone of the database.",
