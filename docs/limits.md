@@ -19,6 +19,7 @@ memory.
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
 | Size of a request to the server | 4 MiB with 200,000 values. With less than 512 MiB of memory for the server: 1 MiB with 120,000 values. `/v1/info` shows the bytes | `memory.rs` |
 | Work of the changes in one request | 128 MiB of records that they read and write, and 30 seconds. A load can have more | `work.rs` |
+| Memory of a schema change, an undo or a purge in the server | One sixteenth of the server's memory, and at most 128 MiB, see [below](#a-large-undo) | `add_fields.rs`, `history.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
 | Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |
@@ -30,3 +31,16 @@ readers and programs.
 
 The step `cast … to choice … or empty` compares each text that is not in the list with the names of the list. An import with many such
 texts and a long list of choices takes longer.
+
+## A large undo
+
+An undo can need more memory than the write that it takes back, so a server with little memory can save a write and then refuse its
+undo. A request that creates a collection and also adds many records has the same limit. The answer is `write_too_large`, and nothing is saved.
+
+In a test with `--memory 256`, 300,000 records and three indexes, the undo of a write with 1,000 records worked, and the undo of one with
+3,000 records did not.
+
+- To be able to undo each write in the server, send fewer records in one request, or give the server more memory.
+- To undo a larger one, stop the server and run `lobster undo DB CHANGE`. The command does not have this limit.
+- For a large request with a schema change, create the collection in its own request first. Or stop the server and run
+  `lobster schema apply DB --file FILE`.

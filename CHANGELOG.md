@@ -30,8 +30,9 @@ New in the server, see [the API](docs/api/README.md):
   role can use the collection, the request needs `roles_can_use`. This is a draft. A program that keeps the fields of a collection must read them again.
 - An undo of a change that also changed the schema has `schema_kept` in its dry run and in its answer: the records have their earlier values, and a new
   field stays. An undo that fails because of a new required field says that the schema changed.
-- The answer to `purge` and `remove_history` has `note`, and `lobster purge` says the same: older bytes can remain in the file until `lobster upgrade`. The
-  new page [Erase data for ever](docs/erase.md) has the steps.
+- The hint of `write_too_large` also names `lobster undo`, for an undo that needs more memory than the server has for it.
+- The answer to `purge` and `remove_history` has `note`, and `lobster purge` says the same: run `lobster upgrade`, then make a new backup, and then delete the
+  older copies, including the `.before-upgrade` file and older backups. The new page [Erase data for ever](docs/erase.md) has the steps.
 - A new field, computed field or collection cannot have the name `True`, `NULL` or `Not` in any letter case, and a new link cannot have the name `old` or
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.
 - `set_rules` refuses to make a field required when a trigger or a scheduled action adds records to the collection without a value for it.

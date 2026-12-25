@@ -77,7 +77,7 @@ fn a_change_of_the_schema_has_a_limit_for_its_memory() {
 
 /// Only a saved purge has it, because a dry run removes nothing.
 #[test]
-fn the_answer_to_a_purge_tells_the_last_step() {
+fn the_answer_to_a_purge_tells_the_next_steps() {
     let (db, _dir) = items();
     let save = |change: Json, dry_run: bool| -> Json {
         let mut changes = parse(&json!([change]));
@@ -92,6 +92,11 @@ fn the_answer_to_a_purge_tells_the_last_step() {
     for change in [purge, json!({ "op": "remove_history" })] {
         assert_eq!(save(change, false)["note"], json!(AFTER_PURGE));
     }
+    // A backup from before the upgrade is not enough, so the order counts.
+    let steps =
+        ["lobster upgrade", "new backup", "delete the older copies", ".before-upgrade", "older backups"];
+    let places = steps.map(|step| AFTER_PURGE.find(step).unwrap());
+    assert!(places.is_sorted(), "{AFTER_PURGE}");
 }
 
 /// Each of these can read all records, so it has a commit of its own.

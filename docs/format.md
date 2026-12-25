@@ -122,7 +122,8 @@ earlier version can have other bytes there, and `garbage` counts the ones betwee
 - Leaf cell: key length u16, value length u32, key, value. When the top bit of the
   value length is set, the value is a u64 page number of an overflow chain.
 - Branch cell: key length u16, child page u64, number of keys below the child u48, key. The key
-  is the lower limit of the child. The first key of a branch is not used.
+  is the lower limit of the child. The first key of a branch is not used. A lower limit can be a part of a value that no
+  record has any more, until `lobster upgrade` writes each key into a new file. A backup copies it.
 
 All pages of one tree have the same layout. In layout 0, which version 1 uses, a branch cell does not
 have the number of keys.

@@ -328,8 +328,7 @@ pub fn purge(db: &Database, name: &str, id: u64) -> Result<()> {
     })?;
     writeln!(
         term::out(),
-        "removed {name} {id} and its history. {AFTER_PURGE} Then keep only the backups that you \
-         make after that: see docs/erase.md"
+        "removed {name} {id} and its history. {AFTER_PURGE} See docs/erase.md"
     )?;
     Ok(())
 }

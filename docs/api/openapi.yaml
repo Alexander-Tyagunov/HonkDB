@@ -795,7 +795,8 @@ components:
           const: true
         note:
           description: >-
-            Only after purge or remove_history, also in a repeated answer. A text for a person about the last step, lobster upgrade.
+            Only after purge or remove_history, also in a repeated answer. A text for a person with the next steps: run
+            lobster upgrade, make a new backup, and delete the older copies.
           x-state: draft
           type: string
         triggers: { type: array, items: { type: object } }

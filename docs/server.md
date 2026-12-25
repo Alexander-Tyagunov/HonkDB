@@ -282,6 +282,9 @@ Send it with `dry_run` first to see them. An undo follows all rules, and you can
 when a later change touched one of the records. The schema always stays as it is, see
 [Change a collection](fields.md#change-a-collection).
 
+An undo can need more memory than the write that it takes back. When the server answers `write_too_large`, nothing was saved. Then
+stop the server and run `lobster undo shop.lobster 1841`, which does not have this limit. [Limits](limits.md#a-large-undo) has an example.
+
 Only a token with the role `admin`, or the owner of the file, can remove a part of the history:
 
 | Operation | Command | Effect |
@@ -294,8 +297,9 @@ When a database of an earlier version has a rule with too many levels, the progr
 the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
 the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
-A purge does not change your backups, and older bytes can remain in the file until `lobster upgrade` writes a new one. The
-answer to `purge` and `remove_history` says this in `note`. [Erase data for ever](erase.md) has all steps.
+A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes a new one.
+Then make a new backup, and delete the older copies, including the `.before-upgrade` file and older backups. The answer to `purge`
+and `remove_history` says this in `note`. [Erase data for ever](erase.md) has all steps.
 
 ## Connect an agent
 

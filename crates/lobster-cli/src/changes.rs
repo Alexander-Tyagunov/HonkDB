@@ -45,8 +45,11 @@ pub const MAX_WORK: u64 = 128 << 20;
 const MAX_TIME: Duration = Duration::from_secs(30);
 /// The memory for a change of the schema, an undo or a purge: its lists and the changed pages.
 pub const MAX_MEMORY: u64 = 128 << 20;
-/// The last step after a purge, for the answer and the command.
-pub const AFTER_PURGE: &str = "Older bytes can remain in the file until lobster upgrade.";
+/// The steps after a purge, in their order, for the answer and the command. A backup from before the
+/// upgrade is one of the older copies.
+pub const AFTER_PURGE: &str = "Parts of removed values can remain in the file until you run lobster \
+    upgrade. Then make a new backup, and delete the older copies, including the .before-upgrade \
+    file and older backups.";
 /// The error about `"expected": null`.
 pub const NULL_EXPECTED: &str =
     "leave expected out, or give it the values that you read, but not null";
@@ -570,7 +573,7 @@ impl Changes {
         Ok(saved.json(&defaults, form, has_role))
     }
 
-    /// The member of a saved answer that tells the last step after a purge, or nothing.
+    /// The member of a saved answer that tells the steps after a purge, or nothing.
     fn note(&self) -> String {
         let purges =
             |change: &Change| matches!(change, Change::Purge { .. } | Change::RemoveHistory);

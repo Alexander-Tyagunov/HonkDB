@@ -1,8 +1,8 @@
 # Erase data for ever
 
 A deleted record stays in the history, so that you can take the delete back. When a law or a person asks you to erase
-data, use a purge. **The last step after every purge is `lobster upgrade`. Keep only the backups that you make after
-it.**
+data, use a purge. **After every purge, do these three steps in this order: run `lobster upgrade`, make a new backup, and
+delete the older copies.** The older copies include the `.before-upgrade` file and all backups from before the upgrade.
 
 ## Steps
 
@@ -17,7 +17,8 @@ Stop the server and the app first, because no other program can use the database
    Repeat this for each record. To remove the complete history in place of single records, use
    `lobster history shop.lobster --keep none`.
 
-2. Write the file again. Older bytes can remain in the file until this step, in free pages and in pages in use:
+2. Write the file again. Until this step, parts of removed values can remain in the file, in free pages and in pages in
+   use, for example in an index. A backup that you make before this step can have them too:
 
    ```bash
    lobster upgrade shop.lobster
@@ -38,12 +39,13 @@ Stop the server and the app first, because no other program can use the database
 5. Delete the copies from before. They still have the data:
 
    - `shop.lobster.before-upgrade`, and the files `.before-restore` and `.before-repair` beside the database
-   - all backups that you made before step 2, in each place where you keep them
+   - all backups that you made before step 2, also one from after the purge, in each place where you keep them
    - exports and files that you imported, when they have the data
 
 A server can do step 1 with the operation `purge` in [`/v1/write`](server.md#history-and-undo). Then stop it for the
-other steps. After `lobster purge` and after this operation, the answer says: "Older bytes can remain in the file until
-lobster upgrade."
+other steps. The output of `lobster purge` and the answer to this operation name them: "Parts of removed values can remain
+in the file until you run lobster upgrade. Then make a new backup, and delete the older copies, including the
+.before-upgrade file and older backups."
 
 ## What stays
 
