@@ -83,6 +83,18 @@ pub fn find(tool: &str) -> PathBuf {
     places.into_iter().find(|path| path.exists()).unwrap_or_else(|| panic!("there is no {tool}"))
 }
 
+/// The memory of a program in KiB. Only Linux knows the most memory until now, `VmHWM`. Others give
+/// the memory of now.
+pub fn memory(id: u32, kind: &str) -> usize {
+    // A small Linux image has no `ps`.
+    if let Ok(status) = fs::read_to_string(format!("/proc/{id}/status")) {
+        let line = status.lines().find(|line| line.starts_with(kind)).unwrap();
+        return line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    }
+    let output = command(find("ps")).args(["-o", "rss=", "-p", &id.to_string()]).output().unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().parse().unwrap()
+}
+
 #[test]
 fn a_program_gets_nothing_from_the_person_who_tests() {
     if cfg!(unix) {

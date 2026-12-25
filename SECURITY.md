@@ -52,10 +52,12 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an
   `Origin`) get an error, and so do requests for a host that the server does not know. This stops
   attacks through a browser, also when a page makes its own name point to this computer.
-- Time, size, connections, queries and memory have limits, so one client cannot stop the others.
+- Time, size, connections, queries, memory and the work of one write have limits, so one client cannot stop the others.
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
   that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
   for the number of values and for the bytes.
+- A number in a `json` field has at most 1,000 digits and an exponent from -400 to 400. The server sends it back as it was written, and
+  some JSON readers fail or need much memory at a larger one.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
@@ -208,6 +210,8 @@ A client with a role can still learn this:
   the highest `id` plus one, and hidden records count too. From two of its own, it learns how many others made
   between them. An automatic number shows the same. A dry run shows neither of them for a new record.
 - About how much hidden data there is, from the time of a query.
+- About how large hidden records are, when a trigger changes them after a write of the client, also in a dry run. The limit for the work of one
+  write counts them too, so the client can try how much more work fits.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
 
@@ -216,8 +220,9 @@ The name of a token is the result of `me()`. Only the owner of the file can make
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
 others there. They then get "503" after 10 seconds. A body that arrives slowly has no place for a
-query, a write or a file yet, and takes only the memory for the bytes that are here. Four tokens or more that send
-large bodies at the same time can still delay the others. An `admin` token has its own places.
+query, a write or a file yet, and takes only the memory for the bytes that are here. Two tokens or more that send
+large bodies at the same time can still delay the others. An `admin` token has its own places. One token has at most half
+of the memory for complete requests, and of the one for answers, that the tokens without the role `admin` share.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
@@ -250,6 +255,10 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
+- **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
+  When it jumps forward, scheduled actions run early, so one that deletes old records can delete newer ones, and the history loses its old changes too
+  soon. This is an open point for a later version.
+- **An export checks its token only at the start.** When you remove the token, an export that runs already goes on to its end. This is an open point too.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.

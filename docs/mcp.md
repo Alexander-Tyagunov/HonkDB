@@ -72,7 +72,8 @@ Between the query of an agent and its `write`, another client can change the rec
 
 When one of these values is different now, nothing is saved, and the error has the code `record_changed`. The agent
 reads the record again and decides. The error does not have the new values. A record that the client cannot see gets the
-same error as one that does not exist: `record_not_found`. This part is a draft, and
+same error as one that does not exist: `record_not_found`. An `expected` that is empty or `null` is also an error, and
+nothing is saved. This part is a draft, and
 [the HTTP API](api/README.md#a-change-only-when-the-record-is-still-the-same) has all its rules.
 
 ## Values in a query
@@ -129,6 +130,7 @@ A text without a type is a `string`, also when it has only digits. The server th
 | Time of a query | 30 s |
 | Time of a write | no limit for the complete write. A chain of triggers has 1 s |
 | Memory of a query | 256 MiB, or the part that `lobster serve` gives to a query |
+| Work of one `write` | 128 MiB of records that its changes read and write, and 30 s. Then the error has the code `write_too_large`, and nothing is saved. Send fewer changes in one call |
 | Calls of one client | 10 in a second, with bursts of up to 60 |
 | Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
@@ -147,7 +149,7 @@ Over a limit of calls, the answer is an error that says so, and nothing runs.
 
 A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
 of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a
-request can have 4 MiB.
+request can have 4 MiB, or 1 MiB when the server has less than 512 MiB of memory. `request_bytes` in `/v1/info` has the number.
 
 ## Text in a record can lie
 

@@ -9,8 +9,9 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::error::{ErrorCode, InputError};
-use crate::{Appointment, Choices, Currency, Date, Decimal, File, Timestamp, Zone};
+use crate::catalog::MAX_NAME;
+use crate::error::{ErrorCode, InputError, cut};
+use crate::{Appointment, Choices, Currency, Date, Decimal, File, Timestamp, Zone, json_numbers};
 
 /// The type of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,9 +139,10 @@ impl FromStr for Type {
             "appointment" => Self::Appointment,
             _ if text.starts_with("choice") => Self::Choice(text["choice".len()..].parse()?),
             _ if text.starts_with("money ") => Self::Money(text["money ".len()..].trim().parse()?),
-            _ => match text.strip_prefix("link ") {
-                Some(target) => Self::Link(target.trim().to_owned()),
-                None => return Err(InputError::unknown("type", text, NAMES)),
+            _ => match text.strip_prefix("link ").map(str::trim) {
+                // Many errors show the type, so its name cannot have any length.
+                Some(target) if target.len() <= MAX_NAME => Self::Link(target.to_owned()),
+                _ => return Err(InputError::unknown("type", text, NAMES)),
             },
         })
     }
@@ -285,16 +287,18 @@ impl<'a> Value<'a> {
             },
             Type::Date => text.parse().ok().map(Self::Date),
             Type::Timestamp => Timestamp::read(text, zone).map(Self::Timestamp),
-            Type::Json => {
-                serde_json::from_str::<Json>(text).ok().map(|_| Self::Json(Cow::Borrowed(text)))
+            Type::Json if serde_json::from_str::<Json>(text).is_ok() => {
+                json_numbers::check(text)?;
+                Some(Self::Json(Cow::Borrowed(text)))
             }
+            Type::Json => None,
             Type::Choice(choices) => return choices.find(text),
             Type::Appointment => {
                 return Appointment::read(text, zone).map(Box::new).map(Self::Appointment);
             }
             Type::File => return File::from_json(&Json::from(text)).map(Box::new).map(Self::File),
         };
-        value.ok_or_else(|| mismatch(&format!("'{text}'"), ty))
+        value.ok_or_else(|| mismatch(&format!("'{}'", cut(text)), ty))
     }
 
     /// Converts a JSON value to type `ty`, see [`Value::from_text`].
@@ -322,11 +326,25 @@ impl<'a> Value<'a> {
             (Json::String(s), Type::Int | Type::Link(_))
                 if s.parse::<i64>().is_ok_and(|v| v.to_string() != *s) =>
             {
-                Err(mismatch(&json.to_string(), ty))
+                Err(mismatch(&cut(&json.to_string()), ty))
             }
             (Json::String(s), _) => Self::from_text(s, ty, zone),
-            _ => Err(mismatch(&json.to_string(), ty)),
+            _ => Err(mismatch(&cut(&json.to_string()), ty)),
         }
+    }
+
+    /// The value of a `json` field, from the text that the client sent for `json`. The text has all
+    /// digits of each number, and `json` has only a float for some of them.
+    pub(crate) fn from_sent(json: &Json, text: &'a str) -> Result<Self, InputError> {
+        if json.is_null() {
+            return Ok(Self::Null);
+        }
+        debug_assert_eq!(serde_json::from_str::<Json>(text).ok().as_ref(), Some(json));
+        // It needs no memory, and a wrong text must not get into the file.
+        serde_json::from_str::<IgnoredAny>(text)
+            .map_err(|_| InputError::new("the text of a json value is not JSON"))?;
+        json_numbers::check(text)?;
+        Ok(Self::Json(Cow::Borrowed(text)))
     }
 
     /// The same as [`Value::write_json`], but decimals and integers are texts. Many programs read
@@ -377,6 +395,8 @@ impl fmt::Display for Value<'_> {
             Self::Null => f.write_str("null"),
             Self::Bool(v) => v.fmt(f),
             Self::Int(v) => v.fmt(f),
+            // Some programs read `-0` as an integer, which has no sign at zero.
+            Self::Float(v) if *v == 0.0 && v.is_sign_negative() => f.write_str("-0.0"),
             Self::Float(v) => v.fmt(f),
             Self::Decimal(v) => v.fmt(f),
             Self::Date(v) => v.fmt(f),
@@ -396,8 +416,11 @@ fn is_exact(number: f64) -> bool {
 }
 
 fn mismatch(found: &str, ty: &Type) -> InputError {
-    let error = InputError::new(format!("{found} is not a valid {ty}"))
-        .public(format!("a value is not a valid {ty}"))
+    // A list of choices can be long.
+    let name = ty.to_string();
+    let name = cut(&name);
+    let error = InputError::new(format!("{found} is not a valid {name}"))
+        .public(format!("a value is not a valid {name}"))
         .code(ErrorCode::InvalidValue);
     match ty {
         Type::Date => error.hint("write a date as 2025-01-31"),
