@@ -172,6 +172,27 @@ test("a query and its suggestions do not stay in memory after the screen", async
   }), [false, "", null, 0]);
 });
 
+test("the result of a query keeps its rows in a low window", async () => {
+  const page = await signIn("anna");
+  await page.run(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "Ask a query").click());
+  await page.wait("#query");
+  await page.type("#query", "orders | take 20");
+  await page.click(".records .main");
+  await page.wait('[aria-label="Result of the query"] .grid-row:not(.waiting)');
+  for (const [width, height] of [[1280, 437], [800, 600], [1280, 300], [1280, 800]]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    const found = await page.run(() => {
+      const [screen, grid] = [".records", ".records > .grid"].map((name) => document.querySelector(name));
+      screen.scrollTop = screen.scrollHeight;
+      const [area, box] = [screen, grid].map((part) => part.getBoundingClientRect());
+      // The head has 38 pixels, and a row has 34.
+      return { hasRows: box.height >= 38 + 3 * 34, isInside: box.bottom <= area.bottom + 1,
+        isWide: screen.scrollWidth > screen.clientWidth };
+    });
+    assert.deepEqual(found, { hasRows: true, isInside: true, isWide: false }, `${width} ${height}`);
+  }
+});
+
 test("a removed choice needs a new one, and nothing changes before the yes", async () => {
   const page = await signIn("anna");
   const made = await write(page, [
