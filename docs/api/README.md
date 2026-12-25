@@ -747,7 +747,7 @@ The [formats of values](#values) are the same.
 | --- | --- | --- |
 | A body | `request_bytes` of `/v1/info`: 4 MiB, or 1 MiB when the server has less than 512 MiB of memory; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
-| An answer | 16 MiB; use an export for more | 422 `result_too_large` |
+| An answer | 16 MiB. Ask for fewer rows or fields, or use [`/v1/export`](#schema-load-and-export) | 422 `result_too_large` |
 | The work of one write | `write_work_bytes` of `/v1/info`: 128 MiB of records that its changes read and write. A record counts each time, also for `expected`, a trigger, a role and the history. No new change starts after 30 s. One change of a very large record is still possible. A load can have 64 bytes more for each byte of its body, and has no limit for the time | 422 `write_too_large`. Nothing is saved. Send fewer changes in one request |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |

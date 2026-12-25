@@ -3,6 +3,9 @@
 December 2026. The question: can the same app run in a browser, without a second user interface? The answer
 is yes, but it is not a small change. This page has what a test build showed.
 
+**This test is about the desktop app.** The web app is another program with its own pages, and it exists: see
+[The web app](web.md).
+
 ## The test
 
 `cargo check --target wasm32-unknown-unknown` for each part:
@@ -21,11 +24,11 @@ The drawing libraries (`eframe`, `wgpu`) support the browser. We did not run the
    Nobody else sees the data, and two persons cannot share it. The encryption is missing or needs another
    library.
 2. **The app in the browser talks to `lobster serve`.** This is what a small business needs: one database in
-   the cloud, and each person opens a web page. The app now reads snapshots directly, so it needs a layer
-   between the views and the data, with one form for a file and one for the server. The server needs a
-   sign-in for persons, because now it has tokens for programs.
+   the cloud, and each person opens a web page. `lobster web` does this now, with accounts for people, but only
+   for a browser on the same computer as the program. The desktop app reads snapshots directly, so it would need
+   a layer between the views and the data.
 
 ## Recommendation
 
-Way 2, after the first release. The layer between the views and the data comes first, because the desktop app can
-then also open a database on a server. No file format changes for it.
+`lobster web` covers way 2 on one computer. A layer between the views and the data would let the desktop app open a
+database on a server too. No file format changes for it.

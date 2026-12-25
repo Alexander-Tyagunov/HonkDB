@@ -43,7 +43,10 @@ collection invoices
 | Required, unique, checks | `required`, `unique`, `unique (a, b)`, `check`; links must exist | | F |
 | Defaults and computed fields | `= value`, `= today()`, `= now()`, `= expression`, `:= expression` | an index on a computed field, and its use over a link | F |
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps, the year in the zone of the database | | F |
-| Files | `file`, stored in the database, at most 25 MB each | search in the content; a preview in the app | F |
+| New fields in a collection that has records | `add_fields`, `lobster field add`, or a yes at an import; with a value for the earlier records | | |
+| Two people change one record | a write with `expected` saves nothing when the record changed | | |
+| A web page for people | `lobster web` with accounts, for browsers on the same computer | | |
+| Files | `file`, stored in the database, at most 25 MB each; a preview of pictures in the web app | search in the content; a preview in the desktop app | F |
 | Trash and restore | an undo of the delete, for 90 days | | |
 | History and audit | who, when, why, before and after; undo; `purge`; `as of` | - | M3 |
 | Triggers | `on insert`, `on update`, `on delete` in the same transaction | | S |
@@ -178,7 +181,8 @@ A record with an automatic number cannot be deleted. It stays with the status `v
 - A query returns the name, the type, the size and the SHA-256, and never the bytes. An export too: only a backup has
   the content.
 - The database does not look in a file. The server sends it as a download and never shows it as a page,
-  so an HTML file cannot run in the browser. The app saves a copy and never opens it.
+  so an HTML file cannot run in the browser. The desktop app saves a copy and never opens it. The
+  [web app](web.md#files-and-pictures) also shows PNG, JPEG, GIF and WebP pictures.
 
 ## Trash, history and audit (M3)
 

@@ -1,10 +1,12 @@
 # Commands
 
-Each command of `lobster`, with its options. `lobster help COMMAND` shows the same on your computer. In the examples,
-`shop.lobster` is the shop that `lobster demo shop.lobster` makes.
+Each command of `lobster`, with its options. `lobster help COMMAND` shows the same on your computer, and
+`lobster --version` shows the version and the commit of the source. In the examples, `shop.lobster` is the shop that
+`lobster demo shop.lobster` makes.
 
 One program at a time can have a database open. While the app, `lobster mcp` or `lobster serve` has it, other commands
-stop with an error. Only the commands for [tokens](#serve-it) also work while the server runs.
+stop with an error. Only the commands for [tokens and accounts](#serve-it) and `lobster web` also work while the server
+runs.
 
 ## Make a database
 
@@ -166,9 +168,18 @@ it.
 | `lobster token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
 | `lobster token list DB` | shows the names, roles and last days, and not the tokens |
 | `lobster token remove DB NAME` | stops a token at the next request |
+| `lobster web DB --socket DIR` | gives people a web page for a database that `lobster serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
+| `lobster web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |
+| `lobster web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |
+| `lobster web-account list DB` | shows the names |
+| `lobster web-account remove DB NAME` | removes the person and the token of this person |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.
+
+`lobster web` works on macOS and Linux. `--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
+turns TLS on for the browser. Do not use it without `--tls-cert` on a computer that other people use. `web-account add`
+takes `--role`, `--days`, and `--from FILE` for a password in a file. [The web app](web.md) describes all of this.
 
 Do not print a token on the screen. [The server](server.md#tokens) shows how to write it to a private file, and
 describes `serve`. [Configuration](configuration.md) has its options and all other settings.
