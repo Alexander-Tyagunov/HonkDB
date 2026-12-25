@@ -148,15 +148,9 @@ impl RenameOptions {
             term::line(format_args!("link fields that get the new name: {links}"))?;
         }
         let notes = ["outside", "older_versions", "reuse_risk"];
-        let notes: Vec<_> = notes.iter().filter_map(|name| tried[*name].as_str()).collect();
-        let text = format!("note: {}", notes.join("\nnote: "));
-        let is_agreed = if self.yes {
-            term::line(format_args!("{text}"))?;
-            true
-        } else {
-            ask(&text, "Rename?", "--yes")?
-        };
-        if !is_agreed {
+        let notes = notes.iter().filter_map(|name| tried[*name].as_str());
+        let notes: Vec<_> = notes.map(|note| format!("note: {note}")).collect();
+        if !agree_to_lines(&notes, self.yes, "Rename?", "--yes")? {
             bail!("nothing was changed");
         }
         send(db, &change, false)?;
@@ -257,15 +251,21 @@ pub fn agree_to_roles(changed: &[RoleChange], has_yes: bool) -> Result<bool> {
     // The database refuses a change after which a role stops working.
     let lines = changed.iter().filter(|role| role.works);
     let lines: Vec<_> = lines.map(|role| format!("with this change, {role}")).collect();
-    if lines.is_empty() {
-        return Ok(true);
+    agree_to_lines(&lines, has_yes, "Continue?", "--roles-can-use")
+}
+
+/// Prints each text on a line of its own, and then asks. There is no question without a text, or when
+/// the person said yes with the option.
+fn agree_to_lines(lines: &[String], has_yes: bool, question: &str, option: &str) -> Result<bool> {
+    let Some((last, others)) = lines.split_last() else { return Ok(true) };
+    for line in others {
+        term::line(format_args!("{line}"))?;
     }
-    let text = lines.join("\n");
     if has_yes {
-        term::line(format_args!("{text}"))?;
+        term::line(format_args!("{last}"))?;
         return Ok(true);
     }
-    ask(&text, "Continue?", "--roles-can-use")
+    ask(last, question, option)
 }
 
 /// Asks a question. The answer is no without a clear yes. A script cannot answer, so it needs the

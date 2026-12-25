@@ -262,7 +262,7 @@ role and the reason in the log, in `lobster check` and in `lobster describe`, an
 Until then, only the owner can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another client gets one error for
 all names, so it cannot make the role work again and cannot find out which name the rule needs. When a change by the owner makes the role work
 again, the dry run names the role. A new field that does this needs a clear yes of the owner in `/v1/write`, in the commands and in the app. The question names the role
-and what it can read and write. **Limit:** `create_collection` in `/v1/write` and `create` in a load do not ask. Only their dry run names the role.
+and what it can read and write. **Limit:** only a new field, an import, and the commands that rename a field or a collection ask. Each other change by the owner, such as a new collection, a computed field, or a rename over the API, doesn't ask. Its dry run in `/v1/write` names the role. The desktop app doesn't name it.
 
 The server looks at the role before it reads the body of a request. For a write with an `Idempotency-Key`, it reads the body only for its hash, so
 that a client can learn that its write is saved. It does so for a role that is gone and for one that does not work.

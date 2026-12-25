@@ -134,6 +134,40 @@ fn a_role_works_again_only_after_a_yes() {
 }
 
 #[test]
+fn each_role_and_each_note_has_its_own_line() {
+    let count = |text: &str, start: &str| text.lines().filter(|l| l.starts_with(start)).count();
+    let phone = add(&["people", "phone", "string"]);
+    let import = ["import", "a.lobster", "more.csv", "--into", "people", "--add-fields"];
+    for (i, args) in [&phone[..], &import].into_iter().enumerate() {
+        let dir = shop(&format!("field-lines-{i}"));
+        fs::write(dir.join("more.csv"), "name,phone\nCy,+46 70\n").unwrap();
+        for name in ["staff", "boss"] {
+            good(&dir, &["role", "a.lobster", name, "read people where name = \"Ann\""]);
+        }
+        break_staff(&dir, "where name", "where phone");
+        let asked = refused(&dir, args);
+        let saved = good(&dir, &[args, &["--roles-can-use"]].concat());
+        for text in [asked, saved] {
+            for name in ["staff", "boss"] {
+                let start = format!("with this change, the role '{name}' works again");
+                assert_eq!(count(&text, &start), 1, "{text}");
+            }
+            assert!(!text.contains("\\u000a"), "{text}");
+        }
+    }
+
+    // The first rename has two notes: the names outside of the file, and the older versions.
+    let dir = shop("field-lines-rename");
+    let rename = ["field", "rename", "a.lobster", "people", "name", "full_name"];
+    let asked = refused(&dir, &rename);
+    let saved = good(&dir, &[&rename[..], &["--yes"]].concat());
+    for text in [asked, saved] {
+        assert_eq!(count(&text, "note: "), 2, "{text}");
+        assert!(!text.contains("\\u000a"), "{text}");
+    }
+}
+
+#[test]
 fn the_owner_renames_a_field_and_a_collection() {
     let dir = shop("field-rename");
     good(&dir, &["role", "a.lobster", "staff", "read people where name = \"Ann\""]);
