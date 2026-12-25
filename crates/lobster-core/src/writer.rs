@@ -12,6 +12,7 @@ use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
+use crate::fill::key_cost;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
 use crate::query::On;
@@ -29,6 +30,9 @@ pub(crate) const COMPACT_INDEXES: bool = true;
 /// The changes of one index that wait for the next write to its tree. More of them need more memory,
 /// and fewer are slower: one write can change many ids of a value.
 const MAX_INDEX_CHANGES: usize = 1 << 16;
+
+/// The bytes of a record in [`Writer::link_targets`], with the free places of the set.
+const LINK_COST: usize = 64;
 
 /// Keys of an index, with `true` to add the key and `false` to remove it.
 pub(crate) type KeyChanges = Vec<(Vec<u8>, bool)>;
@@ -267,7 +271,7 @@ impl<'s> Writer<'s> {
         }
         self.remove_files(&old);
         self.change_groups(c, id, Some(&old), None)?;
-        self.link_targets.insert((c, id));
+        self.note_link(c, id);
         self.fire(c, On::Delete, id, Some(&old), None)
     }
 
@@ -361,9 +365,7 @@ impl<'s> Writer<'s> {
     pub fn commit(mut self) -> Result<()> {
         self.end_change()?;
         self.save_file_uses()?;
-        while let Some((c, f)) = self.index_changes.keys().next().copied() {
-            self.write_index(c, f)?;
-        }
+        self.write_all_indexes()?;
         for (c, next) in std::mem::take(&mut self.next_ids) {
             let key = self.catalog.collections[c].next_id_key();
             self.txn.put(SCHEMA_TREE, key.as_bytes(), &next.to_le_bytes())?;
@@ -393,6 +395,10 @@ impl<'s> Writer<'s> {
         self.check_unique()?;
         self.check_all_conditions()?;
         self.forget_purged()?;
+        if self.change.work.has_memory_limit() {
+            // The pages of these writes count too, and after this change nobody looks at its limit.
+            self.write_all_indexes()?;
+        }
         self.finish_change()?;
         self.check_file_uses()
     }
@@ -421,14 +427,21 @@ impl<'s> Writer<'s> {
         Ok(bytes)
     }
 
+    /// Notes a record that got a new link or went away, for the check at the end.
+    fn note_link(&mut self, c: usize, id: u64) {
+        if self.link_targets.insert((c, id)) {
+            self.change.work.hold(LINK_COST);
+        }
+    }
+
     fn add_to_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
-        let collection = &self.catalog.collections[c];
-        let field = &collection.fields[f];
+        let field = &self.catalog.collections[c].fields[f];
         if !field.indexed {
             return Ok(());
         }
         if let (Type::Link(target), Value::Int(to)) = (&field.ty, value) {
-            self.link_targets.insert((self.catalog.position(target)?, *to as u64));
+            let target = self.catalog.position(target)?;
+            self.note_link(target, *to as u64);
         }
         self.change_index(c, f, keys::index(value, id), true)
     }
@@ -447,9 +460,11 @@ impl<'s> Writer<'s> {
         key: Vec<u8>,
         add: bool,
     ) -> Result<()> {
+        let most = self.change.work.most_keys(MAX_INDEX_CHANGES);
+        self.change.work.hold(key_cost(&key));
         let changes = self.index_changes.entry((c, f)).or_default();
         changes.push((key, add));
-        if changes.len() < MAX_INDEX_CHANGES { Ok(()) } else { self.write_index(c, f) }
+        if changes.len() < most { Ok(()) } else { self.write_index(c, f) }
     }
 
     /// Writes the waiting changes of all indexes of a collection.
@@ -461,7 +476,7 @@ impl<'s> Writer<'s> {
 
     /// Writes the waiting changes of an index into its tree.
     pub(crate) fn write_index(&mut self, c: usize, f: usize) -> Result<()> {
-        let Some(mut changes) = self.index_changes.remove(&(c, f)) else { return Ok(()) };
+        let Some(mut changes) = self.take_keys(c, f) else { return Ok(()) };
         if COMPACT_INDEXES {
             match self.txn.use_feature(Feature::CompactIndexes) {
                 // An old file keeps its format until an upgrade.
@@ -472,7 +487,18 @@ impl<'s> Writer<'s> {
         let tree = self.catalog.collections[c].index_tree(f);
         self.txn.change_ids(&tree, &mut changes)?;
         let unique = self.catalog.collections[c].is_unique(f);
-        if unique { self.note_repeated(c, f, &changes) } else { Ok(()) }
+        if unique {
+            self.note_repeated(c, f, &changes)?;
+        }
+        self.check_memory()
+    }
+
+    /// Writes the waiting changes of all indexes.
+    fn write_all_indexes(&mut self) -> Result<()> {
+        while let Some((c, f)) = self.index_changes.keys().next().copied() {
+            self.write_index(c, f)?;
+        }
+        Ok(())
     }
 }
 

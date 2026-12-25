@@ -9,8 +9,14 @@ use crate::{Collection, Result, keys};
 
 /// The bytes for the keys of one part. The tree gets them in their order, so more of them are faster.
 const MAX_PART: usize = if cfg!(test) { 2_000 } else { 16 << 20 };
-/// The bytes that a key needs in the memory, more than its own.
-const KEY_COST: usize = 48;
+/// The bytes that a key needs in the memory, more than its own: two places in a list that grows to
+/// the double, one half in the sort, and the rest of its allocation.
+const KEY_COST: usize = 96;
+
+/// The memory of a key that waits for a write of its index.
+pub(crate) fn key_cost(key: &[u8]) -> usize {
+    key.len() + KEY_COST
+}
 
 /// The keys of one part, and the first key of the next one.
 type Part = (KeyChanges, Option<Vec<u8>>);
@@ -50,6 +56,7 @@ impl Writer<'_> {
         let records = self.txn.tree(&collection.records_tree())?;
         let mut range = records.range(start, None, Direction::Forward)?;
         let (mut entries, mut used) = (Vec::new(), 0);
+        let most = self.change.work.part(MAX_PART);
         while let Some(entry) = range.next_entry()? {
             let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
             let bytes = entry.value()?;
@@ -58,9 +65,11 @@ impl Writer<'_> {
             let len = new.as_ref().map_or(0, Vec::len);
             self.change.work.step(bytes.len() + len)?;
             let Some(new) = new else { continue };
+            let cost = key_cost(&new);
             entries.push((new, true));
-            used += len + KEY_COST;
-            if used >= MAX_PART {
+            self.change.work.hold(cost);
+            used += cost;
+            if used >= most {
                 let next = id.checked_add(1).map(|id| keys::record(id).to_vec());
                 return Ok((entries, next));
             }
@@ -70,7 +79,7 @@ impl Writer<'_> {
 
     /// Removes all entries of an index, also the ones that wait for a write.
     pub(crate) fn clear_index(&mut self, c: usize, slot: usize) -> Result<()> {
-        self.index_changes.remove(&(c, slot));
+        self.take_keys(c, slot);
         loop {
             let entries = self.first_keys(c, slot)?;
             if entries.is_empty() {
@@ -81,17 +90,26 @@ impl Writer<'_> {
         }
     }
 
+    /// Takes the waiting changes of an index out of the list.
+    pub(crate) fn take_keys(&mut self, c: usize, slot: usize) -> Option<KeyChanges> {
+        let changes = self.index_changes.remove(&(c, slot))?;
+        self.change.work.release(changes.iter().map(|(key, _)| key_cost(key)).sum());
+        Some(changes)
+    }
+
     /// The first keys of an index, to remove them.
     fn first_keys(&self, c: usize, slot: usize) -> Result<KeyChanges> {
         let tree = self.txn.tree(&self.catalog.collections[c].index_tree(slot))?;
         let mut range = tree.range(&[], None, Direction::Forward)?;
         let (mut entries, mut used) = (Vec::new(), 0);
-        while used < MAX_PART
+        let most = self.change.work.part(MAX_PART).max(1);
+        while used < most
             && let Some(entry) = range.next_entry()?
         {
             let key = entry.key();
             self.change.work.step(key.len())?;
-            used += key.len() + KEY_COST;
+            self.change.work.hold(key_cost(key));
+            used += key_cost(key);
             entries.push((key.to_vec(), false));
         }
         Ok(entries)
@@ -105,7 +123,7 @@ mod tests {
     use crate::test_dir::TestDir;
     use crate::{Database, Field, QueryOptions, Replace, Type, Value};
 
-    /// One part has about 30 keys here, so the indexes below need many parts.
+    /// One part has about 20 keys here, so the indexes below need many parts.
     #[test]
     fn an_index_of_many_parts_has_each_record_one_time() {
         let dir = TestDir::new("fill-parts");
@@ -148,6 +166,33 @@ mod tests {
 
         db.change(|w| w.set_unique_together("a", Vec::new())).unwrap();
         db.check().unwrap();
+    }
+
+    /// The change looks at its limit after each part, so it needs only a little more.
+    #[test]
+    fn an_index_over_the_limit_needs_little_memory() {
+        const LIMIT: usize = 1 << 20;
+        let dir = TestDir::new("fill-memory");
+        let db = Database::create(dir.join("a.lobster")).unwrap();
+        db.change(|w| {
+            w.create_collection("a", vec![Field::new("name", Type::String)])?;
+            for n in 0..20_000 {
+                let name = format!("{:090}", n * 7919 % 20_000);
+                w.insert("a", None, &[Value::Str(name.into())])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let mut writer = db.write().unwrap();
+        writer.limit_memory(LIMIT as u64);
+        let error = writer.create_index("a", "name").unwrap_err().to_string();
+        assert!(error.contains("more than 1 MiB of memory"), "{error}");
+        let memory = writer.txn.memory();
+        assert!((LIMIT / 2..LIMIT / 4 * 5).contains(&memory), "{memory}");
+        // Nothing waits for a write any more.
+        assert!(writer.index_changes.is_empty());
+        drop(writer);
+        assert_eq!(db.write().unwrap().txn.memory(), 0);
     }
 
     /// The first parts of the index are in the transaction when the long text comes.

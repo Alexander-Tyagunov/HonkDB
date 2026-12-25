@@ -248,6 +248,8 @@ fn media_type_of(name: &str) -> &'static str {
 
 /// For each content: how much the number of its uses changes in the transaction.
 pub(crate) type FileUses = BTreeMap<Hash, i64>;
+/// The bytes of a content in the lists of the change and of the transaction.
+const USE_COST: usize = 160;
 
 /// The number of uses, and the size of the content.
 fn read_uses(bytes: &[u8]) -> Result<(u64, u64)> {
@@ -308,15 +310,22 @@ impl Writer<'_> {
                     return Err(InputError::new(error).into());
                 }
             }
-            *self.change_files.entry(file.hash).or_default() += 1;
+            self.count_use(file.hash, 1);
         }
         Ok(())
     }
 
     pub(crate) fn remove_files(&mut self, values: &[Value<'_>]) {
         for file in files(values) {
-            *self.change_files.entry(file.hash).or_default() -= 1;
+            self.count_use(file.hash, -1);
         }
+    }
+
+    fn count_use(&mut self, hash: Hash, change: i64) {
+        if !self.change_files.contains_key(&hash) {
+            self.change.work.hold(USE_COST);
+        }
+        *self.change_files.entry(hash).or_default() += change;
     }
 
     /// Checks the uses at the end of one change. In a damaged file a number can be wrong, and an

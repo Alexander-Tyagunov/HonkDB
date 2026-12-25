@@ -287,6 +287,7 @@ impl Writer<'_> {
                 for record in records.iter().filter(|record| record.has_new_name) {
                     let before = self.load(c, record.id)?;
                     self.keep(c, record.id, Some(&before), false)?;
+                    self.check_memory()?;
                 }
                 next = rest;
             }
@@ -388,7 +389,7 @@ impl Writer<'_> {
         if new[..] != old[..] {
             self.txn.put(&tree, &keys::record(id), &new)?;
         }
-        Ok(())
+        self.check_memory()
     }
 }
 

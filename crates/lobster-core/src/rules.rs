@@ -8,6 +8,7 @@ use serde_json::Value as Json;
 use crate::choice::quoted;
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
+use crate::fill::key_cost;
 use crate::record::Reader;
 use crate::writer::Writer;
 use crate::{Collection, Field, Result, Timestamp, Type, Value, Zone, keys};
@@ -304,8 +305,8 @@ impl Writer<'_> {
         for (entry, _) in changes.iter().filter(|(_, add)| *add) {
             self.change.work.tick()?;
             let (value, _) = entry.split_last_chunk::<8>().ok_or_else(damaged_schema)?;
-            if self.two_with(c, f, value)?.is_some() {
-                self.doubts.insert((c, f, value.to_vec()));
+            if self.two_with(c, f, value)?.is_some() && self.doubts.insert((c, f, value.to_vec())) {
+                self.change.work.hold(key_cost(value));
             }
         }
         if self.doubts.len() > MAX_DOUBTS {
@@ -323,6 +324,7 @@ impl Writer<'_> {
             }
         }
         for (c, f, value) in std::mem::take(&mut self.doubts) {
+            self.change.work.release(key_cost(&value));
             self.change.work.tick()?;
             let collection = &self.catalog.collections[c];
             // A later change can remove the rule.

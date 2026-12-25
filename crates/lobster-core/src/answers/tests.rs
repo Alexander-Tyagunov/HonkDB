@@ -252,6 +252,37 @@ fn a_purge_leaves_no_id_in_an_answer() {
     }
 }
 
+/// A purge changes the answers in parts. One part has only a few answers here.
+#[test]
+fn a_purge_finds_its_id_in_many_answers() {
+    const CLIENTS: u8 = 60;
+    let db = database(&Disk::default());
+    db.change(|writer| writer.insert_json("items", &serde_json::Map::new())).unwrap();
+    db.change(|writer| {
+        for client in 0..CLIENTS {
+            let mut answer = SavedAnswer::default();
+            // Each third answer does not have the record.
+            if client % 3 > 0 {
+                writer.add_to_answer(&mut answer, "items", 1)?;
+            }
+            let id = writer.insert_json("items", &serde_json::Map::new())?;
+            writer.add_to_answer(&mut answer, "items", id)?;
+            writer.keep_answer(&key(client, 1), at(0), answer)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    db.change(|writer| writer.purge("items", 1)).unwrap();
+    assert_eq!(answers(&db), u64::from(CLIENTS));
+    for client in 0..CLIENTS {
+        let known = db.read().unwrap().known(&key(client, 1), at(0)).unwrap();
+        let Known::Saved(answer) = known else { panic!("{known:?}") };
+        let own = u64::from(client) + 2;
+        let expected = if client % 3 > 0 { vec![0, own] } else { vec![own] };
+        assert_eq!(answer.ids(), expected, "{client}");
+    }
+}
+
 /// The answer is in the file after the purge, and it must not have the id either.
 #[test]
 fn a_change_can_purge_its_own_new_records() {

@@ -15,8 +15,10 @@ use crate::{Result, Writer, keys};
 
 /// One commit removes at most this many old states, so a commit stays fast.
 const MAX_EXPIRED: usize = 1000;
-/// The bytes that a record needs in the list of an undo.
-const LIST_COST: usize = 64;
+/// The bytes that a record needs in the list of an undo, and in the ones that a dry run makes from it.
+const LIST_COST: usize = 160;
+/// The bytes of a number in a list that grows to the double.
+const NUMBER_COST: usize = 24;
 
 impl Writer<'_> {
     /// Removes some of the changes that are too old.
@@ -77,7 +79,9 @@ impl Writer<'_> {
         self.change.runs.clear();
         let all = two(0, 0)..two(u64::MAX, u64::MAX);
         for c in 0..self.catalog.collections.len() {
-            while self.remove_states(c, &all, 10_000)? > 0 {}
+            while self.remove_states(c, &all, MAX_EXPIRED)? > 0 {
+                self.check_memory()?;
+            }
         }
         loop {
             let changes = self.txn.tree(CHANGES_TREE)?;
@@ -86,6 +90,7 @@ impl Writer<'_> {
             self.change.work.step(entry.key().len())?;
             let number = decode_number(entry.key())?;
             self.txn.delete(CHANGES_TREE, &number.to_be_bytes())?;
+            self.check_memory()?;
         }
         // The numbers go on, so a number never means two changes.
         let mut log = self.log()?;
@@ -133,6 +138,7 @@ impl Writer<'_> {
                         self.change.work.step(LIST_COST)?;
                     }
                     self.take_back(c, id, &before)?;
+                    self.hold(LIST_COST + name.len())?;
                     changed.push((name.clone(), id));
                 }
                 let Some(next) = first.checked_add(1) else { break };
@@ -232,6 +238,7 @@ impl Writer<'_> {
         let mut range = index.range(&of_record.start, Some(&of_record.end), Direction::Forward)?;
         while let Some(entry) = range.next_entry()? {
             self.change.work.tick()?;
+            self.hold(NUMBER_COST)?;
             numbers.push(parts(entry.key())?.1);
         }
         if !exists && numbers.is_empty() {
@@ -248,6 +255,7 @@ impl Writer<'_> {
                 self.remove_files(&files);
             }
             self.txn.put(&tree, &key, &[PURGED])?;
+            self.check_memory()?;
         }
         // The end of the change removes the id from the saved answers.
         self.change.purged.insert((self.catalog.collections[c].number, id));

@@ -34,6 +34,12 @@ const MAX_REMOVED: usize = 8;
 /// The most new ids in one answer. A longer list in a file is damage.
 const MAX_IDS: u64 = 1 << 20;
 
+/// The bytes of the answers that [`Writer::forget_purged`] changes at a time.
+const MAX_PART: usize = if cfg!(test) { 200 } else { 4 << 20 };
+
+/// The keys and the values of some answers, and the start of the next part.
+type Part = (Vec<(Vec<u8>, Vec<u8>)>, Option<Vec<u8>>);
+
 /// A write that a client can repeat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestKey {
@@ -340,21 +346,43 @@ impl Writer<'_> {
         if purged.is_empty() {
             return Ok(());
         }
-        let mut changed = Vec::new();
+        let mut next = Some(Vec::new());
+        while let Some(start) = next {
+            let (changed, rest) = self.without_ids(&purged, &start)?;
+            for (place, bytes) in changed {
+                self.txn.put(ANSWERS_TREE, &place, &bytes)?;
+                self.check_memory()?;
+            }
+            next = rest;
+        }
+        Ok(())
+    }
+
+    /// Reads the answers from the key `start` on, and removes these records from them. Returns the
+    /// answers that are different now, and the start of the next part. A part has a fixed size, so the
+    /// answers are never all in the memory.
+    fn without_ids(&self, purged: &BTreeSet<(u32, u64)>, start: &[u8]) -> Result<Part> {
         let answers = self.txn.tree(ANSWERS_TREE)?;
-        let mut range = answers.range(&[], None, Direction::Forward)?;
+        let mut range = answers.range(start, None, Direction::Forward)?;
+        let (mut changed, mut used) = (Vec::new(), 0);
+        let most = self.change.work.part(MAX_PART);
         while let Some(found) = range.next_entry()? {
             self.change.work.tick()?;
             let mut entry = Entry::read(&found.value()?)?;
-            if entry.answer.has_one_of(&purged) {
-                entry.answer.keep_only(|of, id| Ok(!purged.contains(&(of, id))))?;
-                changed.push((found.key().to_vec(), entry.write()?));
+            if !entry.answer.has_one_of(purged) {
+                continue;
+            }
+            entry.answer.keep_only(|of, id| Ok(!purged.contains(&(of, id))))?;
+            let (place, bytes) = (found.key().to_vec(), entry.write()?);
+            used += place.len() + bytes.len();
+            // The first key after this one.
+            let next = [&place[..], &[0]].concat();
+            changed.push((place, bytes));
+            if used >= most {
+                return Ok((changed, Some(next)));
             }
         }
-        for (place, bytes) in changed {
-            self.txn.put(ANSWERS_TREE, &place, &bytes)?;
-        }
-        Ok(())
+        Ok((changed, None))
     }
 }
 

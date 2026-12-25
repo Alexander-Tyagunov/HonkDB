@@ -116,6 +116,10 @@ fn many_links_to_one_large_record_stop_at_the_end() {
 
 type Change = Arc<dyn Fn(&mut Writer<'_>) -> Result<()> + Send + Sync>;
 
+fn change(run: impl Fn(&mut Writer<'_>) -> Result<()> + Send + Sync + 'static) -> Change {
+    Arc::new(run)
+}
+
 /// Eight papers with a text of 512 KiB, and one change that touched all of them. Returns its number.
 fn papers(name: &str) -> (TestDb, u64) {
     let test = TestDb::new(name);
@@ -150,9 +154,6 @@ fn papers(name: &str) -> (TestDb, u64) {
 
 /// The changes that read or write all papers.
 fn large_changes(number: u64) -> Vec<(&'static str, Change)> {
-    fn change(run: impl Fn(&mut Writer<'_>) -> Result<()> + Send + Sync + 'static) -> Change {
-        Arc::new(run)
-    }
     let kinds: Vec<_> = (0..8).map(|i| format!("k{i}")).collect();
     let required = Rules { required: true, ..Rules::default() };
     let unique = Rules { unique: true, ..Rules::default() };
@@ -199,13 +200,98 @@ fn a_change_of_all_records_stops_at_the_limit_and_saves_nothing() {
     test.db.check().unwrap();
 }
 
+/// Many small records need little work, but a list of them, or their new pages, can need much memory.
+#[test]
+fn a_change_of_many_small_records_stops_at_the_limit_for_the_memory() {
+    const COUNT: usize = 20_000;
+    let test = TestDb::new("work-memory");
+    test.db
+        .change(|w| {
+            w.set_history(Some(History { days: None }))?;
+            let types = [("name", Type::String), ("kind", Type::String), ("n", Type::Int)];
+            let fields = types.map(|(name, ty)| Field::new(name, ty));
+            w.create_collection("items", fields.to_vec())
+        })
+        .unwrap();
+    test.db
+        .change(|w| {
+            (0..COUNT).try_for_each(|n| {
+                let name = format!("{:040}", n * 7919 % COUNT);
+                let item = json!({ "name": name, "kind": format!("k{}", n % 3), "n": n });
+                w.insert_json("items", item.as_object().unwrap()).map(drop)
+            })
+        })
+        .unwrap();
+    let number = test.db.read().unwrap().changes(None, 1).unwrap()[0].number;
+    let kinds: Vec<_> = (0..3).map(|i| format!("k{i}")).collect();
+    let pair = vec!["name".to_owned(), "n".to_owned()];
+    let unique = Rules { unique: true, ..Rules::default() };
+    let changes = [
+        ("index", change(|w| w.create_index("items", "name"))),
+        ("unique", change(move |w| w.set_rules("items", "name", unique.clone()))),
+        ("together", change(move |w| w.set_unique_together("items", vec![pair.clone()]))),
+        ("choices", change(move |w| w.set_choices("items", "kind", &kinds, &Replace::new()))),
+        ("undo", change(move |w| w.undo(number).map(drop))),
+    ];
+    let schema = || test.db.read().unwrap().catalog().collections.clone();
+    let before = schema();
+    for (name, change) in changes {
+        let limited = |max: u64, w: &mut Writer<'_>| {
+            w.limit_memory(max);
+            change(w)
+        };
+        for error in [
+            test.db.change_alone(|w| limited(MIB / 2, w)).expect_err(name),
+            test.db.dry_run(|_, w| limited(MIB / 2, w)).expect_err(name),
+        ] {
+            assert!(error.to_string().contains("of memory"), "{name}: {error}");
+            assert_eq!(code(error), ErrorCode::WriteTooLarge, "{name}");
+        }
+        assert_eq!(schema(), before, "{name}");
+        assert_eq!(test.rows("items | agg count()"), format!("[[{COUNT}]]"), "{name}");
+        test.db.dry_run(|_, w| limited(64 * MIB, w)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    // Nothing of the changes stays in the memory, so the next one has all of it.
+    test.db
+        .change_alone(|w| {
+            w.limit_memory(MIB / 2);
+            w.insert_json("items", json!({ "n": 1 }).as_object().unwrap())
+        })
+        .unwrap();
+    test.db.check().unwrap();
+}
+
+/// The earlier runs of a change count too, so a change that runs again gets no new time.
+#[test]
+fn all_runs_of_a_change_have_one_limit_for_the_time() {
+    let test = TestDb::new("work-runs");
+    let add = |w: &mut Writer<'_>| {
+        w.create_collection("items", vec![Field::new("n", Type::Int)])?;
+        (0..1000).try_for_each(|n| {
+            w.insert_json("items", json!({ "n": n }).as_object().unwrap()).map(drop)
+        })
+    };
+    test.db.change(add).unwrap();
+    let index = |spent: u64| {
+        test.db.dry_run(|_, w| {
+            w.limit_time(Duration::from_secs(spent), Duration::from_secs(1000));
+            w.create_index("items", "n")
+        })
+    };
+    index(0).unwrap();
+    index(500).unwrap();
+    for spent in [1000, 1001] {
+        let error = index(spent).unwrap_err();
+        // The error has the limit, and not the rest of it.
+        assert!(error.to_string().contains("1000s"), "{error}");
+        assert_eq!(code(error), ErrorCode::WriteTooLarge);
+    }
+}
+
 /// A check and a computed field use only the fields of their own record, the types of these fields and
 /// the time zone. Only a change of one of these reads all records again at its end.
 #[test]
 fn the_records_are_read_again_only_when_a_formula_can_have_another_value() {
-    fn change(run: impl Fn(&mut Writer<'_>) -> Result<()> + Send + Sync + 'static) -> Change {
-        Arc::new(run)
-    }
     let (test, _) = papers("work-again");
     let others = |w: &mut Writer<'_>| {
         let fields = [("name", Type::String), ("total", Type::Decimal)];
