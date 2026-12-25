@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::anyhow;
-use lobster_core::{InputError, Type, Value, Zone};
+use lobster_core::{ErrorCode, InputError, Type, Value, Zone};
 use lobster_plot::cloud::{self, Data, Picture};
 use lobster_plot::{
     Kind, LinkNames, MAX_FILE, Measure, Numbers, Shape, Source, cloud_data, short_name, solid_data,
@@ -43,10 +43,20 @@ fn too_large(error: &InputError) -> Trouble {
     Trouble::Refused(Costly(error.to_string()).into())
 }
 
+/// A view of single records must have all of them.
+pub(super) fn check_all(is_truncated: bool) -> Result<(), InputError> {
+    if !is_truncated {
+        return Ok(());
+    }
+    let text =
+        format!("there are more than {MOST_RECORDS} records. A frame never shows a part of them");
+    Err(InputError::new(text).code(ErrorCode::QueryTooLarge))
+}
+
 fn trouble(failed: Failed<Trouble>) -> Trouble {
     match failed {
         Failed::Asked(trouble) => trouble,
-        Failed::Refused(error) => refused(error),
+        Failed::Refused(error) => Trouble::of_input(error),
         Failed::Broken(error) => Trouble::Refused(error),
     }
 }
@@ -145,11 +155,7 @@ impl Finished {
                 let (title, color, zone) = (title.to_owned(), color.map(str::to_owned), known.zone);
                 // The rows go away with this work.
                 let work = move || {
-                    if answer.stats.truncated {
-                        return Err(Trouble::Refused(anyhow!(
-                            "there are more than {MOST_RECORDS} records. A frame never shows a part of them"
-                        )));
-                    }
+                    check_all(answer.stats.truncated).map_err(Trouble::of_input)?;
                     let color = color.as_deref();
                     cloud::check_columns(&answer.columns, color).map_err(refused)?;
                     let text = |value: &Value<'_>| text(value, zone);

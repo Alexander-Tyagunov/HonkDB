@@ -1,6 +1,6 @@
 //! The finished numbers of a plot.
 
-use lobster_core::{Date, InputError, QueryResult, Type, Value};
+use lobster_core::{Date, ErrorCode, InputError, QueryResult, Type, Value};
 
 use crate::amount::numbers_too_large;
 use crate::cloud::MAX_NUMBER;
@@ -173,6 +173,7 @@ fn finish(
     check(plot, fields)?;
     if answer.stats.truncated || answer.rows.len() > MAX_ROWS {
         return Err(InputError::new("there are too many groups for a complete plot")
+            .code(ErrorCode::QueryTooLarge)
             .hint("select larger groups, or filter the records first"));
     }
     let names = Names::of(plot, fields)?;
@@ -417,6 +418,7 @@ fn groups(
     }
     if lines.len() > MAX_GROUPS {
         return Err(InputError::new(format!("there are {of} groups, and {MAX_GROUPS} fit"))
+            .code(ErrorCode::QueryTooLarge)
             .hint("set a limit, select larger groups, or filter the records"));
     }
     if plot.kind == Kind::Progression {
@@ -513,7 +515,9 @@ fn without_gaps(
             label(first),
             label(last)
         );
-        return Err(InputError::new(text).hint("select larger groups, or filter the dates"));
+        return Err(InputError::new(text)
+            .code(ErrorCode::QueryTooLarge)
+            .hint("select larger groups, or filter the dates"));
     }
     let mut all = Vec::with_capacity(count + 1);
     for place in first..=last {

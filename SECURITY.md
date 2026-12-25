@@ -333,7 +333,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   results of all frames have at most 512 MiB together, with their names and numbers.
 - **A frame that cannot read asks the database less and less.** After a failure that was much work it pauses for 5 seconds,
   and after each further one two times as long, up to 5 minutes. Such a failure is a time limit, a query that needs too
-  much time or memory, no memory for an answer that is there, or a result that is too large. After all others, for example
+  much time or memory, no memory for an answer that is there, or a result with too much data. After all others, for example
   when the database server is away, a pause is at most 30 seconds. They do not make the long pause short again: only a
   result or a new publishing does. A reader who loads the page again and again, or leaves during a reading, changes nothing.
 - **At most two frames read the database at one time.** The others wait in a row, each with one place, also when it has many

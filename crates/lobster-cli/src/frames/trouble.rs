@@ -4,7 +4,7 @@ use std::{fmt, io};
 
 use anyhow::anyhow;
 use hyper::StatusCode;
-use lobster_core::ErrorCode;
+use lobster_core::{ErrorCode, InputError};
 use serde_json::Value as Json;
 
 use super::pause::Cost;
@@ -37,6 +37,13 @@ impl Trouble {
         if error.is::<Costly>() { Cost::Large } else { Cost::Small }
     }
 
+    /// The data does not fit the frame. When there is too much of it, the program knows this only
+    /// after the complete reading.
+    pub fn of_input(error: InputError) -> Self {
+        let is_costly = error.code == ErrorCode::QueryTooLarge;
+        Self::Refused(if is_costly { Costly(error.to_string()).into() } else { error.into() })
+    }
+
     /// An answer of the database server that has no data.
     pub fn of_answer(status: StatusCode, body: &[u8]) -> Self {
         if [StatusCode::TOO_MANY_REQUESTS, StatusCode::SERVICE_UNAVAILABLE].contains(&status) {
@@ -64,8 +71,11 @@ pub fn is_silence(error: &anyhow::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use lobster_core::{Catalog, QueryResult, Stats};
+    use lobster_plot::{Fields, Kind, Plot, Source};
     use serde_json::json;
 
+    use super::super::drawn::check_all;
     use super::*;
 
     #[test]
@@ -92,5 +102,27 @@ mod tests {
         }
         let trouble = Trouble::of_answer(StatusCode::UNPROCESSABLE_ENTITY, b"no JSON");
         assert_eq!(trouble.cost(), Cost::Small);
+    }
+
+    #[test]
+    fn too_many_records_and_too_many_rows_are_costly() {
+        let records = check_all(true).expect_err("not all records are there");
+        assert!(check_all(false).is_ok());
+
+        let stats = Stats { truncated: true, ..Stats::default() };
+        let answer = QueryResult { columns: Vec::new(), rows: Vec::new(), stats, versions: None };
+        let plot = Plot::new(Source::Query("orders".to_owned()), Kind::Number);
+        let catalog = Catalog::default();
+        let fields = Fields::of_query(&catalog, Vec::new());
+        let rows = lobster_plot::shape_of_large_groups(&plot, &fields, None, &answer);
+        let rows = rows.expect_err("not all rows are there");
+        for (error, start) in [(records, "there are more than"), (rows, "there are too many")] {
+            let trouble = Trouble::of_input(error);
+            assert_eq!(trouble.cost(), Cost::Large, "{start}");
+            assert!(
+                matches!(trouble, Trouble::Refused(error) if error.to_string().starts_with(start))
+            );
+        }
+        assert_eq!(Trouble::of_input(InputError::new("no such field")).cost(), Cost::Small);
     }
 }
