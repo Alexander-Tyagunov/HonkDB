@@ -226,3 +226,20 @@ fn a_number_in_a_query_becomes_the_nearest_float() {
         assert_eq!(found, [Value::Int(i as i64 + 1)], "{text}");
     }
 }
+
+#[test]
+fn a_sum_that_is_too_large_is_an_error() {
+    let test = TestDb::new("float-sums");
+    let mut w = test.db.write().unwrap();
+    w.create_collection("parts", vec![Field::new("n", Type::Float)]).unwrap();
+    for number in ["1e308", "1e308", "5.0"] {
+        w.insert_json("parts", &object(&format!(r#"{{"n":{number}}}"#))).unwrap();
+    }
+    w.commit().unwrap();
+    for query in ["agg sum(n)", "agg avg(n)", "group g = id > 0 | agg sum(n)"] {
+        let error = test.error(&format!("parts | {query}"));
+        assert!(error.contains("too large"), "{query}: {error}");
+    }
+    let sum = ids(&test, "parts | where id > 1 | agg sum(n)", Params::default());
+    assert_eq!(float(&sum[0]), 1e308);
+}

@@ -45,6 +45,7 @@ Corrected:
   most 1,000 digits and an exponent from -400 to 400. Others get `400 invalid_value`, because some programs cannot read them.
 - A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
   neighbour of it, and find nothing.
+- `sum` and `avg` of a `float` give an error when the sum is too large. Before, the sum started again at the next record, or was 0.
 - The negative zero of a `float` is `-0.0` in an answer and an export. Before, it was `-0`, and a JSON parser such as the one of Python read that as the
   integer 0.
 - The `version` of `/v1/schema` for a token with a role of the database also changes when the rule of this role changes. It is another one after each
