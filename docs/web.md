@@ -89,6 +89,35 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
 can set a `json` field only in a new record.
 
+### Files and pictures
+
+Open a record to see its files. **Preview** shows a picture, and **Download** saves the file on your computer. With an account
+that can write, you can also add, replace and remove a file. A file can have 25 MiB. For a new record, select the files
+in the form: the page saves the record first, and then uploads the files. When a file is not saved, the page says so, and the
+record stays.
+
+**A preview needs your click**, and works for PNG, JPEG, GIF and WebP. The server looks at the content, and not at the name. You can
+only download all other files, and also:
+
+- pictures that move, and damaged pictures,
+- pictures with more than 50,000,000 pixels, or with a side above 16,384 pixels.
+
+The browser reads the picture, so keep your browser up to date. The preview goes away when you close the record, leave the tab
+or sign out.
+
+**A photo can contain the place where it was made.** Before an upload, the page looks for a place in the EXIF and XMP data
+of JPEG, PNG and WebP files, and warns you when it finds one. It does not remove the place, and it does not look at other data or
+at other kinds of files, such as HEIC, TIFF and PDF. So a file without a warning can still have a place. Everybody who can read the
+record can download the complete file.
+
+**Two people can change the same file.** Directly before a change, the server compares the name, type and size of the file with those on
+your page. When one of them is different, it saves nothing. It does not notice:
+
+- a new file with the same name, type and size,
+- a change that somebody saves at the same moment as you.
+
+When your database has a history, it keeps the earlier file.
+
 ### Import a file
 
 1. Select a file, or drop it on the page. It can have 64 MiB.
@@ -187,7 +216,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,owners,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,owners,records,edit,files,pictures,place,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

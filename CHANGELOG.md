@@ -17,6 +17,12 @@ New in the server, see [the API](docs/api/README.md):
   header. When the value in the answer is missing or wrong, the result is unknown, whatever the version is. `request_check` in `/v1/info` is only
   information.
 
+New in the web app, see [the guide](docs/web.md#files-and-pictures):
+
+- A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
+- Before an upload, the page warns when it finds a place in a photo.
+- A record of a collection with only `json` and `file` fields can be deleted.
+
 New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.

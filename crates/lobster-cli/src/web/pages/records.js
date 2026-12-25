@@ -7,6 +7,7 @@ import { Rows } from "./rows.js";
 import { changesOf } from "./history.js";
 import { askExport } from "./export.js";
 import { Editor } from "./edit.js";
+import { FileField } from "./file.js";
 import { canMake } from "./collection.js";
 import { askFields, changeable } from "./fields.js";
 import { linkedFrom } from "./links.js";
@@ -183,8 +184,14 @@ export class Records {
     if (!requests) return;
     this.shown = id;
     const open = (collection, other) => this.go.record(collection, other);
-    const close = button({ name: "close", title: "Close" }, () => this.close());
+    const close = button({ name: "close", title: "Close" }, async () => {
+      // The upload of a file can still wait for its answer.
+      if (await mayLeave()) this.close();
+    });
     const title = make("h2", { textContent: `${this.collection} ${id}` });
+    const canWrite = this.schema.canWrite(this.collection);
+    const file = (name, value) => new FileField({ collection: this.collection, id: String(id), field: name }, value,
+      canWrite, requests, () => this.#again(id, name)).element;
     const head = make("header", {}, title, close);
     let content;
     try {
@@ -194,14 +201,15 @@ export class Records {
       const [row] = answer.rows;
       const types = columnsOf(answer);
       content = row
-        ? make("dl", {}, ...columns.flatMap((column, i) => field(column, types[i].type, row)))
+        ? make("dl", {}, ...columns.flatMap((column, i) => (types[i].type === "file"
+          ? [nameOf(column, "file"), make("dd", {}, file(column.name, row[i]))] : field(column, types[i].type, row))))
         : make("p", { textContent: "This record does not exist, or your role does not show it." });
     } catch (error) {
       content = make("p", { className: "problem" });
       showError(content, error);
     }
     if (requests.signal.aborted) return;
-    if (content.matches("dl") && this.schema.canWrite(this.collection)) {
+    if (content.matches("dl") && canWrite) {
       title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id)));
     }
     this.panel.replaceChildren(head, content);
@@ -215,6 +223,15 @@ export class Records {
       if (this.shown === id) await this.open(id);
     }, requests).catch(() => null);
     if (changes && !requests.signal.aborted) this.panel.append(changes);
+  }
+
+  /** Loads the list and the open record after a change of the file in the field `name`. */
+  async #again(id, name) {
+    await this.go.changed();
+    if (this.shown !== id) return;
+    await this.open(id);
+    // The button that had the focus is gone.
+    if (this.shown === id) this.panel.querySelector(`.file[aria-label="${CSS.escape(name)}"] button`)?.focus();
   }
 
   /** Ends what the panel shows or waits for. Returns nothing when the whole screen is gone. */
@@ -273,10 +290,12 @@ export class Records {
   }
 }
 
+const nameOf = (column, type) => make("dt", { title: type }, icon(typeIcon(type)), column.name);
+
 /** The name and the value of one field in the panel. */
 function field(column, type, row) {
   const text = column.text(row);
-  const name = make("dt", { title: type }, icon(typeIcon(type)), column.name);
+  const name = nameOf(column, type);
   if (!text) return [name, make("dd", { className: "note", textContent: "empty" })];
   if (!column.onLink) return [name, make("dd", { textContent: text })];
   const link = make("button", { type: "button", className: "link", textContent: text });
