@@ -163,7 +163,7 @@ test("a save without an answer says that the data can be there", async () => {
   await page.click("#import-save");
   await page.wait("#lost");
   assert.match(await page.text("#lost"), /The last change did not get an answer/);
-  assert.match(await page.text("#unsaved"), /The import of customers.csv/);
+  assert.match(await page.text("#unanswered"), /The import of customers.csv/);
 });
 
 /** Opens the question before the save, and answers the save in place of the server. Without an answer, it
@@ -213,7 +213,7 @@ test("WEB-09: the end of a session during a save says that a part can be saved",
   await expect(page, () => window.saves, 1);
   await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
   await page.wait("#name");
-  assert.match(await page.text("#error"), /The import of customers.csv \(its save had no answer yet, so all or a part of it can be saved\)/);
+  assert.match(await page.text("#error"), /Perhaps saved: The import of customers.csv \(its save had no answer yet, so all or a part of it can be saved\)/);
   assert.equal(await page.run(() => document.querySelectorAll("dialog, .workspace").length), 0);
 });
 

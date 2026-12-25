@@ -1,7 +1,7 @@
 // The window that changes the choices of a field, or gives an exact number a currency.
 
 import { call } from "./session.js";
-import { button, isRefused, make, makeProblem, MAYBE_SAVED, plural, showError } from "./ui.js";
+import { button, isRefused, make, makeProblem, MAYBE_SAVED, plural, Save, showError } from "./ui.js";
 
 /** A text field with more values than this is not a list of choices. */
 const MOST_VALUES = 20;
@@ -30,7 +30,9 @@ export function askFields(schema, collection, done) {
   const dialog = make("dialog", { className: "ask form wide" },
     make("h2", { id: "field-title", textContent: `Choices and currency in ${collection}` }), form, summary, problem);
   dialog.setAttribute("aria-labelledby", "field-title");
+  let sent = null;
   dialog.addEventListener("close", () => {
+    sent?.stop();
     request.abort();
     dialog.remove();
   });
@@ -115,7 +117,9 @@ export function askFields(schema, collection, done) {
       save.disabled = back.disabled = true;
       showError(problem, null);
       try {
-        await call("/api/write", { changes: [change] }, signal);
+        sent?.stop();
+        sent = new Save(`The change of ${field.name} in ${collection}`);
+        await sent.run(() => call("/api/write", { changes: [change] }, signal));
       } catch (error) {
         if (signal.aborted) return;
         back.disabled = false;

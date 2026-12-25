@@ -4,7 +4,7 @@
 // server saves nothing, and this form shows both values. It never decides that by itself.
 
 import { call } from "./session.js";
-import { button, icon, make, makeProblem, showError, unsaved } from "./ui.js";
+import { button, icon, isRefused, make, makeProblem, Save, showError, unsaved } from "./ui.js";
 import { idOf, isNumber, linkTarget, typeIcon } from "./schema.js";
 
 /** The server cannot compare these, so a change here could hide the change of another person. */
@@ -155,6 +155,9 @@ export class Editor {
   #isSaving = false;
   /** The answer to a save did not come, so the same save must not go out again. */
   #isUnknown = false;
+  /** The last change that went out, unless the server refused it. */
+  #sent = null;
+  #isStopped = false;
 
   /** Makes a form. Without an `id`, it is for a new record. `done(id)` follows a save, a deletion and Cancel.
    * `requests` belong to the screen, and stop with it. */
@@ -194,8 +197,11 @@ export class Editor {
   }
 
   #update() {
+    // A late answer must not put the name of this edit into the list of the next page.
+    if (this.#isStopped) return;
     const isChanged = this.#changed.length > 0;
-    if (isChanged) unsaved.add(this.name);
+    // A save on its way has its own entry, because nobody knows yet if this edit is saved.
+    if (isChanged && this.#sent?.name !== this.name) unsaved.add(this.name);
     else unsaved.delete(this.name);
     this.element.classList.toggle("changed-form", isChanged);
     this.save.disabled = this.#isSaving || this.#isUnknown || this.fields.some(({ other }) => other !== null)
@@ -226,14 +232,18 @@ export class Editor {
   async #write(change, place) {
     showError(place, null);
     this.#isSaving = true;
+    this.#sent?.stop();
+    this.#sent = new Save(change.op === "delete" ? `The deletion of ${this.name}` : this.name);
     this.#update();
     try {
-      return await call("/api/write", { changes: [change] });
+      return await this.#sent.run(() => call("/api/write", { changes: [change] }));
     } catch (error) {
+      if (isRefused(error)) this.#sent = null;
+      if (this.#isStopped) return null;
       if (error.code === "record_changed") await this.#meet(place);
       else {
         showError(place, error);
-        if (error.status === 0 || error.status >= 500) {
+        if (!isRefused(error)) {
           this.#isUnknown = true;
           place.append(make("span", { textContent: "Look at the record before you try again: the change can be saved." }));
         }
@@ -291,6 +301,8 @@ export class Editor {
 
   /** The form goes away. */
   stop() {
+    this.#isStopped = true;
     unsaved.delete(this.name);
+    this.#sent?.stop();
   }
 }

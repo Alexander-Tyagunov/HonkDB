@@ -3,7 +3,7 @@
 // The browser keeps the file and sends it with each step. The server stores nothing before the save.
 
 import { call } from "./session.js";
-import { button, make, makeProblem, plural, separated, showError, unsaved } from "./ui.js";
+import { button, make, makeProblem, NO_ANSWER, plural, separated, showError, unsaved } from "./ui.js";
 import { STEPS, TYPES } from "./steps.js";
 
 const MOST = 64 * 2 ** 20;
@@ -448,7 +448,7 @@ export class Import {
     const save = button({ text: `Save ${plural(inserted + updated, "record")}`, look: "main", id: "import-save" }, async () => {
       save.disabled = cancel.disabled = true;
       problem.hidden = true;
-      this.#mark(" (its save had no answer yet, so all or a part of it can be saved)");
+      this.#mark(` (${NO_ANSWER}, so all or a part of it can be saved)`);
       try {
         await this.#send("save", recipe);
       } catch (error) {

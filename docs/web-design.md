@@ -120,7 +120,8 @@ token, and gives the same answer for each reason. The question does not count as
   seconds. An error or no answer is not a yes. Another answer with status 200 is from another program, and the data goes at
   once. Answers to other requests confirm nothing, so the page asks each minute also while somebody works.
 - The cover goes only from a page that the browser calls visible, or within 5 seconds after a real key or mouse button. The
-  focus is not sufficient, because a hidden page can have it.
+  focus is not sufficient, because a hidden page can have it. When the browser calls the page hidden and the last real key or
+  button is more than a minute old, by either clock, the cover comes back, also when the server confirms the session.
 - At each end, the style sheet hides the data first. Then the data leaves the page, and only then does the code of a screen
   run. When a later step fails, nobody can read the data.
 - An error is also not a no, because a short failure of the database server must not destroy an edit. The page asks
@@ -128,6 +129,8 @@ token, and gives the same answer for each reason. The question does not count as
   sleep, the page thus asks one time before it removes an edit.
 - When 30 minutes without a use or 12 hours are over, the data leaves the page without a question. `/api/me` gives the age
   of the session, so a page that loaded again also knows the 12 hours.
+- The message at an end names the open edits in two groups. "Not saved" is for an edit that never went out, or that the
+  server refused. "Perhaps saved" is for a change without a clear answer, because the answer does not reach the page any more.
 
 After the end by time, the page keeps the place of the person for the next sign-in: the name of the screen and the
 collection, and the text of the filter or query. No page shows it. It is for one account, and not for one name. `/api/me` gives

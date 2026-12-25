@@ -2,7 +2,7 @@ import {
   canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, resume, signIn, signOut, uncover, whoIsIt,
 } from "./session.js";
 import { Scene } from "./scene.js";
-import { make, unsaved } from "./ui.js";
+import { make, NO_ANSWER, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
@@ -112,9 +112,9 @@ function showLost({ detail }) {
     parts.push(make("p", { textContent: "The last change did not get an answer. Look at the data "
       + "before you make it again: it can be saved." }));
   }
-  if (unsaved.size) {
-    const list = [...unsaved].map((name) => make("li", { textContent: name }));
-    parts.push(make("p", { textContent: "Not saved:" }), make("ul", { id: "unsaved" }, ...list));
+  for (const [id, text, names] of openEdits()) {
+    const list = names.map((name) => make("li", { textContent: name }));
+    parts.push(make("p", { textContent: `${text}:` }), make("ul", { id }, ...list));
   }
   parts.push(make("p", { className: "behind", textContent: "You can still read the page behind this message. "
     + "Its data goes away when you leave this tab, and at the latest after 30 minutes." }));
@@ -192,8 +192,17 @@ addEventListener("lobster-other-tab", ({ detail }) => {
   else showSignIn(message);
 });
 
+/** The names of the open edits in two groups. Nobody may think that a change is not saved, and make it
+ * two times, while its save can still arrive. */
+function openEdits() {
+  const isSent = (name) => name.includes(NO_ANSWER);
+  const names = [...unsaved];
+  return [["unsaved", "Not saved", names.filter((name) => !isSent(name))], ["unanswered", "Perhaps saved", names.filter(isSent)]]
+    .filter(([, , group]) => group.length);
+}
+
 function notSaved() {
-  return unsaved.size ? ` Not saved: ${[...unsaved].join(", ")}.` : "";
+  return openEdits().map(([, text, names]) => ` ${text}: ${names.join(", ")}.`).join("");
 }
 
 function showSignIn(message = "") {
