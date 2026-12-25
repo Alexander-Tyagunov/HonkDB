@@ -224,16 +224,23 @@ test("when the time of a session is over, the data goes before any answer", asyn
   const hours = () => page.run(async () => {
     const { call } = await import("/session.js");
     let count = 0;
-    while (document.querySelector(".workspace") && count < 30) {
+    // The clock of the server does not move, so it confirms the session, and the page then shows the data
+    // again. This looks at the moment of the end.
+    let end = null;
+    addEventListener("lobster-unconfirmed", ({ detail }) => {
+      end ??= { isByTime: detail.isByTime, data: document.querySelectorAll(".workspace, .grid-row").length };
+    });
+    while (!end && count < 30) {
       window.moved.day += 29 * 60 * 1000;
-      await call("/api/describe").catch(() => {});
+      await call("/api/describe", {}, undefined, "text").catch(() => {});
       await new Promise((done) => setTimeout(done, 250));
       count++;
     }
-    return (count * 29) / 60;
+    return { ...end, hours: (count * 29) / 60 };
   });
   const end = await hours();
-  assert.ok(end >= 12 && end < 12.5, `${end} hours`);
+  assert.ok(end.hours >= 12 && end.hours < 12.5, `${end.hours} hours`);
+  assert.deepEqual([end.isByTime, end.data], [true, 0]);
 });
 
 test("without a refused connection, a stopped server leaves no data on the page", async () => {
@@ -405,8 +412,8 @@ test("WEB-09: a page that nobody touches finds a changed account", async () => {
     const page = await signIn(name);
     const hidden = await tab(page.context);
     await hidden.wait(ROWS);
-    await page.send("Page.bringToFront");
     await hidden.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await page.send("Page.bringToFront");
     await until(() => hidden.run(() => document.visibilityState === "hidden"), "a hidden page");
     // The server asks about the token at most every five seconds.
     await sleep(5100);
@@ -417,5 +424,7 @@ test("WEB-09: a page that nobody touches finds a changed account", async () => {
     await isEmpty(hidden, /^Your session ended\. Sign in again\.$/);
     const asked = page.requests.slice(before).filter((url) => url.includes("/api/") && !url.endsWith("/api/challenge"));
     assert.deepEqual(asked, [], `${name}: the page asked only about its session`);
+    await hidden.close();
+    await page.close();
   }
 });
