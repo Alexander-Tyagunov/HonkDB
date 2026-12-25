@@ -71,7 +71,7 @@ account.
 |---|---|---|---|---|
 | S1 | T | `lobster serve` owns the file. A second process cannot open it | `tests/server.rs` | done |
 | S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | `tests/load.rs` with `LOAD_SECONDS=600` in a container with 1 GiB: 6,390 requests for each second | done |
-| S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address, a query that needs too much memory or time | part: slow clients can stop the pictures of others, see S14 |
+| S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address, a query that needs too much memory or time | part: slow clients can stop the pictures of others and delay small answers, see S14 |
 | S4 | T | A stop signal ends the running requests, and then closes the file | `serve/tests.rs` | done |
 | S5 | T | The program listens on `127.0.0.1`. Another address needs TLS, or a flag that names the danger. The container listens on all its addresses and has the same rule | `tests/server.rs`, and `check-all.sh image` for the container | done |
 | S6 | T | `/healthz` and `/readyz` work without a token and give no data | `serve/tests.rs` | done |
@@ -82,7 +82,7 @@ account.
 | S11 | T | A failed sync ends the server with an error code | `serve/tests.rs` | done |
 | S12 | T | The memory limits come from the memory of the container. 20 heavy queries at the same time do not stop the process | `tests/load.rs` in a container with 1 GiB: 20 clients sort 63,000 rows each | done |
 | S13 | R | Before the disk is full, the server refuses new data with a clear error. Reading and deleting still work | `serve/tests.rs`, and by hand on a disk of 32 MB. The limit is 128 MiB, or 5% of a small disk | done |
-| S14 | T | Before other computers can connect: a least speed for a client that reads a picture, so that one that is too slow loses its place long before 4 minutes | It is not built. Now such a client can keep its picture for up to 4 minutes, and a few of them stop the pictures of others, see [SECURITY.md](../SECURITY.md) | open |
+| S14 | T | Before other computers can connect: a least speed for a client that reads a picture, so that one that is too slow loses its place long before 4 minutes. A large answer or picture that waits for memory must not hold back the small ones of other tokens | It is not built. Now such a client can keep its picture for up to 4 minutes, and a few of them stop the pictures of others. With little memory, slow clients and a large waiting answer can delay the small answers of other tokens for up to 10 s. A large picture that waits holds back a tiny one of another token for up to 10 s. See [SECURITY.md](../SECURITY.md) | open |
 
 ## 4. Security
 
