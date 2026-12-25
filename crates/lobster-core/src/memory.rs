@@ -79,6 +79,10 @@ fn fields() -> Vec<Field> {
         must(Field::new("version", Type::Int)),
         must(Field::new("created", Type::Timestamp)),
         must(Field::new("updated", Type::Timestamp)),
+        // For the next version, so that it opens the same files. This one writes no value there.
+        text("links"),
+        text("model"),
+        text("vector"),
     ]
 }
 
@@ -219,6 +223,9 @@ impl Note {
             Value::Int(self.version as i64),
             Value::Timestamp(self.created),
             Value::Timestamp(self.updated),
+            Value::Null,
+            Value::Null,
+            Value::Null,
         ]
     }
 
