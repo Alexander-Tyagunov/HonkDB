@@ -285,8 +285,7 @@ fn private() -> OpenOptions {
 /// The empty file `.lock` stays: without it, two programs could lock two different files.
 pub fn lock(path: &Path) -> Result<fs::File> {
     let place = with_suffix(path, ".lock");
-    let file = private().create(true).truncate(false).open(&place);
-    let file = file.with_context(|| format!("cannot open {}", place.display()))?;
+    let file = open_lock(&place)?;
     let end = Instant::now() + LOCK_TIME;
     loop {
         match file.try_lock() {
@@ -301,6 +300,29 @@ pub fn lock(path: &Path) -> Result<fs::File> {
                 return Err(error).with_context(|| format!("cannot lock {}", place.display()));
             }
         }
+    }
+}
+
+/// Opens the lock file, or makes it. It must be a usual file. The look is at the open file, so nobody
+/// can exchange it after the look.
+fn open_lock(place: &Path) -> Result<fs::File> {
+    let mut options = private();
+    options.create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        // A link is an error, and a pipe must not make this wait.
+        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags.bits().cast_signed());
+    }
+    match options.open(place) {
+        Ok(file) if file.metadata()?.is_file() => Ok(file),
+        // The error of the system for a link or a pipe does not tell the reason. This look at the
+        // name is only for the text.
+        Err(error) if fs::symlink_metadata(place).map_or(true, |data| data.is_file()) => {
+            Err(error).with_context(|| format!("cannot open {}", place.display()))
+        }
+        _ => bail!("{} is not a usual file", place.display()),
     }
 }
 
@@ -419,6 +441,59 @@ mod tests {
         assert!(tokens.find(&secret).unwrap().is_none());
         fs::write(path(&db), "{").unwrap();
         assert!(tokens.find(&secret).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_usual_file_can_be_the_lock_file() {
+        use std::os::unix::fs::symlink;
+
+        let dir = crate::test_dir::TestDir::new("lock");
+        let db = dir.join("a.lobster");
+        fs::write(&db, "").unwrap();
+        let place = with_suffix(&path(&db), ".lock");
+        let refused = |kind: &str| {
+            let start = Instant::now();
+            let error = add(&db, "site", Role::Read, None, None).unwrap_err().to_string();
+            assert!(error.contains(".tokens.lock is not a usual file"), "{kind}: {error}");
+            // It does not wait for the other end of a pipe, and not for the lock.
+            assert!(start.elapsed() < LOCK_TIME / 2, "{kind}");
+            assert!(!path(&db).exists(), "{kind}");
+        };
+
+        let other = dir.join("other");
+        fs::write(&other, "text").unwrap();
+        symlink(&other, &place).unwrap();
+        refused("a link to a file");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "text");
+        fs::remove_file(&place).unwrap();
+
+        let missing = dir.join("missing");
+        symlink(&missing, &place).unwrap();
+        refused("a link to nothing");
+        assert!(!missing.exists());
+        fs::remove_file(&place).unwrap();
+
+        let made = std::process::Command::new("mkfifo").arg(&place).status().unwrap();
+        assert!(made.success());
+        refused("a pipe");
+        // With a reader, the system opens the pipe, and the look at the open file refuses it.
+        let reader = rustix::fs::open(
+            &place,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        )
+        .unwrap();
+        refused("a pipe with a reader");
+        drop(reader);
+        fs::remove_file(&place).unwrap();
+
+        fs::create_dir(&place).unwrap();
+        refused("a folder");
+        fs::remove_dir(&place).unwrap();
+
+        add(&db, "site", Role::Read, None, None).unwrap();
+        assert!(fs::symlink_metadata(&place).unwrap().is_file());
     }
 
     #[test]
