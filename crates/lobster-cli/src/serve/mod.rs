@@ -3,6 +3,7 @@
 //! The server uses HTTP/1.1 only. It is simple, and attacks on the streams of HTTP/2 cannot occur.
 
 mod api;
+mod clock;
 mod errors;
 mod export;
 mod guard;

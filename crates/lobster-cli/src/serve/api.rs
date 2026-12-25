@@ -22,6 +22,7 @@ use serde::Deserialize;
 use tokio::sync::watch;
 
 use super::State;
+use super::clock::Clock;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
 use super::limits::{Kind, Limits, MAX_RESPONSE, Turn};
@@ -68,6 +69,7 @@ pub struct App {
     pub is_ready: AtomicBool,
     /// Long changes stop when this is `true`.
     pub is_stopping: Arc<AtomicBool>,
+    pub(super) clock: Clock,
 }
 
 impl App {
@@ -124,6 +126,7 @@ impl App {
             state,
             is_ready,
             is_stopping: Arc::default(),
+            clock: Clock::default(),
         }
     }
 
@@ -165,7 +168,7 @@ impl App {
     /// disk. The write looks again in its own transaction.
     pub(super) fn is_known(&self, key: Option<&RequestKey>) -> Step<bool> {
         let Some(key) = key else { return Ok(false) };
-        let known = self.db.read().and_then(|view| view.known(key, Timestamp::now()));
+        let known = self.db.read().and_then(|view| view.known(key, self.clock.now()));
         Ok(known.map_err(|error| self.failed(error))? != Known::New)
     }
 
@@ -272,7 +275,10 @@ impl App {
                     let is_owner = client.author.is_owner;
                     let (db, author, form) = (&app.db, client.author, Form::EXACT);
                     let saved = match key {
-                        Some(key) => changes.save_once(db, author, form, key),
+                        Some(key) => {
+                            let clock = app.clock.clone();
+                            changes.save_once(db, author, form, key, move || clock.now())
+                        }
                         None => changes.save_as(db, author, form).map(Once::New),
                     };
                     let saved = saved.map_err(|error| app.failed_write(error, is_owner))?;

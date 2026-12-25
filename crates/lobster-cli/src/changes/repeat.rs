@@ -56,13 +56,15 @@ impl Run<'_> {
 }
 
 impl Changes {
-    /// The same as [`Changes::save_as`], but the changes run only once for each key.
+    /// The same as [`Changes::save_as`], but the changes run only once for each key. `now` is the clock
+    /// for the age of the keys.
     pub fn save_once(
         self,
         db: &Database,
         author: Author,
         form: Form,
         key: RequestKey,
+        now: impl Fn() -> Timestamp + Send + 'static,
     ) -> Result<Once<String>> {
         if self.dry_run {
             return self.show(db, &author, form).map(Once::New);
@@ -70,7 +72,7 @@ impl Changes {
         let has_role = author.access.is_some();
         let is_alone = self.needs_turn();
         commit(db, is_alone, move |writer: &mut Writer<'_>| {
-            let now = Timestamp::now();
+            let now = now();
             let run = self.start(writer, &author, form)?;
             let found = find(writer, &key, now, || self.check_rights(&run, writer))?;
             Ok(match found {
