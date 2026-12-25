@@ -11,6 +11,7 @@ use super::*;
 use crate::web::files::{Work, run_with};
 use crate::web::limits::{Stop, System, limit_with};
 use crate::web::user::{check_process_of, check_users};
+use crate::web::{Args, run_after};
 
 const WORKS: [Work; 2] = [Work::Read, Work::Write];
 const FREE: Rlimit = Rlimit { current: None, maximum: None };
@@ -45,6 +46,32 @@ fn root_cannot_start_the_web_app() {
         assert_eq!(check_process_of(users, Some(false)), Err(Stop::Root), "{users:?}");
     }
     check_users([501, 501]).unwrap();
+}
+
+/// Each start here has an error of its own too. Root hears only about root, so that look is the first.
+#[test]
+fn root_hears_it_before_the_program_opens_anything() {
+    let dir = new_dir();
+    let db = dir.join("shop.lobster");
+    let web = |listen: &str| Args {
+        db: db.clone(),
+        socket: Some(dir.join("run")),
+        server: None,
+        server_cert: None,
+        listen: listen.parse().unwrap(),
+        tls_cert: Some(dir.join("cert")),
+        tls_key: Some(dir.join("key")),
+    };
+    let is_refused = |result: anyhow::Result<()>| {
+        let error = format!("{:#}", result.unwrap_err());
+        error == "Don't run the web app as root. Start it as a normal user."
+    };
+    // The first address is open to other computers, and the second one needs the certificate.
+    for listen in ["0.0.0.0:7700", "127.0.0.1:0"] {
+        assert!(is_refused(run_after(|| check_users([0, 0]), web(listen))), "{listen}");
+        assert!(!is_refused(run_after(|| check_users([501, 501]), web(listen))), "{listen}");
+    }
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 }
 
 #[test]

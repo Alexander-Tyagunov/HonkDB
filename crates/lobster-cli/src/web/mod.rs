@@ -100,7 +100,12 @@ pub struct Args {
 }
 
 pub fn run(args: Args) -> Result<()> {
-    user::check_start()?;
+    run_after(user::check_start, args)
+}
+
+/// The look at the user comes before all others, so root opens no file and no port.
+fn run_after(check_user: impl FnOnce() -> Result<()>, args: Args) -> Result<()> {
+    check_user()?;
     check_listen(args.listen)?;
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
