@@ -22,15 +22,17 @@ impl Web {
         self.post("/api/resume", &head, &body).await
     }
 
-    /// Changes the file of the tokens, as the owner could do it by hand.
-    fn change_tokens(&self, from: &str, to: &str) {
+    /// Changes the role of a token in its file, as the owner could do it by hand.
+    fn change_role(&self, name: &str, role: &str) {
         let file = self.dir.join("shop.lobster.tokens");
-        let old = fs::read_to_string(&file).unwrap();
-        let new = old.replacen(from, to, 1);
-        assert_ne!(old, new, "{old}");
+        let mut all: Json = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let tokens = all["tokens"].as_array_mut().unwrap();
+        let token = tokens.iter_mut().find(|token| token["name"] == name).unwrap();
+        assert_ne!(token["role"], role);
+        token["role"] = role.into();
         // The server sees a new file by its number, also when the size and the time are the same.
         let next = self.dir.join("next");
-        fs::write(&next, new).unwrap();
+        fs::write(&next, all.to_string()).unwrap();
         fs::set_permissions(&next, fs::Permissions::from_mode(0o600)).unwrap();
         fs::rename(next, file).unwrap();
     }
@@ -82,11 +84,11 @@ async fn a_page_that_only_asks_sees_a_changed_account() {
     let account = web.check(anna).await;
     token::remove(&web.db, "bo").unwrap();
     let token = web.check(bo).await;
-    web.change_tokens(r#""name":"cleo","role":"read""#, r#""name":"cleo","role":"write""#);
+    web.change_role("cleo", "write");
     let role = web.check(cleo).await;
     let over = web.check(cleo).await;
     assert_eq!(web.check(dan).await.status, 200, "nothing changed for this person");
-    web.change_tokens(r#""name":"dan","role":"read""#, r#""name":"dan","role":"admin""#);
+    web.change_role("dan", "admin");
     let admin = web.check(dan).await;
 
     for (kind, answer) in
@@ -95,7 +97,7 @@ async fn a_page_that_only_asks_sees_a_changed_account() {
         assert_eq!((answer.status, &answer.body), (401, &over.body), "{kind}");
         assert_eq!(answer.header("clear-site-data"), over.header("clear-site-data"), "{kind}");
     }
-    web.change_tokens(r#""name":"cleo","role":"write""#, r#""name":"cleo","role":"read""#);
+    web.change_role("cleo", "read");
     for person in &people {
         assert!(!web.is_signed_in(person).await, "the session does not come back");
     }
@@ -188,6 +190,8 @@ async fn a_failure_of_the_database_server_ends_no_session() {
         ("200 OK", r#"{"token":null}"#, 500),
     ] {
         web.answer_with(status, "", body);
+        // The app uses an open connection again for a short time, and only new ones get this answer.
+        tokio::time::sleep(Duration::from_millis(600)).await;
         let answer = web.check(&anna).await;
         assert_eq!(answer.status, expected, "{status} {body}: {}", answer.body);
         assert!(!answer.body.contains("challenge") && !answer.body.contains("marker"));
