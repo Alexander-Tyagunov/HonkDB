@@ -13,7 +13,8 @@ use serde_json::json;
 use super::clock::Moment;
 use super::kept::Kept;
 use super::prepared::{Shows, check_axes, layout};
-use super::reader::{Reader, Told, Trouble};
+use super::reader::{Reader, Told};
+use super::trouble::{Costly, Trouble};
 use crate::web::builds;
 use crate::web::files::Schema;
 use crate::web::plot_data::{Ask, Failed, Known, Viewer};
@@ -35,6 +36,11 @@ pub enum Finished {
 
 fn refused(error: impl Into<anyhow::Error>) -> Trouble {
     Trouble::Refused(error.into())
+}
+
+/// The numbers were there, but their picture has no place.
+fn too_large(error: &InputError) -> Trouble {
+    Trouble::Refused(Costly(error.to_string()).into())
 }
 
 fn trouble(failed: Failed<Trouble>) -> Trouble {
@@ -195,7 +201,7 @@ impl Finished {
     pub fn store(&self) -> Result<Drawn, Trouble> {
         Ok(match self {
             Self::Records { picture, .. } => {
-                let view = View::Records(cloud_data(picture).map_err(refused)?);
+                let view = View::Records(cloud_data(picture).map_err(|error| too_large(&error))?);
                 Drawn { title: picture.title().to_owned(), note: "", view }
             }
             Self::Plot { shape, has_blocks } => {
@@ -206,7 +212,7 @@ impl Finished {
                 // Blocks cannot show a number below zero. Then the same numbers are a flat heatmap.
                 let view = match blocks {
                     Some(blocks) => View::Blocks(blocks),
-                    None => flat(shape.clone()).map_err(refused)?,
+                    None => flat(shape.clone()).map_err(|error| too_large(&error))?,
                 };
                 Drawn { title, note, view }
             }

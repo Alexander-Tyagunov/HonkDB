@@ -29,8 +29,9 @@ use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use super::clock::{Clock, Moment};
 use super::definition::{Definition, Folder, Id};
 use super::drawn::{Drawn, Finished};
-use super::pause::Pause;
-use super::reader::{Reader, Rights, Told, Trouble};
+use super::pause::{Cost, Pause};
+use super::reader::{Reader, Rights, Told};
+use super::trouble::{Costly, Trouble};
 use crate::log;
 use crate::web::builds::{Builds, Reading};
 use crate::web::memory::Memory;
@@ -111,11 +112,11 @@ impl State {
         (!next.is_zero()).then_some(Found { drawn, number: stored.number, next })
     }
 
-    fn refuse(&mut self, version: u64, now: Moment) {
+    fn refuse(&mut self, version: u64, cost: Cost, now: Moment) {
         self.stored = None;
         self.checked = None;
         self.refused = Some(version);
-        self.pause.fail(version, Nothing::Refused, now);
+        self.pause.fail(version, Nothing::Refused, cost, now);
         self.epoch += 1;
     }
 
@@ -230,7 +231,7 @@ impl Results {
             // The time starts before the first request.
             biased;
             () = self.clock.wait(LONGEST) => {
-                Err(Trouble::Later(anyhow!("the reading took too much time")))
+                Err(Trouble::Later(Costly("the reading took too much time".to_owned()).into()))
             }
             read = self.read(id, definition) => read,
         };
@@ -243,7 +244,7 @@ impl Results {
         match read {
             Ok((_, drawn, _)) if stored + drawn.size() > MOST_BYTES => {
                 log::error("the results of all frames need too much memory");
-                state.pause.fail(definition.version, Nothing::Later, now);
+                state.pause.fail(definition.version, Nothing::Later, Cost::Large, now);
                 Err(Nothing::Later)
             }
             Ok((told, drawn, checked)) => {
@@ -259,12 +260,12 @@ impl Results {
                 state.stored = Some(Stored { version, number, schema, drawn, made: start, lasts });
                 Ok(found)
             }
-            Err(Trouble::Later(_)) => {
-                state.pause.fail(definition.version, Nothing::Later, now);
+            Err(ref trouble @ Trouble::Later(_)) => {
+                state.pause.fail(definition.version, Nothing::Later, trouble.cost(), now);
                 Err(Nothing::Later)
             }
-            Err(Trouble::Refused(_)) => {
-                state.refuse(definition.version, now);
+            Err(ref trouble @ Trouble::Refused(_)) => {
+                state.refuse(definition.version, trouble.cost(), now);
                 drop(state);
                 log_refusal(id);
                 Err(Nothing::Refused)
@@ -361,8 +362,8 @@ impl Results {
         match result {
             Ok(told) => state.accept(definition.version, start, &told.version),
             Err(Trouble::Later(_)) => {}
-            Err(Trouble::Refused(_)) => {
-                state.refuse(definition.version, self.clock.now());
+            Err(ref trouble @ Trouble::Refused(_)) => {
+                state.refuse(definition.version, trouble.cost(), self.clock.now());
                 drop(state);
                 log_refusal(id);
             }
@@ -374,7 +375,7 @@ impl Results {
         let slot = self.lock().remove(id);
         if let Some(slot) = slot {
             // A query that runs now must not store its result.
-            slot.lock().refuse(0, self.clock.now());
+            slot.lock().refuse(0, Cost::Small, self.clock.now());
         }
     }
 

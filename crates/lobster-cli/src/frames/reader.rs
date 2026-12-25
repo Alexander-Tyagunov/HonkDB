@@ -5,7 +5,6 @@
 //! uses [`Upstream`].
 
 use std::collections::HashMap;
-use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -19,6 +18,7 @@ use serde_json::Value as Json;
 
 use super::clock::{Clock, Moment};
 use super::kept::Formulas;
+use super::trouble::{Costly, Trouble, is_silence};
 use crate::names;
 use crate::web::builds::{Place, Reading};
 use crate::web::files::Schema;
@@ -27,7 +27,7 @@ use crate::web::memory::{Full, Room};
 use crate::web::plot_data::{self, Ask, Rows};
 use crate::web::route::Reply;
 use crate::web::secret::ServerToken;
-use crate::web::upstream::{Answer, Call, Upstream};
+use crate::web::upstream::{Answer, Call, Slow, Upstream};
 
 /// The requests of the frames.
 #[derive(Clone, Copy)]
@@ -45,15 +45,6 @@ impl Read {
             Self::Query => Call::Query,
         }
     }
-}
-
-/// Why there is no answer. The texts are for the owner, and never for a page.
-#[derive(Debug)]
-pub enum Trouble {
-    /// The frame must show nothing: the token or the query is refused, or the answer is not whole.
-    Refused(anyhow::Error),
-    /// Nobody answered, or the server is busy. A later try can work.
-    Later(anyhow::Error),
 }
 
 /// What the token of a frame can do.
@@ -110,20 +101,17 @@ impl Reader {
         let answer = match sent {
             Ok(Some(answer)) => answer,
             Ok(None) => return Err(Trouble::Refused(anyhow!("the frame changed or stopped"))),
-            Err(error) if error.is::<Full>() || is_silence(&error) => {
-                return Err(Trouble::Later(error));
+            // The server did its work, or it is still at it.
+            Err(error) if error.is::<Full>() || error.is::<Slow>() => {
+                return Err(Trouble::Later(Costly(error.to_string()).into()));
             }
+            Err(error) if is_silence(&error) => return Err(Trouble::Later(error)),
             Err(error) => return Err(Trouble::Refused(error)),
         };
-        match answer.status {
-            StatusCode::OK => Ok(answer),
-            status @ (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE) => {
-                Err(Trouble::Later(anyhow!("the database server is busy ({status})")))
-            }
-            status => {
-                let reason = reason(&answer.body);
-                Err(Trouble::Refused(anyhow!("the database server refused it ({status}){reason}")))
-            }
+        if answer.status == StatusCode::OK {
+            Ok(answer)
+        } else {
+            Err(Trouble::of_answer(answer.status, &answer.body))
         }
     }
 
@@ -181,21 +169,6 @@ impl Ask for Reader {
     ) -> Result<T, Trouble> {
         self.reading.lend(work).await.map_err(busy)
     }
-}
-
-/// Returns `true` when nobody answered. A part of an answer is not silence.
-fn is_silence(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<tokio::time::error::Elapsed>().is_some()
-        || error.downcast_ref::<io::Error>().is_some_and(|error| {
-            matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
-        })
-}
-
-/// The text of an error, for the owner at the terminal.
-fn reason(body: &[u8]) -> String {
-    let body: Option<Json> = serde_json::from_slice(body).ok();
-    let text = body.as_ref().and_then(|body| body["error"]["message"].as_str());
-    text.map(|text| format!(": {text}")).unwrap_or_default()
 }
 
 /// `/v1/info`. A name that this program does not know could be a new right, so it is an error.

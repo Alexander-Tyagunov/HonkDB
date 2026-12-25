@@ -5,6 +5,7 @@
 //! Each request has a new random value, and the answer must repeat it. So one person never gets the
 //! answer to a request of another one, also when a connection has one answer too many.
 
+use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,16 @@ const LOAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 300 
 /// The server closes a connection after 10 seconds without a request.
 const IDLE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
 const MOST_IDLE: usize = 16;
+
+/// The error for an answer that did not come in its time.
+#[derive(Debug)]
+pub struct Slow;
+
+impl fmt::Display for Slow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the database server is too slow")
+    }
+}
 
 /// A request that the web server can send. There are no others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,7 +247,7 @@ impl Upstream {
             }
         };
         let work = tokio::time::timeout(ANSWER_TIME, work).await;
-        work.context("the database server is too slow")?.map(Some)
+        work.context(Slow)?.map(Some)
     }
 
     async fn connect(&self) -> Result<Stream> {
@@ -303,7 +314,7 @@ impl Upstream {
             anyhow::Ok((read_body(&mut stream, head, rest, room).await?, stays_open))
         };
         let work = tokio::time::timeout(request.call.time(), work).await;
-        let (answer, stays_open) = work.context("the database server is too slow")??;
+        let (answer, stays_open) = work.context(Slow)??;
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         if stays_open && idle.len() < MOST_IDLE {
             idle.push((stream, Instant::now()));

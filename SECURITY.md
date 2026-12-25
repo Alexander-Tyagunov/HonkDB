@@ -331,9 +331,11 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   that leave the program have only the digits that the chart shows. The largest answer of a frame has the same limit as
   a plot of the web app: 8 MiB, two at one time, and their memory is taken before the program opens the rows. The stored
   results of all frames have at most 512 MiB together, with their names and numbers.
-- **A frame that cannot read asks the database less and less.** After a failure it pauses for 5 seconds, and after each
-  further one two times as long, up to 5 minutes. Only a result or a new publishing makes the pause short again. A reader
-  who loads the page again and again, or leaves during a reading, changes nothing.
+- **A frame that cannot read asks the database less and less.** After a failure that was much work it pauses for 5 seconds,
+  and after each further one two times as long, up to 5 minutes. Such a failure is a time limit, a query that needs too
+  much time or memory, no memory for an answer that is there, or a result that is too large. After all others, for example
+  when the database server is away, a pause is at most 30 seconds. They do not make the long pause short again: only a
+  result or a new publishing does. A reader who loads the page again and again, or leaves during a reading, changes nothing.
 - **At most two frames read the database at one time.** The others wait in a row, each with one place, also when it has many
   readers. A reader who leaves gives up the place. The short checks of the tokens do not wait. One reading has at most 2
   minutes for all its requests. Then its connection ends, and its place is free, also when the server still sends.
@@ -348,6 +350,8 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - Who compares two readings of the data can see what a new record added. The steps of a histogram tell something about the
   smallest and the largest value. A plot of points and the 3D view of single records show single records, and a
   lowest or highest value is from one record. The command warns of this before it publishes.
+- Readers who fill the memory of the program with their requests can cause the long pause of other frames: an answer that
+  finds no memory counts as much work. Then these frames show nothing for up to 5 minutes.
 - While the program is stopped, another program on this computer can take its port and show a false chart.
 - A token with the role `write` can change the values in the records, and the frame then shows the new values.
 - The name `frames.localhost` is tested only in Chrome.

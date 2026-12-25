@@ -207,10 +207,15 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 When a reading needs more than a minute, an open page becomes empty before the numbers are there. Load the page of the
 website again to see them.
 
-After a reading that gave no numbers, the program waits before it reads this frame again: 5 seconds at first, and two
-times as long after each further failure, up to 5 minutes. So a frame can need up to 5 minutes until it shows numbers
-again, and the reader must then load the page of the website again. `lobster frames change` ends this pause, and so does
-a new start of the program.
+After a reading that gave no numbers, the program waits before it reads this frame again. How long depends on the reason:
+
+- The database server is away or busy, or it refuses the token: 5 seconds for the first six times, then longer, and at most
+  30 seconds. So most open pages show their chart again after a stop of the server of up to 30 seconds.
+- The reading was much work, for example a query that needs too much time or memory: 5 seconds at first, and two times as
+  long after each further failure of this kind, up to 5 minutes.
+
+An open page that got no answer for 60 seconds is empty, and the reader must load the page of the website again.
+`lobster frames change` ends a pause, and so does a new start of the program.
 
 ## Limits
 
@@ -228,7 +233,7 @@ a new start of the program.
 | The stored results of all frames together | 512 MiB |
 | Frames that read the database at one time | 2. The others wait in a row |
 | One reading of a frame, with all its queries | 2 minutes |
-| The pause of a frame after a failed reading | 5 seconds, then longer each time, up to 5 minutes |
+| The pause of a frame after a failed reading | 5 seconds at first, then up to 30 seconds. Up to 5 minutes when the reading was much work |
 
 The log has a line when a frame is published, changed or stopped, when its key changes, and the number of new passes. It
 never has a pass, a key or a value.

@@ -43,20 +43,20 @@ async fn readers_do_not_make_the_pause_of_a_frame_shorter() {
         frames.app.results.clock.go(Duration::from_secs(seconds));
     };
     frames.stop_server();
-    for seconds in [5, 10, 20, 40] {
+    for seconds in [5, 5, 5, 5, 5, 5, 10, 20] {
         assert_eq!(ask(&frames).await, 503);
         go(&frames, seconds);
     }
     assert_eq!(ask(&frames).await, 503);
 
-    // The server is back, but the pause of 80 seconds is not over.
+    // The server is back, but the pause of 30 seconds is not over.
     frames.start_server();
     let before = frames.seen.lock().unwrap().len();
     for _ in 0..10 {
         assert_eq!(ask(&frames).await, 503);
     }
     assert_eq!(frames.seen.lock().unwrap().len(), before, "the server got no request");
-    go(&frames, 80);
+    go(&frames, 30);
     assert_eq!(ask(&frames).await, 200);
 }
 
@@ -159,6 +159,7 @@ async fn a_server_that_sends_byte_by_byte_loses_its_place_at_the_limit() {
     frames.proxy = frames.tasks.spawn(drip(listener, Arc::clone(&open)));
     let definition = frames.folder.live(&frame.id).unwrap().unwrap();
     let results = Arc::clone(&frames.app.results);
+    let id = frame.id.clone();
     let request = tokio::spawn(async move { results.get(&frame.id, &definition).await.err() });
     until("no request came", async || open.load(Ordering::SeqCst) == 1).await;
     let results = &frames.app.results;
@@ -170,6 +171,18 @@ async fn a_server_that_sends_byte_by_byte_loses_its_place_at_the_limit() {
     assert_eq!(answer.expect("the reading goes on").unwrap(), Some(Nothing::Later));
     assert_eq!(results.places.available_permits(), 2);
     until("the connection stays", async || open.load(Ordering::SeqCst) == 0).await;
+
+    // This was much work, so the second pause is two times as long.
+    let definition = frames.folder.live(&id).unwrap().unwrap();
+    results.clock.go(Duration::from_secs(5));
+    let mut request = Box::pin(results.get(&id, &definition));
+    assert!(waits(&mut request).await, "the first pause is over");
+    until("no request came", async || open.load(Ordering::SeqCst) == 1).await;
+    results.clock.go(LONGEST);
+    assert_eq!(request.await.err(), Some(Nothing::Later));
+    results.clock.go(Duration::from_secs(9));
+    let mut request = Box::pin(results.get(&id, &definition));
+    assert!(!waits(&mut request).await, "the second pause is not over");
 }
 
 #[tokio::test]

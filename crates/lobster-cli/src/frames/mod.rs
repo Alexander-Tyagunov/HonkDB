@@ -25,6 +25,7 @@ mod reader;
 mod results;
 #[cfg(test)]
 mod tests;
+mod trouble;
 mod watch;
 mod website;
 
