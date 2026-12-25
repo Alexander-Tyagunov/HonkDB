@@ -26,6 +26,7 @@ mod role_limits;
 mod route;
 mod secret;
 mod sessions;
+mod sizes;
 #[cfg(test)]
 mod tests;
 mod throttle;

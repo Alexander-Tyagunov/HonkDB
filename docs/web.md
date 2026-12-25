@@ -105,7 +105,8 @@ A column with numbers as text stays text until you select **Change to a number**
 the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
 this before anything is sent. Leave out the column, or ask a person whose account has the role `write`.
 
-With a new collection and more than about 4 MiB of data, the check covers only the structure. The records are checked
+With a new collection and more than about 4 MiB of data, the check covers only the structure. With a database
+server that has less than 512 MiB of memory, this starts at about 1 MiB, and an import can have fewer records. The records are checked
 during the save: when one is wrong, no record is saved, and the new collections stay empty. The same can happen when your
 session ends during the save. The page then says what is saved, and does not send the file again. Look at the new
 collections before you import the file another time.

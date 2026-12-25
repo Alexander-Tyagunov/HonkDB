@@ -4,6 +4,7 @@
 
 use std::io::{Cursor, Write};
 
+use lobster_core::{Field, Type};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 use super::*;
@@ -80,8 +81,8 @@ async fn a_file_is_saved_only_after_the_last_step() {
 async fn an_import_that_stops_after_its_first_step_says_what_is_saved() {
     let web = Web::start().await;
     let bo = web.sign_in("bo").await;
-    // More records than one request to `/v1/write` can have.
-    let file = format!("name\n{}", "a\n".repeat(50_001));
+    // More than one request to `/v1/write` can have, and less than one load.
+    let file = format!("name\n{}", format!("{}\n", "a".repeat(20_000)).repeat(80));
     let recipe = "into bills";
     // The time until the first step is not known. Before it, the answer is 401 and nothing is saved.
     // The step waits for at most three seconds, so a longer try cannot miss it.
@@ -125,6 +126,58 @@ async fn an_import_that_stops_after_its_first_step_says_what_is_saved() {
         return;
     }
     panic!("the first step never ran");
+}
+
+/// WEB-21: the server of this test has 256 MiB, so a request can have only 1 MiB.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_follows_the_limits_of_a_server_with_little_memory() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let name = "a".repeat(20_000);
+    // Together, the changes have between 1 MiB and 2 MiB.
+    let file = format!("name\n{}", format!("{name}\n").repeat(80));
+    let check = web.import(&anna, "check", Some("into items"), &file).await;
+    assert_eq!((check.status, &check.json()["is_complete"]), (200, &json!(true)), "{}", check.body);
+    let save = web.import(&anna, "save", Some("into items"), &file).await;
+    assert_eq!(save.status, 200, "{}", save.body);
+    assert_eq!(
+        web.rows(&anna, "items | agg count()").await[0][0].to_string().trim_matches('"'),
+        "80"
+    );
+    // More than one load can have. The page must hear this before anything goes to the server.
+    let file = format!("name\n{}", format!("{name}\n").repeat(110));
+    let save = web.import(&anna, "save", Some("into items"), &file).await;
+    assert_eq!(save.status, 422, "{}", save.body);
+    assert!(save.body.contains("more than about 2 MiB of records"), "{}", save.body);
+}
+
+/// WEB-21: small changes of large records can be too much work for one request.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_with_too_much_work_says_to_divide_the_file() {
+    const RECORDS: usize = 70;
+    let web = Web::start_of(program(), |writer| {
+        let fields = ["code", "state", "text"].map(|name| Field::new(name, Type::String));
+        writer.create_collection("papers", fields.into())?;
+        let text = "a".repeat(1 << 20);
+        for i in 0..RECORDS {
+            let record = json!({ "code": format!("c{i}"), "state": "old", "text": text });
+            writer.insert_json("papers", record.as_object().unwrap())?;
+        }
+        Ok(())
+    })
+    .await;
+    let anna = web.sign_in("anna").await;
+    let lines: String = (0..RECORDS).map(|i| format!("c{i},new\n")).collect();
+    let file = format!("code,state\n{lines}");
+    for act in ["check", "save"] {
+        let answer = web.import(&anna, act, Some("into papers\nupdate by code"), &file).await;
+        assert_eq!(answer.status, 422, "{act}: {}", answer.body);
+        let error = answer.json()["error"].clone();
+        assert_eq!(error["code"], "write_too_large", "{act}: {}", answer.body);
+        assert_eq!(error["hint"], "Divide the file into smaller ones.");
+    }
+    let old = web.rows(&anna, "papers | where state = \"old\" | agg count()").await;
+    assert_eq!(old[0][0].to_string().trim_matches('"'), RECORDS.to_string(), "nothing is saved");
 }
 
 /// WEB-17, WEB-21
