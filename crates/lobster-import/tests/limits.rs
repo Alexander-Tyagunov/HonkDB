@@ -7,7 +7,8 @@ mod test_dir;
 use std::fs::{self, File};
 use std::io::Write;
 
-use lobster_import::{Source, read_tabs};
+use lobster_core::Database;
+use lobster_import::{Plan, Source, read_tabs};
 use test_dir::TestDir;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -31,6 +32,31 @@ fn deep_json_gives_an_error() {
     let deep = format!("[{{\"a\":{}1{}}}]", "[".repeat(100_000), "]".repeat(100_000));
     assert!(read("deep.json", &deep).unwrap_err().contains("recursion"));
     assert_eq!(read("good.json", "[{\"a\":[[1]]},{\"a\":2}]"), Ok(2));
+}
+
+/// The reader takes a few more levels than a field, so the import itself has the limit too.
+#[test]
+fn an_import_saves_at_most_64_levels() {
+    let dir = TestDir::new("import-levels");
+    let db = Database::create(dir.join("a.lobster")).unwrap();
+    for name in ["a.json", "a.jsonl"] {
+        for (levels, is_good) in [(64, true), (65, false)] {
+            let record = format!("{{\"a\":{}1{}}}", "[".repeat(levels), "]".repeat(levels));
+            let text = if name == "a.json" { format!("[{record}]") } else { record };
+            let path = dir.join(name);
+            fs::write(&path, text).unwrap();
+            let source = Source::read(&path).unwrap();
+            let into = format!("{}_{levels}", name.replace('.', "_"));
+            let plan = Plan::new(&source, &into, db.read().unwrap().catalog());
+            let result = plan.run(&db, &source, |_| true).map_err(|error| error.to_string());
+            if is_good {
+                assert_eq!(result, Ok(1), "{into}");
+            } else {
+                assert!(result.unwrap_err().contains("more than 64 lists"), "{into}");
+                assert!(db.read().unwrap().catalog().collection(&into).is_err(), "{into}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -11,7 +11,7 @@ use serde_json::Value as Json;
 
 use crate::catalog::MAX_NAME;
 use crate::error::{ErrorCode, InputError, cut};
-use crate::{Appointment, Choices, Currency, Date, Decimal, File, Timestamp, Zone, json_numbers};
+use crate::{Appointment, Choices, Currency, Date, Decimal, File, Timestamp, Zone, json_limits};
 
 /// The type of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,7 +288,7 @@ impl<'a> Value<'a> {
             Type::Date => text.parse().ok().map(Self::Date),
             Type::Timestamp => Timestamp::read(text, zone).map(Self::Timestamp),
             Type::Json if serde_json::from_str::<Json>(text).is_ok() => {
-                json_numbers::check(text)?;
+                json_limits::check(text)?;
                 Some(Self::Json(Cow::Borrowed(text)))
             }
             Type::Json => None,
@@ -306,7 +306,11 @@ impl<'a> Value<'a> {
         match (json, ty) {
             (Json::Null, _) => Ok(Self::Null),
             (_, Type::File) => File::from_json(json).map(Box::new).map(Self::File),
-            (_, Type::Json) => Ok(Self::Json(Cow::Owned(json.to_string()))),
+            (_, Type::Json) => {
+                let text = json.to_string();
+                json_limits::check(&text)?;
+                Ok(Self::Json(Cow::Owned(text)))
+            }
             (Json::Bool(v), Type::Bool) => Ok(Self::Bool(*v)),
             (Json::Number(n), Type::Float) => {
                 n.as_f64().map(Self::Float).ok_or_else(|| mismatch(&n.to_string(), ty))
@@ -343,7 +347,7 @@ impl<'a> Value<'a> {
         // It needs no memory, and a wrong text must not get into the file.
         serde_json::from_str::<IgnoredAny>(text)
             .map_err(|_| InputError::new("the text of a json value is not JSON"))?;
-        json_numbers::check(text)?;
+        json_limits::check(text)?;
         Ok(Self::Json(Cow::Borrowed(text)))
     }
 

@@ -1,33 +1,56 @@
-//! The limits for a number in the text of a `json` value.
+//! The limits for the text of a `json` value.
 //!
 //! The file keeps this text as it is, and other programs read it. Some of them fail at a number such as
-//! `1e-9999999999999999999999`, or need much memory for it, and then they cannot read the record.
+//! `1e-9999999999999999999999`, or need much memory for it, and then they cannot read the record. Many
+//! also stop at some number of lists in each other.
 
 use crate::error::{ErrorCode, InputError};
 
+/// The most lists and objects in each other. An answer has a few more around the value.
+pub(crate) const MAX_LEVELS: usize = 64;
 /// Each 64-bit float is far inside.
 const MAX_EXPONENT: u32 = 400;
 /// All digits of a number, also the ones of its exponent.
 const MAX_DIGITS: usize = 1000;
 
-/// Refuses JSON with a number outside the limits. The text must be correct JSON.
+/// Refuses JSON with too many levels, or with a number outside the limits. The text must be correct
+/// JSON.
 pub(crate) fn check(json: &str) -> Result<(), InputError> {
     let mut rest = json.as_bytes();
-    let starts = |byte: &u8| matches!(byte, b'"' | b'-' | b'0'..=b'9');
+    let mut levels = 0_usize;
+    let starts =
+        |byte: &u8| matches!(byte, b'"' | b'-' | b'0'..=b'9' | b'[' | b']' | b'{' | b'}');
     while let Some(start) = rest.iter().position(starts) {
         rest = &rest[start..];
-        let length = if rest[0] == b'"' {
-            string_length(rest)
-        } else {
-            let is_part =
-                |byte: &u8| matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E');
-            let length = rest.iter().position(|byte| !is_part(byte)).unwrap_or(rest.len());
-            check_number(&rest[..length])?;
-            length
+        let length = match rest[0] {
+            b'"' => string_length(rest),
+            b'[' | b'{' => {
+                levels += 1;
+                if levels > MAX_LEVELS {
+                    return Err(too_deep());
+                }
+                1
+            }
+            b']' | b'}' => {
+                levels = levels.saturating_sub(1);
+                1
+            }
+            _ => {
+                let is_part =
+                    |byte: &u8| matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E');
+                let length = rest.iter().position(|byte| !is_part(byte)).unwrap_or(rest.len());
+                check_number(&rest[..length])?;
+                length
+            }
         };
         rest = &rest[length..];
     }
     Ok(())
+}
+
+fn too_deep() -> InputError {
+    let error = format!("a json value has more than {MAX_LEVELS} lists or objects in each other");
+    InputError::new(error).code(ErrorCode::InvalidValue).hint("keep the inner part as a text")
 }
 
 fn check_number(number: &[u8]) -> Result<(), InputError> {
@@ -131,8 +154,28 @@ mod tests {
     }
 
     #[test]
+    fn the_levels_have_a_limit() {
+        let deep = |n: usize, open: &str, close: &str| {
+            format!("{}1{}", open.repeat(n), close.repeat(n))
+        };
+        for (open, close) in [("[", "]"), ("{\"a\":", "}"), ("[ 0, ", ", 2 ]")] {
+            check(&deep(MAX_LEVELS, open, close)).unwrap();
+            let error = check(&deep(MAX_LEVELS + 1, open, close)).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidValue);
+            assert!(error.message.contains("64 lists or objects"), "{}", error.message);
+        }
+        // Lists beside each other are one level, and a text has none.
+        check(&format!("[{}[]]", "[],{},".repeat(200))).unwrap();
+        check(&format!("[\"\\\"{}\"]", "[{".repeat(200))).unwrap();
+        // A level that ended does not count for the next one.
+        let two = [deep(MAX_LEVELS - 1, "[", "]"), deep(MAX_LEVELS - 1, "[", "]")].join(",");
+        check(&format!("[{two}]")).unwrap();
+        assert!(check(&format!("[[{two}]]")).is_err());
+    }
+
+    #[test]
     fn a_wrong_text_is_no_panic() {
-        for text in ["\"", "\"\\", "\"a\\\"", "-", "1e", "1e-", "e5", "1ee9", "1-2e+", "é1"] {
+        for text in ["]", "}}", "[\"", "\"","\"\\", "\"a\\\"", "-", "1e", "1e-", "e5", "1ee9", "1-2e+", "é1"] {
             let _ = check(text);
         }
     }

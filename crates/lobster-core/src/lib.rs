@@ -38,7 +38,7 @@ mod file;
 mod fill;
 mod history;
 mod history_read;
-mod json_numbers;
+mod json_limits;
 mod keys;
 mod links;
 mod money;

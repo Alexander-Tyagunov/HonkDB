@@ -34,6 +34,8 @@ Corrected:
 - A number in a `json` field keeps all its digits and its form, in `/v1/write`, `/v1/load`, `/mcp` and `lobster mcp`. Before, a number with a fraction,
   an exponent or more digits than 64 bits was rounded to a float. An import of a file and a `default` still round it. A number in a `json` field has at
   most 1,000 digits and an exponent from -400 to 400. Others get `400 invalid_value`, because some programs cannot read them.
+- A new `json` value has at most 64 lists and objects in each other, also in an import, a default and a trigger. Before, only a request to the server had
+  this limit. Older records stay as they are, but a trigger cannot copy a deeper value.
 - A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
   neighbour of it, and find nothing.
 - The negative zero of a `float` is `-0.0` in an answer and an export. Before, it was `-0`, and a JSON parser such as the one of Python read that as the
