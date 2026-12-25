@@ -116,7 +116,7 @@ first, because no other program can use the database until the command ends.
 | `lobster history DB --change N` | shows the records of one change |
 | `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
 | `lobster undo DB CHANGE` | takes one change back, as a new change. It never removes a field, and says so when the change also changed the schema |
-| `lobster purge DB COLLECTION ID` | deletes a record and all its earlier states |
+| `lobster purge DB COLLECTION ID` | removes a record, and its earlier states from the history. `lobster upgrade` must follow |
 
 `lobster undo` also takes back a change that is [too large for the server](limits.md#a-large-undo). Stop the server first.
 

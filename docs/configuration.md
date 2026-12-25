@@ -18,9 +18,8 @@ They stay in the file, so they are also valid in the app, on the server and in a
 and removes all changes from it. Only a backup can bring them back, so make a [backup](backup.md) before it. This older
 backup still has the history.
 
-To erase the history, `--keep none` alone is not enough. Run `lobster upgrade` after it, and make a new backup only
-after the upgrade. When somebody has checked the new file, delete the older backups and the file `.before-upgrade`: they
-still have the history.
+To erase the history, `--keep none` alone is not enough. [After a purge or a deleted history](after-purge.md) has the
+next steps in their order.
 
 A shorter time also shortens how far you can undo a mistake.
 

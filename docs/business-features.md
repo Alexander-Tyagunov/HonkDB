@@ -194,9 +194,7 @@ orders as of "2026-12-01" | agg sum(total)
   [Baserow](https://baserow.io/user-docs/data-recovery-and-deletion).
 - A deleted record does not hold its `unique` value. An undo that conflicts gives an error.
 - `purge` removes a record and its earlier values from the history. The law can require you to erase personal data, and
-  a purge alone is not enough for this. Run `lobster upgrade` after the last purge, and make the backup only after it.
-  When somebody has checked the new file, delete the older backups and the file `.before-upgrade`: they still have the
-  data.
+  a purge alone is not enough for this. [After a purge or a deleted history](after-purge.md) has the next steps.
 - The history has the token or the user, the time, the fields before and after, and the reason that an
   agent gave. No command changes a line of the history.
 - Only the owner can purge or shorten the history. An agent with write access cannot hide what it did.
