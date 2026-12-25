@@ -72,6 +72,21 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 [LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the
 server](server.md#tokens) those of roles.
 
+## Large changes of the schema
+
+| Command | Effect |
+| --- | --- |
+| `lobster schema apply DB --file FILE` | makes the changes in a JSON file, for example a new index of a very large collection |
+
+The file has the same form as the body of [`/v1/write`](api/README.md#writes):
+
+```json
+{"changes": [{"op": "create_index", "collection": "orders", "field": "status"}]}
+```
+
+All changes are saved, or none. A new index needs about its size in memory until it is saved. Stop the server and the app
+first, because no other program can use the database until the command ends.
+
 ## History
 
 | Command | Effect |

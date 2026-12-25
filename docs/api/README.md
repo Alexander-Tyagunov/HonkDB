@@ -15,7 +15,7 @@ server does now.
 | [What a client cannot see](#what-a-client-cannot-see) | fixed |
 | [Errors](#errors) | fixed |
 | [Values](#values) | fixed |
-| [Queries](#queries) | fixed, pages and `state` are drafts |
+| [Queries](#queries) | fixed. Pages and `state` are drafts that no server has yet |
 | [Files](#files) | fixed |
 | [Writes](#writes) | fixed, [`expected`](#a-change-only-when-the-record-is-still-the-same) is a draft |
 | [When to send a request again](#when-to-send-a-request-again) | fixed, also the [key](#the-key-for-a-safe-write) |
@@ -144,7 +144,7 @@ These rules are for tokens with a role of the database, on each route, in MCP an
 - A new record has no id for the client until the write is saved. A change, a comparison or a link in the same request that uses
   this id gives the same error as for a record that does not exist. An error calls it "a new record", without its id.
   [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
-- A cursor works only with the token that got it, and it has no information in it.
+- A cursor (not served yet) works only with the token that got it, and it has no information in it.
 - The `version` of `/v1/schema` does not change when only hidden parts of the schema change. It changes when the rule of the role of this token
   changes, but it tells nothing about the rule.
 
@@ -177,7 +177,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`; `record_changed` (draft) |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large` |
@@ -209,7 +209,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `appointment` | `"2027-05-03T09:00:00[Europe/Paris]"`, always with seconds | the same, also without the seconds. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
 | `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
-| `json` | any JSON | any JSON. The server keeps the text of each number and each string, and removes only the spaces between the parts: `1.50` comes back as `1.50`, and a whole number above 2^64 keeps all its digits. A number has at most 1,000 digits, with the ones of its exponent, and an exponent from -400 to 400. Others are `400 invalid_value`, because some programs cannot read them. A number above the largest 64-bit float, such as `1e400`, is `400 invalid_request`. In a `default`, the server still rounds a number to a 64-bit float. Many languages round numbers when they read or write JSON. JavaScript already loses digits of a whole number above 2^53. A number that must keep all its digits in each language is a string, or a value in a `decimal` field |
+| `json` | any JSON | any JSON. The server keeps the text of each number and each string, and removes only the spaces between the parts: `1.50` comes back as `1.50`, and a whole number above 2^64 keeps all its digits. A number has at most 1,000 digits, with the ones of its exponent, and an exponent from -400 to 400. Others are `400 invalid_value`, because some programs cannot read them. A value has at most 64 lists and objects in each other, and the ones of the request around it count too. A number above the largest 64-bit float, such as `1e400`, is `400 invalid_request`. In a `default`, the server still rounds a number to a 64-bit float. Many languages round numbers when they read or write JSON. JavaScript already loses digits of a whole number above 2^53. A number that must keep all its digits in each language is a string, or a value in a `decimal` field |
 
 - Each type can be `null`.
 - `types` is next to the values in each answer, so a client does not need the schema to read them. In a result it is a list with one type
@@ -290,7 +290,10 @@ code there is `400 invalid_value`.
 database](#what-a-client-cannot-see) do not get `plan`, `scanned` and `elapsed_us`. When the client closes the connection, the query
 stops.
 
-**Pages (draft).** With `"pages": true`, an answer that is not complete has `"next": "..."`. Send
+**The next two parts are only a plan. No server has pages, cursors or `state` yet**, and a request with `pages` or `cursor` gets
+`400 invalid_request`. An SDK must not offer them.
+
+**Pages (draft, not served).** With `"pages": true`, an answer that is not complete has `"next": "..."`. Send
 `{"cursor": "..."}` alone to `/v1/query` for the next page. All pages show the database at the time of the first one.
 
 - A cursor is 256 random bits. The server keeps the place in the result, so a client cannot read or change it. The cursor works only with the token that got it.
@@ -299,7 +302,7 @@ stops.
   open results, and the server has at most 16, fewer with little memory. More of them get `503 busy`.
 - A cursor that ended, a wrong one and one of another token all get the same `409 cursor_expired`.
 
-**A sign of a change (draft).** An answer of `/v1/query` can have `"state": "..."`. A program that shows a result can ask again and
+**A sign of a change (draft, not served).** An answer of `/v1/query` can have `"state": "..."`. A program that shows a result can ask again and
 compare the two texts: when they are different, a commit changed a collection that the query reads.
 
 - Only a token that can read everything gets `state`. It is missing for a token with a [role of the database](#what-a-client-cannot-see), because it would
@@ -646,14 +649,15 @@ The [formats of values](#values) are the same.
 | --- | --- | --- |
 | A body | `request_bytes` of `/v1/info`: 4 MiB, or 1 MiB when the server has less than 512 MiB of memory; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
-| An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
+| An answer | 16 MiB; use an export for more | 422 `result_too_large` |
 | The work of one write | `write_work_bytes` of `/v1/info`: 128 MiB of records that its changes read and write. A record counts each time, also for `expected`, a trigger, a role and the history. No new change starts after 30 s. One change of a very large record is still possible. A load can have 64 bytes more for each byte of its body, and has no limit for the time | 422 `write_too_large`. Nothing is saved. Send fewer changes in one request |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |
 | Wrong tokens from one network | 20 at once and 1 in a second. A valid token always works. After that, a wait that doubles up to 60 s | 429 |
 | An export | 10 minutes, and 30 s without progress | the last line is not there |
-| The depth of JSON | 64 lists or objects inside each other | 400 |
+| The depth of JSON in a request | 64 lists or objects inside each other | 400 |
+| The depth of JSON in an answer | at most 131 levels, because a record of an earlier version can have a deep `json` value. The JSON reader of a client must accept them | |
 | The values in one list of JSON | 100,000 | 413 |
 | The names in one object of JSON | 2,000 | 413 |
 | The values in the JSON of one request | 200,000, or 120,000 when the server has less than 512 MiB of memory. Each list, object and simple value counts. A message to `/mcp` can have 50,000 | 413 |

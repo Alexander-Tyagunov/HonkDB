@@ -7,6 +7,8 @@ info:
     The contract is this file together with README.md in the same directory. README.md has the rules
     that a schema cannot say: the order of the checks, what a role hides, and when to send a request
     again. `x-state` is `fixed` or `draft`. An SDK can repeat only a request with `x-read: true`.
+    No server has a part with `x-served: false` yet: `pages`, `cursor`, `next` and `state` of a query, and the
+    code `cursor_expired`. A request with `pages` or `cursor` gets 400.
     An answer without the header Lobster-Api-Version does not come from this API.
   license:
     name: Apache-2.0
@@ -111,7 +113,7 @@ paths:
       operationId: query
       x-read: true
       tags: [data]
-      summary: Run a query, or get the next page of one
+      summary: Run a query
       x-role: read
       x-state: fixed
       requestBody:
@@ -454,7 +456,7 @@ components:
           properties:
             code:
               type: string
-              description: A client accepts codes that are not in this list.
+              description: A client accepts codes that are not in this list. No server sends cursor_expired yet.
               x-known-codes:
                 "400": [invalid_request, invalid_query, invalid_input, invalid_value, unknown_name]
                 "401": [unauthorized]
@@ -562,10 +564,12 @@ components:
         params: { $ref: "#/components/schemas/Params" }
         max_rows: { type: integer, minimum: 0, default: 1000, description: More than 100000 gives 100000. }
         zone: { type: string, example: Europe/Berlin }
-        pages: { type: boolean, default: false, x-state: draft }
+        pages: { type: boolean, default: false, x-state: draft, x-served: false, description: Not served yet. It gets 400. }
     NextPage:
+      description: Not served yet. It gets 400.
       type: object
       x-state: draft
+      x-served: false
       additionalProperties: false
       required: [cursor]
       properties:
@@ -585,12 +589,18 @@ components:
         columns: { type: array, items: { type: string } }
         types: { type: array, items: { type: string } }
         rows: { type: array, items: { $ref: "#/components/schemas/Row" } }
-        next: { type: string, x-state: draft, pattern: "^[A-Za-z0-9_-]{43}$", description: 256 random bits for the next page }
+        next:
+          description: Not served yet. 256 random bits for the next page.
+          x-state: draft
+          x-served: false
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
         state:
           description: >-
-            A text that changes when a commit touches a collection of the query. It is no proof that a record is
+            Not served yet. A text that changes when a commit touches a collection of the query. It is no proof that a record is
             unchanged. A token with a role of the database and a token with --can (not built yet) do not get it.
           x-state: draft
+          x-served: false
           x-hidden-from-database-roles: true
           type: string
           maxLength: 64
