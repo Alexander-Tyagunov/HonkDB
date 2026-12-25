@@ -41,6 +41,7 @@ mod file_races;
 mod files;
 mod identity;
 mod limits;
+mod new_fields;
 mod record_files;
 mod requests;
 mod review;

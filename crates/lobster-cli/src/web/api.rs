@@ -209,7 +209,7 @@ pub struct From {
 
 /// The new changes of the structure that the database server knows and a page can send. The rest of
 /// the answer, such as its token and its version, does not go to the browser.
-fn schema_changes(info: &Json) -> Vec<&str> {
+pub fn schema_changes(info: &Json) -> Vec<&str> {
     let known = info["schema_changes"].as_array().into_iter().flatten().filter_map(Json::as_str);
     known.filter(|name| CHANGES.contains(name)).collect()
 }

@@ -337,6 +337,14 @@ const WINDOWS = {
     await page.wait("#collection-name");
     await page.type("#collection-name", PLACE);
   },
+  async "new fields"(page) {
+    await page.click("#add-field");
+    await page.wait("#new-fields-check");
+    await page.run((...parts) => {
+      document.querySelector("dialog .fields input").value = parts.join("");
+      [...document.querySelectorAll("dialog .detail input")].at(-1).value = parts.join("");
+    }, VALUE.slice(0, 2), VALUE.slice(2));
+  },
   async "the test of a pattern"(page) {
     await press(page, "Ask a query");
     await page.wait("#test-pattern");
