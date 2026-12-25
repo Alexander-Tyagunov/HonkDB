@@ -99,6 +99,8 @@ Then use the name of the role when you make the token, for example `--role sales
 - `me()` is the name of the token, for example `anna`. The condition can use the fields and the computed
   fields of the record, and not its links. When a calculation in it fails, for example because a
   number is too large, the record is hidden.
+- To hide records by a word in a text, write `not note contains "secret"`. With `matches`, write `[\s\S]*` and not `.*`:
+  `.*` stops at the end of a line, so a line break in the text would show the record.
 - A collection without a part does not exist for the client. A record that the condition refuses does
   not exist either: not in a total, not through a link and not in an error.
 - The client cannot save a record that the condition for `write` refuses. It cannot choose the `id` of a

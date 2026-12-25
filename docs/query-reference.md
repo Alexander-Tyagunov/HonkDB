@@ -74,6 +74,7 @@ From the weakest to the strongest. Operators in one row have the same strength, 
 - `x = null` and `x != null` test for a missing value.
 - `matches` is true when the complete text fits the pattern, a regular expression. Null fits no pattern, so the result is
   false. [Patterns](lobsterquery.md#patterns) has the details.
+- `.*` stops at the end of a line. To find a part of a text, use `contains`, or `[\s\S]*` in place of `.*`.
 
 ```
 customers | where email matches "[^@ ]+@[^@ ]+" and not name matches "A.*"

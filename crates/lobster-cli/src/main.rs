@@ -126,6 +126,9 @@ enum Command {
     /// Show the scheduled actions, or set, try or remove one. Only lobster serve runs them
     Schedule(owner::ScheduleArgs),
     /// Show the roles, or set or remove one. A role permits only some collections and records
+    ///
+    /// To hide records by a word in a text, use contains. In a pattern, write [\s\S]* and not .*,
+    /// which stops at the end of a line.
     Role(owner::RoleArgs),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),

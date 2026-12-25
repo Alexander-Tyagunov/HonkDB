@@ -182,7 +182,8 @@ impl Rules {
                 remove: "Remove this default",
             },
             Part::Checks => List {
-                note: "Each check must be true for each record. An empty field makes it false.",
+                note: "Each check must be true for each record. An empty field makes it false. In a \
+                       pattern, .* stops at the end of a line: use contains or [\\s\\S]*.",
                 rows: &mut self.checks,
                 hints: ["total >= 0", "The total cannot be negative"],
                 add: "Add a check",
@@ -220,7 +221,8 @@ impl Rules {
             },
             Part::Roles => List {
                 note: "What a client of a server can read and write in the complete database. me() \
-                       is the name of its token. This app always shows everything.",
+                       is the name of its token. This app always shows everything. In a \
+                       pattern, .* stops at the end of a line: use contains or [\\s\\S]*.",
                 rows: &mut self.roles,
                 hints: ["sales", "read customers; write orders where owner = me()"],
                 add: "Add a role",
