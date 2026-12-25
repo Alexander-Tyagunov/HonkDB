@@ -19,6 +19,7 @@ use super::files::Schema;
 use super::memory::Full;
 use super::route::{Reply, Step};
 use super::sessions::Signed;
+use super::sizes;
 use super::transfer::blocking;
 use super::upload::with_hint;
 use super::upstream::{Answer, Call};
@@ -103,6 +104,12 @@ impl App {
         let Answer { body, held, .. } = answer;
         let reply = Reply::new(StatusCode::OK, kind, body);
         Ok(Reply { held: Some((held, Some(turn))), is_attachment: true, ..reply })
+    }
+
+    /// The most bytes of a new file: what the database server takes now, and never more than this one.
+    pub async fn file_bytes(&self, from: &From) -> Step<usize> {
+        let info: Json = self.ask(Call::Info, from, b"").await?;
+        Ok(sizes::file_bytes(&info))
     }
 
     /// Saves, replaces or removes the file of a record, when it is still the one that the person saw.

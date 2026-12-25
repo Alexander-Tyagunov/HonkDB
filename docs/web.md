@@ -92,7 +92,8 @@ can set a `json` field only in a new record.
 ### Files and pictures
 
 Open a record to see its files. **Preview** shows a picture, and **Download** saves the file on your computer. With an account
-that can write, you can also add, replace and remove a file. A file can have 25 MiB. For a new record, select the files
+that can write, you can also add, replace and remove a file. A file can have 25 MiB, or less when the database
+server permits less. The page shows the number. For a new record, select the files
 in the form: the page saves the record first, and then uploads the files. When a file is not saved, the page says so, and the
 record stays.
 

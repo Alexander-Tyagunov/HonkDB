@@ -106,3 +106,28 @@ async fn a_slow_database_server_keeps_no_place() {
     *web.false_answer.text.lock().unwrap() = None;
     assert_eq!(web.file(&anna, "download", &scan(1)).await.status, 200);
 }
+
+/// WEB-21: the database server can permit less than the web server. It gets no file above its limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_smaller_limit_of_the_database_server_counts() {
+    let (web, anna) = start().await;
+    let limits = async || web.call(&anna, "/api/limits", &json!({})).await.json();
+    assert_eq!(limits().await, json!({ "file_bytes": MAX_FILE }));
+    // The open connections end, so the next request needs a new one.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let info = json!({ "limits": { "file_bytes": 2048 } }).to_string();
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{info}",
+        info.len()
+    );
+    *web.false_answer.text.lock().unwrap() = Some(answer);
+    assert_eq!(limits().await, json!({ "file_bytes": 2048 }));
+    let before = web.false_answer.count.load(Ordering::Relaxed);
+    let answer = web.put(&anna, &scan(1), "a.txt", &[0; 2049]).await;
+    assert_eq!(answer.status, 413, "{}", answer.body);
+    assert!(answer.body.contains("at most 2 KiB"), "{}", answer.body);
+    // It only asked for the limit.
+    assert_eq!(web.false_answer.count.load(Ordering::Relaxed), before + 1);
+    *web.false_answer.text.lock().unwrap() = None;
+    assert_eq!(web.put(&anna, &scan(1), "a.txt", &[0; 2049]).await.status, 200);
+}

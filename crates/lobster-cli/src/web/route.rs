@@ -36,10 +36,12 @@ pub enum Route {
     File,
     /// Saves, replaces or removes the file of a record.
     FileChange,
+    /// The most bytes of a new file.
+    Limits,
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 16] = [
+pub const API: [(&str, Route); 17] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -56,6 +58,7 @@ pub const API: [(&str, Route); 16] = [
     ("/api/export", Route::Export),
     ("/api/file", Route::File),
     ("/api/file-change", Route::FileChange),
+    ("/api/limits", Route::Limits),
 ];
 
 impl Route {
@@ -87,6 +90,7 @@ impl Route {
             Self::Export => "export",
             Self::File => "file",
             Self::FileChange => "file_change",
+            Self::Limits => "limits",
         }
     }
 

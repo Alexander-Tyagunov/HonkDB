@@ -267,10 +267,19 @@ pub fn unnamed_file() -> io::Result<File> {
     Ok(file)
 }
 
+/// A number of bytes without a rounded value. The page writes the same limit in the same way.
+fn in_words(bytes: u64) -> String {
+    match bytes {
+        1.. if bytes % (1 << 20) == 0 => format!("{} MiB", bytes >> 20),
+        1.. if bytes % (1 << 10) == 0 => format!("{} KiB", bytes >> 10),
+        _ => format!("{bytes} bytes"),
+    }
+}
+
 /// Reads an upload: one line of JSON, and then at most `most` bytes of the file.
 pub async fn receive<T: DeserializeOwned>(mut body: Incoming, most: u64) -> Step<(T, File)> {
     let too_large = || {
-        let message = format!("A file can have at most {} MiB here.", most >> 20);
+        let message = format!("A file can have at most {} here.", in_words(most));
         Reply::error(StatusCode::PAYLOAD_TOO_LARGE, &message)
     };
     if body.size_hint().lower() > most + MOST_HEAD as u64 {

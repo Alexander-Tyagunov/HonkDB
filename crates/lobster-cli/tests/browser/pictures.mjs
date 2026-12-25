@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, shop, sleep, web } from "./chrome.mjs";
+import { answer } from "./parts/covers.mjs";
 import { buttons, expect, openFirst, openPaper, PLACE, png, press, put, rows, select, write } from "./parts/papers.mjs";
 
 let app;
@@ -323,6 +324,24 @@ test("a file that is too large does not go out", async () => {
   await page.wait(".file .problem:not([hidden])");
   assert.match(await page.text(".file .problem"), /large\.bin is too large\. A file can have at most 25 MiB\./);
   assert.deepEqual(await page.run(() => window.asked), []);
+});
+
+test("WEB-21: the page shows and uses the smaller limit of the database server", async () => {
+  const page = await signIn("anna");
+  await answer(page, "/api/limits", 200, '{"file_bytes":2048}');
+  await openPaper(page, "", "");
+  await expect(page, () => /A file can have at most 2 KiB\./.test(document.querySelector(".file").textContent), true);
+  await select(page, ".file input", "large.bin", Buffer.alloc(2049));
+  await expect(page, () => document.querySelector(".file .problem").textContent, "large.bin is too large. A file can have at most 2 KiB.");
+  await select(page, ".file input", "good.bin", Buffer.alloc(2048));
+  await page.wait(".question button");
+  assert.deepEqual(await page.run(() => window.asked), []);
+  await page.click("#add");
+  await page.wait("#field-scan");
+  await expect(page, () => document.getElementById(document.querySelector("#field-scan").getAttribute("aria-describedby")).textContent,
+    "A file can have at most 2 KiB.");
+  await select(page, "#field-scan", "large.bin", Buffer.alloc(2049));
+  await expect(page, () => /large\.bin is too large/.test(document.querySelector(".edit").textContent), true);
 });
 
 test("a collection with only json and file fields can add, change and delete", async () => {

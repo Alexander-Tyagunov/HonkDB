@@ -9,7 +9,6 @@ import { PLACE_TEXTS, placeIn } from "./place.js";
 import { button, isRefused, make, makeProblem, MAYBE_SAVED, Save, separated, showError } from "./ui.js";
 
 const MIB = 2 ** 20;
-const MOST = 25 * MIB;
 const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /** A browser never opens content of this type as a page. */
 const NEUTRAL = "application/octet-stream";
@@ -32,9 +31,39 @@ export function cleanName(name) {
   return start + ending || "file";
 }
 
+/** The answer about the largest file, or null. All records of one session share it. */
+let limit = null;
+addEventListener("lobster-cleared", () => (limit = null));
+
+/** The most bytes of a new file. The database server and the web server decide. */
+function mostBytes() {
+  if (!limit) {
+    const asked = call("/api/limits").then((answer) => answer.file_bytes);
+    limit = asked;
+    // After an error, the next file asks again.
+    asked.catch(() => limit === asked && (limit = null));
+  }
+  return limit;
+}
+
+/** The limit without a rounded value, as the server writes it. */
+function limitText(most) {
+  const [size, unit] = [[MIB, "MiB"], [1024, "KiB"]].find(([size]) => most && most % size === 0) ?? [1, "bytes"];
+  return `A file can have at most ${most / size} ${unit}.`;
+}
+
+/** Tells the limit before the person selects a file. */
+function limitNote(values = {}) {
+  const note = make("p", { className: "note", ...values });
+  // Without an answer, the selection of a file shows the error.
+  mostBytes().then((most) => (note.textContent = limitText(most)), () => {});
+  return note;
+}
+
 /** Reads a file that the person selected, so that a later change on the disk cannot break the upload. */
 export async function take(file) {
-  if (file.size > MOST) throw new Error(`${file.name} is too large. A file can have at most ${MOST / MIB} MiB.`);
+  const most = await mostBytes();
+  if (file.size > most) throw new Error(`${file.name} is too large. ${limitText(most)}`);
   const bytes = new Uint8Array(await file.arrayBuffer());
   return { name: file.name, size: bytes.length, content: new Blob([bytes]), place: placeIn(bytes) };
 }
@@ -100,7 +129,7 @@ export class FileField {
     this.tools = make("div", { className: "tools" }, ...tools);
     this.element = make("div", { className: "file" },
       make("p", { className: value ? "" : "note", textContent: value ? `${value.name}, ${sizeOf(value)}` : "empty" }),
-      this.tools, this.input, this.status, this.problem, this.question, this.picture);
+      this.tools, ...(canWrite ? [limitNote()] : []), this.input, this.status, this.problem, this.question, this.picture);
     this.element.setAttribute("role", "group");
     this.element.setAttribute("aria-label", place.field);
     // Nothing of the file may stay on a page that nobody looks at, or that lost its session.
@@ -243,7 +272,9 @@ export class FilePicker {
     this.input = make("input", { type: "file", id: `field-${name}` });
     this.note = make("div", {});
     this.problem = makeProblem();
-    this.element = make("div", { className: "field" }, label, this.input, this.note, this.problem);
+    const most = limitNote({ id: `most-${name}` });
+    this.input.setAttribute("aria-describedby", most.id);
+    this.element = make("div", { className: "field" }, label, this.input, most, this.note, this.problem);
     this.input.addEventListener("change", async () => {
       const turn = ++this.#turn;
       const [file] = this.input.files;

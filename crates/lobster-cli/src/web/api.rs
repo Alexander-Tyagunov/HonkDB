@@ -8,7 +8,7 @@ use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
-use lobster_core::{MAX_FILE, Timestamp};
+use lobster_core::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
@@ -155,6 +155,9 @@ impl App {
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Schema => self.call(Call::Schema, &from, b"").await,
             Route::Export => self.export(&from, &body).await,
+            Route::Limits => {
+                Ok(Reply::json(&json!({ "file_bytes": self.file_bytes(&from).await? })))
+            }
             Route::Query => {
                 let mut query = object(&body)?;
                 let rows = query.get("max_rows").and_then(Json::as_u64).unwrap_or(1000);
@@ -378,8 +381,11 @@ async fn check_and_run(
             place.is_signed_in();
             *user = Some(signed.name.clone());
             let turn = app.files.enter(&signed.name).await?;
-            let (change, file) = receive(body, MAX_FILE as u64).await?;
-            let (app, from) = (Arc::clone(app), From { headers: parts.headers, signed });
+            let from = From { headers: parts.headers, signed };
+            // The database server would refuse a larger file only after all of it arrived here.
+            let most = app.file_bytes(&from).await?;
+            let (change, file) = receive(body, most as u64).await?;
+            let app = Arc::clone(app);
             // Nobody may stop a save halfway.
             let task = tokio::spawn(async move {
                 let _turn = turn;
