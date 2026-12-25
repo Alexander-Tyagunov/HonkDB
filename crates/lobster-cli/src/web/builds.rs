@@ -15,7 +15,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
 use super::api::broken;
-use super::memory::{Memory, keep};
+use super::memory::{Memory, Room, keep, part};
 use super::people::{People, Work};
 use super::route::{Reply, Step};
 
@@ -78,11 +78,22 @@ impl Builds {
 
     /// Waits for a place for an answer of at most `most` bytes.
     pub async fn place(&self, memory: &Memory, most: usize) -> Step<Place> {
+        let held = memory.room(needed(most)).answer(0).await.ok_or_else(Reply::busy)?;
+        self.enter(held).await
+    }
+
+    /// Waits for a place for a build that has its memory. The place comes last, and its owner then
+    /// waits for nothing else, so each place gets free again.
+    async fn enter(&self, held: OwnedSemaphorePermit) -> Step<Place> {
         let place = timeout(WAIT, Arc::clone(&self.places).acquire_owned()).await;
         let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
-        let held = memory.answer(most.saturating_mul(FOR_EACH)).await.ok_or_else(Reply::busy)?;
         Ok(Place { place, held })
     }
+}
+
+/// The memory for a build whose answer has at most `most` bytes.
+fn needed(most: usize) -> usize {
+    most.saturating_mul(FOR_EACH)
 }
 
 fn enter(people: &People, name: &str, message: &str) -> Step<Work> {
@@ -126,9 +137,17 @@ impl Reading {
         self.own().take();
     }
 
-    /// Waits for a place, before somebody opens the rows of an answer.
-    pub async fn open(&self) -> Step<()> {
-        let place = self.place().await?;
+    /// The memory for the answer to a query, with the memory for the build.
+    pub fn room(&self) -> Room<'_> {
+        self.memory.room(needed(MOST))
+    }
+
+    /// Waits for a place, before somebody opens the rows of an answer. `held` is the memory of the
+    /// answer, from [`Reading::room`]. The part for the build goes to the place.
+    pub async fn open(&self, held: &mut OwnedSemaphorePermit) -> Step<()> {
+        let own = part(held, needed(MOST));
+        let own = own.ok_or_else(|| broken("an answer has no memory for the work on it"))?;
+        let place = self.builds.enter(own).await?;
         *self.own() = Some(place);
         Ok(())
     }
@@ -197,21 +216,89 @@ mod tests {
         assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
     }
 
+    /// Returns `true` when nobody has a part of the memory for answers, which is a quarter.
+    async fn is_free(memory: &Memory) -> bool {
+        timeout(Duration::ZERO, memory.answer(256 << 20)).await.is_ok_and(|held| held.is_some())
+    }
+
+    #[tokio::test]
+    async fn a_build_that_waits_for_memory_has_no_place() {
+        let (builds, memory) = (Builds::new(), Memory::new(1 << 30));
+        let slow = memory.answer(200 << 20).await.unwrap();
+        let mut waiting = Box::pin(builds.place(&memory, MOST));
+        assert!(timeout(Duration::from_millis(50), &mut waiting).await.is_err());
+        assert_eq!(builds.places.available_permits(), BUILDS);
+        drop(slow);
+        let place = timeout(Duration::from_secs(1), waiting).await.unwrap().ok().unwrap();
+        assert_eq!(builds.places.available_permits(), BUILDS - 1);
+        drop(place);
+        assert_eq!(builds.places.available_permits(), BUILDS);
+        assert!(is_free(&memory).await);
+    }
+
+    #[tokio::test]
+    async fn a_request_that_gives_up_returns_its_memory_and_its_place() {
+        let (builds, memory) = (Builds::new(), Memory::new(1 << 30));
+        let short = Duration::from_millis(50);
+        let first = builds.place(&memory, MOST).await.ok().unwrap();
+        let second = builds.place(&memory, MOST).await.ok().unwrap();
+        // This one has its memory and waits for a place.
+        assert!(timeout(short, builds.place(&memory, MOST)).await.is_err());
+        drop((first, second));
+        assert_eq!(builds.places.available_permits(), BUILDS);
+        assert!(is_free(&memory).await);
+
+        let failed = builds.place(&memory, MOST).await.ok().unwrap();
+        assert!(failed.run(|| Err(Reply::busy())).await.is_err());
+        // The client goes away while the work runs.
+        let left = builds.place(&memory, MOST).await.ok().unwrap();
+        let work = left.run(|| {
+            std::thread::sleep(Duration::from_millis(200));
+            Ok(vec![0; 10])
+        });
+        assert!(timeout(short, work).await.is_err());
+        assert_eq!(builds.places.available_permits(), BUILDS - 1, "the work still runs");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(builds.places.available_permits(), BUILDS);
+        assert!(is_free(&memory).await);
+    }
+
+    /// Their answers together are larger than the memory.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn requests_with_large_answers_do_not_wait_for_each_other() {
+        let (builds, memory) = (Arc::new(Builds::new()), Arc::new(Memory::new(1 << 30)));
+        let mut all = tokio::task::JoinSet::new();
+        for _ in 0..20 {
+            let reading = Reading::new(&builds, &memory);
+            all.spawn(async move {
+                let mut held = reading.room().answer(16 << 20).await.unwrap();
+                reading.open(&mut held).await.is_ok()
+            });
+        }
+        let all = timeout(WAIT / 2, all.join_all()).await.unwrap();
+        assert!(all.into_iter().all(|is_done| is_done));
+        assert!(is_free(&memory).await);
+    }
+
     #[tokio::test]
     async fn a_request_has_a_place_only_while_its_rows_are_open() {
         let (builds, memory) = (Arc::new(Builds::new()), Arc::new(Memory::new(1 << 30)));
         let all: Vec<Reading> = (0..=BUILDS).map(|_| Reading::new(&builds, &memory)).collect();
         let (last, others) = all.split_last().unwrap();
+        let open = async |reading: &Reading| {
+            let mut held = reading.room().answer(100 << 10).await.unwrap();
+            reading.open(&mut held).await.is_ok()
+        };
         for other in others {
-            assert!(other.open().await.is_ok());
+            assert!(open(other).await);
         }
         let short = Duration::from_millis(50);
-        assert!(timeout(short, last.open()).await.is_err(), "all places are taken");
+        assert!(timeout(short, open(last)).await.is_err(), "all places are taken");
         others[0].pause();
-        assert!(timeout(short, last.open()).await.unwrap().is_ok());
+        assert!(timeout(short, open(last)).await.unwrap());
         // The build uses the place of the rows, so it does not wait for a second one.
         let place = timeout(short, last.place()).await.unwrap().ok().unwrap();
         assert!(place.run(|| Ok(vec![0; 10])).await.is_ok());
-        assert!(timeout(short, others[0].open()).await.unwrap().is_ok());
+        assert!(timeout(short, open(&others[0])).await.unwrap());
     }
 }

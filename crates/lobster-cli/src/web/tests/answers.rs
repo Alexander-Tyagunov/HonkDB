@@ -75,7 +75,7 @@ async fn an_answer_too_many_does_not_go_to_the_next_person() {
     let memory = Memory::new(256 << 20);
     for name in ["lob_anna", "lob_bo"] {
         let token = ServerToken::new(Zeroizing::new(name.into())).unwrap();
-        let answer = upstream.send(Call::Describe, &token, b"", &memory, &|| true).await;
+        let answer = upstream.send(Call::Describe, &token, b"", memory.room(0), &|| true).await;
         assert_eq!(&answer.unwrap().unwrap().body[..], name.as_bytes());
         tokio::time::sleep(Duration::from_millis(150)).await;
     }

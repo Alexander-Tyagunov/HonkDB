@@ -166,7 +166,8 @@ impl App {
     async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
+        let answer =
+            self.upstream.send(call, &signed.token, body, self.memory.room(0), &may_go).await;
         let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
         let answer = self.good(from, answer)?;
         serde_json::from_slice(&answer.body)

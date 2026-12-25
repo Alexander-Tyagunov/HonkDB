@@ -266,20 +266,22 @@ impl App {
     ) -> Step<QueryResult> {
         let body = json!({ "query": query, "max_rows": MAX_ROWS }).to_string();
         reading.pause();
-        let reply = self.call(Call::Query, from, body.as_bytes()).await?;
-        reading.open().await?;
-        open::<Rows>(&reply)?.result(zone).map_err(|error| defect(&error))
+        let reply = self.call_in(reading.room(), Call::Query, from, body.as_bytes()).await?;
+        let Reply { body, held: Some(mut held), .. } = reply else {
+            return Err(broken("an answer has no place in the memory"));
+        };
+        reading.open(&mut held).await?;
+        open::<Rows>(&body)?.result(zone).map_err(|error| defect(&error))
     }
 
     /// The same request as `/api/query`, with the answer for this program.
     async fn read<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
-        open(&self.call(call, from, body).await?)
+        open(&self.call(call, from, body).await?.body)
     }
 }
 
-fn open<T: DeserializeOwned>(reply: &Reply) -> Step<T> {
-    serde_json::from_slice(&reply.body)
-        .map_err(|_| broken("the database server answered in another form"))
+fn open<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
+    serde_json::from_slice(body).map_err(|_| broken("the database server answered in another form"))
 }
 
 impl std::convert::From<Of> for Source {

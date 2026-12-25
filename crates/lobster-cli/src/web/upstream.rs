@@ -5,6 +5,7 @@
 //! Each request has a new random value, and the answer must repeat it. So one person never gets the
 //! answer to a request of another one, also when a connection has one answer too many.
 
+use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use zeroize::Zeroizing;
 
 use super::chunks::Chunks;
 use super::identity::{Server, Stream};
-use super::memory::Memory;
+use super::memory::{Memory, Room};
 use super::secret::ServerToken;
 use crate::serve::limits::MAX_RESPONSE;
 use crate::token::{hex, random};
@@ -78,6 +79,18 @@ impl Call {
     }
 }
 
+/// There was no memory for the answer of the server in time.
+#[derive(Debug)]
+pub struct Busy;
+
+impl fmt::Display for Busy {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str("there is no free memory for the answer")
+    }
+}
+
+impl std::error::Error for Busy {}
+
 /// What the server answered.
 pub struct Answer {
     pub status: StatusCode,
@@ -120,18 +133,20 @@ impl Upstream {
         call: Call,
         token: &ServerToken,
         body: &[u8],
-        memory: &Memory,
+        room: Room<'_>,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         // The server can close an old connection at each moment. Then nobody knows if it did a
         // write, so a write gets a new connection and is never sent two times.
         let old = if call.is_write() { None } else { self.idle() };
-        if let Some(stream) = old
-            && let Ok(answer) = self.exchange(stream, call, token, body, memory, may_go).await
-        {
-            return Ok(answer);
+        if let Some(stream) = old {
+            let result = self.exchange(stream, call, token, body, room, may_go).await;
+            // The server did its work, so the same request again would only wait a second time.
+            if result.as_ref().err().is_none_or(|error| error.is::<Busy>()) {
+                return result;
+            }
         }
-        self.exchange(self.connect().await?, call, token, body, memory, may_go).await
+        self.exchange(self.connect().await?, call, token, body, room, may_go).await
     }
 
     /// Starts an export. The connection ends together with the result, and then the server stops too.
@@ -154,7 +169,7 @@ impl Upstream {
                 Length::Parts if head.status == StatusCode::OK => {
                     Ok(Opened::Lines(Chunks::new(stream, rest)))
                 }
-                _ => read_body(&mut stream, head, rest, memory).await.map(Opened::Refused),
+                _ => read_body(&mut stream, head, rest, memory.room(0)).await.map(Opened::Refused),
             }
         };
         let work = tokio::time::timeout(ANSWER_TIME, work).await;
@@ -194,7 +209,7 @@ impl Upstream {
         call: Call,
         token: &ServerToken,
         body: &[u8],
-        memory: &Memory,
+        room: Room<'_>,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         if !may_go() {
@@ -210,7 +225,7 @@ impl Upstream {
                 Err(error) => return Err(written.err().unwrap_or(error)),
             };
             let stays_open = head.stays_open && written.is_ok();
-            anyhow::Ok((read_body(&mut stream, head, rest, memory).await?, stays_open))
+            anyhow::Ok((read_body(&mut stream, head, rest, room).await?, stays_open))
         };
         let work = tokio::time::timeout(call.time(), work).await;
         let (answer, stays_open) = work.context("the database server is too slow")??;
@@ -251,14 +266,14 @@ async fn read_body(
     stream: &mut Stream,
     head: Head,
     mut body: Vec<u8>,
-    memory: &Memory,
+    room: Room<'_>,
 ) -> Result<Answer> {
     let Head { status, length, wait, .. } = head;
     let Length::Bytes(size) = length else { bail!("the answer has no length") };
     if body.len() > size {
         bail!("the answer is longer than its length");
     }
-    let held = memory.answer(size).await.context("the web server is busy")?;
+    let held = room.answer(size).await.ok_or(Busy)?;
     body.reserve_exact(size - body.len());
     let mut rest = stream.take((size - body.len()) as u64);
     while body.len() < size {

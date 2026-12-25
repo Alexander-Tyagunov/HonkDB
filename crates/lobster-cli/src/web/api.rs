@@ -19,13 +19,13 @@ use super::content::Content;
 use super::errors;
 use super::guard::{Site, is_from, proof};
 use super::lane::Lane;
-use super::memory::Memory;
+use super::memory::{Memory, Room};
 use super::places::Place;
 use super::route::{Reply, Route, Step};
 use super::sessions::{Sessions, Signed, session_value};
 use super::throttle::Throttle;
 use super::upload::{Files, receive};
-use super::upstream::{Call, Upstream};
+use super::upstream::{Busy, Call, Upstream};
 use crate::log;
 use crate::names;
 use crate::serve::held::Held;
@@ -126,10 +126,26 @@ impl App {
 
     /// Sends a request to the server with the token of the person.
     pub async fn call(&self, call: Call, from: &From, body: &[u8]) -> Step<Reply> {
+        self.call_in(self.memory.room(0), call, from, body).await
+    }
+
+    /// The same, with the memory of `room` for the answer.
+    pub async fn call_in(
+        &self,
+        room: Room<'_>,
+        call: Call,
+        from: &From,
+        body: &[u8],
+    ) -> Step<Reply> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer = self.upstream.send(call, &signed.token, body, room, &may_go).await;
+        // A write is done when its answer has no memory, so nobody may send it again.
+        let failed = |error: anyhow::Error| {
+            let is_busy = error.is::<Busy>() && !call.is_write();
+            if is_busy { Reply::busy() } else { no_server(&error) }
+        };
+        let answer = answer.map_err(failed)?.ok_or_else(Reply::signed_out)?;
         // A write is done, so the page must get its result. Data must not go to an old session.
         if call != Call::Write && !may_go() {
             return Err(Reply::signed_out());

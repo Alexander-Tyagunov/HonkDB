@@ -155,8 +155,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   of records that `/api/query` shows to the same person.
 - **A plot or a file of a chart has a limit before the work starts.** The answer has at most 8 MiB, with the signs that
   JSON adds. The server makes at most two of them at one time, on threads of their own, and first takes 64 MiB of its
-  memory for answers for each one. Without this memory, the request gets "busy". It does not wait when the server never
-  has so much. The rows of a plot need this place and this memory too before the server opens them. While the server
+  memory for answers for each one. Without this memory, the request gets "busy", and it takes no place from the others
+  while it waits. The rows of a plot get this memory together with the memory for their text, so two requests never wait
+  for each other. While the server
   waits for the database, a plot has no place, so a slow query does not hold up other people. An answer has each long
   name one time, and a request makes only the one file that the person saves. One account can have two exports and four
   plots at one time. The automatic charts do not count, because they are normal queries. When the numbers changed after the window opened, the server makes no file.
