@@ -3,8 +3,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::{
-    Access, Check, Collection, Computed, Database, Field, History, QueryOptions, Role, Schedule,
-    Snapshot, Trigger, Type,
+    Access, Check, Computed, Database, Field, History, QueryOptions, Role, Schedule, Snapshot,
+    Trigger, Type,
 };
 
 #[path = "../../crates/lobster-cli/src/changes.rs"]
@@ -82,10 +82,10 @@ fuzz_target!(|bytes: &[u8]| {
         let after = db.read().unwrap();
         let last = after.changes(None, 1).unwrap_or_default();
         if let Some(last) = last.first() {
-            for collection in &after.catalog().collections {
-                let rows = rows(&after, collection, "").unwrap();
-                states.push((last.number, collection.clone(), rows));
-            }
+            let schema = after.catalog().clone();
+            let then = schema.collections.iter().map(|c| rows(&after, &c.name, &c.fields, ""));
+            let then: Vec<String> = then.map(Result::unwrap).collect();
+            states.push((last.number, schema, then));
         }
         if let Some(last) = last.first()
             && before.changes(None, 1).unwrap_or_default().first() != Some(last)
@@ -105,6 +105,7 @@ fuzz_target!(|bytes: &[u8]| {
         }
     }
     add_field(&db, bytes[0]);
+    rename(&db, bytes[0]);
     db.check().unwrap();
     // Each record and its history are readable, also with its computed fields.
     let snapshot = db.read().unwrap();
@@ -112,13 +113,17 @@ fuzz_target!(|bytes: &[u8]| {
         snapshot.query(&collection.name, &QueryOptions::default()).unwrap();
     }
     // `as of` gives the same rows as a query at that time, except for the ones that are purged.
-    for (number, collection, then) in states {
-        // A new field is behind the ones that were there.
-        let now = snapshot.catalog().collection(&collection.name);
-        let is_same = now.is_ok_and(|now| now.fields.starts_with(&collection.fields));
-        if is_same && let Ok(now) = rows(&snapshot, &collection, &format!("as of change {number}"))
-        {
-            assert!(now == then || now.contains("removed for ever"), "{now}\n{then}");
+    for (number, schema, all) in states {
+        let time = format!("as of change {number}");
+        for (old, then) in schema.collections.iter().zip(all) {
+            // A new field is behind the ones that were there, and each name can be another one now.
+            let now = snapshot.catalog().same_collection(&schema, &old.name).unwrap();
+            let Some(fields) = now.fields.get(..old.fields.len()) else { continue };
+            if old.fields.iter().zip(fields).all(|(old, now)| is_same_field(old, now))
+                && let Ok(now) = rows(&snapshot, &now.name, fields, &time)
+            {
+                assert!(now == then || now.contains("removed for ever"), "{now}\n{then}");
+            }
         }
     }
     for change in snapshot.changes(None, 50).unwrap_or_default() {
@@ -164,6 +169,45 @@ fn add_field(db: &Database, choice: u8) {
     }
 }
 
+/// Renames a field and its collection. The owner and a client with the role see the same rows after it.
+fn rename(db: &Database, choice: u8) {
+    let before = db.read().unwrap();
+    let role_before = db.read_as(access(1).as_ref());
+    let old = &before.catalog().collections[usize::from(choice & 1)];
+    let field = &old.fields[usize::from(choice >> 1) % old.fields.len()];
+    let result = db.change_alone(|writer| {
+        writer.rename_field(&old.name, &field.name, "yy")?;
+        writer.rename_collection(&old.name, "ww")
+    });
+    // A request can have used one of the names, or the word has another meaning in a rule.
+    if result.is_err() {
+        return;
+    }
+    let after = db.read().unwrap();
+    let new = after.catalog().same_collection(before.catalog(), &old.name).unwrap();
+    assert_eq!(new.name, "ww");
+    let of_old = |view: &Snapshot| rows(view, &old.name, &old.fields, "").ok();
+    let of_new = |view: &Snapshot| rows(view, &new.name, &new.fields, "").ok();
+    assert_eq!(of_old(&before), of_new(&after));
+    if let Ok(role_before) = role_before {
+        let role_after = db.read_as(access(1).as_ref()).unwrap();
+        assert_eq!(of_old(&role_before), of_new(&role_after));
+    }
+}
+
+/// Returns `true` when only names are different. Nothing but a rename changes the collection of a link.
+fn is_same_field(old: &Field, now: &Field) -> bool {
+    let mut now = now.clone();
+    now.name.clone_from(&old.name);
+    if matches!((&old.ty, &now.ty), (Type::Link(_), Type::Link(_))) {
+        now.ty.clone_from(&old.ty);
+    }
+    if old.default_expression.is_some() && now.default_expression.is_some() {
+        now.default_expression.clone_from(&old.default_expression);
+    }
+    *old == now
+}
+
 fn role() -> Role {
     Role { name: "some".into(), rule: "read u; write t where a = null or a < 50".into() }
 }
@@ -198,12 +242,22 @@ fn check_role(db: &Database) {
     }
 }
 
-/// The stored fields of all records, and the text about purged records.
-fn rows(snapshot: &Snapshot, collection: &Collection, time: &str) -> lobster_core::Result<String> {
-    let fields: Vec<&str> = collection.fields.iter().map(|field| field.name.as_str()).collect();
+/// These fields of all records, and the text about purged records. It has no names of the schema.
+fn rows(
+    snapshot: &Snapshot,
+    collection: &str,
+    fields: &[Field],
+    time: &str,
+) -> lobster_core::Result<String> {
+    let fields: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
     let names = [&["id"], &fields[..]].concat().join(", ");
-    let query = format!("{} {time} | select {names}", collection.name);
+    let query = format!("{collection} {time} | select {names}");
     let mut result = snapshot.query(&query, &QueryOptions::default())?;
+    for column in &mut result.columns {
+        column.name.clear();
+        // The type of a link has the name of its collection.
+        column.ty = Type::Int;
+    }
     let plan = std::mem::take(&mut result.stats.plan);
     result.stats.elapsed = std::time::Duration::ZERO;
     result.stats.plan = plan.split_once(", records").map_or(String::new(), |(_, rest)| rest.into());

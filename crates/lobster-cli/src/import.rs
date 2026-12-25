@@ -55,7 +55,7 @@ pub struct Args {
     /// scripts
     #[arg(long)]
     add_fields: bool,
-    /// Do not ask when a role can use the new fields. It is for scripts
+    /// Do not ask when a role can use the new fields, or works again with them. It is for scripts
     #[arg(long)]
     roles_can_use: bool,
 }
@@ -112,6 +112,20 @@ impl Args {
         recipe: &mut TabRecipe,
         table: &Source,
     ) -> Result<()> {
+        // An old recipe must not bring back an old name.
+        let into = &recipe.into;
+        match recipe.renamed_fields(table, catalog).first() {
+            Some((old, Some(new))) => bail!(
+                "the column '{old}' has no field in {into}: the field was renamed to '{new}'. Change \
+                 the recipe, or add this step to it: rename {old} to {new}"
+            ),
+            Some((old, None)) => bail!(
+                "the column '{old}' has no field in {into}: this name was used before, and it belongs \
+                 to no field now. Give the column another name with this step: rename {old} to \
+                 NEW_NAME"
+            ),
+            None => {}
+        }
         let missing = recipe.missing_fields(table, catalog);
         let mut added = Vec::new();
         for field in missing.iter().filter(|field| !recipe.new_fields.contains(&field.name)) {
@@ -179,6 +193,11 @@ fn import(
             writeln!(out, "note: a recipe keeps this choice with the line: new fields {fields}")?;
         }
     }
+    // A new collection can also have the name that a role needs, so this looks at all tabs.
+    let changed = recipe.roles_changed(before.catalog(), &tables);
+    if !field::agree_to_roles(&changed, args.roles_can_use)? {
+        bail!("nothing was imported");
+    }
     let has_text_ids =
         |table: &Source| table.column("id").is_ok_and(|column| !table.has_valid_ids(column));
     let mut hints = Vec::new();
@@ -205,7 +224,7 @@ fn import(
         writeln!(out, "imported {} records into {}", tab.records, tab.into)?;
     }
     if imported.iter().any(|tab| before.catalog().collection(&tab.into).is_err()) {
-        write!(out, "{}", crate::describe::text(&db.read()?)?)?;
+        write!(out, "{}", crate::describe::text(&db.read()?, true)?)?;
     }
     for hint in hints {
         writeln!(out, "hint: {hint}")?;

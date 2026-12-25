@@ -232,11 +232,12 @@ impl App {
                 .await
             }
             Route::Describe => {
+                let is_owner = client.author.is_owner;
                 self.blocking(take(Kind::Queries).await?, move |app| {
                     let text = app
                         .db
                         .read_as(access.as_ref())
-                        .and_then(|snapshot| describe::text(&snapshot));
+                        .and_then(|snapshot| describe::text(&snapshot, is_owner));
                     text.map(Reply::text).map_err(|error| app.failed(error))
                 })
                 .await
@@ -307,12 +308,12 @@ impl App {
                 .await
             }
             Route::History => {
+                let is_owner = client.author.is_owner;
                 self.blocking((held, take(Kind::Queries).await?), move |app| {
                     let request: history::Request = parse(&body)?;
-                    let answer = app
-                        .db
-                        .read_as(access.as_ref())
-                        .and_then(|snapshot| request.answer_as(&snapshot, Form::EXACT));
+                    let view = app.db.read_as(access.as_ref());
+                    let answer = view
+                        .and_then(|view| request.answer_as(&view, Form::EXACT, is_owner));
                     answer.map(Reply::json).map_err(|error| app.failed(error))
                 })
                 .await
