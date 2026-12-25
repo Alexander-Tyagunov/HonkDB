@@ -127,8 +127,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
   after the file. It cannot write a file, and it cannot make a copy of itself. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
-  million cells, 60 seconds of processor time and 4 GiB of memory. When the system does not set or follow these limits,
-  the process ends before it reads the file. The server counts the unpacked data while it reads.
+  million cells, 60 seconds of processor time and 4 GiB of memory. The process reads each limit back.
+  It ends before it reads the file when a limit is missing or different, when its user is root, and on Linux also when it has
+  the right `CAP_SYS_RESOURCE` or `CAP_SYS_ADMIN`. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
 - **The work on a file ends with the person who asked for it.** When the browser closes the connection, at a sign-out, at the end
   of the session, and when the account or its token is gone, the server stops the process and waits for its end. Then the

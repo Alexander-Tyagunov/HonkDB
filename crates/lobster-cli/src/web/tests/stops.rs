@@ -2,11 +2,9 @@
 
 use std::time::Instant;
 
-use rustix::process::{Pid, Resource, Rlimit, test_kill_process};
+use rustix::process::{Pid, test_kill_process};
 
 use super::*;
-use crate::web::files::Work;
-use crate::web::limits::limit_with;
 use crate::web::sessions::IDLE;
 
 /// More than any step here needs, and less than the 60 seconds of a process that nobody stops.
@@ -303,23 +301,5 @@ async fn a_file_that_needs_too_much_time_is_not_called_damaged() {
         let text = format!("{} {}", error["message"], error["hint"]);
         assert!(text.contains("took too long") && text.contains("fewer columns"), "{text}");
         assert!(!text.contains("damaged"), "{text}");
-    }
-}
-
-/// The first limit for the processor tells the reason of the end, and the second one is for a process
-/// that goes on.
-#[test]
-fn a_file_process_has_two_limits_for_the_processor() {
-    for work in [Work::Read, Work::Write] {
-        let seen = Mutex::new(None);
-        let note = |resource, limit: Rlimit| {
-            if matches!(resource, Resource::Cpu) {
-                *seen.lock().unwrap() = Some((limit.current, limit.maximum));
-            }
-            Ok(())
-        };
-        // Nothing sets a limit here, so this ends with an error.
-        assert!(limit_with(work, &note).is_err());
-        assert_eq!(*seen.lock().unwrap(), Some((Some(60), Some(62))), "{work:?}");
     }
 }

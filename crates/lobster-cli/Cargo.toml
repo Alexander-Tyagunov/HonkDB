@@ -37,6 +37,10 @@ tokio-rustls.workspace = true
 # `lobster web` needs a clock that counts the sleep of the computer.
 rustix = { workspace = true, features = ["time"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The process that reads uploaded files looks at its rights.
+rustix = { workspace = true, features = ["thread"] }
+
 [dev-dependencies]
 # A test can stop the clock.
 tokio = { workspace = true, features = ["test-util"] }

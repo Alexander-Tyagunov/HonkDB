@@ -21,7 +21,8 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::api::{broken, not_valid};
-use super::files::{LIMITS, NO_LIMITS, Work};
+use super::files::{LIMITS, Work};
+use super::limits::Stop;
 use super::route::{Reply, Step};
 use crate::names;
 use crate::token::{hex, random};
@@ -258,8 +259,8 @@ fn check(work: Work, status: ExitStatus, errors: &[u8]) -> Step<()> {
     if status.success() {
         return Ok(());
     }
-    if status.code() == Some(NO_LIMITS.into()) {
-        return Err(broken("the file process stopped, because the system gave it no limits"));
+    if let Some(stop) = Stop::of(status.code()) {
+        return Err(broken(&format!("the file process read nothing: {}", stop.reason())));
     }
     if is_too_slow(status) {
         crate::log::error("the file process needed too much time of the processor");

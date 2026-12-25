@@ -5,6 +5,8 @@ records and change them, ask queries, see charts, import and export files, and t
 
 ## Start it
 
+Use a normal user for all commands here. `lobster web` and `lobster web-account` refuse to run as root.
+
 Make a database with example data:
 
 ```bash

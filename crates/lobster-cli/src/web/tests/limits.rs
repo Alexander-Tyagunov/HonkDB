@@ -1,0 +1,122 @@
+//! WEB-21: who can start the web app, and what a file process checks before it reads a file.
+//!
+//! `tests/users.sh` runs the program itself as root and with the rights of Linux, in a container.
+
+use std::process::ExitCode;
+
+use rustix::io::Errno;
+use rustix::process::{Resource, Rlimit};
+
+use super::*;
+use crate::web::files::{Work, run_with};
+use crate::web::limits::{Stop, System, limit_with};
+use crate::web::user::{check_process_of, check_users};
+
+const WORKS: [Work; 2] = [Work::Read, Work::Write];
+const FREE: Rlimit = Rlimit { current: None, maximum: None };
+
+/// A system that only remembers the limits, so the other tests in this process continue. `change` can
+/// refuse a limit, or give the one that the system keeps.
+fn limit_in_memory(
+    work: Work,
+    change: impl Fn(Resource, Rlimit) -> rustix::io::Result<Rlimit>,
+) -> (Result<(), Stop>, Vec<(Resource, Rlimit)>) {
+    let kept = Mutex::new(Vec::<(Resource, Rlimit)>::new());
+    let set = |resource: Resource, limit: Rlimit| -> rustix::io::Result<()> {
+        let limit = change(resource, limit)?;
+        let mut kept = kept.lock().unwrap();
+        kept.retain(|(of, _)| *of != resource);
+        kept.push((resource, limit));
+        Ok(())
+    };
+    let get = |resource: Resource| {
+        let kept = kept.lock().unwrap();
+        kept.iter().find(|(of, _)| *of == resource).map_or(FREE, |(_, limit)| *limit)
+    };
+    let result = limit_with(work, &System { set: &set, get: &get });
+    (result, kept.into_inner().unwrap())
+}
+
+#[test]
+fn root_cannot_start_the_web_app() {
+    for users in [[0, 0], [0, 501], [501, 0]] {
+        let error = check_users(users).unwrap_err().to_string();
+        assert_eq!(error, "Don't run the web app as root. Start it as a normal user.");
+        assert_eq!(check_process_of(users, Some(false)), Err(Stop::Root), "{users:?}");
+    }
+    check_users([501, 501]).unwrap();
+}
+
+#[test]
+fn a_file_process_with_strong_or_unknown_rights_stops() {
+    assert_eq!(check_process_of([501, 501], Some(false)), Ok(()));
+    assert_eq!(check_process_of([501, 501], Some(true)), Err(Stop::Rights));
+    assert_eq!(check_process_of([501, 501], None), Err(Stop::UnknownRights));
+}
+
+#[test]
+fn a_refused_or_changed_limit_stops_the_file_process() {
+    let resources = [Resource::Core, Resource::Cpu, Resource::Nproc, Resource::Fsize, Resource::As];
+    for work in WORKS {
+        // This system keeps each limit and follows none.
+        assert_eq!(limit_in_memory(work, |_, limit| Ok(limit)).0, Err(Stop::Ignored));
+        for one in resources {
+            let refuse = |of: Resource, limit| if of == one { Err(Errno::PERM) } else { Ok(limit) };
+            assert_eq!(limit_in_memory(work, refuse).0, Err(Stop::Refused), "{one:?}");
+            let forget = |of: Resource, limit| Ok(if of == one { FREE } else { limit });
+            assert_eq!(limit_in_memory(work, forget).0, Err(Stop::Different), "{one:?}");
+            let round = |of: Resource, limit: Rlimit| {
+                let current = limit.current.map(|most| most + u64::from(of == one));
+                Ok(Rlimit { current, ..limit })
+            };
+            assert_eq!(limit_in_memory(work, round).0, Err(Stop::Different), "{one:?}");
+        }
+    }
+}
+
+/// The first limit for the processor tells the reason of the end, and the second one is for a process
+/// that goes on.
+#[test]
+fn a_file_process_has_two_limits_for_the_processor() {
+    for work in WORKS {
+        let (_, kept) = limit_in_memory(work, |_, limit| Ok(limit));
+        let limit = kept.iter().find(|(of, _)| *of == Resource::Cpu).unwrap().1;
+        assert_eq!(limit, Rlimit { current: Some(60), maximum: Some(62) }, "{work:?}");
+    }
+}
+
+#[test]
+fn each_reason_ends_the_file_process_with_its_own_code() {
+    for stop in Stop::ALL {
+        for work in WORKS {
+            // The input of a test can stay open, so a process that reads it would not come back.
+            let code = run_with(work, |_| Err(stop));
+            assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::from(stop.code())));
+        }
+        assert_eq!(Stop::of(Some(stop.code().into())), Some(stop));
+    }
+    for code in [None, Some(0), Some(1), Some(101)] {
+        assert_eq!(Stop::of(code), None);
+    }
+}
+
+/// The person hears that the server has a problem, and not that the file is bad.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_process_that_stops_itself_saves_nothing() {
+    let dir = new_dir();
+    let (program, code) = (dir.join("program"), dir.join("code"));
+    let script = format!("#!/bin/sh\nread code < '{}'\nexit \"$code\"\n", code.display());
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let web = Web::start_with(program).await;
+    let anna = web.sign_in("anna").await;
+    for stop in Stop::ALL {
+        fs::write(&code, format!("{}\n", stop.code())).unwrap();
+        for act in ["look", "check", "save"] {
+            let answer = web.import(&anna, act, Some("into items"), "name\na\n").await;
+            assert_eq!(answer.status, 500, "{stop:?}, {act}: {}", answer.body);
+            assert!(answer.body.contains("Its log has the reason."), "{}", answer.body);
+        }
+    }
+    assert_eq!(web.rows(&anna, "items").await, json!([]));
+}

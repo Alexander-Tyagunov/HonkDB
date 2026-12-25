@@ -33,6 +33,7 @@ mod throttle;
 mod transfer;
 mod upload;
 mod upstream;
+mod user;
 mod wanted;
 
 use std::io::{self, Write};
@@ -99,6 +100,7 @@ pub struct Args {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    user::check_start()?;
     check_listen(args.listen)?;
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
