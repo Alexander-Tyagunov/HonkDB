@@ -318,7 +318,9 @@ impl Writer<'_> {
 fn schema_is_newer(error: Error, number: u64) -> Error {
     match error {
         Error::Input(error) if error.code == ErrorCode::Required => error
-            .context(format_args!("the schema changed after the earlier records of change {number}"))
+            .context(format_args!(
+                "the schema changed after the earlier records of change {number}"
+            ))
             .hint("the earlier record has no value for this field: write the record again with one")
             .into(),
         other => other,

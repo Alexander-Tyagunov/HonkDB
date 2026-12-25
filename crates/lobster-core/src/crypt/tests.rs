@@ -323,7 +323,7 @@ fn a_new_backup_has_no_removed_text() {
                     let name = Value::Str(format!("removed {n} {MARK}").into());
                     writer.insert("items", None, &[name, Value::Str(note.into())])
                 };
-                texts.into_iter().enumerate().map(insert).collect::<crate::Result<Vec<_>>>()
+                texts.into_iter().enumerate().map(insert).collect::<Result<Vec<_>>>()
             })
             .unwrap();
         let backup = || {

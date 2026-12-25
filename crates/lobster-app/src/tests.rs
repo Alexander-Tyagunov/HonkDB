@@ -625,10 +625,8 @@ fn a_recipe_adds_a_field_only_after_a_yes() {
     let db = shop.ui.state_mut().workspace().database().clone();
     db.change(|writer| {
         writer.create_collection("notes", vec![Field::new("title", Type::String)])?;
-        let role = |name: &str, rule: &str| lobster_core::Role {
-            name: name.into(),
-            rule: rule.into(),
-        };
+        let role =
+            |name: &str, rule: &str| lobster_core::Role { name: name.into(), rule: rule.into() };
         writer.set_roles(vec![role("staff", "read notes"), role("boss", "write notes")])
     })
     .unwrap();

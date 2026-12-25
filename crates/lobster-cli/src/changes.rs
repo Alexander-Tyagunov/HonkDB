@@ -572,7 +572,8 @@ impl Changes {
 
     /// The member of a saved answer that tells the last step after a purge, or nothing.
     fn note(&self) -> String {
-        let purges = |change: &Change| matches!(change, Change::Purge { .. } | Change::RemoveHistory);
+        let purges =
+            |change: &Change| matches!(change, Change::Purge { .. } | Change::RemoveHistory);
         if self.changes.iter().any(purges) {
             format!(r#","note":"{AFTER_PURGE}""#)
         } else {

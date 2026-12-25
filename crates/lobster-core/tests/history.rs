@@ -40,9 +40,9 @@ fn bills(name: &str) -> TestDb {
 }
 
 fn undo(test: &TestDb, number: u64) -> std::result::Result<Vec<(String, u64)>, String> {
-    let result = test.db.change(move |w| w.undo(number)).map_err(|error| error.to_string());
+    let result = test.db.change(move |w| w.undo(number));
     test.db.check().unwrap();
-    result
+    result.map(|undone| undone.records).map_err(|error| error.to_string())
 }
 
 fn text(state: &State) -> String {
