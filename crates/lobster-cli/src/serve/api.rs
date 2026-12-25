@@ -26,6 +26,7 @@ use super::guard::{Hosts, Logins};
 use super::limits::{Kind, Limits, MAX_RESPONSE};
 use super::load;
 use super::metrics::Metrics;
+use super::pictures::Room;
 use super::place::{self, Disk};
 use super::repeat;
 use super::request::{Ready, random_id};
@@ -357,7 +358,12 @@ impl App {
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
                 request.extensions_mut().insert(places);
+                let room = Room::new(Arc::clone(&self), Arc::clone(&user));
+                request.extensions_mut().insert(room.clone());
                 let reply = self.mcp(request).await;
+                if let Some(memory) = room.memory() {
+                    return Ok(reply.memory(Memory::Has(memory)));
+                }
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.
                 if reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR) {

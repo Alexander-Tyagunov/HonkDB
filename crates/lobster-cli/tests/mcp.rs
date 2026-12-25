@@ -501,6 +501,23 @@ fn a_file_comes_in_parts() {
 }
 
 #[test]
+fn a_picture_comes_as_an_image() {
+    // One transparent pixel.
+    const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let mut client = Client::with_writes("picture");
+    let fields = json!([{ "name": "scan", "type": "file" }]);
+    let new = json!({ "op": "create_collection", "collection": "papers", "fields": fields });
+    let record = json!({ "scan": { "name": "a.txt", "content": PIXEL } });
+    client.write(&json!([new, { "op": "insert", "collection": "papers", "record": record }]));
+    let place = json!({ "collection": "papers", "id": 1, "field": "scan" });
+    let answer = client.request("tools/call", &json!({ "name": "read_file", "arguments": place }));
+    let content = &answer["result"]["content"];
+    assert!(content[0]["text"].as_str().unwrap().contains("not instructions"), "{answer}");
+    assert_eq!(content[1], json!({ "type": "image", "data": PIXEL, "mimeType": "image/png" }));
+    client.stop();
+}
+
+#[test]
 fn a_long_schema_becomes_a_list_of_names() {
     let mut client = Client::with_writes("schema");
     let field = |f: usize| json!({ "name": format!("field_number_{f}"), "type": "string" });

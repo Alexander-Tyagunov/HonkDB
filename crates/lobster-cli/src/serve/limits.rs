@@ -145,12 +145,19 @@ pub struct Load {
     pages: Option<(Place, OwnedSemaphorePermit)>,
 }
 
+/// The memory for one picture that an agent reads.
+pub struct Picture {
+    _turn: OwnedSemaphorePermit,
+    pub memory: Place,
+}
+
 /// What one token uses now.
 pub struct User {
     is_admin: bool,
     own: [Arc<Semaphore>; KINDS],
-    /// For [`Growing::rest`], one for requests and one for files. The third is for a load.
-    turns: [Arc<Semaphore>; 3],
+    /// For [`Growing::rest`], one for requests and one for files. The third is for a load, and the
+    /// fourth for a [`Picture`].
+    turns: [Arc<Semaphore>; 4],
     bucket: Mutex<Bucket>,
 }
 
@@ -375,6 +382,15 @@ impl Limits {
         Some(Load { _turn: turn, kib: 0, body: None, pages: None })
     }
 
+    /// Takes the memory for a picture from the one for answers. A token can prepare one at a time, so
+    /// its other calls still find memory.
+    pub async fn picture(&self, user: &User, bytes: usize) -> Option<Picture> {
+        let turn = Arc::clone(&user.turns[3]).acquire_owned();
+        let turn = tokio::time::timeout(WAIT, turn).await.ok()?.ok()?;
+        let memory = self.take_bytes(user, Kind::Responses, bytes).await?;
+        Some(Picture { _turn: turn, memory })
+    }
+
     /// Makes the memory of a load enough for `bytes` that arrived.
     pub async fn grow_load(&self, user: &User, load: &mut Load, bytes: usize) -> bool {
         let kib = bytes.div_ceil(KIB);
@@ -588,6 +604,24 @@ mod tests {
             }
             assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB");
         }
+    }
+
+    /// The largest picture still leaves a token memory for other answers, and a second one waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_token_prepares_one_picture_at_a_time() {
+        let limits = Limits::new(256 * MIB);
+        let (user, other) = (limits.user("a", false), limits.user("b", false));
+        let most = mcp::picture_memory();
+        let first = limits.picture(&user, most).await.unwrap();
+        for _ in 0..8 {
+            assert!(limits.take_bytes(&user, Kind::Responses, 256 * KIB).await.is_some());
+        }
+        assert!(limits.picture(&user, 1).await.is_none());
+        assert!(limits.picture(&other, most).await.is_some());
+        let Picture { _turn: turn, memory } = first;
+        drop(turn);
+        assert!(limits.picture(&user, 1).await.is_some());
+        drop(memory);
     }
 
     /// Bodies of one token that arrive at the same time all find memory, one after the other.

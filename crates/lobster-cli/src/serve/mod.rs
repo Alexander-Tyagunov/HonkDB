@@ -14,6 +14,7 @@ pub mod limits;
 mod listen;
 mod load;
 mod metrics;
+pub mod pictures;
 pub mod place;
 mod planned;
 mod repeat;

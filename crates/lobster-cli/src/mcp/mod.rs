@@ -5,6 +5,7 @@
 
 mod answer;
 mod docs;
+mod picture;
 mod quota;
 mod split;
 mod tools;
@@ -27,6 +28,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use self::answer::{MAX_ANSWER, short};
+use self::picture::{Answer, MAX_PICTURE, Read};
 pub use self::quota::Quota;
 use self::split::{Arguments, Sent, unpack};
 pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
@@ -34,6 +36,7 @@ pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
 use crate::changes::{Author, Changes};
 use crate::files::Place;
 use crate::pool::Pool;
+use crate::serve::pictures::Room;
 use crate::serve::place::{Disk, full_disk};
 use crate::token::{Role, Token};
 use crate::{describe, error_json, history, lines, log, values, visible};
@@ -50,6 +53,7 @@ const MAX_CALLS: usize = 4;
 /// The number of calls of one client that run or wait at the same time. Over HTTP, the places for
 /// queries are a smaller limit.
 pub const MAX_WAITING: usize = 32;
+const CANCELLED: &str = "the client cancelled this call";
 
 #[derive(Clone)]
 pub struct Server {
@@ -62,6 +66,12 @@ pub struct Server {
     pub disk: Disk,
     pub pool: Pool,
     pub quota: Quota,
+}
+
+/// The memory for the largest picture that a tool returns.
+#[cfg(test)]
+pub fn picture_memory() -> usize {
+    picture::memory(MAX_PICTURE)
 }
 
 /// The client of a request over HTTP.
@@ -177,6 +187,18 @@ impl Server {
         list
     }
 
+    /// `most` is the largest picture that the call has memory for.
+    fn read_file(
+        &self,
+        args: JsonObject,
+        access: Option<Access>,
+        most: u64,
+    ) -> Result<Answer, Failure> {
+        let FileArgs { collection, id, field, from } = parse(args)?;
+        let place = Place { collection, id, field };
+        Ok(Read { place, from: from.unwrap_or(0), access }.answer(&self.db, most)?)
+    }
+
     fn call(&self, name: &str, sent: Sent, client: Client) -> Result<String, Failure> {
         let Sent { values: args, text } = sent;
         let access = client.author.access.clone();
@@ -208,11 +230,6 @@ impl Server {
                 let result = view.query(&args.query, &options)?;
                 answer::text(&result, args.text_from.unwrap_or(0)).map_err(Failure::tool)
             }
-            "read_file" => {
-                let FileArgs { collection, id, field, from } = parse(args)?;
-                let place = Place { collection, id, field };
-                Ok(place.read_json(&view()?, from.unwrap_or(0), MAX_ANSWER)?)
-            }
             "docs" => {
                 let request: docs::Request = parse(args)?;
                 Ok(visible::json(request.answer().map_err(Error::from)?.to_string()))
@@ -235,6 +252,39 @@ impl Server {
             }
             _ => Err(Failure::UnknownTool),
         }
+    }
+}
+
+impl Server {
+    /// Reads a file again after there is memory for a picture of this size. In between, the file and the
+    /// rights can change, so nothing of the first look counts. `held` is free when the work ends.
+    async fn picture(
+        &self,
+        read: Read,
+        size: u64,
+        room: &Room,
+        held: impl Send + 'static,
+        is_cancelled: Arc<AtomicBool>,
+    ) -> Option<Result<Answer, Failure>> {
+        let Some(memory) = room.take(picture::memory(size)).await else {
+            return Some(Err(Failure::tool("too many pictures at the same time: try again")));
+        };
+        let db = self.db.clone();
+        // The work owns the memory, so it stays reserved also when nobody waits any more.
+        let work = move || {
+            let _held = held;
+            let result = if is_cancelled.load(Ordering::Relaxed) {
+                Err(Failure::tool(CANCELLED))
+            } else {
+                read.answer(&db, size).map_err(Failure::from)
+            };
+            (result, memory)
+        };
+        let (result, memory) = self.pool.run(work).await?;
+        if matches!(result, Ok(Answer::Picture(_))) {
+            room.keep(memory);
+        }
+        Some(result)
     }
 }
 
@@ -340,22 +390,38 @@ impl ServerHandler for Server {
             values: request.arguments.unwrap_or_default(),
             ..Sent::default()
         });
+        let room = parts.and_then(|parts| parts.extensions.get::<Room>().cloned());
         let cancel = Arc::clone(&client.cancel);
         let stop = StopOnDrop(Arc::clone(&cancel));
+        // On the standard input, only the number of calls limits the memory for pictures.
+        let most = if room.is_some() { 0 } else { MAX_PICTURE };
+        let is_cancelled = Arc::clone(&cancel);
         // A long query must not stop the protocol loop.
         let work = move || {
             // It counts until the work ends, also when the client does not wait for it.
-            let _held = (call, held);
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Failure::tool("the client cancelled this call"));
-            }
-            server.call(&request.name, sent, client)
+            let held = (call, held);
+            let result = if cancel.load(Ordering::Relaxed) {
+                Err(Failure::tool(CANCELLED))
+            } else if request.name == "read_file" {
+                server.read_file(sent.values, client.author.access, most)
+            } else {
+                server.call(&request.name, sent, client).map(Answer::Text)
+            };
+            // A picture has more work, so it keeps its places.
+            let has_more = matches!(result, Ok(Answer::NeedsMemory(..)));
+            (result, has_more.then_some(held))
         };
         // A write can wait for a long one. On the threads for queries, it would stop the reads.
         let call = async {
-            match is_write {
-                true => tokio::task::spawn_blocking(work).await.ok(),
-                false => self.pool.run(work).await,
+            let (result, held) = match is_write {
+                true => tokio::task::spawn_blocking(work).await.ok()?,
+                false => self.pool.run(work).await?,
+            };
+            match (result, room) {
+                (Ok(Answer::NeedsMemory(read, size)), Some(room)) => {
+                    self.picture(read, size, &room, held, is_cancelled).await
+                }
+                (result, _) => Some(result),
             }
         };
         tokio::pin!(call);
@@ -367,7 +433,16 @@ impl ServerHandler for Server {
             }
         };
         match result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))? {
-            Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
+            Ok(Answer::Text(text)) => {
+                Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
+            }
+            Ok(Answer::Picture(picture)) => {
+                Ok(CallToolResult::success(picture.into_blocks()).into())
+            }
+            // Another client replaced the file by a larger one after the first look.
+            Ok(Answer::NeedsMemory(..)) => {
+                Ok(Failure::tool("the file has changed: read it again").into_result().into())
+            }
             // The error does not repeat the name, which can be any text.
             Err(Failure::UnknownTool) => {
                 Err(ErrorData::invalid_params("this client has no tool with this name", None))

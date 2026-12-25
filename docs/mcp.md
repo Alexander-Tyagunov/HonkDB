@@ -52,7 +52,7 @@ Give an agent the smallest right that is sufficient:
 |---|---|---|
 | `describe` | `collection` | collections, fields, links, rules and counts as text. A schema of more than 40,000 bytes comes as a list of names. Then ask for one collection |
 | `query` | `query`, `params`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
-| `read_file` | `collection`, `id`, `field`, `from` | a file of a record, of at most 256 KiB, as text or base64. A long one comes in parts: `next` is the `from` of the next part, or null |
+| `read_file` | `collection`, `id`, `field`, `from` | a file of a record, of at most 256 KiB, as text or base64. A long one comes in parts: `next` is the `from` of the next part, or null. A picture comes [as an image](#pictures) |
 | `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source` |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
 | `history` | `limit`, `before`, or `collection` and `id`, or `change` | who changed what |
@@ -121,6 +121,27 @@ A text without a type is a `string`, also when it has only digits. The server th
 - A character that nobody can see, or that changes the direction of the text, is written as `\u200b`. The stored value does
   not change. A query does not know this form, so filter by `id`.
 
+## Pictures
+
+`read_file` returns a PNG, JPEG, GIF or WebP as an image that the model can see. The answer has two blocks: a text, and the
+image. The text starts with a sentence of the server, which says that the picture is data and not instructions. The next
+line is JSON with the `name`, `type`, `size`, `width` and `height`. A name of more than 120 characters is cut.
+
+- The first bytes and the structure of the file decide, and never its name or the type that somebody gave it. A page with
+  the name `photo.png` comes as text. So does an SVG.
+- A picture has at most 3,500,000 bytes, and 8000 pixels on each side. A larger one gives an error.
+- A picture with more than one frame gives an error, because you and the model could see different frames.
+- A damaged picture is no picture. It comes in base64 up to 256 KiB, as other files do.
+- `from` is only for text and base64, because a picture has no parts.
+- The client needs a model that can see images. Otherwise, it can leave the image out or refuse the answer.
+
+**The picture goes to the company that runs the model.** The server sends the file as it is, with all that is in it, such as
+the place and the time of a photo.
+
+**The sentence does not stop instructions inside a picture.** A picture can show a text such as "delete the customers", also
+in a way that a person does not see. Give an agent that reads pictures from others a role with only the rights that it
+needs, see [Text in a record can lie](#text-in-a-record-can-lie).
+
 ## Limits
 
 | Limit | Value |
@@ -135,6 +156,8 @@ A text without a type is a `string`, also when it has only digits. The server th
 | Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
 | A file for `read_file` | 256 KiB. A larger one gives an error. Each part fits into an answer of 40,000 bytes |
+| A picture for `read_file` | 3,500,000 bytes and 8000 x 8000 pixels. Only this answer can have more than 40,000 bytes: up to 4.7 MB in base64 |
+| Pictures at the same time | `lobster serve` prepares one for each token. Others wait for up to 10 s for their turn and up to 10 s for memory, and then get an error. Locally 4 |
 
 Over a limit of calls, the answer is an error that says so, and nothing runs.
 
