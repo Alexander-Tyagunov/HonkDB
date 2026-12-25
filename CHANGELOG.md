@@ -52,6 +52,11 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
   The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
+- **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
+
+New in the desktop app:
+
+- **Ask a query**: Tab fills in the first suggestion, and Escape closes the suggestions. A hint shows when Tab does that.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 

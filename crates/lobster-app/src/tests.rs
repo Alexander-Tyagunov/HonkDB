@@ -595,6 +595,44 @@ fn a_computed_field_is_in_the_table_and_in_the_record() {
 }
 
 #[test]
+fn tab_fills_in_a_suggestion_only_while_the_hint_shows() {
+    let mut shop = Shop::new("autofill");
+    let hint = "Press Tab to autofill";
+    let is_focused = |shop: &Shop| shop.ui.get_by_role(Role::MultilineTextInput).is_focused();
+    shop.click("Ask a query");
+    shop.ui.get_by_role(Role::MultilineTextInput).focus();
+    shop.settle();
+    assert!(!shop.has(hint), "nothing is typed, so Tab must leave the editor");
+    // One frame for each key: a person can press Tab before the app draws again.
+    shop.ui.event(Event::Text("custo".into()));
+    shop.ui.step();
+    assert!(shop.has(hint));
+    shop.ui.key_press(Key::Tab);
+    shop.ui.step();
+    shop.settle();
+    assert_eq!(shop.ui.state_mut().workspace().query.text(), "customers");
+    assert!(is_focused(&shop) && !shop.has(hint));
+
+    shop.ui.event(Event::Text(" | wh".into()));
+    shop.settle();
+    assert!(shop.has(hint));
+    shop.ui.key_press(Key::Escape);
+    shop.settle();
+    assert!(is_focused(&shop) && !shop.has(hint));
+    shop.ui.key_press(Key::Tab);
+    shop.settle();
+    assert!(!is_focused(&shop), "Tab must leave the editor after Escape");
+
+    shop.ui.get_by_role(Role::MultilineTextInput).focus();
+    shop.settle();
+    assert!(shop.has(hint));
+    shop.ui.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    shop.settle();
+    assert!(!is_focused(&shop), "Shift+Tab must always leave the editor");
+    assert_eq!(shop.ui.state_mut().workspace().query.text(), "customers | wh");
+}
+
+#[test]
 fn a_wrong_name_in_a_query_has_a_correction() {
     let mut shop = Shop::new("query");
     shop.click("Ask a query");
