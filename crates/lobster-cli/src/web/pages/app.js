@@ -1,5 +1,5 @@
 import {
-  canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, REPLACED, resume, signIn, signOut, uncover,
+  canSignIn, clocks, cover, elapsed, endAll, isSeen, LONGEST, REPLACED, reset, resume, signIn, signOut, uncover,
   whoIsIt,
 } from "./session.js";
 import { Scene } from "./scene.js";
@@ -337,7 +337,7 @@ async function start(ended = "") {
       await showHome();
     } else {
       if (!ended) earlier = null;
-      await (ended ? endAll(true) : forget());
+      await (ended ? endAll(true) : reset());
       showSignIn(ended);
     }
   } catch (failure) {

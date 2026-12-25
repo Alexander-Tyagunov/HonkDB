@@ -27,6 +27,9 @@ let proof = "";
 let own = "";
 let proofStart = null;
 let renewal = null;
+/** The private key of this session. No script can read it. Another tab can remove the one in the storage,
+ * so the page keeps its own until the session ends. */
+let kept = null;
 /** The key during a sign-out that the server did not confirm yet. */
 let leaving = null;
 /** A sign-out started, and the server did not confirm it yet. */
@@ -103,6 +106,7 @@ function lose(wasWrite, isRefused) {
     if (isOut) hide();
     isLost = true;
     proof = "";
+    kept = null;
     dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
     if (isOut) drop();
     waiting.forEach((one) => one.fail(new Failure(0)));
@@ -270,7 +274,7 @@ function stopSession(isReplaced = false) {
   if (isReplaced) replaced.add(current.signal);
   current.abort();
   current = new AbortController();
-  renewal = known = used = started = null;
+  renewal = known = used = started = kept = null;
 }
 
 tabs.onmessage = ({ data }) => {
@@ -406,6 +410,7 @@ async function look({ asked, stop }) {
     return;
   }
   confirm(asked);
+  storeAgain(session);
   tabs.postMessage({ alive: asked[1], session: own });
   if (isCovered && isSeen()) uncover();
   if (isCovered) return;
@@ -485,7 +490,7 @@ async function renew() {
       makeWay("started");
       return false;
     }
-    const key = leaving ?? (await stored((keys) => keys.get("browser"), "readonly"));
+    const key = leaving ?? kept ?? (await stored((keys) => keys.get("browser"), "readonly"));
     checkOpen(session);
     if (!key) return false;
     const text = new TextEncoder().encode(`${PURPOSE}\n${location.origin}\n${challenge}`);
@@ -497,8 +502,12 @@ async function renew() {
     proof = answer.proof;
     own = named;
     proofStart = asked;
-    // During a sign-out, there is no data on the page.
-    if (!isEnding) known ??= used ??= asked;
+    // During a sign-out, there is no data on the page, and the key must not come back.
+    if (!isEnding) {
+      known ??= used ??= asked;
+      kept = key;
+      storeAgain(session);
+    }
     confirm(asked);
     return true;
   } catch (error) {
@@ -509,6 +518,18 @@ async function renew() {
     if (error instanceof Failure && !isExpected) throw error;
     return false;
   }
+}
+
+/** Stores the key after a yes of the server for this session, because another tab can have removed it. */
+async function storeAgain(session) {
+  if (!kept) return;
+  try {
+    await store(kept);
+  } catch {
+    // The page still has its key, and the next yes tries it again.
+  }
+  // The session ended during this, so the key goes again. After a new sign-in, the place has the new key.
+  if (session.aborted && !replaced.has(session)) await removeKey();
 }
 
 /** Says if this browser has all that a session needs. Nothing replaces a missing part. */
@@ -529,14 +550,14 @@ async function enter(name, password) {
   own = "";
   const session = current.signal;
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
-  const keep = () => stored((keys) => keys.put(pair.privateKey, "browser"), "readwrite");
-  await keep();
+  await store(pair.privateKey);
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const asked = clocks();
   const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof", undefined, session);
   // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.
-  await keep();
+  await store(pair.privateKey);
   checkOpen(session);
+  kept = pair.privateKey;
   proof = answer.proof;
   own = answer.session;
   known = used = started = proofStart = asked;
@@ -553,9 +574,10 @@ export async function signOut() {
   // At another try, a tab can have a new session already. Its key and its data stay.
   if (!isEnding) {
     isEnding = true;
+    leaving = kept;
     stopSession();
     tabs.postMessage("left");
-    leaving = (await stored((keys) => keys.get("browser"), "readonly").catch(() => null)) ?? null;
+    leaving ??= (await stored((keys) => keys.get("browser"), "readonly").catch(() => null)) ?? null;
     await removeKey();
   }
   try {
@@ -569,20 +591,23 @@ export async function signOut() {
   isEnding = false;
 }
 
-/** Removes the key and the proof of this browser. */
-export async function forget() {
+/** Drops all that this page knows about a session. The key in the storage stays: another tab can have
+ * stored it a moment ago for a sign-in. Without a session, the server tells the browser to remove it. */
+export function reset() {
   stopSession();
   proof = own = "";
   leaving = null;
   isEnding = false;
-  await removeKey();
 }
 
-/** The session is over on the server. This tells all tabs at once. */
+/** The session is over on the server. This tells all tabs at once, and removes the key. */
 export function endAll(isByTime = false) {
   tabs.postMessage(isByTime ? "expired" : "ended");
-  return forget();
+  reset();
+  return removeKey();
 }
+
+const store = (key) => stored((keys) => keys.put(key, "browser"), "readwrite");
 
 async function removeKey() {
   await new Promise((resolve) => {

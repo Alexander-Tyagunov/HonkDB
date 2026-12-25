@@ -174,23 +174,96 @@ test("a sign-out in another tab while a page starts leads to the sign-in", async
   }
 });
 
-test("a sign-in keeps its key when another tab removes it at the same time", async () => {
-  const page = await signIn();
-  const held = [];
-  page.paused = ({ requestId }) => held.push(requestId);
-  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/sign-in", requestStage: "Response" }] });
-  const signed = signInAsHugo(page);
-  await until(() => held.length, "the answer of the sign-in");
-  const other = await tab(page.context);
-  await other.run(() => new Promise((done) => {
-    const request = indexedDB.deleteDatabase("lobster");
-    request.onsuccess = request.onerror = request.onblocked = done;
-  }));
-  await page.send("Fetch.continueRequest", { requestId: held[0] });
-  await signed;
-  await page.send("Fetch.disable");
+const removeKey = (page) => page.run(() => new Promise((done) => {
+  const request = indexedDB.deleteDatabase("lobster");
+  request.onsuccess = request.onerror = request.onblocked = done;
+}));
+
+test("a sign-in keeps its key when another tab starts or removes it at the same time", async () => {
+  for (const what of ["starts", "removes the key"]) {
+    const context = await browser.newContext();
+    const page = await tab(context);
+    await page.wait("#name");
+    const held = [];
+    page.paused = ({ requestId }) => held.push(requestId);
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/sign-in", requestStage: "Response" }] });
+    const signed = page.signIn("hugo");
+    await until(() => held.length, "the answer of the sign-in");
+    const other = await tab(context);
+    await other.wait("#name, #who");
+    if (what !== "starts") await removeKey(other);
+    await page.send("Fetch.continueRequest", { requestId: held[0] });
+    await signed;
+    await isHugo(page, `the page of Hugo: ${what}`);
+    await page.send("Fetch.disable");
+    await page.reload();
+    await isHugo(page, `Hugo after a new start: ${what}`);
+  }
+});
+
+test("a tab that starts without a session leaves the key of a sign-in in another tab", async () => {
+  const context = await browser.newContext();
+  const page = await tab(context);
+  await page.wait("#name");
+  const [other, free] = await starting(context, "/api/challenge");
+  await page.signIn("hugo");
+  await isHugo(page, "the page of Hugo");
+  // This answer is from before the sign-in, and says that there is no session.
+  await free();
+  await other.wait("#name, #who");
   await page.reload();
   await isHugo(page, "Hugo after a new start");
+});
+
+test("a page renews its session and stores its key again when another program removed the key", async () => {
+  const page = await signIn();
+  await removeKey(page);
+  const answer = await page.run(async () => {
+    window.moved.day += 14 * 60_000;
+    return Boolean(await (await import("/session.js")).call("/api/schema"));
+  });
+  assert.ok(answer);
+  await until(() => page.run(async () => (await indexedDB.databases()).length === 1), "the key in the storage");
+  await page.reload();
+  await page.wait(ROWS);
+});
+
+test("no key comes back after a sign-out, in any tab", async () => {
+  const first = await signIn();
+  const second = await tab(first.context);
+  await second.wait("#who");
+  // The second tab got a yes, and is going to store its key again. That waits until after the sign-out.
+  await second.run(() => {
+    const { open } = IDBFactory.prototype;
+    window.opens = 0;
+    const gate = new Promise((done) => (window.letGo = done));
+    IDBFactory.prototype.open = function (...args) {
+      window.opens++;
+      const late = {};
+      gate.then(() => {
+        const real = open.apply(this, args);
+        for (const name of ["onupgradeneeded", "onsuccess", "onerror"]) {
+          real[name] = () => {
+            late.result = real.result;
+            late[name]?.();
+          };
+        }
+      });
+      return late;
+    };
+  });
+  await move(second, { day: 61_000 });
+  await until(() => second.run(() => window.opens > 0), "the storing of the key");
+  await first.click("#sign-out");
+  await first.wait("#name");
+  await second.wait("#name");
+  await second.run(() => window.letGo());
+  await sleep(500);
+  for (const page of [first, second]) {
+    assert.equal(await page.run(async () => (await indexedDB.databases()).length), 0);
+    await page.reload();
+    await page.wait("#name");
+  }
 });
 
 test("the page takes only a complete answer for a yes", async () => {

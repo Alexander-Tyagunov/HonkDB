@@ -62,6 +62,10 @@ The session is a random cookie as in the OWASP Session Management Cheat Sheet. T
    its memory and sends it in the header `X-Lobster-Proof`. The server stores only the SHA-256 of both.
 3. After a reload, the memory is empty. The page gets a challenge of 256 random bits, signs it, and gets a new proof.
 
+All tabs share one place for the key, so each page also keeps the key of its session in memory. It renews the session
+with this key, and stores it again after each yes of the server. The key leaves the memory with the session. A page that
+starts without a session removes no key, because another tab can be in the middle of a sign-in.
+
 The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
 time, for 30 seconds, in one session.
 
