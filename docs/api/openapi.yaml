@@ -793,6 +793,11 @@ components:
             values, and the schema stays, for example a new field.
           x-state: draft
           const: true
+        note:
+          description: >-
+            Only after purge or remove_history, also in a repeated answer. A text for a person about the last step, lobster upgrade.
+          x-state: draft
+          type: string
         triggers: { type: array, items: { type: object } }
     DryRun:
       type: object

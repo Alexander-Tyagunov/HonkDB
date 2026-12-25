@@ -11,7 +11,7 @@ use lobster_core::{
     Zone,
 };
 
-use crate::changes::{Author, Changes};
+use crate::changes::{AFTER_PURGE, Author, Changes};
 use crate::history::{DEFAULT_LINES, Request, setting};
 use crate::values::Form;
 use crate::{names, term};
@@ -51,6 +51,9 @@ impl HistoryArgs {
                 writer.set_history(history)
             })?;
             term::line(format_args!("{}", setting(history)))?;
+            if history.is_none() {
+                term::line(format_args!("{AFTER_PURGE}"))?;
+            }
             return Ok(());
         }
         let request = Request {
@@ -325,8 +328,8 @@ pub fn purge(db: &Database, name: &str, id: u64) -> Result<()> {
     })?;
     writeln!(
         term::out(),
-        "removed {name} {id} and its history. Backups and free space in the file can still have \
-         its data: lobster upgrade writes a file without free space."
+        "removed {name} {id} and its history. {AFTER_PURGE} Then keep only the backups that you \
+         make after that: see docs/erase.md"
     )?;
     Ok(())
 }

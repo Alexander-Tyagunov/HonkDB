@@ -294,8 +294,8 @@ When a database of an earlier version has a rule with too many levels, the progr
 the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
 the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
-A purge does not change your backups. Free pages of the file can also have the values until
-`lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
+A purge does not change your backups, and older bytes can remain in the file until `lobster upgrade` writes a new one. The
+answer to `purge` and `remove_history` says this in `note`. [Erase data for ever](erase.md) has all steps.
 
 ## Connect an agent
 

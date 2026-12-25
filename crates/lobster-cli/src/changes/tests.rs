@@ -75,6 +75,25 @@ fn a_change_of_the_schema_has_a_limit_for_its_memory() {
     index().with_memory(8 << 20).save(&db, author()).unwrap();
 }
 
+/// Only a saved purge has it, because a dry run removes nothing.
+#[test]
+fn the_answer_to_a_purge_tells_the_last_step() {
+    let (db, _dir) = items();
+    let save = |change: Json, dry_run: bool| -> Json {
+        let mut changes = parse(&json!([change]));
+        changes.dry_run = dry_run;
+        serde_json::from_str(&changes.save(&db, author()).unwrap()).unwrap()
+    };
+    let delete = json!({ "op": "delete", "collection": "items", "id": "1" });
+    let purge = json!({ "op": "purge", "collection": "items", "id": "2" });
+    assert_eq!(save(json!({ "op": "keep_history" }), false).get("note"), None);
+    assert_eq!(save(delete, false).get("note"), None);
+    assert_eq!(save(purge.clone(), true).get("note"), None);
+    for change in [purge, json!({ "op": "remove_history" })] {
+        assert_eq!(save(change, false)["note"], json!(AFTER_PURGE));
+    }
+}
+
 /// Each of these can read all records, so it has a commit of its own.
 #[test]
 fn only_changes_of_records_share_a_commit() {

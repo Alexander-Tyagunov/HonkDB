@@ -116,6 +116,8 @@ disk yet.
 
 Each tree is a B+tree. After the header, a tree page has a sorted array of u16 slots.
 Each slot gives the position of a cell. Cells grow from the end of the page.
+The engine writes a page with zeros in all bytes that it does not use, and a backup has zeros there too. A page from an
+earlier version can have other bytes there, and `garbage` counts the ones between the cells. A program must ignore them.
 
 - Leaf cell: key length u16, value length u32, key, value. When the top bit of the
   value length is set, the value is a u64 page number of an overflow chain.
@@ -316,7 +318,7 @@ and refuse it. There are two ways out:
   and the roles.
 
 **When you must erase data, this is not enough.** The damaged file and its backups still have that data. After you purged in the good copy, or left the record
-out of the new database, also delete:
+out of the new database, follow [Erase data for ever](erase.md), and also delete:
 
 - the damaged file, which `lobster restore --replace` keeps as `.before-restore`
 - the files `.before-upgrade` and `.before-repair` beside it

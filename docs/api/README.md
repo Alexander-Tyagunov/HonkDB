@@ -526,6 +526,9 @@ query with `has(orders)` must now name the link, as in `use`.
 **Undo.** An undo gives records their earlier values, and it never removes a field. When the change also did something to the schema, the dry run and the
 answer have `"schema_kept": true`. When a state of a record is from before the new field, the undo is an error that says that the schema changed.
 
+**Purge.** The answer to a request with `purge` or `remove_history` has `note`, a text for the person who erases data: older bytes can remain in the file until
+`lobster upgrade`. A repeated answer has it too, and a dry run does not. An SDK MUST give it to the program, and MUST NOT compare its text.
+
 A repeated answer to the same `Idempotency-Key` has none of `added_fields`, `second_links` and `schema_kept`.
 
 ## When to send a request again

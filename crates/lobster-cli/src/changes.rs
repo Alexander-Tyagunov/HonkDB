@@ -45,6 +45,8 @@ pub const MAX_WORK: u64 = 128 << 20;
 const MAX_TIME: Duration = Duration::from_secs(30);
 /// The memory for a change of the schema, an undo or a purge: its lists and the changed pages.
 pub const MAX_MEMORY: u64 = 128 << 20;
+/// The last step after a purge, for the answer and the command.
+pub const AFTER_PURGE: &str = "Older bytes can remain in the file until lobster upgrade.";
 /// The error about `"expected": null`.
 pub const NULL_EXPECTED: &str =
     "leave expected out, or give it the values that you read, but not null";
@@ -561,11 +563,21 @@ impl Changes {
         let is_alone = self.needs_turn();
         let save = move |writer: &mut Writer<'_>| {
             let mut saved = self.count_time(|| self.apply(writer, &author, form))?;
-            let defaults = saved.defaults_json(writer.catalog(), form)?;
+            let defaults = saved.defaults_json(writer.catalog(), form)? + &self.note();
             Ok((saved, defaults))
         };
         let (saved, defaults) = commit(db, is_alone, save)?;
         Ok(saved.json(&defaults, form, has_role))
+    }
+
+    /// The member of a saved answer that tells the last step after a purge, or nothing.
+    fn note(&self) -> String {
+        let purges = |change: &Change| matches!(change, Change::Purge { .. } | Change::RemoveHistory);
+        if self.changes.iter().any(purges) {
+            format!(r#","note":"{AFTER_PURGE}""#)
+        } else {
+            String::new()
+        }
     }
 
     /// Adds the time of one run. The changes of others in the same commit can make this one run again,
