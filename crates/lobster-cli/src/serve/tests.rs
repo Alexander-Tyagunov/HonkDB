@@ -4,6 +4,7 @@
 
 use std::fs::{self, File};
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,6 +41,7 @@ mod memory;
 mod pictures;
 mod queries;
 mod repeat;
+mod roles;
 #[cfg(unix)]
 mod socket;
 mod values;
@@ -121,19 +123,27 @@ impl Server {
 
     /// Stops the server, and starts another one with the same file, tokens and clock.
     async fn restart(self) -> Self {
+        self.restart_after(|_| ()).await
+    }
+
+    /// The same, but `work` changes the file while no server has it open.
+    async fn restart_after(self, work: impl FnOnce(&Path)) -> Self {
         self.signal_stop();
         let Self { db, tokens, task, clock, dir, .. } = self;
         assert_eq!(task.await.unwrap(), State::Stopping);
         drop(db);
         let end = Instant::now() + Duration::from_secs(10);
         // The thread of the last request can still have the file open.
-        let db = loop {
-            match Database::open(dir.join("shop.lobster")) {
-                Ok(db) => break db,
+        let path = dir.join("shop.lobster");
+        loop {
+            match Database::open(&path) {
+                Ok(_) => break,
                 Err(error) => assert!(Instant::now() < end, "{error}"),
             }
             sleep(Duration::from_millis(20)).await;
-        };
+        }
+        work(&path);
+        let db = Database::open(&path).unwrap();
         let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
         Self::run(listeners, dir, db, tokens, None, Limits::new(256 << 20), clock)
     }

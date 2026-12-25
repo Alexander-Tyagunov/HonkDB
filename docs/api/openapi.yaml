@@ -721,14 +721,14 @@ components:
           additionalProperties: true
         roles_can_use:
           description: >-
-            A person agreed that each role that can use the collection can use its new fields. Without it, the answer is
-            409 roles_can_use when there is such a role. A dry run works without it.
+            The owner of the database decided that each role that can use the collection can use its new fields. Without it, the
+            answer is 409 roles_can_use when there is such a role. A dry run works without it. An SDK MUST NOT add it on its own.
           type: boolean
           default: false
         reuse_names: { $ref: "#/components/schemas/ReuseNames" }
     ReuseNames:
       description: >-
-        Names from before a rename that this operation can use again. Only an admin can send it, and others get 403
+        Names from before a rename or a removal that this operation can use again. Only an admin can send it, and others get 403
         owner_only. A program that still uses the old name would get other data, so an SDK MUST NOT add it on its own.
         create_collection and set_computed also take it.
       x-state: draft
@@ -738,7 +738,7 @@ components:
       description: >-
         Another name for a stored or a computed field. A server that has it says so with schema_changes in /v1/info. Not in
         /v1/load. After the first rename in a file, older versions of LobsterDB cannot open it. A token with a role of the
-        database gets 403 not_allowed.
+        database gets 403 not_allowed. A request can have at most 100 renames.
       x-state: draft
       type: object
       additionalProperties: false
@@ -875,9 +875,18 @@ components:
           x-state: draft
           type: string
         older_versions:
-          description: Only for the first rename in the file. Older versions of LobsterDB cannot open the file afterwards.
+          description: >-
+            Only for the first rename in the file, or the first removal of a computed field. Older versions of LobsterDB
+            cannot open the file afterwards.
           x-state: draft
           type: string
+        roles_changed:
+          description: >-
+            Only for an admin. The names of the roles that can show something else after this change, because it changes a
+            computed field, a list of choices, a currency or the time zone that they use. Missing when there are none.
+          x-state: draft
+          type: array
+          items: { type: string }
         reuse_risk:
           description: Only for an admin who sends reuse_names. A text with the risk.
           x-state: draft
@@ -1029,7 +1038,7 @@ components:
         records: { $ref: "#/components/schemas/Count" }
         schema: { const: true }
         renamed:
-          description: Only for a change with a rename. Texts such as "renamed customers.phone to customers.mobile".
+          description: Only for an admin, and a change with a rename. Texts such as "renamed customers.phone to customers.mobile".
           x-state: draft
           type: array
           items: { type: string }

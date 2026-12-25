@@ -75,6 +75,10 @@ impl Snapshot {
 impl Writer<'_> {
     /// Replaces the computed fields of a collection. The commit fails when a value of one of them
     /// is too large, because no query could read the record.
+    ///
+    /// The name of a field that is gone stays in a list of the file, as after
+    /// [`Writer::rename_field`]. After the first name in this list, older programs cannot open the
+    /// file.
     pub fn set_computed(&mut self, collection: &str, computed: Vec<Computed>) -> Result<()> {
         let c = self.catalog.position(collection)?;
         let old = &self.catalog.collections[c].computed;
@@ -89,11 +93,23 @@ impl Writer<'_> {
         if new == self.catalog.collections[c] {
             return Ok(());
         }
+        // A program can still use the name of a field that is gone.
+        let is_gone = |old: &&Computed| new.computed.iter().all(|one| one.name != old.name);
+        let gone: Vec<String> =
+            old.iter().filter(is_gone).map(|field| field.name.clone()).collect();
+        let mut after = self.catalog.clone();
         if !new.computed.is_empty() {
             // Older programs would remove the fields from the schema.
             self.txn.use_feature(Feature::Computed)?;
         }
-        self.catalog.collections[c] = new;
+        after.collections[c] = new;
+        for name in &gone {
+            after.retire(Some(c), name, None, self.is_owner())?;
+        }
+        if !gone.is_empty() {
+            self.use_changed_schema()?;
+        }
+        self.catalog = after;
         self.change_schema();
         Ok(())
     }

@@ -169,6 +169,54 @@ async fn a_rename_shows_no_rule_to_others() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_sees_renames_in_the_history() {
+    let server = Server::start().await;
+    let keep = json!([{ "op": "keep_history" }]);
+    assert_eq!(write(&server, Role::Admin, keep, false).await.0, 200);
+    let (status, answer) =
+        write(&server, Role::Write, json!([rename("name", "title")]), false).await;
+    assert_eq!(status, 200, "{answer}");
+    let tool = rpc("tools/call", &json!({ "name": "history", "arguments": {} }));
+    for role in [Role::Write, Role::Admin] {
+        for (path, body) in [("/v1/history", "{}"), ("/mcp", tool.as_str())] {
+            let (status, text) = server.send(role, "POST", path, body).await;
+            assert_eq!(status, 200, "{text}");
+            assert_eq!(text.contains("renamed"), role == Role::Admin, "{role:?} {path}: {text}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_can_change_what_a_role_shows() {
+    let server = Server::start().await;
+    let computed = |expression: &str| {
+        json!([{ "op": "set_computed", "collection": "items",
+            "computed": [{ "name": "secret_name", "expression": expression }] }])
+    };
+    let set = write(&server, Role::Admin, computed("lower(name)"), false).await;
+    assert_eq!(set.0, 200, "{}", set.1);
+    let rule = "read items where secret_name = \"a\"";
+    let set = write(&server, Role::Admin, json!([roles(rule)]), false).await;
+    assert_eq!(set.0, 200, "{}", set.1);
+
+    let none = json!([{ "op": "set_computed", "collection": "items", "computed": [] }]);
+    for changes in [computed("name"), none.clone()] {
+        for dry_run in [true, false] {
+            let (status, answer) = write(&server, Role::Write, changes.clone(), dry_run).await;
+            assert!(status >= 400, "{answer}");
+            assert!(!answer.to_string().contains("secret_role"), "{answer}");
+        }
+    }
+    let (status, answer) = write(&server, Role::Admin, computed("name"), true).await;
+    assert_eq!((status, &answer["roles_changed"]), (200, &json!(["secret_role"])), "{answer}");
+    let (status, answer) = write(&server, Role::Admin, computed("name"), false).await;
+    assert_eq!((status, answer.get("roles_changed")), (200, None), "{answer}");
+    // Without the field, the role would not work, so the owner must change the role first.
+    let (status, answer) = write(&server, Role::Admin, none, false).await;
+    assert!(status >= 400 && answer.to_string().contains("secret_role"), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_request_uses_the_new_name_after_the_rename() {
     let server = Server::start().await;
     assert_eq!(server.insert(Role::Write, "x").await.0, 200);

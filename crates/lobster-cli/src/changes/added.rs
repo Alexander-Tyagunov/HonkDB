@@ -77,8 +77,9 @@ impl Added {
         Err(InputError::new(error)
             .code(ErrorCode::RolesCanUse)
             .hint(
-                "a dry run shows who can read and write the field. Ask the person, then send \
-                 \"roles_can_use\": true. Values that a role must not see need their own collection",
+                "nothing was saved. A dry run shows who can read and write the field. The owner of \
+                 the database decides if a role can use it. Values that a role must not see need \
+                 their own collection",
             )
             .into())
     }

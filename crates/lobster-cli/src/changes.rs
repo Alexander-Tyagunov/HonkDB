@@ -32,7 +32,7 @@ use super::values::{self, Encoder, Form, quoted};
 use added::Added;
 use renamed::Renames;
 #[allow(unused_imports, reason = "the fuzz target does not use it")]
-pub use repeat::{Once, find};
+pub use repeat::{Once, check_saved, find, has_role};
 
 /// A dry run shows at most this many records, so a large change gives a short answer.
 const MAX_SHOWN: usize = 100;
@@ -109,7 +109,7 @@ pub enum Change {
         /// The values of the new fields for the records that are there. Without it, they have null.
         #[serde(default, deserialize_with = "filled")]
         fill: Map<String, Json>,
-        /// The yes of the person: each role that can use the collection can use the fields too.
+        /// The yes of the owner: each role that can use the collection can use the fields too.
         #[serde(default)]
         roles_can_use: bool,
         #[serde(default)]
@@ -274,6 +274,9 @@ pub struct Saved {
     /// The new fields of collections that were there before.
     added: Vec<Added>,
     renames: Renames,
+    /// For a dry run of the owner: the roles that can show something else, see
+    /// [`Writer::changed_roles`].
+    changed_roles: Vec<String>,
     /// The answer can have the names of rules.
     is_for_owner: bool,
     /// An undo took back only the records of a change that also changed the schema.
@@ -700,6 +703,10 @@ impl Changes {
             let types = encoder.types();
             let mut schema = added::members(&saved.added, true, author.is_owner)
                 + &saved.renames.members(true, author.is_owner);
+            if !saved.changed_roles.is_empty() {
+                let roles = serde_json::json!(saved.changed_roles);
+                schema.push_str(&format!(r#""roles_changed":{roles},"#));
+            }
             if saved.keeps_schema {
                 schema.push_str(SCHEMA_KEPT);
                 schema.push(',');
@@ -955,6 +962,10 @@ impl<'a> Run<'a> {
             // They name records that a role can hide.
             saved.triggers = writer.trigger_runs().to_vec();
         }
+        if is_dry && author.is_owner {
+            saved.changed_roles = writer.changed_roles()?;
+        }
+        saved.renames.is_first = writer.is_first_old_name();
         saved.answer.change = writer.change_number()?;
         saved.is_for_owner = author.is_owner;
         Ok(saved)

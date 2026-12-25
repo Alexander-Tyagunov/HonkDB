@@ -125,7 +125,11 @@ a database with the first file format. The answer to the repeated write then cou
   - `--can` is only for the role `write`. So `purge` and all other operations of `admin` are never possible with it.
   - The server refuses each operation that this list does not name, also a new one of a later version, with `403 not_allowed`.
 - Without `admin`, a client cannot change what a role of the database shows: a computed field, a list of
-  choices, a type or the time zone that a condition of a role uses. It gets `403 not_allowed`.
+  choices, a type or the time zone that a condition of a role uses. It gets `403 not_allowed`. An `admin` can do it, and the dry run then has
+  `roles_changed`, the names of the roles that can show something else afterwards. (Draft)
+- A role can stop working, for example in a damaged file. Each request with a token of this role then gets the same `403 not_allowed`, on each route
+  and also for a repeated write. The server reads no name and no record for it. Its log, `lobster check` and `/v1/describe` for an `admin` name the
+  role and the reason. An `admin` corrects or removes it with `set_roles`. The clients of the other roles work as before.
 
 ## What a client cannot see
 
@@ -423,8 +427,9 @@ Lobster-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4
 - The field and schema docs describe all operations that change the schema, and [server.md](../server.md#requests) the others.
 
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
-1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above. A change with a
-[rename](#rename-a-field-or-a-collection) also has `renamed`, a list of texts such as `"renamed customers.phone to customers.mobile"`. (Draft)
+1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above. For an `admin`, a change with a
+[rename](#rename-a-field-or-a-collection) also has `renamed`, a list of texts such as `"renamed customers.phone to customers.mobile"`. Another token
+sees only that the schema changed. (Draft)
 
 ### A change only when the record is still the same
 
@@ -517,7 +522,7 @@ An SDK MUST NOT send the write again on its own after `record_changed`. The prog
 - In a dry run, `visible_to_roles` and `writable_by_roles` have the names of these roles for an `admin`. Another token gets `true` or `false`.
 - When there is such a role at the end of the request, the request needs `"roles_can_use": true`. Without it, the answer is `409 roles_can_use`, and
   nothing is saved. A dry run works without it.
-- An SDK MUST NOT add `roles_can_use` on its own. A person decides.
+- An SDK MUST NOT add `roles_can_use` on its own, and an agent does not either. The owner of the database decides.
 
 **A second link.** When a collection gets a second link to the same collection, the answer also has
 `"second_links": [{"collection": "orders", "field": "billed_to", "target": "customers", "use": "has(orders.customer)"}]`. It is only a warning: a
@@ -558,8 +563,9 @@ operations work in `/v1/write` and in the tool `write` of the MCP server. `/v1/l
 - No record changes. The server writes the new name into links, unique groups and saved rules. When a rule would then mean something else or be too
   long, the request is an error and nothing is saved.
 - `rules_changed` counts the rules and unique groups with a new text, and `links_changed` the link fields. Only an `admin` gets `rules` with their names.
-- These texts are only in a dry run. `outside` says what keeps the old name. `older_versions` is there when this is the first rename in the file:
-  older versions of LobsterDB cannot open the file afterwards. An `admin` who sends `reuse_names` also gets `reuse_risk`. An SDK MUST NOT compare the texts.
+- A request can have at most 100 renames. More are `422 too_many_renames`.
+- These texts are only in a dry run. `outside` says what keeps the old name. `older_versions` is there when this is the first rename in the file, or the
+  first removal of a computed field: older versions of LobsterDB cannot open the file afterwards. An `admin` who sends `reuse_names` also gets `reuse_risk`. An SDK MUST NOT compare the texts.
 - The free `message` of a check keeps the old name.
 
 **Rights.** It needs the role `write`. When the rename changes a role, a trigger or a scheduled action, a token without `admin` gets `403 owner_only`, and
@@ -567,11 +573,13 @@ the message says only "a saved rule". A token with a [role of the database](#wha
 does not exist.
 
 **Old names.** The file keeps each old name. Another field or collection that gets such a name is `409 name_retired`. This is also so in `add_fields`,
-`create_collection`, `set_computed` and the `create` of a load. A field or a collection can always have its own old name again.
+`create_collection`, `set_computed` and the `create` of a load. A field or a collection can always have its own old name again. A computed field that
+`set_computed` leaves out is gone, and its names belong to no field any more. So a new field with the same name is `409 name_retired` too.
 
 - All these operations take `"reuse_names": ["phone"]`, which permits these names. Only an `admin` can send it, and others get `403 owner_only`. A
   program that still uses the old name would read and write other data. So an SDK MUST NOT add it on its own.
-- A collection keeps 100 old names of its fields, and a file 1,000 in total. After that, a rename is `422 too_many_renames`.
+- A collection keeps 100 old names of its fields, and a file 1,000 in total. The last 100 of the file are for an `admin`, so another token can fill 900. After
+  that, a rename to another name and the removal of a computed field are `422 too_many_renames`.
 
 **After a rename**, a request with the old name is `400 unknown_name`, also a query with `as of`. There is no undo of a rename: send a second one.
 
@@ -579,13 +587,16 @@ does not exist.
 
 This table is only for an answer that has the header `Lobster-Api-Version` **and** an error with a `code`:
 
-| Answer | Did a write save something? |
+| Answer | Did this try save something? |
 | --- | --- |
 | 200 | yes |
-| 409 with the code `saved_answer_unavailable` | **yes**, the first try did. An SDK reports "saved, answer unavailable", and never "not saved" |
-| each other 4xx, 507 | no |
+| 409 with the code `saved_answer_unavailable` | no, but the write **is saved**, by an earlier try with this key. An SDK reports "saved, answer unavailable", and never "not saved" |
+| each other 4xx, 507 | no, this try did not |
 | 503 | **no, never** |
 | 500 | perhaps |
+
+The table is about one try. After an earlier try without a clear answer, a "no" says nothing about that one: it can be saved. See
+[the key for a safe write](#the-key-for-a-safe-write).
 
 In all other cases, **the result of a write is unknown**: a `502`, `503`, `504` or `408` from a proxy, a broken connection, no answer in time, or an
 answer that is not complete. An SDK MUST report this as its own kind of error, so that the program can look at the data.
@@ -612,8 +623,9 @@ write. It is `null` for a database that has the first file format.
 - Only a write that was saved uses its key. An error does not, and a dry run does not look for the key and does not store it.
 - Of two requests with the same key at the same time, one writes. The other one waits for it and gets its answer.
 - Before the server repeats an answer, it checks the token again, and its right to the operations and to write to the collections that the first try changed. It knows them
-  by their numbers, so a [rename](#rename-a-field-or-a-collection) in between changes nothing. When one of these rights is gone, the answer is `409 saved_answer_unavailable`: the write is saved, and
-  the client MUST NOT send it with a new key. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
+  by their numbers, so a [rename](#rename-a-field-or-a-collection) in between changes nothing. When one of these rights or the complete role of the database is gone, the answer is
+  `409 saved_answer_unavailable`: the write is saved, and the client MUST NOT send it with a new key. When the role is there but does not work, the answer is
+  `403 not_allowed` and says nothing about the key. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
   role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
 - `"0"` in `inserted_ids` means "no id": the answer does not tell it. An SDK MUST NOT give it to the program as an id. It gives "no id" at this position, for example
   `null`, and the other ids keep their positions. See [the id 0](#the-id-0).

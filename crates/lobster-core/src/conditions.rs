@@ -343,10 +343,10 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Checks the names and the types in all rules of the schema.
+    /// Checks the names and the types in all rules of the schema. [`Writer::check_places_of_roles`] looks
+    /// at the roles.
     fn compile_all(&mut self) -> Result<()> {
         self.catalog.plans()?;
-        self.catalog.check_roles()?;
         for c in 0..self.catalog.collections.len() {
             // A field can have another type now.
             self.catalog.default_formulas(&self.catalog.collections[c])?;

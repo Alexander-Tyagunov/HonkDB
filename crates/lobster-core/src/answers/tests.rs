@@ -387,6 +387,14 @@ fn after_a_rename_an_answer_belongs_to_the_numbers_of_its_collections() {
     .unwrap();
     let (answers, names) = look("write items; read things");
     assert_eq!((answers, names[0]), ([Some(false); 2], false));
+    // The second one gets another name too. Now the old name is not one collection, so it says nothing
+    // about the first answer, whatever the client can do with either of them.
+    db.change_alone(|w| w.rename_collection("items", "people")).unwrap();
+    for rule in ["write people; read things", "write people; write things"] {
+        let (_, names) = look(rule);
+        assert!(!names[0], "{rule}");
+    }
+    assert_eq!(look("write people; read things").0, [Some(false); 2]);
     db.check().unwrap();
 }
 

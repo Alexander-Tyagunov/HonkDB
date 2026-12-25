@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use clap::{Subcommand, ValueEnum};
-use lobster_core::{Access, Date, sync_parent};
+use lobster_core::{Access, Database, Date, sync_parent};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +135,9 @@ pub fn add(
     if !db.try_exists()? {
         bail!("there is no database {}", db.display());
     }
+    if let Some(role) = only {
+        check_role(db, role)?;
+    }
     let secret = new_secret()?;
     let token = Token {
         name: name.into(),
@@ -151,6 +154,17 @@ pub fn add(
         Ok(())
     })?;
     Ok(secret)
+}
+
+/// Refuses a role whose rule does not work. A server can have the file open, or the file can be
+/// encrypted. Then this cannot look into it, but the server refuses each client of such a role.
+fn check_role(db: &Path, role: &str) -> Result<()> {
+    let Ok(view) = Database::open(db).and_then(|db| db.read()) else { return Ok(()) };
+    let broken = view.catalog().broken_roles();
+    if let Some(broken) = broken.iter().find(|broken| broken.name == role) {
+        bail!("does not work: {}. Correct it first: lobster role", broken.reason);
+    }
+    Ok(())
 }
 
 pub fn new_secret() -> Result<String> {

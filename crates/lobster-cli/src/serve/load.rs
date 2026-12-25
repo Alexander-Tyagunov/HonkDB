@@ -335,11 +335,14 @@ fn run_all(
         });
         change.map_err(|reply| refuse(reply, i))
     };
+    let now = clock.now();
+    if let Some(key) = key {
+        changes::check_saved(writer, author, key, now)?;
+    }
     let mut run = Run::start(writer, author, head.reason.as_deref(), Form::EXACT)?.count();
     run.is_dry = head.dry_run;
     // A load can be long, so its limit grows with its size, and it has no limit for the time.
     writer.limit_work(MAX_WORK + WORK_PER_BYTE * lines.bytes.len() as u64, None);
-    let now = clock.now();
     if let Some(key) = key {
         let found = changes::find(writer, key, now, |answer| {
             if head.create.is_some() && changes::check_schema(author).is_err() {

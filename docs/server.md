@@ -108,6 +108,8 @@ Then use the name of the role when you make the token, for example `--role sales
 - Triggers and scheduled actions have the rights of the database, and not those of the client.
 - `lobster query shop.lobster 'orders' --role sales --user anna` shows what anna sees.
 - A changed role is valid for the next request. The app has the roles under Rules.
+- When the rule of a role does not work with the fields of the database, its clients get an error for each request, and the others work.
+  `lobster check` and the log at the start of the server name the role. `lobster token add` makes no token for it when it can open the file.
 
 [SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
 

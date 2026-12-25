@@ -132,14 +132,29 @@ impl Resolved {
 
     /// Returns `true` when both rules have the same parts in the same order, and the same places.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
-        let is_same_tree = match (&self.tree, &other.tree) {
+        self.has_same_tree(other) && is_same_list(&self.uses, &other.uses, |a, b| a.place == b.place)
+    }
+
+    /// The same for the same rule in two schemas, but a computed field can have another position when it
+    /// keeps its name: nothing in the file uses its position.
+    pub(crate) fn is_same_in(&self, before: &Catalog, other: &Self, after: &Catalog) -> bool {
+        let is_same_place = |a: &Use, b: &Use| match (a.place, b.place) {
+            (Place::Computed(c, _), Place::Computed(d, _)) => {
+                c == d && a.place.name(before) == b.place.name(after)
+            }
+            (a, b) => a == b,
+        };
+        self.has_same_tree(other) && is_same_list(&self.uses, &other.uses, is_same_place)
+    }
+
+    fn has_same_tree(&self, other: &Self) -> bool {
+        match (&self.tree, &other.tree) {
             (Tree::Formula(a), Tree::Formula(b)) => is_same_expr(a, b),
             (Tree::Trigger(a), Tree::Trigger(b)) => a.has_same_parts(b),
             (Tree::Schedule(a), Tree::Schedule(b)) => a.has_same_parts(b),
             (Tree::Role(a), Tree::Role(b)) => is_same_list(a, b, Grant::has_same_parts),
             (Tree::Formula(_) | Tree::Trigger(_) | Tree::Schedule(_) | Tree::Role(_), _) => false,
-        };
-        is_same_tree && is_same_list(&self.uses, &other.uses, |a, b| a.place == b.place)
+        }
     }
 
     /// The text with the names of another schema. `text` is the one that this rule comes from.

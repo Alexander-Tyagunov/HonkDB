@@ -277,8 +277,8 @@ impl Catalog {
             }
         }
         self.plans()?;
-        self.check_roles()?;
-        Ok(())
+        // Only the clients of a role need its rule, so one that does not work never closes the file.
+        self.check_role_names()
     }
 
     /// Whether a saved rule or expression has a number with an exponent.

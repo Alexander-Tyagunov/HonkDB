@@ -27,12 +27,14 @@ pub struct Request {
 }
 
 impl Request {
-    /// Returns the answer as JSON, with the newest change first.
+    /// Returns the answer for the owner as JSON, with the newest change first.
     pub fn answer(&self, snapshot: &Snapshot) -> Result<String> {
-        self.answer_as(snapshot, Form::default())
+        self.answer_as(snapshot, Form::default(), true)
     }
 
-    pub fn answer_as(&self, snapshot: &Snapshot, form: Form) -> Result<String> {
+    /// The same in another form. Only the owner sees the old names in the lines about renames.
+    pub fn answer_as(&self, snapshot: &Snapshot, form: Form, is_owner: bool) -> Result<String> {
+        let info = |change: &ChangeInfo| info(change, is_owner);
         if self.limit == Some(0) {
             return Err(InputError::new("limit must be 1 or more").into());
         }
@@ -60,7 +62,8 @@ impl Request {
                     lines.add(line, limit);
                 }
                 lines.more += change.records.saturating_sub(lines.count());
-                let (info, types) = (info(&change), encoder.types());
+                let types = encoder.types();
+                let info = info(&change);
                 Ok(format!("{{{info},{types}{}", &lines.answer("states")[1..]))
             }
             (Some(collection), Some(id), None, None) => {
@@ -113,7 +116,7 @@ impl Lines {
 }
 
 /// The members of a JSON object with the log line of a change.
-fn info(change: &ChangeInfo) -> String {
+fn info(change: &ChangeInfo, is_owner: bool) -> String {
     let mut out = format!(r#""change":{},"at":"{}""#, change.number, change.at);
     for (name, text) in [("by", &change.by), ("reason", &change.reason)] {
         if let Some(text) = text {
@@ -127,7 +130,7 @@ fn info(change: &ChangeInfo) -> String {
     if change.schema {
         out.push_str(r#","schema":true"#);
     }
-    if !change.renamed.is_empty() {
+    if is_owner && !change.renamed.is_empty() {
         out.push_str(&format!(r#","renamed":{}"#, serde_json::json!(change.renamed)));
     }
     out

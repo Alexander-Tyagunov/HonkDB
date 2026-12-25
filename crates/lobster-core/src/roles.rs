@@ -23,6 +23,8 @@ use crate::{Catalog, Choices, Collection, Result, Snapshot, Type, Value};
 const MAX_ROLES: usize = 100;
 /// The roles of a server for a complete database have these names.
 const RESERVED: [&str; 3] = ["read", "write", "admin"];
+/// The result of `me()` in a rule that no client uses at this moment.
+const SOMEBODY: &str = "me";
 
 /// What a group of clients can read and write.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +41,15 @@ impl fmt::Display for Role {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "role {}: {}", self.name, self.rule)
     }
+}
+
+/// A role whose rule does not work with the schema, see [`Catalog::broken_roles`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrokenRole {
+    /// The name of the role.
+    pub name: String,
+    /// The name of the role and why its rule does not work.
+    pub reason: String,
 }
 
 /// A client with a role.
@@ -109,27 +120,55 @@ impl Limits {
 
 impl Catalog {
     /// The names of the roles that can read records of a collection, and of the ones that can write
-    /// them. Who can write a record can also read it. A role can use all fields of a record.
+    /// them. Who can write a record can also read it. A role can use all fields of a record. A role
+    /// that does not work reads nothing.
     pub fn roles_of(
         &self,
         collection: &str,
     ) -> std::result::Result<(Vec<String>, Vec<String>), InputError> {
+        let number = self.collection(collection)?.number;
         let (mut readers, mut writers) = (Vec::new(), Vec::new());
         for role in &self.roles {
-            let mut grants = grants(&role.rule).map_err(|error| role.wrong(error))?;
-            grants.retain(|grant| grant.names.iter().any(|name| name.text == collection));
-            if !grants.is_empty() {
-                readers.push(role.name.clone());
-            }
-            if grants.iter().any(|grant| grant.can_write) {
+            let Ok(grants) = self.granted(role, SOMEBODY) else { continue };
+            let Some(granted) = grants.get(&number) else { continue };
+            readers.push(role.name.clone());
+            if granted.write.is_some() {
                 writers.push(role.name.clone());
             }
         }
         Ok((readers, writers))
     }
 
-    /// Checks the names and the types in the roles.
+    /// The roles whose rule does not work with this schema. Their clients can do nothing until the
+    /// owner corrects or removes the role. It is only for the owner. For a client with a role, the
+    /// list is always empty.
+    pub fn broken_roles(&self) -> Vec<BrokenRole> {
+        let broken = self.roles.iter().filter_map(|role| {
+            let error = self.check_role(role).err()?;
+            Some(BrokenRole { name: role.name.clone(), reason: error.message })
+        });
+        broken.collect()
+    }
+
+    /// Returns `true` when the rule of the role works with this schema.
+    pub(crate) fn role_works(&self, role: &Role) -> bool {
+        self.check_role(role).is_ok()
+    }
+
+    /// Checks all names and types in the rule of a role. The error is only for the owner.
+    pub(crate) fn check_role(&self, role: &Role) -> std::result::Result<(), InputError> {
+        self.granted(role, SOMEBODY).map(drop)
+    }
+
+    /// Checks the roles and all names and types in their rules.
     pub(crate) fn check_roles(&self) -> std::result::Result<(), InputError> {
+        self.check_role_names()?;
+        self.roles.iter().try_for_each(|role| self.check_role(role))
+    }
+
+    /// Checks the form of the roles, but not what their rules say. A file opens with a rule that does
+    /// not work, and [`Catalog::limits`] stops the clients of this role.
+    pub(crate) fn check_role_names(&self) -> std::result::Result<(), InputError> {
         if self.roles.len() > MAX_ROLES {
             return Err(InputError::new(format!("a database can have at most {MAX_ROLES} roles")));
         }
@@ -146,25 +185,24 @@ impl Catalog {
                 let hint = format!("use one line with at most {MAX_RULE} bytes");
                 return Err(role.wrong(InputError::new("the text is wrong").hint(hint)));
             }
-            self.limits(&Access { role: role.name.clone(), user: "me".to_owned() })?;
         }
         Ok(())
     }
 
-    pub(crate) fn limits(&self, access: &Access) -> std::result::Result<Limits, InputError> {
-        let role = self.roles.iter().find(|role| role.name == access.role);
-        let role = role.ok_or_else(|| {
-            // The other names are not for this client.
-            InputError::new(format!("the database has no role '{}'", access.role))
-                .code(ErrorCode::NotAllowed)
-        })?;
+    /// What the rule of a role permits to a person. Its errors have names from the schema, so they are
+    /// only for the owner.
+    fn granted(
+        &self,
+        role: &Role,
+        user: &str,
+    ) -> std::result::Result<BTreeMap<u32, Granted>, InputError> {
         let mut found: BTreeMap<u32, [Option<Option<Formula>>; 2]> = BTreeMap::new();
         for grant in grants(&role.rule).map_err(|error| role.wrong(error))? {
             for name in &grant.names {
                 let collection = self.collection(&name.text).map_err(|error| role.wrong(error))?;
                 let condition = grant.condition.as_ref();
                 let condition = condition
-                    .map(|condition| Formula::of_role(self, collection, condition, &access.user))
+                    .map(|condition| Formula::of_role(self, collection, condition, user))
                     .transpose()
                     .map_err(|error| role.wrong(error))?;
                 let place =
@@ -177,7 +215,7 @@ impl Catalog {
                 }
             }
         }
-        let grants: BTreeMap<_, _> = found
+        let grants = found
             .into_iter()
             .map(|(number, [read, write])| {
                 let read = match (read, &write) {
@@ -189,6 +227,18 @@ impl Catalog {
                 (number, Granted { read, write })
             })
             .collect();
+        Ok(grants)
+    }
+
+    /// Fails when a client with this role can do nothing: the role is gone, or it does not work. It
+    /// does not copy the schema, so a server can call it for each request.
+    pub fn check_access(&self, access: &Access) -> std::result::Result<(), InputError> {
+        self.rights(access).map(drop)
+    }
+
+    /// What a client with a role can do.
+    pub(crate) fn limits(&self, access: &Access) -> std::result::Result<Limits, InputError> {
+        let (role, grants) = self.rights(access)?;
         // Triggers, scheduled actions and roles name other collections and what is in them.
         let seen = self.collections.iter().filter(|c| grants.contains_key(&c.number));
         // The old names can be of collections that the client cannot see.
@@ -209,6 +259,30 @@ impl Catalog {
         let Role { name, rule } = role.clone();
         Ok(Limits { role: name, rule, catalog: Arc::new(catalog), grants })
     }
+
+    /// The role of a client and its rights. This is the only way to them, so a role that does not work
+    /// can never look like no role or like a role without a condition.
+    fn rights(
+        &self,
+        access: &Access,
+    ) -> std::result::Result<(&Role, BTreeMap<u32, Granted>), InputError> {
+        let role = self.roles.iter().find(|role| role.name == access.role);
+        let role = role.ok_or_else(|| {
+            // The other names are not for this client.
+            InputError::new(format!("the database has no role '{}'", access.role))
+                .code(ErrorCode::NotAllowed)
+        })?;
+        // The reason has names that the client must not see, so the answer is always the same.
+        let grants = self.granted(role, &access.user).map_err(|_| broken_role())?;
+        Ok((role, grants))
+    }
+}
+
+/// The only answer to a client whose role does not work.
+fn broken_role() -> InputError {
+    InputError::new("the role of this client does not work")
+        .code(ErrorCode::NotAllowed)
+        .hint("the owner of the database can see why with lobster check")
 }
 
 impl Role {
@@ -249,10 +323,14 @@ impl Snapshot {
 pub(crate) type WrittenLink = (usize, u64, usize, u64, bool);
 
 impl Writer<'_> {
-    /// Replaces all roles. A client with a role that is gone can do nothing.
+    /// Replaces all roles. A client with a role that is gone can do nothing. A new or changed rule must
+    /// work. Another one that does not work can stay, so the owner can correct one after the other.
     pub fn set_roles(&mut self, roles: Vec<Role>) -> Result<()> {
         let new = Catalog { roles, ..self.catalog.clone() };
-        new.check_roles()?;
+        new.check_role_names()?;
+        for role in new.roles.iter().filter(|role| !self.catalog.roles.contains(role)) {
+            new.check_role(role)?;
+        }
         if new.roles == self.catalog.roles {
             return Ok(());
         }
@@ -422,3 +500,6 @@ impl Writer<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

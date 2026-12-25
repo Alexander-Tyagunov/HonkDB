@@ -340,11 +340,12 @@ impl Writer<'_> {
     }
 
     /// Returns `true` when the client can still write to the collection that had this name before the
-    /// first rename in the file.
+    /// first rename in the file. When a second collection had the name too, nobody can tell which one
+    /// it was, so the result is `false`.
     pub fn can_repeat(&self, name: &str) -> bool {
         let Some(limits) = &self.change.limits else { return true };
         let old = self.catalog.old_names().iter().find(|old| old.name == name);
-        let now = old.map_or(name, |old| &old.to);
+        let Some(now) = old.map_or(Some(name), |old| old.to.as_deref()) else { return false };
         self.catalog.collection(now).is_ok_and(|c| limits.can_write_number(c.number))
     }
 

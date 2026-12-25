@@ -47,7 +47,8 @@ use `dry_run`, but its effect on existing records is not in the answer.
   new `required` field without a `default`.
 
 **Roles can use the field at once.** A [role](server.md#tokens) permits a collection with all its fields. So a dry run shows which roles can read and
-write the new field, and the real request then needs `"roles_can_use": true`. Put values that a role must not see in their own collection.
+write the new field. The owner of the database decides if they can, and the real request then needs `"roles_can_use": true`. Put values that a role must
+not see in their own collection.
 
 An `as of` time before the change shows null in the new field. An undo never removes a field:
 
@@ -91,7 +92,7 @@ or a token with the role `admin`. Others get `owner_only`. A client with a role 
 ### Names that were used before
 
 A program that still uses an old name must get an error, and not the data of another field. So the file keeps each old name, and a new or renamed field
-cannot have it: the error is `name_retired`. This is the same for collections.
+cannot have it: the error is `name_retired`. This is the same for collections, and for a [computed field](#computed-fields) that somebody removed.
 
 The owner can permit an old name with `reuse_names`, for example when no program uses it any more:
 
@@ -101,8 +102,10 @@ The owner can permit an old name with `reuse_names`, for example when no program
 
 - `create_collection`, `add_fields`, `set_computed` and both renames take `reuse_names`.
 - To exchange two names in one request, use a third name for a moment. The renames then need `reuse_names` for both names.
-- A collection keeps at most 100 old names of its fields, and a file 1,000 in total. After that, a rename to another name gets `too_many_renames`.
+- A collection keeps at most 100 old names of its fields, and a file 1,000 in total. Only the owner can add the last 100 of the file. After that, a rename
+  to another name gets `too_many_renames`. One request can have at most 100 renames.
 - Old names stay in the file and in its history for good. So do not use the name of a person as the name of a field.
+- Only the owner sees the renames in the history. Others see that the schema changed.
 
 ## Required, unique and default values
 
@@ -189,6 +192,9 @@ record. `set_computed` replaces all of them:
 {"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}
 ```
 
+A computed field that is not in the new list is gone, and the file keeps [its name](#names-that-were-used-before). **Make a backup before the first removal**:
+older versions of LobsterDB cannot open the file afterwards. The dry run says so. To give the field another name, use `rename_field`.
+
 ## Time zone
 
 The time zone of the database decides when a day starts, for `today()`, for the months of a report and for the year in
@@ -221,3 +227,6 @@ Only a token with the role `admin` can save these three. Each operation replaces
 ```json
 {"op": "set_roles", "roles": [{"name": "sales", "rule": "write orders where owner = me()"}]}
 ```
+
+A role can use a computed field, a list of choices or the time zone in its condition. When one of them changes, the role can show other records. Only the
+owner can make such a change, and the dry run lists these roles in `roles_changed`.

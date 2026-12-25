@@ -139,6 +139,9 @@ pub(crate) struct OpenChange {
     pub(crate) limits: Option<Arc<Limits>>,
     /// The schema before the change of a client that must not change what a role shows.
     pub(crate) guarded: Option<Box<Catalog>>,
+    /// The first part of [`Writer::changed_roles`], until the last call of
+    /// [`Writer::check_places_of_roles`].
+    pub(crate) changed_roles: BTreeSet<String>,
     pub(crate) links: Vec<WrittenLink>,
     /// The fields of the record that the client writes now whose links can go to its new records.
     pub(crate) own_links: Vec<usize>,
@@ -153,6 +156,8 @@ pub(crate) struct OpenChange {
     pub(crate) schema: bool,
     /// The lines of [`ChangeInfo::renamed`].
     pub(crate) renamed: Vec<String>,
+    /// See [`Writer::is_first_old_name`].
+    pub(crate) is_first_old_name: bool,
     /// See [`Writer::reuse_names`].
     pub(crate) reused_names: Vec<String>,
     /// The numbers of the collections whose records the client changed, see `answers.rs`.

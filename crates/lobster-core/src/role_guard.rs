@@ -4,6 +4,7 @@
 //! another time zone can change its result, and then a role shows records that the owner wanted to
 //! hide. This part does not try to find out if a change shows more or less: each one needs the owner.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::add_fields::SOME_RULE;
@@ -12,7 +13,7 @@ use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::{FormulaKind, Place, Resolved};
 use crate::writer::Writer;
-use crate::{Catalog, Field, Result};
+use crate::{Catalog, Error, Field, Result, Role};
 
 impl Writer<'_> {
     /// Refuses each change of the schema that can change what a role shows, until the end of this
@@ -37,7 +38,9 @@ impl Writer<'_> {
         if before.roles != now.roles {
             return refuse("the roles".to_owned());
         }
-        let rules = before.roles.iter().map(|role| Resolved::role(before, &role.rule));
+        // A role that does not work shows nothing. Only the owner can make it work, see `check_broken`.
+        let rules = before.roles.iter().filter(|role| before.role_works(role));
+        let rules = rules.map(|role| Resolved::role(before, &role.rule));
         let mut rules = rules.collect::<std::result::Result<Vec<_>, _>>()?;
         rules.retain(Resolved::has_condition);
         if rules.is_empty() {
@@ -55,24 +58,30 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Refuses a change of the schema after which the same rule of a role means another collection or
-    /// another field, also for the owner. A role with a new rule is what the owner wants.
+    /// Refuses a change of the schema after which a rule of a role does not work any more, or the same
+    /// rule means another collection or another field, also for the owner. A role with a new rule is
+    /// what the owner wants, and one that did not work before can stay as it is.
     pub(crate) fn check_places_of_roles(&mut self) -> Result<()> {
         if !self.change.schema {
             return Ok(());
         }
         let (before, now) = (&self.checked_schema, &self.catalog);
         for role in &now.roles {
-            if !before.roles.contains(role) {
+            let is_old = before.roles.contains(role);
+            if is_old && !before.role_works(role) {
+                self.check_broken(role, now)?;
                 continue;
             }
-            let read = |catalog| {
-                Resolved::role(catalog, &role.rule)
-                    .map_err(|error| error.in_rule(format!("the role '{}'", role.name)))
-            };
+            now.check_role(role).map_err(|error| self.hide_role(error))?;
+            if !is_old {
+                continue;
+            }
+            let read = |catalog| Resolved::role(catalog, &role.rule);
             let is_same = match (read(before), read(now)) {
-                (Ok(old), Ok(new)) => old.is_same(&new),
-                (Err(error), _) | (_, Err(error)) => return Err(self.hide_rule(error.into())),
+                // Another expression of a computed field is in `changed_since_check`, and only the
+                // owner can write it, see `check_roles_are_kept`.
+                (Ok(old), Ok(new)) => old.is_same_in(before, &new, now),
+                (Err(error), _) | (_, Err(error)) => return Err(self.hide_role(error)),
             };
             if !is_same {
                 let what = match self.is_owner() {
@@ -86,9 +95,82 @@ impl Writer<'_> {
                     .into());
             }
         }
+        let changed = self.changed_since_check()?;
+        self.change.changed_roles.extend(changed);
         self.checked_schema = Arc::new(self.catalog.clone());
         Ok(())
     }
+
+    /// Refuses a change of the schema by another client than the owner after which a role works that did
+    /// not work before: its clients would see records without a decision of the owner.
+    pub(crate) fn check_broken(&self, role: &Role, now: &Catalog) -> Result<()> {
+        if self.is_owner() || !now.role_works(role) {
+            return Ok(());
+        }
+        let error = format!("only the owner can do this change, because {SOME_RULE} would work again");
+        Err(InputError::new(error).code(ErrorCode::OwnerOnly).into())
+    }
+
+    /// The error for a role that does not work after this change. Only the owner sees the names in it.
+    fn hide_role(&self, error: InputError) -> Error {
+        if self.is_owner() {
+            return error.into();
+        }
+        InputError::new(format!("{SOME_RULE} does not work with this change"))
+            .code(ErrorCode::NotAllowed)
+            .hint("the owner can see the rule, and change it in the same request")
+            .into()
+    }
+
+    /// The roles whose clients can see other records or fields after this change, although the owner did
+    /// not write a new rule: a condition uses a computed field, a list of choices or the time zone, and
+    /// this is another one now. Also a role that did not work before.
+    ///
+    /// Only the owner may see the names. For all others, the list is empty.
+    pub fn changed_roles(&self) -> Result<Vec<String>> {
+        let mut names = self.change.changed_roles.clone();
+        names.extend(self.changed_since_check()?);
+        // A later change of the same request can remove a role.
+        names.retain(|name| self.catalog.roles.iter().any(|role| role.name == *name));
+        Ok(names.into_iter().collect())
+    }
+
+    fn changed_since_check(&self) -> Result<BTreeSet<String>> {
+        let (before, now) = (&self.checked_schema, &self.catalog);
+        let mut names = BTreeSet::new();
+        if !self.change.schema || !self.is_owner() || self.change.limits.is_some() {
+            return Ok(names);
+        }
+        for role in &now.roles {
+            let Some(old) = before.roles.iter().find(|old| old.name == role.name) else { continue };
+            let is_changed = if before.role_works(old) {
+                shows_other(before, now, old)?
+            } else {
+                old == role && now.role_works(role)
+            };
+            if is_changed {
+                names.insert(role.name.clone());
+            }
+        }
+        Ok(names)
+    }
+}
+
+/// Returns `true` when the condition of a role uses something that is not the same any more.
+fn shows_other(before: &Catalog, now: &Catalog, role: &Role) -> Result<bool> {
+    let rule = Resolved::role(before, &role.rule)?;
+    if !rule.has_condition() {
+        return Ok(false);
+    }
+    if before.zone != now.zone {
+        return Ok(true);
+    }
+    for place in rule.places() {
+        if changed(before, now, place)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What a condition uses at this place, when it is not the same any more. A collection has its number

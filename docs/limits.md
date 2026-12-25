@@ -9,7 +9,8 @@ memory.
 | Collections | No limit of its own. Tried with 2,000 | `sizes.rs` |
 | Records of a collection | 9,223,372,036,854,775,806 is the highest `id`. Tried with 2.6 million | `scripts/check-all.sh large` |
 | Fields of a collection | 1,000, also with the ones that are added later | `sizes.rs`, `add_fields.rs` |
-| Old names after a [rename](fields.md#names-that-were-used-before) | 100 of the fields of one collection, and 1,000 in the file | `retired.rs` |
+| Old names after a [rename](fields.md#names-that-were-used-before) | 100 of the fields of one collection, and 1,000 in the file. Only the owner can add the last 100 | `retired.rs` |
+| Renames in one request | 100 | `rename.rs` |
 | Size of a record | 2 GiB. Tried with a text of 100 MB | `sizes.rs` |
 | Size of a file in a record | 25 MiB | `attachments.rs` |
 | Text in a field with an index, or that is unique | About 980 bytes | `sizes.rs` |

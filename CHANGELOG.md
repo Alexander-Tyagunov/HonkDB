@@ -30,8 +30,14 @@ New in the server, see [the API](docs/api/README.md):
   role can use the collection, the request needs `roles_can_use`. This is a draft. A program that keeps the fields of a collection must read them again.
 - `rename_field` and `rename_collection` give a field or a collection [another name](docs/fields.md#rename-a-field-or-a-collection), in `/v1/write` and the
   tool `write`. Links and saved rules keep their meaning. The file keeps the old names: a second use gets `409 name_retired`, and only the owner can
-  permit it with `reuse_names`. The other new codes are `same_name`, `owner_only` and `too_many_renames`. The history shows a rename in `renamed`. This is a draft.
-- A repeated write whose client lost its right gets `409 saved_answer_unavailable`: the write is saved, and its answer can't be shown. Before, the
+  permit it with `reuse_names`. The other new codes are `same_name`, `owner_only` and `too_many_renames`. The history shows the owner a rename in `renamed`.
+  This is a draft.
+- The file also keeps the name of a computed field that `set_computed` removes. A new field cannot have it without `reuse_names`.
+- The dry run of an `admin` has `roles_changed`: the roles that can show other records after a change of a computed field, a list of choices, a currency or
+  the time zone.
+- A database opens when the rule of a role does not work. The clients of this role get an error for each request, and all others work. `lobster check`, the
+  log of the server and `describe` for the owner name the role. Before, nobody could open the file.
+- A repeated write whose client lost its right or its role gets `409 saved_answer_unavailable`: the write is saved, and its answer can't be shown. Before, the
   client got the error of a new write.
 - An undo of a change that also changed the schema has `schema_kept` in its dry run and in its answer: the records have their earlier values, and a new
   field stays. An undo that fails because of a new required field says that the schema changed.
@@ -96,8 +102,8 @@ Corrected:
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.
 
-After the first rename of a field or a collection, LobsterDB 0.1.0 and earlier builds of 0.2.0 cannot open the database any more, also when you rename it
-back. Make a backup before the first rename.
+After the first rename of a field or a collection, or the first removal of a computed field, LobsterDB 0.1.0 and earlier builds of 0.2.0 cannot open the
+database any more, also when you take the change back. Make a backup before it.
 
 A saved rule with an exponent, such as `1.5e-7` in a trigger, a role, a schedule, a check, a default or a calculated field, also needs 0.2.0. LobsterDB
 0.1.0 does not open a file that had such a rule, also when the rule is gone. Write the number without an exponent when you perhaps need 0.1.0 again.

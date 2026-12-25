@@ -444,7 +444,6 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
-        // The rules of all roles are correct here, so only their meaning can be another one.
         self.check_places_of_roles()?;
         self.check_required_inserts()?;
         self.forget_purged()?;

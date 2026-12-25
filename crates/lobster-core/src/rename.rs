@@ -12,9 +12,12 @@ use crate::conditions::MAX_TEXT;
 use crate::error::{ErrorCode, InputError};
 use crate::query::{FormulaKind, Resolved};
 use crate::triggers::MAX_RULE;
-use crate::{Catalog, Error, Result, Type, Writer};
+use crate::{Catalog, Error, Result, Role, Type, Writer};
 
 type Input<T> = std::result::Result<T, InputError>;
+
+/// The most renames in one change. Each one reads all rules of the schema.
+const MAX_RENAMES: usize = 100;
 
 /// What [`Writer::rename_field`] or [`Writer::rename_collection`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,9 +28,11 @@ pub struct Renamed {
     pub field: Option<String>,
     /// The new name.
     pub to: String,
-    /// The rules and the unique groups with a new text, for example `the trigger 'paid' of orders`.
-    /// Only the owner may see them.
+    /// The rules and the unique groups with a new text, for example `the trigger 'paid' of orders`. It
+    /// is empty for a client that is not the owner.
     pub rules: Vec<String>,
+    /// How many of them there are.
+    pub rule_count: usize,
     /// How many link fields have the new name of their collection.
     pub links: usize,
     /// It is the first rename in the file, so older programs cannot open the file any more.
@@ -58,6 +63,7 @@ impl Writer<'_> {
     /// a file, older programs cannot open it.
     pub fn rename_field(&mut self, collection: &str, field: &str, to: &str) -> Result<Renamed> {
         self.refuse_role("rename a field")?;
+        self.check_count()?;
         let c = self.catalog.position(collection)?;
         let old = &self.catalog.collections[c];
         let target = match old.computed.iter().position(|one| one.name == field) {
@@ -76,9 +82,9 @@ impl Writer<'_> {
         }
         self.check_not_retired(Some(c), to, Some(field))?;
 
+        let mut renamed = Renamed::new(collection, Some(field), to);
         let mut after = self.catalog.clone();
         let new = &mut after.collections[c];
-        let mut rules = Vec::new();
         match target {
             Target::Computed(i) => to.clone_into(&mut new.computed[i].name),
             Target::Stored(f) => {
@@ -87,29 +93,20 @@ impl Writer<'_> {
                     let before = group.to_string();
                     if let Some(name) = group.fields.iter_mut().find(|name| *name == field) {
                         to.clone_into(name);
-                        rules.push(format!("{before} of {collection}"));
+                        self.note_rule(&mut renamed, format!("{before} of {collection}"))?;
                     }
                 }
             }
         }
-        let is_first = after.retire(Some(c), field, to)?;
-        self.save_names(
-            after,
-            Renamed {
-                collection: collection.to_owned(),
-                field: Some(field.to_owned()),
-                to: to.to_owned(),
-                rules,
-                links: 0,
-                is_first,
-            },
-        )
+        renamed.is_first = after.retire(Some(c), field, Some(to), self.is_owner())?;
+        self.save_names(after, renamed)
     }
 
     /// Gives a collection another name. All links to it and all saved rules keep their meaning. The
     /// rest is as in [`Writer::rename_field`].
     pub fn rename_collection(&mut self, collection: &str, to: &str) -> Result<Renamed> {
         self.refuse_role("rename a collection")?;
+        self.check_count()?;
         let c = self.catalog.position(collection)?;
         check_other(collection, to)?;
         validate_new_name(to)?;
@@ -124,20 +121,31 @@ impl Writer<'_> {
         for &(from, f) in &links {
             after.collections[from].fields[f].ty = Type::Link(to.to_owned());
         }
-        let is_first = after.retire(None, collection, to)?;
-        let renamed = self.save_names(
-            after,
-            Renamed {
-                collection: collection.to_owned(),
-                field: None,
-                to: to.to_owned(),
-                rules: Vec::new(),
-                links: links.len(),
-                is_first,
-            },
-        )?;
+        let mut renamed = Renamed::new(collection, None, to);
+        renamed.links = links.len();
+        renamed.is_first = after.retire(None, collection, Some(to), self.is_owner())?;
+        let renamed = self.save_names(after, renamed)?;
         self.change.triggers.rename(collection, to);
         Ok(renamed)
+    }
+
+    fn check_count(&self) -> Input<()> {
+        if self.change.renamed.len() < MAX_RENAMES {
+            return Ok(());
+        }
+        Err(InputError::new(format!("one request can have at most {MAX_RENAMES} renames"))
+            .code(ErrorCode::TooManyRenames)
+            .hint("send the others in another request"))
+    }
+
+    /// Notes a rule with a new text. The texts stay in the memory until the end of the request.
+    fn note_rule(&self, renamed: &mut Renamed, what: String) -> Result<()> {
+        renamed.rule_count += 1;
+        if self.is_owner() {
+            self.hold(what.len() + size_of::<String>())?;
+            renamed.rules.push(what);
+        }
+        Ok(())
     }
 
     /// Writes the new names into all rules, and then uses the new schema. `after` has the new names
@@ -145,22 +153,31 @@ impl Writer<'_> {
     fn save_names(&mut self, after: Catalog, mut renamed: Renamed) -> Result<Renamed> {
         // An earlier change of this request must not hide behind the new names.
         self.check_places_of_roles()?;
-        let after = self.with_new_rules(after, &mut renamed.rules)?;
+        let after = self.with_new_rules(after, &mut renamed)?;
         self.use_changed_schema()?;
         self.catalog = after;
-        // Each role has the same places as before, see `rewritten`.
+        // Each role that worked has the same places as before, see `rewritten`. A new name can be the
+        // one that another role needs.
+        let (before, now) = (&self.checked_schema, &self.catalog);
+        let is_new = |role: &&Role| {
+            before.roles.contains(role) && !before.role_works(role) && now.role_works(role)
+        };
+        let works_again = now.roles.iter().filter(is_new).map(|role| role.name.clone());
+        self.change.changed_roles.extend(works_again);
         self.checked_schema = Arc::new(self.catalog.clone());
         let Renamed { collection, field, to, .. } = &renamed;
-        self.change.renamed.push(match field {
+        let line = match field {
             Some(field) => format!("renamed {collection}.{field} to {collection}.{to}"),
             None => format!("renamed {collection} to {to}"),
-        });
+        };
+        self.hold(line.len() + size_of::<Renamed>())?;
+        self.change.renamed.push(line);
         self.change_schema();
         Ok(renamed)
     }
 
-    /// Adds the name of each rule with a new text to `changed`.
-    fn with_new_rules(&self, mut after: Catalog, changed: &mut Vec<String>) -> Result<Catalog> {
+    /// Notes each rule with a new text in `changed`.
+    fn with_new_rules(&self, mut after: Catalog, changed: &mut Renamed) -> Result<Catalog> {
         let before = &self.catalog;
         // The other rules can use a computed field, and then they need its new expression.
         for (c, old) in before.collections.iter().enumerate() {
@@ -236,6 +253,12 @@ impl Writer<'_> {
             }
         }
         for (i, one) in before.roles.iter().enumerate() {
+            if !before.role_works(one) {
+                // Its names mean nothing, so its text stays, and its clients still get nothing. The
+                // owner must write this rule again.
+                self.check_broken(one, &after)?;
+                continue;
+            }
             let what = format!("the role '{}'", one.name);
             let rule = Rule { text: &one.rule, max: MAX_RULE, is_of_owner: true, what };
             if let Some(new) = self.rewritten(rule, &after, changed, Resolved::role)? {
@@ -251,7 +274,7 @@ impl Writer<'_> {
         &self,
         rule: Rule<'_>,
         after: &Catalog,
-        changed: &mut Vec<String>,
+        changed: &mut Renamed,
         read: impl Fn(&Catalog, &str) -> Input<Resolved>,
     ) -> Result<Option<String>> {
         // A request can rename many times, and each time reads all rules.
@@ -285,8 +308,22 @@ impl Writer<'_> {
         if !is_changed {
             return Ok(None);
         }
-        changed.push(rule.what);
+        self.note_rule(changed, rule.what)?;
         Ok(Some(new))
+    }
+}
+
+impl Renamed {
+    fn new(collection: &str, field: Option<&str>, to: &str) -> Self {
+        Self {
+            collection: collection.to_owned(),
+            field: field.map(str::to_owned),
+            to: to.to_owned(),
+            rules: Vec::new(),
+            rule_count: 0,
+            links: 0,
+            is_first: false,
+        }
     }
 }
 

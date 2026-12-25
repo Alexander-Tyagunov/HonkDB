@@ -7,8 +7,8 @@ use super::Saved;
 
 const OUTSIDE: &str = "names outside the database do not change: programs, import recipes, frames \
     and SDK code. The messages of checks also keep the old name";
-const FIRST: &str = "this is the first rename in the file. Older LobsterDB versions cannot open the \
-    file afterwards";
+const FIRST: &str = "this is the first rename or removal of a field or collection in the file. Older \
+    LobsterDB versions cannot open the file afterwards";
 const REUSED: &str = "a published frame or a program that still uses the old name gets the data of \
     another field or collection";
 
@@ -18,12 +18,14 @@ pub struct Renames {
     all: Vec<Renamed>,
     /// The owner permitted an old name again.
     pub has_reused: bool,
+    /// The request adds the first old name to the file.
+    pub is_first: bool,
 }
 
 fn line(one: &Renamed, is_owner: bool) -> Json {
     let mut line = json!({
         "collection": one.collection, "field": one.field, "to": one.to,
-        "rules_changed": one.rules.len(), "links_changed": one.links,
+        "rules_changed": one.rule_count, "links_changed": one.links,
     });
     if is_owner {
         line["rules"] = json!(one.rules);
@@ -44,7 +46,7 @@ impl Renames {
         }
         let notes = [
             ("outside", OUTSIDE, !self.all.is_empty()),
-            ("older_versions", FIRST, self.all.iter().any(|one| one.is_first)),
+            ("older_versions", FIRST, self.is_first),
             ("reuse_risk", REUSED, self.has_reused && is_owner),
         ];
         for (name, text, _) in notes.into_iter().filter(|(.., is_shown)| *is_shown) {
@@ -114,6 +116,7 @@ mod tests {
             field: field.map(Into::into),
             to: to.into(),
             rules: vec!["the role 'sales'".into()],
+            rule_count: 1,
             links: 0,
             is_first: true,
         }
@@ -122,7 +125,7 @@ mod tests {
     #[test]
     fn only_the_owner_sees_the_names_of_the_rules() {
         let all = vec![renamed("orders", Some("total"), "amount")];
-        let renames = Renames { all, has_reused: false };
+        let renames = Renames { all, has_reused: false, is_first: true };
         let owner = renames.members(true, true);
         assert!(owner.contains("sales") && owner.contains("older_versions"), "{owner}");
         let other = renames.members(true, false);
@@ -140,7 +143,7 @@ mod tests {
             renamed("b", Some("y"), "x"),
             renamed("b", Some("old_x"), "y"),
         ];
-        let renames = Renames { all, has_reused: true };
+        let renames = Renames { all, has_reused: true, is_first: false };
         let record = vec![("x".to_owned(), Value::Int(1)), ("y".to_owned(), Value::Int(2))];
         let record = renames.with_new_names("a", record);
         assert_eq!(record, [("y".to_owned(), Value::Int(1)), ("x".to_owned(), Value::Int(2))]);

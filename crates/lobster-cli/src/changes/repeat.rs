@@ -3,7 +3,8 @@
 #![allow(dead_code, reason = "the fuzz target does not use it")]
 
 use lobster_core::{
-    Database, ErrorCode, InputError, Known, RequestKey, Result, SavedAnswer, Timestamp, Writer,
+    Access, Catalog, Database, ErrorCode, InputError, Known, RequestKey, Result, SavedAnswer,
+    Timestamp, Writer,
 };
 
 use super::{Author, Change, Changes, Form, Run, at, commit, start_of};
@@ -45,6 +46,27 @@ pub fn find(
                 .into())
         }
     }
+}
+
+/// Looks for the key of a client whose role is gone, before the error about the role. When the write is
+/// saved, the client must learn it, or it sends the write again with another key. A client whose role
+/// does not work gets only the error about the role.
+pub fn check_saved(
+    writer: &Writer<'_>,
+    author: &Author,
+    key: &RequestKey,
+    now: Timestamp,
+) -> Result<()> {
+    let is_gone = |access: &Access| !has_role(writer.catalog(), access);
+    if author.access.as_ref().is_some_and(is_gone) {
+        find(writer, key, now, |_| Ok(false))?;
+    }
+    Ok(())
+}
+
+/// Returns `false` when the owner removed the role of a client.
+pub fn has_role(catalog: &Catalog, access: &Access) -> bool {
+    catalog.roles.iter().any(|role| role.name == access.role)
 }
 
 impl Run<'_> {
@@ -99,6 +121,7 @@ impl Changes {
         let is_alone = self.needs_turn();
         commit(db, is_alone, move |writer: &mut Writer<'_>| {
             let now = now();
+            check_saved(writer, &author, &key, now)?;
             let run = self.start(writer, &author, form)?;
             let found = find(writer, &key, now, |answer| {
                 let has_rights = self.changes.iter().all(|change| run.can_repeat(change));

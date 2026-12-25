@@ -12,7 +12,7 @@ use std::path::Path;
 use common::TestDb;
 use lobster_core::{
     Access, Check, Computed, Database, Error, ErrorCode, Field, History, QueryOptions, Renamed,
-    Result, Role, Schedule, Timestamp, Trigger, Type, Value, Writer, Zone,
+    Replace, Result, Role, Schedule, Timestamp, Trigger, Type, Value, Writer, Zone,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -244,8 +244,8 @@ fn a_copy_and_an_upgrade_keep_the_new_and_the_old_names() {
     let result = again.change_alone(|w| w.create_collection("orders", vec![field("a", "int")]));
     assert_eq!(input(result).0, ErrorCode::NameRetired);
     let old = again.read().unwrap().catalog().old_names().to_vec();
-    let pairs: Vec<_> = old.iter().map(|one| (one.name.as_str(), one.to.as_str())).collect();
-    assert_eq!(pairs, [("customers", "clients"), ("orders", "sales")]);
+    let pairs: Vec<_> = old.iter().map(|one| (one.name.as_str(), one.to.as_deref())).collect();
+    assert_eq!(pairs, [("customers", Some("clients")), ("orders", Some("sales"))]);
     assert!(old.iter().all(|one| one.at <= Timestamp::now()));
 }
 
@@ -323,6 +323,13 @@ fn a_rule_that_cannot_change_stops_the_rename() {
     let phone = |w: &mut Writer<'_>| w.rename_field("customers", "phone", "mobile");
     let (_, message) = input(test.db.change_alone(phone));
     assert!(message.contains("the role 'staff'"), "{message}");
+    // Another client does not learn which rule it is.
+    let (code, message) = input(test.db.change_alone(|w| {
+        w.keep_roles();
+        phone(w)
+    }));
+    assert_eq!(code, ErrorCode::OwnerOnly);
+    assert!(message.contains("a saved rule") && !message.contains("staff"), "{message}");
     // The owner can write the role in two parts in the same request.
     let parts = role("read customers where phone != \"x\"; read orders where phone != \"x\"");
     test.db
@@ -389,6 +396,257 @@ fn an_old_name_needs_the_owner() {
     let old: Vec<_> = customers.old_names().iter().map(|old| old.name.as_str()).collect();
     assert_eq!(old, ["mobile"]);
     db.check().unwrap();
+}
+
+/// Without this, a client could give the name of a computed field that is gone to a stored one.
+#[test]
+fn the_name_of_a_removed_field_needs_the_owner_too() {
+    let test = shop("rename-removed");
+    let as_other = |run: &dyn Fn(&mut Writer<'_>) -> Result<()>| {
+        test.db.dry_run(|_, w| {
+            w.keep_roles();
+            run(w)
+        })
+    };
+    let remove = |w: &mut Writer<'_>| w.set_computed("orders", Vec::new());
+    let rename = |w: &mut Writer<'_>, name: &str, to: &str| {
+        w.rename_field("orders", name, to).map(drop)
+    };
+    as_other(&|w| {
+        rename(w, "double", "sum2")?;
+        remove(w)?;
+        rename(w, "code", "other")
+    })
+    .unwrap();
+    type Way<'a> = &'a dyn Fn(&mut Writer<'_>) -> Result<()>;
+    let ways: [Way<'_>; 5] = [
+        &|w| {
+            rename(w, "double", "sum2")?;
+            remove(w)?;
+            rename(w, "code", "sum2")?;
+            rename(w, "sum2", "double")
+        },
+        &|w| {
+            rename(w, "double", "sum2")?;
+            remove(w)?;
+            rename(w, "code", "double")
+        },
+        &|w| {
+            remove(w)?;
+            rename(w, "code", "double")
+        },
+        &|w| {
+            remove(w)?;
+            w.add_fields("orders", vec![field("double", "int")], &Map::new()).map(drop)
+        },
+        &|w| {
+            remove(w)?;
+            let again = Computed { name: "double".into(), expression: "total * 3".into() };
+            w.set_computed("orders", vec![again])
+        },
+    ];
+    for (i, way) in ways.into_iter().enumerate() {
+        let (code, message) = input(as_other(way));
+        assert_eq!(code, ErrorCode::NameRetired, "{i}: {message}");
+    }
+    // Another expression removes nothing, and the owner can use the name again.
+    test.db
+        .change_alone(|w| {
+            let other = Computed { name: "double".into(), expression: "total * 3".into() };
+            w.set_computed("orders", vec![other.clone()])?;
+            assert!(!w.is_first_old_name());
+            remove(w)?;
+            assert!(w.is_first_old_name());
+            w.reuse_names(&names(&["double"]))?;
+            w.set_computed("orders", vec![other])
+        })
+        .unwrap();
+    test.db.check().unwrap();
+}
+
+/// A program with a saved query, such as the frame of a published chart, must get an error after a
+/// rename, and never the data of something else.
+#[test]
+fn a_saved_query_with_an_old_name_gets_an_error_and_no_data() {
+    let test = shop("rename-frame");
+    let queries = ["orders | agg sum(total)", "customers | where phone = \"3\" | select name"];
+    let ask = |query: &str, access: Option<&Access>| {
+        test.db.read_as(access).and_then(|s| s.query(query, &QueryOptions::default()))
+    };
+    let clients = [None, Some(staff())];
+    for client in &clients {
+        for query in queries {
+            assert_eq!(ask(query, client.as_ref()).unwrap().rows.len(), 1, "{query}");
+        }
+    }
+    let gives_nothing = || {
+        for client in &clients {
+            for query in queries {
+                let (code, message) = input(ask(query, client.as_ref()));
+                assert_eq!(code, ErrorCode::UnknownName, "{query}: {message}");
+            }
+        }
+    };
+    test.db
+        .change_alone(|w| {
+            w.rename_field("orders", "total", "amount")?;
+            w.rename_field("customers", "phone", "mobile")
+        })
+        .unwrap();
+    gives_nothing();
+    test.db
+        .change_alone(|w| {
+            w.rename_collection("orders", "sales")?;
+            w.rename_collection("customers", "clients")
+        })
+        .unwrap();
+    gives_nothing();
+    // Only the owner can bring an old name back, and the role still does not see what has it.
+    test.db
+        .change_alone(|w| {
+            w.reuse_names(&names(&["orders"]))?;
+            let fields = vec![field("code", "string"), field("total", "int")];
+            w.create_collection("orders", fields)
+        })
+        .unwrap();
+    let staff = staff();
+    assert_eq!(input(ask(queries[0], Some(&staff))).0, ErrorCode::UnknownName);
+}
+
+#[test]
+fn a_computed_field_of_a_role_can_move_in_its_list() {
+    let test = shop("rename-move");
+    let one = |name: &str, expression: &str| Computed {
+        name: name.into(),
+        expression: expression.into(),
+    };
+    let rule = role("read orders where double > 10");
+    test.db.change_alone(|w| w.set_roles(vec![rule.clone()])).unwrap();
+    let moved = vec![one("half", "total / 2"), one("double", "total * 2")];
+    test.db
+        .change_alone(|w| {
+            w.keep_roles();
+            w.set_computed("orders", moved.clone())
+        })
+        .unwrap();
+    let count = || {
+        let snapshot = test.db.read_as(Some(&staff())).unwrap();
+        snapshot.query("orders | select id", &QueryOptions::default()).unwrap().rows.len()
+    };
+    assert_eq!(count(), 1);
+    // The owner can give it another expression, and nobody else can.
+    let other = vec![one("double", "total"), one("half", "total / 2")];
+    let set = |w: &mut Writer<'_>| w.set_computed("orders", other.clone());
+    let (code, message) = input(test.db.change_alone(|w| {
+        w.keep_roles();
+        set(w)
+    }));
+    assert_eq!(code, ErrorCode::NotAllowed);
+    assert!(!message.contains("staff"), "{message}");
+    let roles = test.db.dry_run(|_, w| {
+        set(w)?;
+        w.changed_roles()
+    });
+    assert_eq!(roles.unwrap(), ["staff"]);
+    test.db.change_alone(set).unwrap();
+    assert_eq!(count(), 0);
+    // Without the field, the rule does not work. Only the owner sees which one.
+    for is_owner in [true, false] {
+        let (_, message) = input(test.db.change_alone(|w| {
+            if !is_owner {
+                w.keep_roles();
+            }
+            w.set_computed("orders", Vec::new())
+        }));
+        assert_eq!(message.contains("staff"), is_owner, "{message}");
+    }
+}
+
+#[test]
+fn a_dry_run_of_the_owner_names_the_roles_that_can_show_something_else() {
+    let test = TestDb::new("rename-changed-roles");
+    test.db
+        .change_alone(|w| {
+            let fields = vec![
+                field("state", "choice [open, sent, paid]"),
+                field("total", "decimal"),
+                field("due", "date"),
+                field("note", "string"),
+            ];
+            w.create_collection("orders", fields)?;
+            let roles = [
+                ("states", "read orders where state < \"paid\""),
+                ("totals", "read orders where total > 5"),
+                ("notes", "read orders where note = \"x\""),
+                ("all", "read orders"),
+            ];
+            w.set_roles(roles.map(|(n, r)| Role { name: n.into(), rule: r.into() }).to_vec())
+        })
+        .unwrap();
+    let see = |is_owner: bool, change: &dyn Fn(&mut Writer<'_>) -> Result<()>| {
+        test.db
+            .dry_run(|_, w| {
+                if !is_owner {
+                    w.keep_roles();
+                }
+                change(w)?;
+                w.changed_roles()
+            })
+            .unwrap()
+    };
+    let order = names(&["paid", "sent", "open"]);
+    let choices =
+        |w: &mut Writer<'_>| w.set_choices("orders", "state", &order, &Replace::default());
+    assert_eq!(see(true, &choices), ["states"]);
+    assert_eq!(see(true, &|w| w.set_currency("orders", "total", "EUR")), ["totals"]);
+    let zone = |w: &mut Writer<'_>| w.set_zone(Zone::find("Europe/Berlin")?);
+    assert_eq!(see(true, &zone), ["notes", "states", "totals"]);
+    // A new name changes nothing, and an earlier change stays in the list after it.
+    let rename = |w: &mut Writer<'_>| w.rename_field("orders", "state", "status").map(drop);
+    assert!(see(true, &rename).is_empty());
+    let both = |w: &mut Writer<'_>| choices(w).and_then(|()| rename(w));
+    assert_eq!(see(true, &both), ["states"]);
+    let index = |w: &mut Writer<'_>| w.create_index("orders", "note");
+    assert!(see(true, &index).is_empty());
+    assert!(see(false, &index).is_empty());
+}
+
+/// The budget of a server with 512 MiB is 32 MiB for one request.
+#[test]
+fn many_renames_need_little_memory() {
+    let test = TestDb::new("rename-memory");
+    let field_of = |i: usize| format!("n{i}");
+    test.db
+        .change_alone(|w| {
+            w.create_collection("a", vec![field("n0", "int")])?;
+            let check = |i: usize| {
+                let condition = format!("n0 != {i} and \"{}\" != \"\"", "x".repeat(900));
+                Check { condition, message: None }
+            };
+            w.set_checks("a", (0..100).map(check).collect())
+        })
+        .unwrap();
+    let rename = |count: usize, bytes: u64, is_owner: bool| {
+        test.db.dry_run(|_, w| {
+            if !is_owner {
+                w.keep_roles();
+            }
+            w.limit_memory(bytes);
+            let rename = |i: usize| w.rename_field("a", &field_of(i), &field_of(i + 1));
+            (0..count).map(rename).collect::<Result<Vec<_>>>()
+        })
+    };
+    let renamed = rename(100, 32 << 20, true).unwrap();
+    assert!(renamed.iter().all(|one| (one.rules.len(), one.rule_count) == (100, 100)));
+    // The texts count, so a small budget stops the request early.
+    assert_eq!(input(rename(100, 4 << 20, true)).0, ErrorCode::WriteTooLarge);
+    let renamed = rename(100, 4 << 20, false).unwrap();
+    assert!(renamed.iter().all(|one| (one.rules.len(), one.rule_count) == (0, 100)));
+    for is_owner in [true, false] {
+        let (code, message) = input(rename(101, 32 << 20, is_owner));
+        assert_eq!(code, ErrorCode::TooManyRenames);
+        assert!(message.contains("at most 100 renames"), "{message}");
+    }
 }
 
 #[test]

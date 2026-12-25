@@ -245,18 +245,21 @@ position in the list, from 1. A choice keeps its number when its name or its pos
 
 ### Old names
 
-The first rename of a field or a collection sets the feature `changed_schema`, which stays for good. It is a required one, so **an older program cannot
-open the file after the first rename**. From then on, the schema has the list `retired` with the old names of collections, and each collection has a
-list `retired` with the old names of its fields. A list can be empty. An entry has these members:
+The first rename of a field or a collection, or the first removal of a computed field, sets the feature `changed_schema`, which stays for good. It is a
+required one, so **an older program cannot open the file afterwards**. From then on, the schema has the list `retired` with the old names of collections, and
+each collection has a list `retired` with the old names of its fields. A list can be empty. An entry has these members:
 
 | Member | |
 |---|---|
 | `name` | the old name. It is only one time in a list |
-| `to` | the name of the same field or collection today. A later rename changes it |
-| `at` | the time of the rename, in microseconds from 1970-01-01 |
+| `to` | the name of the same field or collection today. A later rename changes it. It is missing when the field is gone, or when two of them had the old name |
+| `at` | the time when the name went out of use, in microseconds from 1970-01-01 |
 
-A rename back to an old name removes the entry with this name, because the name is in use again. A collection has at most 100 entries, and a file 1,000 in
-total. A missing list in a file with the feature is damage, and so is a list in a file without it. A repair keeps the lists.
+A rename back to an old name removes the entry with this name, because the name is in use again. A name without `to` belongs to nothing any more, so
+only the owner can permit it again. A collection has at most 100 entries, and a file 1,000 in total. A missing list in a file with the feature is damage, and so
+is a list in a file without it. A repair keeps the lists, and adds the names of the computed fields that it removes.
+
+A role whose rule does not fit the schema is not damage: the file opens, and the clients of this role can do nothing.
 
 A rename changes only the schema: the types of links, the unique groups and the texts of the rules. Records, indexes and trees have positions and numbers.
 
@@ -317,7 +320,8 @@ of a record puts 0 in the place of its id.
 
 In a file with the feature `changed_schema`, the answer also has `collections`: the numbers of the collections whose records the client changed, each one
 time and in their order. So the rights for a repeated answer do not depend on a name. An answer from before the first rename does not have it, and a
-program then finds the collection through the old names. The member in a file without the feature is damage.
+program then finds the collection through the old names. When two collections had the name, it gives no answer to a client with a role. The member in a file
+without the feature is damage.
 
 An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
 one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the

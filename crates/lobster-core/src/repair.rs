@@ -30,8 +30,9 @@ impl fmt::Display for Refused {
 }
 
 impl Database {
-    /// Finds the definitions with too many levels, and those that use them. With `remove`, it copies
-    /// the database to a new file, `path` with `.before-repair`, and removes them. No record changes.
+    /// Finds the definitions with too many levels, those that use them, and the roles whose rule does
+    /// not work. With `remove`, it copies the database to a new file, `path` with `.before-repair`, and
+    /// removes them. No record changes.
     ///
     /// Returns them, and the path of the copy.
     pub fn repair(
@@ -47,7 +48,8 @@ impl Database {
         let Some(bytes) = schema.get(CATALOG_KEY)? else { return Ok((Vec::new(), None)) };
         let old: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
         match old.validate() {
-            Ok(()) => return Ok((Vec::new(), None)),
+            Ok(()) if old.check_roles().is_ok() => return Ok((Vec::new(), None)),
+            Ok(()) => {}
             Err(error) if is_too_deep(&error) => {}
             Err(_) => return Err(damaged_schema()),
         }
@@ -109,7 +111,7 @@ fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
     let mut attempt = |place: String, text: &str, add: &dyn Fn(&mut Catalog)| {
         let mut next = new.clone();
         add(&mut next);
-        match next.validate() {
+        match next.validate().and_then(|()| next.check_roles()) {
             Ok(()) => new = next,
             Err(error) => {
                 refused.push(Refused { place, text: text.to_owned(), reason: error.message });
@@ -157,11 +159,22 @@ fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
             new.roles.push(one.clone());
         });
     }
+    if new.retired.is_some() {
+        // Programs can still use the name of a computed field that is gone.
+        for (c, from) in old.collections.iter().enumerate() {
+            for one in &from.computed {
+                if !new.collections[c].computed.contains(one) {
+                    // A full list must not stop the repair.
+                    let _ = new.retire(Some(c), &one.name, None, true);
+                }
+            }
+        }
+    }
     Ok((new, refused))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_dir::TestDir;
     use crate::{Check, Computed, Field, QueryOptions, Role, Schedule, Trigger, Type, Value};
@@ -169,6 +182,35 @@ mod tests {
     /// The names of the refused definitions, by the start of their places.
     fn places(refused: &[Refused]) -> Vec<&str> {
         refused.iter().map(|one| one.place.as_str()).collect()
+    }
+
+    /// Writes a catalog that no function of this version saves.
+    pub(crate) fn save_catalog(db: &Database, catalog: &mut Catalog) {
+        catalog.version += 1;
+        let mut txn = db.store.write().unwrap();
+        let bytes = serde_json::to_vec(catalog).unwrap();
+        txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes).unwrap();
+        txn.put(SCHEMA_TREE, VERSION_KEY, &catalog.version.to_le_bytes()).unwrap();
+        txn.commit().unwrap();
+    }
+
+    #[test]
+    fn a_repair_finds_a_role_that_does_not_work() {
+        let dir = TestDir::new("repair-role");
+        let path = dir.join("a.lobster");
+        let db = Database::create(&path).unwrap();
+        db.change(|w| w.create_collection("a", vec![Field::new("n", Type::Int)])).unwrap();
+        let mut catalog = db.read().unwrap().catalog().clone();
+        for (name, rule) in [("broken", "read a where gone = 1"), ("good", "read a")] {
+            catalog.roles.push(Role { name: name.into(), rule: rule.into() });
+        }
+        save_catalog(&db, &mut catalog);
+        drop(db);
+        let (refused, copy) = Database::repair(&path, None, false).unwrap();
+        assert_eq!((places(&refused), copy), (vec!["the role 'broken'"], None));
+        Database::repair(&path, None, true).unwrap();
+        let roles = Database::open(&path).unwrap().read().unwrap().catalog().roles.clone();
+        assert_eq!(roles.iter().map(|role| role.name.as_str()).collect::<Vec<_>>(), ["good"]);
     }
 
     #[test]
@@ -213,12 +255,7 @@ mod tests {
         a.triggers.push(Trigger { name: "good".into(), rule: rule("n > 0") });
         catalog.roles.push(Role { name: "deep".into(), rule: format!("read a where {deepest}") });
         catalog.roles.push(Role { name: "good".into(), rule: "read a".into() });
-        catalog.version += 1;
-        let mut txn = db.store.write().unwrap();
-        let bytes = serde_json::to_vec(&catalog).unwrap();
-        txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes).unwrap();
-        txn.put(SCHEMA_TREE, VERSION_KEY, &catalog.version.to_le_bytes()).unwrap();
-        txn.commit().unwrap();
+        save_catalog(&db, &mut catalog);
         drop(db);
 
         // A thread with a small stack, because the first read of the file is the worst place to stop.
@@ -252,7 +289,10 @@ mod tests {
             let a = &snapshot.catalog().collections[0];
             let names = (a.computed.len(), a.checks.len(), a.triggers.len());
             assert_eq!(names, (1, 1, 1));
-            assert_eq!((a.old_names().len(), a.old_names()[0].name.as_str()), (1, "m"));
+            // The computed field that is gone is in the list too.
+            let old: Vec<_> =
+                a.old_names().iter().map(|one| (one.name.as_str(), one.to.as_deref())).collect();
+            assert_eq!(old, [("m", Some("n")), ("deep", None)]);
             assert_eq!(snapshot.catalog().roles[0].name, "good");
             assert_eq!(snapshot.catalog().schedules[0].name, "good");
             assert_eq!(db.query("a", &QueryOptions::default()).unwrap().rows.len(), 1);

@@ -267,6 +267,31 @@ async fn a_repeat_after_a_rename_gets_its_answer() {
     server.stop().await;
 }
 
+/// The client learns that its write is saved, or it would send the write again with another key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeat_after_the_role_is_gone_tells_that_the_write_is_saved() {
+    let server = Server::start().await;
+    let secret = add_orders(&server).await;
+    let insert = json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } });
+    let requests = [
+        (KEY, "/v1/write", json!({ "changes": [insert] }).to_string()),
+        ("Zm9yIGEgdGVzdCBvbmx5X2w", "/v1/load", format!("{{}}\n{insert}\n")),
+    ];
+    for (key, path, body) in &requests {
+        assert_eq!(write(&server, &secret, key, path, body).await.status, 200);
+    }
+    let none = json!({ "changes": [{ "op": "set_roles", "roles": [] }] }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &none).await.0, 200);
+    for (key, path, body) in &requests {
+        let old = write(&server, &secret, key, path, body).await;
+        assert!(old.status == 409 && !old.is_replay, "{path}: {}", old.body);
+        assert!(old.body.contains("saved_answer_unavailable"), "{path}: {}", old.body);
+        let fresh = write(&server, &secret, "bmV3LWtleS1mb3ItYS10ZXN0", path, body).await;
+        assert!(fresh.status == 403 && fresh.body.contains("has no role"), "{}", fresh.body);
+    }
+    server.stop().await;
+}
+
 /// The bytes of the key and of the token must not be in the file.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_has_only_hashes_of_a_key() {

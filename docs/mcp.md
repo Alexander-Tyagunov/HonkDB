@@ -66,7 +66,7 @@ rules.
 
 1. Read `describe`, and use a field that is there when it fits.
 2. Do a dry run. It shows who can read and write the new field in `visible_to_roles` and `writable_by_roles`.
-3. Tell the person who can use the field. Ask before you send `"roles_can_use": true`.
+3. Tell the person who can use the field. The owner of the database decides if these roles can use it, and not the agent.
 
 ### Rename a field or a collection
 

@@ -231,6 +231,12 @@ async fn serve(
     log::line(&serde_json::json!({
         "event": "start", "address": shown.first(), "also": shown.get(1..)
     }));
+    // The clients of such a role get only an error, which does not tell them why.
+    for role in app.db.read()?.catalog().broken_roles() {
+        log::line(&serde_json::json!({
+            "event": "broken role", "role": role.name, "reason": role.reason
+        }));
+    }
     if listeners.is_without_ipv6 {
         log::line(&serde_json::json!({
             "event": "no IPv6", "text": "this computer has no IPv6, so the server uses only IPv4"
