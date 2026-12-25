@@ -36,7 +36,7 @@ app.
 Leave this part out if you did not use `lobster restore --replace`. First stop all writes, as in step 1.
 
 **Did a person or a program write to the database after the restore,** or did a scheduled action run? A purge,
-`lobster history --keep none`, `lobster upgrade` and a backup do not count. Then both files can have newer data. The
+`lobster history --keep none`, `lobster upgrade` and a backup do not count. If yes, both files can have newer data. The
 steps below cannot join them: a new record in one file can have the same id as another record in the other file, and
 the import of step 6 would replace it. Do not delete either file, and do not go on. Do the same when you are not sure.
 
