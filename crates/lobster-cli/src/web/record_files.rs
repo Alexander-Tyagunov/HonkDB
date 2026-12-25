@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, no_answer, no_server, not_valid, object};
+use super::api::{App, From, broken, no_answer, not_valid, object};
 use super::files::Schema;
 use super::route::{Reply, Step};
 use super::sessions::Signed;
@@ -155,7 +155,8 @@ impl App {
         let new = (&place, NewFile { name: &name, replaces });
         let sent =
             self.upstream.save_file(new, &signed.token, &content, &self.memory, &may_go).await;
-        let answer = sent.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer = sent.map_err(|error| no_answer(Call::PutFile, &error))?;
+        let answer = answer.ok_or_else(Reply::signed_out)?;
         self.good(from, answer).map_err(changed)?;
         Ok(Reply::json(&json!({ "saved": true })))
     }

@@ -287,13 +287,20 @@ pub fn defect(error: &anyhow::Error) -> Reply {
 /// The error of a call without an answer. A full memory is a reason to try again later. But a write is
 /// done when its answer has no memory, so nobody may send it again.
 pub fn no_answer(call: Call, error: &anyhow::Error) -> Reply {
-    let is_busy = error.is::<Full>() && !call.is_write();
-    if is_busy { Reply::busy() } else { no_server(error) }
+    match (error.is::<Full>(), call.is_write()) {
+        (true, false) => Reply::busy(),
+        (true, true) => without(error, "The answer did not arrive, so the change can be saved."),
+        (false, _) => no_server(error),
+    }
 }
 
 pub fn no_server(error: &anyhow::Error) -> Reply {
+    without(error, "The web server cannot reach the database server. Its log has the reason.")
+}
+
+/// The status says that nobody knows if the server did its work, and not that a later try is good.
+fn without(error: &anyhow::Error, message: &str) -> Reply {
     log::error(&format!("no answer from the database server: {error:#}"));
-    let message = "The web server cannot reach the database server. Its log has the reason.";
     Reply::error(StatusCode::BAD_GATEWAY, message)
 }
 

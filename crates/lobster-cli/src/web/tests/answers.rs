@@ -3,6 +3,8 @@
 use zeroize::Zeroizing;
 
 use super::*;
+use crate::web::api::no_answer;
+use crate::web::memory::Full;
 use crate::web::secret::ServerToken;
 use crate::web::upstream::Call;
 
@@ -80,4 +82,26 @@ async fn an_answer_too_many_does_not_go_to_the_next_person() {
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
     assert_eq!(connections.load(Ordering::Relaxed), 2, "the second one needs a new connection");
+}
+
+#[test]
+fn a_write_without_memory_for_its_answer_can_be_saved() {
+    let told = |call, error: &anyhow::Error| {
+        let reply = no_answer(call, error);
+        let body: Json = serde_json::from_slice(&reply.body).unwrap();
+        (reply.status.as_u16(), body["error"]["message"].as_str().unwrap().to_owned())
+    };
+    let full = anyhow::anyhow!("no place").context(Full);
+    for call in [Call::Write, Call::Load, Call::PutFile] {
+        let saved = "The answer did not arrive, so the change can be saved.";
+        assert_eq!(told(call, &full), (502, saved.to_owned()));
+    }
+    for call in [Call::Query, Call::History, Call::Info, Call::Export, Call::GetFile] {
+        assert_eq!(told(call, &full).0, 503, "a page can ask again");
+    }
+    let gone = anyhow::anyhow!("connection refused");
+    for call in [Call::Write, Call::Query] {
+        let (status, message) = told(call, &gone);
+        assert!(status == 502 && message.contains("cannot reach the database server"), "{message}");
+    }
 }
