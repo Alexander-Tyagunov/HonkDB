@@ -25,7 +25,20 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 const NOT_ADDITIVE = ["price", "rate", "age", "year", "percent", "score", "lat", "lon", "zip"];
 
 export const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-export const orEmpty = (name) => name || "Empty";
+/** The most characters of a name, as in the names that the server makes for a plot. */
+const MAX_NAME = 200;
+/** Signs that nobody sees and that no name needs. Some of them change the direction of a text. */
+const DROPPED = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** A name as a plot shows it, see `short_name` in `lobster-plot`. */
+export function shortName(name) {
+  const signs = [...name.replace(DROPPED, "")];
+  if (name && !signs.length) return "Empty text";
+  return signs.length > MAX_NAME ? `${signs.slice(0, MAX_NAME - 1).join("")}…` : signs.join("");
+}
+
+/** The name of a group in a chart. A null has no text. */
+export const orEmpty = (name) => shortName(name) || "Empty";
 /** The path of a linked field in words: `order placed`. */
 export const plain = (path) => path.replace(/[._]/g, " ");
 
@@ -78,6 +91,13 @@ export class Reader {
     const isOfUse = ({ name, type }) => name !== "id" && (isDate(type) || isNumber(type));
     this.ranged = columns.filter(isOfUse).map(({ name }) => name);
     this.ranges = `${collection} | agg ${columns.filter(isOfUse).map(({ name, type }, i) => rangeOf(name, isDate(type), i)).join(", ")}`;
+  }
+
+  /** Returns `false` when these numbers have no finite sum. Then the page says that a chart is missing. */
+  fits(numbers) {
+    if (Number.isFinite(numbers.reduce((all, number) => all + Math.abs(number), 0))) return true;
+    this.failure ??= new Error("Some numbers are too large to draw, so a chart is missing.");
+    return false;
   }
 
   /** The rows, or `null` after an error or when the answer has too many rows. */
@@ -214,7 +234,8 @@ async function byCategory(about, path) {
   if (!rows || rows.length > MAX_GROUPS) return null;
   const bars = rows.map(([name, value]) => (
     { name: name === null ? "" : String(name), value: Number(value), filter: equals(path, name) }));
-  if (bars.filter(({ name }) => name).length < 2 || !hasSignal(bars.map(({ value }) => value))) return null;
+  const values = bars.map(({ value }) => value);
+  if (bars.filter(({ name }) => name).length < 2 || !reader.fits(values) || !hasSignal(values)) return null;
   bars.length = Math.min(bars.length, TOP);
   return { kind: "bars", title: lead(bars, await totalOf(about)), what: `${measure.name} by ${plain(path)}`,
     by: plain(path), value: measure.name, query, bars, plot: plotOf("bars", path, measure, { order: "largest", limit: TOP }) };
@@ -234,7 +255,8 @@ async function byLink(about, { name, type }) {
     const text = id === null ? "" : field && row[1] ? `${row[1]} (${id})` : `${linkTarget(type)} ${id}`;
     return { name: text, value: Number(value), filter: `${name} = ${id}` };
   });
-  if (!hasSignal(bars.map(({ value }) => value))) return null;
+  const values = bars.map(({ value }) => value);
+  if (!reader.fits(values) || !hasSignal(values)) return null;
   return { kind: "bars", title: lead(bars, await totalOf(about)), what: `${measure.name} by ${plain(name)}, top ${TOP}`,
     by: plain(name), value: measure.name, query, bars, plot: plotOf("bars", name, measure, { order: "largest", limit: TOP }) };
 }
@@ -281,6 +303,7 @@ async function causes({ collection, measure, reader }, field, categories, time) 
     }
     if (groups.size < 2 || groups.size > MAX_GROUPS) return null;
     const sides = [...groups.values()];
+    if (!reader.fits(sides.flat())) return null;
     const sum = sides.reduce((all, [b]) => all + b, 0);
     const net = sides.reduce((all, [b, a]) => all + a - b, 0);
     // The largest difference from the change that a group would have if all changed by the same part.
@@ -323,6 +346,7 @@ async function weekdays({ collection, measure, reader }, field) {
   for (let i = 0; i < count % 7; i++) counts[(((first + 3 + i) % 7) + 7) % 7]++;
   const sums = new Array(7).fill(0);
   for (const [day, value] of rows) sums[day - 1] = Number(value);
+  if (!reader.fits(sums)) return null;
   const values = sums.map((sum, i) => sum / counts[i]);
   if (Math.min(...values) < 0 || !hasSignal(values)) return null;
   const mean = sums.reduce((a, b) => a + b, 0) / count;
@@ -342,7 +366,7 @@ async function weekdays({ collection, measure, reader }, field) {
 async function share({ collection, measure, reader }, { name, type }) {
   const query = `${collection} | where ${name} != null | group ${name} | ${measure.agg} | sort -n`;
   const values = (await reader.rows(query))?.map((row) => Number(row[1]));
-  if (!values || values.length < 20 || values.at(-1) < 0) return null;
+  if (!values || values.length < 20 || values.at(-1) < 0 || !reader.fits(values)) return null;
   const total = values.reduce((a, b) => a + b, 0);
   if (total <= 0) return null;
   const every = Math.ceil(values.length / 240);

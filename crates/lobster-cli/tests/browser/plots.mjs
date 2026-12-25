@@ -229,6 +229,37 @@ test("an automatic chart opens as the same plot", async () => {
   assert.deepEqual(page.console, []);
 });
 
+test("the automatic charts and their export have no signs that turn a text", async () => {
+  const page = await charts("orders");
+  const names = await page.run(async () => {
+    const { orEmpty } = await import("/analysis.js");
+    const { askChart, shownNumbers } = await import("/share.js");
+    const bars = [{ name: "pa\u202eid", value: 3 }, { name: "open", value: 1 }];
+    const chart = { kind: "bars", title: "Pa\u202eid is first", by: "status", value: "Number of records", bars };
+    askChart(chart.title, shownNumbers(chart, "UTC"), new AbortController().signal);
+    return ["pa\u202eid\u2066", "\u200f", "", "é".repeat(300)].map(orEmpty);
+  });
+  assert.deepEqual(names, ["paid", "Empty text", "Empty", `${"é".repeat(199)}…`]);
+  await page.wait(".share footer .main:not([disabled])");
+  const text = await page.run(() => document.querySelector(".share").textContent);
+  assert.ok(text.includes("Paid is first") && !text.includes("\u202e"), text);
+  assert.deepEqual(page.console, []);
+});
+
+test("numbers without a finite sum give no chart, and the page says so", async () => {
+  const page = await charts("orders");
+  const [fits, message, texts] = await page.run(async () => {
+    const { Reader } = await import("/analysis.js");
+    const { short } = await import("/numbers.js");
+    const reader = new Reader("orders", [], {});
+    const fits = [[1e308, 1], [1e308, 1e308], [1e308, -1e308]].map((numbers) => reader.fits(numbers));
+    return [fits, reader.failure.message, [1.234e40, -1e308, 1.5e12].map(short)];
+  });
+  assert.deepEqual(fits, [true, false, false]);
+  assert.match(message, /too large to draw/);
+  assert.deepEqual(texts, ["1.23e40", "-1e308", "1,500B"]);
+});
+
 test("a sign-out in one tab removes the charts, the export and its files in another tab", async () => {
   const context = await browser.newContext();
   const [first, second] = [await browser.open(app.found, context), await browser.open(undefined, context)];

@@ -17,6 +17,20 @@ pub struct Memory {
     answers: Pool,
 }
 
+/// The memory for one answer of the database server. `more` is for the work on this answer, and comes
+/// together with it. So nobody holds an answer and then waits for more memory.
+#[derive(Clone, Copy)]
+pub struct Room<'a> {
+    memory: &'a Memory,
+    more: usize,
+}
+
+impl Room<'_> {
+    pub async fn answer(self, bytes: usize) -> Option<OwnedSemaphorePermit> {
+        self.memory.answers.take(needed(bytes).saturating_add(self.more)).await
+    }
+}
+
 struct Pool {
     places: Arc<Semaphore>,
     /// The number of places when all are free.
@@ -34,7 +48,12 @@ impl Memory {
     }
 
     pub async fn answer(&self, bytes: usize) -> Option<OwnedSemaphorePermit> {
-        self.answers.take(needed(bytes)).await
+        self.room(0).answer(bytes).await
+    }
+
+    /// For an answer that needs `more` bytes for the work on it.
+    pub fn room(&self, more: usize) -> Room<'_> {
+        Room { memory: self, more }
     }
 }
 
@@ -46,6 +65,11 @@ fn needed(bytes: usize) -> usize {
 /// Gives back what an answer of `bytes` does not need. Its place was for the work on it too.
 pub fn keep(mut held: OwnedSemaphorePermit, bytes: usize) -> OwnedSemaphorePermit {
     held.split(needed(bytes).div_ceil(KIB)).unwrap_or(held)
+}
+
+/// Takes `bytes` out of a larger place, or returns `None` when it is too small.
+pub fn part(held: &mut OwnedSemaphorePermit, bytes: usize) -> Option<OwnedSemaphorePermit> {
+    held.split(bytes.div_ceil(KIB))
 }
 
 impl Pool {

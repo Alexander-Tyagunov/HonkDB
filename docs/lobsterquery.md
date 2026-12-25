@@ -88,6 +88,7 @@ customers | where email starts_with "ada" or name contains "Ada"
 - A choice compares with a text: `status = "paid"`. A name that is not in the list is an error. `<`,
   `>`, `sort`, `min` and `max` use the order of the list; `lower(status)` gives text.
 - Aggregates ignore null. The sum of no values is 0; the other results are null.
+- A sum or an average whose sum is too large for its type is an error.
 - `month(d)`, `quarter(d)` and `week(d)` give text such as `"2025-03"`, `"2025-Q1"` and `"2025-W09"`,
   which sorts correctly. A week starts on Monday, and its number is that of ISO 8601. `weekday(d)` is
   1 for Monday and 7 for Sunday.

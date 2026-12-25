@@ -21,9 +21,6 @@ use crate::web::memory::Memory;
 use crate::web::plot_form::Of;
 use crate::web::secret::ServerToken;
 
-/// For the answers of the database server to one command.
-const MEMORY: usize = 256 << 20;
-
 /// Asks the owner, and returns the line that the owner typed.
 pub type Ask<'a> = &'a mut dyn FnMut(&str) -> Result<String>;
 
@@ -258,7 +255,7 @@ fn read(
     is_rounded: bool,
 ) -> Result<(Told, Finished, Kept)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let reading = Reading::new(&Arc::new(Builds::new()), &Arc::new(Memory::new(MEMORY)));
+    let reading = Reading::new(&Arc::new(Builds::new()), &Arc::new(Memory::new(super::MEMORY)));
     let reader = Reader::new(socket, token, reading, Box::new(|| true))?;
     let work = async {
         let told = reader.rights().await?;

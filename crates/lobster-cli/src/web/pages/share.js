@@ -1,7 +1,7 @@
 // The window that writes a chart to a file. The server makes the files from the numbers of the chart,
 // and the browser only downloads them: nothing here opens a file or shows it as a page.
 
-import { orEmpty } from "./analysis.js";
+import { orEmpty, shortName } from "./analysis.js";
 import { hideTip } from "./draw.js";
 import { giveFile } from "./export.js";
 import { frameForm } from "./frame.js";
@@ -254,7 +254,7 @@ export async function askChart(title, job, life, view, note = "") {
 
   const dialog = make("dialog", { className: "ask form share" },
     make("h2", { id: "share-title", textContent: "Export a chart" }),
-    make("p", { className: "note", textContent: title }), tabs.element, about, preview, extra,
+    make("p", { className: "note", textContent: shortName(title) }), tabs.element, about, preview, extra,
     make("p", { className: "note", textContent: note, hidden: !note }), leaving, problem,
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, close), save));
   dialog.setAttribute("aria-labelledby", "share-title");

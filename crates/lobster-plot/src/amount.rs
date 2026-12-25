@@ -31,7 +31,7 @@ impl Amount {
             Value::Int(v) => Number::Exact(i128::from(*v) * ONE),
             Value::Decimal(v) => Number::Exact(units(*v).ok_or_else(too_large)?),
             Value::Float(v) if v.is_finite() => Number::Float(*v),
-            Value::Float(_) => return Err(InputError::new("a value is not a finite number")),
+            Value::Float(_) => return Err(too_large()),
             _ => return Err(InputError::new("the answer has a value that is not a number")),
         };
         Ok(Some(Self(number)))
@@ -161,5 +161,6 @@ fn text(units: i128) -> String {
 }
 
 fn too_large() -> InputError {
-    InputError::new("the sum is too large")
+    InputError::new("the numbers are too large to draw")
+        .hint("filter the records, or use a larger unit in a query")
 }

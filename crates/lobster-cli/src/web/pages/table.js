@@ -44,7 +44,7 @@ async function byMonth({ collection, measure, reader }, date, row) {
   const query = `${collection} | group t = month(${date}), c = ${row} | ${measure.agg}`;
   const cells = (await reader.rows(query))
     ?.map(([month, name, value]) => [(parseMonth(month) ?? -1) - first, name, Number(value)]);
-  return build(cells, last - first + 1, {
+  return build(reader, cells, last - first + 1, {
     row, query, by: "month", value: measure.name, what: `${measure.name} by ${plain(date)} and ${plain(row)}. Whole months only`,
     place: (c) => `in ${monthName(first + c)}`,
     name: (c) => monthName(first + c),
@@ -71,7 +71,7 @@ async function byStep(about, number, row) {
   const cells = (await reader.rows(query))?.map(([bin, category, value]) => [Number(bin), category, Number(value)]);
   const from = (c) => start + step * c;
   const range = (c) => `${short(from(c))} to ${short(from(c + 1))}`;
-  return build(cells, count, {
+  return build(reader, cells, count, {
     row, query, by: plain(number), value: name, what: `${name} by ${plain(number)} and ${plain(row)}. The highest 1% is not here`,
     place: (c) => `at ${plain(number)} ${range(c)}`,
     name: range,
@@ -80,7 +80,7 @@ async function byStep(about, number, row) {
   });
 }
 
-function build(cells, count, { row, query, by, value, what, place, name, filter, marks, plot }) {
+function build(reader, cells, count, { row, query, by, value, what, place, name, filter, marks, plot }) {
   const rows = new Map();
   for (const [column, category, number] of cells ?? []) {
     if (number < 0) return null;
@@ -89,6 +89,7 @@ function build(cells, count, { row, query, by, value, what, place, name, filter,
     values[column] += number;
   }
   if (rows.size < 2 || rows.size > MAX_VALUES) return null;
+  if (![...rows.values()].every((numbers) => reader.fits(numbers))) return null;
   const sum = (values) => values.reduce((a, b) => a + b, 0);
   const sorted = [...rows].sort((a, b) => sum(b[1]) - sum(a[1])).slice(0, MAX_ROWS);
   const names = sorted.map(([category]) => (category === null ? "" : String(category)));

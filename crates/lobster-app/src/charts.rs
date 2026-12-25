@@ -3,7 +3,7 @@
 use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
 pub use lobster_plot::Measure;
 use lobster_plot::{
-    Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source,
+    Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source, short_name,
 };
 
 use crate::grid::{self, record_name, with_separators, zone};
@@ -125,6 +125,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         let mut bars = bars_of(&shape);
         if bars.len() <= MAX_GROUPS
             && bars.iter().filter(|(label, _)| !label.is_empty()).count() > 1
+            && fits(bars.iter().map(|bar| bar.1))
             && has_signal(&bars)
         {
             bars.truncate(TOP);
@@ -141,6 +142,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         let query = format!("{name} | group {} | {agg} | sort -n | take {TOP}", field.name);
         if let Some(bars) = linked(snapshot, &query, target)
             && bars.len() > 1
+            && fits(bars.iter().map(|bar| bar.1))
             && has_signal(&bars)
         {
             let title = lead(&bars, total);
@@ -188,9 +190,9 @@ pub fn categories(snapshot: &Snapshot, schema: &Collection) -> Vec<String> {
     paths
 }
 
-/// The name of a group. A null has no text.
-pub fn or_empty(name: &str) -> &str {
-    if name.is_empty() { "Empty" } else { name }
+/// The name of a group as a plot shows it. A null has no text.
+pub fn or_empty(name: &str) -> String {
+    if name.is_empty() { "Empty".to_owned() } else { short_name(name) }
 }
 
 pub fn run(snapshot: &Snapshot, query: &str) -> Option<QueryResult> {
@@ -227,6 +229,13 @@ fn bars_of(shape: &Shape) -> Vec<(String, f64)> {
     names.zip(values(shape)).collect()
 }
 
+/// Returns `false` when the numbers have no finite sum. No chart can show such a sum or a part of it.
+pub fn fits(mut values: impl Iterator<Item = f64>) -> bool {
+    values
+        .try_fold(0.0, |sum: f64, value| Some(sum + value.abs()).filter(|s| s.is_finite()))
+        .is_some()
+}
+
 /// Returns `false` when all bars are nearly equal, for example for the ids of orders.
 fn has_signal(bars: &[(String, f64)]) -> bool {
     let values = || bars.iter().map(|(_, value)| *value);
@@ -242,11 +251,11 @@ fn lead(bars: &[(String, f64)], total: f64) -> String {
     if total > 0.0 && *value > 0.0 && bars.iter().all(|(_, v)| *v >= 0.0) {
         return format!(
             "{} is first, with {} of the total",
-            sentence(name),
+            sentence(&name),
             percent(value / total)
         );
     }
-    format!("{} is first, with {}", sentence(name), short(*value))
+    format!("{} is first, with {}", sentence(&name), short(*value))
 }
 
 /// Starts with a capital letter, also when it starts with a value.
@@ -385,15 +394,18 @@ fn facts(
         if !values.is_empty() {
             let sum: f64 = values.iter().sum();
             let average = sum / values.len() as f64;
-            facts.push(Fact {
-                name: format!("Sum of {field}"),
-                value: short(sum),
-                note: exact(sum),
-            });
+            let (value, note, average) = if fits(values.iter().copied()) {
+                (short(sum), exact(sum), format!("average {}", short(average)))
+            } else {
+                // The page has no other place that says why a chart is missing.
+                let note = "too large to draw, so some charts are missing";
+                ("Too large".to_owned(), note.to_owned(), String::new())
+            };
+            facts.push(Fact { name: format!("Sum of {field}"), value, note });
             facts.push(Fact {
                 name: format!("Typical {field}"),
                 value: short(median(&values)),
-                note: format!("average {}", short(average)),
+                note: average,
             });
         }
     }
@@ -445,6 +457,13 @@ mod tests {
     }
 
     #[test]
+    fn numbers_without_a_finite_sum_do_not_fit() {
+        assert!(fits([1e308, -1.0].into_iter()));
+        assert!(!fits([1e308, 1e308].into_iter()));
+        assert!(!fits([1e308, -1e308].into_iter()), "the distance between them is infinite too");
+    }
+
+    #[test]
     fn a_histogram_of_ids_has_no_form() {
         assert!(!has_form(&[40, 100, 101, 100, 7]));
         assert!(has_form(&[900, 100, 101, 100, 7]));
@@ -456,6 +475,14 @@ mod tests {
     fn the_median_is_the_middle() {
         assert_eq!(median(&[1.0, 2.0, 9.0]), 2.0);
         assert_eq!(median(&[1.0, 2.0, 4.0, 9.0]), 3.0);
+    }
+
+    #[test]
+    fn a_name_has_no_signs_that_turn_a_text() {
+        let bars = [("pa\u{202e}id".to_owned(), 30.0), ("open".to_owned(), 10.0)];
+        assert_eq!(lead(&bars, 40.0), "Paid is first, with 75% of the total");
+        assert_eq!(or_empty("\u{200f}"), "Empty text");
+        assert_eq!(or_empty(""), "Empty");
     }
 
     #[test]

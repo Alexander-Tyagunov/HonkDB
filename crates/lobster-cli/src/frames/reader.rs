@@ -21,10 +21,11 @@ use crate::names;
 use crate::web::builds::{Place, Reading};
 use crate::web::files::Schema;
 use crate::web::identity::Server;
+use crate::web::memory::Room;
 use crate::web::plot_data::{self, Ask, Rows};
 use crate::web::route::Reply;
 use crate::web::secret::ServerToken;
-use crate::web::upstream::{Answer, Call, Upstream};
+use crate::web::upstream::{Answer, Busy, Call, Upstream};
 
 /// The requests of the frames.
 #[derive(Clone, Copy)]
@@ -91,13 +92,14 @@ impl Reader {
         Ok(Self { to, token, reading, may_go })
     }
 
-    async fn send(&self, read: Read, body: &[u8]) -> Result<Answer, Trouble> {
-        let sent =
-            self.to.send(read.call(), &self.token, body, &self.reading.memory, &*self.may_go).await;
+    async fn send(&self, room: Room<'_>, read: Read, body: &[u8]) -> Result<Answer, Trouble> {
+        let sent = self.to.send(read.call(), &self.token, body, room, &*self.may_go).await;
         let answer = match sent {
             Ok(Some(answer)) => answer,
             Ok(None) => return Err(Trouble::Refused(anyhow!("the frame changed or stopped"))),
-            Err(error) if is_silence(&error) => return Err(Trouble::Later(error)),
+            Err(error) if error.is::<Busy>() || is_silence(&error) => {
+                return Err(Trouble::Later(error));
+            }
             Err(error) => return Err(Trouble::Refused(error)),
         };
         match answer.status {
@@ -115,9 +117,13 @@ impl Reader {
     /// Asks the server what the token can do. It is an error when the token can write, or when the
     /// answer does not say clearly that it cannot.
     pub async fn rights(&self) -> Result<Told, Trouble> {
-        let info = self.send(Read::Info, b"").await?;
-        let schema = self.send(Read::Schema, b"").await?;
-        rights(&info.body, &schema.body).map_err(Trouble::Refused)
+        let room = self.reading.memory.room(0);
+        let info = self.send(room, Read::Info, b"").await?;
+        let schema = self.send(room, Read::Schema, b"").await?;
+        // Both answers keep their memory until they are open.
+        let work = move || rights(&info.body, &schema.body).map_err(Trouble::Refused);
+        let told = tokio::task::spawn_blocking(work).await;
+        told.map_err(|_| Trouble::Later(anyhow!("the work on an answer stopped")))?
     }
 
     /// Gives the place of the rows back, see [`Reading::pause`].
@@ -134,10 +140,13 @@ impl Reader {
     pub async fn rows(&self, query: &str, zone: Zone, most: usize) -> Result<QueryResult, Trouble> {
         let body = plot_data::body(query, most);
         self.reading.pause();
-        let answer = self.send(Read::Query, body.as_bytes()).await?;
-        self.reading.open().await.map_err(busy)?;
-        let rows = serde_json::from_slice::<Rows>(&answer.body).map_err(anyhow::Error::from);
-        rows.and_then(|rows| rows.result(zone)).map_err(Trouble::Refused)
+        let answer = self.send(self.reading.room(), Read::Query, body.as_bytes()).await?;
+        let Answer { body, held, .. } = answer;
+        let work = move || {
+            let rows = serde_json::from_slice::<Rows>(&body).map_err(anyhow::Error::from);
+            rows.and_then(|rows| rows.result(zone)).map_err(Trouble::Refused)
+        };
+        self.reading.open(held, work).await.map_err(busy)?
     }
 }
 

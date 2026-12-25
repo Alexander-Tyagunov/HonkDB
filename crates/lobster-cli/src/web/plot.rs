@@ -104,9 +104,13 @@ impl Ask for Asker<'_> {
     async fn ask(&self, query: &str, zone: Zone) -> Step<QueryResult> {
         let body = plot_data::body(query, MAX_ROWS);
         self.reading.pause();
-        let reply = self.app.call(Call::Query, self.from, body.as_bytes()).await?;
-        self.reading.open().await?;
-        open::<Rows>(&reply)?.result(zone).map_err(|error| defect(&error))
+        let room = self.reading.room();
+        let reply = self.app.call_in(room, Call::Query, self.from, body.as_bytes()).await?;
+        let Reply { body, held: Some(held), .. } = reply else {
+            return Err(broken("an answer has no place in the memory"));
+        };
+        let rows = move || open::<Rows>(&body)?.result(zone).map_err(|error| defect(&error));
+        self.reading.open(held, rows).await?
     }
 }
 
@@ -188,7 +192,14 @@ impl Asker<'_> {
 
     /// What this person can see of a source.
     async fn known(&self, source: &Source) -> Step<Known> {
-        let schema: Schema = open(&self.app.call(Call::Schema, self.from, b"").await?)?;
+        let Reply { body, held, .. } = self.app.call(Call::Schema, self.from, b"").await?;
+        // The answer keeps its memory until it is open, also when the client goes away.
+        let work = move || {
+            let _held = held;
+            open::<Schema>(&body)
+        };
+        let schema = tokio::task::spawn_blocking(work).await;
+        let schema = schema.map_err(|_| broken("the work on an answer stopped"))??;
         Known::read(self, &schema, source).await.map_err(reply)
     }
 
@@ -203,9 +214,8 @@ impl Asker<'_> {
 }
 
 /// Opens an answer of the database server.
-fn open<T: DeserializeOwned>(reply: &Reply) -> Step<T> {
-    serde_json::from_slice(&reply.body)
-        .map_err(|_| broken("the database server answered in another form"))
+fn open<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
+    serde_json::from_slice(body).map_err(|_| broken("the database server answered in another form"))
 }
 
 fn reply(failed: Failed<Reply>) -> Reply {

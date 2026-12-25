@@ -11,7 +11,7 @@ use lobster_core::{Collection, Snapshot, Type, Value, Zone};
 use lobster_plot::{Bucket, Kind, Plot, Source};
 
 use crate::app::Action;
-use crate::charts::{Measure, agg, categories, full_months, or_empty, plain, run, sentence};
+use crate::charts::{Measure, agg, categories, fits, full_months, or_empty, plain, run, sentence};
 use crate::grid;
 use crate::scale::{
     Tick, exact, month_name, month_short, month_step, numbers, parse_month, round_step, short,
@@ -201,6 +201,9 @@ fn build(
             return None;
         }
     }
+    if !rows.iter().all(|row| fits(row.1.iter().copied())) {
+        return None;
+    }
     let sum = |row: &(String, Vec<f64>)| row.1.iter().sum::<f64>();
     rows.sort_by(|a, b| sum(b).total_cmp(&sum(a)));
     rows.truncate(MAX_ROWS);
@@ -227,7 +230,7 @@ fn build(
         highest,
         values,
     };
-    let top = or_empty(&table.names[0]).to_owned();
+    let top = or_empty(&table.names[0]);
     let (row, column) = highest;
     let peak = or_empty(&table.names[row]);
     let place = match &table.columns {
