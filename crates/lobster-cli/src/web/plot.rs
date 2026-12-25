@@ -267,16 +267,26 @@ impl App {
         let body = json!({ "query": query, "max_rows": MAX_ROWS }).to_string();
         reading.pause();
         let reply = self.call_in(reading.room(), Call::Query, from, body.as_bytes()).await?;
-        let Reply { body, held: Some(mut held), .. } = reply else {
+        let Reply { body, held: Some(held), .. } = reply else {
             return Err(broken("an answer has no place in the memory"));
         };
-        reading.open(&mut held).await?;
-        open::<Rows>(&body)?.result(zone).map_err(|error| defect(&error))
+        let rows = move || open::<Rows>(&body)?.result(zone).map_err(|error| defect(&error));
+        reading.open(held, rows).await?
     }
 
     /// The same request as `/api/query`, with the answer for this program.
-    async fn read<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
-        open(&self.call(call, from, body).await?.body)
+    async fn read<T>(&self, call: Call, from: &From, body: &[u8]) -> Step<T>
+    where
+        T: DeserializeOwned + Send + 'static,
+    {
+        let Reply { body, held, .. } = self.call(call, from, body).await?;
+        // The answer keeps its memory until it is open, also when the client goes away.
+        let work = move || {
+            let _held = held;
+            open(&body)
+        };
+        let task = tokio::task::spawn_blocking(work).await;
+        task.map_err(|_| broken("the work on an answer stopped"))?
     }
 }
 

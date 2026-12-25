@@ -157,7 +157,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   JSON adds. The server makes at most two of them at one time, on threads of their own, and first takes 64 MiB of its
   memory for answers for each one. Without this memory, the request gets "busy", and it takes no place from the others
   while it waits. The rows of a plot get this memory together with the memory for their text, so two requests never wait
-  for each other. While the server
+  for each other. The server also opens the rows in such a place and on such a thread. While the server
   waits for the database, a plot has no place, so a slow query does not hold up other people. An answer has each long
   name one time, and a request makes only the one file that the person saves. One account can have two exports and four
   plots at one time. The automatic charts do not count, because they are normal queries. When the numbers changed after the window opened, the server makes no file.

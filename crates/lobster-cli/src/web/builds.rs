@@ -112,6 +112,15 @@ impl Place {
         });
         task.await.map_err(|_| broken("the work on an answer stopped"))?
     }
+
+    /// Runs a part of the work on such a thread, and gives the place back with the result.
+    async fn lend<T: Send + 'static>(
+        self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Step<(T, Self)> {
+        let task = tokio::task::spawn_blocking(move || (work(), self));
+        task.await.map_err(|_| broken("the work on an answer stopped"))
+    }
 }
 
 /// The place of one request that sends some queries and then builds from their rows. It has a place
@@ -142,14 +151,25 @@ impl Reading {
         self.memory.room(needed(MOST))
     }
 
-    /// Waits for a place, before somebody opens the rows of an answer. `held` is the memory of the
-    /// answer, from [`Reading::room`]. The part for the build goes to the place.
-    pub async fn open(&self, held: &mut OwnedSemaphorePermit) -> Step<()> {
-        let own = part(held, needed(MOST));
+    /// Waits for a place, and then opens the rows of an answer with `work`. `held` is the memory of
+    /// the answer, from [`Reading::room`].
+    pub async fn open<T: Send + 'static>(
+        &self,
+        mut held: OwnedSemaphorePermit,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Step<T> {
+        let own = part(&mut held, needed(MOST));
         let own = own.ok_or_else(|| broken("an answer has no memory for the work on it"))?;
         let place = self.builds.enter(own).await?;
+        let work = move || {
+            let value = work();
+            // The text of the answer is gone now.
+            drop(held);
+            value
+        };
+        let (value, place) = place.lend(work).await?;
         *self.own() = Some(place);
-        Ok(())
+        Ok(value)
     }
 
     /// The place for the build, which is the one of the rows when there are some.
@@ -271,8 +291,8 @@ mod tests {
         for _ in 0..20 {
             let reading = Reading::new(&builds, &memory);
             all.spawn(async move {
-                let mut held = reading.room().answer(16 << 20).await.unwrap();
-                reading.open(&mut held).await.is_ok()
+                let held = reading.room().answer(16 << 20).await.unwrap();
+                reading.open(held, || ()).await.is_ok()
             });
         }
         let all = timeout(WAIT / 2, all.join_all()).await.unwrap();
@@ -286,8 +306,8 @@ mod tests {
         let all: Vec<Reading> = (0..=BUILDS).map(|_| Reading::new(&builds, &memory)).collect();
         let (last, others) = all.split_last().unwrap();
         let open = async |reading: &Reading| {
-            let mut held = reading.room().answer(100 << 10).await.unwrap();
-            reading.open(&mut held).await.is_ok()
+            let held = reading.room().answer(100 << 10).await.unwrap();
+            reading.open(held, || ()).await.is_ok()
         };
         for other in others {
             assert!(open(other).await);
