@@ -143,8 +143,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   record has now. **Limit:** `/v1/file` cannot compare. So the web server asks directly before the change, and does not notice a
   new file with the same three values, or a change between its question and the save.
 - **No normal save changes a file.** The web server refuses it for each field with a file, also an empty value and a new record. So
-  nobody can avoid the comparison. An import does not change the files of old records either. An undo in the history can bring an earlier file back: the database server refuses it when a later
-  change touched the record.
+  nobody can avoid the comparison. An import does not change the files of old records either. An undo in the history can bring an
+  earlier file back: the database server refuses it when a later change touched the record.
 - **A file of a record is only a download**, with a neutral type and without a name in the answer. The page removes paths and hidden
   signs from the name. The exception is a preview of a PNG, JPEG, GIF or WebP picture. The first bytes decide, and never the name
   or the stored type. SVG, HTML and PDF have no preview.
@@ -157,8 +157,13 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **The database server checks the rights for each preview, download and change.** A preview and a download need the right to read this
   record, and an upload and a removal the right to write it. A hidden record, a missing one, and one without a
   file give the same answer. The place of a file is in no address of the browser and in no log of the web server.
-- **Each person has one preview or download and one upload at a time**, and all people together have 3 and 4. A file has at most
-  25 MiB, also when the browser says another size.
+- **Each person has one preview, one download and one upload at a time.** All people together have 4 uploads, imports and exports. A file
+  has at most 25 MiB, also when the browser says another size.
+- **Previews and downloads have their own limits**, each with 3 places for reads from the database server and 128 MiB of memory. A
+  read stops after 30 seconds. Its place is free when the web server has the file, so a slow browser keeps only its memory, and for at
+  most 4 minutes. Full previews stop no download, and neither stops a query. **Limit:** about 8 people with slow
+  browsers and previews of 16 MiB, or 5 with downloads of 25 MiB, can fill one of these memories. The next person then waits and
+  gets "busy".
 - **The page looks for a place in a photo before the upload**, in the EXIF and XMP data of JPEG, PNG and WebP. It only warns.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
   answer that confirms the end, it says that the person is not signed out yet, and can try again. The sign-out needs
@@ -208,8 +213,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   browser that is up to date, the click and the limits make this less likely.
 - A photo keeps all its data, such as the place, the camera and the time. The page can miss a place, for example in packed data, in the notes
   of a camera or in a HEIC file. It never says that a file has none.
-- The database server has no way to read only a part of a file. So the web server reads up to 25 MiB before it knows that a file has no
-  preview.
+- The database server has no way to read only a part of a file. The web server refuses a preview above 16 MiB from the size in the
+  record, and reads a smaller file completely before it knows that it has no preview.
 - The upload of a file continues while the page is covered, and its result shows only after the cover, in the same session. The end of the
   session stops it, and the page then lists it as perhaps saved.
 - **An upload has two last checks.** The web server looks at the token and its role after it has the complete file, and at the session

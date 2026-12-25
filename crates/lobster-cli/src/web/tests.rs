@@ -28,7 +28,7 @@ use super::memory::Memory;
 use super::ports::Ports;
 use super::proofs::Browser;
 use super::serve;
-use super::upload::Files;
+use super::upload::{Files, Turn};
 use super::upstream::Upstream;
 use crate::token::{self, hex};
 
@@ -36,6 +36,7 @@ mod answers;
 #[path = "../../tests/common/dir.rs"]
 mod dir;
 mod ends;
+mod file_limits;
 mod files;
 mod identity;
 mod record_files;
@@ -51,6 +52,7 @@ const LABEL: &str = "0123456789abcdef0123456789abcdef";
 
 struct Web {
     port: u16,
+    app: Arc<App>,
     dir: Dir,
     db: PathBuf,
     app_accounts: Accounts,
@@ -156,12 +158,15 @@ impl Web {
         let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(256 << 20));
         let (files, hands) = (Files::new(program), Hands::running());
         let app = App::new(site, Accounts::of(&path), upstream, memory, files, hands.clock());
+        let app = Arc::new(app);
+        let shared = Arc::clone(&app);
         tasks.spawn(async move {
-            serve(ports, None, app, std::future::pending()).await.unwrap();
+            serve(ports, None, shared, std::future::pending()).await.unwrap();
         });
         let app_accounts = Accounts::of(&path);
         Self {
             port,
+            app,
             app_accounts,
             database,
             hands,

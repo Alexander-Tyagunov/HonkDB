@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use super::chunks::Chunks;
 use super::identity::{Server, Stream};
-use super::memory::Memory;
+use super::memory::{Full, Memory};
 use super::secret::ServerToken;
 use crate::files::{FILE_NAME, Place, encode};
 use crate::serve::limits::MAX_RESPONSE;
@@ -326,7 +326,7 @@ async fn read_body(
     if body.len() > size {
         bail!("the answer is longer than its length");
     }
-    let held = memory.answer(size).await.context("the web server is busy")?;
+    let held = memory.answer(size).await.context(Full)?;
     body.reserve_exact(size - body.len());
     let mut rest = stream.take((size - body.len()) as u64);
     while body.len() < size {

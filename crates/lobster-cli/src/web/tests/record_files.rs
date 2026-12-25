@@ -12,7 +12,7 @@ fn role(rule: &str) -> Vec<Role> {
 }
 
 /// Cleo can write only open papers. The paper 2 is hidden, and so is the collection `plans`.
-async fn start() -> (Web, Person) {
+pub(super) async fn start() -> (Web, Person) {
     let web = Web::start_of(program(), |writer| {
         for name in ["papers", "plans"] {
             let fields = ["scan", "photo"].map(|name| Field::new(name, Type::File));
@@ -35,7 +35,7 @@ fn place(collection: &str, id: u64, field: &str) -> Json {
     json!({ "collection": collection, "id": id.to_string(), "field": field })
 }
 
-fn scan(id: u64) -> Json {
+pub(super) fn scan(id: u64) -> Json {
     place("papers", id, "scan")
 }
 
@@ -56,12 +56,18 @@ impl Web {
     }
 
     /// Adds a file where none is.
-    async fn put(&self, person: &Person, place: &Json, name: &str, content: &[u8]) -> Answer {
+    pub(super) async fn put(
+        &self,
+        person: &Person,
+        place: &Json,
+        name: &str,
+        content: &[u8],
+    ) -> Answer {
         let job = json!({ "place": place, "name": name, "seen": null });
         self.change_file(person, &job, content).await
     }
 
-    async fn file(&self, person: &Person, form: &str, place: &Json) -> Answer {
+    pub(super) async fn file(&self, person: &Person, form: &str, place: &Json) -> Answer {
         self.call(person, "/api/file", &json!({ "as": form, "place": place })).await
     }
 
@@ -489,23 +495,6 @@ async fn a_slow_upload_does_not_outlive_its_session() {
         web.database.change(move |writer| writer.set_roles(role(rule))).unwrap();
     });
     assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (403, Json::Null), "rule");
-}
-
-/// WEB-21: nobody can fill the memory with many files at one time.
-#[tokio::test]
-async fn each_person_has_one_file_of_a_kind_at_one_time() {
-    let files = Files::new(PathBuf::new());
-    for turns in [&files.views, &files.turns] {
-        let first = turns.enter("anna").await.ok();
-        assert!(first.is_some());
-        assert!(turns.enter("anna").await.is_err_and(|reply| reply.status == 409));
-        assert!(turns.enter("bo").await.is_ok());
-        drop(first);
-        assert!(turns.enter("anna").await.is_ok());
-    }
-    // A preview does not wait for an import of the same person.
-    let _import = files.enter("anna").await.ok().unwrap();
-    assert!(files.views.enter("anna").await.is_ok());
 }
 
 /// WEB-13: the page can show a picture from its memory, but never run or embed one.

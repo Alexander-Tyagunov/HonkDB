@@ -100,6 +100,7 @@ record stays.
 only download all other files, and also:
 
 - pictures that move, and damaged pictures,
+- files with more than 16 MiB,
 - pictures with more than 50,000,000 pixels, or with a side above 16,384 pixels.
 
 The browser reads the picture, so keep your browser up to date. The preview goes away when you close the record, leave the tab

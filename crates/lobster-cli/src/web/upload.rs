@@ -21,15 +21,18 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::api::{broken, not_valid};
 use super::files::{NO_LIMITS, Work};
+use super::memory::Memory;
 use super::route::{Reply, Step};
 use crate::names;
 use crate::token::{hex, random};
 
 /// The files of all people at one time, from the first byte of an upload to the last of an answer.
 const TURNS: usize = 4;
-/// The files of records that people look at or download at one time. With the places above, they leave a
-/// part of the memory for the answers to queries.
-const VIEWS: usize = 3;
+/// The files that come from the database server at one time, for previews and again for downloads.
+const READS: usize = 3;
+/// The memory for the files of all previews, and again for those of all downloads, until the browsers
+/// have them. Answers to queries have their own memory, so a slow browser never stops a query.
+const READ_MEMORY: usize = 128 << 20;
 /// The processes at one time. Each one can need a processor and much memory.
 const PROCESSES: usize = 2;
 const WAIT: Duration = Duration::from_secs(10);
@@ -52,9 +55,16 @@ pub struct Files {
     program: PathBuf,
     /// For an import, an export and a change of the file of a record.
     pub turns: Turns,
-    /// For a picture or a download from a record. They wait for no import.
-    pub views: Turns,
+    /// For the files of records that people read. They wait for no import, and not for each other.
+    pub previews: Reads,
+    pub downloads: Reads,
     processes: Arc<Semaphore>,
+}
+
+/// The limits for files of records on their way to the browsers.
+pub struct Reads {
+    pub turns: Turns,
+    pub memory: Memory,
 }
 
 /// Places for files on their way.
@@ -68,7 +78,14 @@ pub struct Turns {
 pub struct Turn {
     name: String,
     people: Arc<Mutex<HashSet<String>>>,
-    _place: OwnedSemaphorePermit,
+    place: Option<OwnedSemaphorePermit>,
+}
+
+impl Turn {
+    /// Gives the place to the next person. This one still has a file on its way.
+    pub fn free_place(&mut self) {
+        self.place = None;
+    }
 }
 
 impl Drop for Turn {
@@ -88,7 +105,8 @@ impl Files {
         Self {
             program,
             turns: Turns::new(TURNS),
-            views: Turns::new(VIEWS),
+            previews: Reads::new(),
+            downloads: Reads::new(),
             processes: Arc::new(Semaphore::new(PROCESSES)),
         }
     }
@@ -145,6 +163,12 @@ impl Files {
     }
 }
 
+impl Reads {
+    fn new() -> Self {
+        Self { turns: Turns::new(READS), memory: Memory::of_files(READ_MEMORY) }
+    }
+}
+
 impl Turns {
     fn new(most: usize) -> Self {
         Self { places: Arc::new(Semaphore::new(most)), people: Arc::default() }
@@ -158,7 +182,7 @@ impl Turns {
             let message = "Another file of this account is still on its way. Wait for it.";
             return Err(Reply::error(StatusCode::CONFLICT, message));
         }
-        Ok(Turn { name: name.to_owned(), people: Arc::clone(&self.people), _place: place })
+        Ok(Turn { name: name.to_owned(), people: Arc::clone(&self.people), place: Some(place) })
     }
 }
 

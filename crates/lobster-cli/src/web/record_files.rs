@@ -6,14 +6,17 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek};
+use std::time::Duration;
 
 use hyper::StatusCode;
 use lobster_core::MAX_FILE;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
+use tokio::time::timeout;
 
 use super::api::{App, From, broken, no_server, not_valid, object};
 use super::files::Schema;
+use super::memory::Full;
 use super::route::{Reply, Step};
 use super::sessions::Signed;
 use super::transfer::blocking;
@@ -27,6 +30,11 @@ use crate::image::{Image, Refusal};
 const MOST_SIDE: u32 = 16_384;
 /// A photo with 48 megapixels fits. The browser needs 4 bytes for each pixel, so 200 MB.
 const MOST_PIXELS: u64 = 50_000_000;
+/// The database server cannot give only a part of a file. So the web server looks at the size in the
+/// record first, and does not read a larger file for a preview.
+const MOST_PREVIEW: u64 = 16 << 20;
+/// The time for one file from the database server. A slow one must not keep the place of others.
+const READ_TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 /// The database server has the exact rule for a name. A longer one could break the head of the request,
 /// and then nobody knows if the server saved the file.
 const MOST_NAME: usize = 1 << 10;
@@ -62,11 +70,27 @@ impl App {
     pub async fn file(&self, from: &From, body: &[u8]) -> Step<Reply> {
         let wanted = serde_json::from_value(object(body)?).map_err(|_| not_valid())?;
         let Wanted { form, place } = wanted;
-        let turn = self.files.views.enter(&from.signed.name).await?;
+        let reads = match form {
+            Form::Picture => {
+                let now = self.current(from, &place).await.map_err(no_file)?;
+                let size = now["size"].as_u64().ok_or_else(nothing_here)?;
+                if size > MOST_PREVIEW {
+                    return Err(no_preview("Files with more than 16 MiB do not show here."));
+                }
+                &self.files.previews
+            }
+            Form::Download => &self.files.downloads,
+        };
+        let mut turn = reads.turns.enter(&from.signed.name).await?;
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.file(&place, &signed.token, &self.memory, &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer = self.upstream.file(&place, &signed.token, &reads.memory, &may_go);
+        let answer = timeout(READ_TIME, answer).await.map_err(|_| Reply::busy())?;
+        // A slow browser keeps its part of the memory, but nobody waits for its place.
+        turn.free_place();
+        let answer = answer
+            .map_err(|error| if error.is::<Full>() { Reply::busy() } else { no_server(&error) });
+        let answer = answer?.ok_or_else(Reply::signed_out)?;
         // The session can end while the file comes.
         if !may_go() {
             return Err(Reply::signed_out());
@@ -173,6 +197,19 @@ impl App {
     /// `expected` refuses a field with a file. So it does not notice another content with the same three
     /// values, and not a change that comes between this question and the save.
     async fn check_seen(&self, from: &From, place: &Place, seen: &Json) -> Step<()> {
+        if self.current(from, place).await? == *seen {
+            return Ok(());
+        }
+        let message = "Somebody changed this file since you opened the record. Nothing was saved.";
+        let body = json!({ "error": {
+            "code": "file_changed", "message": message,
+            "hint": "Load the record again and look at the file that is there now.",
+        } });
+        Err(Reply::new(StatusCode::CONFLICT, "application/json", body.to_string()))
+    }
+
+    /// The value of a field with a file: `null`, or the name, type and size.
+    async fn current(&self, from: &From, place: &Place) -> Step<Json> {
         let schema: Schema = self.ask(Call::Schema, from, b"").await?;
         // Only names from the schema go into a query, so a request cannot add to it.
         let part = schema.collections.iter().find(|part| part.name == place.collection);
@@ -183,19 +220,8 @@ impl App {
             "params": { "id": { "type": "int", "value": place.id.to_string() } },
         });
         let answer: Json = self.ask(Call::Query, from, query.to_string().as_bytes()).await?;
-        match answer["rows"].get(0).and_then(|row| row.get(0)) {
-            None => Err(nothing_here()),
-            Some(now) if now == seen => Ok(()),
-            Some(_) => {
-                let message = "Somebody changed this file since you opened the record. Nothing was \
-                               saved.";
-                let body = json!({ "error": {
-                    "code": "file_changed", "message": message,
-                    "hint": "Load the record again and look at the file that is there now.",
-                } });
-                Err(Reply::new(StatusCode::CONFLICT, "application/json", body.to_string()))
-            }
-        }
+        let now = answer["rows"].get(0).and_then(|row| row.get(0));
+        now.cloned().ok_or_else(nothing_here)
     }
 }
 
@@ -216,9 +242,13 @@ fn nothing_here() -> Reply {
     Reply::error(StatusCode::NOT_FOUND, "There is no file here, or your role does not show it.")
 }
 
+fn no_preview(message: &str) -> Reply {
+    with_hint(message, "You can download the file.")
+}
+
 /// The type of a picture that the page can show. It is one of four, and comes from the bytes.
 fn picture(bytes: &[u8]) -> Step<&'static str> {
-    let refuse = |message: &str| Err(with_hint(message, "You can download the file."));
+    let refuse = |message: &str| Err(no_preview(message));
     match Image::read(bytes) {
         Ok(image) if image.fits(MOST_SIDE, MOST_PIXELS) => Ok(image.kind.media_type()),
         Ok(_) => refuse("This picture is too large to show here."),

@@ -22,7 +22,7 @@ pub struct Download {
 }
 
 /// What an answer keeps until the browser has all of it: its memory, and for a file of a record the
-/// place of the person.
+/// turn of the person, without the place that other people wait for.
 pub type Hold = (OwnedSemaphorePermit, Option<Turn>);
 
 pub enum Content {
