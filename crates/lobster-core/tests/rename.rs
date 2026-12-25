@@ -409,9 +409,8 @@ fn the_name_of_a_removed_field_needs_the_owner_too() {
         })
     };
     let remove = |w: &mut Writer<'_>| w.set_computed("orders", Vec::new());
-    let rename = |w: &mut Writer<'_>, name: &str, to: &str| {
-        w.rename_field("orders", name, to).map(drop)
-    };
+    let rename =
+        |w: &mut Writer<'_>, name: &str, to: &str| w.rename_field("orders", name, to).map(drop);
     as_other(&|w| {
         rename(w, "double", "sum2")?;
         remove(w)?;
