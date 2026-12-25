@@ -244,7 +244,9 @@ position in the list, from 1. A choice keeps its number when its name or its pos
 A record is one tagged value for each field, in schema order. Tags: 0 null, 1 false, 2 true,
 3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json, 11 appointment, 12 file. Int, decimal, date and timestamp are
 zigzag varints. A float has 8 bytes. Text has a varint length and UTF-8 bytes. A record that
-ends early has null in the remaining fields.
+ends early has null in the remaining fields. So a new field at the end of the schema changes no record. A record with
+more values than the collection has fields is damage: `lobster check` reports it, and a new field that needs to read
+the records is refused.
 
 - decimal: a count of 10^-9 units. date: days from 1970-01-01.
 - timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.
@@ -291,8 +293,10 @@ The answer is JSON after the first 40 bytes of the value: the new ids, the count
 added values. It has no value of a record. The ids are runs of the number of the collection in the catalog, the first id and the count. A purge
 of a record puts 0 in the place of its id.
 
-An entry lives for 70 minutes by the clock of the computer, and `lobster serve` promises 60 to its clients. The 10 minutes are for a clock that jumps
-forward. Each new entry removes at most 8 that are too old. One
+An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
+one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the
+file. An entry from before the start of the program also ends when it is older than 7 days by the clock of the computer, because a program can always run for less than
+70 minutes. So a clock that jumps forward ends an entry early only when the program started again after the write, and the entry then looks older than 7 days. Each new entry removes at most 8 that are too old. One
 client can have 200,000 entries, and then its next write with a key fails.
 
 A purge reads all answers. When one of them is not valid, the purge fails with an error about a damaged file and changes nothing, because the answer can have the
@@ -307,18 +311,27 @@ A page with a wrong checksum is another case: each read of it fails, and no writ
 While an answer is damaged, queries, `lobster export` and writes without a key work. `lobster backup` and `lobster upgrade` do not: they check the new copy
 and refuse it. There are two ways out:
 
-- Restore a good copy, and purge in it.
+- Restore a good copy, and purge in it. Then run `lobster upgrade` on it.
 - Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
   and the roles.
 
-**When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so first
-do steps 1 to 10 of [Erase a record from a damaged file](erase.md). Go on only when `lobster check` finds no damage
-in the new database, you looked at its data, and you have a new backup. Then delete:
+**When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so
+[delete nothing yet](backup.md#erase-a-record-when-the-file-is-damaged).
+
+The new database can lack newer data and attached files, records that you erased earlier can be in it again, and other
+records can hold copies of the value. Check all three before you delete a file. Then do these steps in this order:
+
+1. Run `lobster upgrade` on the new database after the last purge, because its free pages can still have the value.
+2. Go on only when `lobster check` finds no damage in it, and somebody has checked its data.
+3. Make the new backup only now. After a later purge, begin again with the upgrade.
+
+Then delete:
 
 - the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
 - the files `.before-upgrade` and `.before-repair` beside the damaged file and beside the new database. A second repair adds a number: `.before-repair-2`
 - files that end in `.partial`, `.upgrade` or `.restore`, which a command leaves when the computer stops during its work
-- all backups that have the record, in each place where you keep them, also the copy that you restored, and the exported files.
+- all backups that have the record, in each place where you keep them, also the backup that you restored from, and the exported files.
+  Keep the new backup from after the upgrade.
 
 ### Index keys
 

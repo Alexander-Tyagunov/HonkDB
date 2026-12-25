@@ -12,13 +12,15 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
 use lobster_core::{MAX_FILE, Timestamp};
+use tokio::sync::watch;
 
-use super::api::App;
+use super::api::{self, App};
 use super::errors::{self, Code, wants_values};
 use super::guard;
 use super::held::Held;
 use super::limits::{self, Growing, Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
 use super::load::{self, Lines};
+use super::pictures::Gone;
 use super::repeat::Key;
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
@@ -40,6 +42,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("lobster-request-id");
 const API_VERSION: HeaderName = HeaderName::from_static("lobster-api-version");
 const REQUEST_CHECK: HeaderName = HeaderName::from_static("lobster-request-check");
 const REPLAYED: HeaderName = HeaderName::from_static("lobster-replayed");
+const FILE_SHA256: HeaderName = HeaderName::from_static("lobster-file-sha256");
 
 /// The two sides of a connection.
 #[derive(Clone, Copy)]
@@ -65,6 +68,7 @@ pub struct Ready {
     pub client: Option<Client>,
     /// The key of a write.
     pub key: Option<Key>,
+    pub gone: Gone,
 }
 
 /// What the log and the answer need, also after an error.
@@ -98,7 +102,11 @@ fn request_check(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
 }
 
 /// Checks and runs one request, and writes one line to the log.
-pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Response<Held> {
+pub async fn answer(
+    app: Arc<App>,
+    peer: Peer,
+    request: Request<Incoming>,
+) -> Response<Held<Place>> {
     let start = Instant::now();
     let id = random_id();
     let route = Route::find(request.method(), request.uri().path());
@@ -180,6 +188,9 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
         let policy = HeaderValue::from_static("default-src 'none'; sandbox");
         headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     }
+    if let Some(hash) = reply.extra.file_hash {
+        headers.insert(FILE_SHA256, hash);
+    }
     if reply.status == StatusCode::UNAUTHORIZED {
         headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     }
@@ -222,6 +233,7 @@ async fn check_and_run(
     // The library drops this function when the client goes away.
     let cancel = Arc::<AtomicBool>::default();
     let _stop = StopOnDrop(Arc::clone(&cancel));
+    let (_here, gone) = watch::channel(());
     let mut client = None;
     let mut request_place = None;
     if let Some(needed) = role {
@@ -237,11 +249,16 @@ async fn check_and_run(
             let message = "this token sends too many requests";
             return Err(Reply::error(Code::RATE_LIMITED, message).wait(wait));
         }
-        let has_address = matches!(route, Route::GetFile | Route::PutFile);
-        if parts.uri.query().is_some() && !has_address {
-            // The text can be a secret, so it is not in the answer.
-            let message = "this address has no parameters after a question mark";
-            return Err(Reply::error(Code::INVALID_REQUEST, message));
+        match route {
+            // A wrong address must not cost the upload of a file.
+            Route::GetFile => drop(api::address(&parts)?),
+            Route::PutFile => drop(api::target(&parts)?),
+            _ if parts.uri.query().is_some() => {
+                // The text can be a secret, so it is not in the answer.
+                let message = "this address has no parameters after a question mark";
+                return Err(Reply::error(Code::INVALID_REQUEST, message));
+            }
+            _ => {}
         }
         request_place = app.limits.take(&user, Kind::Requests, 1).await;
         if request_place.is_none() {
@@ -250,8 +267,10 @@ async fn check_and_run(
         let is_owner = token.role == Role::Admin;
         let access = token.access();
         let role = token.role;
-        let author = Author { name: token.name.clone(), is_owner, access };
-        client = Some(Client { author, role, token: Some(Arc::new(token)), cancel });
+        let stops = vec![Arc::clone(&cancel), Arc::clone(&app.is_stopping)];
+        let author = Author { name: token.name.clone(), is_owner, access, stops };
+        let (token, schema_turn) = (Some(Arc::new(token)), user.schema_turn.clone());
+        client = Some(Client { author, role, token, cancel, schema_turn });
     }
     if request_check(&parts.headers).is_err() {
         let message =
@@ -262,8 +281,17 @@ async fn check_and_run(
     let key = Key::read(&parts.headers, route, token, app.db.answer_life().is_some())?;
     let has_key = key.is_some();
     let user = seen.user.clone();
-    let mut ready =
-        Ready { parts, body: Bytes::new(), held: None, file: None, load: None, user, client, key };
+    let mut ready = Ready {
+        parts,
+        body: Bytes::new(),
+        held: None,
+        file: None,
+        load: None,
+        user,
+        client,
+        key,
+        gone,
+    };
     if let (Route::Load, Some(user), Some(arriving)) = (route, &ready.user, body.as_mut()) {
         let (lines, place) =
             load::read(app, user, arriving).await.map_err(Reply::without_values)?;
@@ -341,11 +369,18 @@ async fn read_body(
     let (max, time) = match route {
         Route::PutFile => (MAX_FILE, FILE_TIME),
         Route::Mcp => (mcp::MAX_MESSAGE, BODY_TIME),
-        _ => (MAX_REQUEST, BODY_TIME),
+        _ => (app.limits.request_bytes, BODY_TIME),
     };
     let too_large = || {
         let message = format!("a request can have {} MiB", max >> 20);
         let reply = Reply::error(Code::REQUEST_TOO_LARGE, &message);
+        if max < MAX_REQUEST && route != Route::Mcp {
+            return reply.hint(&format!(
+                "send it in parts of at most {max} bytes. With --memory 512 or more, the server \
+                 takes {} MiB",
+                MAX_REQUEST >> 20
+            ));
+        }
         if route != Route::Mcp {
             return reply;
         }
@@ -395,7 +430,8 @@ async fn read_body(
     let size = if route == Route::Mcp {
         limits::open_size(2 * bytes.len(), 2 * errors::check_agent(&bytes)?)
     } else {
-        limits::open_size(bytes.len(), errors::check(&bytes)?)
+        let values = errors::check_request(&bytes, app.limits.request_values)?;
+        limits::open_size(bytes.len(), values)
     };
     let open = app.limits.take_bytes(user, Kind::Open, size).await;
     Ok((bytes.into(), Some(open.ok_or_else(Reply::busy)?), None))

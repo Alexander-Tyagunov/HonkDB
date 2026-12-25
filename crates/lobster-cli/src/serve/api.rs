@@ -13,7 +13,8 @@ use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, StatusCode};
 use lobster_core::{
-    Database, Error, Known, QueryOptions, RequestKey, Snapshot, StoreError, Timestamp, Zone,
+    Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Snapshot, StoreError, Timestamp,
+    Zone,
 };
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
@@ -21,11 +22,13 @@ use serde::Deserialize;
 use tokio::sync::watch;
 
 use super::State;
+use super::clock::Clock;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_RESPONSE};
+use super::limits::{Kind, Limits, MAX_RESPONSE, Turn};
 use super::load;
 use super::metrics::Metrics;
+use super::pictures::Room;
 use super::place::{self, Disk};
 use super::repeat;
 use super::request::{Ready, random_id};
@@ -34,6 +37,7 @@ use super::schema;
 use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
 use crate::history;
+use crate::lines::Unread;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
@@ -41,6 +45,9 @@ use crate::{describe, log, mcp, owner};
 
 const DEFAULT_ROWS: usize = 1000;
 pub(super) const MAX_ROWS: usize = 100_000;
+/// The memory for the answer to an agent. A tool gives about 40,000 bytes, and each quote needs two in
+/// the message. A longer answer, such as an error with a long `id`, takes its memory at the end.
+const AGENT_ANSWER: usize = 256 << 10;
 const TOOL_ERROR: &[u8] = b"\"isError\":true";
 
 pub struct App {
@@ -52,7 +59,7 @@ pub struct App {
     pub hosts: Hosts,
     /// Another one after each start.
     pub(super) instance: String,
-    /// Makes the sign of a change. It is never in a file.
+    /// Makes the sign of a change, and the version of the schema for a role. It is never in a file.
     state_key: Option<hmac::Key>,
     pub limits: Limits,
     pub(super) metrics: Metrics,
@@ -62,6 +69,9 @@ pub struct App {
     /// The result of the last look at the disk. It is one independent value, so the order of
     /// other memory does not matter.
     pub is_ready: AtomicBool,
+    /// Long changes stop when this is `true`.
+    pub is_stopping: Arc<AtomicBool>,
+    pub(super) clock: Clock,
 }
 
 impl App {
@@ -81,10 +91,13 @@ impl App {
             allow_writes: false,
             access: None,
             max_memory: limits.query_memory,
+            schema_memory: limits.schema_memory,
             max_time: limits.query_time,
             disk: disk.clone(),
             pool: limits.pool.clone(),
             quota: mcp::Quota::new(mcp::MAX_WAITING),
+            schema_turn: Turn::default(),
+            unread: Unread::default(),
         };
         // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
@@ -115,6 +128,8 @@ impl App {
             mcp,
             state,
             is_ready,
+            is_stopping: Arc::default(),
+            clock: Clock::default(),
         }
     }
 
@@ -123,7 +138,12 @@ impl App {
     }
 
     pub(super) fn failed(&self, error: Error) -> Reply {
+        let is_stopping = self.is_stopping.load(Ordering::Relaxed);
         match error {
+            // The client did not cancel it, and it can try again after the start.
+            Error::Input(input) if input.code == ErrorCode::Canceled && is_stopping => {
+                Reply::busy()
+            }
             Error::Input(input) => Reply::problem(Problem::of(input)),
             // The text can name files and pages, which are for the owner and not for the client.
             error => {
@@ -151,7 +171,7 @@ impl App {
     /// disk. The write looks again in its own transaction.
     pub(super) fn is_known(&self, key: Option<&RequestKey>) -> Step<bool> {
         let Some(key) = key else { return Ok(false) };
-        let known = self.db.read().and_then(|view| view.known(key, Timestamp::now()));
+        let known = self.db.read().and_then(|view| view.known(key, self.clock.now()));
         Ok(known.map_err(|error| self.failed(error))? != Known::New)
     }
 
@@ -181,7 +201,7 @@ impl App {
         if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
             return self.export(ready, &user).await;
         }
-        let Ready { parts, body, held, file, load: lines, user, client, key } = ready;
+        let Ready { parts, body, held, file, load: lines, user, client, key, gone } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
@@ -218,7 +238,8 @@ impl App {
             Route::Schema => {
                 self.blocking(take(Kind::Queries).await?, move |app| {
                     let view = app.db.read_as(access.as_ref());
-                    let text = view.and_then(|view| schema::text(&view, &client));
+                    let key = app.state_key.as_ref();
+                    let text = view.and_then(|view| schema::text(&view, &client, key));
                     let text = text.map_err(|error| app.failed(error))?;
                     if text.len() > MAX_RESPONSE {
                         let message = "the schema is larger than 16 MiB";
@@ -240,7 +261,8 @@ impl App {
             Route::Write => {
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
-                    let changes: Changes = parse(&body)?;
+                    let changes = parse::<Changes>(&body)?.with_text(body.clone());
+                    let changes = changes.with_memory(app.limits.schema_memory);
                     let key = key.map(|key| key.of(route, &body));
                     if !changes.only_remove()
                         && !app.is_known(key.as_ref())?
@@ -248,11 +270,18 @@ impl App {
                     {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
+                    let _turn = match changes.needs_turn() {
+                        true => Some(client.schema_turn.wait().ok_or_else(Reply::busy)?),
+                        false => None,
+                    };
                     let is_saved = !changes.is_dry_run();
                     let is_owner = client.author.is_owner;
                     let (db, author, form) = (&app.db, client.author, Form::EXACT);
                     let saved = match key {
-                        Some(key) => changes.save_once(db, author, form, key),
+                        Some(key) => {
+                            let clock = app.clock.clone();
+                            changes.save_once(db, author, form, key, move || clock.now())
+                        }
                         None => changes.save_as(db, author, form).map(Once::New),
                     };
                     let saved = saved.map_err(|error| app.failed_write(error, is_owner))?;
@@ -301,6 +330,7 @@ impl App {
                     // The type comes from the person who wrote the file, so a browser does not get it.
                     let mut reply = Reply::new(StatusCode::OK, "application/octet-stream", content);
                     reply.extra.file_name = Some(name);
+                    reply.extra.file_hash = HeaderValue::try_from(file.sha256_text()).ok();
                     Ok(reply.memory(Memory::Has(transfer)))
                 })
                 .await
@@ -309,7 +339,7 @@ impl App {
                 // It can wait for another writer, so it takes no place from the reads.
                 let places = (file, take(Kind::Files).await?, take(Kind::Writes).await?);
                 self.blocking(places, move |app| {
-                    let place = address(&parts)?;
+                    let target = target(&parts)?;
                     let file = files::from_request(&parts.headers, &body);
                     let file = file.map_err(|error| Reply::problem(Problem::of_head(error)))?;
                     drop(body);
@@ -317,7 +347,7 @@ impl App {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
                     let has_role = client.author.access.is_some();
-                    let change = place.save(&app.db, file, client.author);
+                    let change = target.save(&app.db, file, client.author);
                     let change = change.map_err(|error| app.failed(error))?;
                     let mut answer = serde_json::json!({ "committed": true });
                     if let Some(change) = change.filter(|_| !has_role) {
@@ -328,25 +358,38 @@ impl App {
                 .await
             }
             Route::Mcp => {
-                let length = body.len();
                 let (rest, arguments) = mcp::split(body).map_err(|error| errors::wrong(&error))?;
-                let kind = if arguments.is_write { Kind::Writes } else { Kind::Queries };
-                let places = mcp::Held::new((held, take(kind).await?));
-                // A tool can write, so the answer has its memory before the tool runs. It has at
-                // most the ids for this body, and one text of 1 MiB with each quote as `\"`.
-                let bytes = length + (2 << 20);
-                let memory = self.limits.take_bytes(&user, Kind::Responses, bytes).await;
-                let memory = memory.ok_or_else(Reply::busy)?;
+                let is_write = arguments.is_write;
+                // A write can wait long for another one, so it takes the memory for its answer after
+                // its work, as in `/v1/write`. A query takes it first, because the others need its
+                // place while it waits for the memory.
+                let memory = match is_write {
+                    true => None,
+                    false => {
+                        let memory =
+                            self.limits.take_bytes(&user, Kind::Responses, AGENT_ANSWER).await;
+                        Some(memory.ok_or_else(Reply::busy)?)
+                    }
+                };
+                let held = Arc::new(held);
+                let place = take(if is_write { Kind::Writes } else { Kind::Queries }).await?;
+                let places = mcp::Held::new((Arc::clone(&held), place));
                 if rest.len() > mcp::MAX_REST {
                     let max = mcp::MAX_REST >> 10;
                     let message = format!("a message without its arguments can have {max} KiB");
                     return Err(Reply::error(Code::REQUEST_TOO_LARGE, &message));
                 }
+                let Some(token) = client.token.clone() else { return Err(Reply::crashed()) };
                 let mut request = Request::from_parts(parts, Full::new(rest));
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
                 request.extensions_mut().insert(places);
+                let room = Room::new(Arc::clone(&self), Arc::clone(&user), token, gone, memory);
+                request.extensions_mut().insert(room.clone());
                 let reply = self.mcp(request).await;
+                if let Some(memory) = room.memory() {
+                    return Ok(reply.memory(Memory::Has(memory)));
+                }
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.
                 if reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR) {
@@ -354,7 +397,14 @@ impl App {
                     let check = tokio::task::spawn_blocking(move || app.stop_after_failed_sync());
                     let _ = check.await;
                 }
-                Ok(reply.memory(Memory::Has(memory)))
+                // The work is done, so this is the last owner of the memory for the body.
+                let held = Arc::into_inner(held).flatten().filter(|_| is_write);
+                let has_enough = reply.body.len() <= AGENT_ANSWER;
+                Ok(match (room.small().filter(|_| has_enough), held) {
+                    (Some(memory), _) => reply.memory(Memory::Has(memory)),
+                    (None, Some(held)) => reply.memory(Memory::Saved(held)),
+                    (None, None) => reply,
+                })
             }
         }
     }
@@ -458,9 +508,16 @@ impl App {
     }
 }
 
-fn address(parts: &Parts) -> Step<files::Place> {
+/// Where to read a file.
+pub(super) fn address(parts: &Parts) -> Step<files::Place> {
     let place = files::Place::parse(parts.uri.query().unwrap_or_default());
     place.map_err(|error| Reply::problem(Problem::of_head(error)))
+}
+
+/// Where to save a file, and which one it can replace.
+pub(super) fn target(parts: &Parts) -> Step<files::Target> {
+    let target = files::Target::parse(parts.uri.query().unwrap_or_default(), &parts.headers);
+    target.map_err(|error| Reply::problem(Problem::of_head(error)))
 }
 
 fn stem(path: &Path) -> String {

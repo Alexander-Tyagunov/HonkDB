@@ -5,7 +5,7 @@
 mod test_dir;
 
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use lobster_core::{Database, QueryOptions, Value};
@@ -225,6 +225,59 @@ fn two_possible_orders_of_a_date_give_a_note() {
 }
 
 #[test]
+fn a_recipe_adds_only_the_fields_that_it_names() {
+    let dir = Dir::new("new-fields");
+    let db = dir.database();
+    import(&db, &dir.file("a.csv", "email,name\na@x.org,Ann\n"), "into people").unwrap();
+    let tabs = dir.file("b.csv", "email,name,phone,age\nb@x.org,Bo,+46 70,41\nc@x.org,Cy,,\n");
+
+    let recipe = Recipe::read("into people").unwrap();
+    let tables = recipe.tables(&tabs, db.read().unwrap().catalog().zone().unwrap()).unwrap();
+    let missing = recipe.tabs[0].missing_fields(&tables[0], db.read().unwrap().catalog());
+    let shown: Vec<_> = missing
+        .iter()
+        .map(|field| (field.name.as_str(), field.ty.to_string(), field.example.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("phone", "string".to_owned(), Some("+46 70")), ("age", "int".to_owned(), Some("41"))]
+    );
+    // Without the line, or with only one of the fields, nothing changes.
+    for recipe in ["into people", "into people\nnew fields phone"] {
+        import(&db, &tabs, recipe).unwrap_err();
+        let fields = db.read().unwrap().catalog().collection("people").unwrap().fields.len();
+        assert_eq!((fields, query(&db, "people").len()), (2, 1), "{recipe}");
+    }
+    let line = "into people\nnew fields phone, age";
+    let kept = Recipe::read(line).unwrap();
+    assert_eq!(kept.tabs[0].new_fields, ["phone", "age"]);
+    assert_eq!(Recipe::read(&kept.to_string()).unwrap(), kept);
+    import(&db, &tabs, line).unwrap();
+    // The same recipe works again, now without a new field.
+    import(&db, &dir.file("c.csv", "email,phone,age\nd@x.org,1,2\n"), line).unwrap();
+    assert_eq!(
+        query(&db, "people | sort id | select name, phone, age"),
+        ["Ann null null", "Bo +46 70 41", "Cy null null", "null 1 2"]
+    );
+    db.check().unwrap();
+}
+
+#[test]
+fn a_title_that_is_no_permitted_name_gets_another_one() {
+    let dir = Dir::new("titles");
+    let db = dir.database();
+    import(&db, &dir.file("a.csv", "name,True,NULL,not\nAnn,1,2,3\n"), "into people").unwrap();
+    let snapshot = db.read().unwrap();
+    let names = snapshot.catalog().collection("people").unwrap().fields.iter();
+    let names: Vec<_> = names.map(|field| field.name.to_lowercase()).collect();
+    assert_eq!(names.len(), 4);
+    assert!(
+        !names.iter().any(|name| ["true", "null", "not"].contains(&name.as_str())),
+        "{names:?}"
+    );
+}
+
+#[test]
 fn exports_can_be_imported_again() {
     let dir = Dir::new("export");
     let db = dir.database();
@@ -249,6 +302,39 @@ fn exports_can_be_imported_again() {
         let trim = |rows: Vec<String>| rows.join("\n").replace("-7.00", "-7");
         assert_eq!(trim(new), trim(old), "{kind}");
     }
+}
+
+/// WEB-22
+#[test]
+fn a_text_with_another_separator_comes_back_and_is_never_a_formula_in_excel() {
+    let dir = Dir::new("separators");
+    let db = dir.database();
+    let json = r#"[{"note":"a;=1+1","city":"Oslo"},{"note":"a\t=1+1;b","city":"c;\"=1+1\""}]"#;
+    import(&db, &dir.file("notes.json", json), "into notes").unwrap();
+    let all = "notes | select note, city | sort note";
+    for kind in [FileKind::Csv, FileKind::Excel] {
+        let path = dir.0.join(format!("out.{kind}"));
+        let export = Export { query: "notes | select note, city".into(), steps: Vec::new(), kind };
+        export.run(&db.read().unwrap(), File::create(&path).unwrap(), |_| true).unwrap();
+        let copy = Database::create(dir.0.join(format!("{kind}.lobster"))).unwrap();
+        import(&copy, &read_tabs(&path).unwrap(), "into notes").unwrap();
+        assert_eq!(query(&copy, all), query(&db, all), "{kind}");
+    }
+    let csv = fs::read_to_string(dir.0.join("out.csv")).unwrap();
+    assert_eq!(csv, "note,city\n\"a;=1+1\",Oslo\n\"a\t=1+1;b\",\"c;\"\"=1+1\"\"\"\n");
+
+    let formulas = r#"[{"note":"=1+1"},{"note":"=HYPERLINK(\"x\")"},{"note":"@SUM(1)"}]"#;
+    import(&db, &dir.file("more.json", formulas), "into notes").unwrap();
+    let path = dir.0.join("formulas.xlsx");
+    let export = Export { query: "notes".into(), steps: Vec::new(), kind: FileKind::Excel };
+    export.run(&db.read().unwrap(), File::create(&path).unwrap(), |_| true).unwrap();
+    let mut book = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+    let mut sheet = String::new();
+    let mut part = book.by_name("xl/worksheets/sheet1.xml").unwrap();
+    part.read_to_string(&mut sheet).unwrap();
+    // A formula is an element `f`. The type `s` is a text from the list of texts.
+    assert!(!sheet.contains("<f>") && !sheet.contains("<f "), "{sheet}");
+    assert_eq!(sheet.matches("t=\"s\"").count(), 3 + 5 + 2, "{sheet}");
 }
 
 #[test]

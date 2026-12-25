@@ -5,7 +5,7 @@ use lobster_store::Direction;
 use serde_json::{Map, Value as Json};
 
 use crate::error::{ErrorCode, InputError};
-use crate::{Result, Value, Writer, keys};
+use crate::{JsonTexts, Result, Value, Writer, keys};
 
 /// A link that goes to no record. It has ids that a client must perhaps not learn, so it is only for
 /// the program that made the change. No message has it.
@@ -23,11 +23,11 @@ impl Writer<'_> {
     /// Checks the links that changed since the last call.
     pub(crate) fn check_links(&mut self) -> Result<()> {
         for (t, id) in std::mem::take(&mut self.link_targets) {
-            let target = &self.catalog.collections[t];
-            if self.txn.tree(&target.records_tree())?.get(&keys::record(id))?.is_some() {
+            self.change.work.tick()?;
+            if self.exists(t, id)? {
                 continue;
             }
-            let name = target.name.clone();
+            let name = self.catalog.collections[t].name.clone();
             for (c, f) in self.catalog.links_to(&name) {
                 self.write_index(c, f)?;
                 if let Some(from_id) = self.find_link(c, f, id)? {
@@ -84,33 +84,40 @@ impl Writer<'_> {
     ///
     /// A client with a role cannot do that with an id, because it could guess the next one. The
     /// caller must have found the ids in another way than from the client.
+    ///
+    /// The values in `texts` go into the file as they are, see [`JsonTexts`].
     pub fn insert_with_own(
         &mut self,
         collection: &str,
         object: &Map<String, Json>,
         own: &[String],
+        texts: &JsonTexts,
     ) -> Result<u64> {
         self.change.own_links = self.positions(collection, own)?;
-        let id = self.insert_json(collection, object);
+        let id = self.insert_texts(collection, object, texts);
         self.change.own_links.clear();
         id
     }
 
-    /// The same as [`Writer::update_json`], with links as in [`Writer::insert_with_own`].
+    /// The same as [`Writer::update_json`], with links and texts as in [`Writer::insert_with_own`].
     pub fn update_with_own(
         &mut self,
         collection: &str,
         id: u64,
         object: &Map<String, Json>,
         own: &[String],
+        texts: &JsonTexts,
     ) -> Result<()> {
         self.change.own_links = self.positions(collection, own)?;
-        let updated = self.update_json(collection, id, object);
+        let updated = self.update_texts(collection, id, object, texts);
         self.change.own_links.clear();
         updated
     }
 
     fn positions(&self, collection: &str, fields: &[String]) -> Result<Vec<usize>> {
+        if fields.is_empty() {
+            return Ok(Vec::new());
+        }
         let source = &self.catalog.collections[self.writable(collection)?];
         fields.iter().map(|name| Ok(source.field(name)?)).collect()
     }
@@ -120,7 +127,7 @@ impl Writer<'_> {
         let c = self.catalog.position(collection)?;
         match self.change.limits {
             Some(_) => Ok(!self.is_hidden(c, id)?),
-            None => Ok(self.stored(c, id)?.is_some()),
+            None => self.exists(c, id),
         }
     }
 }

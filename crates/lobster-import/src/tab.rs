@@ -8,7 +8,9 @@ use serde_json::Value as Json;
 
 use crate::error::{Error, Result};
 use crate::excel;
-use crate::source::{MAX_FILE, Source, check_size, is_empty_row};
+use crate::limits::Limits;
+use crate::part::Part;
+use crate::source::{Source, check_size, is_empty_row};
 use crate::text::{self, usual_length};
 
 /// The names are in one of the first rows.
@@ -45,15 +47,22 @@ enum Content {
 
 /// Reads all tabs of a file.
 pub fn read_tabs(path: &Path) -> Result<Vec<Tab>> {
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
-    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let tabs = match extension.as_str() {
-        "xlsx" | "xlsm" => excel::read_xlsx(open(path)?)?,
-        "xls" => excel::read_xls(open(path)?)?,
-        "csv" | "txt" => vec![text::read_csv(name, bytes(path)?, None)?],
-        "tsv" => vec![text::read_csv(name, bytes(path)?, Some(b'\t'))?],
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    read_tabs_of(Part::all(File::open(path)?)?, &name, extension)
+}
+
+/// Reads all tabs of an open file. `extension` selects the format, and `name` is the name of the tab
+/// when the format has no names. Neither of them is used as a path.
+pub fn read_tabs_of(file: Part, name: &str, extension: &str) -> Result<Vec<Tab>> {
+    let name = name.to_owned();
+    let tabs = match extension.to_lowercase().as_str() {
+        "xlsx" | "xlsm" => excel::read_xlsx(check(file)?)?,
+        "xls" => excel::read_xls(check(file)?)?,
+        "csv" | "txt" => vec![text::read_csv(name, bytes(file)?, None)?],
+        "tsv" => vec![text::read_csv(name, bytes(file)?, Some(b'\t'))?],
         "json" => {
-            let records = match serde_json::from_str(&text::decode(bytes(path)?)?)? {
+            let records = match serde_json::from_str(&text::decode(bytes(file)?)?)? {
                 Json::Array(records) => records,
                 record @ Json::Object(_) => vec![record],
                 _ => return Err(content("the file must contain an array of objects")),
@@ -62,7 +71,7 @@ pub fn read_tabs(path: &Path) -> Result<Vec<Tab>> {
         }
         "jsonl" | "ndjson" => {
             let mut records = Vec::new();
-            for (i, line) in open(path)?.take(MAX_FILE).lines().enumerate() {
+            for (i, line) in check(file)?.take(Limits::now().file).lines().enumerate() {
                 let line = line?;
                 if !line.trim().is_empty() {
                     let record = serde_json::from_str(&line);
@@ -89,24 +98,22 @@ fn content(text: &str) -> Error {
     Error::Content(text.to_owned())
 }
 
-fn open(path: &Path) -> Result<BufReader<File>> {
-    let file = File::open(path)?;
-    let info = file.metadata()?;
+fn check(file: Part) -> Result<BufReader<Part>> {
     // A device or a pipe can give data without an end.
-    if !info.is_file() {
+    if !file.is_file()? {
         return Err(content("this is not a normal file"));
     }
-    if info.len() > MAX_FILE {
-        let limit = MAX_FILE >> 20;
+    let most = Limits::now().file;
+    if file.size() > most {
+        let limit = most >> 20;
         return Err(Error::Content(format!("the file is larger than {limit} MiB, split it first")));
     }
     Ok(BufReader::new(file))
 }
 
-fn bytes(path: &Path) -> Result<Vec<u8>> {
+fn bytes(file: Part) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    // The file can grow after the check.
-    open(path)?.take(MAX_FILE).read_to_end(&mut bytes)?;
+    check(file)?.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -178,7 +185,10 @@ impl Tab {
         };
         let data = &rows[header..];
         let data = &data[..data.len().min(most)];
-        let width = if text_only {
+        // An empty column on the left or on the right of a table has no name and no data. This looks
+        // at each cell one time: a file with one far cell has many columns and many rows.
+        let mut is_used = Vec::new();
+        if text_only {
             let numbers = data.iter().enumerate().map(|(i, row)| (header + i + 1, row));
             for (number, row) in numbers {
                 if row.len() != first.len() {
@@ -188,17 +198,18 @@ impl Tab {
                     return Err(Error::Content(error));
                 }
             }
-            first.len()
+            is_used.resize(first.len(), true);
         } else {
-            let used = |row: &Vec<Json>| row.iter().rposition(|cell| !cell.is_null());
-            data.iter().chain([first]).filter_map(used).max().map_or(0, |last| last + 1)
-        };
-        // An empty column on the left or on the right of a table has no name and no data.
-        let is_used = |column: &usize| {
-            let has_value = |row: &Vec<Json>| row.get(*column).is_some_and(|cell| !cell.is_null());
-            text_only || has_value(first) || data.iter().any(has_value)
-        };
-        let columns: Vec<usize> = (0..width).filter(is_used).collect();
+            for row in data.iter().chain([first]) {
+                if is_used.len() < row.len() {
+                    is_used.resize(row.len(), false);
+                }
+                for (is_used, cell) in is_used.iter_mut().zip(row) {
+                    *is_used |= !cell.is_null();
+                }
+            }
+        }
+        let columns: Vec<usize> = (0..is_used.len()).filter(|column| is_used[*column]).collect();
         check_size(columns.len(), data.len())?;
         let cell = |row: &Vec<Json>, column: &usize| row.get(*column).cloned().unwrap_or_default();
         let titles = columns.iter().map(|column| match cell(first, column) {

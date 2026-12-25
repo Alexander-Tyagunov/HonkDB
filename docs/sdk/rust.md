@@ -11,14 +11,15 @@ The client has its own repository, [lobsterdb-rust](https://github.com/Alexander
 [guide](https://github.com/Alexander-Tyagunov/lobsterdb-rust/blob/main/docs/guide.md) has the detailed documents, with
 examples. The repository is private until the release, so you need access to open these links.
 
-The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
-`Lobster-Request-Check` back. LobsterDB 0.2.0 does this. Only some builds with the number 0.1.0 do it, and the client
-refuses the answers of the others. The tests of the client ran with such a build of 0.1.0, and not yet with 0.2.0.
+The client needs LobsterDB 0.2.0 or later, which is not released yet. The server must have version 1 of the
+[API](../api/README.md) and send the header `Lobster-Request-Check` back. Some builds with the number 0.1.0 do this too,
+so the client does not compare versions: it checks the header of each answer. The tests of the client ran with a build
+of 0.2.0.
 
 ## Rust version
 
-The client needs Rust 1.85 or later, and a C compiler for its TLS library. Its tests ran with Rust 1.88.0 on macOS, and
-not yet with 1.85 or on Linux or Windows. Look at your version:
+The client needs Rust 1.85 or later, and a C compiler for its TLS library. Its tests ran with Rust 1.100.1 on macOS with
+an ARM processor, and not yet with 1.85 or on Linux or Windows. Look at your version:
 
 ```bash
 rustc --version
@@ -54,5 +55,5 @@ also Rust.
 - Give each value as a [parameter](../lobsterquery.md#parameters), and never put it into the text of the query.
 - The type `Decimal` of the client keeps each digit of an amount, but it does not calculate. An `f64` does not keep each
   digit, so do not use it for money.
-- The client never sends a write again. After a broken connection, a write can be saved or not, and the client has an
-  error of its own for this. Look at the data before you send the write again.
+- By default, the client never sends a write again. After a broken connection, a write can be saved or not, and the
+  client has an error of its own for this. Look at the data before you send the write again.

@@ -49,7 +49,7 @@ fn holds(cell: &Json, ty: &Type, text_only: bool) -> bool {
 }
 
 /// A postal code such as `02134` or a phone number such as `+46...` must stay text.
-fn has_extra_zero(text: &str) -> bool {
+pub fn has_extra_zero(text: &str) -> bool {
     let digits = text.strip_prefix('-').unwrap_or(text).as_bytes();
     digits.first() == Some(&b'+') || matches!(digits, [b'0', b'0'..=b'9', ..])
 }

@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use lobster_core::{Column, InputError, QueryResult, Snapshot, Type, Value, Zone, write_json_text};
 use rust_xlsxwriter::{ExcelDateTime, Format as CellFormat, Workbook, Worksheet, XlsxError};
+use serde_json::Value as Json;
 
 use crate::clean::to_cell;
 use crate::error::{Error, Result};
@@ -105,8 +106,11 @@ impl TableWriter {
         let mut out: Box<dyn Write + Send> = Box::new(out);
         let output = match kind {
             FileKind::Csv => {
-                let mut csv = csv::Writer::from_writer(out);
-                csv.write_record(columns.iter().map(|column| guarded(column.name.clone())))?;
+                // The library can only quote for one separator, so `quoted` does it.
+                let mut csv =
+                    csv::WriterBuilder::new().quote_style(csv::QuoteStyle::Never).from_writer(out);
+                let names = columns.iter().map(|column| guarded(column.name.clone()));
+                csv.write_record(names.map(quoted))?;
                 Output::Csv(csv)
             }
             FileKind::Excel => {
@@ -133,7 +137,7 @@ impl TableWriter {
     /// Writes a row with one value for each column.
     pub fn row(&mut self, row: &[Value<'_>]) -> Result<()> {
         match &mut self.output {
-            Output::Csv(csv) => csv.write_record(row.iter().map(csv_text))?,
+            Output::Csv(csv) => csv.write_record(row.iter().map(csv_text).map(quoted))?,
             Output::Excel(book, formats) => {
                 if self.rows == MAX_SHEET_ROWS {
                     return Err(limit(format!("a sheet can have {MAX_SHEET_ROWS} records")));
@@ -288,12 +292,37 @@ fn csv_text(value: &Value<'_>) -> String {
 /// A program for tables runs a CSV text such as `=HYPERLINK(...)` as a formula. A quote before
 /// it makes it text.
 ///
-/// A phone number such as `+46 70 123` stays as it is, because it has nothing to run.
+/// A program can skip spaces and signs that nobody sees, and read a sign of full width as the usual
+/// one. A phone number such as `+46 70 123` stays as it is, because it has nothing to run.
 fn guarded(text: String) -> String {
-    let Some(rest) = text.strip_prefix(['=', '+', '-', '@', '\t', '\r', '\n']) else { return text };
-    let is_harmless = text.starts_with(['+', '-'])
-        && rest.bytes().all(|b| b.is_ascii_digit() || matches!(b, b' ' | b'.'));
+    let is_skipped = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let start = text.trim_start_matches(is_skipped);
+    let is_formula = start.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']);
+    if !is_formula && !text.starts_with(['\t', '\r', '\n']) {
+        return text;
+    }
+    let is_harmless = text
+        .trim_start_matches(' ')
+        .strip_prefix(['+', '-'])
+        .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit() || matches!(b, b' ' | b'.')));
     if is_harmless { text } else { format!("'{text}") }
+}
+
+/// Puts quotes around a cell that needs them, also for a semicolon or a tab: a program for tables can
+/// split a file there, and `a;=1+1` would give a cell with a formula.
+///
+/// This helps only in the first column. After a comma, such a program is already in the middle of
+/// its cell, and does not take the quote as the start of one.
+fn quoted(text: String) -> String {
+    if !text.contains(['"', ',', ';', '\t', '\r', '\n']) {
+        return text;
+    }
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// What to export: a collection or a query, and the steps that change it.
@@ -363,6 +392,45 @@ impl Export {
     }
 }
 
+/// Writes a file from the rows of a server, which writes its values as `/v1` does. Without steps, it
+/// keeps only one row in the memory.
+pub fn write_rows(
+    mut columns: Vec<Column>,
+    rows: impl Iterator<Item = Result<Vec<Json>>>,
+    steps: &[Step],
+    zone: Zone,
+    writer: impl FnOnce(Vec<Column>) -> Result<TableWriter>,
+) -> Result<usize> {
+    let names = columns.iter().map(|column| column.name.as_str());
+    let mut table = Source::new(names, Vec::new(), false);
+    let width = columns.len();
+    let rows = rows.map(|row| match row {
+        Ok(row) if row.len() != width => Err(Error::Content("a row is not complete".into())),
+        row => row,
+    });
+    if !steps.is_empty() {
+        table.types = columns.into_iter().map(|column| Some(column.ty)).collect();
+        for row in rows {
+            check_size(width, table.rows.len() + 1)?;
+            table.rows.push(row?);
+        }
+        table.clean(steps, zone)?;
+        let columns = table.typed_columns();
+        return write_table(&table, zone, writer(columns)?, |_| true);
+    }
+    for (column, name) in columns.iter_mut().zip(table.names) {
+        column.name = name;
+    }
+    let mut writer = writer(columns.clone())?;
+    for row in rows {
+        let row = row?;
+        let values = row.iter().zip(&columns);
+        let values = values.map(|(cell, column)| Value::from_json(cell, &column.ty, zone));
+        writer.row(&values.collect::<std::result::Result<Vec<_>, _>>()?)?;
+    }
+    writer.finish()
+}
+
 fn write_table(
     table: &Source,
     zone: Zone,
@@ -380,6 +448,8 @@ fn write_table(
             values.push(match column.ty {
                 // A file is only its description here, and JSON cannot become a file again.
                 Type::File => Value::Json(cell.to_string().into()),
+                // An old record can have more levels than a new one, and it must come out too.
+                Type::Json if !cell.is_null() => Value::Json(cell.to_string().into()),
                 _ => Value::from_json(cell, &column.ty, zone)?,
             });
         }
@@ -453,3 +523,6 @@ impl From<XlsxError> for Error {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

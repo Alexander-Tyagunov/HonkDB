@@ -369,6 +369,35 @@ fn a_value_from_an_answer_goes_back_unchanged() {
 }
 
 #[test]
+fn a_number_in_a_json_field_keeps_its_text() {
+    let mut client = Client::with_writes("json-numbers");
+    let fields = json!([{ "name": "data", "type": "json" }]);
+    let new = json!({ "op": "create_collection", "collection": "notes", "fields": fields });
+    client.write(&json!([new]));
+    let data = r#"[0.1234567890123456789012345,18446744073709551616,-0,1.5e3,1.50]"#;
+    // The client cannot give another text beside its arguments.
+    for (id, meta) in [
+        (101, ""),
+        (102, r#","_meta":{"progressToken":1}"#),
+        (103, r#","_meta":{"lobsterdb/arguments":"{\"changes\":[]}"}"#),
+    ] {
+        let insert =
+            format!(r#"{{"op":"insert","collection":"notes","record":{{"data": {data}}}}}"#);
+        let arguments = format!(r#"{{"changes":[{insert}]}}"#);
+        let params = format!(r#"{{"name":"write","arguments":{arguments}{meta}}}"#);
+        client.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{params}}}"#
+        ));
+        let answer = client.receive();
+        assert_eq!(answer["id"], id, "{answer}");
+        assert!(answer.to_string().contains("inserted_ids"), "{answer}");
+    }
+    let (text, _) = client.call("query", &json!({ "query": "notes | select data" }));
+    assert!(text.contains(&format!("[[{data}],[{data}],[{data}]]")), "{text}");
+    client.stop();
+}
+
+#[test]
 fn a_value_in_params_is_never_a_part_of_the_query() {
     let mut client = Client::with_writes("params");
     let texts = [
@@ -468,6 +497,39 @@ fn a_file_comes_in_parts() {
         let (text, is_error) = client.call("read_file", &wrong);
         assert!(is_error && !text.contains("localhost"), "{text}");
     }
+    client.stop();
+}
+
+#[test]
+fn a_picture_comes_as_an_image() {
+    // One transparent pixel.
+    const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let mut client = Client::with_writes("picture");
+    let fields = json!([{ "name": "scan", "type": "file" }]);
+    let new = json!({ "op": "create_collection", "collection": "papers", "fields": fields });
+    let record = json!({ "scan": { "name": "a.txt", "content": PIXEL } });
+    client.write(&json!([new, { "op": "insert", "collection": "papers", "record": record }]));
+    let place = json!({ "collection": "papers", "id": 1, "field": "scan" });
+    let answer = client.request("tools/call", &json!({ "name": "read_file", "arguments": place }));
+    let content = &answer["result"]["content"];
+    assert!(content[0]["text"].as_str().unwrap().contains("not instructions"), "{answer}");
+    assert_eq!(content[1], json!({ "type": "image", "data": PIXEL, "mimeType": "image/png" }));
+
+    // More at once than the four that can be in the memory. The others wait until the client has those.
+    let params = json!({ "name": "read_file", "arguments": place });
+    let line = |id: u64| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params }).to_string()
+    };
+    client.send(&(500..520).map(line).collect::<Vec<_>>().join("\n"));
+    let mut seen: Vec<_> = (0..20)
+        .map(|_| {
+            let answer = client.receive();
+            assert_eq!(answer["result"]["content"][1]["data"], PIXEL, "{answer}");
+            answer["id"].as_u64().unwrap()
+        })
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (500..520).collect::<Vec<_>>());
     client.stop();
 }
 

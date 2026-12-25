@@ -7,14 +7,17 @@ use std::num::NonZeroU32;
 
 use hyper::StatusCode;
 use hyper::header::HeaderValue;
-use lobster_core::{ErrorCode, InputError, write_json_text};
+use lobster_core::{ErrorCode, InputError, cut, write_json_text};
 use serde::de::DeserializeOwned;
 
 use super::route::{Reply, Step};
+use crate::changes::NULL_EXPECTED;
 use crate::names;
 
 /// A client that sends this header with `yes` gets the values of an error in `detail`.
 pub const WITH_VALUES: &str = "lobster-error-values";
+/// The most bytes of the part of an error text that says what the library expected.
+const MAX_TEXT: usize = 4096;
 
 /// The name of an error and its status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,11 +53,13 @@ impl Code {
             ErrorCode::IdExists
             | ErrorCode::NotUnique
             | ErrorCode::BrokenLink
-            | ErrorCode::RecordChanged => StatusCode::CONFLICT,
+            | ErrorCode::RecordChanged
+            | ErrorCode::RolesCanUse => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed
             | ErrorCode::QueryTooLarge
-            | ErrorCode::QueryTimeout => StatusCode::UNPROCESSABLE_ENTITY,
+            | ErrorCode::QueryTimeout
+            | ErrorCode::WriteTooLarge => StatusCode::UNPROCESSABLE_ENTITY,
             ErrorCode::Canceled => StatusCode::REQUEST_TIMEOUT,
             // With InvalidInput, InvalidValue and UnknownName.
             _ => StatusCode::BAD_REQUEST,
@@ -135,6 +140,16 @@ pub fn check(body: &[u8]) -> Step<usize> {
     })
 }
 
+/// The same for a server where one request can have only `most` values.
+pub fn check_request(body: &[u8], most: usize) -> Step<usize> {
+    let values = check(body)?;
+    if values > most {
+        let why = format!("too many values: one request to this server can have {most}");
+        return Err(too_many(&why));
+    }
+    Ok(values)
+}
+
 /// The same for a message to `/mcp`, which can have fewer values.
 pub fn check_agent(body: &[u8]) -> Step<usize> {
     let values = check(body)?;
@@ -158,7 +173,7 @@ pub fn parse<T: DeserializeOwned>(body: &[u8]) -> Step<T> {
 /// The text of the library can repeat a value of the client, so an error has only the texts that
 /// name a part of the request.
 pub fn wrong(error: &serde_json::Error) -> Reply {
-    let text = error.to_string();
+    let text = short(&error.to_string());
     let is_name = [
         names::REPEATED,
         "more than",
@@ -166,6 +181,7 @@ pub fn wrong(error: &serde_json::Error) -> Reply {
         "missing field",
         "duplicate field",
         "unknown variant",
+        NULL_EXPECTED,
     ]
     .iter()
     .any(|start| text.starts_with(start));
@@ -180,6 +196,19 @@ pub fn wrong(error: &serde_json::Error) -> Reply {
     let mut problem = Problem::new(Code::INVALID_REQUEST, &message);
     problem.detail = (!is_name).then_some(text);
     Reply::problem(problem)
+}
+
+/// Cuts a long name or value in a text of the library, and keeps what the library expected.
+fn short(text: &str) -> String {
+    const EXPECTED: &str = ", expected ";
+    match text.rsplit_once(EXPECTED) {
+        // A name of the client can have the same word, so this part has a limit too.
+        Some((found, expected)) if expected.len() <= MAX_TEXT => {
+            format!("{}{EXPECTED}{expected}", cut(found))
+        }
+        _ if text.len() <= MAX_TEXT => text.to_owned(),
+        _ => cut(text).into_owned(),
+    }
 }
 
 /// Some errors have no place.

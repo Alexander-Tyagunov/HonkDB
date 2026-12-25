@@ -9,6 +9,7 @@ use std::time::Duration;
 use lobster_store::{Direction, Error as StoreError, Feature, Tree};
 use serde::{Deserialize, Serialize};
 
+use crate::ages::Ages;
 use crate::error::InputError;
 use crate::{Database, Result, Snapshot, Timestamp, Writer, keys};
 
@@ -20,14 +21,24 @@ const TIMES_TREE: &str = "saved_answer_times";
 const HEAD: usize = 40;
 /// The time in which a repeated write gets its first answer.
 const LIFE: Duration = Duration::from_secs(60 * 60);
-/// The file keeps an answer longer, because the clock of the computer can jump.
+/// The file keeps an answer longer. It goes away when it is older than this by the clock of the computer
+/// and also by the one of [`Ages`], which cannot jump.
 const KEPT: Duration = Duration::from_secs(70 * 60);
+/// An answer from before the start of the program also goes away when it is older than this by the clock of
+/// the computer. A program that never runs for [`KEPT`] would remove none without this.
+const MAX_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// The most answers of one client.
 const MAX_ANSWERS: u64 = if cfg!(test) { 20 } else { 200_000 };
 /// Each new answer removes at most this many old ones. It must be more than one.
 const MAX_REMOVED: usize = 8;
 /// The most new ids in one answer. A longer list in a file is damage.
 const MAX_IDS: u64 = 1 << 20;
+
+/// The bytes of the answers that [`Writer::forget_purged`] changes at a time.
+const MAX_PART: usize = if cfg!(test) { 200 } else { 4 << 20 };
+
+/// The keys and the values of some answers, and the start of the next part.
+type Part = (Vec<(Vec<u8>, Vec<u8>)>, Option<Vec<u8>>);
 
 /// A write that a client can repeat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,8 +203,9 @@ fn micros(at: Timestamp) -> u64 {
 }
 
 /// Older answers than this do not count any more.
-fn oldest(now: Timestamp) -> u64 {
-    micros(now).saturating_sub(KEPT.as_micros() as u64)
+fn oldest(now: Timestamp, ages: &Ages) -> u64 {
+    let before = |age: Duration| micros(now).saturating_sub(age.as_micros() as u64);
+    before(KEPT).min(ages.lowest(KEPT, before(MAX_KEPT)))
 }
 
 impl RequestKey {
@@ -205,10 +217,10 @@ impl RequestKey {
         [&self.client[..], &at.to_be_bytes(), &self.key].concat()
     }
 
-    fn find(&self, answers: &Tree<'_>, now: Timestamp) -> Result<Known> {
+    fn find(&self, answers: &Tree<'_>, oldest: u64) -> Result<Known> {
         let Some(bytes) = answers.get(&self.place())? else { return Ok(Known::New) };
         let entry = Entry::read(&bytes)?;
-        Ok(if entry.at < oldest(now) {
+        Ok(if entry.at < oldest {
             Known::New
         } else if entry.request == self.request {
             Known::Saved(entry.answer)
@@ -230,20 +242,20 @@ impl Snapshot {
     /// Finds the answer to a write. Another writer can add it at this moment, so look again in the
     /// transaction of the write.
     pub fn known(&self, key: &RequestKey, now: Timestamp) -> Result<Known> {
-        key.find(&self.tree(ANSWERS_TREE)?, now)
+        key.find(&self.tree(ANSWERS_TREE)?, oldest(now, &self.ages))
     }
 }
 
 impl Writer<'_> {
     /// Finds the answer to a write. Look at the rights of the client before it gets the answer.
     pub fn known(&self, key: &RequestKey, now: Timestamp) -> Result<Known> {
-        key.find(&self.txn.tree(ANSWERS_TREE)?, now)
+        key.find(&self.txn.tree(ANSWERS_TREE)?, oldest(now, &self.ages))
     }
 
     /// Returns `false` when the client has too many answers in the file. None of them can go away
     /// early, so the client must wait.
     pub fn has_place_for_answer(&self, key: &RequestKey, now: Timestamp) -> Result<bool> {
-        let start = [&key.client[..], &oldest(now).to_be_bytes()].concat();
+        let start = [&key.client[..], &oldest(now, &self.ages).to_be_bytes()].concat();
         let end = keys::successor(key.client.to_vec());
         Ok(self.txn.tree(TIMES_TREE)?.count(&start, end.as_deref())? < MAX_ANSWERS)
     }
@@ -268,7 +280,9 @@ impl Writer<'_> {
         }
         // An older program would not keep its promise to run each write once.
         self.txn.use_feature(Feature::SavedAnswers)?;
-        self.remove_old_answers(&key.client, oldest(now))?;
+        self.remove_old_answers(&key.client, oldest(now, &self.ages))?;
+        // When this change fails, the note only keeps other answers longer.
+        self.ages.add(micros(now));
         // The same key can have an old answer.
         if let Some(bytes) = self.txn.tree(ANSWERS_TREE)?.get(&key.place())? {
             let at = u64::from_be_bytes(*bytes.first_chunk().ok_or_else(damaged)?);
@@ -332,20 +346,43 @@ impl Writer<'_> {
         if purged.is_empty() {
             return Ok(());
         }
-        let mut changed = Vec::new();
-        let answers = self.txn.tree(ANSWERS_TREE)?;
-        let mut range = answers.range(&[], None, Direction::Forward)?;
-        while let Some(found) = range.next_entry()? {
-            let mut entry = Entry::read(&found.value()?)?;
-            if entry.answer.has_one_of(&purged) {
-                entry.answer.keep_only(|of, id| Ok(!purged.contains(&(of, id))))?;
-                changed.push((found.key().to_vec(), entry.write()?));
+        let mut next = Some(Vec::new());
+        while let Some(start) = next {
+            let (changed, rest) = self.without_ids(&purged, &start)?;
+            for (place, bytes) in changed {
+                self.txn.put(ANSWERS_TREE, &place, &bytes)?;
+                self.check_memory()?;
             }
-        }
-        for (place, bytes) in changed {
-            self.txn.put(ANSWERS_TREE, &place, &bytes)?;
+            next = rest;
         }
         Ok(())
+    }
+
+    /// Reads the answers from the key `start` on, and removes these records from them. Returns the
+    /// answers that are different now, and the start of the next part. A part has a fixed size, so the
+    /// answers are never all in the memory.
+    fn without_ids(&self, purged: &BTreeSet<(u32, u64)>, start: &[u8]) -> Result<Part> {
+        let answers = self.txn.tree(ANSWERS_TREE)?;
+        let mut range = answers.range(start, None, Direction::Forward)?;
+        let (mut changed, mut used) = (Vec::new(), 0);
+        let most = self.change.work.part(MAX_PART);
+        while let Some(found) = range.next_entry()? {
+            self.change.work.tick()?;
+            let mut entry = Entry::read(&found.value()?)?;
+            if !entry.answer.has_one_of(purged) {
+                continue;
+            }
+            entry.answer.keep_only(|of, id| Ok(!purged.contains(&(of, id))))?;
+            let (place, bytes) = (found.key().to_vec(), entry.write()?);
+            used += place.len() + bytes.len();
+            // The first key after this one.
+            let next = [&place[..], &[0]].concat();
+            changed.push((place, bytes));
+            if used >= most {
+                return Ok((changed, Some(next)));
+            }
+        }
+        Ok((changed, None))
     }
 }
 

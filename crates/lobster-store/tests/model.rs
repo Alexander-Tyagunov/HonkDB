@@ -140,6 +140,29 @@ fn estimate_is_exact_with_counts() {
     assert_eq!(estimate.unwrap(), 10_000);
 }
 
+#[test]
+fn a_transaction_knows_its_memory() {
+    let db = TempDb::new("memory");
+    let store = Store::create(db.path()).unwrap();
+    let mut txn = store.write().unwrap();
+    assert_eq!(txn.memory(), 0);
+    for i in 0..10_000u32 {
+        txn.put("t", &i.to_be_bytes(), &[7; 100]).unwrap();
+    }
+    // The pages are at least half full, and there is a little more than the values.
+    let memory = txn.memory();
+    assert!((1_000_000..3_000_000).contains(&memory), "{memory}");
+    txn.put("t", &[0; 4], &[8; 100]).unwrap();
+    assert_eq!(txn.memory(), memory, "the page is in the memory already");
+    txn.commit().unwrap();
+
+    // A new transaction holds only what it changes.
+    let mut txn = store.write().unwrap();
+    assert_eq!(txn.memory(), 0);
+    txn.put("t", &[0; 4], &[9; 100]).unwrap();
+    assert!((1..100_000).contains(&txn.memory()), "{}", txn.memory());
+}
+
 /// The largest error for ranges of an index with values of different frequency. Keys come in the
 /// order of the ids, as they do in a real index, so some parts of the tree are fuller than others.
 #[test]
