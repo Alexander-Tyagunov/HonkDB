@@ -2,57 +2,12 @@
 //
 // The browser keeps the file and sends it with each step. The server stores nothing before the save.
 
-import { call } from "./session.js";
-import { button, make, makeProblem, NO_ANSWER, plural, separated, showError, unsaved } from "./ui.js";
+import { button, HALF_SAVED, make, makeProblem, NO_ANSWER, plural, separated, showError, unsaved } from "./ui.js";
 import { STEPS, TYPES } from "./steps.js";
+import { isStop, nameOf, recipeButtons, Sender, Sheet, tabsWith } from "./recipe.js";
 
 const MOST = 64 * 2 ** 20;
 const KINDS = ".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.json,.jsonl,.ndjson";
-
-/** The name of a collection for a tab that has no suggestion. */
-function nameOf(text) {
-  const name = text.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, "");
-  return /^[\p{L}_]/u.test(name) ? name : `tab_${name}`;
-}
-
-/** A tab with the lines of its recipe. A person changes the lines, and the server reads them. */
-class Sheet {
-  constructor({ name, line, header, rows, first, recipe, table, limits = [] }) {
-    Object.assign(this, { name, line, rows, first, table, limits });
-    this.isUsed = Boolean(recipe);
-    this.found = header;
-    this.header = recipe?.header ?? null;
-    this.steps = recipe?.steps ?? [];
-    this.links = recipe?.links ?? [];
-    this.indexes = recipe?.indexes ?? [];
-    this.updateBy = recipe?.update_by ?? "";
-    this.into = recipe?.into ?? nameOf(name);
-  }
-
-  /** The recipe of this tab as text. */
-  lines(isOnly) {
-    const lines = isOnly || !this.line ? [] : [this.line];
-    if (this.header) lines.push(`header ${this.header}`);
-    lines.push(...this.steps.filter((step) => step.trim()), ...this.links);
-    if (this.indexes.length) lines.push(`index ${this.indexes.join(", ")}`);
-    if (this.updateBy) lines.push(`update by ${this.updateBy}`);
-    lines.push(`into ${this.into}`);
-    return lines.join("\n");
-  }
-
-  /** Imports the rows without a column. Its link and the steps for its type go away with it. */
-  leaveOut(column) {
-    this.links = this.links.filter((link) => !link.startsWith(`link ${column} to `));
-    this.steps = this.steps.filter((step) => !step.startsWith(`cast ${column} to `));
-    this.steps.push(`drop ${column}`);
-  }
-
-  /** Sets the type of a column. The last step for a column decides, so an earlier one goes away. */
-  cast(column, type) {
-    this.steps = this.steps.filter((step) => !step.startsWith(`cast ${column} to `));
-    this.steps.push(`cast ${column} to ${type}`);
-  }
-}
 
 export class Import {
   #file = null;
@@ -68,6 +23,9 @@ export class Import {
   #added = null;
   #pressed = Promise.resolve();
   #isStopped = false;
+  /** The person stopped the preview, so it does not show the last change. */
+  #isCancelled = false;
+  #sender = new Sender();
   /** The rows before the steps, in place of the result. */
   #isRaw = false;
 
@@ -77,8 +35,10 @@ export class Import {
     this.problem = makeProblem();
     this.status = make("p", { className: "note", id: "import-status" });
     this.status.setAttribute("role", "status");
+    this.cancel = button({ text: "Cancel", look: "quiet", id: "import-cancel" }, () => this.#sender.stop());
+    this.cancel.hidden = true;
     this.area = make("div");
-    this.element = make("section", { className: "import" }, this.status, this.problem, this.area);
+    this.element = make("section", { className: "import" }, this.status, this.cancel, this.problem, this.area);
     // A new drawing between press and release would take the button away from the pointer.
     this.element.addEventListener("pointerdown", () => {
       // Only one of the two comes. A listener that stays would keep the rows after the end of the session.
@@ -98,14 +58,21 @@ export class Import {
 
   stop() {
     this.#isStopped = true;
+    this.#sender.stop();
     if (this.#file) unsaved.delete(this.#label);
+  }
+
+  /** Shows what the server does now, with a way to stop it. Without a text, it does nothing. */
+  #show(text) {
+    this.status.textContent = text;
+    this.cancel.hidden = !text;
   }
 
   get #label() {
     return `The import of ${this.#file.name}${this.#state}`;
   }
 
-  /** The page after the end of a session shows the label, and gets no answer to a save any more. */
+  /** The page after the end of a session gets no answer to a save any more. The label tells it what can be saved. */
   #mark(state) {
     unsaved.delete(this.#label);
     this.#state = state;
@@ -113,7 +80,7 @@ export class Import {
   }
 
   #drawStart() {
-    const input = make("input", { type: "file", id: "file", accept: KINDS });
+    const input = make("input", { type: "file", id: "file", accept: KINDS, autocomplete: "off" });
     const area = make("label", { className: "drop", htmlFor: "file" },
       make("strong", { textContent: "Drop a file here, or choose one" }),
       make("span", { className: "note", textContent: "Excel, CSV or JSON, up to 64 MiB. You see each tab before anything is saved." }), input);
@@ -132,14 +99,8 @@ export class Import {
     this.area.replaceChildren(area);
   }
 
-  /** Sends the file with one of the three acts: look, check or save. */
   #send(act, recipe) {
-    const { name } = this.#file;
-    const dot = name.lastIndexOf(".");
-    const job = { act, name: dot > 0 ? name.slice(0, dot) : name, extension: dot > 0 ? name.slice(dot + 1) : "", recipe };
-    const body = new Blob([JSON.stringify(job), "\n", this.#file]);
-    body.isWrite = act === "save";
-    return call("/api/import", body);
+    return this.#sender.send(this.#file, act, recipe);
   }
 
   async #read(file) {
@@ -151,7 +112,7 @@ export class Import {
     this.#file = file;
     this.#isWrong = false;
     this.#added = null;
-    this.status.textContent = `Reading ${file.name}`;
+    this.#show(`Reading ${file.name}`);
     this.element.setAttribute("aria-busy", "true");
     try {
       const { tabs, notes, offers } = await this.#send("look", null);
@@ -167,11 +128,38 @@ export class Import {
       unsaved.add(this.#label);
       this.#draw();
     } catch (error) {
-      if (!this.#isStopped) showError(this.problem, error);
+      if (!this.#isStopped && !isStop(error)) showError(this.problem, error);
     } finally {
-      this.status.textContent = "";
-      this.element.removeAttribute("aria-busy");
+      // A second file can be here before the first one is ready.
+      if (this.#file === file) {
+        this.#show("");
+        this.element.removeAttribute("aria-busy");
+      }
     }
+  }
+
+  /** Takes the tabs, steps and links from a recipe. After an error, the import stays as it was. */
+  async #useRecipe(source) {
+    // A preview that runs would change the tabs of the recipe.
+    if (this.#isRunning) return showError(this.problem, { message: "The preview is not ready yet. Try again in a moment." });
+    this.#isRunning = this.area.inert = true;
+    this.#show(`Reading ${source.name}`);
+    let failure = null;
+    try {
+      const tabs = await tabsWith(source, (text) => this.#send("look", text));
+      this.#sheets = tabs.map((tab) => new Sheet(tab));
+      this.#open = this.#sheets.findIndex(({ isUsed }) => isUsed);
+      this.#isWrong = false;
+      this.#added = null;
+      this.#isCancelled = false;
+    } catch (error) {
+      failure = isStop(error) ? null : error;
+    }
+    this.#isRunning = this.area.inert = false;
+    this.#show("");
+    if (this.#isStopped) return undefined;
+    showError(this.problem, failure);
+    return this.#draw();
   }
 
   get #recipe() {
@@ -179,19 +167,24 @@ export class Import {
     return used.map((sheet) => sheet.lines(this.#sheets.length === 1)).join("\n\n");
   }
 
-  /** Reads the preview again after a change. While one runs, only the newest change waits. */
+  /** Reads the preview again after a change. A change stops the preview of the one before it. */
   async #refresh() {
     this.#isOld = true;
+    this.#isCancelled = false;
     this.#added = null;
     const check = document.getElementById("import-check");
     if (check) check.disabled = true;
-    if (this.#isRunning) return;
+    if (this.#isRunning) {
+      // While a recipe comes in, the screen takes no change.
+      if (!this.area.inert) this.#sender.stop();
+      return;
+    }
     this.#isRunning = true;
     while (this.#isOld && this.#file && !this.#isStopped) {
       this.#isOld = false;
       const recipe = this.#recipe;
       if (!recipe) break;
-      this.status.textContent = "Reading the preview again";
+      this.#show("Reading the preview again");
       try {
         const { tabs } = await this.#send("look", recipe);
         if (this.#isOld || !this.#file) continue;
@@ -199,14 +192,15 @@ export class Import {
         this.#isWrong = false;
         showError(this.problem, null);
       } catch (error) {
-        if (this.#isStopped || this.#isOld) continue;
+        if (this.#isStopped || this.#isOld || !this.#file) continue;
         this.#isWrong = true;
-        showError(this.problem, error);
+        this.#isCancelled = isStop(error);
+        showError(this.problem, this.#isCancelled ? null : error);
       }
       await this.#pressed;
     }
     this.#isRunning = false;
-    this.status.textContent = "";
+    this.#show("");
     if (!this.#isStopped && this.#file) this.#draw();
   }
 
@@ -241,9 +235,13 @@ export class Import {
       showError(this.problem, null);
       this.#drawStart();
     });
+    const recipe = recipeButtons(this.#file.name, { use: (file) => this.#useRecipe(file), text: () => this.#recipe,
+      isGood: used.length && !this.#isWrong && this.#added === null });
     this.area.replaceChildren(
       make("div", { className: "head" }, make("p", {}, make("strong", { textContent: this.#file.name }),
-        ` has ${plural(this.#sheets.length, "tab")}. Nothing is saved yet.`), make("div", { className: "tools" }, other, next)),
+        ` has ${plural(this.#sheets.length, "tab")}. Nothing is saved yet.`), make("div", { className: "tools" }, ...recipe, other, next)),
+      ...(this.#isCancelled ? [make("p", { className: "note", id: "import-cancelled" }, "You stopped the preview, so it does not show your last change. ",
+        button({ text: "Read the preview again", look: "quiet" }, () => this.#refresh()))] : []),
       make("div", { className: "sheet-split" }, list, this.#drawSheet(sheet)));
     if (active) document.getElementById(active)?.focus();
   }
@@ -313,7 +311,7 @@ export class Import {
 
   #drawSteps(sheet) {
     const line = (step, i) => {
-      const input = make("input", { type: "text", id: `step-${i}`, className: "code", value: step, spellcheck: false });
+      const input = make("input", { type: "text", id: `step-${i}`, className: "code", value: step, autocomplete: "off", spellcheck: false });
       input.setAttribute("aria-label", `Step ${i + 1}`);
       input.title = STEPS[step.split(" ")[0]]?.text ?? "";
       input.addEventListener("change", () => {
@@ -428,17 +426,20 @@ export class Import {
   async #check(next) {
     next.disabled = true;
     showError(this.problem, null);
-    this.status.textContent = "Checking all records. Nothing is saved yet.";
+    this.#show("Checking all records. Nothing is saved yet.");
     // The save must use exactly what the person saw in the check.
     const recipe = this.#recipe;
     try {
       const answer = await this.#send("check", recipe);
       if (!this.#isStopped) this.#ask(recipe, answer);
     } catch (error) {
-      if (!this.#isStopped) showError(this.problem, error);
+      if (!this.#isStopped && !isStop(error)) showError(this.problem, error);
     } finally {
-      this.status.textContent = "";
-      next.disabled = false;
+      // A change during the check started a new preview, which has its own text and button.
+      if (!this.#isRunning) {
+        this.#show("");
+        next.disabled = false;
+      }
     }
   }
 
@@ -454,7 +455,7 @@ export class Import {
       try {
         await this.#send("save", recipe);
       } catch (error) {
-        // The session is over, and the next page showed the label already.
+        // The session is over, and the next page told about this import already.
         if (this.#isStopped) return;
         if (error.code === "half_saved") {
           dialog.close();
@@ -496,7 +497,7 @@ export class Import {
    * go out again, so the person starts with a new look at the file and at what is there now. */
   #stopHalf(error, summary) {
     const isKnown = error.status < 500 || error.status === 503;
-    this.#mark(` (its new collections are saved, ${isKnown ? "without" : "and perhaps"} its records)`);
+    this.#mark(` (${HALF_SAVED}, ${isKnown ? "without" : "and perhaps"} its records)`);
     const problem = makeProblem();
     this.area.replaceChildren(make("div", { className: "examples", id: "import-half" },
       make("h2", { textContent: "The import stopped after its first step" }), problem,
@@ -510,6 +511,8 @@ export class Import {
   }
 
   #forget() {
+    this.#sender.stop();
+    this.#isCancelled = false;
     unsaved.delete(this.#label);
     this.#file = null;
     this.#state = "";

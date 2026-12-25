@@ -61,6 +61,7 @@ An import saves everything or nothing, so correct the reason and start it again.
 | `the field was renamed to '...'` | the recipe has a name from before a rename | change the recipe, or add the step that the message shows |
 | `nobody can answer the question here` | a script cannot say yes to a new field or a rename | read the text above the message, then use the option that it names |
 | `... is not a valid decimal`, or another type | a cell does not fit | correct the cell, or add `or empty` to the step, as the message says |
+| `the empty cell would remove the file of record ...` | the record has a file, and the file that you import has no value for it | leave the column out with the step `drop`, or [put the file into the cell](import.md#a-column-with-files) |
 | `--choice works only for a new collection` | the collection exists | leave out `--choice` |
 
 [Import and export](import.md) has all steps.

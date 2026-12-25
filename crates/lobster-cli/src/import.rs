@@ -47,7 +47,8 @@ pub struct Args {
     /// Add an index to a column
     #[arg(long, requires = "into", value_name = "COLUMN")]
     index: Vec<String>,
-    /// Change the records that have the same value in this column, and add the others
+    /// Change the records that have the same value in this column, and add the others. An empty cell
+    /// makes the field empty, but never removes a file
     #[arg(long, requires = "into", value_name = "COLUMN")]
     update_by: Option<String>,
     /// Add a field for each column that the collection does not have, without a question. It is for

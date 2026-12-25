@@ -92,6 +92,10 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   the browser at once. A page that somebody sees asks the server each minute about its session, account, role and token,
   which does not make the session longer. An answer that arrives after the end, such as a preview or an export, goes to no
   screen and no file.
+- **A message that can stay after a session has nothing from the data.** It says what happened and how many changes or
+  exports were not saved. It has no name of a file, a sheet, a collection or a record, no value and no query. This is the same
+  for each end of a session, because another person can use the browser then. When the time of a session is over, or the server does
+  not confirm it, the page keeps the name of the screen and the collection in its memory. It shows them only to the same account.
 - **A page works only for the session that its data comes from.** Each request names this session, and the server refuses it
   when the cookie belongs to another one. So after another person signs in at the same browser, an old tab reads and
   saves nothing in the name of this person.
@@ -127,9 +131,14 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
   after the file. It cannot write a file, and it cannot make a copy of itself. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
-  million cells, 60 seconds of processor time and 4 GiB of memory. When the system does not set or follow these limits,
-  the process ends before it reads the file. The server counts the unpacked data while it reads.
+  million cells, 60 seconds of processor time and 4 GiB of memory. The process reads each limit back.
+  It ends before it reads the file when a limit is missing or different, when it is root or can become root, and on Linux
+  also when it has any capability. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
+- **The work on a file ends with the person who asked for it.** When the browser closes the connection, at a sign-out, at the end
+  of the session, and when the account or its token is gone, the server stops the process and waits for its end. Then the
+  place is free. A look at the account and the token comes each few seconds. A save whose write went out to the
+  database server goes on.
 - **An uploaded file has no name on the disk.** The program removes the name directly after it makes the file, so nothing
   stays after an error or a stop. Nothing is saved in the database before the person confirms it.
 - **The server does not trust the process that read a file.** It permits only the changes that the import needs, for the
@@ -143,10 +152,13 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   also before it shows a preview. Behind a cover, the file of an export waits for at most 5 minutes, and it goes away earlier with
   the data of the page. A cover stops a preview and the download of a file in a record, and the person starts it again.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
-  the database server refuses it when one of them is different now.
+  the database server refuses it when one of them is different now. A deletion does the same. **Limit:** the server cannot
+  compare `json` fields. In a collection with only such fields, a deletion compares nothing. The question before it says so.
 - **A change of a file compares its name, type, size and SHA-256 first.** The server refuses it when the page has other values than
-  the record has now. **Limit:** the web server asks directly before the change, and does not use the comparison of `/v1/file` yet. So
-  it does not notice a change between its question and the save.
+  the record has now. The web server asks directly before the change, and the database server compares the SHA-256 once more in the
+  transaction of the save, also when there must be no file and when a file goes away. **Limit:** when only the name or the type changes
+  between the two, and the content stays the same, the change still goes on. The deletion of a record compares only the SHA-256 of
+  its files, one time, in its transaction. So it does not notice a new name or type of the same content.
 - **No normal save changes a file.** The web server refuses it for each field with a file, also an empty value and a new record. So
   nobody can avoid the comparison. An import does not change the files of old records either. An undo in the history can bring an
   earlier file back: the database server refuses it when a later change touched the record.

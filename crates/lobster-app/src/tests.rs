@@ -707,6 +707,56 @@ fn an_import_asks_again_when_all_rows_give_another_type() {
     assert_eq!((fields(), shop.value("notes | agg count()")), (2, "5001".into()));
 }
 
+#[test]
+fn an_empty_cell_in_an_import_removes_no_file() {
+    let mut shop = Shop::new("import-files");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|w| {
+        let texts = ["code", "note"].map(|name| Field::new(name, Type::String));
+        let fields = texts.into_iter().chain([Field::new("scan", Type::File)]).collect();
+        w.create_collection("papers", fields)?;
+        let file = File::new("a.txt", None, b"one".to_vec())?;
+        let text = |text: &'static str| Value::Str(text.into());
+        w.insert("papers", None, &[text("a"), text("old"), Value::File(Box::new(file))])?;
+        w.insert("papers", None, &[text("b"), text("old"), Value::Null])
+    })
+    .unwrap();
+    shop.go(Action::Browse { collection: "papers".into(), filter: String::new() });
+    // The note and the content of the file of each paper.
+    let papers = || {
+        let view = db.read().unwrap();
+        let mut papers = Vec::new();
+        while let Some(paper) = view.get("papers", papers.len() as u64 + 1).unwrap() {
+            let file = view.file("papers", papers.len() as u64 + 1, "scan").ok();
+            let content = file.map(|file| view.content(&file).unwrap());
+            papers.push((paper.value("note").unwrap().to_string(), content));
+        }
+        papers
+    };
+    let before = papers();
+    let file = shop.dir.join("papers.json");
+    let rows = r#"[{"code":"c","note":"new","scan":null},{"code":"b","note":"new","scan":null},
+        {"code":"a","note":"new","scan":null}]"#;
+    std::fs::write(&file, rows).unwrap();
+    shop.import(file.clone());
+    shop.ui.get_all_by_label("Key").next().unwrap().click();
+    shop.settle();
+    shop.click("Import 3 records");
+    assert!(shop.has("record 3 of the file: column 'scan': the empty cell would remove the file"));
+    assert_eq!(papers(), before);
+
+    // A new record, a record without a file, and a cell that replaces a file.
+    let filled = r#""code":"a","note":"new","scan":{"name":"b.txt","text":"two"}"#;
+    std::fs::write(&file, rows.replace(r#""code":"a","note":"new","scan":null"#, filled)).unwrap();
+    shop.import(file);
+    shop.ui.get_all_by_label("Key").next().unwrap().click();
+    shop.settle();
+    shop.click("Import 3 records");
+    assert!(shop.has("Imported 3 records"));
+    let new = |content: Option<&str>| ("new".to_owned(), content.map(|c| c.as_bytes().to_vec()));
+    assert_eq!(papers(), [new(Some("two")), new(None), new(None)]);
+}
+
 /// A workbook as a small shop has it: a title above the orders, prices as text, and customers by
 /// their email.
 fn shop_workbook(path: &Path) {
