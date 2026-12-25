@@ -3,15 +3,25 @@
 A damaged file can refuse `lobster purge`. Then nothing was purged, and the newest data can be only in this file.
 
 **If you can, keep the damaged file until somebody has checked the new database for some days.** Keep it locked away, on
-an encrypted disk. When you must erase the data at once, follow all steps in their order. Delete nothing before step 11.
+an encrypted disk. When you must erase the data at once, follow all steps in their order. Delete no database and no
+backup before step 11.
 
-In the examples, the damaged file is `shop.lobster`, the last good copy is `shop-copy.lobster`, and the record is number
-7 of `customers`. When a database is encrypted, each command also needs its `--key-file` or `--password-file`.
+The examples use these names, and the record is number 7 of `customers`:
+
+| File | Name | After step 10 |
+| --- | --- | --- |
+| The damaged file | `shop.lobster` | `shop-damaged.lobster` |
+| The last good backup | `shop-copy.lobster` | the same |
+| The new database | `restored.lobster` | `shop.lobster` |
+| The backup of the new database | `shop-new.lobster`, from step 9 | the same |
+
+When a database is encrypted, each command also needs its `--key-file` or `--password-file`.
 
 ## 1. Stop all writes
 
 Stop the server, the app, the agents and all programs that use `shop.lobster`. From now on, nobody may write to it: you
-delete this file at the end, and a later change would be lost with it.
+delete this file at the end, and a later change would be lost with it. Also turn off what starts them again, for example
+a service of the computer.
 
 Until step 10, use the new database only for these steps. Do not start `lobster serve` with it.
 
@@ -30,12 +40,14 @@ the damage, for example with `where id < 5000 and id != 7`. Write down which ids
 unless you accept the loss. The same is true when the file does not open.
 
 An export does not have the content of attached files, and `lobster check` cannot tell you later that one is missing.
-Find the records that have a file, and save each file that is new or changed since the last good copy. If you do not
-know which ones changed, or have no good copy, save all:
+Find the records that have a file, and save each file that is new or changed since the last good backup. If you do not
+know which ones changed, or have no good backup, save all:
 
 ```bash
 lobster query shop.lobster 'bills | where scan != null | select id, scan'
 ```
+
+Keep the answer of this query for each file field. Step 7 needs it.
 
 ```bash
 lobster file get shop.lobster bills 12 scan bill-12.pdf
@@ -56,13 +68,13 @@ The exports and the saved files are not encrypted, also when the database is.
 
 ## 3. Make the new database
 
-**With a good copy**, restore it under a new name. It has the encryption of the copy:
+**With a good backup**, restore it under a new name. The new database has the encryption of the backup:
 
 ```bash
 lobster restore shop-copy.lobster restored.lobster
 ```
 
-**Without a good copy**, make a new database. It is not encrypted, unless you give it a key file or a password, see
+**Without a good backup**, make an empty database. It is not encrypted, unless you give it a key file or a password, see
 [Encryption](encryption.md#use-it):
 
 ```bash
@@ -90,8 +102,8 @@ Each line has the collection, the name, a colon and the rule. Remove each trigge
 lobster trigger restored.lobster orders pay --remove
 ```
 
-**Scheduled actions.** The restored copy does not know which actions ran after it was made. At its first start, the
-server would run a missed one again. Show and save them, and remove each one:
+**Scheduled actions.** The new database does not know which actions ran after the backup was made. At its first start,
+the server would run a missed one again. Show and save them, and remove each one:
 
 ```bash
 lobster schedule restored.lobster
@@ -110,6 +122,8 @@ with the tool `write`:
 {"changes": [{"op": "set_numbers", "collection": "bills", "field": "number"}]}
 ```
 
+Nobody has run the steps in the app, or the server with a missed action, in a trial.
+
 ## 5. Purge the record
 
 LobsterDB refuses this while another record links to it. Change these links first.
@@ -120,7 +134,23 @@ lobster purge restored.lobster customers 7
 
 ## 6. Import the newer data
 
-Import one collection at a time. Begin with the collections that others link to:
+**First compare the collections.** Show those of the new database, and compare them with the text from step 2:
+
+```bash
+lobster describe restored.lobster
+```
+
+- **A collection is missing**, because somebody made it after the last good backup. Make it now in the app, with the
+  same fields and types, and an automatic number as **Text**. If the import makes the collection, whole numbers,
+  decimals, amounts and links become texts, and no message tells you.
+- **A field has another type**, for example an amount that was a decimal number. Change it now in the app, under
+  **Rules**.
+- **A field is missing.** LobsterDB cannot add a field to a collection, so this is a computed field, or the backup is
+  of another database. Add a computed field under **Rules**. In the other case, stop and look for the correct backup.
+
+Nobody has run this comparison in a trial.
+
+Then import one collection at a time. Begin with the collections that others link to:
 
 ```bash
 lobster import restored.lobster customers.jsonl --into customers --update-by id
@@ -141,8 +171,8 @@ lobster file put restored.lobster bills 12 scan bill-12.pdf
 
 ## 7. Remove what came back, and copies of the value
 
-**Records that you deleted after the last good copy are there again.** To find them, compare the ids in the new database
-with the ids in the exports:
+**Records that you deleted after the last good backup are there again.** To find them, compare the ids in the new
+database with the ids in the exports:
 
 ```bash
 lobster export restored.lobster 'customers | select id | sort id' --output new-ids.csv
@@ -151,6 +181,33 @@ lobster export restored.lobster 'customers | select id | sort id' --output new-i
 An id that only the new database has is a deleted record, or one that the damage made unreadable. Compare it with the
 ids that you wrote down in step 2. Delete each deleted record again. **If you had erased it with `lobster purge`, purge
 it again now.** Otherwise it is also in the new backup.
+
+An unreadable record can also be one that you had deleted or erased, and the damaged file cannot tell you. So check each
+of these ids by hand, for example with your notes or with the person that the record is about.
+
+**Attached files that you removed after the last good backup are there again too.** Run the query from step 2 in the
+new database, for each file field, and compare the two answers:
+
+```bash
+lobster query restored.lobster 'bills | where scan != null | select id, scan'
+```
+
+A file that only the new database has was removed, or its record is one of the unreadable ones. Remove it again in the
+app, or with the tool `write`:
+
+```json
+{"changes": [{"op": "update", "collection": "bills", "id": "12", "record": {"scan": null}}]}
+```
+
+The history still has the removed file, and also the old version of a file that you replaced in step 6. If such a file
+must be erased, there are two ways:
+
+- Remove the complete history, as at the end of this step.
+- Export this one record without its file fields, purge it, and import it as in step 6. Then put its other files back.
+  LobsterDB refuses the purge while another record links to it.
+
+The content goes only when no record and no history uses it, so also look for the same file in other records. The free
+pages can have it until step 9. Nobody has run this part about files in a trial.
 
 **The erased value can also be in other records**, for example when a trigger copied it. Look for it in each text field
 of each collection:
@@ -208,8 +265,10 @@ lobster role restored.lobster sales 'read orders'
 lobster role restored.lobster guest --remove
 ```
 
-**Other rules** that you changed after the last good copy are old too. Compare `lobster describe restored.lobster` with
-the text from step 2.
+**Other rules** that you changed after the last good backup are old too. Compare `lobster describe restored.lobster`
+with the text from step 2.
+
+Nobody has run the steps in the app in a trial.
 
 ## 9. Write the file again and check it
 
@@ -227,7 +286,23 @@ The check reads the complete file, but it cannot know what is missing. So look a
 
 - Compare the number of records, and look for the newest ones.
 - Get each file from step 2 out of the new database, and compare it with the saved one.
-- Look for the erased value one more time.
+- Look for the erased value one more time, as in step 7.
+
+**If you still find the value,** make no backup yet:
+
+1. Stop the automatic numbers as in step 4, because LobsterDB does not purge a record with a running number. If you must
+   change a link first, also remove the triggers.
+2. Purge each record that has the value, as in step 7.
+3. Start the numbers and the triggers again as in step 8. Add the record with the highest number if you purged it.
+4. Give the file of the first upgrade another name. The next upgrade needs this name and stops when it is in use:
+
+   ```bash
+   mv -n restored.lobster.before-upgrade restored-1.lobster.before-upgrade
+   ```
+
+5. Do this step again from its start. Step 11 deletes both old files.
+
+Nobody has run this second upgrade in a trial.
 
 When all is good, make a new backup:
 
@@ -237,16 +312,44 @@ lobster backup restored.lobster shop-new.lobster
 
 ## 10. Give people access again
 
+**First give the damaged file another name.** If you give the new database the name `shop.lobster` before this, it can
+replace the damaged file, and step 11 would then delete the new database. The option `-n` never replaces a file:
+
+```bash
+mv -n shop.lobster shop-damaged.lobster
+```
+
+Files such as `shop.lobster.before-upgrade` belong to the damaged file. Rename them too, for example to
+`shop-damaged.lobster.before-upgrade`. Then the new database can get the old name:
+
+```bash
+mv -n restored.lobster shop.lobster
+```
+
+Check which file is which. The first command must find the damage, and the second one must say `no damage`:
+
+```bash
+lobster check shop-damaged.lobster
+```
+
+```bash
+lobster check shop.lobster
+```
+
+The server, `lobster mcp` and your scripts open the file by the name that you gave them. With the old name, they need no
+change. With another name, change it in the service, in the settings of each agent and in each script.
+
 Look at the scheduled actions before the first start of the server. An action whose planned time passed since step 8
 runs at this start:
 
 ```bash
-lobster schedule restored.lobster
+lobster schedule shop.lobster
 ```
 
-The tokens of the server are not in the database, but in a file beside it. Under the new name, no old token works.
-**When the new file gets the old name, the tokens in `shop.lobster.tokens` work again.** So delete that file first and
-make new [tokens](server.md#tokens), or look at the old ones and remove each one that nobody may use:
+The tokens of the server are not in the database, but in a file beside it. Under another name, no old token works.
+**When the new file has the old name, the tokens in `shop.lobster.tokens` work again.** So delete that file before you
+start the server and make new [tokens](server.md#tokens), or look at the old ones and remove each one that nobody may
+use:
 
 ```bash
 lobster token list shop.lobster
@@ -256,15 +359,23 @@ lobster token list shop.lobster
 lobster token remove shop.lobster website
 ```
 
+Nobody has run the new names, the tokens or the first start of the server in a trial.
+
 ## 11. Delete the old files
 
-**Do this only when all of the steps before are good. Nobody can undo it.** Delete these in each place where you keep
-them:
+**Do this only when all of the steps before are good. Nobody can undo it.** First check again which file is which:
+`lobster check` must find the damage in `shop-damaged.lobster`, and no damage in the database that you use now. If not,
+delete nothing.
 
-- the damaged file and each copy of it, also copies that you made for this work
-- all old backups that have the record, also the good copy from step 3
+**Keep these two:** the new database, which is now `shop.lobster`, and its new backup `shop-new.lobster`.
+
+Then delete these in each place where you keep them:
+
+- the damaged file `shop-damaged.lobster` and each copy of it, also copies that you made for this work
+- all old backups that have the record, also `shop-copy.lobster`, the backup that you restored from in step 3
 - the exports, also the ones that you changed, the saved attached files, and the texts from step 2
-- the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and the new database.
+- the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and the new database, also those
+  with a new name from step 9 or 10. The file of the new database is still `restored.lobster.before-upgrade`.
   [Saved answers](format.md#saved-answers) has the complete list of such files
 - files that somebody made with a spreadsheet program from an export, and exports that other people made
 - Time Machine and other snapshots of the disk
