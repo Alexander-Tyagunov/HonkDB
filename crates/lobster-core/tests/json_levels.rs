@@ -66,12 +66,14 @@ fn a_program_that_writes_the_values_itself_has_the_limit() {
     let test = notes("levels-of-values");
     let insert = |levels: usize| {
         let data = deep(levels);
-        test.db.change(move |w| w.insert("notes", None, &[Value::Json((&*data).into()), Value::Null]))
+        test.db
+            .change(move |w| w.insert("notes", None, &[Value::Json((&*data).into()), Value::Null]))
     };
     assert_too_deep(insert(MOST + 1).unwrap_err());
     let id = insert(MOST).unwrap();
     let data = deep(MOST + 1);
-    let update = test.db.change(move |w| w.update("notes", id, &[(0, Value::Json((&*data).into()))]));
+    let update =
+        test.db.change(move |w| w.update("notes", id, &[(0, Value::Json((&*data).into()))]));
     assert_too_deep(update.unwrap_err());
     assert_eq!(test.rows("notes | select data"), format!("[[{}]]", deep(MOST)));
 }

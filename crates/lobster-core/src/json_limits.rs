@@ -39,8 +39,7 @@ pub(crate) fn check_new(
 pub(crate) fn check(json: &str) -> Result<(), InputError> {
     let mut rest = json.as_bytes();
     let mut levels = 0_usize;
-    let starts =
-        |byte: &u8| matches!(byte, b'"' | b'-' | b'0'..=b'9' | b'[' | b']' | b'{' | b'}');
+    let starts = |byte: &u8| matches!(byte, b'"' | b'-' | b'0'..=b'9' | b'[' | b']' | b'{' | b'}');
     while let Some(start) = rest.iter().position(starts) {
         rest = &rest[start..];
         let length = match rest[0] {
@@ -127,7 +126,8 @@ mod tests {
     fn put_old(w: &mut Writer<'_>, id: u64, values: &[Value<'_>]) -> crate::Result<()> {
         let notes = w.catalog.collections[0].clone();
         let bytes = record::encode(&notes.fields, values);
-        Ok(w.txn.put(&notes.records_tree(), &keys::record(id), &bytes)?)
+        w.txn.put(&notes.records_tree(), &keys::record(id), &bytes)?;
+        Ok(())
     }
 
     #[test]
@@ -254,9 +254,8 @@ mod tests {
 
     #[test]
     fn the_levels_have_a_limit() {
-        let deep = |n: usize, open: &str, close: &str| {
-            format!("{}1{}", open.repeat(n), close.repeat(n))
-        };
+        let deep =
+            |n: usize, open: &str, close: &str| format!("{}1{}", open.repeat(n), close.repeat(n));
         for (open, close) in [("[", "]"), ("{\"a\":", "}"), ("[ 0, ", ", 2 ]")] {
             check(&deep(MAX_LEVELS, open, close)).unwrap();
             let error = check(&deep(MAX_LEVELS + 1, open, close)).unwrap_err();
@@ -274,7 +273,10 @@ mod tests {
 
     #[test]
     fn a_wrong_text_is_no_panic() {
-        for text in ["]", "}}", "[\"", "\"","\"\\", "\"a\\\"", "-", "1e", "1e-", "e5", "1ee9", "1-2e+", "é1"] {
+        for text in [
+            "]", "}}", "[\"", "\"", "\"\\", "\"a\\\"", "-", "1e", "1e-", "e5", "1ee9", "1-2e+",
+            "é1",
+        ] {
             let _ = check(text);
         }
     }
