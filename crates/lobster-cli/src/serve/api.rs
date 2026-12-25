@@ -13,8 +13,7 @@ use hyper::header::{self, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, StatusCode};
 use lobster_core::{
-    Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Snapshot, StoreError, Timestamp,
-    Zone,
+    Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Snapshot, Timestamp, Zone,
 };
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
@@ -37,7 +36,7 @@ use super::schema;
 use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
 use crate::history;
-use crate::lines::Unread;
+use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
@@ -98,6 +97,7 @@ impl App {
             quota: mcp::Quota::new(mcp::MAX_WAITING),
             schema_turn: Turn::default(),
             unread: Unread::default(),
+            stop: Stop::default(),
         };
         // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
@@ -148,11 +148,14 @@ impl App {
             // The text can name files and pages, which are for the owner and not for the client.
             error => {
                 log::error(&error.to_string());
-                self.stop_after_failed_sync();
-                if let Some(message) = place::full_disk(&error) {
-                    return Reply::error(Code::DISK_FULL, message);
+                // When the outcome is unknown, no answer can say that nothing was saved.
+                let is_unknown = self.stop_after_failed_sync();
+                match place::full_disk(&error) {
+                    Some(message) if !is_unknown => Reply::error(Code::DISK_FULL, message),
+                    _ => {
+                        Reply::error(Code::INTERNAL, "the server cannot use its file, see its log")
+                    }
                 }
-                Reply::error(Code::INTERNAL, "the server cannot use its file, see its log")
             }
         }
     }
@@ -175,10 +178,13 @@ impl App {
         Ok(known.map_err(|error| self.failed(error))? != Known::New)
     }
 
-    pub(super) fn stop_after_failed_sync(&self) {
-        if matches!(self.db.write(), Err(Error::Store(StoreError::CommitUnknown))) {
+    /// Returns `true` when the outcome of a commit is unknown. The server then stops.
+    pub(super) fn stop_after_failed_sync(&self) -> bool {
+        let is_unknown = place::is_unknown(&self.db);
+        if is_unknown {
             self.state.send_replace(State::Failed);
         }
+        is_unknown
     }
 
     /// Runs a function that waits for the disk or uses a processor for long. `held` is free when

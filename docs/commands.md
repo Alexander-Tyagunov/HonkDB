@@ -144,7 +144,8 @@ first, because no other program can use the database until the command ends.
 
 Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either. After each
 of them, parts of removed values can remain in the file until you run `lobster upgrade`. Then make a new backup and check it with
-`lobster check`, and then delete the older copies, including the `.before-upgrade` file and older backups: see [Erase data for ever](after-purge.md).
+`lobster check`, and then delete the older copies, including the `.before-upgrade` file and older backups. But keep a
+damaged file, also one that is now `.before-restore`, while newer data can be only in it: see [Erase data for ever](after-purge.md).
 
 ## Files in records
 

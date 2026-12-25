@@ -50,7 +50,8 @@ New in the server, see [the API](docs/api/README.md):
   field stays. An undo that fails because of a new required field says that the schema changed.
 - The hint of `write_too_large` also names `lobster undo`, for an undo that needs more memory than the server has for it.
 - The answer to `purge` and `remove_history` has `note`. `lobster purge`, `lobster history --keep none` and "Delete for ever" in the app say the same: run
-  `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also the file `.before-upgrade`. The new page
+  `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also `.before-upgrade`. But keep a
+  damaged file, also one that is now `.before-restore`, while newer data can be only in it. The new page
   [After a purge or a deleted history](docs/after-purge.md) has the steps.
 - A new field, computed field or collection cannot have the name `True`, `NULL` or `Not` in any letter case, and a new link cannot have the name `old` or
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.
@@ -73,6 +74,11 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
   The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
+- **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
+
+New in the desktop app:
+
+- **Ask a query**: Tab fills in the first suggestion, and Escape closes the suggestions. A hint shows when Tab does that.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 
@@ -108,11 +114,16 @@ Corrected:
 - `lobster export` and the app put quotes around a CSV text that has a semicolon or a tab. Each CSV reader gives the same text as before.
 - An error that repeats a name or a value of the client has at most the first 200 bytes of it, and `…`.
 - A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.
+- A write that is refused because of another write, such as `409 record_changed`, gets its answer after the other write is saved. Before, a client that
+  read the record at once could still find the old value and be refused again.
 - One token can use at most half of the memory for answers that the tokens without the role `admin` share, and an agent uses less of it. For this, a
   server with less than 384 MiB keeps 48 MiB for answers, and a query there has less memory: with 256 MiB, about 6 MiB in place of 10 MiB.
 - One token can use at most half of the memory for complete requests too. A server with less than 512 MiB of memory therefore takes requests of
   1 MiB with 120,000 values, in place of 4 MiB with 200,000. `request_bytes` in `/v1/info` has the number of the server. With 512 to 682 MiB, a query has less
   memory: with 512 MiB, about 24 MiB in place of 30 MiB.
+- When the disk fails at the end of a commit, the answer to a write is always `500 internal`, and the tool `write` says that the outcome is unknown.
+  `lobster mcp` then stops after this answer, as `lobster serve` does. Start LobsterDB again, and look at the data before you send the write again.
+  `507 disk_full` is only for a disk that is full before the commit, and then nothing is saved.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.

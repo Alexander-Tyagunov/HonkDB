@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use lobster_core::{Access, Database, Error, Params, QueryOptions, Snapshot, Zone};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -26,6 +26,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use self::answer::{MAX_ANSWER, short};
 use self::picture::{Answer, Read, Source};
@@ -35,11 +36,11 @@ pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
 
 use crate::changes::{self, Author, Changes};
 use crate::files::Place;
-use crate::lines::Unread;
+use crate::lines::{Stop, Unread};
 use crate::pool::Pool;
 use crate::serve::limits::Turn;
 use crate::serve::pictures::Room;
-use crate::serve::place::{Disk, full_disk};
+use crate::serve::place::{Disk, full_disk, is_unknown};
 use crate::token::{Role, Token};
 use crate::{describe, error_json, history, lines, log, values, visible};
 
@@ -56,6 +57,12 @@ const MAX_CALLS: usize = 4;
 /// queries are a smaller limit.
 pub const MAX_WAITING: usize = 32;
 const CANCELLED: &str = "the client cancelled this call";
+const UNKNOWN: &str = "the disk failed, so the outcome of this write is unknown. LobsterDB stops \
+                       now. Look at the data before you try again, but only after LobsterDB was \
+                       started again";
+/// For all calls but a write. After a failed commit, they would read the data from before it.
+const STOPPED: &str = "the disk failed, so LobsterDB stops now. It has to be started again before \
+                       anybody can read the data";
 
 #[derive(Clone)]
 pub struct Server {
@@ -75,6 +82,8 @@ pub struct Server {
     pub schema_turn: Turn,
     /// Only for the standard input. Over HTTP, a [`Room`] has the memory.
     pub unread: Unread,
+    /// Set when the outcome of a commit is unknown. Over HTTP, the state of the server also ends it.
+    pub stop: Stop,
 }
 
 /// The memory for the largest picture that a tool returns.
@@ -145,12 +154,26 @@ struct FileArgs {
     from: Option<usize>,
 }
 
-/// Serves the database until the client closes the connection.
+/// Serves the database on the standard input and output, see [`run_on`].
 pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Access>) -> Result<()> {
+    run_on(db, path, allow_writes, access, tokio::io::stdin(), tokio::io::stdout())
+}
+
+/// Serves the database until the client closes the connection, or until the outcome of a commit is
+/// unknown.
+pub fn run_on(
+    db: Database,
+    path: PathBuf,
+    allow_writes: bool,
+    access: Option<Access>,
+    input: impl AsyncRead + Send + Unpin + 'static,
+    output: impl AsyncWrite + Send + Unpin + 'static,
+) -> Result<()> {
     // A wrong role must not wait for the first call.
     db.read_as(access.as_ref())?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
+    let stop = Stop::default();
+    let result: Result<()> = runtime.block_on(async {
         let unread = Unread::default();
         let service = Server {
             db,
@@ -164,14 +187,24 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
             quota: Quota::new(MAX_WAITING),
             schema_turn: Turn::default(),
             unread: unread.clone(),
+            stop: stop.clone(),
         };
-        let (input, output, writer) =
-            lines::checked(tokio::io::stdin(), tokio::io::stdout(), unread);
+        let (input, output, writer) = lines::checked(input, output, unread, stop.clone());
         let service = service.serve((input, output)).await?;
         service.waiting().await?;
         writer.await?;
         Ok(())
-    })
+    });
+    if !stop.is_set() {
+        return result;
+    }
+    // A thread still waits for the next line of the client. Do not wait for it.
+    runtime.shutdown_background();
+    log::flush();
+    bail!(
+        "the disk failed during a commit, so LobsterDB stopped. Start it again before you look at \
+         the data"
+    )
 }
 
 impl Server {
@@ -262,7 +295,8 @@ impl Server {
                         true => Some(turn.wait().ok_or_else(|| Failure::tool(is_busy))?),
                         false => None,
                     };
-                    Ok(answer::saved(changes.save_as(&self.db, author, FORM)?))
+                    let saved = changes.save_as(&self.db, author, FORM);
+                    Ok(answer::saved(saved.map_err(|error| self.failed_write(error))?))
                 }
                 None => Err(Failure::UnknownTool),
             },
@@ -271,6 +305,19 @@ impl Server {
                 Ok(visible::json(request.answer_as(&view()?, FORM, is_owner)?))
             }
             _ => Err(Failure::UnknownTool),
+        }
+    }
+
+    /// The error of a write. Only the store knows if the write can be there after a new start.
+    fn failed_write(&self, error: Error) -> Failure {
+        match error {
+            Error::Store(error) if is_unknown(&self.db) => {
+                log::error(&error.to_string());
+                // Before the client has the answer, so that no later call reads the data.
+                self.stop.set();
+                Failure::tool(UNKNOWN)
+            }
+            error => error.into(),
         }
     }
 }
@@ -472,7 +519,12 @@ impl ServerHandler for Server {
                 call.await
             }
         };
-        match result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))? {
+        let result =
+            result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))?;
+        if !is_write && self.stop.is_set() {
+            return Ok(Failure::tool(STOPPED).into_result().into());
+        }
+        match result {
             Ok(Answer::Text(text)) => {
                 Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
             }

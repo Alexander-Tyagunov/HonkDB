@@ -77,8 +77,19 @@ LobsterDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
 ## When a file is damaged
 
 `lobster check shop.lobster` reads the complete file and says what is wrong. When it finds damage, use the last good
-copy, and check your disk. To save newer data, first try `lobster export shop.lobster orders --output orders.jsonl` for each
-collection: a collection without damage can still be read.
+copy, and check your disk. To save newer data, first try `lobster export shop.lobster orders --output orders.jsonl`
+for each collection: a collection without damage can still be read.
 
-A damaged file can refuse `lobster purge`. Then nothing was purged. If you must erase the data, purge it in the good copy, and also delete the
-damaged file and all backups that have it: see [saved answers](format.md#saved-answers) and [After a purge or a deleted history](after-purge.md).
+### Erase a record when the file is damaged
+
+A damaged file can refuse `lobster purge`. Then nothing was purged. **Delete nothing yet**, because newer data can be
+only in the damaged file.
+
+- Restore the last good copy under a new name, and purge the record there. Then follow
+  [After a purge or a deleted history](after-purge.md) up to the check of the new backup. Do not do its last step yet,
+  which deletes the older copies.
+- Keep the damaged file until somebody has checked the new database for some days. Keep it encrypted and locked away.
+
+The damaged file and older backups still have the record. [Saved answers](format.md#saved-answers) says when you can
+delete them, and which other files have it. [Erase a record from a damaged file](erase.md) has all steps in their order,
+with the commands.

@@ -228,6 +228,28 @@ fn a_number_in_a_query_becomes_the_nearest_float() {
 }
 
 #[test]
+fn a_sum_adds_the_floats_in_the_order_of_the_records() {
+    let values: Vec<f64> = random()
+        .map(|bits| ((bits >> 11) as f64 / (1_u64 << 53) as f64 - 0.5) * 1e6)
+        .take(500)
+        .collect();
+    let test = TestDb::new("float-sum-order");
+    let mut w = test.db.write().unwrap();
+    w.create_collection("parts", vec![Field::new("n", Type::Float)]).unwrap();
+    for v in &values {
+        w.insert_json("parts", &object(&format!(r#"{{"n":{v}}}"#))).unwrap();
+    }
+    w.commit().unwrap();
+    let sum = values.iter().copied().reduce(|sum, v| sum + v).unwrap();
+    let wanted = [sum, sum / 500.0].map(f64::to_bits);
+    let found = ids(&test, "parts | agg s = sum(n), a = avg(n)", Params::default());
+    assert_eq!([&found[0], &found[1]].map(|v| float(v).to_bits()), wanted);
+    let query = "parts | group g = id > 0 | agg s = sum(n), a = avg(n)";
+    let found = ids(&test, query, Params::default());
+    assert_eq!([&found[1], &found[2]].map(|v| float(v).to_bits()), wanted);
+}
+
+#[test]
 fn a_sum_that_is_too_large_is_an_error() {
     let test = TestDb::new("float-sums");
     let mut w = test.db.write().unwrap();

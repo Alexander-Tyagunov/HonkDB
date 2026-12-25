@@ -193,6 +193,14 @@ Over a limit of calls, the answer is an error that says so, and nothing runs.
   you send it again, read the records, or `history` if the client has this tool. Without that, the same change can be
   there two times.
 
+### When the disk fails
+
+When the disk fails at the end of a write, nobody knows if the write was saved. The answer says that the outcome is unknown,
+and then `lobster mcp` and `lobster serve` stop. Start LobsterDB again, look at the data, and only then decide if you send
+the write again. Before the new start, nobody can read the data.
+
+### Files and many records
+
 A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
 of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a
 request can have 4 MiB, or 1 MiB when the server has less than 512 MiB of memory. `request_bytes` in `/v1/info` has the number.
