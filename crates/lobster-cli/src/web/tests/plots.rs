@@ -213,6 +213,32 @@ async fn incomplete_months_and_values_of_single_records_are_marked() {
     assert!(warning.contains("the exact value of a single record: "), "{warning}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn one_person_has_a_limit_for_plots_at_one_time() {
+    let web = Web::start_of(program(), fill).await;
+    let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
+    // The connections of the sign-in end.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let body = draw(&settings("bars"));
+    let query = json!({ "query": "sales | group state | agg n = count()", "max_rows": 1000 });
+    web.delay.store(500, Ordering::Relaxed);
+    let plot = |person| web.call(person, "/api/plot", &body);
+    // The automatic charts of a page are some queries at one time. They are no plots, so they go on.
+    let chart = || web.call(&bo, "/api/query", &query);
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::join!(plot(&bo), plot(&anna), chart(), chart(), chart(), chart())
+    };
+    let four = async { tokio::join!(plot(&bo), plot(&bo), plot(&bo), plot(&bo)) };
+    let ((a, b, c, d), (fifth, other, e, f, g, h)) = tokio::join!(four, late);
+    for answer in [a, b, c, d, other, e, f, g, h] {
+        assert_eq!(answer.status, 200, "{}", answer.body);
+    }
+    assert_eq!(fifth.status, 409, "{}", fifth.body);
+    web.delay.store(0, Ordering::Relaxed);
+    assert_eq!(plot(&bo).await.status, 200, "the places are free again");
+}
+
 /// A person reads what is in a file before the export, so it never has other numbers.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_with_other_numbers_than_the_window_is_refused() {

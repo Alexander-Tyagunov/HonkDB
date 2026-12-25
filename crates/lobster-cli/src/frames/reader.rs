@@ -6,11 +6,9 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use hyper::StatusCode;
-use hyper::body::Bytes;
 use lobster_core::{Date, QueryResult, Zone};
 use lobster_plot::MAX_ROWS;
 use serde::Deserialize;
@@ -18,12 +16,13 @@ use serde::de::IgnoredAny;
 use serde_json::Value as Json;
 
 use crate::names;
+use crate::web::builds::{Place, Reading};
 use crate::web::files::Schema;
 use crate::web::identity::Server;
-use crate::web::memory::Memory;
 use crate::web::plot_data::{self, Ask, Rows};
+use crate::web::route::Reply;
 use crate::web::secret::ServerToken;
-use crate::web::upstream::{Call, Upstream};
+use crate::web::upstream::{Answer, Call, Upstream};
 
 /// The requests of the frames.
 #[derive(Clone, Copy)]
@@ -77,24 +76,20 @@ type MayGo = Box<dyn Fn() -> bool + Send + Sync>;
 pub struct Reader {
     to: Upstream,
     token: ServerToken,
-    memory: Arc<Memory>,
+    reading: Reading,
     may_go: MayGo,
 }
 
 impl Reader {
     /// `may_go` runs directly before each request. When it returns `false`, nothing goes out.
-    pub fn new(
-        socket: &Path,
-        token: ServerToken,
-        memory: Arc<Memory>,
-        may_go: MayGo,
-    ) -> Result<Self> {
+    pub fn new(socket: &Path, token: ServerToken, reading: Reading, may_go: MayGo) -> Result<Self> {
         let to = Upstream::new(Server::socket(socket.to_owned())?);
-        Ok(Self { to, token, memory, may_go })
+        Ok(Self { to, token, reading, may_go })
     }
 
-    async fn send(&self, read: Read, body: &[u8]) -> Result<Bytes, Trouble> {
-        let sent = self.to.send(read.call(), &self.token, body, &self.memory, &*self.may_go).await;
+    async fn send(&self, read: Read, body: &[u8]) -> Result<Answer, Trouble> {
+        let sent =
+            self.to.send(read.call(), &self.token, body, &self.reading.memory, &*self.may_go).await;
         let answer = match sent {
             Ok(Some(answer)) => answer,
             Ok(None) => return Err(Trouble::Refused(anyhow!("the frame changed or stopped"))),
@@ -102,7 +97,7 @@ impl Reader {
             Err(error) => return Err(Trouble::Refused(error)),
         };
         match answer.status {
-            StatusCode::OK => Ok(answer.body),
+            StatusCode::OK => Ok(answer),
             status @ (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE) => {
                 Err(Trouble::Later(anyhow!("the database server is busy ({status})")))
             }
@@ -118,16 +113,28 @@ impl Reader {
     pub async fn rights(&self) -> Result<Told, Trouble> {
         let info = self.send(Read::Info, b"").await?;
         let schema = self.send(Read::Schema, b"").await?;
-        rights(&info, &schema).map_err(Trouble::Refused)
+        rights(&info.body, &schema.body).map_err(Trouble::Refused)
+    }
+
+    /// The place of the rows, for the work on them.
+    pub async fn place(&self) -> Result<Place, Trouble> {
+        self.reading.place().await.map_err(busy)
     }
 
     /// Runs a query. An answer that is cut off has `truncated` in its numbers.
     pub async fn rows(&self, query: &str, zone: Zone, most: usize) -> Result<QueryResult, Trouble> {
         let body = plot_data::body(query, most);
+        self.reading.pause();
         let answer = self.send(Read::Query, body.as_bytes()).await?;
-        let rows = serde_json::from_slice::<Rows>(&answer).map_err(anyhow::Error::from);
+        self.reading.open().await.map_err(busy)?;
+        let rows = serde_json::from_slice::<Rows>(&answer.body).map_err(anyhow::Error::from);
         rows.and_then(|rows| rows.result(zone)).map_err(Trouble::Refused)
     }
+}
+
+/// The error of [`Reading`] is an answer of the web app.
+fn busy(_: Reply) -> Trouble {
+    Trouble::Later(anyhow!("this program is busy"))
 }
 
 impl Ask for Reader {

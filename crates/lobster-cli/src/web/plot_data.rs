@@ -117,6 +117,8 @@ impl Known {
             let (Err(error), Some(first)) = (&shape, &first) else {
                 return Ok((query, shape?));
             };
+            // The next query gives the place of these rows back.
+            drop(answer);
             let after = self.rows(ask, first).await?;
             let is_same = before.as_ref().is_some_and(|before| before.rows == after.rows);
             if is_same || tries == TRIES {

@@ -13,17 +13,32 @@ const MAX_FILE_NAME: usize = 60;
 /// Windows opens a device for these names.
 const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
 
-/// Signs that nobody sees and that change the direction of a text. With them, a name can look like
-/// another one, or change the text near it.
-pub(crate) fn is_turn(c: char) -> bool {
-    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+/// Signs that nobody sees and that no name needs. Some of them change the direction of a text, so a
+/// name can look like another one, or change the text near it.
+pub(crate) fn is_dropped(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}')
+        || matches!(c, '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
-/// The name without signs that turn a text, and with at most [`MAX_NAME`] characters. A name that lost
-/// its end has `…` there.
+/// Signs that nobody sees. Some scripts and emoji need the ones that [`is_dropped`] does not have.
+fn is_hidden(c: char) -> bool {
+    is_dropped(c)
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}')
+        || matches!(c, '\u{180b}'..='\u{180f}' | '\u{200c}' | '\u{200d}' | '\u{2060}'..='\u{206f}')
+        || matches!(c, '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}')
+        || matches!(c, '\u{e0000}'..='\u{e0fff}')
+}
+
+/// What a person sees of a name. Two names with the same one look equal.
+pub(crate) fn seen(name: &str) -> String {
+    name.chars().filter(|c| !is_hidden(*c)).collect()
+}
+
+/// The name without invisible signs that no script needs, and with at most [`MAX_NAME`] characters. A
+/// name that lost its end has `…` there.
 pub fn short_name(name: &str) -> String {
-    let short = cut(name.chars().filter(|c| !is_turn(*c)), MAX_NAME);
-    if short.is_empty() && !name.is_empty() { "Empty text".to_owned() } else { short }
+    let short = cut(name.chars().filter(|c| !is_dropped(*c)), MAX_NAME);
+    if !name.is_empty() && short.chars().all(is_hidden) { "Empty text".to_owned() } else { short }
 }
 
 fn cut(mut text: impl Iterator<Item = char>, most: usize) -> String {
@@ -40,17 +55,17 @@ pub(crate) fn with_end(name: &str, end: &str) -> String {
     cut(name.chars(), MAX_NAME.saturating_sub(end.chars().count())) + end
 }
 
-/// Makes the names of one axis short. Different names that become equal get a number, so that they
+/// Makes the names of one axis short. Different names that look equal then get a number, so that they
 /// stay different for a person. A name with `false` is a text of this program and keeps its words.
 pub(crate) fn shorten<'a>(names: impl Iterator<Item = (&'a mut String, bool)>) {
     let mut names: Vec<_> = names.collect();
-    // Each short name with the first of its whole names.
+    // What a person sees of each short name, with the first of its whole names.
     let mut wholes: HashMap<String, String> = HashMap::new();
     let mut equal: HashSet<String> = HashSet::new();
     for (name, _) in &mut names {
         let short = short_name(name);
         let whole = std::mem::replace(*name, short.clone());
-        match wholes.entry(short) {
+        match wholes.entry(seen(&short)) {
             Entry::Vacant(place) => {
                 place.insert(whole);
             }
@@ -64,15 +79,16 @@ pub(crate) fn shorten<'a>(names: impl Iterator<Item = (&'a mut String, bool)>) {
     // Names with the same start count together, so no number is tried two times.
     let mut numbers: HashMap<String, usize> = HashMap::new();
     for (name, is_real) in names {
-        if !is_real || !equal.contains(name) {
+        let look = seen(name);
+        if !is_real || !equal.contains(&look) {
             continue;
         }
-        let start = name.chars().take(MAX_NAME - FOR_NUMBER).collect();
+        let start = look.chars().take(MAX_NAME - FOR_NUMBER).collect();
         let number = numbers.entry(start).or_default();
         loop {
             *number += 1;
             let label = with_end(name, &format!(" ({number})"));
-            if taken.insert(label.clone()) {
+            if taken.insert(seen(&label)) {
                 *name = label;
                 break;
             }
@@ -125,6 +141,25 @@ mod tests {
         // A number that a real name has already is not free, and equal names were equal before.
         assert_eq!(shortened(&["a", "\u{200e}a", "a (1)"]), ["a (2)", "a (3)", "a (1)"]);
         assert_eq!(shortened(&["a", "a"]), ["a", "a"]);
+    }
+
+    #[test]
+    fn names_that_look_equal_stay_different() {
+        assert_eq!(shortened(&["paid", "pa\u{200b}id\u{feff}"]), ["paid (1)", "paid (2)"]);
+        // These signs stay in the text, because a script or an emoji can need them.
+        for sign in ["\u{200c}", "\u{200d}", "\u{2060}", "\u{ad}", "\u{fe0f}"] {
+            let names = shortened(&["paid", &format!("pa{sign}id"), "sent"]);
+            assert_eq!(
+                names,
+                ["paid (1)".to_owned(), format!("pa{sign}id (2)"), "sent".to_owned()]
+            );
+            // A name can also look like one with a number.
+            let names = shortened(&["a", &format!("{sign}a"), &format!("a{sign} (1)")]);
+            assert_eq!(names[..2], ["a (2)".to_owned(), format!("{sign}a (3)")]);
+        }
+        let family = "\u{1f468}\u{200d}\u{1f469}";
+        assert_eq!(shortened(&[family, "\u{1f468}"]), [family, "\u{1f468}"]);
+        assert_eq!(short_name("\u{200d}\u{200c}"), "Empty text");
     }
 
     #[test]

@@ -342,7 +342,8 @@ impl App {
         let next = found.next.max(Duration::from_secs(1)).as_secs();
         let (drawn, number) = (Arc::clone(&found.drawn), found.number);
         let work = move || drawn.answer(size, number, next).map_err(|_| refused());
-        let built = self.builds.run(&self.memory, found.drawn.most(), work).await?;
+        let place = self.builds.place(&self.memory, found.drawn.most()).await?;
+        let built = place.run(work).await?;
         // The query and the place in the memory can take some time.
         if self.definition(id).is_none_or(|now| now.version != definition.version) {
             return Err(refused());

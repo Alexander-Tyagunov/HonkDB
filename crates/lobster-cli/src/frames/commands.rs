@@ -15,6 +15,7 @@ use super::prepared::{Prepared, Shows};
 use super::reader::{Reader, Rights, Told, Trouble};
 use super::results::is_shorter;
 use crate::term::{line, one_line};
+use crate::web::builds::{Builds, Reading};
 use crate::web::memory::Memory;
 use crate::web::plot_form::Of;
 use crate::web::secret::ServerToken;
@@ -248,8 +249,8 @@ fn read(
     is_rounded: bool,
 ) -> Result<(Told, Finished)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let memory = Arc::new(Memory::new(MEMORY));
-    let reader = Reader::new(socket, token, memory, Box::new(|| true))?;
+    let reading = Reading::new(&Arc::new(Builds::new()), &Arc::new(Memory::new(MEMORY)));
+    let reader = Reader::new(socket, token, reading, Box::new(|| true))?;
     let work = async {
         let told = reader.rights().await?;
         let finished = Finished::read(&reader, &told.schema, title, shows, is_rounded).await?;

@@ -26,7 +26,7 @@ use super::definition::{Definition, Folder, Id};
 use super::drawn::{Drawn, Finished};
 use super::reader::{Reader, Rights, Told, Trouble};
 use crate::log;
-use crate::web::builds::{Builds, MOST};
+use crate::web::builds::{Builds, Reading};
 use crate::web::memory::Memory;
 
 /// The time between two checks of a token.
@@ -227,8 +227,8 @@ impl Results {
         let finished = Finished::read(&reader, &told.schema, title, shows, *is_rounded).await?;
         // The memory for the work stays taken until it ends.
         let work = move |_held| finished.store();
-        let drawn = self.builds.work(&self.memory, MOST, work).await;
-        Ok((told, drawn.map_err(|_| Trouble::Later(anyhow!("this program is busy")))??))
+        let drawn = reader.place().await?.work(work).await;
+        Ok((told, drawn.map_err(|_| Trouble::Later(anyhow!("the work on a result stopped")))??))
     }
 
     /// Nothing goes to the server for a frame that stopped or changed in the meantime.
@@ -236,8 +236,8 @@ impl Results {
         let token = self.folder.token(id).map_err(Trouble::Refused)?;
         let (folder, own, version) = (self.folder.clone(), id.clone(), definition.version);
         let may_go = Box::new(move || is_version(&folder, &own, version));
-        Reader::new(&definition.socket, token, Arc::clone(&self.memory), may_go)
-            .map_err(Trouble::Refused)
+        let reading = Reading::new(&self.builds, &self.memory);
+        Reader::new(&definition.socket, token, reading, may_go).map_err(Trouble::Refused)
     }
 
     fn is_current(&self, id: &Id, definition: &Definition) -> bool {

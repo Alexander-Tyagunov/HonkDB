@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
 use super::api::{App, From, JSON, broken, defect, not_valid, object};
-use super::builds::{self, MOST};
+use super::builds::{self, MOST, Reading};
 use super::files::Schema;
 use super::people::Work;
 use super::plot_data::{self, Ask, Failed, Known, Rows, Viewer};
@@ -95,6 +95,7 @@ impl Drawing {
 struct Asker<'a> {
     app: &'a App,
     from: &'a From,
+    reading: Reading,
 }
 
 impl Ask for Asker<'_> {
@@ -102,65 +103,71 @@ impl Ask for Asker<'_> {
 
     async fn ask(&self, query: &str, zone: Zone) -> Step<QueryResult> {
         let body = plot_data::body(query, MAX_ROWS);
-        let answer: Rows = self.app.read(Call::Query, self.from, body.as_bytes()).await?;
-        answer.result(zone).map_err(|error| defect(&error))
+        self.reading.pause();
+        let reply = self.app.call(Call::Query, self.from, body.as_bytes()).await?;
+        self.reading.open().await?;
+        open::<Rows>(&reply)?.result(zone).map_err(|error| defect(&error))
     }
 }
 
 impl App {
     pub async fn plot(&self, from: &From, body: &[u8]) -> Step<Reply> {
         let job: Job = serde_json::from_value(object(body)?).map_err(|_| not_valid())?;
+        let ask = Asker { app: self, from, reading: Reading::new(&self.builds, &self.memory) };
         match job {
             Job::Draw(job) => {
-                let drawing = self.draw(from, job).await?;
-                self.build(from, None, move || Ok(drawing.answer())).await
+                let count = self.builds.draw(&from.signed.name)?;
+                let drawing = ask.draw(job).await?;
+                ask.build(count, move || Ok(drawing.answer())).await
             }
             Job::Files(Whole { of, plot, file, state, is_new }) => {
-                let export = self.builds.enter(&from.signed.name)?;
+                let count = self.builds.export(&from.signed.name)?;
                 let plot = plot.plot(of.into())?;
-                let known = self.known(from, &plot.source).await?;
-                let (_, shape) = self.shape(from, &plot, &known).await?.map_err(|e| refused(&e))?;
+                let known = ask.known(&plot.source).await?;
+                let (_, shape) =
+                    ask.shape(&plot, &known).await?.map_err(|error| refused(&error))?;
                 let chart = Chart { shape, zone: known.zone, is_solid: false };
                 let work = move || match file {
                     Some(file) if is_new => chart.renewed(file),
                     _ => chart.answer(file, state.as_deref()),
                 };
-                self.build(from, Some(export), work).await
+                ask.build(count, work).await
             }
             Job::Shown(mut shown) => {
-                let export = self.builds.enter(&from.signed.name)?;
+                let count = self.builds.export(&from.signed.name)?;
                 let zone = Zone::find(&shown.zone).map_err(|_| not_valid())?;
                 let (file, state, is_solid) = (shown.file, shown.state.take(), shown.is_solid);
                 let chart = Chart { shape: shown.shape()?, zone, is_solid };
                 let work = move || chart.answer(file, state.as_deref());
-                self.build(from, Some(export), work).await
+                ask.build(count, work).await
             }
         }
     }
+}
 
-    /// Makes an answer in its own place. An export counts until its work ends.
+impl Asker<'_> {
+    /// Makes an answer in the place of its rows. It counts for its person until the work ends.
     async fn build(
         &self,
-        from: &From,
-        export: Option<Work>,
+        count: Work,
         work: impl FnOnce() -> Step<Json> + Send + 'static,
     ) -> Step<Reply> {
         let work = move || {
-            let _export = export;
+            let _count = count;
             builds::json(&work()?, MOST).map_err(|error| refused(&error))
         };
-        let built = self.builds.run(&self.memory, MOST, work).await?;
+        let built = self.reading.place().await?.run(work).await?;
         // The work and the places for it can take some time.
-        if !self.is_still_signed(&from.headers, &from.signed) {
+        if !self.app.is_still_signed(&self.from.headers, &self.from.signed) {
             return Err(Reply::signed_out());
         }
         Ok(Reply { held: Some(built.held), ..Reply::new(StatusCode::OK, JSON, built.body) })
     }
 
-    async fn draw(&self, from: &From, job: Draw) -> Step<Drawing> {
+    async fn draw(&self, job: Draw) -> Step<Drawing> {
         let source: Source = job.of.into();
         let settings = job.plot.map(|plot| plot.plot(source.clone())).transpose()?;
-        let known = self.known(from, &source).await?;
+        let known = self.known(&source).await?;
         let fields = known.fields();
         let columns = lobster_plot::columns(&fields);
         let mut plot = settings.unwrap_or_else(|| lobster_plot::suggest(source, &fields));
@@ -174,37 +181,31 @@ impl App {
             };
             plot = found.change.apply(&plot, &columns);
         }
-        let made = self.shape(from, &plot, &known).await?;
+        let made = self.shape(&plot, &known).await?;
         let controls = lobster_plot::controls(&plot, &columns);
         Ok(Drawing { plot, controls, size: form::fit(job.size), made })
     }
 
     /// What this person can see of a source.
-    async fn known(&self, from: &From, source: &Source) -> Step<Known> {
-        let schema: Schema = self.read(Call::Schema, from, b"").await?;
-        Known::read(&Asker { app: self, from }, &schema, source).await.map_err(reply)
+    async fn known(&self, source: &Source) -> Step<Known> {
+        let schema: Schema = open(&self.app.call(Call::Schema, self.from, b"").await?)?;
+        Known::read(self, &schema, source).await.map_err(reply)
     }
 
     /// The query of a plot and its finished numbers, or the reason why there are none.
-    async fn shape(
-        &self,
-        from: &From,
-        plot: &Plot,
-        known: &Known,
-    ) -> Step<Result<(String, Shape), InputError>> {
-        match known.shape(&Asker { app: self, from }, plot, Viewer::Own).await {
+    async fn shape(&self, plot: &Plot, known: &Known) -> Step<Result<(String, Shape), InputError>> {
+        match known.shape(self, plot, Viewer::Own).await {
             Ok(done) => Ok(Ok(done)),
             Err(Failed::Refused(error)) => Ok(Err(error)),
             Err(failed) => Err(reply(failed)),
         }
     }
+}
 
-    /// The same request as `/api/query`, with the answer for this program.
-    async fn read<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
-        let reply = self.call(call, from, body).await?;
-        serde_json::from_slice(&reply.body)
-            .map_err(|_| broken("the database server answered in another form"))
-    }
+/// Opens an answer of the database server.
+fn open<T: DeserializeOwned>(reply: &Reply) -> Step<T> {
+    serde_json::from_slice(&reply.body)
+        .map_err(|_| broken("the database server answered in another form"))
 }
 
 fn reply(failed: Failed<Reply>) -> Reply {
