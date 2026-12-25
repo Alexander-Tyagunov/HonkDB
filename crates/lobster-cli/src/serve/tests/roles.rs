@@ -35,8 +35,7 @@ fn break_clerk(file: &Path) {
 /// A server with both roles, and the secrets of a client of each one.
 async fn start() -> (Server, [String; 2]) {
     let server = Server::start().await;
-    let (status, body) =
-        server.send(Role::Admin, "POST", "/v1/write", &roles().to_string()).await;
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &roles().to_string()).await;
     assert_eq!(status, 200, "{body}");
     let path = server.dir.join("shop.lobster");
     let secrets = [("anna", "clerk"), ("bert", "helper")]

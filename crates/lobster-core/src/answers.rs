@@ -284,8 +284,7 @@ impl Writer<'_> {
     ) -> Result<()> {
         // The word of the feature is in this commit at the latest, so an older program never sees them.
         let has_numbers = self.catalog.check_retired(true).is_ok();
-        answer.collections =
-            has_numbers.then(|| self.change.touched.iter().copied().collect());
+        answer.collections = has_numbers.then(|| self.change.touched.iter().copied().collect());
         if !answer.is_valid() {
             return Err(InputError::new("a write with a key has too many new records").into());
         }
