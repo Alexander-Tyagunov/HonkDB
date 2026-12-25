@@ -116,7 +116,7 @@ your page. When one of them is different, it saves nothing. It does not notice:
 - a new file with the same name, type and size,
 - a change that somebody saves at the same moment as you.
 
-When your database has a history, it keeps the earlier file.
+When your database has a history, it keeps the earlier file. An import that changes records cannot change their files.
 
 ### Import a file
 
