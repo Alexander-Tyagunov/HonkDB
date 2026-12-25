@@ -72,8 +72,31 @@ and all rules. `Edit` uses `expected`, which is still a
 - By default, the client never sends a write again. After a broken connection, a write can be saved or not, and the
   client has an error of its own for this. Look at the data before you send the write again. See
   [Send a write again safely](#send-a-write-again-safely).
+- **An error code that the client does not know** means "perhaps saved" after a write, an edit, an upload or a backup.
+  You get the same error as after a broken connection, and the client does not send the request again.
 - An answer over a limit of the client gives an error with the code `answer_too_large`. Ask for fewer rows or fields.
   After a write, it means that the write can be saved or not.
+
+## Add fields and replace files
+
+**The API marks `add_fields`, `schema_changes` and the `expected` of an upload as drafts**, so they can still change. An
+older server refuses `add_fields` and this `expected`, and saves nothing then.
+
+- `AddFields` adds fields to a collection that exists. **Do a dry run first.** It shows how many records get a
+  value, and if a role of the database can use the new field. When there is such a role, the server saves nothing
+  without `RolesCanUse(true)`. Set it only after the owner of the database agreed. The server cannot check this: it
+  accepts it from each token that can change the schema. See [Change a collection](../fields.md#change-a-collection).
+- `SecondLinks` in the result is a warning: a saved query with `has` must name the link now.
+- `SchemaChanges` in the answer of `Info` shows if the server has `add_fields`.
+- `UploadFileExpecting` with `ExpectFile` replaces only the file with the hash that you read. With `ExpectNoFile`, it
+  saves the file only when the field has none. Otherwise, you get an error, and nothing is saved.
+- The client compares each download with the SHA-256 that the server sends. When they are different, you get an error
+  and no file. An older server sends no hash, and then there is no check.
+- Keep a hash as private as the file.
+
+The guide has examples for
+[fields](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#add-a-field)
+and for [files](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#files).
 
 ## Send a write again safely
 
