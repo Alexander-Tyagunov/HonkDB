@@ -174,6 +174,9 @@ struct Info {
     request_check: IgnoredAny,
     load_create: IgnoredAny,
     load_refs: IgnoredAny,
+    /// It tells which changes of the structure the server knows, and gives no right.
+    #[serde(default)]
+    schema_changes: IgnoredAny,
     limits: IgnoredAny,
 }
 
@@ -299,7 +302,9 @@ fn rights(info: &[u8], schema: &[u8]) -> Result<Told> {
     }
     let rights = Rights { database_role: role.to_owned(), last_day: last_day.days() };
     let is_filtered = collections.iter().any(|part| part.is_filtered);
-    Ok(Told { rights, schema: serde_json::from_slice(schema)?, version, is_filtered })
+    // The checks above read all fields. A frame that does not use a field needs only its place there.
+    let schema = serde_json::from_slice::<Schema>(schema)?.without_unknown_types();
+    Ok(Told { rights, schema, version, is_filtered })
 }
 
 #[cfg(test)]
@@ -379,6 +384,25 @@ mod tests {
             change(&mut info, &mut schema);
             assert!(ask(&info, &schema).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_new_field_and_a_new_kind_of_change_do_not_end_a_frame() {
+        let (mut info, mut schema) = (info(), schema());
+        info["schema_changes"] = json!(["add_fields"]);
+        let mut late = schema["collections"][0]["fields"][0].clone();
+        (late["name"], late["type"]) = ("late".into(), "a type of tomorrow".into());
+        schema["collections"][0]["fields"].as_array_mut().unwrap().push(late.clone());
+        let computed = json!({ "name": "c", "type": "a type of tomorrow", "expression": "late" });
+        schema["collections"][0]["computed"] = json!([computed]);
+        let told = ask(&info, &schema).unwrap().schema;
+        assert_eq!(told.collections[0].fields.len(), 1);
+        assert!(told.collections[0].computed.is_empty() && told.catalog().is_ok());
+
+        // A field of this type that says more than this program knows is still an error.
+        late["writable_by_roles"] = json!(["sales"]);
+        schema["collections"][0]["fields"][1] = late;
+        assert!(ask(&info, &schema).is_err());
     }
 
     #[test]

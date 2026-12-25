@@ -26,6 +26,7 @@ use crate::web::ports::Ports;
 use crate::web::tests::dir::Dir;
 use crate::web::tests::{Answer, listen, new_dir, read, request};
 
+mod added;
 mod attacks;
 mod check;
 mod data;

@@ -159,6 +159,16 @@ impl Schema {
         self.caller.database_role.is_some()
     }
 
+    /// The schema without the fields that have a type this program does not know. Who needs one of them
+    /// then gets the error for a field that is not there.
+    pub fn without_unknown_types(mut self) -> Self {
+        for part in &mut self.collections {
+            part.fields.retain(|field| field.field().is_ok());
+            part.computed.retain(|field| type_of(&field.ty).is_ok());
+        }
+        self
+    }
+
     /// All that the person may see, without the expressions of computed fields.
     pub fn catalog(&self) -> Result<Catalog> {
         let mut catalog = Catalog::default();

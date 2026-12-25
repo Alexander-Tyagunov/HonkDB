@@ -1,6 +1,6 @@
 //! The numbers of a plot from the database server. The web app and the frames use it.
 
-use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
+use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Value, Zone};
 use lobster_plot::{Fields, LinkNames, Plot, Shape, Source, link_names};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -171,15 +171,20 @@ struct RowStats {
 impl Rows {
     pub fn result(self, zone: Zone) -> anyhow::Result<QueryResult> {
         anyhow::ensure!(self.columns.len() == self.types.len(), "a column has no type");
-        let types: Vec<Type> = self.types.iter().map(|ty| type_of(ty)).collect::<Result<_, _>>()?;
+        // Without a row, there is no value to read. Then a type that this program does not know is only
+        // a column that no plot can use.
+        let is_known = |ty: &String| !self.rows.is_empty() || type_of(ty).is_ok();
+        let known = self.columns.into_iter().zip(&self.types).filter(|(_, ty)| is_known(ty));
+        let columns = known.map(|(name, ty)| Ok(Column { name, ty: type_of(ty)? }));
+        let columns: Vec<Column> = columns.collect::<lobster_import::Result<_>>()?;
         let row = |row: &Vec<Json>| -> anyhow::Result<Vec<Value<'static>>> {
-            anyhow::ensure!(row.len() == types.len(), "a row has another number of values");
-            let value = |(json, ty)| Ok(Value::from_json(json, ty, zone)?.into_owned());
-            row.iter().zip(&types).map(value).collect()
+            anyhow::ensure!(row.len() == columns.len(), "a row has another number of values");
+            let cells = row.iter().zip(&columns);
+            cells
+                .map(|(cell, own)| Ok(Value::from_json(cell, &own.ty, zone)?.into_owned()))
+                .collect()
         };
         let rows = self.rows.iter().map(row).collect::<anyhow::Result<_>>()?;
-        let columns = self.columns.into_iter().zip(types);
-        let columns = columns.map(|(name, ty)| Column { name, ty }).collect();
         let stats = Stats { truncated: self.stats.truncated, ..Stats::default() };
         Ok(QueryResult { columns, rows, stats, versions: None })
     }

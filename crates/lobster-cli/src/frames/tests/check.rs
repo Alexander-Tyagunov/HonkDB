@@ -9,7 +9,7 @@ use crate::term::is_hidden;
 
 impl Frames {
     /// Runs the command. It waits for the server, so it cannot run on the threads of this test.
-    async fn tested(&self, id: &Id) -> anyhow::Result<String> {
+    pub(super) async fn tested(&self, id: &Id) -> anyhow::Result<String> {
         let (folder, id) = (self.folder.clone(), id.to_string());
         let work = move || commands::tested(&folder, &id).map(|lines| lines.join("\n"));
         tokio::task::spawn_blocking(work).await.unwrap()
@@ -21,7 +21,7 @@ impl Frames {
     }
 
     /// Each file in the folder of the frames, with its content and the time of its last change.
-    fn files(&self) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
+    pub(super) fn files(&self) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
         let entries = fs::read_dir(self.folder.path()).unwrap().map(|entry| entry.unwrap().path());
         // The socket has no content.
         entries
