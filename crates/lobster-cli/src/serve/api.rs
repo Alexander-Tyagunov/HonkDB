@@ -26,6 +26,7 @@ use super::guard::{Hosts, Logins};
 use super::limits::{Kind, Limits, MAX_RESPONSE};
 use super::load;
 use super::metrics::Metrics;
+use super::pictures::Room;
 use super::place::{self, Disk};
 use super::repeat;
 use super::request::{Ready, random_id};
@@ -34,6 +35,7 @@ use super::schema;
 use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
 use crate::history;
+use crate::lines::Unread;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
@@ -88,6 +90,7 @@ impl App {
             disk: disk.clone(),
             pool: limits.pool.clone(),
             quota: mcp::Quota::new(mcp::MAX_WAITING),
+            unread: Unread::default(),
         };
         // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
@@ -184,7 +187,7 @@ impl App {
         if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
             return self.export(ready, &user).await;
         }
-        let Ready { parts, body, held, file, load: lines, user, client, key } = ready;
+        let Ready { parts, body, held, file, load: lines, user, client, key, gone } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
@@ -353,11 +356,17 @@ impl App {
                     let message = format!("a message without its arguments can have {max} KiB");
                     return Err(Reply::error(Code::REQUEST_TOO_LARGE, &message));
                 }
+                let Some(token) = client.token.clone() else { return Err(Reply::crashed()) };
                 let mut request = Request::from_parts(parts, Full::new(rest));
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
                 request.extensions_mut().insert(places);
+                let room = Room::new(Arc::clone(&self), Arc::clone(&user), token, gone, memory);
+                request.extensions_mut().insert(room.clone());
                 let reply = self.mcp(request).await;
+                if let Some(memory) = room.memory() {
+                    return Ok(reply.memory(Memory::Has(memory)));
+                }
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.
                 if reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR) {
@@ -368,7 +377,7 @@ impl App {
                 // The work is done, so this is the last owner of the memory for the body.
                 let held = Arc::into_inner(held).flatten().filter(|_| is_write);
                 let has_enough = reply.body.len() <= AGENT_ANSWER;
-                Ok(match (memory.filter(|_| has_enough), held) {
+                Ok(match (room.small().filter(|_| has_enough), held) {
                     (Some(memory), _) => reply.memory(Memory::Has(memory)),
                     (None, Some(held)) => reply.memory(Memory::Saved(held)),
                     (None, None) => reply,

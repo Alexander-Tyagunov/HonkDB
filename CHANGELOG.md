@@ -29,6 +29,11 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
 
+New for agents, see [pictures](docs/mcp.md#pictures):
+
+- `read_file` returns a PNG, JPEG, GIF or WebP with one frame as an image, up to 3,500,000 bytes and 8000 x 8000 pixels. Before, a small one came in
+  base64 and a larger one gave an error. A picture with more than one frame gives an error now. All other files come as before.
+
 New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.
