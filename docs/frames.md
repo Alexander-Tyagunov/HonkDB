@@ -165,6 +165,11 @@ reader first. A website at `localhost` with a port does not have this problem.
 - **A new field of a collection is not in the frame**, because a frame shows only what you published. A computed field
   keeps the expression that it had then: when somebody changes it, the frame shows nothing until the old expression is back,
   or until you publish the new one with `lobster frames change`. A page that became empty needs a new load.
+- **A frame with a computed field reads all records of its collection at each reading**, also when a filter needs only a
+  few of them. It first makes the computed field from the kept expression, and then no index can help. With a large
+  collection, this can be slow. Two things help: save the value in a stored field, or make the plot from a query without
+  the name of a computed field. Such a query can have the condition itself, for example `bills | where status = "sent"`,
+  and it can use an index of `status`.
 - **Small groups are not shown.** At each reading, a group with fewer than 5 records goes into "Other" or is hidden. So
   is a total from which somebody can calculate a hidden group. A plot of points and the 3D view of single records show
   each record. The lowest and the highest value of a group are each from one record. The command warns you of both before
