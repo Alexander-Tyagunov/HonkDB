@@ -247,7 +247,8 @@ export class Records {
   async #edit(id) {
     const requests = this.#newPanel();
     if (!requests) return;
-    const mark = (this.shown = id ?? "new");
+    // Not the id: a late answer for the open record, such as the one of an upload, must not close the form.
+    const mark = (this.shown = {});
     const done = async (next, isSaved) => {
       this.#editor = null;
       if (isSaved) await this.go.changed();

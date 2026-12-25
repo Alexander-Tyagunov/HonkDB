@@ -36,7 +36,8 @@ async function signIn(name) {
 }
 
 const nameOf = async (page) => (await rows(page, "papers | select scan"))[0][0]?.name;
-const pictures = () => document.querySelectorAll(".workspace img").length;
+/** The page has pictures of its own too. */
+const pictures = () => document.querySelectorAll("img[src^='blob:']").length;
 
 /** The browser cannot load an address that the page gave back. */
 const isRevoked = (page) => page.run(() => new Promise((done) => {
@@ -246,6 +247,32 @@ test("WEB-09: the result of an upload behind the cover shows after the cover, an
   }
 });
 
+test("the end of an upload does not close a form that is open now", async () => {
+  const page = await signIn("anna");
+  await openPaper(page, "", "");
+  await select(page, ".file input", "mine.txt", "mine");
+  await page.wait(".question button");
+  await page.run(() => {
+    window.instead = (path, options) => {
+      if (path !== "/api/file-change") return null;
+      window.instead = null;
+      return new Promise((go) => addEventListener("answer", go, { once: true })).then(() => fetch(path, options));
+    };
+  });
+  await press(page, "Upload");
+  await page.click("#edit");
+  await page.wait("#field-title");
+  await page.type("#field-title", "my edit");
+  await page.run(() => dispatchEvent(new Event("answer")));
+  for (let i = 0; i < 200 && await nameOf(page) !== "mine.txt"; i++) await sleep(25);
+  assert.equal(await nameOf(page), "mine.txt");
+  await sleep(500);
+  assert.equal(await page.run(() => document.querySelector("#field-title")?.value), "my edit");
+  await page.click("#save");
+  await expect(page, () => /mine\.txt, 4 bytes/.test(document.querySelector(".file")?.textContent), true);
+  assert.deepEqual(await rows(page, "papers | select title"), [["my edit"]]);
+});
+
 test("WEB-09: an upload without an answer is named as perhaps saved", async () => {
   const page = await signIn("anna");
   await openPaper(page, "", "");
@@ -351,7 +378,7 @@ test("a collection with only json and file fields can add, change and delete", a
   await select(page, ".file input", "a.png", png());
   await page.wait(".question button");
   await press(page, "Upload");
-  await expect(page, () => /a\.png/.test(document.querySelector(".file")?.textContent), true);
+  await expect(page, () => document.activeElement.textContent, "Preview");
   await page.run(() => {
     window.writes = [];
     window.instead = (path, { body }) => void (path === "/api/write" && window.writes.push(JSON.parse(body).changes[0]));
