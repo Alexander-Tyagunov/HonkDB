@@ -129,6 +129,33 @@ test("the cover hides the charts, the numbers at the pointer and the window for 
   }
 });
 
+/** Starts to save a file, and holds it just before the window gets it. Returns what lets it go. */
+async function holdFile(page, kind) {
+  const held = [];
+  if (kind === "png") {
+    await page.run(() => {
+      const make = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, ...rest) {
+        make.call(this, (content) => (window.finish = () => done(content)), ...rest);
+      };
+    });
+  } else {
+    page.paused = ({ requestId }) => held.push(requestId);
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/plot", requestStage: "Response" }] });
+  }
+  await page.click(READY);
+  await until(() => held.length || page.run(() => Boolean(window.finish)), "a file");
+  return async () => {
+    if (kind === "png") {
+      await page.run(() => window.finish());
+      return;
+    }
+    // The browser can forget a request that the page stopped.
+    await page.send("Fetch.continueRequest", { requestId: held[0] }).catch(() => {});
+    await page.send("Fetch.disable");
+  };
+}
+
 test("a file that is ready behind the cover waits for the person", async () => {
   // The server makes the drawing, and the page paints the picture itself.
   for (const kind of ["svg", "png"]) {
@@ -138,28 +165,10 @@ test("a file that is ready behind the cover waits for the person", async () => {
       await page.click(button);
       await page.wait(READY);
       await page.click(`.share [data-name="${kind}"]`);
-      const held = [];
-      page.paused = ({ requestId }) => held.push(requestId);
-      if (kind === "svg") {
-        await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/plot", requestStage: "Response" }] });
-      } else {
-        await page.run(() => {
-          const make = HTMLCanvasElement.prototype.toBlob;
-          HTMLCanvasElement.prototype.toBlob = function (done, ...rest) {
-            make.call(this, (content) => (window.finish = () => done(content)), ...rest);
-          };
-        });
-      }
-      await page.click(READY);
-      await until(() => held.length || page.run(() => Boolean(window.finish)), "a file");
+      const finish = await holdFile(page, kind);
       await turn(page, "hidden");
       await covered(page);
-      if (kind === "svg") {
-        await page.send("Fetch.continueRequest", { requestId: held[0] });
-        await page.send("Fetch.disable");
-      } else {
-        await page.run(() => window.finish());
-      }
+      await finish();
       await sleep(300);
       assert.equal(await page.run(() => window.files.length), 0, kind);
       await hidesCharts(page);
@@ -174,6 +183,46 @@ test("a file that is ready behind the cover waits for the person", async () => {
         assert.deepEqual(await page.run(remains), nothing, kind);
       }
       assert.deepEqual(page.console, []);
+      await page.close();
+      pages.delete(page);
+    }
+  }
+});
+
+test("Cancel and Escape stop an export before the next picture of the browser", async () => {
+  for (const [name, open] of Object.entries(screens)) {
+    for (const [kind, way] of [["png", "Cancel"], ["png", "Escape"], ["html", "Cancel"], ["html", "Escape"], ["csv", "Cancel"]]) {
+      const page = await signIn();
+      const [button] = await open(page);
+      await page.click(button);
+      await page.wait(READY);
+      await page.click(`.share [data-name="${kind}"]`);
+      const finish = await holdFile(page, kind);
+      // The test looks in the same call, so the event of the closed window did not come yet.
+      await page.run(() => {
+        const dialog = document.querySelector(".share");
+        const look = () => (window.left = [document.querySelectorAll("dialog").length, dialog.childElementCount]);
+        const cancel = [...dialog.querySelectorAll("button")].find((one) => one.textContent === "Cancel");
+        cancel.id = "cancel";
+        cancel.addEventListener("click", look);
+        dialog.addEventListener("cancel", look);
+      });
+      if (way === "Cancel") await page.click("#cancel");
+      else {
+        for (const type of ["keyDown", "keyUp"]) {
+          await page.send("Input.dispatchKeyEvent", { type, key: way, code: way, windowsVirtualKeyCode: 27 });
+        }
+      }
+      const about = `${name}, ${kind}, ${way}`;
+      assert.deepEqual(await page.run(() => window.left), [0, 0], about);
+      // The next export of the same chart does not save the file of the one before.
+      await page.click(button);
+      await finish();
+      await page.wait(READY);
+      await sleep(300);
+      assert.deepEqual(await page.run(() => [window.files.length, window.addresses.size]), [0, 0], about);
+      assert.equal(await page.run(() => document.querySelectorAll(".share").length), 1, about);
+      assert.deepEqual(page.console, [], about);
       await page.close();
       pages.delete(page);
     }
