@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lobster_core::{Database, Field, InputError, QueryOptions, Type, Value};
+use lobster_core::{Column, Database, Field, InputError, QueryOptions, Type, Value};
 use lobster_plot::{
     Area, Bars, Bucket, Fields, GroupKind, Kind, MAX_FILE, MAX_NAME, MAX_ROWS, Mark, Measure,
     Numbers, Order, Paint, Plot, Shape, Source, check, embed_code, file_name, first_query, page,
@@ -39,7 +39,6 @@ fn shop(name: &str, sales: &[Sale<'_>]) -> Shop {
         Field::new("status", Type::String),
         Field::new("total", Type::Decimal),
         Field::new("items", Type::Int),
-        Field::new("True", Type::Int),
     ];
     writer.create_collection("sales", fields).unwrap();
     for (placed, status, total, items) in sales {
@@ -272,7 +271,11 @@ fn a_wrong_or_partial_plot_is_an_error() {
 fn only_names_of_the_schema_go_into_a_query() {
     let shop = shop("names", &THREE_MONTHS);
     let snapshot = shop.db.read().unwrap();
-    let fields = Fields::of_collection(snapshot.catalog(), "sales").unwrap();
+    // A file from an earlier version can have a field with the name `True`.
+    let mut columns =
+        Fields::of_collection(snapshot.catalog(), "sales").unwrap().columns().to_vec();
+    columns.push(Column { name: "True".into(), ty: Type::Int });
+    let fields = Fields::of_query(snapshot.catalog(), columns);
     for name in ["status | take 1", "count()", "status, total", "$x", "", "status.x", "True"] {
         let plot = Plot { x: Some(name.into()), ..sales(Kind::Bars(Bars::Plain)) };
         assert!(check(&plot, &fields).is_err(), "{name}");
