@@ -37,6 +37,7 @@ mod expected;
 mod file;
 mod history;
 mod history_read;
+mod json_numbers;
 mod keys;
 mod links;
 mod money;

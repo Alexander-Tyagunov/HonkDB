@@ -56,6 +56,8 @@ export. The app has no web view, does not use the network and never executes the
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
   that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
   for the number of values and for the bytes.
+- A number in a `json` field has at most 1,000 digits and an exponent from -400 to 400. The server sends it back as it was written, and
+  some JSON readers fail or need much memory at a larger one.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
@@ -84,6 +86,8 @@ A client with a role can still learn this:
   the highest `id` plus one, and hidden records count too. From two of its own, it learns how many others made
   between them. An automatic number shows the same. A dry run shows neither of them for a new record.
 - About how much hidden data there is, from the time of a query.
+- About how large hidden records are, when a trigger changes them after a write of the client, also in a dry run. The limit for the work of one
+  write counts them too, so the client can try how much more work fits.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
 

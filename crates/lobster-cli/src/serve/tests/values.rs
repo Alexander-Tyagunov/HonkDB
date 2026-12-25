@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use lobster_core::QueryOptions;
 use serde_json::{Value as Json, json};
 
 use super::Server;
@@ -374,6 +375,58 @@ async fn a_number_in_a_json_field_keeps_its_text() {
         r#"{"changes":[{"op":"update","collection":"notes","id":"2","record":{"data": null}}]}"#;
     post("/v1/write", null).await;
     assert_eq!(read().await[0], "[null]");
+    server.stop().await;
+}
+
+/// The server sends the text of a number back, and some JSON readers cannot read each number.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_in_a_json_field_has_limits() {
+    let server = Server::start().await;
+    let fields = json!([{ "name": "data", "type": "json" }]);
+    let create = json!({ "op": "create_collection", "collection": "notes", "fields": fields });
+    let first = json!({ "op": "insert", "collection": "notes", "record": { "data": 1 } });
+    let body = json!({ "changes": [create, first] }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &body).await.0, 200);
+
+    let long = |digits: usize| format!("0.{}", "9".repeat(digits - 1));
+    let good = ["1e-400".to_owned(), "0e400".to_owned(), "0E+0000400".to_owned(), long(1000)];
+    let bad = [
+        "1e-401".to_owned(),
+        "0e401".to_owned(),
+        "1e-9999999999999999999999".to_owned(),
+        "0e9999999999999999999999".to_owned(),
+        "1e-999999999".to_owned(),
+        long(1001),
+    ];
+    for (numbers, is_good) in [(&good[..], true), (&bad[..], false)] {
+        for number in numbers {
+            let record = format!(r#""record":{{"data":{{"a":["\"",{number}]}}}}"#);
+            for change in [
+                format!(r#"{{"op":"insert","collection":"notes",{record}}}"#),
+                format!(r#"{{"op":"update","collection":"notes","id":"1",{record}}}"#),
+            ] {
+                let write = format!(r#"{{"changes":[{change}]}}"#);
+                let dry = format!(r#"{{"dry_run":true,"changes":[{change}]}}"#);
+                let load = format!("{{}}\n{change}\n");
+                for (path, body) in
+                    [("/v1/write", &dry), ("/v1/write", &write), ("/v1/load", &load)]
+                {
+                    let (status, answer) = server.send(Role::Write, "POST", path, body).await;
+                    assert_eq!(status, if is_good { 200 } else { 400 }, "{path} {number:.50}");
+                    assert!(is_good || answer.contains(r#""code":"invalid_value""#), "{answer}");
+                }
+                let call = format!(
+                    r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"write","arguments":{write}}}}}"#
+                );
+                let (_, answer) = server.send(Role::Write, "POST", "/mcp", &call).await;
+                assert_eq!(answer.contains(r#"\"committed\":true"#), is_good, "{answer:.500}");
+                assert!(is_good || answer.contains("invalid_value"), "{answer:.500}");
+            }
+        }
+    }
+    let count = server.db.query("notes | agg count()", &QueryOptions::default()).unwrap();
+    // One is there before, and each good number comes from two inserts and a load.
+    assert_eq!(count.rows[0][0].to_string(), "13");
     server.stop().await;
 }
 
