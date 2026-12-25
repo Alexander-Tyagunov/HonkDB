@@ -92,7 +92,7 @@ export const watch = (page) => page.run(() => {
   const { fetch } = window;
   window.fetch = (path, options) => {
     if (path.startsWith("/api/file")) window.asked.push(path);
-    return window.instead?.(path, options) ?? fetch(path, options);
+    return window.instead?.(path, options) || fetch(path, options);
   };
 });
 
