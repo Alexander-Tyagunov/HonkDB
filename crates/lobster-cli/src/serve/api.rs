@@ -36,7 +36,7 @@ use super::schema;
 use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
 use crate::history;
-use crate::lines::Unread;
+use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
@@ -97,6 +97,7 @@ impl App {
             quota: mcp::Quota::new(mcp::MAX_WAITING),
             schema_turn: Turn::default(),
             unread: Unread::default(),
+            stop: Stop::default(),
         };
         // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()

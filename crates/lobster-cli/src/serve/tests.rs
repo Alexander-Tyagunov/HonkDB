@@ -29,6 +29,7 @@ use crate::test_dir::TestDir;
 use crate::token::{self, Role, Tokens};
 
 mod contract;
+mod disk;
 mod documents;
 mod export;
 mod fields;
@@ -1098,6 +1099,8 @@ async fn reads_do_not_wait_for_a_scheduled_action() {
 struct Faults {
     write: AtomicBool,
     sync: AtomicBool,
+    /// Only the last page of a commit: the write after the next good sync.
+    last: AtomicBool,
 }
 
 /// A file whose writes and syncs fail on request, always with the same error.
@@ -1113,14 +1116,20 @@ impl BadDisk {
         if is_bad { Err(io::Error::new(self.kind, "bad disk")) } else { Ok(()) }
     }
 
-    /// A server with one record on such a disk.
-    async fn serve(kind: io::ErrorKind) -> (Server, Arc<Faults>) {
+    /// An empty database on such a disk.
+    fn create(kind: io::ErrorKind) -> (TestDir, Database, Arc<Faults>) {
         let dir = new_dir();
         let path = dir.join("shop.lobster");
         let file = File::options().read(true).write(true).create_new(true).open(path).unwrap();
         let faults = Arc::<Faults>::default();
         let disk = Self { file, kind, faults: Arc::clone(&faults) };
         let db = Database::create_in(Box::new(disk)).unwrap();
+        (dir, db, faults)
+    }
+
+    /// A server with one record on such a disk.
+    async fn serve(kind: io::ErrorKind) -> (Server, Arc<Faults>) {
+        let (dir, db, faults) = Self::create(kind);
         let server = Server::start_with(dir, db, None).await;
         assert_eq!(server.insert(Role::Write, "a").await.0, 200);
         (server, faults)
@@ -1142,7 +1151,11 @@ impl Storage for BadDisk {
     }
 
     fn sync(&self) -> io::Result<()> {
-        self.look(&self.faults.sync)
+        self.look(&self.faults.sync)?;
+        if self.faults.last.load(Ordering::SeqCst) {
+            self.faults.write.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
 }
 
@@ -1154,27 +1167,38 @@ fn writes(name: &str) -> [(&'static str, String); 3] {
     [("/v1/write", write.to_string()), ("/v1/load", load), ("/mcp", call)]
 }
 
+/// After each of these, nobody knows if the commit is on the disk.
+const UNKNOWN_FAULTS: [(&str, fn(&Faults) -> &AtomicBool); 2] =
+    [("sync", |faults| &faults.sync), ("last page", |faults| &faults.last)];
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_sync_stops_the_server() {
+async fn a_commit_with_an_unknown_outcome_stops_the_server() {
     use io::ErrorKind::{Other, QuotaExceeded, StorageFull};
+    let [write, load, call] = writes("b").map(|(path, body)| ("POST", path, body));
+    let file = ("PUT", "/v1/file?collection=papers&id=1&field=scan", "two".to_owned());
+    let all = [write, load, call, file];
     for kind in [Other, StorageFull, QuotaExceeded] {
-        for (path, body) in writes("b") {
-            let (server, faults) = BadDisk::serve(kind).await;
-            faults.sync.store(true, Ordering::SeqCst);
-            let (status, answer) = server.send(Role::Write, "POST", path, &body).await;
-            // The write can be there after a new start, so no answer can say that it is not.
-            let (expected, text) = match path {
-                "/mcp" => (200, "the outcome of this write is unknown"),
-                _ => (500, "\"internal\""),
-            };
-            assert_eq!(status, expected, "{kind} {path}: {answer}");
-            assert!(answer.contains(text), "{kind} {path}: {answer}");
-            for wrong in ["committed", "nothing was saved", "disk_full"] {
-                assert!(!answer.contains(wrong), "{kind} {path}: {answer}");
+        for (fault, flag) in UNKNOWN_FAULTS {
+            for (method, path, body) in &all {
+                let case = format!("{kind}, {fault}, {path}");
+                let (server, faults) = BadDisk::serve(kind).await;
+                add_paper(&server.db);
+                flag(&faults).store(true, Ordering::SeqCst);
+                let (status, answer) = server.send(Role::Write, method, path, body).await;
+                // The write can be there after a new start, so no answer can say that it is not.
+                let (expected, text) = match *path {
+                    "/mcp" => (200, "the outcome of this write is unknown"),
+                    _ => (500, "\"internal\""),
+                };
+                assert_eq!(status, expected, "{case}: {answer}");
+                assert!(answer.contains(text), "{case}: {answer}");
+                for wrong in ["committed", "nothing was saved", "disk_full"] {
+                    assert!(!answer.contains(wrong), "{case}: {answer}");
+                }
+                // It stops without a signal.
+                let state = timeout(Duration::from_secs(10), server.task).await;
+                assert_eq!(state.unwrap().unwrap(), State::Failed, "{case}");
             }
-            // It stops without a signal.
-            let state = timeout(Duration::from_secs(10), server.task).await;
-            assert_eq!(state.unwrap().unwrap(), State::Failed, "{kind} {path}");
         }
     }
 }
