@@ -50,7 +50,9 @@ function linkInput(schema, target, requests) {
     const { signal } = (request = new AbortController());
     const text = input.value.trim();
     const name = await schema.nameField(target).catch(() => null);
-    if (!text || /^\d+$/.test(text) || !name || signal.aborted) return;
+    // This comes first: the browser keeps the last text that a pattern fits, also after the end of the session.
+    if (requests.signal.aborted || signal.aborted) return;
+    if (!text || /^\d+$/.test(text) || !name) return;
     const query = `${target} | where lower(${name}) contains lower($text) | take 20 | select id, ${name}`;
     const answer = await requests.call("/api/query", { query, params: { text } }, signal).catch(() => null);
     if (answer) list.replaceChildren(...answer.rows.map(([value, label]) => make("option", { value, label })));
@@ -77,7 +79,7 @@ class Field {
     } else if (target) {
       [this.input, list] = linkInput(schema, target, requests);
     } else if (kind === "string" || kind === "json") {
-      this.input = make("textarea", { rows: 1, spellcheck: kind === "string" });
+      this.input = make("textarea", { rows: 1, spellcheck: kind === "string", autocomplete: "off" });
     } else {
       this.input = make("input", { type: kind === "date" ? "date" : "text", autocomplete: "off" });
       if (isNumber(field.type)) this.input.inputMode = "decimal";

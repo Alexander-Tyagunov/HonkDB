@@ -119,6 +119,81 @@ test("codes keep their zeros, and a wrong step stops the import", async () => {
   assert.equal(await page.run(() => document.querySelector(".import > .problem").hidden), true);
 });
 
+/** Selects a recipe. The page makes its file input only for the click, so the test answers that click. */
+const useRecipe = (page, text) => page.run((text) => {
+  const real = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function click() {
+    HTMLInputElement.prototype.click = real;
+    const data = new DataTransfer();
+    data.items.add(new File([text], "last.recipe"));
+    this.files = data.files;
+    this.dispatchEvent(new Event("change"));
+  };
+  document.querySelector("#recipe-use").click();
+}, text);
+
+test("a saved recipe gives the file of the next month the same steps", async () => {
+  const page = await signIn("anna");
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, isReady, true);
+  await change(page, "#add-step", "rename");
+  await change(page, "#step-0", "rename weight to grams");
+  await expect(page, isReady, true);
+  await page.run(() => {
+    const make = URL.createObjectURL;
+    // The rules of the page refuse to read the address of a download, so the test keeps its content.
+    URL.createObjectURL = (content) => {
+      window.recipe = content.text();
+      return make(content);
+    };
+    HTMLAnchorElement.prototype.click = function click() {
+      window.savedName = this.download;
+    };
+  });
+  await page.click("#recipe-save");
+  const recipe = await page.run(() => window.recipe);
+  assert.equal(await page.run(() => window.savedName), "parcels.recipe");
+  assert.match(recipe, /^rename weight to grams$/m);
+  assert.match(recipe, /^into parcels\n$/m);
+
+  await press(page, "Another file");
+  await page.run(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["code,weight\n0018,4\n0019,5\n"], "february.csv"));
+    document.querySelector(".drop").dispatchEvent(new DragEvent("drop", { dataTransfer, cancelable: true }));
+  });
+  await expect(page, () => document.querySelector("#into")?.value, "february");
+  await expect(page, isReady, true);
+  await useRecipe(page, recipe);
+  await expect(page, () => document.querySelector("#into")?.value, "parcels");
+  assert.equal(await page.run(() => document.querySelector("#step-0").value), "rename weight to grams");
+  assert.match(await page.text(".sheet-table"), /grams/);
+  assert.equal(await page.run(isReady), true);
+});
+
+test("WEB-15: a recipe that is wrong or for other tabs changes nothing", async () => {
+  const page = await signIn("anna");
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, isReady, true);
+  const problem = () => !document.querySelector(".import > .problem").hidden && document.querySelector(".import > .problem").textContent;
+  const cases = [
+    ['tab "parcels"\ninto lost\n\ntab "more"\ninto more\n', /other tabs\. Nothing changed/],
+    ["<img src=x onerror=window.attacked=1>\ninto parcels\n", /line 1|<img/],
+    ["", /./],
+    [`# ${"x".repeat(2 ** 20)}\ninto parcels\n`, /too large for a recipe/],
+  ];
+  for (const [text, expected] of cases) {
+    await page.run(() => (document.querySelector(".import > .problem").hidden = true));
+    await useRecipe(page, text);
+    await expect(page, () => !document.querySelector(".import > .problem").hidden, true);
+    assert.match(await page.run(problem), expected);
+    assert.equal(await page.run(() => document.querySelector("#into").value), "parcels");
+    assert.equal(await page.run(isReady), true);
+  }
+  assert.equal(await page.run(() => window.attacked), undefined);
+  assert.equal(await page.run(() => document.querySelectorAll(".import img").length), 0);
+});
+
 test("a person with a role sees what the import cannot do, and goes on without it", async () => {
   const page = await signIn("anna");
   // The server decides this from the role, so a changed answer is sufficient for the page.
@@ -167,7 +242,112 @@ test("a save without an answer says that the data can be there", async () => {
   await page.click("#import-save");
   await page.wait("#lost");
   assert.match(await page.text("#lost"), /The last change did not get an answer/);
-  assert.match(await page.text("#unanswered"), /The import of customers.csv/);
+  assert.match(await page.text("#unanswered"), /^One change had no answer yet/);
+});
+
+/** From now on, each request for the import waits for an answer that never comes. The test sees its act,
+ * and if the page closed its connection. */
+const holdImports = (page) => page.run(() => {
+  window.held = [];
+  const { fetch } = window;
+  window.fetch = async (path, options) => {
+    if (path !== "/api/import") return fetch(path, options);
+    const entry = { act: JSON.parse((await options.body.text()).split("\n")[0]).act, isOver: false };
+    window.held.push(entry);
+    return new Promise((_, fail) => {
+      const end = () => {
+        entry.isOver = true;
+        fail(options.signal.reason);
+      };
+      if (options.signal?.aborted) end();
+      else options.signal?.addEventListener("abort", end);
+    });
+  };
+});
+const held = () => window.held.map(({ act, isOver }) => `${act} ${isOver ? "over" : "runs"}`).join();
+const hasCancel = () => document.querySelector("#import-cancel")?.hidden === false;
+
+test("WEB-15: a person can cancel each step before the save, and go on", async () => {
+  const page = await signIn("anna");
+  await press(page, "Import a file");
+  await page.wait(".drop");
+  assert.equal(await page.run(hasCancel), false);
+  await page.run(() => (window.real = window.fetch));
+  await holdImports(page);
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, held, "look runs");
+  await page.click("#import-cancel");
+  await expect(page, held, "look over");
+  await expect(page, hasCancel, false);
+  assert.ok(await page.run(() => Boolean(document.querySelector(".drop"))), "another file can come");
+  assert.equal(await page.run(() => document.querySelector(".import > .problem").hidden), true);
+
+  // The preview after a change. Without it, nobody can check the import.
+  await page.run(() => (window.fetch = window.real));
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, isReady, true);
+  await holdImports(page);
+  await change(page, "#into", "boxes");
+  await expect(page, held, "look runs");
+  await page.click("#import-cancel");
+  await page.wait("#import-cancelled");
+  assert.equal(await page.run(held), "look over");
+  assert.equal(await page.run(isReady), false);
+  await page.run(() => (window.fetch = window.real));
+  await press(page, "Read the preview again");
+  await expect(page, isReady, true);
+  assert.equal(await page.run(() => document.querySelector("#into").value), "boxes");
+  assert.equal(await page.run(() => document.querySelector("#import-cancelled")), null);
+
+  await holdImports(page);
+  await page.click("#import-check");
+  await expect(page, held, "check runs");
+  await page.click("#import-cancel");
+  await expect(page, isReady, true);
+  assert.equal(await page.run(held), "check over");
+  assert.equal(await page.run(() => document.querySelectorAll("dialog").length), 0);
+});
+
+test("WEB-07, WEB-15: a newer step and the end of the screen stop a preview and a check", async () => {
+  const ways = {
+    "a newer change": [(page) => change(page, "#into", "boxes"), "over,look runs"],
+    "another file": [(page) => press(page, "Another file"), "over"],
+    "another screen": [(page) => press(page, "History"), "over"],
+    "a sign-out": [(page) => press(page, "Sign out"), "over"],
+    "the end of the session": [(page) => page.run(() => new BroadcastChannel("lobster-session").postMessage("ended")), "over"],
+  };
+  for (const [name, [leave, end]] of Object.entries(ways)) {
+    for (const act of ["look", "check"]) {
+      const page = await signIn("anna");
+      await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+      await expect(page, isReady, true);
+      await holdImports(page);
+      if (act === "look") await change(page, "#header", "1");
+      else await page.click("#import-check");
+      await expect(page, held, `${act} runs`);
+      await leave(page);
+      if (await page.run(() => Boolean(document.querySelector("#leave")))) await page.click("#leave footer button");
+      await expect(page, held, `${act} ${end}`);
+      assert.deepEqual(page.console, [], name);
+      await page.close();
+      pages.delete(page);
+    }
+  }
+});
+
+test("WEB-09: a save that went out has no Cancel, and the end of the session does not stop it", async () => {
+  const page = await signIn("anna");
+  await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");
+  await expect(page, isReady, true);
+  await page.click("#import-check");
+  await page.wait("#import-save");
+  await holdImports(page);
+  await page.click("#import-save");
+  await expect(page, held, "save runs");
+  assert.equal(await page.run(hasCancel), false);
+  await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+  await page.wait("#name");
+  assert.equal(await page.run(held), "save runs");
 });
 
 /** Opens the question before the save, and answers the save in place of the server. Without an answer, it
@@ -217,7 +397,7 @@ test("WEB-09: the end of a session during a save says that a part can be saved",
   await expect(page, () => window.saves, 1);
   await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
   await page.wait("#name");
-  assert.match(await page.text("#error"), /Perhaps saved: The import of customers.csv \(its save had no answer yet, so all or a part of it can be saved\)/);
+  assert.match(await page.text("#error"), /One change had no answer yet, so all or a part of it can be saved\./);
   assert.equal(await page.run(() => document.querySelectorAll("dialog, .workspace").length), 0);
 });
 

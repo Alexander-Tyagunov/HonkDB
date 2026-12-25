@@ -144,6 +144,55 @@ test("a removed choice needs a new one, and nothing changes before the yes", asy
   assert.equal(type, "money EUR");
 });
 
+test("a change of the choices never replaces a newer one of another person", async () => {
+  const page = await signIn("anna");
+  const list = (choices) => ({ op: "set_choices", collection: "seats", field: "kind", choices });
+  assert.equal(await write(page, [{ op: "create_collection", collection: "seats", fields: [{ name: "kind", type: "choice [a, b]" }] }]), "saved");
+  await page.goto(app.found);
+  await page.wait('[data-collection="seats"]');
+  await page.click('[data-collection="seats"]');
+  await page.wait('[aria-label="Records of seats"]');
+  await page.click("#fields");
+  await page.wait("#field-text");
+  const type = (text) => page.run((text) => {
+    const input = document.querySelector("#field-text");
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  }, text);
+  await type("a\nb\nmine");
+  await page.click("#field-check");
+  await page.wait("#field-save");
+  // The other person saves between the check and the save.
+  assert.equal(await write(page, [list(["a", "b", "theirs"])]), "saved");
+  await page.click("#field-save");
+  await page.wait("dialog .problem:not([hidden])");
+  assert.match(await page.text("dialog .problem"), /changed in the meantime\. Nothing was saved/);
+  const choices = await page.run(async () => {
+    const { call } = await import("/session.js");
+    return (await call("/api/schema")).collections.find(({ name }) => name === "seats").fields[0].choices;
+  });
+  assert.deepEqual(choices, ["a", "b", "theirs"]);
+});
+
+test("a very long name in an error leaves the reason readable", async () => {
+  const page = await signIn("anna");
+  const show = (message, hint) => page.run(async (message, hint) => {
+    const { makeProblem, showError } = await import("/ui.js");
+    const place = makeProblem();
+    showError(place, { message, hint });
+    return [...place.children].map((one) => one.textContent);
+  }, message, hint);
+  const usual = "there is no field 'naem' in customers";
+  assert.deepEqual(await show(usual, "did you mean 'name'?"), [usual, "did you mean 'name'?"]);
+  // Each emoji has two parts in JavaScript, and a cut between them makes a broken character.
+  const [message, hint] = await show(`there is no field '${"🦞".repeat(5000)}' in customers`, "x".repeat(5000));
+  assert.match(message, /^there is no field '🦞{39}…🦞{9}' in customers$/u);
+  assert.equal(hint.length, 51);
+  const [spaces] = await show(`the tab '${"a b ".repeat(5000)}' is there twice`);
+  assert.equal(spaces.length, 601);
+  assert.match(spaces, /^the tab 'a b .*…[ab ]*' is there twice$/);
+});
+
 test("WEB-17: a person who can only read cannot change a field", async () => {
   const page = await signIn("bo");
   assert.equal(await page.run(() => document.querySelector("#fields")), null);

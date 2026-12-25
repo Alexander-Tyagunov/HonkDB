@@ -324,7 +324,37 @@ test("the end of an upload does not close a form that is open now", async () => 
   assert.deepEqual(await rows(page, "papers | select title"), [["my edit"]]);
 });
 
-test("WEB-09: an upload without an answer is named as perhaps saved", async () => {
+test("the end of a take back in the history of a record does not close a form that is open now", async () => {
+  const page = await signIn("anna");
+  const id = String(await openPaper(page, "", ""));
+  await write(page, { op: "update", collection: "papers", id, record: { title: "two" } });
+  await openFirst(page, "papers");
+  await page.wait(".panel .last li button");
+  await page.run(() => {
+    // The page reads the collections again after the undo.
+    window.instead = (path, options) => {
+      if (path !== "/api/schema") return null;
+      window.instead = null;
+      window.isHeld = true;
+      return new Promise((go) => addEventListener("answer", go, { once: true })).then(() => fetch(path, options));
+    };
+    document.querySelector(".panel .last li button").click();
+  });
+  await page.wait("dialog.ask");
+  await page.click("dialog.ask .main");
+  await expect(page, () => window.isHeld, true);
+  await page.click("#edit");
+  await page.wait("#field-title");
+  await page.type("#field-title", "my edit");
+  await page.run(() => dispatchEvent(new Event("answer")));
+  await sleep(500);
+  assert.equal(await page.run(() => document.querySelector("#field-title")?.value), "my edit");
+  await page.click("#save");
+  await expect(page, () => /my edit/.test(document.querySelector(".panel dl")?.textContent), true);
+  assert.deepEqual(await rows(page, "papers | select title"), [["my edit"]]);
+});
+
+test("WEB-07, WEB-09: an upload without an answer counts as perhaps saved, without its name", async () => {
   const page = await signIn("anna");
   await openPaper(page, "", "");
   await select(page, ".file input", "mine.txt", "mine");
@@ -340,7 +370,8 @@ test("WEB-09: an upload without an answer is named as perhaps saved", async () =
   assert.equal(await page.run(() => window.signal.aborted), false);
   await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
   await page.wait("#name");
-  assert.match(await page.text("#error"), /Perhaps saved: The file mine\.txt for papers \d+ \(its save had no answer yet, so it can be saved\)/);
+  assert.match(await page.text("#error"), /One change had no answer yet, so all or a part of it can be saved\./);
+  assert.doesNotMatch(await page.text("body"), /mine|papers/);
   await expect(page, () => window.signal.aborted, true);
 });
 

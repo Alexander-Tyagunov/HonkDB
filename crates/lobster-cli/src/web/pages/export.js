@@ -22,7 +22,7 @@ export function askExport(query, name) {
   const kind = make("select", { id: "export-kind" },
     ...KINDS.map(([value, text]) => make("option", { value, textContent: text })));
   const file = make("input", { id: "export-name", type: "text", value: name, required: true, autocomplete: "off" });
-  const steps = make("textarea", { id: "export-steps", className: "code", rows: 3, spellcheck: false });
+  const steps = make("textarea", { id: "export-steps", className: "code", rows: 3, spellcheck: false, autocomplete: "off" });
   const password = make("input", { id: "export-password", type: "password", autocomplete: "current-password" });
   const confirm = make("div", { hidden: true },
     make("label", { htmlFor: "export-password", textContent: "Your password" }), password);
@@ -45,9 +45,9 @@ export function askExport(query, name) {
       + "Everybody who gets the file can read it." }),
     make("pre", { className: "code", textContent: query }), form);
   dialog.setAttribute("aria-labelledby", "export-title");
-  let target = "";
+  const forget = () => openExports.delete(request.signal);
   dialog.addEventListener("close", () => {
-    openExports.delete(target);
+    forget();
     request.abort();
     password.value = "";
     dialog.remove();
@@ -56,8 +56,8 @@ export function askExport(query, name) {
     event.preventDefault();
     showError(problem, null);
     save.disabled = true;
-    openExports.delete(target);
-    target = `${file.value}.${kind.value}`;
+    forget();
+    const target =`${file.value}.${kind.value}`;
     let isDropped = false;
     try {
       if (!confirm.hidden) {
@@ -70,7 +70,7 @@ export function askExport(query, name) {
       status.textContent = "Writing the file";
       const lines = steps.value.split("\n").map((line) => line.trim()).filter(Boolean);
       const job = { query, kind: kind.value, name: file.value, steps: lines };
-      openExports.add(target);
+      openExports.set(request.signal, "records");
       const content = await call("/api/export", job, request.signal, "blob");
       status.textContent = "The file is ready. The page asks if your session is still good";
       isDropped = true;
@@ -87,8 +87,8 @@ export function askExport(query, name) {
         password.focus();
       }
     } finally {
-      // The name of a dropped file stays as long as its window, so the message at an end can still name it.
-      if (!isDropped || !dialog.open) openExports.delete(target);
+      // A dropped file counts as long as its window is open, so the message at an end can still tell about it.
+      if (!isDropped || !dialog.open) forget();
       status.textContent = "";
       save.disabled = false;
     }

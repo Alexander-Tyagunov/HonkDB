@@ -3,8 +3,11 @@
 /** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
 export const unsaved = new Set();
 
-/** The names of the files that the browser did not get yet. The message at the end of a session has them. */
-export const openExports = new Set();
+/**
+ * The exports whose file the browser did not get yet: the signal of the window, and `chart` or `records`.
+ * The message at the end of a session counts them.
+ */
+export const openExports = new Map();
 
 /** Asks before an edit gets lost. Returns true when the person can go on. */
 export function mayLeave() {
@@ -71,13 +74,22 @@ export function plural(count, one, many = `${one}s`) {
   return `${separated(count)} ${count === 1 ? one : many}`;
 }
 
+/** Keeps the start and the end of a text. It never cuts a character such as an emoji into two halves. */
+function cut(text, start, end) {
+  const all = [...text];
+  return all.length <= start + end + 1 ? text : `${all.slice(0, start).join("")}…${all.slice(-end).join("")}`;
+}
+
+/** Shortens an error. A name from a file or a query can be so long that nobody finds the reason after it. */
+export const shortened = (text) => cut(String(text).replace(/\S{61,}/g, (word) => cut(word, 40, 10)), 400, 200);
+
 /** Shows an error with its hint, or hides the place when there is none. */
 export function showError(place, failure) {
   place.replaceChildren();
   place.hidden = !failure;
   if (!failure) return;
-  place.append(make("span", { textContent: failure.message }));
-  if (failure.hint) place.append(make("span", { className: "hint", textContent: failure.hint }));
+  place.append(make("span", { textContent: shortened(failure.message) }));
+  if (failure.hint) place.append(make("span", { className: "hint", textContent: shortened(failure.hint) }));
 }
 
 /** Says that the server refused a change. After any other error it can have saved it, so nothing may send it again. */
@@ -87,6 +99,8 @@ export const MAYBE_SAVED = "Look at the data before you try again: the change ca
 
 /** A name in `unsaved` with this text is a change that went out. The server can have saved it. */
 export const NO_ANSWER = "its save had no answer yet";
+/** The same for an import that stopped after its first step. */
+export const HALF_SAVED = "its new collections are saved";
 
 /**
  * One change on its way to the server. The answer never reaches a page whose session ended, so the
