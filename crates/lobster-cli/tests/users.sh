@@ -162,7 +162,8 @@ trap clean EXIT
 trap 'exit 1' HUP INT TERM
 
 echo "== build"
-git ls-files -co --exclude-standard | while read -r file; do
+# Only files that git tracks go in, so no file with a secret that only lies beside them.
+git ls-files -c | while read -r file; do
     if test -e "$file"; then echo "$file"; fi
 done | tar -c -T - | docker run --rm -i --name "$name" --pull never --platform "$here" \
     --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \

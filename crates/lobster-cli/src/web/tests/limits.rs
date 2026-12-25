@@ -10,7 +10,7 @@ use rustix::process::{Resource, Rlimit};
 use super::*;
 use crate::web::files::{Work, run_with};
 use crate::web::limits::{Stop, System, limit_with};
-use crate::web::user::{check_process_of, check_users};
+use crate::web::user::{Process, check_process_of, check_users, read_status};
 use crate::web::{Args, run_after};
 
 const WORKS: [Work; 2] = [Work::Read, Work::Write];
@@ -40,12 +40,16 @@ fn limit_in_memory(
 
 #[test]
 fn root_cannot_start_the_web_app() {
-    for users in [[0, 0], [0, 501], [501, 0]] {
-        let error = check_users(users).unwrap_err().to_string();
+    // The real, the effective and the saved user, and the user for files.
+    for place in 0..4 {
+        let mut users = [501; 4];
+        users[place] = 0;
+        let error = check_users(&users).unwrap_err().to_string();
         assert_eq!(error, "Don't run the web app as root. Start it as a normal user.");
-        assert_eq!(check_process_of(users, Some(false)), Err(Stop::Root), "{users:?}");
+        let process = Process { users: users.to_vec(), has_rights: false };
+        assert_eq!(check_process_of(Some(process)), Err(Stop::Root), "{users:?}");
     }
-    check_users([501, 501]).unwrap();
+    check_users(&[501; 4]).unwrap();
 }
 
 /// Each start here has an error of its own too. Root hears only about root, so that look is the first.
@@ -68,17 +72,42 @@ fn root_hears_it_before_the_program_opens_anything() {
     };
     // The first address is open to other computers, and the second one needs the certificate.
     for listen in ["0.0.0.0:7700", "127.0.0.1:0"] {
-        assert!(is_refused(run_after(|| check_users([0, 0]), web(listen))), "{listen}");
-        assert!(!is_refused(run_after(|| check_users([501, 501]), web(listen))), "{listen}");
+        assert!(is_refused(run_after(|| check_users(&[0, 0]), web(listen))), "{listen}");
+        assert!(!is_refused(run_after(|| check_users(&[501, 501]), web(listen))), "{listen}");
     }
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 }
 
 #[test]
-fn a_file_process_with_strong_or_unknown_rights_stops() {
-    assert_eq!(check_process_of([501, 501], Some(false)), Ok(()));
-    assert_eq!(check_process_of([501, 501], Some(true)), Err(Stop::Rights));
-    assert_eq!(check_process_of([501, 501], None), Err(Stop::UnknownRights));
+fn a_file_process_with_any_or_unknown_rights_stops() {
+    let status = |users: &str, [effective, permitted, ambient]: [&str; 3]| {
+        format!(
+            "Name:\tlobster\nUid:\t{users}\nGid:\t0\t0\t0\t0\nCapInh:\t0000000000000000\n\
+             CapPrm:\t{permitted}\nCapEff:\t{effective}\nCapBnd:\t000001ffffffffff\nCapAmb:\t{ambient}\n"
+        )
+    };
+    let check = |status: &str| check_process_of(read_status(status));
+    let (user, none) = ("501\t501\t501\t501", "0000000000000000");
+    let good = status(user, [none; 3]);
+    assert_eq!(check(&good), Ok(()));
+    assert_eq!(check(&status("501\t501\t0\t501", [none; 3])), Err(Stop::Root));
+
+    // The first one lets a program open a port below 1024, and the last one is CAP_SYS_RESOURCE.
+    for right in ["0000000000000400", "0000000000200000", "0000000001000000"] {
+        for place in 0..3 {
+            let mut rights = [none; 3];
+            rights[place] = right;
+            assert_eq!(check(&status(user, rights)), Err(Stop::Rights), "{rights:?}");
+        }
+    }
+
+    for line in ["Uid:", "CapEff:", "CapPrm:", "CapAmb:"] {
+        assert_eq!(check(&good.replace(line, "Other:")), Err(Stop::UnknownRights), "{line}");
+    }
+    for users in ["", "501", "501\t501\t501", "501\t501\t501\tx"] {
+        assert_eq!(check(&status(users, [none; 3])), Err(Stop::UnknownRights), "{users}");
+    }
+    assert_eq!(check(&status(user, [none, none, "x"])), Err(Stop::UnknownRights));
 }
 
 #[test]

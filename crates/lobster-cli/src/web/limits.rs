@@ -55,7 +55,7 @@ impl Stop {
     pub fn reason(self) -> &'static str {
         match self {
             Self::Root => "its user is root",
-            Self::Rights => "it has the right CAP_SYS_RESOURCE or CAP_SYS_ADMIN",
+            Self::Rights => "it has a capability of Linux",
             Self::UnknownRights => "the system does not tell its rights",
             Self::Refused => "the system refuses one of its limits",
             Self::Different => "the system changed one of its limits",
