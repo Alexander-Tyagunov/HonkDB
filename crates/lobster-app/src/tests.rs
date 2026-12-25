@@ -640,6 +640,8 @@ fn a_recipe_adds_a_field_only_after_a_yes() {
 
     assert!(shop.has("adds fields to notes: phone"));
     assert!(shop.has("Can read them: staff, boss. Can write them: boss."));
+    assert!(shop.has("Will be added: "));
+    assert!(!shop.has("has no field"));
     shop.click("Import 1 records");
     assert_eq!((fields(), shop.has("Imported 1 records")), (1, false));
     shop.click(crate::import_fields::YES);

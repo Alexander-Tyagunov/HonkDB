@@ -393,7 +393,8 @@ impl ColumnLine<'_> {
             }
             return;
         };
-        let is_known = existing.fields.iter().any(|field| field.name == *column);
+        let is_known = existing.fields.iter().any(|field| field.name == *column)
+            || self.new_field().is_some();
         let text = if is_known { RichText::new(column) } else { RichText::new("Choose a field") };
         ComboBox::from_id_salt(("field", self.i)).width(NAME_WIDTH).selected_text(text).show_ui(
             ui,
@@ -409,16 +410,23 @@ impl ColumnLine<'_> {
         );
     }
 
+    /// The field that the import adds for this column, after a yes.
+    fn new_field(&self) -> Option<&NewField> {
+        let column = &self.preview.table.names[self.i];
+        self.preview.new_fields.iter().find(|field| field.name == *column)
+    }
+
     fn show_type(&self, ui: &mut Ui, recipe: &mut TabRecipe) {
         let (column, ty) = (&self.preview.table.names[self.i], &self.preview.types[self.i]);
         if let Some(existing) = self.existing {
             let known = existing.fields.iter().find(|field| field.name == *column);
-            match known {
-                Some(field) => ui.label(type_name(&field.ty)),
-                None if recipe.new_fields.contains(column) => {
-                    ui.label(note(format!("New field '{column}'"), palette(ui)))
+            match (known, self.new_field()) {
+                (Some(field), _) => ui.label(type_name(&field.ty)),
+                (None, Some(field)) => {
+                    let text = format!("Will be added: {}", type_name(&field.ty));
+                    ui.label(note(text, palette(ui)))
                 }
-                None => ui.label(note(format!("'{column}' has no field"), palette(ui))),
+                (None, None) => ui.label(note(format!("'{column}' has no field"), palette(ui))),
             };
             return;
         }
