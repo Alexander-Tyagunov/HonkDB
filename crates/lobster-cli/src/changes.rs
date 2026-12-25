@@ -227,9 +227,7 @@ fn not_null<'de, D: Deserializer<'de>>(
 }
 
 /// Reads `fill` when it is there. A client that sends `null` wanted to fill the fields with something.
-fn filled<'de, D: Deserializer<'de>>(
-    from: D,
-) -> std::result::Result<Map<String, Json>, D::Error> {
+fn filled<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Map<String, Json>, D::Error> {
     let values = Option::deserialize(from)?;
     values.ok_or_else(|| {
         D::Error::custom("leave fill out, or give it the values for the records, but not null")

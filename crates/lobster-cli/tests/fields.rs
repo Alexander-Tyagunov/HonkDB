@@ -44,10 +44,13 @@ fn shop(name: &str) -> TestDir {
 
 const ADD: [&str; 3] = ["field", "add", "a.lobster"];
 
+fn add<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+    [&ADD[..], rest].concat()
+}
+
 #[test]
 fn the_owner_adds_a_field() {
     let dir = shop("field-add");
-    let add = |rest: &[&str]| [&ADD[..], rest].concat();
     let text = good(&dir, &add(&["people", "score", "int", "--fill", "-5", "--required"]));
     assert!(text.contains("2 records of people get a value in score"), "{text}");
     let rows = good(&dir, &["query", "a.lobster", "people | where score = -5 | agg count()"]);
@@ -71,13 +74,13 @@ fn the_owner_adds_a_field() {
 fn a_script_must_say_yes_for_the_roles() {
     let dir = shop("field-roles");
     good(&dir, &["role", "a.lobster", "staff", "read people"]);
-    let add = [&ADD[..], &["people", "phone", "string"]].concat();
-    let text = refused(&dir, &add);
+    let phone = add(&["people", "phone", "string"]);
+    let text = refused(&dir, &phone);
     assert!(text.contains("staff") && text.contains("--roles-can-use"), "{text}");
     assert!(!good(&dir, &["describe", "a.lobster"]).contains("phone"));
-    good(&dir, &[&add[..], &["--roles-can-use"]].concat());
+    good(&dir, &[&phone[..], &["--roles-can-use"]].concat());
     // No role can use the other collection.
-    good(&dir, &[&ADD[..], &["bills", "note", "string"]].concat());
+    good(&dir, &add(&["bills", "note", "string"]));
 }
 
 #[test]

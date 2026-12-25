@@ -78,7 +78,7 @@ fn without_a_fill_the_records_have_null() {
     assert!(added.second_links.is_empty());
     assert_eq!(
         test.rows("customers"),
-        r#"[["1","Ada",null,null],["2","Bo",null,null],["3","Cy",null,null]]"#
+        r#"[[1,"Ada",null,null],[2,"Bo",null,null],[3,"Cy",null,null]]"#
     );
     // The default is for new records, and the index has the old ones too.
     insert(&test, "customers", json!({ "name": "Di", "age": 40 })).unwrap();
@@ -104,7 +104,7 @@ fn a_fill_gives_each_record_the_value() {
     assert!(added.fields.iter().all(|(_, filled)| *filled == 3), "{added:?}");
     assert_eq!(
         test.rows("customers | where country = \"DE\" and since = today() | select limit, state"),
-        r#"[["1.50","old"],["1.50","old"],["1.50","old"]]"#
+        r#"[[1.5,"old"],[1.5,"old"],[1.5,"old"]]"#
     );
     assert_eq!(test.rows("customers | where friend = 2 | agg count()"), "[[3]]");
     test.db.check().unwrap();
@@ -220,8 +220,9 @@ fn a_fill_starts_no_trigger_and_must_pass_the_checks() {
         let check = Check { condition: "part < 5".into(), message: None };
         w.set_checks("orders", vec![check])
     });
-    assert_eq!(input(result.unwrap_err()).0, ErrorCode::CheckFailed);
-    assert_eq!(test.rows("orders | select id, total"), r#"[["1","10"],["2","20"]]"#);
+    let (_, message) = input(result.unwrap_err());
+    assert!(message.contains("break the check 'part < 5'"), "{message}");
+    assert_eq!(test.rows("orders | select id, total"), "[[1,10],[2,20]]");
     test.db.check().unwrap();
 }
 
@@ -236,7 +237,8 @@ fn a_required_field_must_not_break_a_rule_that_adds_records() {
         })
         .unwrap();
     let must = field("who", "string").required();
-    let (_, message) = input(add(&test, "log", &[must.clone()], json!({})).unwrap_err());
+    let (_, message) =
+        input(add(&test, "log", std::slice::from_ref(&must), json!({})).unwrap_err());
     assert!(message.contains("the trigger 'copy' of customers"), "{message}");
     let mut with_default = must;
     with_default.default = Some(json!("nobody"));
@@ -279,8 +281,9 @@ fn a_second_link_is_named_and_must_not_break_a_rule() {
     assert!(add(&test, "customers", &both, json!({})).unwrap().second_links.is_empty());
 
     let test = shop("add-links-rule");
-    let role = Role { name: "buyers".into(), rule: "read customers where has(orders)".into() };
-    test.db.change_alone(|w| w.set_roles(vec![role.clone()])).unwrap();
+    let rule = "on delete do update customers where has(orders) set name = \"buyer\"".into();
+    let trigger = Trigger { name: "buyers".into(), rule };
+    test.db.change_alone(|w| w.set_triggers("customers", vec![trigger.clone()])).unwrap();
     let error = add(&test, "orders", &[link("billed_to")], json!({})).unwrap_err();
     assert!(error.to_string().contains("buyers"), "{error}");
     assert_eq!(test.db.read().unwrap().catalog().collection("orders").unwrap().fields.len(), 2);
@@ -318,14 +321,14 @@ fn an_earlier_time_has_null_and_an_undo_keeps_the_field() {
     let added = last(&test);
     assert_eq!(
         test.rows(&format!("customers as of change {deleted}")),
-        r#"[["1","Eve",null],["2","Bo",null]]"#
+        r#"[[1,"Eve",null],[2,"Bo",null]]"#
     );
-    assert_eq!(test.rows("customers"), r#"[["1","Eve","5"],["2","Bo","5"]]"#);
+    assert_eq!(test.rows("customers"), r#"[[1,"Eve",5],[2,"Bo",5]]"#);
 
     let (_, message) = input(undo(added).unwrap_err());
     assert!(message.contains("customers"), "{message}");
     undo(deleted).unwrap();
-    assert_eq!(test.rows("customers | where id = 3"), r#"[["3","Cy",null]]"#);
+    assert_eq!(test.rows("customers | where id = 3"), r#"[[3,"Cy",null]]"#);
     // The fill is a later change of this record, so its older update stays.
     assert!(undo(renamed).is_err());
     test.db.check().unwrap();
@@ -388,7 +391,7 @@ fn a_large_fill_or_index_stops_at_the_limit_and_saves_nothing() {
     for indexed in [false, true] {
         for memory in [false, true] {
             let limit = |w: &mut Writer<'_>| {
-                if memory { w.limit_memory(100 << 10) } else { w.limit_work(1 << 20, None) }
+                if memory { w.limit_memory(4 << 10) } else { w.limit_work(1 << 20, None) }
             };
             let real = test.db.change_alone(|w| {
                 limit(w);
@@ -399,15 +402,23 @@ fn a_large_fill_or_index_stops_at_the_limit_and_saves_nothing() {
                 run(w, indexed)
             });
             for result in [real, dry] {
-                let (code, message) = input(result.unwrap_err());
+                let case = format!("indexed: {indexed}, memory: {memory}");
+                let (code, message) = input(result.expect_err(&case));
                 assert_eq!(code, ErrorCode::WriteTooLarge, "{message}");
                 assert_eq!(message.contains("without fill"), !indexed, "{message}");
             }
-            assert_eq!(test.rows("items | where id = 1 | select id"), r#"[["1"]]"#);
+            assert_eq!(test.rows("items | where id = 1 | select id"), "[[1]]");
             let count = test.db.read().unwrap().catalog().collection("items").unwrap().fields.len();
             assert_eq!(count, 1);
         }
     }
+    // An index keeps a value one time with a list of its ids, so 5,000 empty values need a few pages.
+    test.db
+        .dry_run(|_, w| {
+            w.limit_memory(20 << 10);
+            run(w, true)
+        })
+        .unwrap();
     // A client that goes away stops the pass too.
     for indexed in [false, true] {
         let gone = Arc::new(AtomicBool::new(true));
@@ -471,9 +482,12 @@ fn an_old_file_gets_each_type() {
     }
 }
 
+/// The bytes of the file, and each write with its offset.
+type Writes = (Vec<u8>, Vec<(u64, Vec<u8>)>);
+
 /// Keeps all writes, so the test can stop after each of them.
 #[derive(Clone, Default)]
-struct Journal(Arc<Mutex<(Vec<u8>, Vec<(u64, Vec<u8>)>)>>);
+struct Journal(Arc<Mutex<Writes>>);
 
 fn put(bytes: &mut Vec<u8>, buf: &[u8], offset: u64) {
     let (start, end) = (offset as usize, offset as usize + buf.len());

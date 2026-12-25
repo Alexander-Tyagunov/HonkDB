@@ -3,7 +3,7 @@
 use serde_json::{Map, Value as Json, json};
 
 use super::MAX_PART;
-use crate::{Database, Error, Field, QueryOptions, Role, Type, Value, Writer, keys, record};
+use crate::{Database, Error, Field, QueryOptions, Trigger, Type, Value, Writer, keys, record};
 
 /// More records than one part of a fill.
 const COUNT: usize = 3 * MAX_PART + 1;
@@ -32,7 +32,8 @@ fn count(db: &Database, query: &str) -> usize {
 fn a_fill_reaches_the_records_of_all_parts() {
     let (dir, db) = items("add-parts");
     let field = Field::new("a", Type::Int).indexed();
-    let added = db.change_alone(|w| w.add_fields("items", vec![field.clone()], &fill(&json!(7)))).unwrap();
+    let added =
+        db.change_alone(|w| w.add_fields("items", vec![field.clone()], &fill(&json!(7)))).unwrap();
     assert_eq!(added.fields, [("a".to_owned(), COUNT as u64)]);
     assert_eq!(count(&db, "items | where a = 7"), COUNT);
     db.check().unwrap();
@@ -78,7 +79,8 @@ fn an_old_name_still_opens_and_can_change() {
     .unwrap();
     drop(db);
     let db = Database::open(dir.join("a.lobster")).unwrap();
-    db.change_alone(|w| w.add_fields("items", vec![Field::new("a", Type::Int)], &Map::new())).unwrap();
+    db.change_alone(|w| w.add_fields("items", vec![Field::new("a", Type::Int)], &Map::new()))
+        .unwrap();
     db.change_alone(|w| w.update("items", 1, &[(0, Value::Int(5))])).unwrap();
     db.check().unwrap();
     drop(db);
@@ -88,10 +90,11 @@ fn an_old_name_still_opens_and_can_change() {
 #[test]
 fn only_the_owner_sees_the_rule_that_stops_a_field() {
     let (dir, db) = items("add-hidden-rule");
-    let role = Role { name: "secret_role".into(), rule: "read items where has(parts)".into() };
+    let rule = "on insert do delete items where has(parts)".to_owned();
+    let trigger = Trigger { name: "secret_rule".into(), rule };
     db.change_alone(|w| {
         w.create_collection("parts", vec![Field::new("item", Type::Link("items".into()))])?;
-        w.set_roles(vec![role.clone()])
+        w.set_triggers("items", vec![trigger.clone()])
     })
     .unwrap();
     let second = || vec![Field::new("other", Type::Link("items".into()))];
@@ -104,9 +107,9 @@ fn only_the_owner_sees_the_rule_that_stops_a_field() {
         });
         result.unwrap_err().to_string()
     };
-    assert!(error(true).contains("secret_role"));
+    assert!(error(true).contains("secret_rule"));
     let hidden = error(false);
-    assert!(hidden.contains("a saved rule") && !hidden.contains("secret_role"), "{hidden}");
+    assert!(hidden.contains("a saved rule") && !hidden.contains("secret_rule"), "{hidden}");
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
 }

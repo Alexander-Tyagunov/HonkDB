@@ -271,7 +271,10 @@ fn a_title_that_is_no_permitted_name_gets_another_one() {
     let names = snapshot.catalog().collection("people").unwrap().fields.iter();
     let names: Vec<_> = names.map(|field| field.name.to_lowercase()).collect();
     assert_eq!(names.len(), 4);
-    assert!(!names.iter().any(|name| ["true", "null", "not"].contains(&name.as_str())), "{names:?}");
+    assert!(
+        !names.iter().any(|name| ["true", "null", "not"].contains(&name.as_str())),
+        "{names:?}"
+    );
 }
 
 #[test]

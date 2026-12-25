@@ -70,20 +70,22 @@ async fn a_word_of_a_rule_can_be_a_name_and_no_rule_leaks() {
         "fields": [{ "name": "item", "type": "link items" }] });
     let set = write(&server, Role::Admin, json!([parts, roles(rule)]), false).await;
     assert_eq!(set.0, 200, "{}", set.1);
-    let (status, answer) =
-        write(&server, Role::Write, json!([agreed("secret_word")]), false).await;
+    let (status, answer) = write(&server, Role::Write, json!([agreed("secret_word")]), false).await;
     assert_eq!(status, 200, "{answer}");
 
-    let set = write(&server, Role::Admin, json!([roles("read items where has(parts)")]), false);
-    assert_eq!(set.await.0, 200);
+    let trigger =
+        json!({ "name": "secret_rule", "rule": "on insert do delete items where has(parts)" });
+    let set = json!([{ "op": "set_triggers", "collection": "items", "triggers": [trigger] }]);
+    let set = write(&server, Role::Admin, set, false).await;
+    assert_eq!(set.0, 200, "{}", set.1);
     let link = json!({ "op": "add_fields", "collection": "parts",
         "fields": [{ "name": "other", "type": "link items" }] });
     let (status, answer) = write(&server, Role::Write, json!([link]), false).await;
     assert_eq!(status, 400, "{answer}");
     let text = answer.to_string();
-    assert!(text.contains("a saved rule") && !text.contains("secret_role"), "{text}");
+    assert!(text.contains("a saved rule") && !text.contains("secret_rule"), "{text}");
     let (_, answer) = write(&server, Role::Admin, json!([link]), false).await;
-    assert!(answer.to_string().contains("secret_role"), "{answer}");
+    assert!(answer.to_string().contains("secret_rule"), "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

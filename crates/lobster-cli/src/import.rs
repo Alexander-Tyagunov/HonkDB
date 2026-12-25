@@ -115,7 +115,8 @@ impl Args {
         let mut added = Vec::new();
         for field in missing.iter().filter(|field| !recipe.new_fields.contains(&field.name)) {
             let (name, into) = (&field.name, &recipe.into);
-            let mut text = format!("{into} has no field '{name}'. It would be: {name}: {}", field.ty);
+            let mut text =
+                format!("{into} has no field '{name}'. It would be: {name}: {}", field.ty);
             if let Some(example) = &field.example {
                 let example: String = example.chars().take(MAX_EXAMPLE).collect();
                 text.push_str(&format!(", for example '{example}'"));
@@ -177,9 +178,8 @@ fn import(
             writeln!(out, "note: a recipe keeps this choice with the line: new fields {fields}")?;
         }
     }
-    let has_text_ids = |table: &lobster_import::Source| {
-        table.column("id").is_ok_and(|column| !table.has_valid_ids(column))
-    };
+    let has_text_ids =
+        |table: &Source| table.column("id").is_ok_and(|column| !table.has_valid_ids(column));
     let mut hints = Vec::new();
     for (tab, table) in recipe.tabs.iter().zip(&tables) {
         if has_text_ids(table) {

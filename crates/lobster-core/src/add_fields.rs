@@ -164,7 +164,8 @@ impl Writer<'_> {
                 return refuse(format!("the field is a {}", field.ty), hint);
             }
             if field.unique && records > 1 {
-                let why = format!("the field is unique, and {} has {records} records", collection.name);
+                let why =
+                    format!("the field is unique, and {} has {records} records", collection.name);
                 return refuse(why, "add the field without it, then give each record its value");
             }
             let wrong = |error: InputError| error.context(format!("fill for '{name}'"));
@@ -172,7 +173,10 @@ impl Writer<'_> {
             let source = Field { default: Some(json.clone()), ..field.clone() };
             let value = source.default_now(zone).map_err(wrong)?;
             if value.is_null() || !value.fits(&field.ty) {
-                return refuse(format!("the value is not a {}", field.ty), "use the type of the field");
+                return refuse(
+                    format!("the value is not a {}", field.ty),
+                    "use the type of the field",
+                );
             }
             if field.indexed {
                 check_index_text(name, &value)?;
@@ -300,7 +304,8 @@ impl Writer<'_> {
             if let Some(rule) = found.map_err(|error| self.hide_rule(error.into()))? {
                 let rule = if self.is_owner() { rule } else { SOME_RULE.to_owned() };
                 let (name, field) = (&collection.name, &field.name);
-                let error = format!("{rule} adds records to {name} without '{field}', which is required");
+                let error =
+                    format!("{rule} adds records to {name} without '{field}', which is required");
                 return Err(InputError::new(error)
                     .hint(format!("give '{field}' a default, or change the rule first"))
                     .into());
