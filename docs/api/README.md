@@ -113,11 +113,14 @@ An error [tells only about the second try](#the-key-for-a-safe-write), so withou
 - A token with a **role of the database** sees and changes only some collections and records. It uses the
   routes of `write`, and the engine refuses what the role does not permit. It cannot read the history or
   change the schema.
-- `lobster token add DB NAME --role write --can insert,update` permits only these operations. The names are
-  `insert`, `update`, `delete` and `schema`. Without `--can`, the role permits all of its operations.
-  `PUT /v1/file` is an `update`. (Draft)
-  - `schema` is for collections, indexes, rules, checks, computed fields, choices, numbers, currencies and the time zone. `set_choices` with `replace` changes
-    records, so it also needs `update`.
+- `lobster token add DB NAME --role write --can read,insert,update` permits only these operations. The names are
+  `read`, `insert`, `update`, `delete` and `schema`. Without `--can`, the role permits all of its operations.
+  `PUT /v1/file` is an `update`. (Draft, and not built yet)
+  - `schema` and `update` need `read`, because their answers and errors show data. The command refuses a token without it, and names what is missing.
+  - `insert` and `delete` work without `read`. But each dry run needs `read`, and so does each `expected`.
+  - `schema` is for collections, fields, indexes, rules, checks, computed fields, choices, numbers, currencies and the time zone. `set_choices` with `replace`
+    and `add_fields` with `fill` change records, so they also need `update`.
+  - When it is built, `/v1/info`, `/mcp` and the web app give the same rule.
   - `undo` can insert, change and delete records, so it needs all three: `insert`, `update` and `delete`.
   - `--can` is only for the role `write`. So `purge` and all other operations of `admin` are never possible with it.
   - The server refuses each operation that this list does not name, also a new one of a later version, with `403 not_allowed`.
@@ -177,7 +180,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft) |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `roles_can_use` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large` |
@@ -214,9 +217,11 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 - Each type can be `null`.
 - `types` is next to the values in each answer, so a client does not need the schema to read them. In a result it is a list with one type
   for each column. In the history, a dry run and `defaults`, it is an object with the collections and the fields of this answer:
-  `"types": {"orders": {"total": "money EUR", "customer": "link customers"}}`. A field never changes from one kind of value to another,
-  and amounts never get another currency. Nobody can remove a field or a collection. So these types are also right for old values. A `decimal` field can become `money`, and then its old values are shown as
-  `money` too.
+  `"types": {"orders": {"total": "money EUR", "customer": "link customers"}}`.
+- The fields of a collection can change. Fields can be added, renamed and removed, and collections too. `types` is right for the values of the same
+  answer, and a client MUST NOT use it for another answer. A client MUST accept a field that it does not know. Within the life of a field, its values
+  never change from one kind to another, and amounts never get another currency. A `decimal` field can become `money`, and then its old values are
+  shown as `money` too. Today a server can only add fields: `schema_changes` in `/v1/info` names the operations that it has.
 - An `id` of a record is a string in each answer: in `rows`, `inserted_ids`, `defaults` and the history. A request can
   use a string or a number.
 - Counts and numbers of the server itself are JSON numbers: `change`, `rows`, `records`, `more`, `size`. They are
@@ -475,6 +480,51 @@ An `update` or a `delete` can have `expected`: the values that the client read b
 
 An SDK MUST NOT send the write again on its own after `record_changed`. The program reads the record again and decides.
 
+### New fields in a collection
+
+**This part is a draft.** A server that has it says so with `"schema_changes": ["add_fields"]` in `/v1/info`. The operation `add_fields` works in
+`/v1/write` and in the tool `write` of the MCP server. `/v1/load` refuses it.
+
+```json
+{"dry_run": true, "changes": [
+  {"op": "add_fields", "collection": "customers", "fill": {"country": "DE"}, "roles_can_use": true, "fields": [
+    {"name": "phone", "type": "string"},
+    {"name": "country", "type": "string", "required": true, "default": "DE"}
+  ]}
+]}
+```
+
+```json
+{"committed": false, "dry_run": true, "added_fields": [
+  {"collection": "customers", "field": "phone", "filled": 0, "visible_to_roles": ["sales"], "writable_by_roles": []},
+  {"collection": "customers", "field": "country", "filled": 120, "visible_to_roles": ["sales"], "writable_by_roles": []}
+], "types": {}, "records": [], "more": 0}
+```
+
+- `fields` has the same members as in `create_collection`. The new fields come after the ones that are there.
+- Without `fill`, the records that are there have null in the new field, also when it has a `default`. `fill` gives all of them a value. It takes the
+  same forms as a `default`, and `today()` and `now()` are the same moment for all records.
+- The change is one transaction with the other changes of the request. A later change of the request can use the new fields.
+- `filled` is the number of records that got the value of `fill`.
+- These are errors, and nothing is saved: a `required` field without `fill` when there are records, `unique` with `fill` and more than one record, a
+  `fill` with null, for a name that is not in `fields`, or for a field with the type `json` or `file` or with `auto`.
+- A change that makes a saved rule wrong is an error, for example a second link that makes `has(orders)` unclear. Only an `admin` sees the name of
+  the rule.
+- A token with a [role of the database](#what-a-client-cannot-see) gets `403 not_allowed`, the same for a collection that does not exist.
+
+**Roles.** Each role of the database that can use the collection can use the new field at once.
+
+- In a dry run, `visible_to_roles` and `writable_by_roles` have the names of these roles for an `admin`. Another token gets `true` or `false`.
+- When there is such a role at the end of the request, the request needs `"roles_can_use": true`. Without it, the answer is `409 roles_can_use`, and
+  nothing is saved. A dry run works without it.
+- An SDK MUST NOT add `roles_can_use` on its own. A person decides.
+
+**A second link.** When a collection gets a second link to the same collection, the answer also has
+`"second_links": [{"collection": "orders", "field": "billed_to", "target": "customers", "use": "has(orders.customer)"}]`. It is only a warning: a
+query with `has(orders)` must now name the link, as in `use`.
+
+A repeated answer to the same `Idempotency-Key` has neither `added_fields` nor `second_links`.
+
 ## When to send a request again
 
 This table is only for an answer that has the header `Lobster-Api-Version` **and** an error with a `code`:
@@ -647,7 +697,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 ```json
 {"name": "lobsterdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true,
+ "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "schema_changes": ["add_fields"],
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "write_work_bytes": 134217728, "file_bytes": 26214400, "load_bytes": 14680064,
             "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}
@@ -656,7 +706,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 `commit` is the commit of the source. It ends with `, changed` when the source had other changes, and it is `unknown` for a build without a
 git repository. It is only information: a client MUST NOT choose what it does by the commit.
 
-`commit`, `request_check`, `load_bytes`, `mcp_request_bytes` and `write_work_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
+`commit`, `request_check`, `schema_changes`, `load_bytes`, `mcp_request_bytes` and `write_work_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
 
 `request_bytes` and `load_bytes` depend on the memory of the server. `request_bytes` is 4194304, or 1048576 with less than 512 MiB. A client that
 divides its writes MUST read them here, and not use a fixed number.

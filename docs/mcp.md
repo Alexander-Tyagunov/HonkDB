@@ -60,6 +60,14 @@ Give an agent the smallest right that is sufficient:
 `write` with `{"op": "undo", "change": 12}` takes a change back. [History and undo](server.md#history-and-undo) has the
 rules.
 
+### Add a field
+
+`write` with `add_fields` [changes a collection](fields.md#change-a-collection). An agent does it in this order:
+
+1. Read `describe`, and use a field that is there when it fits.
+2. Do a dry run. It shows who can read and write the new field in `visible_to_roles` and `writable_by_roles`.
+3. Tell the person who can use the field. Ask before you send `"roles_can_use": true`.
+
 ### Change a record only when it is still the same
 
 Between the query of an agent and its `write`, another client can change the record. With `expected`, an `update` or a

@@ -104,6 +104,12 @@ impl Field {
         self.required || self.unique || self.default.is_some() || self.auto.is_some()
     }
 
+    /// Returns `true` when each new record must give a value for this field.
+    pub(crate) fn needs_value(&self) -> bool {
+        let has_own = self.default.is_some() || self.default_expression.is_some();
+        self.required && !has_own && self.auto.is_none()
+    }
+
     /// The value that a new record gets when it does not have this field. It is null when an
     /// expression calculates the value, see [`Writer::calculate_defaults`].
     pub fn default_now(&self, zone: Zone) -> std::result::Result<Value<'_>, InputError> {
@@ -214,6 +220,9 @@ impl Writer<'_> {
         target.fields[f] = new.clone();
         self.catalog.default_formulas(&target)?;
         let (adds_required, adds_unique) = (required && !old.required, unique && !old.unique);
+        if new.needs_value() && !old.needs_value() {
+            self.change.now_required.insert((c, f));
+        }
         if adds_required {
             self.find_empty(c, f)?;
         }

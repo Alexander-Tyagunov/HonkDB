@@ -18,6 +18,15 @@ pub enum Target {
     Field(Field),
 }
 
+impl Target {
+    pub(crate) fn field(&self) -> Option<&Field> {
+        match self {
+            Self::Field(field) => Some(field),
+            _ => None,
+        }
+    }
+}
+
 /// How a file fills a collection.
 #[derive(Clone, Debug)]
 pub struct Plan {
@@ -157,11 +166,8 @@ impl Plan {
         Ok(columns)
     }
 
-    fn fields(&self) -> impl Iterator<Item = &Field> {
-        self.targets.iter().filter_map(|target| match target {
-            Target::Field(field) => Some(field),
-            _ => None,
-        })
+    pub(crate) fn fields(&self) -> impl Iterator<Item = &Field> {
+        self.targets.iter().filter_map(Target::field)
     }
 
     /// The field that a column goes to.

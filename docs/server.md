@@ -186,7 +186,7 @@ It shows at most 100 records or 256 KiB, and `more` counts the others. Ids and a
 numbers can be different later if another client writes first. Other writes wait during a dry run. A
 schema change is checked, but its effect on existing records is not in the list.
 
-The same request changes the schema: `create_collection`, `create_index`, and operations for rules, choices, automatic
+The same request changes the schema: `create_collection`, `add_fields`, `create_index`, and operations for rules, choices, automatic
 numbers, checks and computed fields. [Fields and rules](fields.md) shows each of them.
 
 An error has a code for programs, a message, and often a hint:

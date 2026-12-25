@@ -1,5 +1,7 @@
 //! The list of changes that an agent or a client sends as JSON.
 
+#[path = "changes/added.rs"]
+mod added;
 #[path = "changes/exact.rs"]
 pub mod exact;
 #[path = "changes/repeat.rs"]
@@ -25,6 +27,7 @@ use serde_json::{Map, Value as Json};
 
 use super::history::{Lines, difference};
 use super::values::{self, Encoder, Form, quoted};
+use added::Added;
 #[allow(unused_imports, reason = "the fuzz target does not use it")]
 pub use repeat::{Once, find};
 
@@ -92,6 +95,17 @@ pub enum Change {
         computed: Vec<Computed>,
         #[serde(default)]
         unique_together: Vec<Vec<String>>,
+    },
+    /// Adds fields at the end of a collection that exists.
+    AddFields {
+        collection: String,
+        fields: Vec<Field>,
+        /// The values of the new fields for the records that are there. Without it, they have null.
+        #[serde(default, deserialize_with = "filled")]
+        fill: Map<String, Json>,
+        /// The yes of the person: each role that can use the collection can use the fields too.
+        #[serde(default)]
+        roles_can_use: bool,
     },
     CreateIndex {
         collection: String,
@@ -212,6 +226,16 @@ fn not_null<'de, D: Deserializer<'de>>(
     values.map(Some).ok_or_else(|| D::Error::custom(NULL_EXPECTED))
 }
 
+/// Reads `fill` when it is there. A client that sends `null` wanted to fill the fields with something.
+fn filled<'de, D: Deserializer<'de>>(
+    from: D,
+) -> std::result::Result<Map<String, Json>, D::Error> {
+    let values = Option::deserialize(from)?;
+    values.ok_or_else(|| {
+        D::Error::custom("leave fill out, or give it the values for the records, but not null")
+    })
+}
+
 /// What the writes added.
 #[derive(Default)]
 pub struct Saved {
@@ -224,6 +248,8 @@ pub struct Saved {
     /// For each new record that got default values or a number: its collection, its id and these.
     defaults: Vec<(String, u64, FullRecord)>,
     triggers: Vec<TriggerRun>,
+    /// The new fields of collections that were there before.
+    added: Vec<Added>,
 }
 
 fn insert(
@@ -337,6 +363,11 @@ impl Saved {
         // A trigger can touch hidden records.
         if !self.triggers.is_empty() && !has_role {
             json.push_str(&format!(r#","triggers":{}"#, runs_json(&self.triggers, form)));
+        }
+        let added = added::members(&self.added, false, false);
+        if let Some(added) = added.strip_suffix(',') {
+            json.push(',');
+            json.push_str(added);
         }
         json.push('}');
         json
@@ -600,7 +631,8 @@ impl Changes {
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             let types = encoder.types();
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{records}"#))
+            let added = added::members(&saved.added, true, author.is_owner);
+            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{added}{records}"#))
         })
     }
 
@@ -750,6 +782,9 @@ impl<'a> Run<'a> {
             Change::SetTriggers { collection, triggers } => {
                 writer.set_triggers(collection, triggers.clone())
             }
+            Change::AddFields { collection, fields, fill, roles_can_use } => writer
+                .add_fields(collection, fields.clone(), fill)
+                .map(|fields| saved.added.push(Added::new(i, fields, *roles_can_use))),
             Change::CreateIndex { collection, field } => writer.create_index(collection, field),
             Change::SetRules {
                 collection,
@@ -808,7 +843,14 @@ impl<'a> Run<'a> {
     }
 
     pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {
-        let Self { author, mut saved, .. } = self;
+        let Self { author, mut saved, is_dry, .. } = self;
+        for added in &mut saved.added {
+            let i = added.change;
+            added.find_roles(writer).map_err(|error| at(error, i))?;
+            if !is_dry {
+                added.check_yes(author.is_owner).map_err(|error| at(error, i))?;
+            }
+        }
         if author.access.is_none() && !saved.only_counts {
             // They name records that a role can hide.
             saved.triggers = writer.trigger_runs().to_vec();

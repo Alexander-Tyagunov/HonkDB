@@ -77,6 +77,11 @@ that does not exist can do nothing. Hidden records do not come into a result, a 
 a file, a dry run or an error text, and the client cannot read the history, the plan of a query or
 the triggers. The answer to its write has no number of the change and does not name a trigger.
 
+A role permits a collection with all its fields, also the ones that somebody adds later. So a new field needs a clear yes when a
+role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. Put values that a role
+must not see in their own collection. A client without the role `admin` that adds a field does not learn the names of the roles or of a saved
+rule that stops it, only that there is one.
+
 A client with a role can still learn this:
 
 - The names of all fields in its collections, and the names of the collections that they link to.

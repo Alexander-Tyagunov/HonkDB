@@ -18,6 +18,7 @@
 
 #![cfg_attr(test, allow(clippy::duplicate_mod, reason = "tests share the helpers of the store"))]
 
+mod add_fields;
 mod ages;
 mod answers;
 mod appointment;
@@ -66,6 +67,7 @@ mod work;
 mod writer;
 mod zone;
 
+pub use add_fields::{AddedFields, SecondLink};
 pub use answers::{Known, RequestKey, SavedAnswer};
 pub use appointment::Appointment;
 pub use base64::encode_base64;

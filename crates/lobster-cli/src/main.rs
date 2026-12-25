@@ -6,6 +6,7 @@ mod describe;
 #[cfg(test)]
 mod documents;
 mod export;
+mod field;
 mod files;
 mod history;
 mod import;
@@ -124,6 +125,9 @@ enum Command {
     Schedule(owner::ScheduleArgs),
     /// Show the roles, or set or remove one. A role permits only some collections and records
     Role(owner::RoleArgs),
+    /// Add a field to a collection that exists
+    #[command(subcommand)]
+    Field(field::Command),
     /// Change the schema of a database that is too large for a change through the server
     #[command(subcommand)]
     Schema(owner::SchemaCommand),
@@ -229,6 +233,7 @@ fn run(command: Command) -> Result<ExitCode> {
             let db = open(&command.db)?;
             command.run(&db)?;
         }
+        Command::Field(command) => command.run(open)?,
         Command::Schema(command) => command.run(open)?,
         Command::History(command) => {
             let db = open(&command.db)?;

@@ -178,7 +178,10 @@ impl<'s> Writer<'s> {
         }
         let mut with_numbers;
         let (mut values, mut used) = (values, Vec::new());
-        if self.catalog.collections[c].fields.iter().any(|field| field.auto.is_some()) {
+        // A record can be older than the numbers. An undo of its delete gives it back without one.
+        let is_older = |value: &Value<'_>| self.change.gives_back && value.is_null();
+        let fields = self.catalog.collections[c].fields.iter();
+        if fields.zip(values).any(|(field, value)| field.auto.is_some() && !is_older(value)) {
             with_numbers = values.to_vec();
             used = self.next_numbers(c, &mut with_numbers)?;
             values = &with_numbers;
@@ -402,6 +405,7 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
+        self.check_required_inserts()?;
         self.forget_purged()?;
         if self.change.work.has_memory_limit() {
             // The pages of these writes count too, and after this change nobody looks at its limit.
@@ -436,7 +440,7 @@ impl<'s> Writer<'s> {
     }
 
     /// Notes a record that got a new link or went away, for the check at the end.
-    fn note_link(&mut self, c: usize, id: u64) {
+    pub(crate) fn note_link(&mut self, c: usize, id: u64) {
         if self.link_targets.insert((c, id)) {
             self.change.work.hold(LINK_COST);
         }
@@ -514,7 +518,7 @@ pub(crate) fn no_record(collection: &str, id: u64) -> InputError {
     InputError::new(format!("{collection} has no record {id}")).code(ErrorCode::RecordNotFound)
 }
 
-fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
+pub(crate) fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
     if matches!(value, Value::Str(_)) && keys::index(value, 0).len() > lobster_store::MAX_KEY_LEN {
         return Err(InputError::new(format!("the text in '{field}' is too long for an index"))
             .code(ErrorCode::InvalidValue)

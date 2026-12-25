@@ -35,6 +35,7 @@ impl App {
             "request_check": true,
             "load_create": true,
             "load_refs": true,
+            "schema_changes": ["add_fields"],
             "limits": {
                 "request_bytes": self.limits.request_bytes,
                 "mcp_request_bytes": MAX_MESSAGE,

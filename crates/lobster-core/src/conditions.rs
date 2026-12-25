@@ -103,12 +103,13 @@ impl Catalog {
 fn has_same_formulas(old: &Collection, new: &Collection) -> bool {
     // The groups and the triggers are only for writes.
     let Collection { number, name, fields, checks, computed, together: _, triggers: _ } = old;
-    // The position of a field is a part of a formula, so the order counts too.
+    // The position of a field is a part of a formula, so the order counts too. New fields come after the
+    // old ones, and the same formulas cannot use them: an old formula names only old fields.
     *number == new.number
         && *name == new.name
         && *checks == new.checks
         && *computed == new.computed
-        && fields.len() == new.fields.len()
+        && fields.len() <= new.fields.len()
         && fields.iter().zip(&new.fields).all(|(old, new)| is_same_field(old, new))
 }
 
@@ -255,18 +256,10 @@ impl Writer<'_> {
             return Ok(());
         }
         let must_read = std::mem::take(&mut self.must_read);
-        self.catalog.plans()?;
-        self.catalog.check_roles()?;
-        for c in 0..self.catalog.collections.len() {
-            // A field can have another type now.
-            self.catalog.default_formulas(&self.catalog.collections[c])?;
-            self.catalog.triggers(&self.catalog.collections[c])?;
-            if !self.has_formulas(c) {
-                continue;
-            }
-            self.load_formulas(c)?;
+        self.compile_all().map_err(|error| self.hide_rule(error))?;
+        for c in must_read {
             // A formula uses only fields of its own record.
-            if !must_read.contains(&c) {
+            if !self.has_formulas(c) {
                 continue;
             }
             let conditions = &self.formulas[&c].checks;
@@ -299,6 +292,21 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Checks the names and the types in all rules of the schema.
+    fn compile_all(&mut self) -> Result<()> {
+        self.catalog.plans()?;
+        self.catalog.check_roles()?;
+        for c in 0..self.catalog.collections.len() {
+            // A field can have another type now.
+            self.catalog.default_formulas(&self.catalog.collections[c])?;
+            self.catalog.triggers(&self.catalog.collections[c])?;
+            if self.has_formulas(c) {
+                self.load_formulas(c)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Makes older programs refuse the file, because they would not follow the checks.
     pub(crate) fn use_checks(&mut self, c: usize) -> Result<()> {
         if !self.catalog.collections[c].checks.is_empty() {
@@ -325,12 +333,14 @@ mod tests {
             has_same_formulas(&old, &new)
         };
         assert!(with(&|_| ()));
+        // The formulas are the same, so they cannot use a field that came later.
+        assert!(with(&|c| c.fields.push(Field::new("c", Type::Decimal))));
+        assert!(!with(&|c| c.fields.insert(0, Field::new("c", Type::Decimal))));
         let check = Check { condition: "a > 0".into(), message: None };
         let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
         type Other<'a> = (&'a str, &'a dyn Fn(&mut Collection));
-        let others: [Other<'_>; 11] = [
+        let others: [Other<'_>; 10] = [
             ("order", &|c| c.fields.reverse()),
-            ("one more", &|c| c.fields.push(Field::new("c", Type::Decimal))),
             ("one less", &|c| c.fields.truncate(1)),
             ("other name", &|c| c.fields[1].name = "c".into()),
             ("other type", &|c| c.fields[1].ty = Type::Float),

@@ -133,7 +133,7 @@ pub fn history() -> Tool {
 fn change_fields() -> Json {
     serde_json::json!({
         "op": { "enum": [
-            "insert", "update", "delete", "create_collection", "create_index",
+            "insert", "update", "delete", "create_collection", "add_fields", "create_index",
             "set_rules", "set_choices", "set_numbers",
             "set_currency", "set_checks", "set_computed",
             "set_unique_together", "set_time_zone", "set_triggers", "set_schedules", "set_roles", "undo"
@@ -264,9 +264,17 @@ fn change_fields() -> Json {
             "type": "object",
             "description": "For set_choices: {\"old\": \"new\"} renames or merges a choice, {\"old\": null} clears it"
         },
+        "fill": {
+            "type": "object",
+            "description": "For add_fields: the value of a new field for all records that are there, such as {\"country\": \"DE\"}. Without it, they have null, also when the field has a default"
+        },
+        "roles_can_use": {
+            "type": "boolean",
+            "description": "For add_fields. Each role that can use the collection can use its new fields at once. A dry run shows this in visible_to_roles and writable_by_roles. Tell the person who will read and write the field, and ask before you send true"
+        },
         "fields": {
             "type": "array",
-            "description": "For create_collection",
+            "description": "For create_collection, and for add_fields, which adds them to a collection that exists. Before add_fields, read describe and use a field that is there when it fits. Then do a dry run",
             "items": {
                 "type": "object",
                 "properties": {

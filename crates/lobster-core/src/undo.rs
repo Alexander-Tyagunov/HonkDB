@@ -123,6 +123,9 @@ impl Writer<'_> {
         }
         for c in 0..self.catalog.collections.len() {
             self.write_index(c, HISTORY_SLOT)?;
+            if info.schema {
+                self.check_same_fields(c, number)?;
+            }
             self.check_not_later(c, number, &log)?;
         }
         // The change has the writes of its triggers too, so they must not run again.
@@ -152,6 +155,34 @@ impl Writer<'_> {
         self.change.triggers.are_off = were_off;
         self.change.undoes = Some(number);
         Ok(changed)
+    }
+
+    /// Fails for a change that added fields and filled them. An undo cannot remove a field, and the
+    /// records would lose their values in it.
+    ///
+    /// The log does not tell which change added a field. A fill keeps the records as they were before
+    /// the fields, so such a state has fewer values than the collection has fields. This refuses also
+    /// a change that did something else to the schema and to records, when fields came later.
+    fn check_same_fields(&self, c: usize, number: u64) -> Result<()> {
+        let collection = &self.catalog.collections[c];
+        let states = self.txn.tree(&collection.history_tree())?;
+        let keys = all_of(number);
+        let mut range = states.range(&keys.start, Some(&keys.end), Direction::Forward)?;
+        while let Some(entry) = range.next_entry()? {
+            let state = entry.value()?;
+            self.change.work.step(state.len())?;
+            if collection.is_before_fields(&state)? {
+                let name = &collection.name;
+                let error = format!(
+                    "change {number} changed the schema, and {name} has fields that its records did \
+                     not have then"
+                );
+                return Err(InputError::new(error)
+                    .hint("an undo cannot remove a field: change the records instead")
+                    .into());
+            }
+        }
+        Ok(())
     }
 
     /// Fails when a change after `number` touched one of the records of this change.
