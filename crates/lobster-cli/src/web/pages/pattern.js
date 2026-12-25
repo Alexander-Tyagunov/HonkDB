@@ -52,7 +52,7 @@ class PatternWindow {
     Object.assign(this, { schema, use, done });
     this.pattern = make("input", { id: "pattern", type: "text", className: "code", autocomplete: "off", spellcheck: false });
     this.pattern.setAttribute("autocapitalize", "off");
-    this.values = make("textarea", { id: "pattern-values", rows: 3, spellcheck: false });
+    this.values = make("textarea", { id: "pattern-values", rows: 3, spellcheck: false, autocomplete: "off" });
     this.problem = makeProblem();
     this.shown = make("p", { className: "code pattern", hidden: true });
     this.parts = make("ul", { id: "pattern-parts" });

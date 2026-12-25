@@ -125,9 +125,9 @@ export class Records {
     return query;
   }
 
-  /** What a person needs to come back to this screen. The filter can have data. */
+  /** What a person needs to come back to this screen. The filter can have data, so it is not here. */
   get place() {
-    return { screen: "records", collection: this.collection, filter: this.#filter };
+    return { screen: "records", collection: this.collection };
   }
 
   #apply() {

@@ -242,7 +242,7 @@ test("a save without an answer says that the data can be there", async () => {
   await page.click("#import-save");
   await page.wait("#lost");
   assert.match(await page.text("#lost"), /The last change did not get an answer/);
-  assert.match(await page.text("#unanswered"), /The import of customers.csv/);
+  assert.match(await page.text("#unanswered"), /^One change had no answer yet/);
 });
 
 /** From now on, each request for the import waits for an answer that never comes. The test sees its act,
@@ -395,9 +395,9 @@ test("WEB-09: the end of a session during a save says that a part can be saved",
   const page = await signIn("anna");
   await askSave(page, null);
   await expect(page, () => window.saves, 1);
-  await page.run(() => new BroadcastChannel("lobster-session").postMessage("expired"));
+  await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
   await page.wait("#name");
-  assert.match(await page.text("#error"), /Perhaps saved: The import of customers.csv \(its save had no answer yet, so all or a part of it can be saved\)/);
+  assert.match(await page.text("#error"), /One change had no answer yet, so all or a part of it can be saved\./);
   assert.equal(await page.run(() => document.querySelectorAll("dialog, .workspace").length), 0);
 });
 

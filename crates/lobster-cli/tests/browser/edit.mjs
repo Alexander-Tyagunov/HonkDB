@@ -189,7 +189,7 @@ test("an edit does not get lost without a question", async () => {
     await call("/api/me").catch(() => {});
   });
   await page.wait("#name");
-  assert.match(await page.text("#error"), /^Your session ended\. Sign in again\. Some of your changes were not saved\.$/);
+  assert.match(await page.text("#error"), /One change was not saved\.$/);
   assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
 });
 
@@ -243,14 +243,13 @@ test("WEB-09: the end of a session during a save says that the change can be sav
       await expect(page, () => window.writes, 1);
       if (kind !== "late") await page.wait(".problem:not([hidden])");
       if (kind === "unknown") assert.match(await page.text(".problem:not([hidden])"), /can be saved/);
-      await page.run(() => new BroadcastChannel("lobster-session").postMessage("expired"));
+      await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
       await page.wait("#name");
       const text = await page.text("#error");
-      const label = `Perhaps saved: ${name} (its save had no answer yet, so it can be saved).`;
-      assert.equal(text.includes(label), kind !== "refused", `${name}, ${kind}: ${text}`);
+      assert.equal(text.includes("One change had no answer yet, so all or a part of it can be saved."), kind !== "refused", `${name}, ${kind}: ${text}`);
       // An edit that the server refused is not saved. A deletion and an undo have no edit.
       const isEdit = /^(A new record|customers)/.test(name);
-      assert.equal(text.includes(`Not saved: ${name}.`), kind === "refused" && isEdit, `${name}, ${kind}: ${text}`);
+      assert.equal(text.includes("One change was not saved."), kind === "refused" && isEdit, `${name}, ${kind}: ${text}`);
       // The late answer changes nothing on the next page.
       await page.run(() => window.release?.());
       await sleep(100);
@@ -270,7 +269,7 @@ test("a server that stops during a save leaves the change in the list of perhaps
   });
   await page.click("#save");
   await page.wait("#lost[open]");
-  assert.match(await page.text("#unanswered"), /customers \d+ \(its save had no answer yet/);
+  assert.match(await page.text("#unanswered"), /^One change had no answer yet/);
   assert.equal(await page.run(() => document.querySelector("#unsaved")), null);
 });
 

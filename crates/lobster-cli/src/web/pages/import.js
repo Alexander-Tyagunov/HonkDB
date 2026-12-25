@@ -2,7 +2,7 @@
 //
 // The browser keeps the file and sends it with each step. The server stores nothing before the save.
 
-import { button, make, makeProblem, NO_ANSWER, plural, separated, showError, unsaved } from "./ui.js";
+import { button, HALF_SAVED, make, makeProblem, NO_ANSWER, plural, separated, showError, unsaved } from "./ui.js";
 import { STEPS, TYPES } from "./steps.js";
 import { isStop, nameOf, recipeButtons, Sender, Sheet, tabsWith } from "./recipe.js";
 
@@ -72,7 +72,7 @@ export class Import {
     return `The import of ${this.#file.name}${this.#state}`;
   }
 
-  /** The page after the end of a session shows the label, and gets no answer to a save any more. */
+  /** The page after the end of a session gets no answer to a save any more. The label tells it what can be saved. */
   #mark(state) {
     unsaved.delete(this.#label);
     this.#state = state;
@@ -80,7 +80,7 @@ export class Import {
   }
 
   #drawStart() {
-    const input = make("input", { type: "file", id: "file", accept: KINDS });
+    const input = make("input", { type: "file", id: "file", accept: KINDS, autocomplete: "off" });
     const area = make("label", { className: "drop", htmlFor: "file" },
       make("strong", { textContent: "Drop a file here, or choose one" }),
       make("span", { className: "note", textContent: "Excel, CSV or JSON, up to 64 MiB. You see each tab before anything is saved." }), input);
@@ -311,7 +311,7 @@ export class Import {
 
   #drawSteps(sheet) {
     const line = (step, i) => {
-      const input = make("input", { type: "text", id: `step-${i}`, className: "code", value: step, spellcheck: false });
+      const input = make("input", { type: "text", id: `step-${i}`, className: "code", value: step, autocomplete: "off", spellcheck: false });
       input.setAttribute("aria-label", `Step ${i + 1}`);
       input.title = STEPS[step.split(" ")[0]]?.text ?? "";
       input.addEventListener("change", () => {
@@ -455,7 +455,7 @@ export class Import {
       try {
         await this.#send("save", recipe);
       } catch (error) {
-        // The session is over, and the next page showed the label already.
+        // The session is over, and the next page told about this import already.
         if (this.#isStopped) return;
         if (error.code === "half_saved") {
           dialog.close();
@@ -497,7 +497,7 @@ export class Import {
    * go out again, so the person starts with a new look at the file and at what is there now. */
   #stopHalf(error, summary) {
     const isKnown = error.status < 500 || error.status === 503;
-    this.#mark(` (its new collections are saved, ${isKnown ? "without" : "and perhaps"} its records)`);
+    this.#mark(` (${HALF_SAVED}, ${isKnown ? "without" : "and perhaps"} its records)`);
     const problem = makeProblem();
     this.area.replaceChildren(make("div", { className: "examples", id: "import-half" },
       make("h2", { textContent: "The import stopped after its first step" }), problem,

@@ -2,7 +2,7 @@ import {
   canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, resume, signIn, signOut, uncover, whoIsIt,
 } from "./session.js";
 import { Scene } from "./scene.js";
-import { make, NO_ANSWER, openExports, unsaved } from "./ui.js";
+import { HALF_SAVED, make, NO_ANSWER, openExports, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
@@ -11,8 +11,8 @@ let workspace = null;
 let account = "";
 /** The picture of a page without data. */
 let scene = null;
-/** Who was here and where, when the time of a session was over. The text of a query can have data, so
- * no page shows it. Only the same account comes back to this place, and each other end deletes it. */
+/** Who was here, and on which screen and collection, when the time of a session was over. It has no text
+ * that a person typed. Only the same account comes back to this place, and each other end deletes it. */
 let earlier = null;
 const isOld = () => elapsed(earlier.time) >= LONGEST;
 setInterval(() => earlier && isOld() && (earlier = null), 60_000);
@@ -54,6 +54,8 @@ function put(element) {
   // A screen that failed to stop can leave the name of its edit here.
   unsaved.clear();
   openExports.clear();
+  // The browser keeps the last text that a pattern fits, for example a query. Now this is an empty one.
+  /^/.test("");
   dispatchEvent(new CustomEvent("lobster-cleared"));
   app.replaceChildren(element);
 }
@@ -113,10 +115,7 @@ function showLost({ detail }) {
     parts.push(make("p", { textContent: "The last change did not get an answer. Look at the data "
       + "before you make it again: it can be saved." }));
   }
-  for (const [id, text, names] of openEdits()) {
-    const list = names.map((name) => make("li", { textContent: name }));
-    parts.push(make("div", { className: "edits" }, make("p", { textContent: `${text}:` }), make("ul", { id }, ...list)));
-  }
+  parts.push(...openWork().map(([id, textContent]) => make("p", { id, textContent })));
   parts.push(make("p", { className: "behind", textContent: "You can still read the page behind this message. "
     + "Its data goes away when you leave this tab, and at the latest after 30 minutes." }));
   const close = make("button", { className: "behind", textContent: "Show the page behind" });
@@ -133,7 +132,7 @@ addEventListener("lobster-lost", showLost);
 /** The time of the session is over, or nobody confirmed it for too long. The data goes at once. */
 addEventListener("lobster-unconfirmed", ({ detail }) => {
   if (!workspace) return uncover();
-  const lost = notSaved(true);
+  const lost = notSaved();
   clear();
   if (document.querySelector("#lost")) {
     // This page never goes on, so nobody comes back to a place.
@@ -157,7 +156,7 @@ function askAgain(message) {
     start();
   });
   putEmpty(gate(make("h1", { textContent: "LobsterDB does not answer" }),
-    make("p", { id: "error", role: "alert", textContent: allowed(message) }), again));
+    make("p", { id: "error", role: "alert", textContent: message }), again));
   again.focus();
 }
 
@@ -165,7 +164,7 @@ addEventListener("lobster-signed-out", ({ detail }) => {
   if (!workspace) return uncover();
   const { error, isByTime } = detail;
   // The data leaves the page now, so the person must know what is gone.
-  const lost = notSaved(isByTime);
+  const lost = notSaved();
   clear();
   if (isByTime) keepPlace();
   else earlier = null;
@@ -177,12 +176,9 @@ addEventListener("lobster-signed-out", ({ detail }) => {
 /** Another tab signed in or out. The data here belongs to the last session, so it goes at once. */
 addEventListener("lobster-other-tab", ({ detail }) => {
   // After a sign-out, the next person must not see where the last one was.
-  if (detail !== "expired") {
-    earlier = null;
-    hideNames();
-  }
+  if (detail !== "expired") earlier = null;
   if (!workspace) return uncover();
-  const lost = notSaved(detail === "expired");
+  const lost = notSaved();
   clear();
   if (detail === "expired") keepPlace();
   if (detail === "started") {
@@ -196,47 +192,38 @@ addEventListener("lobster-other-tab", ({ detail }) => {
   else showSignIn(message);
 });
 
-/** The names of the open edits in two groups. Nobody may think that a change is not saved, and make it
- * two times, while its save can still arrive. A third group has the files that the browser did not get. */
-function openEdits() {
-  const isSent = (name) => name.includes(NO_ANSWER);
-  const names = [...unsaved];
-  return [
-    ["unsaved", "Not saved", names.filter((name) => !isSent(name))],
-    ["unanswered", "Perhaps saved", names.filter(isSent)],
-    ["unexported", "Not exported, so export it again", [...openExports]],
-  ].filter(([, , group]) => group.length);
-}
-
-const WITHOUT_NAMES = {
-  unsaved: "Some of your changes were not saved.",
-  unanswered: "A save had no answer yet, so look at the data before you make the change again.",
-  unexported: "An export did not finish.",
+/** Open work by its state: the text for one, and the text after the number of more. The next person at this
+ * page can read them, so they are fixed and name nothing. Nobody may think that a change is not saved, and
+ * make it two times, while its save can still arrive. */
+const OPEN_WORK = {
+  unsaved: ["One change was not saved.", "changes were not saved."],
+  half: ["One import stopped after its first step: its new collections are saved, and perhaps not its records. "
+    + "Look at them before you import the file again.",
+  "imports stopped after their first step: their new collections are saved, and perhaps not their records. "
+    + "Look at them before you import the files again."],
+  unanswered: ["One change had no answer yet, so all or a part of it can be saved. Look at the data before you make it again.",
+    "changes had no answer yet, so all or a part of them can be saved. Look at the data before you make them again."],
+  chart: ["One chart was not exported. Export it again.", "charts were not exported. Export them again."],
+  records: ["One list of records was not exported. Export it again.", "lists of records were not exported. Export them again."],
 };
-/** The last text with names, and the same without them. */
-const told = { named: "", plain: "", isHidden: false };
 
-/** Says what is lost. A name can have the text of a query or of a file. So it is there only when nobody
- * else can be at this browser: the time of a session is over, or the server does not confirm it. */
-function notSaved(hasNames) {
-  const edits = openEdits();
-  const plain = edits.map(([id]) => ` ${WITHOUT_NAMES[id]}`).join("");
-  if (!hasNames) return plain;
-  const named = edits.map(([, text, names]) => ` ${text}: ${names.join(", ")}.`).join("");
-  Object.assign(told, { named, plain, isHidden: false });
-  return named;
+/** The state of an edit or an import, from its name in `unsaved`. */
+function stateOf(name) {
+  if (name.includes(HALF_SAVED)) return "half";
+  return name.includes(NO_ANSWER) ? "unanswered" : "unsaved";
 }
 
-const allowed = (text) => (told.isHidden && told.named ? text.replace(told.named, () => told.plain) : text);
+/** The states of the open edits and exports, each with its text. */
+function openWork() {
+  const states = [...[...unsaved].map(stateOf), ...openExports.values()];
+  return Object.entries(OPEN_WORK).flatMap(([state, [one, more]]) => {
+    const count = states.filter((other) => other === state).length;
+    return count ? [[state, count === 1 ? one : `${count} ${more}`]] : [];
+  });
+}
 
-/** Takes the names out of a message that is on the page, and out of one that still comes. */
-function hideNames() {
-  told.isHidden = true;
-  document.querySelectorAll("#lost .edits").forEach((part) => part.remove());
-  for (const part of app.querySelectorAll("[role=alert], [role=status]")) {
-    const text = allowed(part.textContent);
-    if (text !== part.textContent) part.textContent = text;
-  }
+function notSaved() {
+  return openWork().map(([, text]) => ` ${text}`).join("");
 }
 
 function showSignIn(message = "") {
@@ -248,7 +235,7 @@ function showSignIn(message = "") {
     autocomplete: "current-password",
     required: true,
   });
-  const error = make("p", { id: "error", role: "alert", textContent: allowed(message) });
+  const error = make("p", { id: "error", role: "alert", textContent: message });
   const button = make("button", { textContent: "Sign in" });
   const picture = new Scene();
   const form = make(
@@ -271,7 +258,7 @@ function showSignIn(message = "") {
       await signIn(name.value, password.value);
       await showHome();
     } catch (failure) {
-      error.textContent = failure.message;
+      error.textContent = reason(failure);
       button.disabled = false;
     } finally {
       password.value = "";
@@ -315,7 +302,7 @@ async function leave() {
     again.addEventListener("click", leave);
     putEmpty(gate(
       make("h1", { textContent: "You are not signed out yet" }),
-      make("p", { id: "error", role: "alert", textContent: failure.message }),
+      make("p", { id: "error", role: "alert", textContent: reason(failure) }),
       make("p", { textContent: "The server did not confirm the sign-out. Keep this page open and try "
         + "again. Without this, the session ends after 30 minutes without a request." }),
       again,
@@ -323,6 +310,11 @@ async function leave() {
     again.focus();
   }
 }
+
+/** The reason of an error on a page without data. The web server writes the texts of these answers. In
+ * another one, a text of the database server can repeat a name or a value. */
+const reason = ({ status, message }) => ([undefined, 0, 401, 429, 500, 502, 503].includes(status)
+  ? message : "The server refused the request.");
 
 /** Goes on with the session of this browser, or asks for a sign-in. `ended` is the message after a
  * session whose time is over. Only then, the same account can come back to its place. */
@@ -342,9 +334,9 @@ async function start(ended = "") {
     }
   } catch (failure) {
     // The session can still be good when only the database server does not answer.
-    if (failure.status >= 429) return askAgain(`${ended} ${failure.message}`.trim());
+    if (failure.status >= 429) return askAgain(`${ended} ${reason(failure)}`.trim());
     earlier = null;
-    showSignIn(ended || failure.message);
+    showSignIn(ended || reason(failure));
   }
 }
 

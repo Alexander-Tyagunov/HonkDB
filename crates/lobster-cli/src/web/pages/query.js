@@ -108,9 +108,9 @@ export class Query {
     }
   }
 
-  /** What a person needs to come back to this screen. */
+  /** What a person needs to come back to this screen. The text of the query can have data, so it is not here. */
   get place() {
-    return { screen: "query", text: this.input.value };
+    return { screen: "query" };
   }
 
   /** A token with a role of the database does not get the plan. */

@@ -89,7 +89,7 @@ export function askFields(schema, collection, done) {
       return;
     }
     label.textContent = "Choices, one in each line. A sort uses this order.";
-    input = make("textarea", { id: "field-text", rows: 6, required: true, spellcheck: false, value: (field.choices ?? []).join("\n") });
+    input = make("textarea", { id: "field-text", rows: 6, required: true, spellcheck: false, autocomplete: "off", value: (field.choices ?? []).join("\n") });
     input.addEventListener("input", drawInstead);
     place.replaceChildren(input);
     if (field.type === "choice") return;

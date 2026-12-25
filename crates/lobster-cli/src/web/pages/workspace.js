@@ -65,7 +65,7 @@ export class Workspace {
     }, { signal });
   }
 
-  /** The place of the person in the app, for the next sign-in. The text of a filter or query can have data. */
+  /** The screen and the collection, for the next sign-in. It never has a text that a person typed. */
   get place() {
     return this.#screen?.place;
   }
@@ -98,11 +98,9 @@ export class Workspace {
   }
 
   /** Returns false when this place does not exist any more. */
-  async #return({ screen, collection, filter, text }) {
+  async #return({ screen, collection }) {
     if (screen === "query") {
       await this.#query();
-      // The person decides when it runs.
-      this.#screen.input.value = text;
     } else if (screen === "history") {
       await this.#history();
     } else if (screen === "import") {
@@ -110,7 +108,7 @@ export class Workspace {
     } else if (!this.#schema.has(collection)) {
       return false;
     } else {
-      await (screen === "charts" ? this.#charts(collection) : this.#open(collection, filter));
+      await (screen === "charts" ? this.#charts(collection) : this.#open(collection));
     }
     return true;
   }

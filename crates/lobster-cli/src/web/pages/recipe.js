@@ -85,7 +85,7 @@ export const isStop = ({ name }) => name === "AbortError";
 /** The buttons of the import. `use(file)` gets the selected file, and `text()` returns the recipe. */
 export function recipeButtons(name, { use, text, isGood }) {
   const open = button({ text: "Use a recipe", title: TITLE, id: "recipe-use" }, () => {
-    const input = make("input", { type: "file", accept: ".recipe" });
+    const input = make("input", { type: "file", accept: ".recipe", autocomplete: "off" });
     input.addEventListener("change", () => input.files[0] && use(input.files[0]));
     input.click();
   });

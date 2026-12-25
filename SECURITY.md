@@ -92,6 +92,10 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   the browser at once. A page that somebody sees asks the server each minute about its session, account, role and token,
   which does not make the session longer. An answer that arrives after the end, such as a preview or an export, goes to no
   screen and no file.
+- **A message that can stay after a session has nothing from the data.** It says what happened and how many changes or
+  exports were not saved. It has no name of a file, a sheet, a collection or a record, no value and no query. This is the same
+  for each end of a session, because another person can use the browser then. When the time of a session is over, or the server does
+  not confirm it, the page keeps the name of the screen and the collection in its memory. It shows them only to the same account.
 - **A page works only for the session that its data comes from.** Each request names this session, and the server refuses it
   when the cookie belongs to another one. So after another person signs in at the same browser, an old tab reads and
   saves nothing in the name of this person.
@@ -128,8 +132,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
   after the file. It cannot write a file, and it cannot make a copy of itself. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
   million cells, 60 seconds of processor time and 4 GiB of memory. The process reads each limit back.
-  It ends before it reads the file when a limit is missing or different, when its user is root, and on Linux also when it has
-  the right `CAP_SYS_RESOURCE` or `CAP_SYS_ADMIN`. The server counts the unpacked data while it reads.
+  It ends before it reads the file when a limit is missing or different, when it is root or can become root, and on Linux
+  also when it has any capability. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
 - **The work on a file ends with the person who asked for it.** When the browser closes the connection, at a sign-out, at the end
   of the session, and when the account or its token is gone, the server stops the process and waits for its end. Then the

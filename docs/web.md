@@ -6,6 +6,7 @@ records and change them, ask queries, see charts, import and export files, and t
 ## Start it
 
 Use a normal user for all commands here. `lobster web` and `lobster web-account` refuse to run as root.
+On Linux, start `lobster web` without capabilities, because the import and the export of files refuse to run with them.
 
 Make a database with example data:
 
@@ -161,14 +162,11 @@ the server confirms your session. Unsaved text stays behind the cover during thi
 | The time of the session is over | The data leaves the page at once, also before an answer of the server |
 | The server gives an error or no answer to this question | The data stays covered, and the page asks again. When the last confirmation is more than 5 minutes old, the data and unsaved text leave the page |
 | `lobster web` stopped, and the computer refuses the connection | A page that you look at can stay readable for up to 30 minutes after your last request, as long as nobody leaves the tab. The 12 hours of the session also end it. A covered page loses its data at once |
-| The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page names what was not saved |
+| The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page says how many changes were not saved |
 
-When a session ends while a change is on its way to the server, the page lists the change under "Perhaps saved". Look at the
-data before you make the change again.
-
-The message names your files and changes only when the time of the session is over or the server does not confirm the session.
-After each other end, and as soon as somebody signs in or out at another tab, it says only that something was not saved or was
-perhaps saved, because another person can use the browser then.
+When a session ends while a change is on its way to the server, the page says that a change had no answer yet. Look at the
+data before you make the change again. The message has only numbers, and does not name the change or the file of an export.
+When the time of the session was over and you sign in again, the same screen and collection open, without your filter or query.
 
 A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
 then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
@@ -215,7 +213,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,owners,records,edit,files,collection,helpers,rules,pattern}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,marks,owners,records,edit,files,collection,helpers,rules,pattern}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an
