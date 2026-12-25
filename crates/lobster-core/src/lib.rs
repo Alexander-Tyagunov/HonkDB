@@ -16,6 +16,10 @@
 //! # }
 //! ```
 
+#![cfg_attr(test, allow(clippy::duplicate_mod, reason = "tests share the helpers of the store"))]
+
+mod ages;
+mod answers;
 mod appointment;
 mod base64;
 mod catalog;
@@ -33,7 +37,9 @@ mod expected;
 mod file;
 mod history;
 mod history_read;
+mod json_numbers;
 mod keys;
+mod links;
 mod money;
 mod numbers;
 mod query;
@@ -46,15 +52,20 @@ mod schedules;
 mod seen;
 mod sha256;
 mod shared;
+#[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
 mod time;
 mod together;
 mod triggers;
 mod undo;
 mod upgrade;
 mod value;
+mod work;
 mod writer;
 mod zone;
 
+pub use answers::{Known, RequestKey, SavedAnswer};
 pub use appointment::Appointment;
 pub use base64::encode_base64;
 pub use catalog::{Catalog, Collection, Field, ID, MAX_FIELDS, clean_name};
@@ -66,9 +77,10 @@ pub use crypt::Secret;
 pub use database::{DEFAULT_CACHE, Database, Record, Snapshot};
 pub use decimal::Decimal;
 pub use dry_run::FullRecord;
-pub use error::{Error, ErrorCode, InputError, Result};
+pub use error::{Error, ErrorCode, InputError, Result, cut};
 pub use file::{File, MAX_FILE, write_copy};
 pub use history::{ChangeInfo, History, RecordChange, State};
+pub use links::BrokenLink;
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
 pub use query::{
@@ -84,5 +96,5 @@ pub use together::Together;
 pub use triggers::{Trigger, TriggerRun};
 pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
-pub use writer::{Writer, id_from_text};
+pub use writer::{JsonTexts, Writer, id_from_text};
 pub use zone::{Zone, ZoneSetting};

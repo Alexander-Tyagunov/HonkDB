@@ -5,7 +5,8 @@
 #   scripts/check-all.sh all             all parts. The last four need Docker
 #   scripts/check-all.sh linux windows   only these parts
 #
-# code      format, clippy, tests, the known vulnerabilities of the libraries and the names in the API contract
+# code      documents, format, clippy, tests, the known vulnerabilities of the libraries and the names in
+#           the API contract
 # speed     the limits of speed in docs/release-ready.md, on a quiet computer. On a Mac also the syncs
 # fuzz      each fuzz target, for FUZZ_SECONDS (60)
 # linux     clippy and all tests on Linux, for each platform in LINUX (ARM and x86-64)
@@ -14,7 +15,8 @@
 # site      the numbers and the safety of the website in site/
 # image     the Docker image of the server: start, stop and check without rights
 #
-# It removes what it makes, except target/ and the inputs in fuzz/corpus.
+# It removes what it makes, except target/, the inputs in fuzz/corpus and its output, which it keeps in
+# check-logs/ in a file with the name of the commit.
 set -eu
 cd "$(dirname "$0")/.."
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
@@ -27,7 +29,10 @@ arm64 | aarch64) here=linux/arm64 ;;
 esac
 
 code() {
+    scripts/docs.py check
+    python3 scripts/test_docs.py
     cargo fmt --all --check
+    cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
     cargo deny check
@@ -43,6 +48,9 @@ speed() {
 }
 
 fuzz() {
+    # Random bytes never become a database, so this target starts with real files.
+    mkdir -p fuzz/corpus/file
+    cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/
     for file in fuzz/fuzz_targets/*.rs; do
         target=$(basename "$file" .rs)
         cargo +nightly fuzz run "$target" -- "-max_total_time=${FUZZ_SECONDS:-60}" \
@@ -110,7 +118,11 @@ image() {
     run() {
         docker run --read-only --cap-drop ALL --security-opt no-new-privileges -v "$name:/data" "$@"
     }
-    docker build -q -t "$name" .
+    # A changed file is not in the commit, so the image then has no commit.
+    commit=
+    if test -z "$(git status --porcelain)"; then commit=$(git rev-parse HEAD); fi
+    docker build -q --build-arg LOBSTER_COMMIT="$commit" -t "$name" .
+    run --rm "$name" --version | grep -F "(${commit:-unknown})"
     if run --rm "$name"; then
         echo "it must not start on all addresses without TLS"
         exit 1
@@ -143,8 +155,22 @@ for part in "$@"; do
     *) echo "there is no part '$part'" && exit 2 ;;
     esac
 done
+if test -z "${CHECK_LOG:-}"; then
+    CHECK_LOG=check-logs/$(git rev-parse --short HEAD).log
+    export CHECK_LOG
+    mkdir -p check-logs
+    {
+        echo "== commit $(git rev-parse HEAD), $(date -u +%Y-%m-%dT%H:%M:%SZ): $*"
+        git status --short | sed 's/^/== not in the commit: /'
+        code=0
+        sh scripts/check-all.sh "$@" 2>&1 || code=$?
+        # A pipe loses the exit code, so the last line of the file keeps it.
+        echo "== exit $code"
+    } | tee -a "$CHECK_LOG"
+    exit "$(sed -n '$s/^== exit //p' "$CHECK_LOG")"
+fi
 for part in "$@"; do
-    echo "== $part"
+    echo "== $part, $(date -u +%H:%M:%S)"
     # In its own process, where an error stops the part.
     ("$part")
 done

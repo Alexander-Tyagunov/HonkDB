@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use lobster_store::{Bytes, Direction, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
 
+use crate::ages::Ages;
 use crate::catalog::check_indexable;
 use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
-use crate::error::{ErrorCode, InputError};
+use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
@@ -31,6 +32,11 @@ const MAX_INDEX_CHANGES: usize = 1 << 16;
 /// Keys of an index, with `true` to add the key and `false` to remove it.
 type KeyChanges = Vec<(Vec<u8>, bool)>;
 
+/// For names of `json` fields: the value as the client wrote it, without spaces between its parts. A
+/// parser rounds some numbers, and the text has all their digits. It must be the same value as in the
+/// record.
+pub type JsonTexts = BTreeMap<String, String>;
+
 /// A record position: the collection position and the id.
 type RecordRef = (usize, u64);
 
@@ -51,7 +57,7 @@ pub struct Writer<'s> {
     /// Values of unique fields that were in two records. The commit checks them again.
     pub(crate) doubts: BTreeSet<(usize, usize, Vec<u8>)>,
     /// Records that got a new link or were deleted. The commit checks them.
-    link_targets: HashSet<RecordRef>,
+    pub(crate) link_targets: HashSet<RecordRef>,
     pub(crate) numbers: Numbers,
     /// The files that records and the history begin or stop to use.
     pub(crate) file_uses: FileUses,
@@ -63,10 +69,16 @@ pub struct Writer<'s> {
     /// JSON numbers for decimals are errors.
     needs_exact: bool,
     last_changes: LastChanges,
+    pub(crate) ages: Ages,
 }
 
 impl<'s> Writer<'s> {
-    pub(crate) fn new(txn: WriteTxn<'s>, catalog: Catalog, last_changes: LastChanges) -> Self {
+    pub(crate) fn new(
+        txn: WriteTxn<'s>,
+        catalog: Catalog,
+        last_changes: LastChanges,
+        ages: Ages,
+    ) -> Self {
         Self {
             txn,
             catalog,
@@ -83,6 +95,7 @@ impl<'s> Writer<'s> {
             change: OpenChange::default(),
             needs_exact: false,
             last_changes,
+            ages,
         }
     }
 
@@ -97,7 +110,7 @@ impl<'s> Writer<'s> {
         for field in &fields {
             if let Some(default) = &field.default {
                 let exact = self.check_exact(&field.ty, default);
-                exact.map_err(|error| error.context(format!("field '{}'", field.name)))?;
+                exact.map_err(|error| error.context(format!("field '{}'", cut(&field.name))))?;
             }
         }
         self.catalog.add(name, fields)?;
@@ -159,6 +172,10 @@ impl<'s> Writer<'s> {
             used = self.next_numbers(c, &mut with_numbers)?;
             values = &with_numbers;
         }
+        if id >= next {
+            // Before the first check, because an error must not have the new id.
+            self.change.added_from.entry(c).or_insert(next);
+        }
         check_values(&self.catalog.collections[c], values)?;
         self.check_new(c, id, None, values)?;
         self.check_conditions(c, id, values)?;
@@ -166,13 +183,15 @@ impl<'s> Writer<'s> {
         self.keep(c, id, None, is_new)?;
         let target = &self.catalog.collections[c];
         let tree = target.records_tree();
-        if id < next && self.txn.tree(&tree)?.get(&keys::record(id))?.is_some() {
+        if id < next && self.exists(c, id)? {
             return Err(InputError::new(format!("{collection} has a record {id} already"))
                 .code(ErrorCode::IdExists)
                 .hint("use an update to change it")
                 .into());
         }
-        self.txn.put(&tree, &keys::record(id), &record::encode(&target.fields, values))?;
+        let bytes = record::encode(&target.fields, values);
+        self.change.work.add(bytes.len());
+        self.txn.put(&tree, &keys::record(id), &bytes)?;
         for (f, value) in values.iter().enumerate() {
             self.add_to_index(c, f, value, id)?;
         }
@@ -180,7 +199,6 @@ impl<'s> Writer<'s> {
         self.change_groups(c, id, None, Some(values))?;
         if id >= next {
             self.next_ids.insert(c, id + 1);
-            self.change.added_from.entry(c).or_insert(next);
         }
         self.use_numbers(c, used);
         if self.has_triggers(c) {
@@ -213,11 +231,9 @@ impl<'s> Writer<'s> {
             self.keep(c, id, Some(&old), false)?;
         }
         let target = &self.catalog.collections[c];
-        self.txn.put(
-            &target.records_tree(),
-            &keys::record(id),
-            &record::encode(&target.fields, &new),
-        )?;
+        let bytes = record::encode(&target.fields, &new);
+        self.change.work.add(bytes.len());
+        self.txn.put(&target.records_tree(), &keys::record(id), &bytes)?;
         for (f, (old, new)) in old.iter().zip(&new).enumerate() {
             if old != new {
                 self.remove_from_index(c, f, old, id)?;
@@ -254,13 +270,17 @@ impl<'s> Writer<'s> {
         &self,
         collection: &'j Collection,
         object: &'j Map<String, Json>,
+        texts: &'j JsonTexts,
         zone: Zone,
     ) -> Result<Vec<(usize, Value<'j>)>> {
         let mut values = Vec::with_capacity(object.len());
         for (name, json) in object.iter().filter(|(name, _)| *name != ID) {
             let f = collection.field(name)?;
             let ty = &collection.fields[f].ty;
-            let value = self.check_exact(ty, json).and_then(|()| Value::from_json(json, ty, zone));
+            let value = match texts.get(name) {
+                Some(text) if *ty == Type::Json => Value::from_sent(json, text),
+                _ => self.check_exact(ty, json).and_then(|()| Value::from_json(json, ty, zone)),
+            };
             values.push((f, value.map_err(|error| error.context(format!("field '{name}'")))?));
         }
         Ok(values)
@@ -285,10 +305,19 @@ impl<'s> Writer<'s> {
 
     /// Adds a record from a JSON object. Missing fields get their default, or null.
     pub fn insert_json(&mut self, collection: &str, object: &Map<String, Json>) -> Result<u64> {
+        self.insert_texts(collection, object, &JsonTexts::new())
+    }
+
+    pub(crate) fn insert_texts(
+        &mut self,
+        collection: &str,
+        object: &Map<String, Json>,
+        texts: &JsonTexts,
+    ) -> Result<u64> {
         let target = self.catalog.collections[self.writable(collection)?].clone();
         let zone = self.catalog.zone()?;
         let mut values = target.defaults(zone)?;
-        let given = self.fields_from_json(&target, object, zone)?;
+        let given = self.fields_from_json(&target, object, texts, zone)?;
         let mut is_given = vec![false; values.len()];
         for (f, value) in given {
             values[f] = value;
@@ -305,12 +334,22 @@ impl<'s> Writer<'s> {
         id: u64,
         object: &Map<String, Json>,
     ) -> Result<()> {
+        self.update_texts(collection, id, object, &JsonTexts::new())
+    }
+
+    pub(crate) fn update_texts(
+        &mut self,
+        collection: &str,
+        id: u64,
+        object: &Map<String, Json>,
+        texts: &JsonTexts,
+    ) -> Result<()> {
         let target = self.catalog.collections[self.writable(collection)?].clone();
         if id_from_json(object)?.is_some_and(|new| new != id) {
             return Err(InputError::new("the id of a record cannot change").into());
         }
         let zone = self.catalog.zone()?;
-        self.update(collection, id, &self.fields_from_json(&target, object, zone)?)
+        self.update(collection, id, &self.fields_from_json(&target, object, texts, zone)?)
     }
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
@@ -326,6 +365,9 @@ impl<'s> Writer<'s> {
         }
         self.save_numbers()?;
         if self.schema_changed {
+            if self.catalog.has_exponent() {
+                self.txn.use_feature(Feature::QueryExponents)?;
+            }
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;
@@ -345,41 +387,9 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
+        self.forget_purged()?;
         self.finish_change()?;
         self.check_file_uses()
-    }
-
-    /// Checks the links that changed since the last call.
-    pub(crate) fn check_links(&mut self) -> Result<()> {
-        for (target, id) in std::mem::take(&mut self.link_targets) {
-            let target = &self.catalog.collections[target];
-            if self.txn.tree(&target.records_tree())?.get(&keys::record(id))?.is_some() {
-                continue;
-            }
-            let name = target.name.clone();
-            for (c, f) in self.catalog.links_to(&name) {
-                self.write_index(c, f)?;
-                if let Some(from_id) = self.find_link(c, f, id)? {
-                    if self.is_hidden(c, from_id)? {
-                        // A trigger can have deleted the target, so its name can be a secret too.
-                        let error = "a record that you cannot read links to a deleted record";
-                        return Err(InputError::new(error).code(ErrorCode::BrokenLink).into());
-                    }
-                    return Err(self.missing_link(c, from_id, &name, id).into());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Finds a record whose link field `f` has the value `id`.
-    fn find_link(&self, c: usize, f: usize, id: u64) -> Result<Option<u64>> {
-        let mut start = Vec::new();
-        keys::encode(&Value::Int(id as i64), &mut start);
-        let end = keys::successor(start.clone());
-        let tree = self.txn.tree(&self.catalog.collections[c].index_tree(f))?;
-        let mut range = tree.range(&start, end.as_deref(), Direction::Forward)?;
-        Ok(range.next_entry()?.and_then(|entry| keys::id_of(entry.key())))
     }
 
     fn next_id(&self, c: usize) -> Result<u64> {
@@ -401,7 +411,9 @@ impl<'s> Writer<'s> {
 
     pub(crate) fn stored(&self, c: usize, id: u64) -> Result<Option<Bytes>> {
         let tree = self.catalog.collections[c].records_tree();
-        Ok(self.txn.tree(&tree)?.get(&keys::record(id))?)
+        let bytes = self.txn.tree(&tree)?.get(&keys::record(id))?;
+        self.change.work.add(bytes.as_ref().map_or(0, |bytes| bytes.len()));
+        Ok(bytes)
     }
 
     fn add_to_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
@@ -482,8 +494,10 @@ pub(crate) fn check_values(collection: &Collection, values: &[Value<'_>]) -> Res
     for (field, value) in collection.fields.iter().zip(values) {
         if !value.fits(&field.ty) {
             return Err(InputError::new(format!(
-                "{value} is not a valid {} for field '{}'",
-                field.ty, field.name
+                "{} is not a valid {} for field '{}'",
+                cut(&value.to_string()),
+                field.ty,
+                field.name
             ))
             .public(format!("a value is not a valid {} for field '{}'", field.ty, field.name))
             .code(ErrorCode::InvalidValue)
@@ -511,7 +525,7 @@ fn id_from_json(object: &Map<String, Json>) -> Result<Option<u64>> {
         None | Some(Json::Null) => Ok(None),
         Some(id) => {
             Ok(Some(id.as_u64().or_else(|| id_from_text(id.as_str()?)).ok_or_else(|| {
-                InputError::new(format!("{id} is not a valid id"))
+                InputError::new(format!("{} is not a valid id", cut(&id.to_string())))
                     .public("this is not a valid id")
                     .code(ErrorCode::InvalidValue)
                     .hint("use a positive integer")

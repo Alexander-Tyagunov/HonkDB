@@ -1,5 +1,8 @@
 # Start
 
+LobsterDB keeps data in *collections*, such as customers and orders. A collection is like a sheet of a spreadsheet: a
+*record* is one row, and a *field* is one column. A *link* in an order points to its customer.
+
 This takes about ten minutes. You make a small shop with customers and orders, ask questions, and connect
 an agent. All data is in one file, `my.lobster`.
 
@@ -21,6 +24,7 @@ Close the app before you use a command, because one program at a time can have t
 
 ## Bring your data
 
+First go to a folder of your own, so that your data is not between the files of the program.
 A spreadsheet can save a table as CSV. For the example, make two small files:
 
 ```bash
@@ -46,7 +50,20 @@ lobster import my.lobster customers.csv --into customers
 lobster import my.lobster orders.csv --into orders --link customer=customers --choice status
 ```
 
-`lobster describe my.lobster` shows the result.
+`lobster describe my.lobster` shows the result:
+
+```text
+customers (3 records)
+  id: int
+  name: string
+  country: string
+orders (3 records)
+  id: int
+  customer: link customers
+  status: choice [paid, open]
+  total: decimal
+  placed: date
+```
 
 For an Excel file with several tabs, `lobster import my.lobster shop.xlsx` suggests what to do with each tab.
 See [Import and export](import.md).
@@ -63,7 +80,13 @@ lobster query my.lobster 'orders | where status = "paid" | select customer.name,
 lobster query my.lobster 'customers | where not has(orders) | select name'
 ```
 
-The first one gives Ada with 120.5 and Grace with 75.25. The second one gives Linus, who has no orders.
+The first one gives Ada with 120.5 and Grace with 75.25. The second one gives Linus, who has no orders. The answer is
+one line of JSON. `columns` has the names, and `rows` the values in the same order:
+
+```json
+{"columns":["customer.name","total"],"types":["string","decimal"],"rows":[["Ada",120.5],["Grace",75.25]],"stats":{"plan":"scan orders, then filter","rows":2,"truncated":false,"scanned":3,"elapsed_us":198}}
+```
+
 `lobster shell my.lobster` is the place to try more of [the language](lobsterquery.md).
 
 ## Take a mistake back
@@ -74,7 +97,14 @@ A new database keeps its history for 90 days. This shows each change with its nu
 lobster history my.lobster
 ```
 
-`lobster undo my.lobster 12` takes number 12 back. This is not a backup: [make one](backup.md).
+Here, change 3 is the import of the orders. This takes it back:
+
+```bash
+lobster undo my.lobster 3
+```
+
+An undo is a change too, so `lobster undo my.lobster 4` brings the orders back. The history is not a backup:
+[make one](backup.md).
 
 ## Connect an agent
 
@@ -84,12 +114,15 @@ For Claude Code, with the complete path of your file:
 claude mcp add shop -- lobster mcp /home/me/my.lobster
 ```
 
-The agent can only read. It can also write after you add `--allow-writes` before the path. For other agents, use the
-command `lobster mcp` with the path as a local MCP server.
+The agent can read the complete database, and what it reads goes to the service that runs its model. So do not connect
+it to data that must stay on your computer. It can change data only after you add `--allow-writes` before the path. For
+other agents, use the command `lobster mcp` with the path as a local MCP server. [The MCP server](mcp.md) has the tools,
+the rights and the limits.
 
 ## Go on
 
 - [Share the database](server.md) with other people and programs, and [install it in a cloud](deploy.md).
+- [Parallel use and crashes](parallel-use.md): several people at the same time, and when a write is safe.
 - [Back it up](backup.md).
 - [Encrypt it](encryption.md), which is experimental.
 - [The limits](limits.md).

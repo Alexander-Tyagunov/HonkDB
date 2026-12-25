@@ -51,6 +51,22 @@ lobster restore shop-copy.lobster try.lobster
 lobster query try.lobster 'orders | agg count()'
 ```
 
+## Before you use a newer version
+
+**Make a copy first, and keep it until you are sure that you stay with the new version.** A newer version opens the
+files of an older one. An older version refuses a file that uses something it does not know, and then only the copy
+from before helps. The copy does not have what you wrote after it.
+
+LobsterDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
+
+- **A write with an `Idempotency-Key`.** A program can send such a key to the server, see
+  [Parallel use](parallel-use.md#a-write-without-an-answer).
+- **A saved rule with an exponent**, such as `1.5e-7` in a trigger, a role, a schedule, a check, a default or a
+  calculated field. This stays so when you delete the rule. If you perhaps need 0.1.0 again, write such a number
+  without an exponent: `0.00000015`. An exponent in a query that you only run changes nothing in the file.
+
+[The change log](../CHANGELOG.md) has the changes of each version.
+
 ## What is in a copy
 
 - All data, the history, the files in records, and the rules, triggers and roles.
@@ -63,3 +79,6 @@ lobster query try.lobster 'orders | agg count()'
 `lobster check shop.lobster` reads the complete file and says what is wrong. When it finds damage, use the last good
 copy, and check your disk. To save newer data, first try `lobster export shop.lobster orders --output orders.jsonl` for each
 collection: a collection without damage can still be read.
+
+A damaged file can refuse `lobster purge`. Then nothing was purged. If you must erase the data, purge it in the good copy, and also delete the
+damaged file and all backups that have it: see [saved answers](format.md#saved-answers).

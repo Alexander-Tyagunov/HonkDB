@@ -70,7 +70,10 @@ async fn read(
         };
         let is_open = match refused {
             Some(error) => errors.send(error).await.is_ok(),
-            None => to_library.write_all(&line).await.is_ok(),
+            None => {
+                let packed = crate::mcp::pack(&line);
+                to_library.write_all(packed.as_deref().unwrap_or(&line)).await.is_ok()
+            }
         };
         if !is_open {
             return;

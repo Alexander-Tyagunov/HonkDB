@@ -11,6 +11,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::guard::Bucket;
 use crate::mcp;
+use crate::names::{MAX_AGENT_VALUES, MAX_VALUES};
 use crate::pool::Pool;
 
 const MIB: u64 = 1 << 20;
@@ -27,7 +28,13 @@ const MAX_WRITES: usize = 128;
 pub const THREADS: usize = MAX_WRITES + 8;
 /// A request waits for a place. After this time, it gets "503 Service Unavailable".
 const WAIT: Duration = Duration::from_secs(10);
+/// The most bytes of a request with JSON on any server. [`Limits::request_bytes`] is the number of this one.
 pub const MAX_REQUEST: usize = 4 << 20;
+/// A server with less memory takes only smaller requests, so that one of them needs at most half of
+/// the memory for [`Kind::Open`]. The longest list still fits.
+const SMALL_SERVER: u64 = 512 * MIB;
+const SMALL_REQUEST: usize = 1 << 20;
+const SMALL_VALUES: usize = 120_000;
 pub const MAX_RESPONSE: usize = 16 << 20;
 const MAX_LOAD: u64 = 256 * MIB;
 /// The memory for the new pages of a load, as a multiple of its body. `tests/bulk.rs` measured at most
@@ -160,6 +167,10 @@ pub struct Limits {
     pub backups: Arc<Semaphore>,
     /// The memory for the new pages of one load.
     load_pages: Arc<Semaphore>,
+    /// The most bytes of one request with JSON, and of one line of a load. `/mcp` has its own limit.
+    pub request_bytes: usize,
+    /// The most values in the JSON of one request or line.
+    pub request_values: usize,
     /// The most bytes of one load.
     pub load_bytes: usize,
     file_places: usize,
@@ -175,7 +186,8 @@ pub struct Limits {
 impl Limits {
     /// Divides `memory`: a half for queries, 3/16 for open requests, an eighth for responses, and a
     /// sixteenth each for arriving requests, the page cache and files. JSON can need 16 times its
-    /// size when it is open. When a part is too small for one request or file, the queries have less.
+    /// size when it is open. When a part is too small for two of the largest requests, for one file, or
+    /// for three of the largest answers, the queries have less.
     /// They also give the memory for loads: five bodies, and [`LOAD_PAGES`] bodies for the new pages
     /// of the one that runs. That one takes the place of a file too, so its memory counts.
     pub fn new(memory: u64) -> Self {
@@ -193,6 +205,21 @@ impl Limits {
         let load = memory.saturating_sub(128 * MIB) / 64;
         let load = load.clamp(2 * MIB, MAX_LOAD) / MIB * MIB;
         let missing = missing + 5 * load + (LOAD_PAGES * load).saturating_sub(FILE_WORK);
+        // Two tokens and an admin can each have the largest answer at the same time.
+        let responses = (memory / 8).max(3 * MAX_RESPONSE as u64);
+        let missing = missing + (responses - memory / 8);
+        let (request_bytes, request_values) = if memory < SMALL_SERVER {
+            (SMALL_REQUEST, SMALL_VALUES)
+        } else {
+            (MAX_REQUEST, MAX_VALUES)
+        };
+        // One token has at most a half of `open`, and the largest request must fit into it.
+        let largest = open_size(request_bytes, request_values)
+            .max(open_size(2 * mcp::MAX_MESSAGE, 2 * MAX_AGENT_VALUES));
+        let usual = memory / 256 * 3;
+        let open = usual.max(2 * (largest as u64).next_multiple_of(MIB));
+        // Each byte there stands for 16 bytes of memory.
+        let missing = missing + 16 * (open - usual);
         let for_queries = for_queries.saturating_sub(missing).max(16 * MIB);
         // An export has half of the memory of a query, because it keeps no rows.
         let exports = (query_places / 2).clamp(1, 2);
@@ -200,15 +227,15 @@ impl Limits {
         let query_memory = (2 * for_queries / shares).min(256 * MIB) as usize;
 
         let kib = |bytes: u64| (bytes / 1024).min(1 << 22) as usize;
-        let (request, response) = (MAX_REQUEST / KIB, MAX_RESPONSE / KIB);
+        let (request, response) = (request_bytes / KIB, MAX_RESPONSE / KIB);
         // Both together have a sixteenth.
         let arriving = kib(memory / 64 * 3).max(2 * request);
         let rest = kib(memory / 64).max(2 * request);
         let arriving_files = kib(arriving_files);
         // Four tokens can fill the places of the others, but not those of an admin.
         let quarter = |all: usize| Room::new(all, all / 8 * 7, all / 32 * 7);
-        let open = kib(memory / 256 * 3).max(request);
-        let responses = kib(memory / 8).max(2 * response);
+        let open = kib(open);
+        let responses = kib(responses);
         let (queries, transfers) = (query_places, transfers as usize);
         let for_others = queries.saturating_sub(1).max(1);
         // In the order of `Kind`.
@@ -217,12 +244,14 @@ impl Limits {
             quarter(arriving),
             Room::new(rest, rest - request, request),
             quarter(arriving_files),
-            Room::new(open + request / 8, open, request.max(open / 2)),
+            // One token has at most a half of what the others share.
+            Room::new(open + MAX_REQUEST / KIB / 8, open, open / 2),
             Room::new(queries, for_others, (for_others - 1).max(1)),
             Room::new(MAX_WRITES, MAX_WRITES - 8, MAX_WRITES / 2),
             Room::new(transfers, transfers, (transfers / 2).max(1)),
             Room::new(file_places as usize, file_places as usize, file_places as usize),
-            Room::new(responses, responses - response, response.max((responses - response) / 2)),
+            // One token has at most a half of what the others share.
+            Room::new(responses, responses - response, (responses - response) / 2),
             // Four tokens can send the largest load, and an admin too, so none waits for another.
             Room::new(5 * kib(load), 4 * kib(load), kib(load)),
             Room::new(exports, exports, 1),
@@ -236,6 +265,8 @@ impl Limits {
             rate: RATE,
             backups: Arc::new(Semaphore::new(1)),
             load_pages: Arc::new(Semaphore::new(1)),
+            request_bytes,
+            request_values,
             load_bytes: load as usize,
             file_places: file_places as usize,
             query_memory,
@@ -244,6 +275,11 @@ impl Limits {
             cache: (memory / 16).min(1024 * MIB) as usize,
             pool: Pool::new(query_places + exports),
         }
+    }
+
+    /// The most that one token can take of [`Kind::Open`], in bytes. More would wait without an end.
+    pub fn most_open(&self) -> usize {
+        self.rooms[Kind::Open as usize].share * KIB
     }
 
     /// Finds what this token uses now. `hash` is the one of the token.
@@ -467,12 +503,31 @@ mod tests {
         assert!(limits.socket_connection().is_some() && take(0).is_some());
     }
 
-    #[test]
-    fn the_largest_request_finds_a_place() {
-        assert!(open_size(MAX_REQUEST, crate::names::MAX_VALUES) <= MAX_REQUEST);
-        assert!(open_size(2 * MAX_REQUEST, 2 * crate::names::MAX_AGENT_VALUES) <= MAX_REQUEST);
+    /// Many requests of one token leave a half for the others, whose largest request then does not wait.
+    #[tokio::test(start_paused = true)]
+    async fn one_token_has_at_most_half_of_the_memory_for_requests() {
         // A small body with many values counts for what it needs.
         assert!(open_size(400_000, 200_000) > 7 * 400_000);
+        for memory in [256, 300, 384, 511, 512, 700, 1024, 16 << 10] {
+            let limits = Limits::new(memory * MIB);
+            let bytes = if memory < 512 { 1 << 20 } else { 4 << 20 };
+            assert_eq!(limits.request_bytes, bytes, "{memory} MiB");
+            assert!(limits.request_values > crate::names::MAX_LIST, "{memory} MiB");
+            let largest = open_size(limits.request_bytes, limits.request_values)
+                .max(open_size(2 * mcp::MAX_MESSAGE, 2 * MAX_AGENT_VALUES));
+            let all = limits.rooms[Kind::Open as usize].others.available_permits();
+            let greedy = limits.user("greedy", false);
+            let mut held = Vec::new();
+            while let Some(place) = limits.take(&greedy, Kind::Open, 64).await {
+                held.push(place);
+            }
+            assert!(held.len() * 64 <= all / 2, "{} with {memory} MiB", held.len());
+            let start = tokio::time::Instant::now();
+            let other = limits.user("other", false);
+            let place = limits.take_bytes(&other, Kind::Open, largest).await;
+            assert!(place.is_some(), "{memory} MiB");
+            assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB");
+        }
     }
 
     /// Whatever the other tokens do, an admin and a new token find a place.
@@ -485,6 +540,7 @@ mod tests {
                 (Kind::Requests, 1),
                 (Kind::Arriving, 64),
                 (Kind::ArrivingFiles, 64),
+                (Kind::Open, 64),
                 (Kind::Writes, 1),
                 (Kind::Transfers, 1),
                 (Kind::Queries, 1),
@@ -496,7 +552,7 @@ mod tests {
                     held.push(place);
                 }
                 assert!(!held.is_empty(), "{kind:?} with {memory} MiB");
-                let is_small = matches!(kind, Kind::Queries | Kind::Responses) && memory < 512;
+                let is_small = matches!(kind, Kind::Queries) && memory < 512;
                 let other = limits.take(&user("other"), kind, one).await;
                 assert!(other.is_some() || is_small, "{kind:?} with {memory} MiB");
                 let admin = limits.take(&user("admin"), kind, one).await;
@@ -509,11 +565,37 @@ mod tests {
         }
     }
 
+    /// Many small answers of one token leave a half for the others, who then do not wait at all.
+    #[tokio::test(start_paused = true)]
+    async fn one_token_has_at_most_half_of_the_memory_for_answers() {
+        for memory in [256, 300, 384, 512, 1024, 16 << 10] {
+            let limits = Limits::new(memory * MIB);
+            let room = &limits.rooms[Kind::Responses as usize];
+            let all = room.others.available_permits();
+            assert!(room.share >= MAX_RESPONSE / KIB, "{memory} MiB");
+            let greedy = limits.user("greedy", false);
+            let mut held = Vec::new();
+            while let Some(place) = limits.take(&greedy, Kind::Responses, 256).await {
+                held.push(place);
+            }
+            assert!(held.len() * 256 <= all / 2, "{} with {memory} MiB", held.len());
+            let start = tokio::time::Instant::now();
+            for name in ["other", "admin"] {
+                let user = limits.user(name, name == "admin");
+                let place = limits.take_bytes(&user, Kind::Responses, MAX_RESPONSE).await;
+                assert!(place.is_some(), "{name} with {memory} MiB");
+                held.extend(place);
+            }
+            assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB");
+        }
+    }
+
     /// Bodies of one token that arrive at the same time all find memory, one after the other.
     #[tokio::test(start_paused = true)]
     async fn large_bodies_of_one_token_do_not_block_each_other() {
-        for (is_file, most) in [(false, MAX_REQUEST), (true, MAX_FILE)] {
-            let limits = Arc::new(Limits::new(256 * MIB));
+        for (is_file, memory) in [(false, 256), (false, 512), (true, 256)] {
+            let limits = Arc::new(Limits::new(memory * MIB));
+            let most = if is_file { MAX_FILE } else { limits.request_bytes };
             let bodies = (0..8).map(|_| {
                 let limits = Arc::clone(&limits);
                 tokio::spawn(async move {
@@ -542,7 +624,7 @@ mod tests {
             open.push(growing);
         }
         let start = tokio::time::Instant::now();
-        for (is_file, most) in [(false, MAX_REQUEST), (true, MAX_FILE)] {
+        for (is_file, most) in [(false, limits.request_bytes), (true, MAX_FILE)] {
             let mut growing = Growing::new(is_file, most);
             assert!(limits.grow(&limits.user("other", false), &mut growing, most).await);
         }

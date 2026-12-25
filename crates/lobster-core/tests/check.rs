@@ -2,8 +2,12 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use lobster_core::{Database, Field, Type, Value};
 use lobster_store::{Store, WriteTxn};
+use test_dir::TestDir;
 
 type Damage = fn(&mut WriteTxn<'_>);
 
@@ -13,8 +17,7 @@ fn key(id: u64) -> [u8; 8] {
 
 #[test]
 fn damage_in_records_indexes_and_links_is_reported() {
-    let dir = std::env::temp_dir().join(format!("lobster-core-check-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("core-check");
     let path = dir.join("good.lobster");
     let db = Database::create(&path).unwrap();
     let mut w = db.write().unwrap();
@@ -70,5 +73,4 @@ fn damage_in_records_indexes_and_links_is_reported() {
         let error = Database::open(&copy).unwrap().check().unwrap_err().to_string();
         assert!(error.contains(message) || n == 0, "{message}: {error}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

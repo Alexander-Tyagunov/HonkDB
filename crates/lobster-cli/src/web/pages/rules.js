@@ -166,7 +166,7 @@ export function askRules(schema, collection, done) {
   };
 
   askInSteps({ id: "rules", title: `Rules for ${collection}`, action: "Save the rules", changes, done,
-    check: sameAs(schema, collection, done),
+    check: sameAs(schema, collection, done), name: () => `The rules of ${collection}`,
     parts: [make("p", { className: "note", textContent: "Nobody can save a record that breaks a rule, also not an agent or a program. Everybody who can read this collection can read its rules." }),
       make("div", { className: "rules", tabIndex: 0 },
         make("h3", { textContent: "Fields" }),

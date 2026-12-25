@@ -1,16 +1,20 @@
 // Tests of the screens for import and export, in Chrome and with the real programs. See security.mjs.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+import { remembers } from "./parts/memory.mjs";
 
+let data;
 let app;
 let browser;
 const pages = new Set();
 
 before(async () => {
-  const data = await shop();
+  data = await shop();
   [app, browser] = await Promise.all([web(data), chrome()]);
 });
 after(end);
@@ -238,7 +242,58 @@ test("a save without an answer says that the data can be there", async () => {
   await page.click("#import-save");
   await page.wait("#lost");
   assert.match(await page.text("#lost"), /The last change did not get an answer/);
-  assert.match(await page.text("#unsaved"), /The import of customers.csv/);
+  assert.match(await page.text("#unanswered"), /The import of customers.csv/);
+});
+
+/** Opens the question before the save, and answers the save in place of the server. Without an answer, it
+ * never ends. */
+async function askSave(page, answer) {
+  await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");
+  await expect(page, isReady, true);
+  await page.click("#import-check");
+  await page.wait("#import-save");
+  await page.run((answer) => {
+    const { fetch } = window;
+    window.saves = 0;
+    window.fetch = async (path, options) => {
+      const isSave = path === "/api/import" && (await options.body.slice(0, 200).text()).includes('"act":"save"');
+      if (!isSave) return fetch(path, options);
+      window.saves++;
+      return answer ? new Response(JSON.stringify(answer.body), { status: answer.status }) : new Promise(() => {});
+    };
+  }, answer);
+  await page.click("#import-save");
+}
+
+test("WEB-09: an import that stopped after its first step is not sent again", async () => {
+  for (const [status, label] of [[409, /are saved, without its records/], [502, /are saved, and perhaps its records/]]) {
+    const page = await signIn("anna");
+    await askSave(page, { status, body: { error: { code: "half_saved", message: "The new collections are saved." } } });
+    await page.wait("#import-half");
+    // The browser removes a closed window a moment later.
+    await expect(page, () => document.querySelectorAll("dialog, #import-save, #import-check").length, 0);
+    const seen = await page.run(async () => ({
+      text: document.querySelector("#import-half").textContent,
+      saves: window.saves,
+      unsaved: [...(await import("/ui.js")).unsaved].join(),
+    }));
+    assert.match(seen.text, /stopped after its first step.*The new collections are saved\./);
+    assert.equal(seen.saves, 1);
+    assert.match(seen.unsaved, label);
+    await press(page, "Start again");
+    await page.wait(".drop");
+    assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
+  }
+});
+
+test("WEB-09: the end of a session during a save says that a part can be saved", async () => {
+  const page = await signIn("anna");
+  await askSave(page, null);
+  await expect(page, () => window.saves, 1);
+  await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+  await page.wait("#name");
+  assert.match(await page.text("#error"), /Perhaps saved: The import of customers.csv \(its save had no answer yet, so all or a part of it can be saved\)/);
+  assert.equal(await page.run(() => document.querySelectorAll("dialog, .workspace").length), 0);
 });
 
 test("WEB-23, WEB-26: an export asks first, and wants the password after some time", async () => {
@@ -280,4 +335,37 @@ test("WEB-23, WEB-26: an export asks first, and wants the password after some ti
   assert.ok(requests.every(({ hasProof }) => hasProof));
   assert.equal(JSON.parse(requests[2].body).query, "customers");
   await expect(page, () => document.querySelector("dialog") === null, true);
+});
+
+test("WEB-07: no row of an import stays in memory after a sign-out and another sign-in", async () => {
+  const page = await signIn("anna");
+  // The test gives the file by its path, so its text is in no command to the page.
+  const secret = "kept-row-7719";
+  const file = path.join(data.dir, "rows.csv");
+  fs.writeFileSync(file, `name,email\n${secret},row@import.test\n`);
+  await press(page, "Import a file");
+  await page.wait("#file");
+  const { root } = await page.send("DOM.getDocument");
+  const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file" });
+  await page.send("DOM.setFileInputFiles", { files: [file], nodeId });
+  await expect(page, isReady, true);
+  await page.send("DOM.disable");
+  // A real press, which ends with only one of the two events.
+  const [x, y] = await page.run(() => {
+    const { left, top } = document.querySelector(".import").getBoundingClientRect();
+    return [left + 5, top + 5];
+  });
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  }
+  assert.ok(await remembers(page, secret), "the row is in memory during the import");
+  await press(page, "Sign out");
+  await page.wait("#leave");
+  await page.click("#leave footer button");
+  await page.wait("#name");
+  const isKept = { afterSignOut: await remembers(page, secret) };
+  await page.signIn("bo");
+  await page.wait(".grid-row:not(.waiting)");
+  isKept.withAnotherPerson = await remembers(page, secret);
+  assert.deepEqual(isKept, { afterSignOut: false, withAnotherPerson: false });
 });

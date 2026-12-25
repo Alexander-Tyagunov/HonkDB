@@ -277,6 +277,82 @@ async fn a_saved_write_tells_nothing_about_hidden_values() {
     assert!(found >= 18, "only {found} queries had rows");
 }
 
+/// With `expected`, a client asks if a record has some values. For a hidden record, the answer must be
+/// the one for a record that does not exist, also when the values are right.
+#[tokio::test(flavor = "multi_thread")]
+async fn expected_values_tell_nothing_about_a_hidden_record() {
+    let (server, token) = shop("write orders where owner = me()", "2222222").await;
+    let try_one = async |id: &str, op: &str, expected: &Json, is_dry: bool| {
+        let mut change =
+            json!({ "op": op, "collection": "orders", "id": id, "expected": expected });
+        if op == "update" {
+            change["record"] = json!({ "note": "new" });
+        }
+        let args = json!({ "changes": [change], "dry_run": is_dry });
+        ask_all(&server, &token, "write", &args).await
+    };
+    // The client can compare its own record, and the error does not have the value.
+    let same = try_one("1", "update", &json!({ "total": "5" }), true).await;
+    assert!(same.contains("committed"), "{same}");
+    let changed = try_one("1", "update", &json!({ "total": "6" }), true).await;
+    assert!(changed.contains("record_changed") && changed.contains("change 1:"), "{changed}");
+    assert!(!changed.contains("mine") && !changed.contains("total"), "{changed}");
+
+    // Record 2 has the total 7 and the owner bob. There is no record 99.
+    for expected in [
+        json!({ "total": "7" }),
+        json!({ "total": "8" }),
+        json!({ "owner": "bob" }),
+        json!({ "total": "x" }),
+        json!({ "nothing": "1" }),
+        json!({}),
+    ] {
+        for (op, is_dry) in
+            [("update", true), ("update", false), ("delete", true), ("delete", false)]
+        {
+            let hidden = try_one("2", op, &expected, is_dry).await;
+            let missing = try_one("99", op, &expected, is_dry).await;
+            assert!(missing.contains("record_not_found"), "{op} {expected}: {missing}");
+            // The error repeats the id that the client sent.
+            let missing = missing.replace("record 99", "record 2");
+            assert_eq!(hidden, missing, "{op} {expected}");
+        }
+    }
+    let sum = server.db.query("orders | agg sum(total)", &QueryOptions::default()).unwrap();
+    assert_eq!(sum.rows[0][0].to_string(), "12");
+    server.stop().await;
+}
+
+/// Only a missing `expected` means that the client wants no comparison.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_expected_saves_nothing() {
+    let (server, token) = shop("write orders where owner = me()", "2222222").await;
+    for op in ["update", "delete"] {
+        for is_dry in [true, false] {
+            let try_one = async |id: &str, expected: Json| {
+                let mut change =
+                    json!({ "op": op, "collection": "orders", "id": id, "expected": expected });
+                if op == "update" {
+                    change["record"] = json!({ "total": 6 });
+                }
+                let args = json!({ "changes": [change], "dry_run": is_dry });
+                ask_all(&server, &token, "write", &args).await
+            };
+            let own = try_one("1", Json::Null).await;
+            assert!(own.contains(crate::changes::NULL_EXPECTED), "{op}: {own}");
+            // Record 2 is hidden, and there is no record 99.
+            for id in ["2", "99"] {
+                assert_eq!(try_one(id, Json::Null).await, own, "{op} {id}");
+            }
+            let empty = try_one("1", json!({})).await;
+            assert!(empty.contains("invalid_input"), "{op}: {empty}");
+        }
+    }
+    let sum = server.db.query("orders | agg sum(total)", &QueryOptions::default()).unwrap();
+    assert_eq!(sum.rows[0][0].to_string(), "12");
+    server.stop().await;
+}
+
 /// The complete answer to a request, with the head.
 async fn raw(server: &Server, text: &str) -> String {
     let mut stream = server.connect().await;
@@ -526,6 +602,47 @@ async fn a_query_ends_at_its_time_and_one_client_cannot_take_all_places() {
     let busy = answers.iter().filter(|body| body.contains("\"busy\"")).count();
     assert!(late > 0 && late + busy == 8, "{answers:?}");
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
+    Arc::into_inner(server).unwrap().stop().await;
+}
+
+/// The writes of one client wait for a long one. They must not hold what the others need to read.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_writes_do_not_stop_the_reads_of_another_client() {
+    // It has 256 MiB, which is the smallest server.
+    let server = Arc::new(Server::start().await);
+    let long = server.db.write().unwrap();
+    let calls: Vec<_> = (0..8)
+        .map(|i| {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                let changes = insert(&format!("{i}"));
+                ask(&server, &server.tokens[Role::Write as usize], "write", &changes).await
+            })
+        })
+        .collect();
+    sleep(Duration::from_millis(500)).await;
+    let token = &server.tokens[Role::Read as usize];
+    let query = json!({ "query": "items | agg count()" });
+    for _ in 0..5 {
+        for tool in ["query", "describe"] {
+            let start = Instant::now();
+            let args = if tool == "query" { query.clone() } else { json!({}) };
+            let body = ask_all(&server, token, tool, &args).await;
+            assert!(!body.contains("\"isError\":true"), "{tool}: {body}");
+            assert!(start.elapsed() < Duration::from_secs(1), "{tool}: {:?}", start.elapsed());
+        }
+        let start = Instant::now();
+        let answer = server.send(Role::Read, "POST", "/v1/query", &query.to_string()).await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    }
+    assert!(calls.iter().all(|call| !call.is_finished()), "a write did not wait");
+    drop(long);
+    for call in calls {
+        let (status, body) = call.await.unwrap();
+        assert!(status == 200 && body.contains("inserted_ids"), "{status} {body}");
+    }
+    assert_eq!(server.count(), "8");
     Arc::into_inner(server).unwrap().stop().await;
 }
 

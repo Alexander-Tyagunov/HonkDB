@@ -1,22 +1,23 @@
 //! Imports of files with several tabs, and exports.
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
+use std::path::Path;
 
 use lobster_core::{Database, QueryOptions, Value};
 use lobster_import::{Export, FileKind, Recipe, Step, Tab, read_tabs, suggest};
 use rust_xlsxwriter::{ExcelDateTime, Format, Workbook};
+use test_dir::TestDir;
 
-struct Dir(PathBuf);
+struct Dir(TestDir);
 
 impl Dir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("lobster-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(TestDir::new(name))
     }
 
     fn file(&self, name: &str, content: impl AsRef<[u8]>) -> Vec<Tab> {
@@ -26,12 +27,6 @@ impl Dir {
 
     fn database(&self) -> Database {
         Database::create(self.0.join("db.lobster")).unwrap()
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -254,6 +249,39 @@ fn exports_can_be_imported_again() {
         let trim = |rows: Vec<String>| rows.join("\n").replace("-7.00", "-7");
         assert_eq!(trim(new), trim(old), "{kind}");
     }
+}
+
+/// WEB-22
+#[test]
+fn a_text_with_another_separator_comes_back_and_is_never_a_formula_in_excel() {
+    let dir = Dir::new("separators");
+    let db = dir.database();
+    let json = r#"[{"note":"a;=1+1","city":"Oslo"},{"note":"a\t=1+1;b","city":"c;\"=1+1\""}]"#;
+    import(&db, &dir.file("notes.json", json), "into notes").unwrap();
+    let all = "notes | select note, city | sort note";
+    for kind in [FileKind::Csv, FileKind::Excel] {
+        let path = dir.0.join(format!("out.{kind}"));
+        let export = Export { query: "notes | select note, city".into(), steps: Vec::new(), kind };
+        export.run(&db.read().unwrap(), File::create(&path).unwrap(), |_| true).unwrap();
+        let copy = Database::create(dir.0.join(format!("{kind}.lobster"))).unwrap();
+        import(&copy, &read_tabs(&path).unwrap(), "into notes").unwrap();
+        assert_eq!(query(&copy, all), query(&db, all), "{kind}");
+    }
+    let csv = fs::read_to_string(dir.0.join("out.csv")).unwrap();
+    assert_eq!(csv, "note,city\n\"a;=1+1\",Oslo\n\"a\t=1+1;b\",\"c;\"\"=1+1\"\"\"\n");
+
+    let formulas = r#"[{"note":"=1+1"},{"note":"=HYPERLINK(\"x\")"},{"note":"@SUM(1)"}]"#;
+    import(&db, &dir.file("more.json", formulas), "into notes").unwrap();
+    let path = dir.0.join("formulas.xlsx");
+    let export = Export { query: "notes".into(), steps: Vec::new(), kind: FileKind::Excel };
+    export.run(&db.read().unwrap(), File::create(&path).unwrap(), |_| true).unwrap();
+    let mut book = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+    let mut sheet = String::new();
+    let mut part = book.by_name("xl/worksheets/sheet1.xml").unwrap();
+    part.read_to_string(&mut sheet).unwrap();
+    // A formula is an element `f`. The type `s` is a text from the list of texts.
+    assert!(!sheet.contains("<f>") && !sheet.contains("<f "), "{sheet}");
+    assert_eq!(sheet.matches("t=\"s\"").count(), 3 + 5 + 2, "{sheet}");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 // The window that writes records to a file. The server makes the file, with the rights of the person.
 
-import { call } from "./session.js";
-import { button, make, makeProblem, showError } from "./ui.js";
+import { call, whenConfirmed } from "./session.js";
+import { button, make, makeProblem, openExports, showError } from "./ui.js";
 import { STEPS } from "./steps.js";
 
 const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
@@ -10,8 +10,10 @@ const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "J
 export function download(content, name) {
   const address = URL.createObjectURL(content);
   make("a", { href: address, download: name }).click();
-  // The browser reads the address after this function ends.
-  setTimeout(() => URL.revokeObjectURL(address), 60_000);
+  // The browser reads the address after this function ends. The file must not outlive the data of the page.
+  const forget = () => URL.revokeObjectURL(address);
+  setTimeout(forget, 60_000);
+  addEventListener("lobster-cleared", forget, { once: true });
 }
 
 /** Exports all rows of a query. `name` is a start for the name of the file. */
@@ -43,7 +45,9 @@ export function askExport(query, name) {
       + "Everybody who gets the file can read it." }),
     make("pre", { className: "code", textContent: query }), form);
   dialog.setAttribute("aria-labelledby", "export-title");
+  let target = "";
   dialog.addEventListener("close", () => {
+    openExports.delete(target);
     request.abort();
     password.value = "";
     dialog.remove();
@@ -52,6 +56,9 @@ export function askExport(query, name) {
     event.preventDefault();
     showError(problem, null);
     save.disabled = true;
+    openExports.delete(target);
+    target = `${file.value}.${kind.value}`;
+    let isDropped = false;
     try {
       if (!confirm.hidden) {
         const text = password.value;
@@ -63,8 +70,13 @@ export function askExport(query, name) {
       status.textContent = "Writing the file";
       const lines = steps.value.split("\n").map((line) => line.trim()).filter(Boolean);
       const job = { query, kind: kind.value, name: file.value, steps: lines };
+      openExports.add(target);
       const content = await call("/api/export", job, request.signal, "blob");
-      download(content, `${file.value}.${kind.value}`);
+      status.textContent = "The file is ready. The page asks if your session is still good";
+      isDropped = true;
+      // The event of a closed window comes with the next picture, and a page out of sight has none.
+      await whenConfirmed(() => dialog.open && download(content, target), request.signal);
+      isDropped = false;
       dialog.close();
     } catch (error) {
       if (request.signal.aborted) return;
@@ -75,6 +87,8 @@ export function askExport(query, name) {
         password.focus();
       }
     } finally {
+      // The name of a dropped file stays as long as its window, so the message at an end can still name it.
+      if (!isDropped || !dialog.open) openExports.delete(target);
       status.textContent = "";
       save.disabled = false;
     }

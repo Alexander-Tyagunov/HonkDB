@@ -4,12 +4,11 @@
 
 use std::fs::{self, File};
 use std::io;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lobster_core::{Database, MAX_FILE, QueryOptions, Storage, Value};
+use lobster_core::{Database, MAX_FILE, QueryOptions, Schedule, Storage, Value};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value as Json, json};
@@ -25,25 +24,31 @@ use super::limits::Limits;
 use super::listen::Listeners;
 use super::tls::Tls;
 use super::{State, serve};
+use crate::test_dir::TestDir;
 use crate::token::{self, Role, Tokens};
 
 mod contract;
 mod documents;
 mod export;
+mod labels;
 mod load;
 mod mcp;
+mod memory;
 mod queries;
+mod repeat;
 #[cfg(unix)]
 mod socket;
 mod values;
+mod work;
 
 struct Server {
     address: String,
-    dir: PathBuf,
     db: Database,
     tokens: [String; 3],
     stop: Mutex<Option<oneshot::Sender<()>>>,
     task: JoinHandle<State>,
+    /// The last one, because Windows removes no open file.
+    dir: TestDir,
 }
 
 impl Server {
@@ -53,18 +58,18 @@ impl Server {
         Self::start_with(dir, db, None).await
     }
 
-    async fn start_with(dir: PathBuf, db: Database, tls: Option<Tls>) -> Self {
+    async fn start_with(dir: TestDir, db: Database, tls: Option<Tls>) -> Self {
         Self::start_within(dir, db, tls, Limits::new(256 << 20)).await
     }
 
-    async fn start_within(dir: PathBuf, db: Database, tls: Option<Tls>, limits: Limits) -> Self {
+    async fn start_within(dir: TestDir, db: Database, tls: Option<Tls>, limits: Limits) -> Self {
         let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
         Self::start_on(listeners, dir, db, tls, limits)
     }
 
     fn start_on(
         listeners: Listeners,
-        dir: PathBuf,
+        dir: TestDir,
         db: Database,
         tls: Option<Tls>,
         limits: Limits,
@@ -77,7 +82,8 @@ impl Server {
         let path = dir.join("shop.lobster");
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
-        let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, Some(dir.clone()));
+        let backups = Some(dir.to_path_buf());
+        let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups);
         let address = listeners.addresses().unwrap().first().map(ToString::to_string);
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
@@ -85,11 +91,11 @@ impl Server {
         });
         Self {
             address: address.unwrap_or_default(),
-            dir,
             db,
             tokens,
             stop: Mutex::new(Some(stop)),
             task,
+            dir,
         }
     }
 
@@ -123,7 +129,6 @@ impl Server {
     async fn stop(self) {
         self.signal_stop();
         assert_eq!(self.task.await.unwrap(), State::Stopping);
-        fs::remove_dir_all(&self.dir).unwrap();
     }
 }
 
@@ -146,12 +151,8 @@ fn rpc(method: &str, params: &Json) -> String {
     json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
 }
 
-fn new_dir() -> PathBuf {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("lobster-serve-{}-{next}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn new_dir() -> TestDir {
+    TestDir::new("serve")
 }
 
 /// A new file has the name `a.txt` when the head has no other one.
@@ -884,9 +885,12 @@ async fn a_query_that_needs_too_much_memory_fails_alone() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_does_not_read_loses_its_connection() {
-    let server = Server::start().await;
-    let text = "x".repeat(1 << 20);
-    for _ in 0..8 {
+    // With 256 MiB, a query has less memory than these rows need.
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    let server = Server::start_within(dir, db, None, Limits::new(1 << 30)).await;
+    let text = "x".repeat(1_000_000);
+    for _ in 0..12 {
         assert_eq!(server.insert(Role::Write, &text).await.0, 200);
     }
     let mut stream = server.connect().await;
@@ -961,6 +965,84 @@ async fn a_stop_finishes_the_running_request_and_takes_no_new_one() {
     server.stop().await;
 }
 
+/// The server of these tests has one thread, so one call that waits on it stops all others.
+async fn assert_reads_work(server: &Server) {
+    let query = json!({ "query": "items | agg n = count()" }).to_string();
+    let call = rpc("tools/call", &json!({ "name": "describe", "arguments": {} }));
+    for (method, path, body) in [
+        ("GET", "/v1/info", ""),
+        ("GET", "/v1/schema", ""),
+        ("POST", "/v1/query", query.as_str()),
+        ("POST", "/mcp", call.as_str()),
+    ] {
+        let answer = server.send(Role::Read, method, path, body);
+        let answer = timeout(Duration::from_secs(20), answer).await;
+        assert_eq!(answer.map(|(status, _)| status), Ok(200), "{path}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reads_do_not_wait_for_a_writer() {
+    let server = Server::start().await;
+    let writer = server.db.write().unwrap();
+    assert_reads_work(&server).await;
+    drop(writer);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reads_do_not_wait_for_a_write_that_waits() {
+    let server = Server::start().await;
+    add_paper(&server.db);
+    let call = rpc("tools/call", &json!({ "name": "write", "arguments": insert("late") }));
+    let file = "/v1/file?collection=papers&id=1&field=scan";
+    for (method, path, body) in [("POST", "/mcp", call.as_str()), ("PUT", file, "two")] {
+        let writer = server.db.write().unwrap();
+        let count = server.count();
+        let write = server.send(Role::Write, method, path, body);
+        let reads = async {
+            sleep(Duration::from_millis(300)).await;
+            assert_reads_work(&server).await;
+            assert_eq!(server.count(), count);
+            drop(writer);
+        };
+        let ((status, answer), ()) = tokio::join!(write, reads);
+        assert!(status == 200 && answer.contains("committed"), "{path}: {answer}");
+    }
+    assert_eq!(server.count(), "1");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reads_do_not_wait_for_a_scheduled_action() {
+    let server = Server::start().await;
+    let rule = "every minute do insert items { name: \"tick\" }";
+    let mut tries = 0;
+    // The action can run before the test has the writer. Then a new one is due.
+    let (writer, old) = loop {
+        tries += 1;
+        assert!(tries < 50, "the action always ran first");
+        let schedule = Schedule { name: format!("tick_{tries}"), rule: rule.into() };
+        server.db.change(move |w| w.set_schedules(vec![schedule.clone()])).unwrap();
+        let count = server.count();
+        let writer = server.db.write().unwrap();
+        if server.count() == count {
+            break (writer, count);
+        }
+    };
+    // Many looks at the clock later, the action waits for the writer.
+    sleep(Duration::from_millis(300)).await;
+    assert_reads_work(&server).await;
+    assert_eq!(server.count(), old);
+    drop(writer);
+    let start = Instant::now();
+    while server.count() == old {
+        assert!(start.elapsed() < Duration::from_secs(30), "the action did not run");
+        sleep(Duration::from_millis(20)).await;
+    }
+    server.stop().await;
+}
+
 /// A file whose sync fails on request.
 struct BadDisk {
     file: File,
@@ -1005,7 +1087,6 @@ async fn a_failed_sync_stops_the_server() {
         // It stops without a signal.
         let state = timeout(Duration::from_secs(10), server.task).await;
         assert_eq!(state.unwrap().unwrap(), State::Failed, "{path}");
-        fs::remove_dir_all(&server.dir).unwrap();
     }
 }
 

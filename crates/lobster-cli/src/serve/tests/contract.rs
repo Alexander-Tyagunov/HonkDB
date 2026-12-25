@@ -4,11 +4,11 @@ use std::net::{Ipv6Addr, SocketAddr};
 
 use tokio::net::TcpListener;
 
-use super::super::limits::{Kind, MAX_RESPONSE};
+use super::super::limits::{Kind, MAX_RESPONSE, SMALL_RESPONSE};
 use super::*;
 
 /// Returns the head in small letters, and the body.
-async fn whole(server: &Server, request: String) -> (String, String) {
+pub async fn whole(server: &Server, request: String) -> (String, String) {
     let mut stream = server.connect().await;
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut bytes = Vec::new();
@@ -45,6 +45,20 @@ async fn only_a_known_host_gets_an_answer() {
         assert_eq!(ask(host, "/healthz").await.0, 200, "{host}");
     }
     assert_eq!(ask("Host: 127.0.0.1\r\n", "http://a.example/v1/info").await.0, 421);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_can_see_the_version_and_the_commit() {
+    let server = Server::start().await;
+    let (status, info) = server.send(Role::Read, "GET", "/v1/info", "").await;
+    assert_eq!(status, 200, "{info}");
+    let info: Json = serde_json::from_str(&info).unwrap();
+    let shown = |name: &str| info[name].as_str().unwrap();
+    assert!(!shown("commit").is_empty());
+    // The same text as `lobster --version`.
+    let version = format!("{} ({})", shown("version"), shown("commit"));
+    assert_eq!(version, env!("LOBSTER_VERSION"));
     server.stop().await;
 }
 
@@ -143,6 +157,80 @@ async fn an_error_has_values_only_on_request() {
     server.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_has_only_the_start_of_a_long_name() {
+    let server = Server::start().await;
+    let fields = json!([
+        { "name": "code", "type": "string" }, { "name": "day", "type": "date" },
+        { "name": "state", "type": "choice [new, paid]" }, { "name": "data", "type": "json" }
+    ]);
+    let create = |collection: &str, fields: Json| {
+        let op = "create_collection";
+        json!({ "op": op, "collection": collection, "fields": fields })
+    };
+    let send = async |path: &str, body: &str| {
+        let head = format!("{}Lobster-Error-Values: yes\r\n", server.login(Role::Admin));
+        exchange(server.connect().await, request("POST", path, &head, body)).await
+    };
+    let write = |change: Json| ("/v1/write", json!({ "changes": [change] }).to_string());
+    let (path, body) = write(create("bills", fields));
+    let (status, answer) = send(path, &body).await;
+    assert_eq!(status, 200, "{answer}");
+    let line = |collection: &str, record: Json| json!({ "op": "insert", "collection": collection, "record": record });
+    let insert = |collection: &str, record: Json| write(line(collection, record));
+    let query = |text: String, params: Json| {
+        ("/v1/query", json!({ "query": text, "params": params }).to_string())
+    };
+    // Each second byte is in the middle of a character. The other one looks like a text of the library.
+    let expected = format!("a, expected {}", "b".repeat(1_000_000));
+    for long in ["é".repeat(500_000) + "a", expected] {
+        // The text of a query has a lower limit than the request.
+        let word = "é".repeat(20_000);
+        let requests = [
+            insert(&long, json!({})),
+            insert("bills", json!({ &long: 1 })),
+            insert("bills", json!({ "day": &long })),
+            insert("bills", json!({ "day": [&long] })),
+            insert("bills", json!({ "state": &long })),
+            write(json!({ "op": &long })),
+            write(json!({ "op": "delete", "collection": "bills", "id": &long })),
+            write(json!({ "op": "delete", "collection": "bills", "id": "1", &long: 1 })),
+            write(create(&long, json!([]))),
+            write(create("b", json!([{ "name": &long, "type": "int" }]))),
+            write(create("b", json!([{ "name": "n", "type": &long }]))),
+            write(create("b", json!([{ "name": "n", "type": format!("link {long}") }]))),
+            write(create("b", json!([{ "name": "n", "type": format!("choice [{long}]") }]))),
+            write(create("b", json!([{ "name": "n", "type": format!("choice {long}") }]))),
+            write(create("b", json!([{ "name": "n", "type": "string", &long: 1 }]))),
+            ("/v1/load", format!("{{}}\n{}\n", line(&long, json!({})))),
+            ("/v1/load", format!("{{}}\n{}\n", line("bills", json!({ "day": &long })))),
+            ("/v1/query", json!({ "query": "bills", &long: 1 }).to_string()),
+            query("bills".into(), json!({ &long: 1 })),
+            query("bills | where day = $d".into(), json!({ "d": &long })),
+            query("bills | where day = $d".into(), json!({ "d": { "type": &long, "value": 1 } })),
+            query(format!("bills | {word}"), json!({})),
+            query(format!("bills | where {word} = 1"), json!({})),
+            query(format!("bills | where code = ${word}"), json!({})),
+            query(format!("bills | where day = \"{word}\""), json!({})),
+            query(format!("bills | take \"{word}\""), json!({})),
+            query(format!("bills | where id = {}", "9".repeat(20_000)), json!({})),
+            query(format!("bills | select code as {word}, day as {word}"), json!({})),
+            query(format!("bills | select code as {word} | where {word}.a = 1"), json!({})),
+        ];
+        for (n, (path, body)) in requests.iter().enumerate() {
+            let (status, answer) = send(path, body).await;
+            // With 413, the server would not look at the name.
+            assert!((400..500).contains(&status) && status != 413, "{n}: {status} {answer:.500}");
+            let error: Json = serde_json::from_str(&answer).unwrap();
+            for part in ["message", "detail", "hint"] {
+                let text = error["error"][part].as_str().unwrap_or_default();
+                assert!(text.len() < 1500, "{n}: {part} has {} bytes: {text:.300}", text.len());
+            }
+        }
+    }
+    server.stop().await;
+}
+
 /// A client that uploads slowly has only its own share of the memory.
 /// Several tokens promise large bodies and send almost nothing. Another token must not notice it.
 #[tokio::test(flavor = "multi_thread")]
@@ -154,7 +242,7 @@ async fn slow_uploads_of_some_tokens_do_not_stop_the_others() {
         .map(|name| token::add(&path, name, Role::Write, None, Some(1)).unwrap());
     let file = "/v1/file?collection=papers&id=1&field=scan";
     for (method, path, size) in
-        [("POST", "/v1/query", 4 << 20), ("POST", "/mcp", 4 << 20), ("PUT", file, MAX_FILE)]
+        [("POST", "/v1/query", 1 << 20), ("POST", "/mcp", 1 << 20), ("PUT", file, MAX_FILE)]
     {
         let mut open = Vec::new();
         for i in 0..100 {
@@ -241,7 +329,8 @@ async fn a_busy_server_says_so_but_never_after_a_write() {
     for (name, kind, count) in [
         ("a", Kind::Responses, MAX_RESPONSE >> 10),
         ("b", Kind::Responses, MAX_RESPONSE >> 10),
-        ("c", Kind::Exports, 1),
+        ("c", Kind::Responses, MAX_RESPONSE >> 10),
+        ("d", Kind::Exports, 1),
     ] {
         let user = limits.user(name, true);
         taken.push(limits.take(&user, kind, count).await.unwrap());
@@ -253,13 +342,24 @@ async fn a_busy_server_says_so_but_never_after_a_write() {
     let check = format!("lobster-request-check: {}\r\n", "0a".repeat(16));
     let head = format!("{}{check}", server.login(Role::Read));
     let export = whole(&server, request("POST", "/v1/export", &head, r#"{"query": "items"}"#));
-    let ((status, answer), (busy, _)) = tokio::join!(write, export);
+    // An agent also gets the answer to its write, but a query does not run.
+    let call = |name: &str, arguments: Json| {
+        rpc("tools/call", &json!({ "name": name, "arguments": arguments }))
+    };
+    let agent = call("write", json!({ "changes": changes }));
+    let agent = server.send(Role::Write, "POST", "/mcp", &agent);
+    let read = call("query", json!({ "query": "items" }));
+    let read = server.send(Role::Read, "POST", "/mcp", &read);
+    let ((status, answer), (busy, _), agent, read) = tokio::join!(write, export, agent, read);
+    assert_eq!(agent.0, 200, "{}", agent.1);
+    assert!(agent.1.len() > SMALL_RESPONSE && agent.1.contains("inserted_ids"), "{}", agent.1);
+    assert_eq!(read.0, 503, "{}", read.1);
     // Also this answer tells to which request it belongs.
     assert!(busy.starts_with("http/1.1 503") && busy.contains(check.trim_end()), "{busy}");
     assert_eq!(status, 200, "{answer}");
     let answer: Json = serde_json::from_str(&answer).unwrap();
     assert_eq!(answer["inserted_ids"].as_array().unwrap().len(), 5000);
-    assert_eq!(server.count(), "5000");
+    assert_eq!(server.count(), "10000");
     drop(taken);
     server.stop().await;
 }
@@ -339,7 +439,6 @@ async fn the_server_takes_the_address_of_ipv6_later_or_stops() {
     let server = Server::start_on(listeners, dir, db, None, Limits::new(256 << 20));
     let state = timeout(Duration::from_secs(10), server.task).await.unwrap();
     assert_eq!(state.unwrap(), State::Taken);
-    fs::remove_dir_all(&server.dir).unwrap();
 }
 
 /// The next id and the next number count hidden records too.
@@ -458,6 +557,23 @@ async fn the_version_of_the_schema_is_about_what_the_client_sees() {
     write(json!([{ "op": "create_index", "collection": "bills", "field": "owner" }])).await;
     let shown = versions().await;
     assert!(shown[0] != hidden[0] && shown[1] != hidden[1]);
+    // Only the condition is another one, so the rest of the answer is the same.
+    let rules = |own: &str, other: &str| {
+        json!([{ "op": "set_roles", "roles": [
+            { "name": "own", "rule": own }, { "name": "other", "rule": other }] }])
+    };
+    let (own, wider) =
+        ("write bills where owner = me()", "write bills where owner = me() or owner = \"bob\"");
+    write(rules(wider, "read bills")).await;
+    let changed = versions().await;
+    assert_ne!(changed[0], shown[0]);
+    assert_eq!(changed[1], shown[1]);
+    assert_eq!(versions().await, changed);
+    // The rule of another role is hidden.
+    write(rules(wider, "read secrets")).await;
+    assert_eq!(versions().await, changed);
+    write(rules(own, "read secrets")).await;
+    assert_eq!(versions().await, shown);
     server.stop().await;
 }
 

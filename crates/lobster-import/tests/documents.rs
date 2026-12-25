@@ -1,13 +1,17 @@
 //! Each example of LobsterQuery in the documents works.
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
-use std::path::{Path, PathBuf};
-use std::{env, fs, process};
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
+use std::fs;
+use std::path::Path;
 
 use lobster_core::{Database, Field, History, QueryOptions, Schedule, Trigger, Type};
 use lobster_import::{Recipe, STEPS, Step, demo};
+use test_dir::TestDir;
 
-/// All lines in the code blocks of the documents, with their place.
+/// All lines in the code blocks of the documents, with their place. A block for the shell has none.
 fn examples() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = fs::read_dir(root.join("docs")).unwrap().map(|file| file.unwrap().path());
@@ -16,11 +20,11 @@ fn examples() -> Vec<(String, String)> {
     let files = files.filter(|path| path.extension().is_some_and(|name| name == "md"));
     let mut lines = Vec::new();
     for path in files.chain([root.join("README.md")]) {
-        let mut is_code = false;
+        let mut language = None;
         for (i, line) in fs::read_to_string(&path).unwrap().lines().enumerate() {
-            if line.starts_with("```") {
-                is_code = !is_code;
-            } else if is_code {
+            if let Some(name) = line.strip_prefix("```") {
+                language = if language.is_none() { Some(name.trim().to_owned()) } else { None };
+            } else if language.as_ref().is_some_and(|it| it != "bash") {
                 let name = path.file_name().unwrap().display();
                 lines.push((format!("{name}:{}", i + 1), line.to_owned()));
             }
@@ -29,14 +33,16 @@ fn examples() -> Vec<(String, String)> {
     lines
 }
 
-fn database(name: &str) -> (Database, PathBuf) {
-    let path = env::temp_dir().join(format!("lobster-{name}-{}.lobster", process::id()));
-    (Database::create(&path).unwrap(), path)
+/// Put the folder in the first variable, because the last one goes away first.
+fn database(name: &str) -> (TestDir, Database) {
+    let dir = TestDir::new(name);
+    let db = Database::create(dir.join("shop.lobster")).unwrap();
+    (dir, db)
 }
 
 #[test]
 fn the_queries_in_the_documents_work() {
-    let (db, path) = database("queries");
+    let (_dir, db) = database("queries");
     db.change(|w| w.set_history(Some(History { days: None }))).unwrap();
     demo::fill(&db).unwrap();
     let mut count = 0;
@@ -57,12 +63,11 @@ fn the_queries_in_the_documents_work() {
         count += 1;
     }
     assert!(count >= 12, "only {count} queries");
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
 fn the_triggers_and_schedules_in_the_documents_work() {
-    let (db, path) = database("rules");
+    let (_dir, db) = database("rules");
     let collections = [
         ("products", "stock int"),
         (
@@ -108,7 +113,6 @@ fn the_triggers_and_schedules_in_the_documents_work() {
         result.unwrap_or_else(|error| panic!("{shown}: {error}"));
     }
     assert!(count[0] >= 3 && count[1] >= 3, "{count:?}");
-    fs::remove_file(path).unwrap();
 }
 
 #[test]

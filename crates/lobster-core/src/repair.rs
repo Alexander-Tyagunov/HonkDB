@@ -162,6 +162,7 @@ fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
     use crate::{Check, Computed, Field, QueryOptions, Role, Schedule, Trigger, Type, Value};
 
     /// The names of the refused definitions, by the start of their places.
@@ -171,9 +172,7 @@ mod tests {
 
     #[test]
     fn a_file_with_deep_definitions_gives_an_error_and_can_be_repaired() {
-        let dir = std::env::temp_dir().join(format!("lobster-repair-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("repair");
         let path = dir.join("a.lobster");
         let db = Database::create(&path).unwrap();
         db.change(|w| {
@@ -276,7 +275,6 @@ mod tests {
                 }
             }
             assert!(Database::open(&second).unwrap().read().is_err());
-            fs::remove_dir_all(&dir).unwrap();
         };
         std::thread::Builder::new().stack_size(1 << 20).spawn(work).unwrap().join().unwrap();
     }

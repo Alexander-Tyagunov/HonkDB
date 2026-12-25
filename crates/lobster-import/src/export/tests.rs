@@ -1,4 +1,6 @@
-use super::guarded;
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+use super::{guarded, quoted};
 
 /// WEB-22
 #[test]
@@ -19,4 +21,31 @@ fn a_number_and_a_usual_text_stay_as_they_are() {
     for text in [&numbers[..], &["", " ", "a", " a", "a=1", "a@b.c", "'=1"]].concat() {
         assert_eq!(guarded(text.into()), text, "{text:?}");
     }
+}
+
+/// WEB-22
+#[test]
+fn a_text_with_a_separator_gets_quotes_around_it() {
+    for text in ["a;=1+1", "a\t=1+1", "a,b", "a\nb", "a\rb"] {
+        assert_eq!(quoted(text.into()), format!("\"{text}\""), "{text:?}");
+    }
+    assert_eq!(quoted("a;\"b\"".into()), "\"a;\"\"b\"\"\"");
+    for text in ["", "a", "a b", "a|b", "#a", "'=1"] {
+        assert_eq!(quoted(text.into()), text, "{text:?}");
+    }
+}
+
+/// A program that splits at semicolons sees one cell in the first column, and more than one in the
+/// next columns. The documents tell this limit.
+#[test]
+fn quotes_protect_only_the_first_column_from_another_separator() {
+    let cells = |line: String| -> Vec<String> {
+        let mut builder = csv::ReaderBuilder::new();
+        let mut reader =
+            builder.has_headers(false).delimiter(b';').from_reader(line.as_bytes()).into_records();
+        reader.next().unwrap().unwrap().iter().map(str::to_owned).collect()
+    };
+    let text = quoted("a;=1+1;b".into());
+    assert_eq!(cells(format!("{text},5")), ["a;=1+1;b,5"]);
+    assert_eq!(cells(format!("5,{text}")), ["5,\"a", "=1+1", "b\""]);
 }

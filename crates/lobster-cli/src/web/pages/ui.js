@@ -3,6 +3,9 @@
 /** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
 export const unsaved = new Set();
 
+/** The names of the files that the browser did not get yet. The message at the end of a session has them. */
+export const openExports = new Set();
+
 /** Asks before an edit gets lost. Returns true when the person can go on. */
 export function mayLeave() {
   if (!unsaved.size) return true;
@@ -90,6 +93,46 @@ export function showError(place, failure) {
 export const isRefused = ({ status }) => status !== 0 && status < 500;
 
 export const MAYBE_SAVED = "Look at the data before you try again: the change can be saved.";
+
+/** A name in `unsaved` with this text is a change that went out. The server can have saved it. */
+export const NO_ANSWER = "its save had no answer yet";
+
+/**
+ * One change on its way to the server. The answer never reaches a page whose session ended, so the
+ * list of unsaved edits names the change until its result is known, or until its window is gone.
+ */
+export class Save {
+  #label;
+  #isRunning = false;
+  #isGone = false;
+
+  constructor(name) {
+    this.name = name;
+    this.#label = `${name} (${NO_ANSWER}, so it can be saved)`;
+  }
+
+  /** Runs `send`, and gives its answer or its error. */
+  async run(send) {
+    unsaved.add(this.#label);
+    this.#isRunning = true;
+    let isKnown = true;
+    try {
+      return await send();
+    } catch (error) {
+      isKnown = isRefused(error);
+      throw error;
+    } finally {
+      this.#isRunning = false;
+      if (isKnown || this.#isGone) unsaved.delete(this.#label);
+    }
+  }
+
+  /** The window of this change is gone. A change that still waits for its answer keeps its name. */
+  stop() {
+    this.#isGone = true;
+    if (!this.#isRunning) unsaved.delete(this.#label);
+  }
+}
 
 /** A place for an error, which a screen reader reads at once. */
 export function makeProblem() {

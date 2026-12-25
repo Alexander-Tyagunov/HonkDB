@@ -53,6 +53,8 @@ would lose the last commit.
 | `triggers` | writes that follow a write |
 | `schedules` | writes at planned times |
 | `roles` | which records a client can read and write |
+| `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
+| `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
 
 ## Versions
 
@@ -204,6 +206,8 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 | `history/<collection>`     | number of the change, id     | the record before the change |
 | `created/<collection>`     | first id of a run            | number of the change, number of ids |
 | `index/<collection>/2000`  | id, number of the change     | empty, as lists of ids       |
+| `saved_answers`            | client, key                  | the time, the hash of the request and the answer |
+| `saved_answer_times`       | client, time, key            | empty                        |
 
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 
@@ -223,6 +227,9 @@ microseconds.
 `roles` of the schema is a list with a `name` and a `rule`, such as
 `read products; write orders where owner = me()`. It needs the feature `roles`, because an older program
 would show all records. A file with a rule that is not valid does not open.
+
+A saved rule or expression can have a number with an exponent, such as `1.5e-7`. It needs the feature
+`query_exponents`, because LobsterDB 0.1.0 cannot read it. The feature stays when the rule is gone.
 
 `zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
 the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so
@@ -269,6 +276,49 @@ A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `r
 The state after a change is the state before the next change of the record, or the record of today.
 A commit removes the changes that are too old, at most 1000 states in one commit. Changes before the
 first one in `schema` can still have states, which no program shows.
+
+### Saved answers
+
+A client can give a write a random key. The commit of the write then also has an entry in the two trees with the feature
+`saved_answers`. The feature is a required one: **after the first write with a key, an older program without it cannot open the file**, because it
+would not keep the promise to run each write once. The feature stays when all entries are gone.
+
+`client` and `key` are 16 bytes each, and the hash of the request has 32. The first two are the start of a SHA-256. The hash of the
+request is an HMAC-SHA256 with the random key as its secret, so somebody with only the file cannot test guesses of a request. The file has no token
+and no key. The time is a big-endian u64, in microseconds from 1970-01-01.
+
+The answer is JSON after the first 40 bytes of the value: the new ids, the counts, the number of the change, and if the server
+added values. It has no value of a record. The ids are runs of the number of the collection in the catalog, the first id and the count. A purge
+of a record puts 0 in the place of its id.
+
+An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
+one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the
+file. An entry from before the start of the program also ends when it is older than 7 days by the clock of the computer, because a program can always run for less than
+70 minutes. So a clock that jumps forward ends an entry early only when the program started again after the write, and the entry then looks older than 7 days. Each new entry removes at most 8 that are too old. One
+client can have 200,000 entries, and then its next write with a key fails.
+
+A purge reads all answers. When one of them is not valid, the purge fails with an error about a damaged file and changes nothing, because the answer can have the
+id of the record. A write with the same key fails too, because it could run a second time. Other writes work. What helps depends on the damage:
+
+- The time at the start of the answer is still the time in the other tree: the entry goes away as an old one. This happens in a write with a key after the 70 minutes,
+  or in a later one when more than 8 entries are old. Then the purge works again.
+- The time is wrong too, or the entry in the other tree is missing: nothing removes the answer, and purges fail in this file for ever.
+
+A page with a wrong checksum is another case: each read of it fails, and no write repairs it. `lobster check` finds all of these.
+
+While an answer is damaged, queries, `lobster export` and writes without a key work. `lobster backup` and `lobster upgrade` do not: they check the new copy
+and refuse it. There are two ways out:
+
+- Restore a good copy, and purge in it.
+- Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
+  and the roles.
+
+**When you must erase data, this is not enough.** The damaged file and its backups still have that data. After you purged in the good copy, or left the record
+out of the new database, also delete:
+
+- the damaged file, which `lobster restore --replace` keeps as `.before-restore`
+- the files `.before-upgrade` and `.before-repair` beside it
+- all backups that have the record, in each place where you keep them, also the copy that you restored, and the exported files.
 
 ### Index keys
 

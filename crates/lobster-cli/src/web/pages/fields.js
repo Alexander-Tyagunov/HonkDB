@@ -74,7 +74,8 @@ export function askFields(schema, collection, done) {
 
   const { signal, problem } = askInSteps({ id: "field", title: `Choices and currency in ${collection}`, action: "Save the change",
     parts: [make("label", { htmlFor: "field", textContent: "Field" }), select, label, place, instead],
-    changes, describe, check: sameAs(schema, collection, done), done });
+    changes, describe, check: sameAs(schema, collection, done), done,
+    name: ([change]) => `The change of ${change.field} in ${collection}` });
 
   const draw = async () => {
     const mine = (field = fields.find(({ name }) => name === select.value));

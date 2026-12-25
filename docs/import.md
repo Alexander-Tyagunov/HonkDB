@@ -51,6 +51,10 @@ lobster import my.lobster shop.xlsx > shop.recipe
 lobster import my.lobster shop.xlsx --recipe shop.recipe
 ```
 
+A program that adds many records through the server uses
+[`/v1/load`](api/README.md#a-new-collection-and-labels-in-a-load). It can create a collection and link the new records
+to each other. This part of the API is a draft.
+
 An import is one transaction. After an error, the database is as before, and the error names the tab, the
 step and the row.
 
@@ -117,15 +121,21 @@ The column `customer.name` of a query has the name `customer_name` in the file.
 An exported file has the ids of the records. So you can change it in Excel, and import it with
 `update by id`.
 
+A JSON file has whole numbers, decimals, amounts of money, links and ids as texts, such as `"19.90"`, because many
+programs round a JSON number. When you import it into a new collection, such a field becomes a text. Give its type in
+the recipe, one line for each field: `cast due to decimal`. The id is still read as an id.
+
 In a CSV file, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, because Excel would run it as
 a formula. Spaces before the sign, and signs of full width such as `＝`, make no difference. Phone numbers such as
 `+46 70 123` stay as they are. An Excel file keeps all texts as they are, because it knows that they are text.
 
-Only the start of a text is protected. When you open a CSV file in a spreadsheet, make sure that the separator is the
-comma. With another separator, such as the semicolon, a part in the middle of a text can become a cell of its own, and
-run as a formula. Use the Excel format when you are not sure.
+**For data from other people, use an Excel file.** Some spreadsheets split a CSV file at semicolons or tabs, and not at commas. The
+text `a;=1+1` then gives a cell with the formula `=1+1`. A text with a semicolon or a tab has quotes around it in the
+file, but they prevent this only in the first column. When you open a CSV file, select the comma as the separator.
 
-A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer number becomes a text.
+A sheet of Excel holds 1,048,575 records, and 15 digits of a number. A longer whole number or decimal becomes a text. A
+`float` stays a number, and Excel shows at most 15 digits of it. CSV and JSON have all digits of a `float`, so a field
+with the type `float` gets the same number back.
 
 ## Limits
 

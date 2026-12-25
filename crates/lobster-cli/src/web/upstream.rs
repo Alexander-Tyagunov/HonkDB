@@ -37,15 +37,13 @@ const MOST_IDLE: usize = 16;
 /// A request that the web server can send. There are no others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
-    /// Only an admin can see the metrics, so the answer 403 shows a good token without this role.
-    Look,
     Describe,
     Query,
     /// Explains a pattern, and counts the values that fit.
     Pattern,
     Write,
     History,
-    /// The limits of the server.
+    /// The limits of the server, and the rights of the token.
     Info,
     Schema,
     /// Many records in one transaction, as lines of JSON.
@@ -57,7 +55,6 @@ pub enum Call {
 impl Call {
     fn address(self) -> (&'static str, &'static str) {
         match self {
-            Self::Look => ("GET", "/metrics"),
             Self::Describe => ("GET", "/v1/describe"),
             Self::Query => ("POST", "/v1/query"),
             Self::Pattern => ("POST", "/v1/pattern"),

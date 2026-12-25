@@ -6,24 +6,38 @@ mod common;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use common::directory;
 use serde_json::{Value, json};
-
-/// An empty directory for one test.
-fn directory(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).unwrap();
-    path
-}
 
 fn lobster(dir: &Path, args: &[&str]) -> String {
     let output = common::lobster().current_dir(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn the_version_has_the_commit() {
+    let text = lobster(&directory("version"), &["--version"]);
+    let start = concat!("lobster ", env!("CARGO_PKG_VERSION"), " (");
+    let commit = text.trim_end().strip_prefix(start).and_then(|text| text.strip_suffix(')'));
+    let commit = commit.unwrap_or_else(|| panic!("{text}"));
+    let id = commit.strip_suffix(", changed").unwrap_or(commit);
+    let is_id = [40, 64].contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit());
+    assert!(is_id || commit == "unknown", "{text}");
+    // A checkout has a commit. An archive of the source has none.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    if !root.join(".git").exists() || std::env::var_os("LOBSTER_COMMIT").is_some() {
+        return;
+    }
+    let git =
+        std::process::Command::new("git").arg("-C").arg(root).args(["rev-parse", "HEAD"]).output();
+    if let Ok(output) = git {
+        assert_eq!(id, String::from_utf8(output.stdout).unwrap().trim());
+    }
 }
 
 #[test]
@@ -284,7 +298,6 @@ fn the_owner_sets_changes_and_removes_a_trigger() {
     let remove = ["trigger", "a.lobster", "notes", "one", "--remove"];
     assert_eq!(lobster(&dir, &remove), "");
     assert!(refused(&dir, &remove).contains("has no trigger 'one'"));
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -300,7 +313,6 @@ fn the_owner_sets_tries_and_removes_a_scheduled_action() {
     let remove = ["schedule", "a.lobster", "clean", "--remove"];
     assert_eq!(lobster(&dir, &remove), "");
     assert!(refused(&dir, &remove).contains("no scheduled action 'clean'"));
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -331,7 +343,6 @@ fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
     assert!(lobster(&dir, &token).contains("lob_"));
     assert!(lobster(&dir, &["token", "list", "a.lobster"]).contains("own"));
     assert_eq!(lobster(&dir, &["role", "a.lobster", "own", "--remove"]), "");
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 fn mcp(dir: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
@@ -534,22 +545,4 @@ fn an_agent_can_cancel_a_query() {
     assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
     drop(input);
     server.wait().unwrap();
-}
-
-/// The commit says which source made a program. A copy of the source without git has none.
-#[test]
-fn the_version_has_the_commit() {
-    let dir = directory("version");
-    let text = lobster(&dir, &["--version"]);
-    let rest = text.trim().strip_prefix(concat!("lobster ", env!("CARGO_PKG_VERSION"))).unwrap();
-    let commit = rest.trim_start_matches(" (").trim_end_matches(')').trim_end_matches(", changed");
-    let git = std::process::Command::new("git")
-        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "HEAD"])
-        .output();
-    match git {
-        Ok(output) if output.status.success() => {
-            assert_eq!(commit, String::from_utf8(output.stdout).unwrap().trim(), "{text}");
-        }
-        _ => assert!(rest.is_empty(), "{text}"),
-    }
 }

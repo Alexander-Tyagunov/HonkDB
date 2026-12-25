@@ -243,6 +243,7 @@ class PatternWindow {
       this.done();
     };
     askInSteps({ id: "turn-on", title: `Rule for ${field} in ${collection}`, action: "Turn on this rule",
+      name: () => `The rule for ${field} in ${collection}`,
       parts: [make("p", {}, "Each record must follow ", make("code", { textContent: condition })),
         make("label", { htmlFor: "pattern-message", textContent: "What a person reads after a wrong value" }), message],
       changes: () => {

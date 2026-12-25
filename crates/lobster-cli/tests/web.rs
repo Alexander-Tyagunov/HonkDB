@@ -127,12 +127,16 @@ fn sign_in(web: &Running, name: &str, password: &str) -> String {
     post(web, "/api/sign-in", "", &body)
 }
 
-/// The headers of the page after a sign-in.
-fn page_of(answer: &str) -> (&str, &str, String) {
+/// The cookie, the proof and the name of the session after a sign-in, and the headers of the page.
+fn page_of(answer: &str) -> (&str, [&str; 2], String) {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     let cookie = answer.split("set-cookie: ").nth(1).unwrap().split(';').next().unwrap();
-    let proof = answer.split(r#""proof":""#).nth(1).unwrap().split('"').next().unwrap();
-    (cookie, proof, format!("Cookie: {cookie}\r\nX-Lobster-Proof: {proof}\r\n"))
+    let [proof, session] = ["proof", "session"].map(|name| {
+        answer.split(&format!(r#""{name}":""#)).nth(1).unwrap().split('"').next().unwrap()
+    });
+    let head =
+        format!("Cookie: {cookie}\r\nX-Lobster-Proof: {proof}\r\nX-Lobster-Session: {session}\r\n");
+    (cookie, [proof, session], head)
 }
 
 /// WEB-09, WEB-18: a real end of the program, without a chance to clean up, at different moments of a
@@ -221,7 +225,7 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     assert!(sign_in(&web, "anna", "wrongmarker").starts_with("HTTP/1.1 401"));
     assert!(sign_in(&web, "markername", "x").starts_with("HTTP/1.1 401"));
     let answer = sign_in(&web, "anna", PASSWORD);
-    let (cookie, proof, head) = page_of(&answer);
+    let (cookie, [proof, session], head) = page_of(&answer);
     let query = r#"{"query": "products | where name = \"Marker value\""}"#;
     let answer = post(&web, "/api/query", &head, query);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -251,7 +255,8 @@ fn a_person_signs_in_and_the_logs_have_no_secret() {
     assert!(log.contains(r#""route":"sign_in""#) && log.contains(r#""account":"anna""#), "{log}");
     let (_, cookie) = cookie.split_once('=').unwrap();
     let log = format!("{log}{more}{}", server.stop());
-    for secret in ["marker", "Marker", "lob_", PASSWORD, cookie, proof, &labels[0], &labels[1]] {
+    let texts = ["marker", "Marker", "lob_", PASSWORD, cookie, proof, session];
+    for secret in texts.into_iter().chain(labels.iter().map(String::as_str)) {
         assert!(!log.contains(secret), "a log has {secret}");
     }
     assert!(TcpStream::connect(address).is_err());

@@ -77,7 +77,7 @@ export async function shop() {
   const address = (program) => program.log.match(/https:\/\/([\d.]+:\d+)/)?.[1];
   const args = ["serve", "shop.lobster", "--listen", "127.0.0.1:0", ...tls];
   const server = await start(LOBSTER, args, address, { cwd: dir });
-  return { dir, address: server.found, server };
+  return { dir, address: server.found, server, run };
 }
 
 /** Starts `lobster web`. `found` is the address for the browser. */
@@ -89,7 +89,9 @@ export function web(shop, port = 0) {
 
 /** Starts Chrome without a window. */
 export async function chrome(extra = []) {
-  const quiet = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking"];
+  // The reporter of crashes can outlive Chrome, and the test then waits for its output for ever.
+  const quiet = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+    "--disable-crashpad-for-testing", "--disable-backgrounding-occluded-windows"];
   const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${newDir()}`];
   const address = ({ log }) => log.match(/ws:\/\/\S+/)?.[0];
   const program = await start(CHROME, [...args, ...quiet, ...extra, "about:blank"], address);
@@ -179,6 +181,8 @@ export async function chrome(extra = []) {
     };
     pages.set(sessionId, page);
     for (const domain of ["Page", "Runtime", "Network"]) await page.send(`${domain}.enable`);
+    // A page behind another one counts as hidden, and Chrome then draws no frame of it.
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     if (url) await page.goto(url);
     return page;
   }

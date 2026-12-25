@@ -18,7 +18,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the levels of an expression (100), the operators (1000), the stages (100), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
-| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. This protects the start of a text only: a program that opens the file with another separator than the comma, such as the semicolon, can make a cell from the middle of a text. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
+| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
@@ -41,7 +41,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   the port and get the token of a client. With `--socket DIR`, the server uses a Unix socket in a folder that only its user can open. It closes
   connections of other users, and a client can check the user of the server first.
 - The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
-  take all connections of the port without a token. A socket has 64 connections that no port can take.
+  take all connections of the port without a token. The port then gives no answer until they end. A socket has 64 connections that no port can take.
+  Nobody has tested this with many addresses of other computers yet. Do that before you open a server to a network that you do not trust.
 - Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. An address that
@@ -51,15 +52,21 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an
   `Origin`) get an error, and so do requests for a host that the server does not know. This stops
   attacks through a browser, also when a page makes its own name point to this computer.
-- Time, size, connections, queries and memory have limits, so one client cannot stop the others.
+- Time, size, connections, queries, memory and the work of one write have limits, so one client cannot stop the others.
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
   that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
   for the number of values and for the bytes.
+- A number in a `json` field has at most 1,000 digits and an exponent from -400 to 400. The server sends it back as it was written, and
+  some JSON readers fail or need much memory at a larger one.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
 - An error has the values of a request or a record only when the client asks for them with a header.
   It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
+- A write with an `Idempotency-Key` runs once. The key belongs to one token, and nothing tells another token that it exists. Before the
+  server repeats an answer, it checks the token and its right to each collection again, and a client with a role gets no id of a
+  record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
+  HMAC-SHA256 of the request with the key as its secret. This holds only for a random key: somebody with the file can test guesses of a key such as a number.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
 ### The web app
@@ -82,8 +89,16 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   The proof ends after 15 minutes, and the page then needs a new one. The server looks at the session again directly
   before a request goes to the database and before data goes out, so a slow request does not outlive its session.
 - **The end of a session clears all its tabs.** A sign-out, a new password and the end of a session reach the other tabs of
-  the browser at once. A page that nobody touches asks the server each minute if its session is over, which does not make
-  the session longer. An answer that arrives after the end, such as a preview or an export, goes to no screen and no file.
+  the browser at once. A page that somebody sees asks the server each minute about its session, account, role and token,
+  which does not make the session longer. An answer that arrives after the end, such as a preview or an export, goes to no
+  screen and no file.
+- **A page works only for the session that its data comes from.** Each request names this session, and the server refuses it
+  when the cookie belongs to another one. So after another person signs in at the same browser, an old tab reads and
+  saves nothing in the name of this person.
+- **A page out of sight covers its data**, and shows it again only after the server confirms the same session. An error, no
+  answer or an incomplete answer is not a confirmation.
+- **The time during sleep counts.** Two clocks measure each time limit of a session, and the earlier end wins. The wait
+  after wrong passwords uses only the clock that nobody can set.
 - **A page that loads again signs a random text** with a private key that no script can read. The browser made
   it at the sign-in, and it belongs to this address and port. Without the key, the person signs in again.
 - **Requests from other pages get an error.** `Origin` and `Host` must be exact, with the port. All requests
@@ -124,6 +139,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   it, and the check stops before a change goes to the server.
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
+- **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived. Behind a
+  cover, the file waits for at most 5 minutes, and it goes away earlier with the data of the page.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now. A deletion does the same. **Limit:** the server cannot
   compare `json` and `file` fields. In a collection with only such fields, a deletion compares nothing, and its question says so.
@@ -143,7 +160,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   slow and expensive. Use a long password.
 - While `lobster web` is stopped, another program on this computer can take its port. A tab that is still open then
   shows what that program sends after a reload, for example a false page that asks for the password. Without TLS, the
-  browser cannot see the difference. On a shared computer, use `--tls-cert` with a certificate that the browser trusts.
+  browser cannot see the difference. An open tab checks the form of the answers, which stops only a program that is there
+  by accident. One that imitates LobsterDB can get what a person types in this tab. On a shared computer, use `--tls-cert`
+  with a certificate that the browser trusts.
 - The new address is tested only in Chrome 159. Safari and Firefox are not tested.
 - A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait. After each
   new start without TLS, all browsers are new.
@@ -154,13 +173,22 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   one second.
 - A program on this computer can add a cookie again and again. A person then cannot stay signed in, but the program gets
   no data and no session.
+- A browser can stop a tab, and sleep stops all tabs. The data of a session that ended is then covered, but stays in the
+  memory of the browser until the tab runs again. The screen can show its last picture for a moment after a sleep.
+- When you make the rules inside a role stricter, each new request follows them. Data that is already on a screen can stay
+  there until the session ends. A sign-out ends it at once.
+- A browser does not say why a connection failed. When something on the port ends a connection within one second, the page
+  takes this for a stopped server, and its data stays readable until the person leaves the tab or the session time is over.
+- The browser completes a download that it got before the end of its session. The server looks at the account and its token
+  at most every 5 seconds, so an export can still pass in the first 5 seconds after somebody removed the account.
+- On systems other than macOS and Linux, only the time of day counts a sleep of the computer.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
   could thus give an attacker the rights of this user. The limit for new processes stops copies of the process, but not a
   change into another program. This is acceptable only while no other computer can connect.
-- A large import with a new collection makes the collection first. When the records are then refused, the empty collection
-  stays, and the page says so.
+- A large import with a new collection makes the collection first. When the records are then refused, or the session ends
+  before they go out, the empty collection stays. The page says so and does not send the file again.
 - An exported file has no protection. The browser puts it into its folder for downloads.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.
@@ -180,12 +208,15 @@ A client with a role can still learn this:
 
 - The names of all fields in its collections, and the names of the collections that they link to.
 - The `id` of a hidden record that one of its own records links to. All other fields of that record stay hidden.
+  With this `id`, it can see which of its records link to the same hidden record, and count them.
 - That a hidden record exists: a value of a `unique` field is taken, a hidden record links to a record
   that the client wants to delete, or a trigger stops a change.
 - About how many records a collection has or had, from the `id` of the first record that it makes: a new one gets
   the highest `id` plus one, and hidden records count too. From two of its own, it learns how many others made
   between them. An automatic number shows the same. A dry run shows neither of them for a new record.
 - About how much hidden data there is, from the time of a query.
+- About how large hidden records are, when a trigger changes them after a write of the client, also in a dry run. The limit for the work of one
+  write counts them too, so the client can try how much more work fits.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
 
@@ -194,8 +225,9 @@ The name of a token is the result of `me()`. Only the owner of the file can make
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
 others there. They then get "503" after 10 seconds. A body that arrives slowly has no place for a
-query, a write or a file yet, and takes only the memory for the bytes that are here. Four tokens or more that send
-large bodies at the same time can still delay the others. An `admin` token has its own places.
+query, a write or a file yet, and takes only the memory for the bytes that are here. Two tokens or more that send
+large bodies at the same time can still delay the others. An `admin` token has its own places. One token has at most half
+of the memory for complete requests, and of the one for answers, that the tokens without the role `admin` share.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
@@ -227,6 +259,11 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   with `as of` in a query.
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
+- **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
+- **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
+  When it jumps forward, scheduled actions run early, so one that deletes old records can delete newer ones, and the history loses its old changes too
+  soon. This is an open point for a later version.
+- **An export checks its token only at the start.** When you remove the token, an export that runs already goes on to its end. This is an open point too.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.
@@ -237,9 +274,10 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
 - Eight fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids and
-  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`:
+  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
 
   ```bash
+  mkdir -p fuzz/corpus/file && cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/
   cargo +nightly fuzz run file
   ```
 

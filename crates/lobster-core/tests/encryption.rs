@@ -2,18 +2,19 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+#[path = "../../test_dir.rs"]
+mod test_dir;
+
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lobster_core::{Database, Error, Field, QueryOptions, Secret, StoreError, Type, Value};
+use test_dir::TestDir;
 
 const CACHE: usize = 1 << 20;
 
-fn directory(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("encryption-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir(&dir).unwrap();
-    dir
+fn directory(name: &str) -> TestDir {
+    TestDir::at(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("encryption-{name}")))
 }
 
 fn new_key(dir: &Path, name: &str) -> Secret {

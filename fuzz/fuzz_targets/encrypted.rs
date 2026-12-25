@@ -1,27 +1,27 @@
 //! Changes an encrypted file in any way. Each record that is still readable must have its old value.
 #![no_main]
 
-use std::path::PathBuf;
+#[path = "../../crates/test_dir.rs"]
+mod test_dir;
+
 use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::{Database, Field, Secret, Type, Value};
+use test_dir::TestDir;
 
 const PAGE: usize = 4096;
 
 struct Base {
-    path: PathBuf,
     secret: Secret,
     bytes: Vec<u8>,
 }
 
 static BASE: LazyLock<Base> = LazyLock::new(|| {
-    let name =
-        |end| std::env::temp_dir().join(format!("lobster-fuzz-{}.{end}", std::process::id()));
-    let (path, file) = (name("lobster"), name("secret"));
+    let dir = TestDir::new("fuzz-encrypted");
+    let (path, file) = (dir.join("a.lobster"), dir.join("secret"));
     Secret::write_new_key(&file).unwrap();
     let secret = Secret::read_key(&file).unwrap();
-    std::fs::remove_file(file).unwrap();
     let db = Database::create_with_history_as(&path, Some(&secret)).unwrap();
     db.change(|writer| {
         writer.create_collection("a", vec![Field::new("n", Type::Int).indexed()])?;
@@ -30,7 +30,7 @@ static BASE: LazyLock<Base> = LazyLock::new(|| {
     .unwrap();
     drop(db);
     let bytes = std::fs::read(&path).unwrap();
-    Base { path, secret, bytes }
+    Base { secret, bytes }
 });
 
 fuzz_target!(|bytes: &[u8]| {
@@ -54,8 +54,11 @@ fuzz_target!(|bytes: &[u8]| {
             _ => file.extend_from_slice(&base.bytes[..at % PAGE]),
         }
     }
-    std::fs::write(&base.path, &file).unwrap();
-    if let Ok(db) = Database::open_as(&base.path, Some(&base.secret), 1 << 20)
+    // One folder for each input, because a static value never goes away.
+    let dir = TestDir::new("fuzz-encrypted");
+    let path = dir.join("a.lobster");
+    std::fs::write(&path, &file).unwrap();
+    if let Ok(db) = Database::open_as(&path, Some(&base.secret), 1 << 20)
         && let Ok(snapshot) = db.read()
     {
         for id in [1, 300, 600] {

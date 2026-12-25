@@ -14,17 +14,18 @@ mod common;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
-use std::{env, fs, thread};
+use std::{env, thread};
+
+use common::{Server, TestDir};
 
 #[test]
 #[ignore = "it needs minutes"]
 fn the_server_holds_under_load() {
     let seconds = env::var("LOAD_SECONDS").map_or(20, |text| text.parse().unwrap());
     let time = Duration::from_secs(seconds);
-    let dir = env::temp_dir().join(format!("lobster-load-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("load");
     let db = dir.join("shop.lobster");
     lobster(&["demo"], &db, &[]);
     let token = lobster(&["token", "add"], &db, &["load", "--role", "admin"]);
@@ -72,7 +73,6 @@ fn the_server_holds_under_load() {
     server.kill().unwrap();
     server.wait().unwrap();
     println!("{}", lobster(&["check"], &db, &[]).trim());
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Many requests at the same time, each with the most values that one can have. `LOAD_MEMORY=256`
@@ -80,8 +80,7 @@ fn the_server_holds_under_load() {
 #[test]
 #[ignore = "it needs much memory"]
 fn requests_with_many_values_stay_in_the_memory() {
-    let dir = env::temp_dir().join(format!("lobster-values-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("values");
     let db = dir.join("shop.lobster");
     lobster(&["demo"], &db, &[]);
     let tokens: Vec<_> = (0..4)
@@ -142,7 +141,6 @@ fn requests_with_many_values_stay_in_the_memory() {
         server.kill().unwrap();
         server.wait().unwrap();
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
@@ -151,8 +149,8 @@ fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn start(db: &Path) -> (Child, String) {
-    let mut server = common::lobster()
+fn start(db: &Path) -> (Server, String) {
+    let child = common::lobster()
         .arg("serve")
         .arg(db)
         .args(["--listen", "127.0.0.1:0"])
@@ -161,6 +159,7 @@ fn start(db: &Path) -> (Child, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut server = Server(child);
     let mut log = BufReader::new(server.stderr.take().unwrap());
     let mut line = String::new();
     log.read_line(&mut line).unwrap();
@@ -170,17 +169,9 @@ fn start(db: &Path) -> (Child, String) {
     (server, address)
 }
 
-/// In MiB. Only Linux knows the most memory until now, `VmHWM`. Others give the memory of now.
+/// In MiB.
 fn memory(id: u32, kind: &str) -> u64 {
-    if let Ok(status) = fs::read_to_string(format!("/proc/{id}/status")) {
-        let line = status.lines().find(|line| line.starts_with(kind)).unwrap();
-        return line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024;
-    }
-    let output = common::command(common::find("ps"))
-        .args(["-o", "rss=", "-p", &id.to_string()])
-        .output()
-        .unwrap();
-    String::from_utf8(output.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
+    common::memory(id, kind) as u64 / 1024
 }
 
 /// The path and the time of each request.

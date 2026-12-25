@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::computed::MAX_COMPUTED;
-use crate::error::InputError;
+use crate::error::{InputError, cut};
 use crate::history::History;
+use crate::query::{Token, tokenize};
 use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
@@ -15,6 +16,9 @@ pub const ID: &str = "id";
 
 /// The most fields of a collection.
 pub const MAX_FIELDS: usize = 1000;
+
+/// The most bytes in the name of a collection, a field or a rule.
+pub(crate) const MAX_NAME: usize = 100;
 
 /// Words with a meaning in LobsterQuery. A field cannot use them as its name.
 const RESERVED: [&str; 11] =
@@ -233,6 +237,23 @@ impl Catalog {
         Ok(())
     }
 
+    /// Whether a saved rule or expression has a number with an exponent.
+    pub(crate) fn has_exponent(&self) -> bool {
+        let of_collections = self.collections.iter().flat_map(|c| {
+            let defaults = c.fields.iter().filter_map(|field| field.default_expression.as_ref());
+            let checks = c.checks.iter().map(|check| &check.condition);
+            let computed = c.computed.iter().map(|field| &field.expression);
+            let triggers = c.triggers.iter().map(|trigger| &trigger.rule);
+            defaults.chain(checks).chain(computed).chain(triggers)
+        });
+        let schedules = self.schedules.iter().map(|schedule| &schedule.rule);
+        let roles = self.roles.iter().map(|role| &role.rule);
+        let is_one = |token: &Token| matches!(token, Token::Number(n) if n.contains(['e', 'E']));
+        of_collections.chain(schedules).chain(roles).any(|text| {
+            tokenize(text).is_ok_and(|tokens| tokens.iter().any(|(token, _)| is_one(token)))
+        })
+    }
+
     pub(crate) fn position(&self, name: &str) -> Result<usize, InputError> {
         self.collections.iter().position(|c| c.name == name).ok_or_else(|| {
             let known = self.collections.iter().map(|c| c.name.as_str());
@@ -291,8 +312,8 @@ impl Catalog {
 pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
     let mut chars = name.chars();
     let starts_well = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
-    if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > 100 {
-        return Err(InputError::new(format!("'{name}' is not a valid name"))
+    if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > MAX_NAME {
+        return Err(InputError::new(format!("'{}' is not a valid name", cut(name)))
             .hint("use letters, digits and _, and start with a letter"));
     }
     if RESERVED.contains(&name) {

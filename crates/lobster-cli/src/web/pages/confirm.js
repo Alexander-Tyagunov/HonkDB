@@ -1,7 +1,7 @@
 // A window that changes the structure in two steps: a form, and then what the server is going to do.
 
 import { call } from "./session.js";
-import { button, isRefused, make, makeProblem, MAYBE_SAVED, showError } from "./ui.js";
+import { button, isRefused, make, makeProblem, MAYBE_SAVED, Save, showError } from "./ui.js";
 
 /** The definition of a collection as a text. The number of its records is not a part of it. */
 function definition(collections, name) {
@@ -28,12 +28,14 @@ export function sameAs(schema, collection, refresh) {
 /**
  * Opens the window. `parts` is the form, and `changes()` makes the changes from it. After the server
  * checked them, `describe(changes)` gives the elements that show them. `check(signal)` can stop both
- * steps. `done(changes)` follows after the save.
+ * steps. `done(changes)` follows after the save. `name(changes)` names the save in the message after a
+ * session that ended before the answer.
  */
-export function askInSteps({ id, title, action, parts, changes, describe, check = () => {}, done }) {
+export function askInSteps({ id, title, action, parts, changes, describe, name, check = () => {}, done }) {
   const request = new AbortController();
   const { signal } = request;
   let isSaving = false;
+  let sent = null;
   const problem = makeProblem();
   const next = make("button", { className: "main", id: `${id}-check`, textContent: "Next" });
   const form = make("form", {}, ...parts,
@@ -44,6 +46,7 @@ export function askInSteps({ id, title, action, parts, changes, describe, check 
   // The person must see the answer of a save.
   dialog.addEventListener("cancel", (event) => isSaving && event.preventDefault());
   dialog.addEventListener("close", () => {
+    sent?.stop();
     request.abort();
     dialog.remove();
   });
@@ -62,8 +65,10 @@ export function askInSteps({ id, title, action, parts, changes, describe, check 
       try {
         await check(signal);
         isSent = true;
+        sent?.stop();
+        sent = new Save(name(list));
         // Exactly the changes that the person saw.
-        await call("/api/write", { changes: list }, signal);
+        await sent.run(() => call("/api/write", { changes: list }, signal));
       } catch (error) {
         if (signal.aborted) return;
         back.disabled = isSaving = false;

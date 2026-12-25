@@ -1,23 +1,37 @@
-//! Each request in `docs/server.md` works.
+//! Each request in `docs/server.md` and `docs/fields.md` works.
 
 use serde_json::{Value as Json, json};
 
 use super::{Server, exchange, request};
 use crate::token::Role;
 
-const DOCUMENT: &str = include_str!("../../../../../docs/server.md");
+const DOCUMENT: &str = concat!(
+    include_str!("../../../../../docs/server.md"),
+    include_str!("../../../../../docs/fields.md"),
+);
 
-/// The complete JSON objects in the text, but not the ones inside of another one.
+/// The only JSON in the document that leaves out a part, so nobody can read it.
+const SHORT: &str = r#"{"changes": [...]}"#;
+
+/// The JSON objects in the text, but not the ones inside of another one. An object with a mistake
+/// stops the test.
 fn objects(mut text: &str) -> Vec<Json> {
     let mut found = Vec::new();
     while let Some(start) = text.find('{') {
         text = &text[start..];
         let mut values = serde_json::Deserializer::from_str(text).into_iter::<Json>();
-        if let Some(Ok(value)) = values.next() {
-            text = &text[values.byte_offset()..];
-            found.push(value);
-        } else {
-            text = &text[1..];
+        match values.next() {
+            Some(Ok(value)) => {
+                text = &text[values.byte_offset()..];
+                found.push(value);
+            }
+            Some(Err(error))
+                if text[1..].trim_start().starts_with('"') && !text.starts_with(SHORT) =>
+            {
+                panic!("{error}\n{}", text.lines().next().unwrap_or_default());
+            }
+            // Not JSON, such as the {year} of a number.
+            _ => text = &text[1..],
         }
     }
     found

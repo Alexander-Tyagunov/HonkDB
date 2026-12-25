@@ -6,13 +6,14 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
+use common::TestDir;
 use serde_json::{Value as Json, json};
 
 const MEMBERS: [&str; 10] =
@@ -49,39 +50,31 @@ struct Answer {
 }
 
 struct Server {
-    child: Child,
-    dir: PathBuf,
     address: String,
     tokens: HashMap<String, String>,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.dir);
-    }
+    /// These two go away at the end in this order.
+    _program: common::Server,
+    _dir: TestDir,
 }
 
 impl Server {
     /// Starts a server with the data of `setup.json`, and with `more` changes.
     fn start(name: &str, options: &[Json], more: &[Json]) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("conformance-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = common::directory(&format!("conformance-{name}"));
         let path = dir.join("shop.lobster");
         let db = path.to_str().unwrap();
         run(&["new", db]);
         let setup = read_json("setup.json");
         let owner = run(&["token", "add", db, "owner", "--role", "admin"]);
         let options = list(&setup["options"]).iter().chain(options);
-        let mut child = common::lobster()
+        let child = common::lobster()
             .args(["serve", db, "--listen", "127.0.0.1:0"])
             .args(options.map(|option| option.as_str().unwrap()))
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut program = common::Server(child);
+        let mut log = BufReader::new(program.stderr.take().unwrap()).lines();
         let address = loop {
             let line = log.next().expect("the server did not start").unwrap();
             if let Some((_, rest)) = line.split_once("http://") {
@@ -90,7 +83,7 @@ impl Server {
         };
         std::thread::spawn(move || log.for_each(drop));
         let tokens = HashMap::from([("owner".to_owned(), owner)]);
-        let mut server = Self { child, dir: dir.clone(), address, tokens };
+        let mut server = Self { address, tokens, _program: program, _dir: dir };
         let changes: Vec<_> = list(&setup["changes"]).iter().chain(more).collect();
         let body = json!({ "changes": changes });
         let answer = server.send(&json!({ "path": "/v1/write", "token": "owner", "json": body }));
@@ -155,10 +148,14 @@ impl Server {
         let _ = stream.write_all(self.request(case).as_bytes());
         let mut bytes = Vec::new();
         let mut part = [0; 4096];
-        while let Ok(n) = stream.read(&mut part)
-            && n > 0
-        {
-            bytes.extend_from_slice(&part[..n]);
+        loop {
+            match stream.read(&mut part) {
+                Ok(0) => break,
+                Ok(n) => bytes.extend_from_slice(&part[..n]),
+                // A signal can stop a read that has a time limit.
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
         }
         let text = String::from_utf8(bytes).unwrap();
         let (head, body) = text.split_once("\r\n\r\n").expect("the server gave no answer");
@@ -261,6 +258,17 @@ fn stable(mut answer: Answer) -> Answer {
     answer
 }
 
+/// The answer without the version of the schema, which is another one on each server.
+fn without_version(case: &Json, mut answer: Answer) -> Answer {
+    if case["path"].as_str().is_some_and(|path| path.starts_with("/v1/schema"))
+        && let Ok(body) = serde_json::from_str::<Json>(&answer.body)
+        && let Some(version) = body["version"].as_str()
+    {
+        answer.body = answer.body.replacen(version, "$version", 1);
+    }
+    answer
+}
+
 /// The answer with a mark in place of the id that the client sent. An error can repeat it.
 fn without_id(case: &Json, answer: &Answer) -> Answer {
     let in_body = case["json"].pointer("/changes/0/id").and_then(Json::as_str);
@@ -307,8 +315,8 @@ fn check_file(name: &str) {
             wrong.push(format!("not the same as '{same}': {:?}", earlier[same]));
         }
         if let Some(other) = &other {
-            let second = stable(other.send(case));
-            if second != got {
+            let second = without_version(case, stable(other.send(case)));
+            if second != without_version(case, got.clone()) {
                 wrong.push(format!("hidden data changes the answer: {second:?}"));
             }
         }
@@ -369,4 +377,4 @@ fn the_manifest_has_each_file() {
     assert!(contract.contains(&format!("\n  version: \"{api}\"\n")), "{version}");
 }
 
-files!(connection expected export hidden hidden_schema load rate request_check requests schema tokens values);
+files!(connection expected export hidden hidden_schema labels load rate repeat request_check requests schema tokens values);

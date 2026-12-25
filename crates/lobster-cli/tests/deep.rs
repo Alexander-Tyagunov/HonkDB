@@ -4,23 +4,13 @@
 
 mod common;
 
-use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 
+use common::Server;
 use serde_json::{Value as Json, json};
-
-/// Stops the server also when the test fails.
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 fn post(address: &str, token: &str, path: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(address).unwrap();
@@ -62,9 +52,7 @@ fn call(tool: &str, arguments: &Json) -> String {
 
 #[test]
 fn deep_input_never_stops_the_server() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("deep");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::directory("deep");
     let db = dir.join("shop.lobster");
     let run = |command: &[&str], args: &[&str]| {
         let output = common::lobster().args(command).arg(&db).args(args).output().unwrap();
@@ -183,9 +171,7 @@ fn deep_input_never_stops_the_server() {
 #[cfg(unix)]
 #[test]
 fn a_message_needs_no_more_memory_than_the_server_reserves() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("memory");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::directory("memory");
     let db = dir.join("shop.lobster");
     let made = common::lobster().arg("new").arg(&db).output().unwrap();
     assert!(made.status.success());
@@ -204,18 +190,13 @@ fn a_message_needs_no_more_memory_than_the_server_reserves() {
         ("texts", query(list(&format!(r#""{}""#, "x".repeat(17)), 49_900)), 49_900),
     ] {
         let (server, address) = start(&db);
-        let memory = || {
-            let id = server.0.id().to_string();
-            let args = ["-o", "rss=", "-p", &id];
-            let output = common::command(common::find("ps")).args(args).output().unwrap();
-            String::from_utf8(output.stdout).unwrap().trim().parse::<usize>().unwrap() << 10
-        };
+        let memory = |kind| common::memory(server.0.id(), kind) << 10;
         let small = query("[1]".to_owned());
         assert_eq!(post(&address, token.trim(), "/mcp", &small).0, 200);
-        let first = memory();
+        let first = memory("VmRSS");
         assert_eq!(post(&address, token.trim(), "/mcp", &body).0, 200, "{name}");
-        // The system keeps memory that is free again for a while, so this shows the most.
-        let used = memory().saturating_sub(first);
+        // Linux knows the most. A Mac keeps memory that is free again for a while, so this shows it too.
+        let used = memory("VmHWM").saturating_sub(first);
         // As for `/mcp` in `serve/request.rs`.
         let reserved = 2 * (body.len() * 4 + values * 240);
         println!("{name}: {} KiB, {} KiB are reserved", used >> 10, reserved >> 10);

@@ -98,6 +98,7 @@ export function askCollection(schema, done) {
       make("p", {}, "Creates ", make("strong", { textContent: collection }), ` with ${plural(fields.length, "field")}:`),
       make("dl", {}, ...fields.flatMap((field, i) => [make("dt", { textContent: field.name }), make("dd", { textContent: texts[i] })])),
       make("p", { className: "note", textContent: "Nothing is saved yet. This page cannot delete a collection later." })],
+    name: ([{ collection }]) => `The new collection ${collection}`,
     done: ([{ collection }]) => done(collection) });
   name.focus();
 }

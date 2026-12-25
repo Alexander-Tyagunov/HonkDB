@@ -405,6 +405,11 @@ dialog {
   color: var(--ink);
 }
 dialog::backdrop { background: rgb(10 6 18 / 0.6); }
+/* Nobody confirmed the session yet. A chart sets the visibility of its own parts. */
+.covered body > :not(#cover), .covered body > :not(#cover) * { visibility: hidden !important; }
+#cover { width: 100%; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; outline: 0; background: var(--base); }
+#cover[open] { display: grid; place-content: center; }
+#cover p { animation: appear 200ms 400ms both; }
 #lost > * + * { margin-top: 12px; }
 .ask { width: 440px; }
 .ask h2 { font-size: 16px; }

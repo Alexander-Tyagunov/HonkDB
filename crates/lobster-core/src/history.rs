@@ -8,7 +8,7 @@
 //! them: the first id and the number of ids. The tree `created/<collection>` finds the run of a
 //! record. A run has only ids that no record had before, so two runs never have the same id.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -22,6 +22,7 @@ use crate::error::InputError;
 use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
 use crate::triggers::Triggers;
+use crate::work::ChangeWork;
 use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
@@ -122,13 +123,18 @@ pub(crate) struct OpenChange {
     reason: Option<String>,
     pub(crate) undoes: Option<u64>,
     pub(crate) triggers: Triggers,
+    pub(crate) work: ChangeWork,
     /// The role of the client, and the links that it wrote.
     pub(crate) limits: Option<Arc<Limits>>,
     /// The schema before the change of a client that must not change what a role shows.
     pub(crate) guarded: Option<Box<Catalog>>,
     pub(crate) links: Vec<WrittenLink>,
+    /// The fields of the record that the client writes now whose links can go to its new records.
+    pub(crate) own_links: Vec<usize>,
     /// For a collection: the first id of the records that this change added.
     pub(crate) added_from: BTreeMap<usize, u64>,
+    /// The number of the collection and the id of each record that this change purged.
+    pub(crate) purged: BTreeSet<(u32, u64)>,
     pub(crate) schema: bool,
     records: u64,
     pub(crate) log: Option<Log>,
@@ -364,7 +370,8 @@ impl Writer<'_> {
         }
         let tree = collection.history_tree();
         let key = two(number, id);
-        if self.txn.tree(&tree)?.get(&key)?.is_some() {
+        // The state can be large, so this does not read it.
+        if self.txn.tree(&tree)?.value_len(&key)?.is_some() {
             return Ok(());
         }
         let mut state = vec![ABSENT];
@@ -373,6 +380,7 @@ impl Writer<'_> {
             record::encode_plain(values, &mut state);
             self.add_files(values)?;
         }
+        self.change.work.add(state.len());
         self.txn.put(&tree, &key, &state)?;
         self.change.records += 1;
         self.change_index(c, HISTORY_SLOT, two(id, number), true)
