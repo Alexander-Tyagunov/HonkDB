@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use crate::name::is_turn;
+use crate::name::is_dropped;
 use crate::picture::{Align, Area, Mark, Paint, Point, Slice, picture};
 use crate::text::Text;
 use crate::{MAX_FILE, MAX_SERIES, Result, Shape};
@@ -221,8 +221,8 @@ fn mix(from: [f64; 3], to: [f64; 3], part: f64) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// Text that cannot end its element or its attribute. XML has no control characters, and [`is_turn`]
-/// has the signs that make a label look like another one.
+/// Text that cannot end its element or its attribute. XML has no control characters, and [`is_dropped`]
+/// has the signs that nobody sees and that can make a label look like another one.
 pub(crate) fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -233,7 +233,7 @@ pub(crate) fn escaped(text: &str) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
             '\u{fffe}' | '\u{ffff}' => {}
-            c if is_turn(c) => {}
+            c if is_dropped(c) => {}
             c if c.is_control() => out.push(' '),
             c => out.push(c),
         }

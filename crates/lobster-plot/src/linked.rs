@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use lobster_core::{Collection, Field, Type};
 
-use crate::name::{short_name, with_end};
+use crate::name::{seen, short_name, with_end};
 use crate::{Fields, Group, GroupKind, Plot};
 
 /// The field that names a record: `name` or `title`, or the first field when it is a text. Another
@@ -44,25 +44,25 @@ impl Names {
         format!("{target} {id}")
     }
 
-    /// Two records can have the same name, or the same start of a long one, so each of them gets its id
+    /// Two records can have names that look equal, or the same start of a long one, so each of them gets its id
     /// too. Until here, the number of a group is its id. Returns `true` when a group shows an id.
     pub(crate) fn separate<'a>(&self, groups: impl Iterator<Item = &'a mut Group>) -> bool {
         let mut groups: Vec<&mut Group> = groups.collect();
         let mut counts: HashMap<String, usize> = HashMap::new();
         for group in &mut groups {
             group.label = short_name(&group.label);
-            *counts.entry(group.label.clone()).or_default() += 1;
+            *counts.entry(seen(&group.label)).or_default() += 1;
         }
         let mut taken: HashSet<String> = counts.keys().cloned().collect();
         let mut has_id = false;
         for group in groups.iter_mut().filter(|group| group.kind == GroupKind::Value) {
             let Some(id) = group.number.take() else { continue };
             let id = id.value().to_string();
-            if counts[&group.label] > 1 {
+            if counts[&seen(&group.label)] > 1 {
                 let mut end = format!(" ({id})");
                 let mut label = with_end(&group.label, &end);
                 // Each turn needs one more record with such a name, so it ends.
-                while !taken.insert(label.clone()) {
+                while !taken.insert(seen(&label)) {
                     end.push('*');
                     label = with_end(&group.label, &end);
                 }

@@ -6,7 +6,7 @@ mod axes;
 mod heatmap;
 mod round;
 
-use crate::name::is_turn;
+use crate::name::is_dropped;
 use crate::{Amount, Bars, Group, GroupKind, Kind, Series, Shape, scale};
 
 const PAD: f64 = 16.0;
@@ -359,7 +359,7 @@ fn char_width(c: char) -> f64 {
 
 fn cut(text: &str, size: f64, room: f64) -> String {
     // A title that a program sets itself did not lose these signs yet.
-    let text: String = text.chars().filter(|c| !is_turn(*c)).take(1_000).collect();
+    let text: String = text.chars().filter(|c| !is_dropped(*c)).take(1_000).collect();
     if text_width(&text, size) <= room {
         return text;
     }
