@@ -17,6 +17,7 @@ memory.
 | Groups of fields that are unique together | 20 for each collection, with 2 to 8 fields | `sizes.rs` |
 | Checks and triggers | 100 of each for each collection | `sizes.rs` |
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
+| Time of a scheduled action | 5 seconds, and 5 seconds more for the checks and computed fields. Other writers wait for a run, so an action that runs every minute and always fails can hold them for about 12 seconds of each minute | `serve/tests/planned.rs` |
 | Size of a request to the server | 4 MiB with 200,000 values. With less than 512 MiB of memory for the server: 1 MiB with 120,000 values. `/v1/info` shows the bytes | `memory.rs` |
 | Work of the changes in one request | 128 MiB of records that they read and write, and 30 seconds. A load can have more | `work.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
