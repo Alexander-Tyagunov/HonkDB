@@ -140,7 +140,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
 - **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived. Behind a
-  cover, the file waits, and it goes away with the data of the page.
+  cover, the file waits for at most 5 minutes, and it goes away earlier with the data of the page.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an

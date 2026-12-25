@@ -117,8 +117,8 @@ Select the arrow next to the filter, or **Export** below a query. The formats ar
 data in the file, and not your records. When your last password is older than 15 minutes, the page asks for it again.
 
 Before the browser gets the file, the page asks the server if your session is still good. When you look at another tab at
-that moment, the file waits until you come back. If the session ends first, the page throws the file away and says so. Sign
-in, and export it again.
+that moment, the file waits until you come back, for at most 5 minutes. After this time, or when the session ends first,
+the page throws the file away and says so. Export it again.
 
 For a spreadsheet, and always for data from other people, use the Excel format: it marks each text as text. In a CSV file,
 only the start of a text is protected from running as a formula. When you open a CSV file in a spreadsheet, make sure
