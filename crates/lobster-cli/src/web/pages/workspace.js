@@ -1,0 +1,286 @@
+// The frame around all screens: the collections at the side, and one screen next to them.
+
+import { button, icon, make, mayLeave, separated, showError } from "./ui.js";
+import { readSchema } from "./schema.js";
+import { Records } from "./records.js";
+import { Query } from "./query.js";
+import { History } from "./history.js";
+import { Charts } from "./charts.js";
+import { Import } from "./import.js";
+import { askCollection, canMake } from "./collection.js";
+import { askNewPassword } from "./password.js";
+import { Scene } from "./scene.js";
+
+const IS_MAC = navigator.platform.startsWith("Mac");
+
+export class Workspace {
+  #screen = null;
+  #schema = null;
+  #abort = new AbortController();
+  /** How a screen opens another one. */
+  #go = {
+    record: (collection, id) => this.#leave(() => this.#record(collection, id)),
+    query: (text) => this.#query(text),
+    changed: () => this.#changed(),
+    browse: (collection, filter) => this.#open(collection, filter),
+  };
+
+  /** `leave()` signs out. `renew(message)` asks for a sign-in after a new password. */
+  constructor(name, leave, renew) {
+    this.name = name;
+    const go = button({ name: "search", text: "Go to", title: "Finds a collection by its name." },
+      () => this.#find());
+    go.append(make("kbd", { textContent: IS_MAC ? "Cmd K" : "Ctrl K" }));
+    this.ask = button({ name: "terminal", text: "Ask a query", title: "Reads your data and never changes it." },
+      () => this.#leave(() => this.#query()));
+    this.past = button({ name: "clock", text: "History", title: "Every saved change, with who made it and when." },
+      () => this.#leave(() => this.#history()));
+    this.bring = button({ name: "import", text: "Import a file", title: "Reads Excel, CSV and JSON. You see everything before it is saved." },
+      () => this.#leave(() => this.#import()));
+    this.fresh = button({ name: "plus", text: "New collection", title: "Makes a place for records, with the fields that you choose.", id: "new-collection" },
+      () => this.#leave(() => this.#make()));
+    this.fresh.hidden = true;
+    this.list = make("ul", {});
+    this.zone = make("p", { className: "zone" });
+    const out = button({ name: "out", text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
+    this.side = make("nav", { className: "side" },
+      make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
+      go, this.ask, this.past, this.bring, this.fresh, make("h2", { textContent: "Collections" }), this.list,
+      make("div", { className: "foot" }, this.zone,
+        make("p", { id: "who", textContent: `Signed in as ${name}` }),
+        button({ name: "key", text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out));
+    this.side.setAttribute("aria-label", "Collections and screens");
+    this.title = make("h1", { id: "title" });
+    this.tabs = make("div", { className: "tabs", hidden: true });
+    this.tabs.setAttribute("role", "group");
+    this.tabs.setAttribute("aria-label", "How to show this collection");
+    this.content = make("div", { className: "content" });
+    this.element = make("div", { className: "workspace" }, this.side,
+      make("div", { className: "stage" }, make("header", {}, this.title, this.tabs), this.content));
+    const { signal } = this.#abort;
+    addEventListener("keydown", (event) => {
+      if (event.key.toLowerCase() !== "k" || !(IS_MAC ? event.metaKey : event.ctrlKey)) return;
+      event.preventDefault();
+      if (this.#schema && !document.querySelector("dialog[open]")) this.#find();
+    }, { signal });
+  }
+
+  /** The place of the person in the app, for the next sign-in. The text of a filter or query can have data. */
+  get place() {
+    return this.#screen?.place;
+  }
+
+  /** Reads the collections, and opens an earlier place or the first collection. */
+  async load(place) {
+    try {
+      this.#schema = await readSchema();
+    } catch (error) {
+      if (this.#abort.signal.aborted) return;
+      const problem = make("p", { className: "problem" });
+      problem.setAttribute("role", "alert");
+      showError(problem, error);
+      this.content.replaceChildren(problem,
+        button({ name: "reload", text: "Try again", look: "quiet" }, () => this.load(place)));
+      return;
+    }
+    // Another page is there now, so no screen starts here any more.
+    if (this.#abort.signal.aborted) return;
+    this.#drawSide();
+    const [first] = this.#schema.collections;
+    if (place && await this.#return(place)) return;
+    if (first) await this.#open(first.name);
+    else this.#showEmpty();
+  }
+
+  /** Goes to another screen, unless the person wants to keep an edit. */
+  async #leave(go) {
+    if (await mayLeave()) await go();
+  }
+
+  /** Returns false when this place does not exist any more. */
+  async #return({ screen, collection, filter, text }) {
+    if (screen === "query") {
+      await this.#query();
+      // The person decides when it runs.
+      this.#screen.input.value = text;
+    } else if (screen === "history") {
+      await this.#history();
+    } else if (screen === "import") {
+      this.#import();
+    } else if (!this.#schema.has(collection)) {
+      return false;
+    } else {
+      await (screen === "charts" ? this.#charts(collection) : this.#open(collection, filter));
+    }
+    return true;
+  }
+
+  #drawSide() {
+    const current = this.list.querySelector("[aria-current]")?.dataset.collection;
+    this.fresh.hidden = !canMake(this.#schema);
+    this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
+    this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
+      const entry = button({ name: "layers", text: name }, () => this.#leave(() => this.#open(name)));
+      entry.dataset.collection = name;
+      if (name === current) entry.setAttribute("aria-current", "page");
+      if (count !== null) entry.append(make("span", { className: "count", textContent: separated(count) }));
+      return make("li", {}, entry);
+    }));
+  }
+
+  /** Shows the new state after a person changed the data here. */
+  async #changed() {
+    const screen = this.#screen;
+    // The numbers at the side are old after an error, and the screen shows its own error.
+    this.#schema = await readSchema().catch(() => this.#schema);
+    if (this.#abort.signal.aborted) return;
+    this.#drawSide();
+    if (this.#screen !== screen) return;
+    screen.schema = this.#schema;
+    await screen.load?.(true);
+  }
+
+  async #history() {
+    if (!this.#schema) return;
+    const screen = new History(this.#schema, this.#go);
+    this.#put(screen, "History", this.past);
+    await screen.load();
+  }
+
+  #import() {
+    if (!this.#schema) return;
+    this.#put(new Import(this.#schema, this.#go), "Import a file", this.bring);
+  }
+
+  /** Asks for a new collection, and opens it when it is there. */
+  #make() {
+    askCollection(this.#schema, async (name) => {
+      await this.#changed();
+      await this.#open(name);
+    });
+  }
+
+  /** Stops all requests, before another page replaces this one. */
+  stop() {
+    this.#abort.abort();
+    this.#screen?.stop();
+  }
+
+  #showEmpty() {
+    this.title.textContent = "No collections yet";
+    // It stops like a screen, when another one replaces it.
+    this.#screen = new Scene();
+    this.content.replaceChildren(make("div", { className: "empty" }, this.#screen.element,
+      make("p", { textContent: "This database has no collection that you can see." }),
+      button({ name: "import", text: "Import a file", look: "main" }, () => this.#import())));
+  }
+
+  #put(screen, title, current) {
+    this.#screen?.stop();
+    this.#screen = screen;
+    this.title.textContent = title;
+    this.#drawTabs(screen);
+    for (const entry of this.side.querySelectorAll("button")) {
+      if (entry === current) entry.setAttribute("aria-current", "page");
+      else entry.removeAttribute("aria-current");
+    }
+    this.content.replaceChildren(screen.element);
+  }
+
+  /** Only a screen of one collection has the two tabs. */
+  #drawTabs(screen) {
+    const { collection } = screen;
+    this.tabs.hidden = !collection;
+    if (!collection) return;
+    const isRecords = screen instanceof Records;
+    const records = button({ name: "table", text: "Records" }, () => isRecords || this.#leave(() => this.#open(collection)));
+    const charts = button({ name: "bars", text: "Charts", title: "Draws what the numbers of this collection say." },
+      () => isRecords && this.#leave(() => this.#charts(collection)));
+    records.setAttribute("aria-pressed", String(isRecords));
+    charts.setAttribute("aria-pressed", String(!isRecords));
+    this.tabs.replaceChildren(records, charts);
+  }
+
+  #entry(collection) {
+    return [...this.list.querySelectorAll("button")].find(({ dataset }) => dataset.collection === collection);
+  }
+
+  async #open(collection, filter) {
+    const screen = new Records(this.#schema, collection, this.#go, filter);
+    this.#put(screen, collection, this.#entry(collection));
+    await screen.load();
+  }
+
+  async #charts(collection) {
+    const screen = new Charts(this.#schema, collection, this.#go);
+    this.#put(screen, collection, this.#entry(collection));
+    await screen.load();
+  }
+
+  async #record(collection, id) {
+    if (!(this.#screen instanceof Records && this.#screen.collection === collection)) {
+      this.#open(collection);
+    }
+    await this.#screen.open(id);
+  }
+
+  async #query(text) {
+    if (!this.#schema) return;
+    const screen = new Query(this.#schema);
+    this.#put(screen, "Ask a query", this.ask);
+    await screen.load();
+    if (text) await screen.set(text);
+  }
+
+  /** A window that finds a collection. The arrow keys move in the list, and Enter opens. */
+  #find() {
+    if (!this.#schema) return;
+    const input = make("input", { type: "text", placeholder: "Go to a collection", autocomplete: "off" });
+    const list = make("ul", { id: "found" });
+    const dialog = make("dialog", { className: "find" }, input, list);
+    list.setAttribute("role", "listbox");
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-expanded", "true");
+    input.setAttribute("aria-controls", "found");
+    input.setAttribute("aria-label", "Go to a collection");
+    dialog.setAttribute("aria-label", "Go to");
+    let names = [];
+    let at = 0;
+    const open = (name) => {
+      dialog.close();
+      if (name) this.#leave(() => this.#open(name));
+    };
+    const draw = () => {
+      const text = input.value.trim().toLowerCase();
+      names = this.#schema.collections.map(({ name }) => name).filter((name) => name.toLowerCase().includes(text));
+      at = Math.max(0, Math.min(at, names.length - 1));
+      list.replaceChildren(...names.map((name, i) => {
+        const entry = make("li", { id: `found-${i}` }, icon("layers"), name);
+        entry.setAttribute("role", "option");
+        entry.setAttribute("aria-selected", i === at);
+        entry.addEventListener("click", () => open(name));
+        return entry;
+      }));
+      if (names.length) input.setAttribute("aria-activedescendant", `found-${at}`);
+      else list.append(make("li", { className: "note", textContent: "No collection has this name." }));
+      list.children[at]?.scrollIntoView({ block: "nearest" });
+    };
+    input.addEventListener("input", () => {
+      at = 0;
+      draw();
+    });
+    input.addEventListener("keydown", (event) => {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (event.key === "Enter") open(names[at]);
+      else if (step) at += step;
+      else return;
+      event.preventDefault();
+      if (step) draw();
+    });
+    dialog.addEventListener("click", ({ target }) => target === dialog && dialog.close());
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    draw();
+    dialog.showModal();
+  }
+}

@@ -54,6 +54,7 @@ pub struct Access {
 #[derive(Debug)]
 pub(crate) struct Limits {
     role: String,
+    rule: String,
     /// The schema that the client can see.
     pub(crate) catalog: Arc<Catalog>,
     /// By the name of the collection.
@@ -103,6 +104,26 @@ impl Limits {
 }
 
 impl Catalog {
+    /// The names of the roles that can read records of a collection, and of the ones that can write
+    /// them. Who can write a record can also read it. A role can use all fields of a record.
+    pub fn roles_of(
+        &self,
+        collection: &str,
+    ) -> std::result::Result<(Vec<String>, Vec<String>), InputError> {
+        let (mut readers, mut writers) = (Vec::new(), Vec::new());
+        for role in &self.roles {
+            let mut grants = grants(&role.rule).map_err(|error| role.wrong(error))?;
+            grants.retain(|grant| grant.names.iter().any(|name| name.text == collection));
+            if !grants.is_empty() {
+                readers.push(role.name.clone());
+            }
+            if grants.iter().any(|grant| grant.can_write) {
+                writers.push(role.name.clone());
+            }
+        }
+        Ok((readers, writers))
+    }
+
     /// Checks the names and the types in the roles.
     pub(crate) fn check_roles(&self) -> std::result::Result<(), InputError> {
         if self.roles.len() > MAX_ROLES {
@@ -174,7 +195,8 @@ impl Catalog {
             roles: Vec::new(),
             ..self.clone()
         };
-        Ok(Limits { role: role.name.clone(), catalog: Arc::new(catalog), grants })
+        let Role { name, rule } = role.clone();
+        Ok(Limits { role: name, rule, catalog: Arc::new(catalog), grants })
     }
 }
 
@@ -202,6 +224,12 @@ impl Snapshot {
         self.limits
             .as_ref()
             .is_none_or(|limits| limits.grants.values().any(|granted| granted.write.is_some()))
+    }
+
+    /// The rule of the role of the client, or `None` for a client without a role. It is not for the
+    /// client: it can name things that the client cannot see.
+    pub fn role_rule(&self) -> Option<&str> {
+        self.limits.as_ref().map(|limits| limits.rule.as_str())
     }
 }
 
@@ -369,6 +397,8 @@ impl Writer<'_> {
             self.refuse_role("change the schema")?;
         }
         for (c, id, f, to, is_own) in std::mem::take(&mut self.change.links) {
+            // Many links can go to one large record.
+            self.check_work()?;
             let from = &self.catalog.collections[c];
             let Type::Link(target) = &from.fields[f].ty else { continue };
             let t = self.catalog.position(target)?;

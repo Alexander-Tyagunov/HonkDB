@@ -13,7 +13,7 @@ use lobster_store::{Direction, Error as StoreError, Feature};
 use serde_json::Value as Json;
 
 use crate::database::damaged_schema;
-use crate::error::{ErrorCode, InputError};
+use crate::error::{ErrorCode, InputError, cut};
 use crate::record::{self, Reader};
 use crate::writer::{Writer, check_values};
 use crate::{Field, Result, Type, Value, keys};
@@ -29,6 +29,9 @@ const SPECIAL: [char; 5] = [',', '"', '[', ']', '#'];
 
 /// The number of unknown texts in an error.
 const SHOWN: usize = 10;
+
+/// A new list changes this many records at a time, so a large collection needs little memory.
+const MAX_PART: usize = if cfg!(test) { 30 } else { 1 << 16 };
 
 /// The choices of a field, in their order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,10 +66,10 @@ impl Choices {
                 && name.trim() == name
                 && !name.contains(char::is_control);
             if !is_valid {
-                return Err(InputError::new(format!("{name:?} is not a valid name for a choice"))
-                    .hint(format!(
-                        "use 1 to {MAX_NAME} bytes, without a space at the start or the end"
-                    )));
+                let error = format!("{:?} is not a valid name for a choice", cut(name));
+                return Err(InputError::new(error).hint(format!(
+                    "use 1 to {MAX_NAME} bytes, without a space at the start or the end"
+                )));
             }
             if !names.insert(name) || !numbers.insert(number) {
                 return Err(InputError::new(format!("the choice '{name}' is there twice")));
@@ -198,7 +201,7 @@ impl FromStr for Choices {
 
     fn from_str(text: &str) -> Input<Self> {
         let wrong = || {
-            InputError::new(format!("'{text}' is not a list of choices"))
+            InputError::new(format!("'{}' is not a list of choices", cut(text)))
                 .hint("for example: choice [draft, sent, paid]")
         };
         let inner = text.trim().strip_prefix('[').and_then(|text| text.strip_suffix(']'));
@@ -260,12 +263,8 @@ impl Writer<'_> {
             }
         };
         check_replace(&choices, replace)?;
-        let new_name = |name: &str| match replace.get(name) {
-            Some(new) => new.clone(),
-            None => Some(name.to_owned()),
-        };
         let default = match &old.default {
-            Some(Json::String(name)) => new_name(name).map(Json::from),
+            Some(Json::String(name)) => new_name(name, replace).map(Json::from),
             other => other.clone(),
         };
         let new = Field { ty: Type::Choice(choices.clone()), default, ..old.clone() };
@@ -274,79 +273,68 @@ impl Writer<'_> {
             return Ok(());
         }
 
-        let records = self.changed_records(c, f, &choices, &new_name)?;
+        let new_list = NewList { old: old.ty, choices, replace };
+        self.find_unknown(c, f, &new_list)?;
         if old.indexed {
             // The keys of a text and the keys of a choice must not be in one tree together.
-            self.write_index(c, f)?;
-            let key = |old: &Vec<u8>| (old.clone(), false);
-            self.index_changes.insert((c, f), records.iter().map(|r| key(&r.old_key)).collect());
-            self.write_index(c, f)?;
+            self.clear_index(c, f)?;
         }
         if self.catalog.history.is_some() {
-            for record in records.iter().filter(|record| record.has_new_name) {
-                let before = self.load(c, record.id)?;
-                self.keep(c, record.id, Some(&before), false)?;
+            // The history needs the earlier list, so this comes before the new one.
+            let mut next = Some(0);
+            while let Some(start) = next {
+                let (records, rest) = self.read_choices(c, f, &new_list, start)?;
+                for record in records.iter().filter(|record| record.has_new_name) {
+                    let before = self.load(c, record.id)?;
+                    self.keep(c, record.id, Some(&before), false)?;
+                    self.check_memory()?;
+                }
+                next = rest;
             }
         }
         self.catalog.collections[c].fields[f] = new;
         self.change_schema();
         self.txn.use_feature(Feature::Choices)?;
-        let mut keys = Vec::new();
-        for record in &records {
-            let value = record.position.map_or(Value::Null, |position| choices.at(position));
-            if old.indexed {
-                keys.push((keys::index(&value, record.id), true));
+        let mut next = Some(0);
+        while let Some(start) = next {
+            // The records from `start` on have the numbers of the earlier list.
+            let (records, rest) = self.read_choices(c, f, &new_list, start)?;
+            for record in &records {
+                let position = record.position;
+                let value = position.map_or(Value::Null, |i| new_list.choices.at(i));
+                self.change_field(c, f, record.id, &value)?;
             }
-            self.change_field(c, f, record.id, &value)?;
+            next = rest;
         }
         if old.indexed {
-            self.index_changes.insert((c, f), keys);
-            self.write_index(c, f)?;
+            self.build_index(c, f)?;
         }
         self.build_groups_with(c, f)
     }
 
-    /// Finds the new value of the field in each record.
-    fn changed_records(
-        &self,
-        c: usize,
-        f: usize,
-        choices: &Choices,
-        new_name: &impl Fn(&str) -> Option<String>,
-    ) -> Result<Vec<Changed>> {
+    /// Fails when a record has a value that is not in the new list.
+    fn find_unknown(&self, c: usize, f: usize, list: &NewList<'_>) -> Result<()> {
         let collection = &self.catalog.collections[c];
-        let field = &collection.fields[f];
         let tree = self.txn.tree(&collection.records_tree())?;
         let mut range = tree.range(&[], None, Direction::Forward)?;
-        let (mut records, mut unknown, mut count) = (Vec::new(), BTreeSet::new(), 0u64);
+        let (mut unknown, mut count) = (BTreeSet::new(), 0u64);
         while let Some(entry) = range.next_entry()? {
-            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
             let bytes = entry.value()?;
-            let value = Choices::decode(Reader::new(&bytes, 0).nth(f)?, &field.ty)?;
-            let name = match &value {
-                Value::Str(name) | Value::Choice(_, name) => new_name(name),
-                _ => None,
-            };
-            let has_new_name = name.as_deref().unwrap_or_default()
-                != match &value {
-                    Value::Str(name) | Value::Choice(_, name) => name,
-                    _ => "",
-                };
-            let position = name.as_deref().map(|name| choices.position(name));
-            if position == Some(None) {
+            self.change.work.step(bytes.len())?;
+            let value = Choices::decode(Reader::new(&bytes, 0).nth(f)?, &list.old)?;
+            let name = name_of(&value).and_then(|name| new_name(name, list.replace));
+            if name.is_some_and(|name| list.choices.position(&name).is_none()) {
                 count += 1;
                 if unknown.len() < SHOWN {
-                    unknown.insert(format!("{:?}", value.to_string()));
+                    unknown.insert(format!("{:?}", cut(&value.to_string())));
                 }
             }
-            let old_key = if field.indexed { keys::index(&value, id) } else { Vec::new() };
-            records.push(Changed { id, old_key, position: position.flatten(), has_new_name });
         }
         if count == 0 {
-            return Ok(records);
+            return Ok(());
         }
         let unknown = unknown.into_iter().collect::<Vec<_>>().join(", ");
-        let (from, name) = (&collection.name, &field.name);
+        let (from, name) = (&collection.name, &collection.fields[f].name);
         Err(InputError::new(format!(
             "{count} records of {from} have a '{name}' that is not in the list: {unknown}"
         ))
@@ -355,11 +343,41 @@ impl Writer<'_> {
         .into())
     }
 
+    /// Finds the new value of the field in some records, from the id `start` on. Also returns the start
+    /// of the next part.
+    fn read_choices(
+        &self,
+        c: usize,
+        f: usize,
+        list: &NewList<'_>,
+        start: u64,
+    ) -> Result<(Vec<Changed>, Option<u64>)> {
+        let tree = self.txn.tree(&self.catalog.collections[c].records_tree())?;
+        let mut range = tree.range(&keys::record(start), None, Direction::Forward)?;
+        let mut records = Vec::new();
+        while let Some(entry) = range.next_entry()? {
+            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
+            let bytes = entry.value()?;
+            self.change.work.step(bytes.len())?;
+            let value = Choices::decode(Reader::new(&bytes, 0).nth(f)?, &list.old)?;
+            let old = name_of(&value);
+            let new = old.and_then(|name| new_name(name, list.replace));
+            let has_new_name = new.as_deref().unwrap_or_default() != old.unwrap_or_default();
+            let position = new.and_then(|name| list.choices.position(&name));
+            records.push(Changed { id, position, has_new_name });
+            if records.len() == MAX_PART {
+                return Ok((records, id.checked_add(1)));
+            }
+        }
+        Ok((records, None))
+    }
+
     /// Writes one field of a record and does not change the index.
     fn change_field(&mut self, c: usize, f: usize, id: u64, value: &Value<'_>) -> Result<()> {
         let collection = &self.catalog.collections[c];
         let tree = collection.records_tree();
         let old = self.txn.tree(&tree)?.get(&keys::record(id))?.ok_or_else(damaged_schema)?;
+        self.change.work.step(old.len())?;
         let mut reader = Reader::new(&old, 0);
         let mut values = Vec::with_capacity(collection.fields.len());
         for (i, field) in collection.fields.iter().enumerate() {
@@ -371,16 +389,34 @@ impl Writer<'_> {
         if new[..] != old[..] {
             self.txn.put(&tree, &keys::record(id), &new)?;
         }
-        Ok(())
+        self.check_memory()
     }
+}
+
+/// The change from the earlier type of a field to a new list.
+struct NewList<'r> {
+    old: Type,
+    choices: Choices,
+    replace: &'r Replace,
 }
 
 /// A record with its new position in the list.
 struct Changed {
     id: u64,
-    old_key: Vec<u8>,
     position: Option<usize>,
     has_new_name: bool,
+}
+
+/// The new name of a choice or a text, or `None` for no value.
+fn new_name(name: &str, replace: &Replace) -> Option<String> {
+    replace.get(name).cloned().unwrap_or_else(|| Some(name.to_owned()))
+}
+
+fn name_of<'v>(value: &'v Value<'_>) -> Option<&'v str> {
+    match value {
+        Value::Str(name) | Value::Choice(_, name) => Some(name),
+        _ => None,
+    }
 }
 
 fn check_replace(choices: &Choices, replace: &Replace) -> Input<()> {

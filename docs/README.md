@@ -24,6 +24,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Serve
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
+- [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
 - [Install in a cloud](deploy.md): the steps that are the same for AWS, Google Cloud and Azure.
 - [AWS](deploy-aws.md): the machine, disk, firewall and bucket on AWS.
@@ -53,6 +54,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.
 - [Design of the app](design.md): colors, type and charts.
+- [Security design of the web app](web-design.md): the published design behind each part of `lobster web`, for a review.
 - [A version for the browser](web-version.md): a test build and its result.
 - [Review of the server](reviews/server.md): what an independent reader found.
 - [Review of the roles](reviews/roles.md): what an independent reader found.

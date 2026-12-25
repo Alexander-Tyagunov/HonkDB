@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::computed::MAX_COMPUTED;
-use crate::error::InputError;
+use crate::error::{InputError, cut};
 use crate::history::History;
 use crate::query::{Token, tokenize};
 use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
@@ -17,9 +17,18 @@ pub const ID: &str = "id";
 /// The most fields of a collection.
 pub const MAX_FIELDS: usize = 1000;
 
+/// The most bytes in the name of a collection, a field or a rule.
+pub(crate) const MAX_NAME: usize = 100;
+
 /// Words with a meaning in LobsterQuery. A field cannot use them as its name.
 const RESERVED: [&str; 11] =
     [ID, "and", "or", "not", "in", "contains", "starts_with", "true", "false", "null", "desc"];
+
+/// A query reads these words the same way in small and in capital letters, so a query cannot use a
+/// field with such a name.
+const RESERVED_IN_EACH_CASE: [&str; 4] = ["true", "false", "null", "not"];
+/// In a trigger, `old.x` and `new.x` are values of the record, so a link cannot have such a name.
+const RESERVED_FOR_LINKS: [&str; 2] = ["old", "new"];
 
 /// A field of a collection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +80,20 @@ impl Field {
     pub fn indexed(mut self) -> Self {
         self.indexed = true;
         self
+    }
+
+    /// Checks the name of a new field, and sets what follows from its other parts.
+    pub(crate) fn make_new(&mut self) -> Result<(), InputError> {
+        validate_new_name(&self.name)?;
+        let is_link = matches!(self.ty, Type::Link(_));
+        if is_link && is_one_of(&self.name, &RESERVED_FOR_LINKS) {
+            let error = format!("'{}' is a reserved name for a link", self.name);
+            return Err(InputError::new(error)
+                .hint("in a trigger it means the record before or after the write"));
+        }
+        self.unique |= self.auto.is_some();
+        self.indexed |= self.unique || is_link;
+        Ok(())
     }
 }
 
@@ -262,12 +285,10 @@ impl Catalog {
         if self.collections.iter().any(|c| c.name == name) {
             return Err(InputError::new(format!("collection '{name}' exists already")));
         }
+        validate_new_name(name)?;
         let number = self.collections.len() as u32;
         let mut fields = fields;
-        for field in &mut fields {
-            field.unique |= field.auto.is_some();
-            field.indexed |= field.unique || matches!(field.ty, Type::Link(_));
-        }
+        fields.iter_mut().try_for_each(Field::make_new)?;
         let collection = Collection {
             number,
             name: name.to_owned(),
@@ -309,14 +330,28 @@ impl Catalog {
 pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
     let mut chars = name.chars();
     let starts_well = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
-    if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > 100 {
-        return Err(InputError::new(format!("'{name}' is not a valid name"))
+    if !starts_well || !chars.all(|c| c.is_alphanumeric() || c == '_') || name.len() > MAX_NAME {
+        return Err(InputError::new(format!("'{}' is not a valid name", cut(name)))
             .hint("use letters, digits and _, and start with a letter"));
     }
     if RESERVED.contains(&name) {
         return Err(InputError::new(format!("'{name}' is a reserved name")));
     }
     Ok(())
+}
+
+/// Checks the name of a new collection, field or computed field. A file from an earlier version can
+/// have a field with the name `True`, so [`validate_name`] permits it.
+pub(crate) fn validate_new_name(name: &str) -> Result<(), InputError> {
+    validate_name(name)?;
+    if is_one_of(name, &RESERVED_IN_EACH_CASE) {
+        return Err(InputError::new(format!("'{name}' is a reserved name")));
+    }
+    Ok(())
+}
+
+fn is_one_of(name: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| word.eq_ignore_ascii_case(name))
 }
 
 /// Changes any text to a valid name: `Order Date` becomes `order_date`.

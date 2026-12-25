@@ -5,6 +5,7 @@
 
 mod answer;
 mod docs;
+mod picture;
 mod quota;
 mod split;
 mod tools;
@@ -27,13 +28,17 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use self::answer::{MAX_ANSWER, short};
+use self::picture::{Answer, Read, Source};
 pub use self::quota::Quota;
-use self::split::Arguments;
-pub use self::split::{Held, MAX_MESSAGE, MAX_REST, split};
+use self::split::{Arguments, Sent, unpack};
+pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
 
-use crate::changes::{Author, Changes};
+use crate::changes::{self, Author, Changes};
 use crate::files::Place;
+use crate::lines::Unread;
 use crate::pool::Pool;
+use crate::serve::limits::Turn;
+use crate::serve::pictures::Room;
 use crate::serve::place::{Disk, full_disk};
 use crate::token::{Role, Token};
 use crate::{describe, error_json, history, lines, log, values, visible};
@@ -50,6 +55,7 @@ const MAX_CALLS: usize = 4;
 /// The number of calls of one client that run or wait at the same time. Over HTTP, the places for
 /// queries are a smaller limit.
 pub const MAX_WAITING: usize = 32;
+const CANCELLED: &str = "the client cancelled this call";
 
 #[derive(Clone)]
 pub struct Server {
@@ -57,11 +63,24 @@ pub struct Server {
     /// For a client without a token, on the standard input.
     pub allow_writes: bool,
     pub access: Option<Access>,
+    /// For one query.
     pub max_memory: usize,
+    /// For one change of the schema, an undo or a purge.
+    pub schema_memory: u64,
     pub max_time: Duration,
     pub disk: Disk,
     pub pool: Pool,
     pub quota: Quota,
+    /// For a client without a token. A clone is the same turn.
+    pub schema_turn: Turn,
+    /// Only for the standard input. Over HTTP, a [`Room`] has the memory.
+    pub unread: Unread,
+}
+
+/// The memory for the largest picture that a tool returns.
+#[cfg(test)]
+pub fn picture_memory() -> usize {
+    picture::memory(picture::MAX_PICTURE)
 }
 
 /// The client of a request over HTTP.
@@ -72,6 +91,8 @@ pub struct Client {
     pub token: Option<Arc<Token>>,
     /// The query of this client stops soon after this is `true`.
     pub cancel: Arc<AtomicBool>,
+    /// All requests of a token share it.
+    pub schema_turn: Turn,
 }
 
 #[derive(Deserialize)]
@@ -130,17 +151,22 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
     db.read_as(access.as_ref())?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
+        let unread = Unread::default();
         let service = Server {
             db,
             allow_writes,
             access,
             max_memory: MAX_MEMORY,
+            schema_memory: changes::MAX_MEMORY,
             max_time: TIMEOUT,
             disk: Disk::new(path),
             pool: Pool::new(MAX_CALLS),
             quota: Quota::new(MAX_WAITING),
+            schema_turn: Turn::default(),
+            unread: unread.clone(),
         };
-        let (input, output, writer) = lines::checked(tokio::io::stdin(), tokio::io::stdout());
+        let (input, output, writer) =
+            lines::checked(tokio::io::stdin(), tokio::io::stdout(), unread);
         let service = service.serve((input, output)).await?;
         service.waiting().await?;
         writer.await?;
@@ -159,8 +185,9 @@ impl Server {
         let access = self.access.clone();
         let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
         // An agent never is the owner, so it cannot hide what it did.
-        let author = Author { name, is_owner: false, access };
-        Ok(Client { author, role, token: None, cancel: Arc::default() })
+        let cancel = Arc::<AtomicBool>::default();
+        let author = Author { name, is_owner: false, access, stops: vec![Arc::clone(&cancel)] };
+        Ok(Client { author, role, token: None, cancel, schema_turn: self.schema_turn.clone() })
     }
 
     /// The tools that the client can use, always in the same order.
@@ -177,9 +204,18 @@ impl Server {
         list
     }
 
-    fn call(&self, name: &str, args: JsonObject, client: Client) -> Result<String, Failure> {
+    /// A call has no memory for a picture yet, so it gets [`Answer::NeedsMemory`] for one.
+    fn read_file(&self, args: JsonObject, access: Option<Access>) -> Result<Answer, Failure> {
+        let FileArgs { collection, id, field, from } = parse(args)?;
+        let place = Place { collection, id, field };
+        Ok(Read { place, from: from.unwrap_or(0), access }.answer(&self.db, 0)?)
+    }
+
+    fn call(&self, name: &str, sent: Sent, client: Client) -> Result<String, Failure> {
+        let Sent { values: args, text } = sent;
         let access = client.author.access.clone();
         let view = || self.db.read_as(access.as_ref());
+        let turn = client.schema_turn;
         let author = (client.role >= Role::Write).then_some(client.author);
         match name {
             "describe" => {
@@ -207,23 +243,24 @@ impl Server {
                 let result = view.query(&args.query, &options)?;
                 answer::text(&result, args.text_from.unwrap_or(0)).map_err(Failure::tool)
             }
-            "read_file" => {
-                let FileArgs { collection, id, field, from } = parse(args)?;
-                let place = Place { collection, id, field };
-                Ok(place.read_json(&view()?, from.unwrap_or(0), MAX_ANSWER)?)
-            }
             "docs" => {
                 let request: docs::Request = parse(args)?;
                 Ok(visible::json(request.answer().map_err(Error::from)?.to_string()))
             }
             "write" => match author {
                 Some(author) => {
-                    let changes = parse::<Changes>(args)?;
+                    let changes = parse::<Changes>(args)?.with_text(text);
+                    let changes = changes.with_memory(self.schema_memory);
                     if !changes.only_remove()
                         && let Some(reason) = self.disk.refusal(&self.db, 0)
                     {
                         return Err(Failure::tool(reason));
                     }
+                    let is_busy = "another change of the schema by this client runs: try again";
+                    let _turn = match changes.needs_turn() {
+                        true => Some(turn.wait().ok_or_else(|| Failure::tool(is_busy))?),
+                        false => None,
+                    };
                     Ok(answer::saved(changes.save_as(&self.db, author, FORM)?))
                 }
                 None => Err(Failure::UnknownTool),
@@ -233,6 +270,57 @@ impl Server {
                 Ok(visible::json(request.answer_as(&view()?, FORM)?))
             }
             _ => Err(Failure::UnknownTool),
+        }
+    }
+}
+
+impl Server {
+    /// Reads a file again after there is memory for a picture of this size. In between, the file and the
+    /// rights can change, so nothing of the first look counts. `call` ends together with the work.
+    async fn picture(
+        &self,
+        read: Read,
+        size: u64,
+        source: Source,
+        call: impl Send + 'static,
+        is_cancelled: Arc<AtomicBool>,
+        cancelled: impl Future<Output = ()>,
+    ) -> Option<Result<Answer, Failure>> {
+        let entry = tokio::select! {
+            biased;
+            () = cancelled => return Some(Err(Failure::tool(CANCELLED))),
+            entry = source.enter(size) => entry,
+        };
+        let Some((memory, place)) = entry else {
+            let message = "too many pictures at the same time: try again when you have the others";
+            return Some(Err(Failure::tool(message)));
+        };
+        let db = self.db.clone();
+        let stopped = Arc::clone(&is_cancelled);
+        // The work owns the memory, so it stays reserved also when nobody waits any more.
+        let work = move || {
+            let _held = (call, place);
+            let result = if is_cancelled.load(Ordering::Relaxed) {
+                Err(Failure::tool(CANCELLED))
+            } else if !memory.has_client() {
+                Err(Failure::tool("this token is not valid any more"))
+            } else {
+                read.answer(&db, size).map_err(Failure::from)
+            };
+            (result, memory)
+        };
+        let (result, memory) = self.pool.run(work).await?;
+        match result {
+            // The library throws this answer away, so it must not keep a place.
+            Ok(Answer::Picture(_)) if stopped.load(Ordering::Relaxed) => {
+                Some(Err(Failure::tool(CANCELLED)))
+            }
+            result => {
+                if matches!(result, Ok(Answer::Picture(_))) {
+                    memory.keep();
+                }
+                Some(result)
+            }
         }
     }
 }
@@ -321,7 +409,7 @@ impl ServerHandler for Server {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
+        mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let (server, client) = (self.clone(), self.client(&context)?);
         let call = match self.quota.start(&client.author.name) {
@@ -329,27 +417,50 @@ impl ServerHandler for Server {
             Err(reason) => return Ok(Failure::tool(&reason).into_result().into()),
         };
         let parts = context.extensions.get::<hyper::http::request::Parts>();
-        let sent = parts.and_then(|parts| parts.extensions.get::<Arguments>());
-        let is_write = sent.is_some_and(|sent| sent.is_write);
+        let is_write = request.name == "write";
         let held = parts.and_then(|parts| parts.extensions.get::<Held>()?.take());
-        let arguments = sent.and_then(Arguments::take);
-        let arguments = arguments.or(request.arguments).unwrap_or_default();
+        let sent = match parts {
+            Some(parts) => parts.extensions.get::<Arguments>().and_then(Arguments::take),
+            None => unpack(&mut context.meta),
+        };
+        let sent = sent.unwrap_or_else(|| Sent {
+            values: request.arguments.unwrap_or_default(),
+            ..Sent::default()
+        });
+        let source = match parts {
+            Some(parts) => parts.extensions.get::<Room>().cloned().map(Source::Server),
+            None => Some(Source::Local(self.unread.clone())),
+        };
         let cancel = Arc::clone(&client.cancel);
         let stop = StopOnDrop(Arc::clone(&cancel));
+        let cancelled = context.ct.clone().cancelled_owned();
+        let is_cancelled = Arc::clone(&cancel);
         // A long query must not stop the protocol loop.
         let work = move || {
             // It counts until the work ends, also when the client does not wait for it.
-            let _held = (call, held);
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Failure::tool("the client cancelled this call"));
-            }
-            server.call(&request.name, arguments, client)
+            let result = if cancel.load(Ordering::Relaxed) {
+                Err(Failure::tool(CANCELLED))
+            } else if request.name == "read_file" {
+                server.read_file(sent.values, client.author.access)
+            } else {
+                server.call(&request.name, sent, client).map(Answer::Text)
+            };
+            // A picture has more work, so its call goes on. It waits for memory, so its place is free.
+            drop(held);
+            let has_more = matches!(result, Ok(Answer::NeedsMemory(..)));
+            (result, has_more.then_some(call))
         };
         // A write can wait for a long one. On the threads for queries, it would stop the reads.
         let call = async {
-            match is_write {
-                true => tokio::task::spawn_blocking(work).await.ok(),
-                false => self.pool.run(work).await,
+            let (result, call) = match is_write {
+                true => tokio::task::spawn_blocking(work).await.ok()?,
+                false => self.pool.run(work).await?,
+            };
+            match (result, source) {
+                (Ok(Answer::NeedsMemory(read, size)), Some(source)) => {
+                    self.picture(read, size, source, call, is_cancelled, cancelled).await
+                }
+                (result, _) => Some(result),
             }
         };
         tokio::pin!(call);
@@ -361,7 +472,16 @@ impl ServerHandler for Server {
             }
         };
         match result.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None))? {
-            Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
+            Ok(Answer::Text(text)) => {
+                Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
+            }
+            Ok(Answer::Picture(picture)) => {
+                Ok(CallToolResult::success(picture.into_blocks()).into())
+            }
+            // Another client replaced the file by a larger one after the first look.
+            Ok(Answer::NeedsMemory(..)) => {
+                Ok(Failure::tool("the file has changed: read it again").into_result().into())
+            }
             // The error does not repeat the name, which can be any text.
             Err(Failure::UnknownTool) => {
                 Err(ErrorData::invalid_params("this client has no tool with this name", None))

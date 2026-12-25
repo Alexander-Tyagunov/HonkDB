@@ -6,8 +6,10 @@ mod describe;
 #[cfg(test)]
 mod documents;
 mod export;
+mod field;
 mod files;
 mod history;
+mod image;
 mod import;
 mod key;
 mod lines;
@@ -26,6 +28,7 @@ mod test_dir;
 mod token;
 mod values;
 mod visible;
+mod web;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -40,7 +43,7 @@ use lobster_core::{
 
 /// A small, fast database in one file.
 #[derive(Parser)]
-#[command(name = "lobster", version, about)]
+#[command(name = "lobster", version = env!("LOBSTER_VERSION"), about)]
 struct Args {
     #[command(flatten)]
     key: key::KeyArgs,
@@ -124,6 +127,12 @@ enum Command {
     Schedule(owner::ScheduleArgs),
     /// Show the roles, or set or remove one. A role permits only some collections and records
     Role(owner::RoleArgs),
+    /// Add a field to a collection that exists
+    #[command(subcommand)]
+    Field(field::Command),
+    /// Change the schema of a database that is too large for a change through the server
+    #[command(subcommand)]
+    Schema(owner::SchemaCommand),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -155,6 +164,16 @@ enum Command {
     },
     /// Serve a database to many clients over HTTP and MCP
     Serve(serve::Args),
+    /// Give people a web page for a database that `lobster serve` has open
+    Web(web::Args),
+    /// Reads or writes one file for `lobster web`, which starts this itself
+    #[command(hide = true)]
+    WebFile {
+        work: web::files::Work,
+    },
+    /// Make, show and remove the accounts for `lobster web`
+    #[command(subcommand)]
+    WebAccount(web::accounts::Command),
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
@@ -167,7 +186,14 @@ fn main() -> ExitCode {
     let Args { key, command } = Args::parse();
     let is_new = matches!(command, Command::New { .. } | Command::Demo { .. });
     // These need no database, and the variable can name a file that `key new` must write.
-    let needs_key = !matches!(command, Command::Key(key::Command::New { .. }) | Command::Token(_));
+    let needs_key = !matches!(
+        command,
+        Command::Key(key::Command::New { .. })
+            | Command::Token(_)
+            | Command::Web(_)
+            | Command::WebAccount(_)
+            | Command::WebFile { .. }
+    );
     let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
     match loaded.and_then(|()| run(command)) {
         Ok(code) => code,
@@ -226,12 +252,14 @@ fn run(command: Command) -> Result<ExitCode> {
             let db = open(&command.db)?;
             command.run(&db)?;
         }
+        Command::Field(command) => command.run(open)?,
+        Command::Schema(command) => command.run(open)?,
         Command::History(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;
         }
         Command::Undo { db, change } => owner::undo(&open(&db)?, change)?,
-        Command::Purge { db, collection, id } => owner::purge(&open(&db)?, collection, id)?,
+        Command::Purge { db, collection, id } => owner::purge(&open(&db)?, &collection, id)?,
         Command::File(command) => command.run(open)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
         Command::Mcp { db, allow_writes, access } => {
@@ -242,6 +270,9 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Key(command) => key::run(command)?,
         Command::Token(command) => token::run(command)?,
+        Command::Web(args) => web::run(args)?,
+        Command::WebAccount(command) => web::accounts::run(command)?,
+        Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)
 }

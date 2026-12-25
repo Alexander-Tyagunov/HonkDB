@@ -191,7 +191,7 @@ fn summary(imported: &[Imported]) -> String {
 
 impl Loaded {
     fn new(tabs: Vec<Tab>, suggestion: Suggestion) -> Self {
-        let Suggestion { recipe, notes } = suggestion;
+        let Suggestion { recipe, notes, .. } = suggestion;
         let is_single = tabs.len() == 1;
         let view = |tab: &Tab| {
             let mut recipes = recipe.tabs.iter();

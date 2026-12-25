@@ -6,6 +6,8 @@ WORKDIR /src
 # The image has this version. Without this line, rustup can load a second one.
 ENV RUSTUP_TOOLCHAIN=1.100.1
 COPY . .
+# This folder has no git, so the build gets the commit from the option --build-arg.
+ARG LOBSTER_COMMIT
 RUN cargo build --release --locked -p lobster-cli && mkdir /data
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd

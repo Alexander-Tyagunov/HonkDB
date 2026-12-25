@@ -4,7 +4,7 @@ use crate::conditions::check_text;
 use crate::error::InputError;
 use crate::query::Formula;
 use crate::writer::Writer;
-use crate::{Catalog, Collection, Error, Field, Result, Value, Zone};
+use crate::{Catalog, Collection, Error, Field, Result, Value, Zone, json_limits};
 
 impl Catalog {
     /// Checks the types in the calculated defaults, and gives their fields and expressions.
@@ -33,6 +33,10 @@ impl Field {
         zone: Zone,
     ) -> std::result::Result<Value<'static>, InputError> {
         if value.is_null() || value.fits(&self.ty) {
+            // A trigger can copy it from a record that is older than the limits.
+            if let Value::Json(text) = &value {
+                json_limits::check(text)?;
+            }
             return Ok(value);
         }
         // For example an int for a decimal, or a decimal with too many digits for a price.
@@ -60,7 +64,7 @@ impl Writer<'_> {
             return Ok(Vec::new());
         }
         // A trigger can delete the new record, or give it to somebody else.
-        if self.stored(c, id)?.is_none() || self.is_hidden(c, id)? {
+        if !self.exists(c, id)? || self.is_hidden(c, id)? {
             return Ok(Vec::new());
         }
         let values = fields.iter().zip(self.load(c, id)?);

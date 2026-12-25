@@ -15,6 +15,10 @@ use crate::{Result, Writer, keys};
 
 /// One commit removes at most this many old states, so a commit stays fast.
 const MAX_EXPIRED: usize = 1000;
+/// The bytes that a record needs in the list of an undo, and in the ones that a dry run makes from it.
+const LIST_COST: usize = 160;
+/// The bytes of a number in a list that grows to the double.
+const NUMBER_COST: usize = 24;
 
 impl Writer<'_> {
     /// Removes some of the changes that are too old.
@@ -55,6 +59,7 @@ impl Writer<'_> {
             && let Some(entry) = range.next_entry()?
         {
             let state = entry.value()?;
+            self.change.work.step(state.len())?;
             let files = collection.files_in(&state)?;
             found.push((parts(entry.key())?, is_run(&state), files));
         }
@@ -74,14 +79,18 @@ impl Writer<'_> {
         self.change.runs.clear();
         let all = two(0, 0)..two(u64::MAX, u64::MAX);
         for c in 0..self.catalog.collections.len() {
-            while self.remove_states(c, &all, 10_000)? > 0 {}
+            while self.remove_states(c, &all, MAX_EXPIRED)? > 0 {
+                self.check_memory()?;
+            }
         }
         loop {
             let changes = self.txn.tree(CHANGES_TREE)?;
             let mut range = changes.range(&[], None, Direction::Forward)?;
             let Some(entry) = range.next_entry()? else { break };
+            self.change.work.step(entry.key().len())?;
             let number = decode_number(entry.key())?;
             self.txn.delete(CHANGES_TREE, &number.to_be_bytes())?;
+            self.check_memory()?;
         }
         // The numbers go on, so a number never means two changes.
         let mut log = self.log()?;
@@ -112,27 +121,88 @@ impl Writer<'_> {
                 .hint("an undo takes back changes of records")
                 .into());
         }
-        let mut found = Vec::new();
         for c in 0..self.catalog.collections.len() {
             self.write_index(c, HISTORY_SLOT)?;
-            let collection = &self.catalog.collections[c];
-            let index = self.txn.tree(&collection.index_tree(HISTORY_SLOT))?;
-            let states = self.txn.tree(&collection.history_tree())?;
-            let keys = all_of(number);
-            let mut range = states.range(&keys.start, Some(&keys.end), Direction::Forward)?;
-            while let Some(entry) = range.next_entry()? {
-                let (_, first) = parts(entry.key())?;
-                let (count, before) = collection.entry(&entry.value()?)?;
-                found
-                    .extend((first..first.saturating_add(count)).map(|id| (c, id, before.clone())));
+            if info.schema {
+                self.check_same_fields(c, number)?;
             }
-            for (_, id, _) in found.iter().filter(|(of, ..)| *of == c) {
-                let (id, name) = (*id, &collection.name);
+            self.check_not_later(c, number, &log)?;
+        }
+        // The change has the writes of its triggers too, so they must not run again.
+        let were_off = std::mem::replace(&mut self.change.triggers.are_off, true);
+        let mut changed = Vec::new();
+        for c in 0..self.catalog.collections.len() {
+            let name = self.catalog.collections[c].name.clone();
+            let mut start = two(number, 0);
+            // The states can be large, so only one of them is in the memory.
+            while let Some((first, count, before)) = self.next_state(c, number, &start)? {
+                for id in first..first.saturating_add(count) {
+                    if !changed.is_empty() {
+                        self.change.work.step(LIST_COST)?;
+                    }
+                    // Only for this write, also when it fails. No trigger runs in it.
+                    self.change.gives_back = true;
+                    let result = self.take_back(c, id, &before);
+                    self.change.gives_back = false;
+                    result?;
+                    self.hold(LIST_COST + name.len())?;
+                    changed.push((name.clone(), id));
+                }
+                let Some(next) = first.checked_add(1) else { break };
+                start = two(number, next);
+            }
+        }
+        self.change.triggers.are_off = were_off;
+        self.change.undoes = Some(number);
+        Ok(changed)
+    }
+
+    /// Fails for a change that added fields and filled them. An undo cannot remove a field, and the
+    /// records would lose their values in it.
+    ///
+    /// The log does not tell which change added a field. A fill keeps the records as they were before
+    /// the fields, so such a state has fewer values than the collection has fields. This refuses also
+    /// a change that did something else to the schema and to records, when fields came later.
+    fn check_same_fields(&self, c: usize, number: u64) -> Result<()> {
+        let collection = &self.catalog.collections[c];
+        let states = self.txn.tree(&collection.history_tree())?;
+        let keys = all_of(number);
+        let mut range = states.range(&keys.start, Some(&keys.end), Direction::Forward)?;
+        while let Some(entry) = range.next_entry()? {
+            let state = entry.value()?;
+            self.change.work.step(state.len())?;
+            if collection.is_before_fields(&state)? {
+                let name = &collection.name;
+                let error = format!(
+                    "change {number} changed the schema, and {name} has fields that its records did \
+                     not have then"
+                );
+                return Err(InputError::new(error)
+                    .hint("an undo cannot remove a field: change the records instead")
+                    .into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails when a change after `number` touched one of the records of this change.
+    fn check_not_later(&self, c: usize, number: u64, log: &Log) -> Result<()> {
+        let collection = &self.catalog.collections[c];
+        let index = self.txn.tree(&collection.index_tree(HISTORY_SLOT))?;
+        let states = self.txn.tree(&collection.history_tree())?;
+        let keys = all_of(number);
+        let mut range = states.range(&keys.start, Some(&keys.end), Direction::Forward)?;
+        while let Some(entry) = range.next_entry()? {
+            let (_, first) = parts(entry.key())?;
+            let count = collection.entry(&entry.value()?)?.0;
+            for id in first..first.saturating_add(count) {
+                self.change.work.tick()?;
                 let end = all_of(id).end;
                 let mut later =
                     index.range(&two(id, number + 1), Some(&end), Direction::Reverse)?;
                 if let Some(later) = later.next_entry()? {
                     let (_, later) = parts(later.key())?;
+                    let name = &collection.name;
                     let error = format!("{name} {id} changed again in change {later}");
                     let hint = if later > log.last {
                         "undo the other change in its own request".to_owned()
@@ -143,33 +213,44 @@ impl Writer<'_> {
                 }
             }
         }
-        // The change has the writes of its triggers too, so they must not run again.
-        let were_off = std::mem::replace(&mut self.change.triggers.are_off, true);
-        for (c, id, before) in &found {
-            let name = self.catalog.collections[*c].name.clone();
-            let exists = self.exists(*c, *id)?;
-            match before {
-                State::Absent if exists => self.delete(&name, *id)?,
-                State::Absent => {}
-                State::Record(fields) if exists => {
-                    let values: Vec<_> =
-                        fields.iter().enumerate().map(|(f, (_, v))| (f, v.borrow())).collect();
-                    self.update(&name, *id, &values)?;
-                }
-                State::Record(fields) => {
-                    let values: Vec<_> = fields.iter().map(|(_, value)| value.borrow()).collect();
-                    self.insert(&name, Some(*id), &values)?;
-                }
-                State::Purged => {
-                    let error = format!("the earlier state of {name} {id} was removed for ever");
-                    return Err(InputError::new(error).into());
-                }
+        Ok(())
+    }
+
+    /// Reads the next entry of a change from the key `start` on: the first id, the number of ids, and
+    /// their state.
+    fn next_state(&self, c: usize, number: u64, start: &[u8]) -> Result<Option<(u64, u64, State)>> {
+        let collection = &self.catalog.collections[c];
+        let states = self.txn.tree(&collection.history_tree())?;
+        let mut range = states.range(start, Some(&all_of(number).end), Direction::Forward)?;
+        let Some(entry) = range.next_entry()? else { return Ok(None) };
+        let (_, first) = parts(entry.key())?;
+        let bytes = entry.value()?;
+        self.change.work.add(bytes.len());
+        let (count, before) = collection.entry(&bytes)?;
+        Ok(Some((first, count, before)))
+    }
+
+    /// Gives a record its earlier state.
+    fn take_back(&mut self, c: usize, id: u64, before: &State) -> Result<()> {
+        let name = self.catalog.collections[c].name.clone();
+        let exists = self.exists(c, id)?;
+        match before {
+            State::Absent if exists => self.delete(&name, id),
+            State::Absent => Ok(()),
+            State::Record(fields) if exists => {
+                let values: Vec<_> =
+                    fields.iter().enumerate().map(|(f, (_, v))| (f, v.borrow())).collect();
+                self.update(&name, id, &values)
+            }
+            State::Record(fields) => {
+                let values: Vec<_> = fields.iter().map(|(_, value)| value.borrow()).collect();
+                self.insert(&name, Some(id), &values).map(drop)
+            }
+            State::Purged => {
+                let error = format!("the earlier state of {name} {id} was removed for ever");
+                Err(InputError::new(error).into())
             }
         }
-        self.change.triggers.are_off = were_off;
-        self.change.undoes = Some(number);
-        let name = |c: usize| self.catalog.collections[c].name.clone();
-        Ok(found.into_iter().map(|(c, id, _)| (name(c), id)).collect())
     }
 
     /// Deletes a record for ever, with all its states in the history, and its id in the saved
@@ -191,6 +272,8 @@ impl Writer<'_> {
         let of_record = all_of(id);
         let mut range = index.range(&of_record.start, Some(&of_record.end), Direction::Forward)?;
         while let Some(entry) = range.next_entry()? {
+            self.change.work.tick()?;
+            self.hold(NUMBER_COST)?;
             numbers.push(parts(entry.key())?.1);
         }
         if !exists && numbers.is_empty() {
@@ -201,19 +284,23 @@ impl Writer<'_> {
         for number in numbers {
             let key = two(number, id);
             if let Some(state) = self.txn.tree(&tree)?.get(&key)? {
+                self.change.work.add(state.len());
+                self.change.work.tick()?;
                 let files = self.catalog.collections[c].files_in(&state)?;
                 self.remove_files(&files);
             }
             self.txn.put(&tree, &key, &[PURGED])?;
+            self.check_memory()?;
         }
         // The end of the change removes the id from the saved answers.
         self.change.purged.insert((self.catalog.collections[c].number, id));
         Ok(())
     }
 
+    /// Looks for a record without reading it, because it can be large.
     pub(crate) fn exists(&self, c: usize, id: u64) -> Result<bool> {
         let tree = self.txn.tree(&self.catalog.collections[c].records_tree())?;
-        Ok(tree.get(&keys::record(id))?.is_some())
+        Ok(tree.value_len(&keys::record(id))?.is_some())
     }
 }
 

@@ -244,7 +244,9 @@ position in the list, from 1. A choice keeps its number when its name or its pos
 A record is one tagged value for each field, in schema order. Tags: 0 null, 1 false, 2 true,
 3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json, 11 appointment, 12 file. Int, decimal, date and timestamp are
 zigzag varints. A float has 8 bytes. Text has a varint length and UTF-8 bytes. A record that
-ends early has null in the remaining fields.
+ends early has null in the remaining fields. So a new field at the end of the schema changes no record. A record with
+more values than the collection has fields is damage: `lobster check` reports it, and a new field that needs to read
+the records is refused.
 
 - decimal: a count of 10^-9 units. date: days from 1970-01-01.
 - timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.
@@ -291,8 +293,10 @@ The answer is JSON after the first 40 bytes of the value: the new ids, the count
 added values. It has no value of a record. The ids are runs of the number of the collection in the catalog, the first id and the count. A purge
 of a record puts 0 in the place of its id.
 
-An entry lives for 70 minutes by the clock of the computer, and `lobster serve` promises 60 to its clients. The 10 minutes are for a clock that jumps
-forward. Each new entry removes at most 8 that are too old. One
+An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
+one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the
+file. An entry from before the start of the program also ends when it is older than 7 days by the clock of the computer, because a program can always run for less than
+70 minutes. So a clock that jumps forward ends an entry early only when the program started again after the write, and the entry then looks older than 7 days. Each new entry removes at most 8 that are too old. One
 client can have 200,000 entries, and then its next write with a key fails.
 
 A purge reads all answers. When one of them is not valid, the purge fails with an error about a damaged file and changes nothing, because the answer can have the

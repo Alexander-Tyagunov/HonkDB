@@ -9,22 +9,22 @@ use hyper::body::{Body, Bytes, Frame, SizeHint};
 
 use super::export::Lines;
 use super::io::WRITE_TIME;
-use super::limits::Place;
 
 /// The library takes the next part only when the client has almost all of the earlier ones. With
 /// one large part, it would copy all of it, and the place would be free too early.
 const PART: usize = 32 << 10;
 
-pub struct Held {
+/// `P` is the place in the memory.
+pub struct Held<P> {
     rest: Bytes,
-    place: Option<Place>,
+    place: Option<P>,
     end: Instant,
     /// More parts come from a query that still runs.
     lines: Option<Lines>,
 }
 
-impl Held {
-    pub fn new(body: Bytes, place: Option<Place>) -> Self {
+impl<P> Held<P> {
+    pub fn new(body: Bytes, place: Option<P>) -> Self {
         Self { rest: body, place, end: Instant::now() + WRITE_TIME, lines: None }
     }
 
@@ -33,7 +33,7 @@ impl Held {
     }
 }
 
-impl Body for Held {
+impl<P: Unpin> Body for Held<P> {
     type Data = Bytes;
     type Error = io::Error;
 

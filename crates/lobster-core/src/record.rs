@@ -34,6 +34,31 @@ pub(crate) fn encode(fields: &[Field], values: &[Value<'_>]) -> Vec<u8> {
     out
 }
 
+/// Returns `true` when a record has more than `count` values. Only a damaged file has one with more
+/// values than fields.
+pub(crate) fn has_more_values(bytes: &[u8], count: usize) -> Result<bool> {
+    let mut reader = Reader::new(bytes, 0);
+    for _ in 0..count {
+        reader.skip()?;
+    }
+    Ok(reader.position() < bytes.len())
+}
+
+/// Adds stored values after the first `count` values of a record, which has at most this many.
+pub(crate) fn append(bytes: &[u8], count: usize, tail: &[u8]) -> Result<Vec<u8>> {
+    let mut reader = Reader::new(bytes, 0);
+    let mut missing = 0;
+    for _ in 0..count {
+        missing += usize::from(reader.position() >= bytes.len());
+        reader.skip()?;
+    }
+    let mut out = Vec::with_capacity(bytes.len() + missing + tail.len());
+    out.extend_from_slice(bytes);
+    out.resize(bytes.len() + missing, NULL);
+    out.extend_from_slice(tail);
+    Ok(out)
+}
+
 /// Writes values that a reader without the fields can understand: a choice is its text.
 pub(crate) fn encode_plain(values: &[Value<'_>], out: &mut Vec<u8>) {
     values.iter().for_each(|value| put(value, out));

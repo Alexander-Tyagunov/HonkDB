@@ -1,6 +1,9 @@
 //! Standard input and output for `lobster mcp`. Each line is one message. A line with too many
 //! values, or with a name two times in an object, gets an error before the library reads it.
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::io::{
@@ -9,24 +12,116 @@ use tokio::io::{
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::names;
 
 /// `/mcp` has the same limits.
 const MAX_LINE: usize = crate::mcp::MAX_MESSAGE;
 const BUFFER: usize = 64 << 10;
+/// The pictures that can be in the memory for a client that does not read them.
+const MOST_PICTURES: usize = 4;
+/// The time without an answer after which the client has all of them.
+const PAUSE: Duration = Duration::from_millis(100);
+/// A picture waits for its place. After this time, it gets an error.
+const WAIT: Duration = Duration::from_secs(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// Only an answer with a picture has this. A text has a `\` before each quote.
+const PICTURE: &[u8] = b"\"type\":\"image\"";
+
+/// Counts the pictures that the client did not read yet. The library keeps them without a limit, and does
+/// not tell which answer it throws away.
+///
+/// A clone counts the same pictures.
+#[derive(Clone, Default)]
+pub struct Unread(Arc<Mutex<Counts>>);
+
+#[derive(Default)]
+struct Counts {
+    /// The calls that make a picture now.
+    making: usize,
+    /// The pictures that the library has, or that the writer did not finish.
+    made: usize,
+    is_writing: bool,
+    /// The end of the last picture or line.
+    last: Option<Instant>,
+}
+
+/// The place of a call that makes a picture. It is free after the drop.
+pub struct Making(Unread);
+
+impl Unread {
+    fn counts(&self) -> MutexGuard<'_, Counts> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for a place, but not for long.
+    pub async fn enter(&self) -> Option<Making> {
+        let place = async {
+            loop {
+                if let Some(place) = self.try_enter() {
+                    return place;
+                }
+                sleep(LOOK_AGAIN).await;
+            }
+        };
+        timeout(WAIT, place).await.ok()
+    }
+
+    fn try_enter(&self) -> Option<Making> {
+        let mut counts = self.counts();
+        // The library throws the answer of a cancelled call away, and it never comes to the writer. So after a
+        // pause, there is nothing left.
+        if !counts.is_writing && counts.last.is_none_or(|last| last.elapsed() >= PAUSE) {
+            counts.made = 0;
+        }
+        if counts.making + counts.made >= MOST_PICTURES {
+            return None;
+        }
+        counts.making += 1;
+        Some(Making(self.clone()))
+    }
+
+    fn start(&self) {
+        self.counts().is_writing = true;
+    }
+
+    fn end(&self, line: &[u8]) {
+        let has_picture = line.windows(PICTURE.len()).any(|part| part == PICTURE);
+        let mut counts = self.counts();
+        counts.made = counts.made.saturating_sub(usize::from(has_picture));
+        counts.is_writing = false;
+        counts.last = Some(Instant::now());
+    }
+}
+
+impl Making {
+    /// The picture is ready, and goes to the library.
+    pub fn keep(self) {
+        let mut counts = self.0.counts();
+        counts.made += 1;
+        counts.last = Some(Instant::now());
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        self.0.counts().making -= 1;
+    }
+}
 
 /// The two ends for the library, and the task that writes. Wait for it after the library stops, so
 /// that the client gets each answer.
 pub fn checked(
     input: impl AsyncRead + Send + Unpin + 'static,
     output: impl AsyncWrite + Send + Unpin + 'static,
+    unread: Unread,
 ) -> (DuplexStream, DuplexStream, JoinHandle<()>) {
     let (to_library, from_client) = duplex(BUFFER);
     let (to_client, from_library) = duplex(BUFFER);
     let (send, errors) = mpsc::channel(16);
     tokio::spawn(read(BufReader::new(input), to_library, send));
-    let writer = tokio::spawn(write(BufReader::new(from_library), errors, output));
+    let writer = tokio::spawn(write(BufReader::new(from_library), errors, output, unread));
     (from_client, to_client, writer)
 }
 
@@ -70,7 +165,10 @@ async fn read(
         };
         let is_open = match refused {
             Some(error) => errors.send(error).await.is_ok(),
-            None => to_library.write_all(&line).await.is_ok(),
+            None => {
+                let packed = crate::mcp::pack(&line);
+                to_library.write_all(packed.as_deref().unwrap_or(&line)).await.is_ok()
+            }
         };
         if !is_open {
             return;
@@ -112,28 +210,37 @@ async fn write(
     mut from_library: BufReader<DuplexStream>,
     mut errors: mpsc::Receiver<String>,
     mut output: impl AsyncWrite + Unpin,
+    unread: Unread,
 ) {
     let mut line = Vec::new();
     let mut has_errors = true;
     loop {
         tokio::select! {
-            // A dropped read keeps its part in `line`.
-            read = from_library.read_until(b'\n', &mut line) => {
-                if !matches!(read, Ok(1..)) {
+            has_more = async {
+                from_library.fill_buf().await.is_ok_and(|part| !part.is_empty())
+            } => {
+                if !has_more {
+                    break;
+                }
+                unread.start();
+                if from_library.read_until(b'\n', &mut line).await.is_err() {
                     break;
                 }
                 if output.write_all(&line).await.is_err() || output.flush().await.is_err() {
                     return;
                 }
+                unread.end(&line);
                 line.clear();
                 line.shrink_to(BUFFER);
             }
             error = errors.recv(), if has_errors => match error {
                 Some(error) => {
+                    unread.start();
                     let is_open = output.write_all(error.as_bytes()).await.is_ok();
                     if !is_open || output.flush().await.is_err() {
                         return;
                     }
+                    unread.end(b"");
                 }
                 None => has_errors = false,
             },
@@ -153,6 +260,62 @@ mod tests {
 
     use super::*;
 
+    /// The client reads nothing, so four pictures stay in the memory, and the fifth one waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_does_not_read_gets_only_four_pictures() {
+        let unread = Unread::default();
+        let (_input, server) = duplex(BUFFER);
+        let (output, mut answers) = duplex(16);
+        let (_from_client, mut to_client, _writer) = checked(server, output, unread.clone());
+        for _ in 0..MOST_PICTURES {
+            unread.enter().await.unwrap().keep();
+        }
+        let line = br#"{"result":{"content":[{"type":"image","data":"abc"}]}}"#;
+        let size = MOST_PICTURES * (line.len() + 1);
+        for _ in 0..MOST_PICTURES {
+            to_client.write_all(line).await.unwrap();
+            to_client.write_all(b"\n").await.unwrap();
+        }
+        let start = Instant::now();
+        assert!(unread.enter().await.is_none(), "a fifth picture");
+        assert!(start.elapsed() >= WAIT);
+
+        // The end of the first line makes one place, also without a pause.
+        let mut first = vec![0; line.len() + 1];
+        answers.read_exact(&mut first).await.unwrap();
+        let place = unread.enter().await.unwrap();
+        assert!(unread.try_enter().is_none());
+        drop(place);
+        let mut rest = vec![0; size - first.len()];
+        answers.read_exact(&mut rest).await.unwrap();
+        sleep(PAUSE).await;
+        let all: Vec<_> = (0..MOST_PICTURES).map(|_| unread.try_enter().unwrap()).collect();
+        assert!(unread.try_enter().is_none());
+        drop(all);
+    }
+
+    /// The library throws the answer of a cancelled call away, so no line comes for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_picture_gives_its_place_back() {
+        let unread = Unread::default();
+        // These end before their picture is ready.
+        for _ in 0..2 * MOST_PICTURES {
+            drop(unread.try_enter().unwrap());
+        }
+        for _ in 0..MOST_PICTURES {
+            unread.try_enter().unwrap().keep();
+        }
+        assert!(unread.try_enter().is_none());
+        let start = Instant::now();
+        let slow = unread.enter().await.unwrap();
+        assert!(start.elapsed() < 2 * PAUSE, "{:?}", start.elapsed());
+        // A long work is no pause of the writer: its place stays used.
+        sleep(10 * PAUSE).await;
+        let others: Vec<_> = (1..MOST_PICTURES).map(|_| unread.try_enter().unwrap()).collect();
+        assert!(unread.try_enter().is_none());
+        drop((slow, others));
+    }
+
     #[tokio::test]
     async fn a_refused_line_gets_an_error_and_the_next_one_goes_on() {
         let list = |n: usize| format!("[{}1]", "1,".repeat(n - 1));
@@ -170,7 +333,7 @@ mod tests {
         .join("\n");
         let (mut client, server) = duplex(BUFFER);
         let (output, answers) = duplex(1 << 20);
-        let (from_client, mut to_client, writer) = checked(server, output);
+        let (from_client, mut to_client, writer) = checked(server, output, Unread::default());
         let send = tokio::spawn(async move { client.write_all(input.as_bytes()).await.unwrap() });
         let mut seen = String::new();
         BufReader::new(from_client).read_to_string(&mut seen).await.unwrap();

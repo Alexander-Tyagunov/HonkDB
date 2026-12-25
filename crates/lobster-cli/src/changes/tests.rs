@@ -1,0 +1,107 @@
+//! The limits for the changes of one request.
+
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+use serde_json::json;
+
+use super::*;
+use crate::test_dir::TestDir;
+
+fn items() -> (Database, TestDir) {
+    let dir = TestDir::new("changes");
+    let db = Database::create(dir.join("a.lobster")).unwrap();
+    db.change(|writer| {
+        writer.create_collection("items", vec![Field::new("name", Type::String)])?;
+        (0..5_000).try_for_each(|n| {
+            let item = json!({ "name": format!("item {n}") });
+            writer.insert_json("items", item.as_object().unwrap()).map(drop)
+        })
+    })
+    .unwrap();
+    (db, dir)
+}
+
+fn author() -> Author {
+    Author { name: "test".into(), is_owner: true, access: None, stops: Vec::new() }
+}
+
+fn parse(changes: &Json) -> Changes {
+    serde_json::from_value(json!({ "changes": changes })).unwrap()
+}
+
+fn index() -> Changes {
+    parse(&json!([{ "op": "create_index", "collection": "items", "field": "name" }]))
+}
+
+fn insert() -> Changes {
+    parse(&json!([{ "op": "insert", "collection": "items", "record": { "name": "new" } }]))
+}
+
+fn assert_too_large(result: Result<String>) {
+    let Err(Error::Input(error)) = result else { panic!("{result:?}") };
+    assert_eq!(error.code, ErrorCode::WriteTooLarge, "{error}");
+}
+
+#[test]
+fn all_runs_together_have_one_limit_for_the_time() {
+    let (db, _dir) = items();
+    for changes in [index(), insert()] {
+        // Its first run took all of the time.
+        changes.spent.set(MAX_TIME + Duration::from_secs(1));
+        assert_too_large(changes.save(&db, author()));
+    }
+    let changes = insert();
+    for _ in 0..2 {
+        changes.count_time(|| std::thread::sleep(Duration::from_millis(20)));
+    }
+    let spent = changes.spent.get();
+    assert!(spent >= Duration::from_millis(40), "{spent:?}");
+    changes.save(&db, author()).unwrap();
+    // The owner has no limit at the command line.
+    let changes = index().without_limits();
+    changes.spent.set(2 * MAX_TIME);
+    changes.save(&db, author()).unwrap();
+}
+
+#[test]
+fn a_change_of_the_schema_has_a_limit_for_its_memory() {
+    let (db, _dir) = items();
+    assert_too_large(index().with_memory(50 << 10).save(&db, author()));
+    let mut dry = index().with_memory(50 << 10);
+    dry.dry_run = true;
+    assert_too_large(dry.save(&db, author()));
+    // Other changes have the limits for the size and the work of a request.
+    insert().with_memory(0).save(&db, author()).unwrap();
+    index().with_memory(8 << 20).save(&db, author()).unwrap();
+}
+
+/// Each of these can read all records, so it has a commit of its own.
+#[test]
+fn only_changes_of_records_share_a_commit() {
+    let changes = [
+        json!({ "op": "create_collection", "collection": "a", "fields": [] }),
+        json!({ "op": "create_index", "collection": "a", "field": "b" }),
+        json!({ "op": "set_rules", "collection": "a", "field": "b" }),
+        json!({ "op": "set_computed", "collection": "a", "computed": [] }),
+        json!({ "op": "set_unique_together", "collection": "a", "unique_together": [] }),
+        json!({ "op": "set_checks", "collection": "a", "checks": [] }),
+        json!({ "op": "set_triggers", "collection": "a", "triggers": [] }),
+        json!({ "op": "set_schedules", "schedules": [] }),
+        json!({ "op": "set_roles", "roles": [] }),
+        json!({ "op": "set_numbers", "collection": "a", "field": "b" }),
+        json!({ "op": "set_currency", "collection": "a", "field": "b", "currency": "EUR" }),
+        json!({ "op": "set_choices", "collection": "a", "field": "b", "choices": [] }),
+        json!({ "op": "undo", "change": 1 }),
+        json!({ "op": "purge", "collection": "a", "id": "1" }),
+        json!({ "op": "set_time_zone", "zone": "UTC" }),
+        json!({ "op": "keep_history" }),
+        json!({ "op": "remove_history" }),
+    ];
+    let record = json!({ "op": "delete", "collection": "a", "id": "1" });
+    for change in changes {
+        // One of them is enough.
+        assert!(parse(&json!([record, change])).needs_turn(), "{change}");
+    }
+    assert!(!parse(&json!([record])).needs_turn());
+    assert!(!insert().needs_turn());
+}

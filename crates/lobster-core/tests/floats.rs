@@ -86,6 +86,40 @@ fn a_float_is_the_same_in_a_record_a_parameter_and_an_expected_value() {
     }
 }
 
+/// `-0` is an integer for some JSON parsers, and an integer has no negative zero.
+#[test]
+fn a_zero_keeps_its_sign_and_is_equal_to_the_other_zero() {
+    let test = TestDb::new("floats-zero");
+    let mut w = test.db.write().unwrap();
+    let fields = vec![Field::new("n", Type::Float), Field::new("key", Type::Float).indexed()];
+    w.create_collection("parts", fields).unwrap();
+    for text in ["0.0", "-0.0", "0", "\"-0\""] {
+        w.insert_json("parts", &object(&format!(r#"{{"n":{text},"key":{text}}}"#))).unwrap();
+    }
+    w.commit().unwrap();
+
+    let json = test.query("parts | sort id | select n, key").into_json();
+    assert!(json.contains("[[0,0],[-0.0,-0.0],[0,0],[-0.0,-0.0]]"), "{json}");
+    let all = [1, 2, 3, 4].map(Value::Int);
+    let writer = test.db.write().unwrap();
+    for zero in ["0.0", "-0.0"] {
+        for field in ["n", "key"] {
+            let params = object(&format!(r#"{{"v":{{"type":"float","value":{zero}}}}}"#));
+            let params = Params::from_json(&params, Zone::UTC).unwrap();
+            let query = format!("parts | where {field} = $v | sort id | select id");
+            assert_eq!(ids(&test, &query, params), all, "{field} = {zero}");
+        }
+        for id in 1..=4 {
+            let expected = object(&format!(r#"{{"n":{zero},"key":{zero}}}"#));
+            assert!(writer.is_same("parts", id, &expected).unwrap(), "{id} {zero}");
+        }
+    }
+    for field in ["n", "key"] {
+        let query = format!("parts | sort {field}, id | select id");
+        assert_eq!(ids(&test, &query, Params::default()), all, "{field}");
+    }
+}
+
 #[test]
 fn a_query_can_have_a_number_with_an_exponent() {
     let test = TestDb::new("floats-exponent");

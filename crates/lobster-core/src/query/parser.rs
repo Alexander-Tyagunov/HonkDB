@@ -6,7 +6,7 @@ use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Spa
 use super::lexer::{Token, tokenize};
 use super::params::Params;
 use crate::Value;
-use crate::error::InputError;
+use crate::error::{InputError, cut};
 
 type Result<T> = std::result::Result<T, InputError>;
 
@@ -462,13 +462,13 @@ impl Parser {
     pub(super) fn unexpected(&self, expected: &str) -> InputError {
         let found = match self.peek() {
             Token::Param(name) => {
-                let error = InputError::new(format!("${name} works only as a value in a query"));
-                return error.at(self.span());
+                let error = format!("${} works only as a value in a query", cut(name));
+                return InputError::new(error).at(self.span());
             }
             Token::Value(..) => "a parameter".to_owned(),
             Token::List(_) => "a parameter with a list".to_owned(),
-            Token::Word(w) | Token::Number(w) => format!("'{w}'"),
-            Token::Text(t) => format!("text '{t}'"),
+            Token::Word(w) | Token::Number(w) => format!("'{}'", cut(w)),
+            Token::Text(t) => format!("text '{}'", cut(t)),
             Token::Symbol(s) => format!("'{s}'"),
             Token::End => "the end of the query".to_owned(),
         };
@@ -518,7 +518,7 @@ fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
         digits.parse().ok().map(Value::Int)
     };
     value.ok_or_else(|| {
-        let error = InputError::new(format!("the number {digits} is too large"));
+        let error = InputError::new(format!("the number {} is too large", cut(digits)));
         error.public("a number is too large").at(span.clone())
     })
 }

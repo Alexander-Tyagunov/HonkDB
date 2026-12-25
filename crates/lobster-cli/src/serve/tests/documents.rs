@@ -59,6 +59,7 @@ async fn shop(has_users: bool) -> (Server, Json) {
     ];
     if has_users {
         collections.push(("users", "email string", json!({ "email": "ada@example.com" })));
+        collections.push(("customers", "name string", json!({ "name": "Ada" })));
     }
     let mut changes = vec![json!({ "op": "keep_history", "days": 90 })];
     for (name, fields, record) in collections {

@@ -8,7 +8,7 @@ memory.
 | Size of the database | No limit of its own. Tried with 10 GB, on a machine with 1 GB of memory | `scripts/check-all.sh large` |
 | Collections | No limit of its own. Tried with 2,000 | `sizes.rs` |
 | Records of a collection | 9,223,372,036,854,775,806 is the highest `id`. Tried with 2.6 million | `scripts/check-all.sh large` |
-| Fields of a collection | 1,000 | `sizes.rs` |
+| Fields of a collection | 1,000, also with the ones that are added later | `sizes.rs`, `add_fields.rs` |
 | Size of a record | 2 GiB. Tried with a text of 100 MB | `sizes.rs` |
 | Size of a file in a record | 25 MiB | `attachments.rs` |
 | Text in a field with an index, or that is unique | About 980 bytes | `sizes.rs` |
@@ -17,6 +17,8 @@ memory.
 | Groups of fields that are unique together | 20 for each collection, with 2 to 8 fields | `sizes.rs` |
 | Checks and triggers | 100 of each for each collection | `sizes.rs` |
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
+| Size of a request to the server | 4 MiB with 200,000 values. With less than 512 MiB of memory for the server: 1 MiB with 120,000 values. `/v1/info` shows the bytes | `memory.rs` |
+| Work of the changes in one request | 128 MiB of records that they read and write, and 30 seconds. A load can have more | `work.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
 | Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |

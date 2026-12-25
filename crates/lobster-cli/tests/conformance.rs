@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -148,10 +148,14 @@ impl Server {
         let _ = stream.write_all(self.request(case).as_bytes());
         let mut bytes = Vec::new();
         let mut part = [0; 4096];
-        while let Ok(n) = stream.read(&mut part)
-            && n > 0
-        {
-            bytes.extend_from_slice(&part[..n]);
+        loop {
+            match stream.read(&mut part) {
+                Ok(0) => break,
+                Ok(n) => bytes.extend_from_slice(&part[..n]),
+                // A signal can stop a read that has a time limit.
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
         }
         let text = String::from_utf8(bytes).unwrap();
         let (head, body) = text.split_once("\r\n\r\n").expect("the server gave no answer");
@@ -254,6 +258,17 @@ fn stable(mut answer: Answer) -> Answer {
     answer
 }
 
+/// The answer without the version of the schema, which is another one on each server.
+fn without_version(case: &Json, mut answer: Answer) -> Answer {
+    if case["path"].as_str().is_some_and(|path| path.starts_with("/v1/schema"))
+        && let Ok(body) = serde_json::from_str::<Json>(&answer.body)
+        && let Some(version) = body["version"].as_str()
+    {
+        answer.body = answer.body.replacen(version, "$version", 1);
+    }
+    answer
+}
+
 /// The answer with a mark in place of the id that the client sent. An error can repeat it.
 fn without_id(case: &Json, answer: &Answer) -> Answer {
     let in_body = case["json"].pointer("/changes/0/id").and_then(Json::as_str);
@@ -300,8 +315,8 @@ fn check_file(name: &str) {
             wrong.push(format!("not the same as '{same}': {:?}", earlier[same]));
         }
         if let Some(other) = &other {
-            let second = stable(other.send(case));
-            if second != got {
+            let second = without_version(case, stable(other.send(case)));
+            if second != without_version(case, got.clone()) {
                 wrong.push(format!("hidden data changes the answer: {second:?}"));
             }
         }
@@ -362,4 +377,4 @@ fn the_manifest_has_each_file() {
     assert!(contract.contains(&format!("\n  version: \"{api}\"\n")), "{version}");
 }
 
-files!(connection expected export hidden hidden_schema labels load rate repeat request_check requests schema tokens values);
+files!(add_fields connection expected export files hidden hidden_schema labels load rate repeat request_check requests schema tokens values);

@@ -58,7 +58,7 @@ fuzz_target!(|bytes: &[u8]| {
     let dir = TestDir::new("fuzz-encrypted");
     let path = dir.join("a.lobster");
     std::fs::write(&path, &file).unwrap();
-    if let Ok(db) = Database::open_as(&path,Some(&base.secret), 1 << 20)
+    if let Ok(db) = Database::open_as(&path, Some(&base.secret), 1 << 20)
         && let Ok(snapshot) = db.read()
     {
         for id in [1, 300, 600] {
