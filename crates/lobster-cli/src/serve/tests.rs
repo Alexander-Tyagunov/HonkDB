@@ -1178,8 +1178,11 @@ fn writes(name: &str) -> [(&'static str, String); 3] {
     [("/v1/write", write.to_string()), ("/v1/load", load), ("/mcp", call)]
 }
 
+/// Selects the switch that turns a fault on.
+type Switch = fn(&Faults) -> &AtomicBool;
+
 /// After each of these, nobody knows if the commit is on the disk.
-const UNKNOWN_FAULTS: [(&str, fn(&Faults) -> &AtomicBool); 2] =
+const UNKNOWN_FAULTS: [(&str, Switch); 2] =
     [("sync", |faults| &faults.sync), ("last page", |faults| &faults.last)];
 
 #[tokio::test(flavor = "multi_thread")]
