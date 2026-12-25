@@ -196,8 +196,7 @@ impl App {
             let comma = if schema_text.is_empty() || records.is_empty() { "" } else { "," };
             let body = write_body(is_dry, &format!("{schema_text}{comma}{records}"));
             let result = self.ask::<Json>(Call::Write { is_dry }, from, body.as_bytes()).await;
-            let result =
-                result.map_err(|reply| too_much_work(reply, has_index && changes == 0))?;
+            let result = result.map_err(|reply| too_much_work(reply, has_index && changes == 0))?;
             answer["change"] = result["change"].clone();
             return Ok(Reply::json(&answer));
         }

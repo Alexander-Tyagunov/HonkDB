@@ -404,8 +404,8 @@ impl ColumnLine<'_> {
             }
             return;
         };
-        let is_known = existing.fields.iter().any(|field| field.name == *column)
-            || self.new_field().is_some();
+        let is_known =
+            existing.fields.iter().any(|field| field.name == *column) || self.new_field().is_some();
         let text = if is_known { RichText::new(column) } else { RichText::new("Choose a field") };
         ComboBox::from_id_salt(("field", self.i)).width(NAME_WIDTH).selected_text(text).show_ui(
             ui,

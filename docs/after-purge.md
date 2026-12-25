@@ -6,6 +6,10 @@ backup, check it, and only then delete all older copies.** The file `.before-upg
 
 ## Steps
 
+**Was the file damaged, or did you restore a backup in its place?** Then the damaged file, which can now have the ending
+`.before-restore`, can be the only place of newer data. Do steps 1 to 4, but not step 5. See
+[Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged).
+
 Stop the server and the app first, because no other program can use the database during these commands.
 
 1. Purge the record. This also removes all its earlier values. Nobody can undo it:
@@ -41,9 +45,11 @@ Stop the server and the app first, because no other program can use the database
    lobster query shop-after-purge.lobster 'customers | take 20'
    ```
 
-5. Delete all older copies. They still have the data:
+5. Delete all older copies, but only when step 4 was good. Keep a damaged file, also one with the ending
+   `.before-restore`, while newer data can be only in it. The older copies still have the data:
 
    - `shop.lobster.before-upgrade`, and the files `.before-restore` and `.before-repair` beside the database
+   - `.before-repair-2` and leftover files, see [Saved answers](format.md#saved-answers)
    - all backups that you made before step 2, also one from after the purge, in each place where you keep them
    - exports and files that you imported, when they have the data
 
