@@ -2294,6 +2294,7 @@ name = "lobster-cli"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "argon2",
  "aws-lc-rs",
  "clap",
  "http-body-util",
@@ -2311,6 +2312,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

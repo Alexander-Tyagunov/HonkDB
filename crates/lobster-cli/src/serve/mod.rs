@@ -6,9 +6,9 @@ mod api;
 mod errors;
 mod export;
 mod guard;
-mod held;
+pub mod held;
 mod info;
-mod io;
+pub mod io;
 mod labels;
 pub mod limits;
 mod listen;
@@ -21,10 +21,10 @@ mod repeat;
 mod request;
 mod route;
 mod schema;
-mod socket;
+pub mod socket;
 #[cfg(test)]
 mod tests;
-mod tls;
+pub mod tls;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -313,6 +313,21 @@ async fn serve(
     Ok(last)
 }
 
+/// A server for the tests of the web app, on a socket in the folder `dir`. It runs until its task
+/// ends.
+#[cfg(test)]
+pub async fn run_for_test(
+    db: Database,
+    path: PathBuf,
+    dir: PathBuf,
+    ready: tokio::sync::oneshot::Sender<()>,
+) {
+    let listeners = Listeners::open(None, Some(&dir)).await.unwrap();
+    ready.send(()).unwrap();
+    let app = App::new(db, path.clone(), Tokens::of(&path), Limits::new(256 << 20), None);
+    let _ = serve(listeners, None, app, std::future::pending()).await;
+}
+
 /// Looks at the files again and again, so that no request must wait for a slow disk.
 async fn watch(app: Arc<App>, tls: Option<Arc<Tls>>) {
     loop {
@@ -383,7 +398,7 @@ where
 }
 
 #[cfg(unix)]
-async fn stop_signal() {
+pub async fn stop_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     // A container and systemd send SIGTERM.
     match signal(SignalKind::terminate()) {
@@ -396,6 +411,6 @@ async fn stop_signal() {
 }
 
 #[cfg(not(unix))]
-async fn stop_signal() {
+pub async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
