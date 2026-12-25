@@ -53,6 +53,8 @@ pub enum ErrorCode {
     QueryTimeout,
     /// The changes of one write need too much work, see [`crate::Writer::limit_work`].
     WriteTooLarge,
+    /// A role can use the new fields, and the caller did not say yes to this.
+    RolesCanUse,
     /// The caller stopped the query.
     Canceled,
 }
@@ -75,6 +77,7 @@ impl ErrorCode {
             Self::QueryTooLarge => "query_too_large",
             Self::QueryTimeout => "query_timeout",
             Self::WriteTooLarge => "write_too_large",
+            Self::RolesCanUse => "roles_can_use",
             Self::Canceled => "canceled",
         }
     }

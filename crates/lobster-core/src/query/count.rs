@@ -39,10 +39,11 @@ pub(super) fn rows(
     };
     let tree = snapshot.tree(&tree_name(bound.source, access.column))?;
     if access.count == Count::All {
-        let mut total = 0;
+        let mut total = 0_u64;
         for range in &access.ranges {
             out.budget.step()?;
-            total += tree.count(&range.start, range.end.as_deref())?;
+            let keys = tree.count(&range.start, range.end.as_deref())?;
+            total = add(total, keys)?;
         }
         send(None, total, out)?;
         return Ok(());
@@ -72,7 +73,7 @@ pub(super) fn rows(
                         // this is after the last possible id and before the next group.
                         let after = [value, &[0xFF; 8], &[0]].concat();
                         let stop = end.map_or(&after[..], |end| end.min(&after));
-                        group.rows += tree.count(entry.key(), Some(stop))? - 1;
+                        group.rows = add_rest(group.rows, tree.count(entry.key(), Some(stop))?)?;
                         entries = tree.range(stop, end, Direction::Forward)?;
                     }
                 }
@@ -92,6 +93,15 @@ pub(super) fn rows(
         send_group(group, out)?;
     }
     Ok(())
+}
+
+fn add(rows: u64, more: u64) -> Result<u64> {
+    rows.checked_add(more).ok_or_else(damaged_schema)
+}
+
+/// Adds the keys from the current one to the end of its group. `rows` has the current key already.
+fn add_rest(rows: u64, keys: u64) -> Result<u64> {
+    add(rows, keys.checked_sub(1).ok_or_else(damaged_schema)?)
 }
 
 /// Removes the first `left` rows from the ranges of an access path, when the tree has counts.
@@ -121,7 +131,7 @@ pub(super) fn skip(
         }
         if *left > 0 {
             let before = tree.count(&[], Some(&range.start))?;
-            let first = if descending { before + rows - *left } else { before + *left };
+            let first = add(before, if descending { rows - *left } else { *left })?;
             let limit = tree.key_at(first)?.ok_or_else(damaged_schema)?;
             if descending {
                 range.end = Some(limit);
@@ -137,4 +147,22 @@ pub(super) fn skip(
         ranges.reverse();
     }
     Ok(Some(Access { ranges, ..access.clone() }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+
+    #[test]
+    fn a_count_that_cannot_be_right_is_an_error() {
+        let damaged = damaged_schema().to_string();
+        assert_eq!(add_rest(64, 1).unwrap(), 64);
+        assert_eq!(add_rest(64, 937).unwrap(), 1000);
+        assert_eq!(add(u64::MAX - 1, 1).unwrap(), u64::MAX);
+        for wrong in [add_rest(64, 0), add_rest(64, u64::MAX), add(1, u64::MAX)] {
+            assert_eq!(wrong.unwrap_err().to_string(), damaged);
+        }
+    }
 }

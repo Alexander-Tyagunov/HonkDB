@@ -78,12 +78,13 @@ impl Writer<'_> {
     /// is too large, because no query could read the record.
     pub fn set_computed(&mut self, collection: &str, computed: Vec<Computed>) -> Result<()> {
         let c = self.catalog.position(collection)?;
-        let new = Collection { computed, ..self.catalog.collections[c].clone() };
-        new.validate()?;
         let old = &self.catalog.collections[c].computed;
-        for field in new.computed.iter().filter(|new| old.iter().all(|old| old.name != new.name)) {
+        // The caller can send the fields of an old file again, and their names are not new.
+        for field in computed.iter().filter(|new| old.iter().all(|old| old.name != new.name)) {
             validate_new_name(&field.name)?;
         }
+        let new = Collection { computed, ..self.catalog.collections[c].clone() };
+        new.validate()?;
         new.check_patterns()?;
         self.in_time(|_| Ok(self.catalog.computed(&new)?))?;
         if new == self.catalog.collections[c] {

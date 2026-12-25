@@ -89,6 +89,38 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
 can set a `json` field only in a new record.
 
+### Files and pictures
+
+Open a record to see its files. **Preview** shows a picture, and **Download** saves the file on your computer. With an account
+that can write, you can also add, replace and remove a file. A file can have 25 MiB, or less when the database
+server permits less. The page shows the number. For a new record, select the files
+in the form: the page saves the record first, and then uploads the files. When a file is not saved, the page says so, and the
+record stays.
+
+**A preview needs your click**, and works for PNG, JPEG, GIF and WebP. The server looks at the content, and not at the name. You can
+only download all other files, and also:
+
+- pictures that move, and damaged pictures,
+- files with more than 16 MiB,
+- pictures with more than 50,000,000 pixels, or with a side above 16,384 pixels.
+
+The browser reads the picture, so keep your browser up to date. The preview goes away when you close the record, leave the tab
+or sign out. When a file has arrived, the page first asks the server if your session is still good. If you leave the tab before that,
+start the preview or the download again.
+
+**A photo can contain the place where it was made.** Before an upload, the page looks for a place in the EXIF and XMP data
+of JPEG, PNG and WebP files, and warns you when it finds one. When it finds none but did not read all parts of the file, it says that
+the file may contain a place. You will see this for many photos of a phone, because they have a second picture or more data
+behind the first one. You will also see it for damaged files, and for all other kinds of files, such as HEIC, TIFF, GIF and PDF. The page does not remove
+the place, and it does not look at other data. So a file in which the page finds no place can still have one. Everybody who can read the
+record can download the complete file.
+
+**Two people can change the same file.** Directly before a change, the server compares the name, type, size and SHA-256 of the file
+with those that your page got. When one of them is different, it saves nothing. It does not notice a change that somebody saves at the
+same moment as you.
+
+When your database has a history, it keeps the earlier file. An import that changes records cannot change their files.
+
 ### Import a file
 
 1. Select a file, or drop it on the page. It can have 64 MiB.
@@ -100,6 +132,9 @@ can set a `json` field only in a new record.
 
 A column with numbers as text stays text until you select **Change to a number**. Codes with a zero at the start, such as
 `0017`, always stay text unless you change the type yourself.
+
+The import cannot add a field to a collection that exists. It refuses a recipe with the line `new fields`. Use the
+command [`lobster import`](import.md#the-lines-of-a-recipe) for it.
 
 **An account with a role of the database can do less.** The server gives the ids of its new records. So a new record of
 the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
@@ -184,6 +219,22 @@ It cannot reach the address of the next start. Close the tabs of `lobster web` w
 Use `--tls-cert` and `--tls-key` with a certificate that the browser trusts. `lobster web` refuses each address that is
 not on this computer, also with TLS. [SECURITY.md](../SECURITY.md#the-web-app) has all protections and their limits.
 
+## Memory
+
+`lobster web` has no setting for its memory. These are the most bytes that it reserves at one time, and most of the time it uses
+only a small part:
+
+| For | Memory |
+| --- | --- |
+| Answers of the database server, imports, and files on their way to it | 256 MiB |
+| Requests, which can need 16 times their size while the program reads them | 16 MiB, so 256 MiB of memory |
+| Previews of pictures | 128 MiB |
+| Downloads of files in records | 128 MiB |
+| Checks of passwords, at most 4 at one time | 64 MiB for each |
+
+Smaller lists, such as the values that an import looks up, are not in this table. The process that reads an imported file or writes an export is a program of its own and needs more memory. When a part is full, a
+request waits for up to 10 seconds, and then the page says that the server is busy.
+
 ## Test it in Chrome
 
 With Node 24 and Google Chrome:
@@ -193,7 +244,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,owners,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,owners,records,edit,files,pictures,late-files,place,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

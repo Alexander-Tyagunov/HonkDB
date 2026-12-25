@@ -69,7 +69,8 @@ customers | where email matches "[^@ ]+@[^@ ]+" and not name matches "A.*"
 
 - Each record has an `id`. Without `select` or `agg`, the result has all fields.
 - A path keeps its text as its name: `select customer.name` gives the column `customer.name`.
-- An aggregate without a name gets one: `sum(total)` is `sum_total` and `count()` is `count`.
+- An aggregate without a name gets one: `sum(total)` is `sum_total` and `count()` is `count`. After `agg count()`, the
+  name `count` is the number of records, and not a field with this name.
 - Later stages use these names. After `select` or `agg`, only the new columns exist.
 - `where` after `agg` filters the groups. SQL needs `HAVING` for this.
 

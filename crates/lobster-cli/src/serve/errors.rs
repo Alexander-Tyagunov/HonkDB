@@ -53,7 +53,8 @@ impl Code {
             ErrorCode::IdExists
             | ErrorCode::NotUnique
             | ErrorCode::BrokenLink
-            | ErrorCode::RecordChanged => StatusCode::CONFLICT,
+            | ErrorCode::RecordChanged
+            | ErrorCode::RolesCanUse => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed
             | ErrorCode::QueryTooLarge

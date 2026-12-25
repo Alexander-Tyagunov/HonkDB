@@ -276,6 +276,67 @@ fn refused_queries_do_not_fill_the_memory() {
     server.wait().unwrap();
 }
 
+/// Shows the most memory while the server tries an index of many records, and the time that the
+/// command of the owner needs to make it. `BULK_LOADS` is the number of loads of 100,000 records.
+#[test]
+#[ignore = "it is a measurement"]
+fn an_index_of_many_records_stays_in_its_memory() {
+    const LINES: usize = 100_000;
+    let loads = env::var("BULK_LOADS").map_or(30, |text| text.parse::<usize>().unwrap());
+    let (dir, db, token) = new_db("index");
+    let (mut server, address) = start(&db, &["--memory", "1024"]);
+    add_collection(&address, &token);
+    for load in 0..loads {
+        let lines: String = (0..LINES).map(|i| line(load * LINES + i)).collect();
+        let answer = send(&address, &token, "POST", "/v1/load", &format!("{{}}\n{lines}")).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+
+    /// Returns the result and the most memory of a program in MiB until it ends.
+    fn watch<T: Send>(id: u32, run: impl FnOnce() -> T + Send) -> (T, u64) {
+        let is_done = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let peak = scope.spawn(|| {
+                let mut peak = 0;
+                while !is_done.load(Ordering::Relaxed) {
+                    peak = peak.max(memory(id));
+                    thread::sleep(Duration::from_millis(5));
+                }
+                peak
+            });
+            let result = run();
+            is_done.store(true, Ordering::Relaxed);
+            (result, peak.join().unwrap())
+        })
+    }
+
+    // A new process, so the memory of the loads does not count.
+    let (mut server, address) = start(&db, &["--memory", "256"]);
+    let before = memory(server.id());
+    let index = r#"{"op":"create_index","collection":"items","field":"name"}"#;
+    for is_dry in [true, false] {
+        let body = format!(r#"{{"changes":[{index}],"dry_run":{is_dry}}}"#);
+        let begin = Instant::now();
+        let (answer, peak) =
+            watch(server.id(), || send(&address, &token, "POST", "/v1/write", &body).unwrap());
+        let status = answer.lines().next().unwrap();
+        println!("dry run {is_dry}: {status}, {before} to {peak} MiB, {:.1?}", begin.elapsed());
+        // The limit for the work of a request, and room for the cache.
+        assert!(peak < before + 256, "{before} to {peak} MiB");
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+
+    let file = dir.join("changes.json");
+    fs::write(&file, format!(r#"{{"changes":[{index}]}}"#)).unwrap();
+    let begin = Instant::now();
+    lobster(&["schema", "apply"], &db, &["--file", file.to_str().unwrap()]);
+    println!("the command: {:.1?}", begin.elapsed());
+    lobster(&["check"], &db, &[]);
+}
+
 /// Shows the memory and the time of the largest load. `BULK_TOKENS` tokens send one each. While it
 /// runs, another client measures the longest wait of a small write.
 #[test]

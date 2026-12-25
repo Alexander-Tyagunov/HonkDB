@@ -27,6 +27,9 @@ const RESERVED: [&str; 11] =
 /// A query that starts with one of these words is SQL, so no collection can have the name.
 pub(crate) const SQL_WORDS: [&str; 2] = ["select", "from"];
 
+/// In a trigger, `old.x` and `new.x` are values of the record, so a link cannot have such a name.
+const RESERVED_FOR_LINKS: [&str; 2] = ["old", "new"];
+
 /// A field of a collection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +80,20 @@ impl Field {
     pub fn indexed(mut self) -> Self {
         self.indexed = true;
         self
+    }
+
+    /// Checks the name of a new field, and sets what follows from its other parts.
+    pub(crate) fn make_new(&mut self) -> Result<(), InputError> {
+        validate_new_name(&self.name)?;
+        let is_link = matches!(self.ty, Type::Link(_));
+        if is_link && is_one_of(&self.name, &RESERVED_FOR_LINKS) {
+            let error = format!("'{}' is a reserved name for a link", self.name);
+            return Err(InputError::new(error)
+                .hint("in a trigger it means the record before or after the write"));
+        }
+        self.unique |= self.auto.is_some();
+        self.indexed |= self.unique || is_link;
+        Ok(())
     }
 }
 
@@ -270,12 +287,10 @@ impl Catalog {
         if self.collections.iter().any(|c| c.name == name) {
             return Err(InputError::new(format!("collection '{name}' exists already")));
         }
+        validate_new_name(name)?;
         let number = self.collections.len() as u32;
         let mut fields = fields;
-        for field in &mut fields {
-            field.unique |= field.auto.is_some();
-            field.indexed |= field.unique || matches!(field.ty, Type::Link(_));
-        }
+        fields.iter_mut().try_for_each(Field::make_new)?;
         let collection = Collection {
             number,
             name: name.to_owned(),
@@ -286,12 +301,10 @@ impl Catalog {
             triggers: Vec::new(),
         };
         collection.validate()?;
-        validate_new_name(name)?;
-        if SQL_WORDS.iter().any(|word| word.eq_ignore_ascii_case(name)) {
+        if is_one_of(name, &SQL_WORDS) {
             return Err(InputError::new(format!("'{name}' is a reserved name"))
                 .hint("a query cannot start with this word: use another name"));
         }
-        collection.fields.iter().try_for_each(|field| validate_new_name(&field.name))?;
         collection.check_patterns()?;
         self.default_formulas(&collection)?;
         self.collections.push(collection);
@@ -339,12 +352,17 @@ pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
 ///
 /// It is not in [`validate_name`], because an earlier version made files with such names.
 pub(crate) fn validate_new_name(name: &str) -> Result<(), InputError> {
+    validate_name(name)?;
     match RESERVED.into_iter().find(|word| word.eq_ignore_ascii_case(name)) {
         // A query reads `ID` as another name than `id`.
         Some(word) if word != ID => Err(InputError::new(format!("'{name}' is a reserved name"))
             .hint(format!("a query reads it as the word {word}"))),
         _ => Ok(()),
     }
+}
+
+fn is_one_of(name: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| word.eq_ignore_ascii_case(name))
 }
 
 /// Changes any text to a valid name: `Order Date` becomes `order_date`.

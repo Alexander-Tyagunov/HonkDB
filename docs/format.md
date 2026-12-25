@@ -245,7 +245,9 @@ position in the list, from 1. A choice keeps its number when its name or its pos
 A record is one tagged value for each field, in schema order. Tags: 0 null, 1 false, 2 true,
 3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json, 11 appointment, 12 file. Int, decimal, date and timestamp are
 zigzag varints. A float has 8 bytes. Text has a varint length and UTF-8 bytes. A record that
-ends early has null in the remaining fields.
+ends early has null in the remaining fields. So a new field at the end of the schema changes no record. A record with
+more values than the collection has fields is damage: `lobster check` reports it, and a new field that needs to read
+the records is refused.
 
 - decimal: a count of 10^-9 units. date: days from 1970-01-01.
 - timestamp: microseconds from 1970-01-01 in UTC. link: the id of the target, as an int.

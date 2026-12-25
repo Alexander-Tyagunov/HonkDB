@@ -55,6 +55,9 @@ pub struct TabRecipe {
     pub links: Vec<Link>,
     /// The columns that get an index.
     pub indexes: Vec<String>,
+    /// The fields that the import can add to a collection that exists. A person must say yes to each
+    /// one, because all who can use the collection can use them too.
+    pub new_fields: Vec<String>,
     /// A row with the same value in this column as a record changes the record.
     pub update_by: Option<String>,
     /// The collection. The import creates it when it does not exist.
@@ -228,6 +231,14 @@ fn read_line(line: &str, tabs: &mut Vec<TabRecipe>) -> Result<()> {
                 }
             }
         }
+        "new" => {
+            words.expect("fields")?;
+            for column in words.columns()? {
+                if !tab.new_fields.contains(&column) {
+                    tab.new_fields.push(column);
+                }
+            }
+        }
         "update" => {
             words.expect("by")?;
             tab.update_by = Some(words.column()?);
@@ -245,7 +256,7 @@ fn read_line(line: &str, tabs: &mut Vec<TabRecipe>) -> Result<()> {
             return Ok(());
         }
         _ => {
-            let others = ["tab", "header", "into", "index", "update", "link"];
+            let others = ["tab", "header", "into", "index", "new", "update", "link"];
             let known = STEPS.iter().map(|(name, _)| *name).chain(others);
             return Err(InputError::unknown("step", &first, known).into());
         }
@@ -304,6 +315,7 @@ impl TabRecipe {
         progress: &mut dyn FnMut(usize) -> bool,
     ) -> Result<usize> {
         let mut plan = self.plan(writer.catalog(), table)?;
+        self.add_fields(writer, &plan)?;
         // The records that a link to the own collection needs are not there yet.
         let (own, others): (Vec<_>, Vec<_>) =
             self.links.iter().partition(|link| link.to == self.into && link.by.is_some());
@@ -345,11 +357,12 @@ impl TabRecipe {
 
     pub(crate) fn plan(&self, catalog: &Catalog, table: &Source) -> Result<Plan> {
         let mut plan = Plan::new(table, &self.into, catalog);
-        let is_new = catalog.collection(&self.into).is_err();
+        let known = catalog.collection(&self.into).ok();
         for link in &self.links {
             let field = plan.field_mut(table, &link.column)?;
             let ty = Type::Link(link.to.clone());
-            if is_new {
+            // The import creates this field.
+            if known.is_none_or(|known| known.fields.iter().all(|old| old.name != field.name)) {
                 field.ty = ty;
             } else if field.ty != ty {
                 let error = format!("the field '{}' is not a {ty}", field.name);
@@ -395,6 +408,9 @@ impl fmt::Display for TabRecipe {
         }
         if !self.indexes.is_empty() {
             writeln!(f, "index {}", self.indexes.join(", "))?;
+        }
+        if !self.new_fields.is_empty() {
+            writeln!(f, "new fields {}", self.new_fields.join(", "))?;
         }
         if let Some(column) = &self.update_by {
             writeln!(f, "update by {column}")?;

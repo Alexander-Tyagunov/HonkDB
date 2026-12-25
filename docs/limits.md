@@ -8,7 +8,7 @@ memory.
 | Size of the database | No limit of its own. Tried with 10 GB, on a machine with 1 GB of memory | `scripts/check-all.sh large` |
 | Collections | No limit of its own. Tried with 2,000 | `sizes.rs` |
 | Records of a collection | 9,223,372,036,854,775,806 is the highest `id`. Tried with 2.6 million | `scripts/check-all.sh large` |
-| Fields of a collection | 1,000 | `sizes.rs` |
+| Fields of a collection | 1,000, also with the ones that are added later | `sizes.rs`, `add_fields.rs` |
 | Size of a record | 2 GiB. Tried with a text of 100 MB | `sizes.rs` |
 | Size of a file in a record | 25 MiB | `attachments.rs` |
 | Text in a field with an index, or that is unique | About 980 bytes | `sizes.rs` |

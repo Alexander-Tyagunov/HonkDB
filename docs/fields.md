@@ -22,6 +22,38 @@ This page shows the operations of `POST /v1/write`. A client needs the role `wri
 `create_collection` also takes `checks`, `computed` and `unique_together` from the sections below. A schema change can
 use `dry_run`, but its effect on existing records is not in the answer.
 
+## Change a collection
+
+`add_fields` adds fields to a collection that exists. `fields` has the same form as in `create_collection`:
+
+```json
+{"changes": [
+  {"op": "add_fields", "collection": "customers", "fill": {"country": "DE"}, "fields": [
+    {"name": "phone", "type": "string"},
+    {"name": "country", "type": "string", "required": true, "default": "DE"}
+  ]}
+]}
+```
+
+- The records that are there have null in a new field. A `default` is only for new records. `fill` gives all of them a value, such as `"DE"`, `0` or
+  `"today()"`. It cannot fill a `json` field, a file or an automatic number.
+- A new `required` field needs `fill` when the collection has records.
+- When the fill is too large for one request, add the field without `required`, update the records in parts, and then use `set_rules` with `required`.
+- The new fields are the last ones. Nobody can choose another place, and there is no operation that renames or removes a field.
+- An automatic number starts at its first number. The records that are there stay without one.
+- A fill starts no triggers, but it must pass the checks. The history has the records from before.
+- If a saved rule does not work with the new fields, nothing changes. A trigger that inserts records into this collection must also give a value for a
+  new `required` field without a `default`.
+
+**Roles can use the field at once.** A [role](server.md#tokens) permits a collection with all its fields. So a dry run shows which roles can read and
+write the new field, and the real request then needs `"roles_can_use": true`. Put values that a role must not see in their own collection.
+
+An `as of` time before the change shows null in the new field. An undo of the change itself is refused, because an undo does not remove a field. An
+undo of an older delete brings the record back with null in the new field, and it fails when the field is `required`.
+
+A field, a computed field or a collection cannot have the name `true`, `false`, `null` or `not`, with capital letters or without. A link cannot have
+the name `old` or `new`. A database that has such a name already still opens.
+
 ## Required, unique and default values
 
 - `required` refuses null. `unique` refuses a value that another record has, and it makes an index. Records without a

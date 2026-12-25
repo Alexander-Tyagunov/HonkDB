@@ -549,6 +549,33 @@ fn the_rules_of_a_collection_and_a_role_have_a_limit_for_patterns() {
     writer.commit().unwrap();
 }
 
+/// The default values of fields that come later follow the same limits as those of a new collection.
+#[test]
+fn new_fields_have_the_limits_for_patterns() {
+    let test = people("pattern-fields");
+    let add = |defaults: usize, pattern: &str, time: Duration| {
+        let default = format!("name matches '{pattern}'");
+        let field = |i| Field::new(&format!("f{i}"), Type::Bool).default_expression(&default);
+        test.db.change_alone(|writer| {
+            writer.limit_rules(time);
+            let fields = (0..defaults).map(field).collect();
+            writer.add_fields("people", fields, &serde_json::Map::new()).map(drop)
+        })
+    };
+    let long = Duration::from_secs(60);
+    let error = add(21, "A.*", long).unwrap_err().to_string();
+    assert!(error.contains("the rules of people can have at most 20 patterns"), "{error}");
+    assert!(is_timeout(&add(20, SLOW, Duration::from_nanos(1)).unwrap_err()));
+    add(20, "A.*", long).unwrap();
+    let mut writer = test.db.write().unwrap();
+    writer
+        .insert_json("people", serde_json::json!({ "name": "Ada" }).as_object().unwrap())
+        .unwrap();
+    writer.commit().unwrap();
+    assert_eq!(test.rows("people | where f19 | agg count()"), "[[1]]");
+    test.db.check().unwrap();
+}
+
 /// The rules of one change keep at most 40 patterns.
 #[test]
 fn a_change_uses_the_rules_of_many_collections() {

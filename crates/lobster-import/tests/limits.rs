@@ -8,7 +8,8 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use lobster_import::{Source, read_tabs};
+use lobster_core::{Database, Field, Type, Value};
+use lobster_import::{Plan, Source, read_tabs};
 use test_dir::TestDir;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -32,6 +33,60 @@ fn deep_json_gives_an_error() {
     let deep = format!("[{{\"a\":{}1{}}}]", "[".repeat(100_000), "]".repeat(100_000));
     assert!(read("deep.json", &deep).unwrap_err().contains("recursion"));
     assert_eq!(read("good.json", "[{\"a\":[[1]]},{\"a\":2}]"), Ok(2));
+}
+
+/// The reader takes a few more levels than a field, so the import itself has the limit too.
+#[test]
+fn an_import_saves_at_most_64_levels() {
+    let dir = TestDir::new("import-levels");
+    let db = Database::create(dir.join("a.lobster")).unwrap();
+    for name in ["a.json", "a.jsonl"] {
+        for (levels, is_good) in [(64, true), (65, false)] {
+            let record = format!("{{\"a\":{}1{}}}", "[".repeat(levels), "]".repeat(levels));
+            let text = if name == "a.json" { format!("[{record}]") } else { record };
+            let path = dir.join(name);
+            fs::write(&path, text).unwrap();
+            let source = Source::read(&path).unwrap();
+            let into = format!("{}_{levels}", name.replace('.', "_"));
+            let plan = Plan::new(&source, &into, db.read().unwrap().catalog());
+            let result = plan.run(&db, &source, |_| true).map_err(|error| error.to_string());
+            if is_good {
+                assert_eq!(result, Ok(1), "{into}");
+            } else {
+                assert!(result.unwrap_err().contains("more than 64 lists"), "{into}");
+                assert!(db.read().unwrap().catalog().collection(&into).is_err(), "{into}");
+            }
+        }
+    }
+}
+
+/// Who knows the hash of a file does not get its content into another record.
+#[test]
+fn an_import_does_not_take_a_hash_for_a_file() {
+    let dir = TestDir::new("import-hash");
+    let db = Database::create(dir.join("a.lobster")).unwrap();
+    let file = lobster_core::File::new("a.txt", None, &b"BobMarker"[..]).unwrap();
+    let hash = file.sha256_text();
+    db.change(move |writer| {
+        writer.create_collection("papers", vec![Field::new("scan", Type::File)])?;
+        writer.insert("papers", None, &[Value::File(Box::new(file.clone()))]).map(drop)
+    })
+    .unwrap();
+    for scan in [
+        format!("\"{hash}\""),
+        format!("{{\"sha256\":\"{hash}\"}}"),
+        format!("{{\"name\":\"a.txt\",\"type\":\"text/plain\",\"size\":9,\"sha256\":\"{hash}\"}}"),
+        format!("{{\"name\":\"a.txt\",\"text\":\"x\",\"sha256\":\"{hash}\"}}"),
+    ] {
+        let path = dir.join("a.jsonl");
+        fs::write(&path, format!("{{\"scan\":{scan}}}")).unwrap();
+        let source = Source::read(&path).unwrap();
+        let plan = Plan::new(&source, "papers", db.read().unwrap().catalog());
+        assert!(plan.run(&db, &source, |_| true).is_err(), "{scan}");
+        let papers = db.read().unwrap();
+        let collection = papers.catalog().collection("papers").unwrap();
+        assert_eq!(papers.count(collection).unwrap(), 1, "{scan}");
+    }
 }
 
 #[test]

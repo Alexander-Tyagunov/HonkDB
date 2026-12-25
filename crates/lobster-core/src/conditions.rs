@@ -15,7 +15,7 @@ use crate::rule_time::RuleTime;
 use crate::rules::{SHOWN, broken};
 use crate::triggers::Ready;
 use crate::writer::Writer;
-use crate::{Catalog, Choices, Collection, Column, Result, Value, keys, write_json_text};
+use crate::{Catalog, Choices, Collection, Column, Field, Result, Value, keys, write_json_text};
 
 /// The most checks of a collection. Each write computes all of them.
 const MAX_CHECKS: usize = 100;
@@ -107,6 +107,43 @@ impl Catalog {
     }
 }
 
+/// Returns `true` when each check and each computed field has the same value for the same record.
+///
+/// A formula uses the stored fields of its own record, their types, and the time zone, which is not a
+/// part of a collection. A type has the choices, the currency and the target of a link. Formulas that
+/// use another record do not exist, see `own_record` in `query/formula.rs`.
+///
+/// When in doubt, the answer is `false`. The lists name each member that does not matter, so a new one
+/// does not compile before somebody decides.
+fn has_same_formulas(old: &Collection, new: &Collection) -> bool {
+    // The groups and the triggers are only for writes.
+    let Collection { number, name, fields, checks, computed, together: _, triggers: _ } = old;
+    // The position of a field is a part of a formula, so the order counts too. New fields come after the
+    // old ones, and the same formulas cannot use them: an old formula names only old fields.
+    *number == new.number
+        && *name == new.name
+        && *checks == new.checks
+        && *computed == new.computed
+        && fields.len() <= new.fields.len()
+        && fields.iter().zip(&new.fields).all(|(old, new)| is_same_field(old, new))
+}
+
+fn is_same_field(old: &Field, new: &Field) -> bool {
+    let Field {
+        name,
+        ty,
+        auto,
+        // An index has the same values, and these rules read the records themselves.
+        indexed: _,
+        required: _,
+        unique: _,
+        // Only for new records.
+        default: _,
+        default_expression: _,
+    } = old;
+    *name == new.name && *ty == new.ty && *auto == new.auto
+}
+
 /// Finds the first check that a record breaks.
 pub(crate) fn broken_check<'c>(
     collection: &'c Collection,
@@ -138,13 +175,39 @@ impl Writer<'_> {
         self.use_rules(c)
     }
 
-    /// Makes the commit write the schema.
+    /// Makes the commit write the schema. Call it after each change of the catalog, and before the next
+    /// write of a record.
     pub(crate) fn change_schema(&mut self) {
         self.schema_changed = true;
         self.must_check_all = true;
         self.note_schema();
         // A condition has the positions of fields and choices.
         self.formulas.clear();
+        self.note_formulas();
+    }
+
+    /// Notes the collections where a check or a computed field can have another value now for the same
+    /// record. It compares all that a formula can use, so a new kind of schema change needs nothing here.
+    fn note_formulas(&mut self) {
+        let last = Arc::make_mut(&mut self.last_schema);
+        // A timestamp can have another day in another zone.
+        let has_other_zone = last.zone != self.catalog.zone;
+        if has_other_zone {
+            last.zone.clone_from(&self.catalog.zone);
+        }
+        for (c, new) in self.catalog.collections.iter().enumerate() {
+            let is_same = last.collections.get(c).is_some_and(|old| has_same_formulas(old, new));
+            if is_same && !has_other_zone {
+                continue;
+            }
+            // It stays in the list, also when a later change takes this one back: the records between
+            // them followed other checks.
+            self.must_read.insert(c);
+            match last.collections.get_mut(c) {
+                Some(old) => old.clone_from(new),
+                None => last.collections.push(new.clone()),
+            }
+        }
     }
 
     pub(crate) fn load_formulas(&mut self, c: usize) -> Result<()> {
@@ -219,14 +282,31 @@ impl Writer<'_> {
         Err(if has_empty { error.hint(hint) } else { error }.into())
     }
 
-    /// After a change of the schema, reads all records of the collections with checks or computed
-    /// fields. A new order of choices, for example, can change the result of a check.
+    /// After a change of the schema, looks at all formulas, and reads the records of the collections
+    /// where one can have another value now. A new order of choices, for example, can change the
+    /// result of a check.
     pub(crate) fn check_all_conditions(&mut self) -> Result<()> {
         if !std::mem::take(&mut self.must_check_all) {
             return Ok(());
         }
         // First, because each pattern needs time to build.
         self.catalog.check_patterns()?;
+        let must_read = std::mem::take(&mut self.must_read);
+        self.compile_all().map_err(|error| self.hide_rule(error))?;
+        for c in must_read {
+            // A formula uses only fields of its own record.
+            if !self.has_formulas(c) {
+                continue;
+            }
+            // The patterns of another collection can have taken their place.
+            self.load_formulas(c)?;
+            self.in_time(|end| self.check_records(c, end))?;
+        }
+        Ok(())
+    }
+
+    /// Checks the names and the types in all rules of the schema.
+    fn compile_all(&mut self) -> Result<()> {
         self.in_time(|end| {
             self.catalog.plans()?;
             Ok(self.catalog.check_roles(end)?)
@@ -238,11 +318,9 @@ impl Writer<'_> {
                 self.catalog.triggers(&self.catalog.collections[c])?;
                 Ok(())
             })?;
-            if !self.has_formulas(c) {
-                continue;
+            if self.has_formulas(c) {
+                self.load_formulas(c)?;
             }
-            self.load_formulas(c)?;
-            self.in_time(|end| self.check_records(c, end))?;
         }
         Ok(())
     }
@@ -261,6 +339,7 @@ impl Writer<'_> {
             }
             let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
             let bytes = entry.value()?;
+            self.change.work.step(bytes.len())?;
             let mut reader = Reader::new(&bytes, 0);
             let fields = collection.fields.iter();
             let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
@@ -287,5 +366,48 @@ impl Writer<'_> {
             self.txn.use_feature(Feature::Checks)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Computed, Type};
+
+    /// Each difference that a formula could see needs a look at all records, also one that no function
+    /// of the writer can make today.
+    #[test]
+    fn only_the_same_formulas_and_fields_need_no_new_look() {
+        let fields = vec![Field::new("a", Type::Decimal), Field::new("b", Type::Decimal)];
+        let old = Collection { fields, ..Collection::empty() };
+        let with = |change: &dyn Fn(&mut Collection)| {
+            let mut new = old.clone();
+            change(&mut new);
+            has_same_formulas(&old, &new)
+        };
+        assert!(with(&|_| ()));
+        // The formulas are the same, so they cannot use a field that came later.
+        assert!(with(&|c| c.fields.push(Field::new("c", Type::Decimal))));
+        assert!(!with(&|c| c.fields.insert(0, Field::new("c", Type::Decimal))));
+        let check = Check { condition: "a > 0".into(), message: None };
+        let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
+        type Other<'a> = (&'a str, &'a dyn Fn(&mut Collection));
+        let others: [Other<'_>; 10] = [
+            ("order", &|c| c.fields.reverse()),
+            ("one less", &|c| c.fields.truncate(1)),
+            ("other name", &|c| c.fields[1].name = "c".into()),
+            ("other type", &|c| c.fields[1].ty = Type::Float),
+            ("currency", &|c| c.fields[1].ty = "money EUR".parse().expect("a type")),
+            ("choices", &|c| c.fields[1].ty = "choice [x, y]".parse().expect("a type")),
+            ("link", &|c| c.fields[1].ty = Type::Link("others".into())),
+            ("numbers", &|c| c.fields[1].auto = Some("A-{0000}".into())),
+            ("check", &|c| c.checks.push(check.clone())),
+            ("computed", &|c| c.computed.push(twice.clone())),
+        ];
+        for (name, change) in others {
+            assert!(!with(change), "{name}");
+        }
+        assert!(with(&|c| c.fields[0].indexed = true));
+        assert!(with(&|c| c.fields[0].required = true));
     }
 }
