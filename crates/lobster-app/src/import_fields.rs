@@ -81,8 +81,7 @@ fn role_question(changed: &[RoleChange]) -> Option<String> {
     if changed.is_empty() {
         return None;
     }
-    let lines: Vec<_> =
-        changed.iter().map(|role| format!("With the new names, {role}.")).collect();
+    let lines: Vec<_> = changed.iter().map(|role| format!("With the new names, {role}.")).collect();
     Some(lines.join("\n"))
 }
 
