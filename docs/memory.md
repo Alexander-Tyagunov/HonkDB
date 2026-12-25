@@ -119,8 +119,8 @@ conversation. LobsterDB marks each note as data and shows who wrote it, but the 
 | Notes in one answer | 50, with 32,000 bytes |
 | Notes in `describe` | those of the owner: the pinned ones with 4,000 bytes, and for one collection all about it with 8,000 bytes |
 
-A recall reads all notes, so its time grows with them. On a virtual machine with a 2.1 GHz Xeon processor, half of the recalls took less than 4 ms with 1,000
-notes of 240 bytes, 42 ms with 10,000 of them, and 0.5 s with 10,000 notes of 3,000 bytes. For more text than this, use a normal collection
+A recall reads all notes, so its time grows with them. On a virtual machine with a 2.1 GHz Xeon processor, half of the recalls took less than 2 ms with 1,000
+notes of 240 bytes, 21 ms with 10,000 of them, and 0.3 s with 10,000 notes of 3,000 bytes. Words with letters such as `ö` or `д` take up to three times as long. For more text than this, use a normal collection
 and [a query](lobsterquery.md).
 
 ## Why it works this way

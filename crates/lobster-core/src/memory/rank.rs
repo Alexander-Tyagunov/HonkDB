@@ -34,28 +34,81 @@ fn has_no_spaces(c: char) -> bool {
         | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x3ffff)
 }
 
+/// For each ASCII byte of a word its small letter, and 0 for all other bytes.
+const SMALL: [u8; 256] = {
+    let mut small = [0; 256];
+    let mut byte = 0;
+    while byte < 128 {
+        if (byte as u8).is_ascii_alphanumeric() {
+            small[byte] = (byte as u8).to_ascii_lowercase();
+        }
+        byte += 1;
+    }
+    small
+};
+
 /// Gives each word of a text in small letters to `use_word`.
 pub(super) fn words(text: &str, mut use_word: impl FnMut(&str)) {
+    scan(text, &[true; 256], |word| use_word(word.unwrap_or_default()));
+}
+
+/// Gives each word of a text in small letters to `use_word`, or `None` for a word whose first byte is
+/// not in `starts`. Most words of a note are not in the question, so the scan does not copy them.
+fn scan(text: &str, starts: &[bool; 256], mut use_word: impl FnMut(Option<&str>)) {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        if byte.is_ascii() && SMALL[usize::from(byte)] == 0 {
+            at += 1;
+            continue;
+        }
+        let rest = &bytes[at..];
+        let end = rest.iter().position(|byte| SMALL[usize::from(*byte)] == 0).unwrap_or(rest.len());
+        if rest.get(end).is_none_or(u8::is_ascii) {
+            if starts[usize::from(SMALL[usize::from(byte)])] {
+                let mut word = [0; MAX_WORD];
+                let length = end.min(MAX_WORD);
+                for (to, from) in word.iter_mut().zip(&rest[..length]) {
+                    *to = SMALL[usize::from(*from)];
+                }
+                use_word(str::from_utf8(&word[..length]).ok());
+            } else {
+                use_word(None);
+            }
+            at += end;
+            continue;
+        }
+        // The word has a letter that is not in ASCII. The run ends before the next sign or blank.
+        let run = &text[at..];
+        let end = run.find(|c: char| !c.is_alphanumeric()).unwrap_or(run.len());
+        words_of_run(&run[..end], |word| use_word(Some(word)));
+        // One more for a sign that is not in ASCII, because it can be at the start.
+        at += end + run[end..].chars().next().map_or(0, char::len_utf8);
+    }
+}
+
+/// The words of letters without a sign or a blank between them.
+fn words_of_run(run: &str, mut use_word: impl FnMut(&str)) {
     let mut word = String::with_capacity(MAX_WORD);
     let mut before = None;
-    for c in text.chars().chain([' ']) {
-        let is_part = c.is_alphanumeric();
-        let is_dense = is_part && has_no_spaces(c);
-        if is_part && !is_dense {
-            if word.len() < MAX_WORD {
-                word.extend(c.to_lowercase());
-            }
-        } else if !word.is_empty() {
-            use_word(&word);
-            word.clear();
-        }
+    for c in run.chars() {
+        let is_dense = has_no_spaces(c);
         if is_dense {
+            if !word.is_empty() {
+                use_word(&word);
+                word.clear();
+            }
             word.extend(before);
             word.push(c);
             use_word(&word);
             word.clear();
+        } else if word.len() < MAX_WORD {
+            word.extend(c.to_lowercase());
         }
         before = is_dense.then_some(c);
+    }
+    if !word.is_empty() {
+        use_word(&word);
     }
 }
 
@@ -103,6 +156,8 @@ struct Seen<T> {
 /// Collects notes, and then sorts the ones that fit.
 pub(super) struct Rank<T> {
     question: Vec<String>,
+    /// The first bytes of these words.
+    starts: [bool; 256],
     seen: Vec<Seen<T>>,
     notes: usize,
     length: f64,
@@ -110,16 +165,21 @@ pub(super) struct Rank<T> {
 
 impl<T> Rank<T> {
     pub(super) fn new(question: Vec<String>) -> Self {
-        Self { question, seen: Vec::new(), notes: 0, length: 0.0 }
+        let mut starts = [false; 256];
+        for first in question.iter().filter_map(|word| word.as_bytes().first()) {
+            starts[usize::from(*first)] = true;
+        }
+        Self { question, starts, seen: Vec::new(), notes: 0, length: 0.0 }
     }
 
     /// Adds a note. Each part of its text has a weight.
     pub(super) fn add(&mut self, parts: &[(&str, f32)], note: impl FnOnce() -> T) {
-        let mut counts = vec![0.0; self.question.len()];
+        let mut counts = [0.0; MAX_WORDS];
         let mut length = 0.0;
         for (text, weight) in parts {
-            words(text, |word| {
+            scan(text, &self.starts, |word| {
                 length += weight;
+                let Some(word) = word else { return };
                 for (count, asked) in counts.iter_mut().zip(&self.question) {
                     *count += weight * fit(asked, word);
                 }
@@ -128,6 +188,7 @@ impl<T> Rank<T> {
         self.notes += 1;
         self.length += f64::from(length);
         if counts.iter().any(|count| *count > 0.0) {
+            let counts = counts[..self.question.len()].to_vec();
             self.seen.push(Seen { note: note(), counts, length });
         }
     }
@@ -171,7 +232,9 @@ mod tests {
         assert_eq!(all("Größe ÉTÉ"), ["größe", "été"]);
         assert_eq!(all("東京都 is"), ["東", "東京", "京都", "is"]);
         assert!(all("").is_empty() && all("-- !").is_empty());
+        assert_eq!(all("a–b … Überß x2é東ab, ı"), ["a", "b", "überß", "x2é", "東", "ab", "ı"]);
         assert!(all(&"x".repeat(9000))[0].len() <= MAX_WORD + 4);
+        assert!(all(&"é".repeat(9000))[0].len() <= MAX_WORD + 4);
     }
 
     #[test]
