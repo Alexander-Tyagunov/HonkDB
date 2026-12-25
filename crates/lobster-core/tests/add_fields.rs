@@ -7,6 +7,7 @@ mod common;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use common::TestDb;
@@ -402,6 +403,15 @@ fn a_large_fill_or_index_stops_at_the_limit_and_saves_nothing() {
             let count = test.db.read().unwrap().catalog().collection("items").unwrap().fields.len();
             assert_eq!(count, 1);
         }
+    }
+    // A client that goes away stops the pass too.
+    for indexed in [false, true] {
+        let gone = Arc::new(AtomicBool::new(true));
+        let result = test.db.change(|w| {
+            w.stop_when(&[Arc::clone(&gone)]);
+            run(w, indexed)
+        });
+        assert_eq!(input(result.unwrap_err()).0, ErrorCode::Canceled);
     }
     // Without a fill and an index, the size of the collection does not matter.
     test.db
