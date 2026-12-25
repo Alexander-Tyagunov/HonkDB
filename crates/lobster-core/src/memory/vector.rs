@@ -1,7 +1,8 @@
 //! Vectors of notes: a program makes them with its own model, and a recall compares them.
 //!
-//! A record keeps one character for each number, from `-47` to `47` as `' '` to `'~'`. So a vector is
-//! a text, and the comparison reads it without a copy. The length does not matter for the angle
+//! A record keeps one character for each number, from `-16` to `16`. The characters are the 33 of ASCII
+//! that are no letter and no digit: a client chooses the numbers, and must not be able to write a
+//! text or a key there that a reader of the record understands. The comparison reads them without a copy. The length does not matter for the angle
 //! between two vectors, so nothing else is there. In our measurement the right notes were the same as
 //! with 32-bit numbers, see `docs/memory.md`.
 
@@ -13,9 +14,10 @@ use crate::error::{ErrorCode, InputError};
 const MAX_NUMBERS: usize = 4_096;
 /// The most bytes of the name of a model.
 pub(super) const MAX_MODEL: usize = 100;
-/// The largest number in a record, and the character of 0.
-const LARGEST: f32 = 47.0;
-const ZERO: u8 = b' ' + 47;
+/// The largest number in a record.
+const LARGEST: i8 = 16;
+/// The characters from the smallest number to the largest one.
+const SIGNS: &[u8; 33] = b" !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
 /// The meaning of a text as numbers. The database has no model, so the client makes them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -42,18 +44,27 @@ impl Vector {
         if largest == 0.0 || !self.values.iter().all(|value| value.is_finite()) {
             return error("a vector needs a number that is not 0, and no infinite one".to_owned());
         }
-        let small =
-            |value: &f32| ((value / largest * LARGEST).round() as i8).wrapping_add(ZERO as i8);
-        Ok(self.values.iter().map(|value| char::from(small(value) as u8)).collect())
+        let sign = |value: &f32| {
+            let small = (value / largest * f32::from(LARGEST)).round() as i8;
+            char::from(SIGNS[usize::from(small.saturating_add(LARGEST) as u8).min(32)])
+        };
+        Ok(self.values.iter().map(sign).collect())
     }
+}
+
+/// The number of a character of [`SIGNS`]. The signs have three gaps, for the digits and the letters.
+fn number(sign: u8) -> i16 {
+    let after = |first: u8, gap: i16| if sign >= first { gap } else { 0 };
+    i16::from(sign) - 32 - after(b':', 10) - after(b'[', 26) - after(b'{', 26) - i16::from(LARGEST)
 }
 
 /// Returns the cosine of the angle between two stored vectors, from -1 to 1. They have the same length.
 pub(super) fn cosine(a: &str, b: &str) -> Result<f32> {
     let (mut dot, mut of_a, mut of_b) = (0_i32, 0_i32, 0_i32);
     // Without an early end, this is faster.
-    let is_valid =
-        |text: &str| text.bytes().fold(true, |all, byte| all & matches!(byte, b' '..=b'~'));
+    let is_valid = |text: &str| {
+        text.bytes().fold(true, |all, byte| all & (byte == b' ' || byte.is_ascii_punctuation()))
+    };
     if a.len() != b.len() || a.len() > MAX_NUMBERS || !is_valid(a) || !is_valid(b) {
         return Err(damaged_schema());
     }
@@ -62,7 +73,7 @@ pub(super) fn cosine(a: &str, b: &str) -> Result<f32> {
     let (b, rest_b) = b.as_bytes().as_chunks::<32>();
     let mut add = |a: &[u8], b: &[u8]| {
         for (a, b) in a.iter().zip(b) {
-            let (a, b) = (i16::from(*a) - i16::from(ZERO), i16::from(*b) - i16::from(ZERO));
+            let (a, b) = (number(*a), number(*b));
             dot += i32::from(a * b);
             of_a += i32::from(a * a);
             of_b += i32::from(b * b);
@@ -86,7 +97,7 @@ mod tests {
 
     #[test]
     fn a_stored_vector_keeps_its_angle() {
-        assert_eq!(text(&[1.0, -1.0, 0.0]), "~ O");
+        assert_eq!(text(&[1.0, -1.0, 0.0]), "~ :");
         // The length does not matter.
         assert_eq!(text(&[0.3, 0.4]), text(&[3e30, 4e30]));
         for (a, b, wanted) in [
@@ -96,6 +107,16 @@ mod tests {
         ] {
             assert!((cosine(&text(&a), &text(&b)).unwrap() - wanted).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn each_number_has_its_sign() {
+        let numbers: Vec<f32> = (-16..=16).map(|number| number as f32).collect();
+        let signs = text(&numbers);
+        assert_eq!(signs.as_bytes(), SIGNS);
+        assert!(signs.bytes().map(number).eq(-16..=16));
+        assert!(!signs.contains(char::is_alphanumeric));
+        assert!(cosine("a", "~").is_err() && cosine("7", "~").is_err());
     }
 
     #[test]
@@ -111,7 +132,7 @@ mod tests {
         ] {
             assert!(wrong.to_text().is_err());
         }
-        assert!(cosine("~", "\u{1f}").is_err() && cosine("O", "~").is_err());
+        assert!(cosine("~", "\u{1f}").is_err() && cosine(":", "~").is_err());
         assert!(cosine("~~", "~").is_err() && cosine("é", "~~").is_err());
     }
 }

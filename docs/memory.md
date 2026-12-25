@@ -59,7 +59,8 @@ own. A note that replaces another one keeps its pin, and needs all other parts a
 
 `forget` deletes a note. A program and an agent must send the `version` that they read, and nothing is deleted when the note has another one now.
 [The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
-memories ID` removes a note with all its versions for ever, but it does not change your backups.
+memories ID` removes a note with all its versions for ever, but it does not change your backups. A note with a link to it keeps the number.
+A vector has the meaning of its text, so it is as private as the text. A query and an export show it.
 
 ## How a recall chooses
 
@@ -68,7 +69,8 @@ memories ID` removes a note with all its versions for ever, but it does not chan
    Words such as `the` do not count.
 3. It compares the vectors, when the question has one. The meaning counts 40% and the words 60%. A note without a vector of the same model has only its words, and is not
    behind the others for that.
-4. It follows the links. A note without a word of the question also fits when it has a link to a note that fits, or the other way round. It gets
+4. It follows the links. A note without a word of the question also fits when it has a link to a note that fits, or the other way round. A note of a
+   client with fewer rights does not come by its own link to a note of a client with more, so nobody can put a text beside the notes of the owner. A linked note gets
    70% of the score of that note, or more when it has some of the words itself. So the first note is always one that has the words.
 5. It returns the best 5 notes with at most 8,000 bytes. `limit` goes to 50 and `max_bytes` to 32,000. `more` counts the others that fit.
 
@@ -100,6 +102,7 @@ ask again with another word. An agent that reads the notes can do both. A link h
 - A client without a role can read all notes with [a query](lobsterquery.md), also those of `from_others`.
 - A rule can also select notes: `read orders; write memories where by = me()`.
 - `space` is an order for the notes, and **not a protection**: a client can name each space. For notes that a client must not see, use a role.
+  An answer can have the id of a linked note in another space.
 
 `insert`, `update` and `delete` do not work for the notes, because they could write another name into `by`. No link, trigger or scheduled action can use the notes
 either. `topic` and `space` cannot have invisible characters.
@@ -145,8 +148,8 @@ links. The gain was 1.8 to 7.2 points in two sets with conversations, and 4.0 to
 so they are better for links than most memories. On other questions of the same sets, shares of 60% and 70% were the best ones.
 
 **Words and vectors together find more than one of them.** On the same five sets, with the vectors of the model all-MiniLM-L6-v2, the right texts were in the first 5 results for 55.7% with vectors
-alone and 61.3% with words alone. Both together had 65.9%, and 73.0% with links. LobsterDB has no model, so your program makes the vectors for the notes and the questions. A vector
-is not checked against its text, so a writer can give a note a vector that fits many questions. The rules about [who gets which note](#who-can-write-and-read) are for it too.
+alone and 61.3% with words alone. Both together had 65.9%, and 73.1% with links. LobsterDB has no model, so your program makes the vectors for the notes and the questions. A record keeps 33 different
+values for a number, and that found as many right texts as 32-bit numbers. A vector is not checked against its text, so a writer can give a note a vector that fits many questions. The rules about [who gets which note](#who-can-write-and-read) are for it too.
 
 **No model rewrites the notes.** In [one study](https://arxiv.org/html/2605.12978v2), a model solved 19 problems without a memory, and only about half of them after ten rounds in which it rewrote its own notes.
 

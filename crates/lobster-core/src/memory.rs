@@ -313,6 +313,9 @@ impl Writer<'_> {
             let error = InputError::new("until is not in the future");
             return Err(error.code(ErrorCode::InvalidValue).into());
         }
+        let model = new.vector.as_ref().map(|vector| vector.model.as_str()).unwrap_or_default();
+        check_visible("model", model)?;
+        check_secret("model", model)?;
         let vector = new.vector.as_ref();
         let vector =
             vector.map(|vector| Ok::<_, InputError>((vector.model.clone(), vector.to_text()?)));
@@ -330,7 +333,7 @@ impl Writer<'_> {
             version: 1,
             created: now,
             updated: now,
-            links: self.links_of(new, &role)?,
+            links: self.links_of(new, &role, now)?,
             vector: vector.transpose()?,
             role,
             number: about.map(|collection| collection.number),
@@ -338,7 +341,7 @@ impl Writer<'_> {
     }
 
     /// Checks the links of a new note. A note that the client cannot get is the same as a missing one.
-    fn links_of(&self, new: &NewNote, role: &str) -> Result<Vec<u64>> {
+    fn links_of(&self, new: &NewNote, role: &str, now: Timestamp) -> Result<Vec<u64>> {
         let mut links = new.links.clone();
         links.sort_unstable();
         links.dedup();
@@ -353,7 +356,7 @@ impl Writer<'_> {
                     let note = Note::read(*id, &bytes)?;
                     let is_of_other_role =
                         self.change.limits.is_some() && !can_see(role, &note.role);
-                    !is_of_other_role && self.shows_about(&note)
+                    !is_of_other_role && self.shows_about(&note) && !note.is_old(now)
                 }
                 _ => false,
             };

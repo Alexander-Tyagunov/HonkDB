@@ -4,8 +4,12 @@
 //! With the score `s` of the words, from 0 to 1, the score of a note `d` is
 //!
 //! ```text
-//! f(d) = max(s(d), 0.3 * s(d) + 0.7 * f(n) for each linked note n)
+//! f(d) = max(s(d), 0.3 * s(d) + 0.7 * f(n) for each note n that pulls d)
 //! ```
+//!
+//! A note pulls the ones that it links to. It pulls a note that links to it only when the writer of
+//! that note has the same rights or more. If not, a client with fewer rights could put its own notes
+//! beside each note of the owner.
 //!
 //! A pulled score is never higher than the score of the note that pulled it. So the notes can be taken
 //! with the best one first, as in the algorithm of Dijkstra, and a taken note never changes. The best
@@ -58,18 +62,18 @@ impl Ord for Reached {
 
 /// Sorts the notes that fit, together with the ones that their links reach.
 ///
-/// `ranked` has the notes with a word of the question, the best one first. `links` has only notes that
-/// the client can get, so that no hidden note changes the result. The first `most` notes are exact, and
+/// `ranked` has the notes with a word of the question, the best one first. In `pulls`, the first note of
+/// a pair pulls the second one. It has only notes that the client can get, so that no hidden note
+/// changes the result. The first `most` notes are exact, and
 /// the others that fit follow in the order of their words.
-pub(super) fn follow(ranked: &[(f32, u64)], links: &[(u64, u64)], most: usize) -> Vec<u64> {
+pub(super) fn follow(ranked: &[(f32, u64)], pulls: &[(u64, u64)], most: usize) -> Vec<u64> {
     let best = ranked.first().map_or(0.0, |(score, _)| *score);
-    if links.is_empty() || best <= 0.0 {
+    if pulls.is_empty() || best <= 0.0 {
         return ranked.iter().map(|(_, id)| *id).collect();
     }
-    let mut linked: HashMap<u64, Vec<u64>> = HashMap::new();
-    for (a, b) in links {
-        linked.entry(*a).or_default().push(*b);
-        linked.entry(*b).or_default().push(*a);
+    let mut pulled: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (from, to) in pulls {
+        pulled.entry(*from).or_default().push(*to);
     }
     // The place and the score of the words. A note without a word comes after all others.
     let words: HashMap<u64, (usize, f32)> =
@@ -86,7 +90,7 @@ pub(super) fn follow(ranked: &[(f32, u64)], links: &[(u64, u64)], most: usize) -
             continue;
         }
         found.push(id);
-        for next in linked.get(&id).into_iter().flatten().filter(|next| !taken.contains(next)) {
+        for next in pulled.get(&id).into_iter().flatten().filter(|next| !taken.contains(next)) {
             let own = of(*next).1;
             open.push(reached(*next, own + PULL * (score - own).max(0.0)));
         }
@@ -100,13 +104,13 @@ mod tests {
     use super::*;
 
     /// The definition: change all scores until nothing changes.
-    fn slow(scores: &[f32], links: &[(u64, u64)]) -> Vec<f32> {
+    fn slow(scores: &[f32], pulls: &[(u64, u64)]) -> Vec<f32> {
         let mut now = scores.to_vec();
         for _ in 0..=scores.len() {
-            for (a, b) in links.iter().flat_map(|(a, b)| [(*a, *b), (*b, *a)]) {
-                let own = scores[a as usize];
-                let pulled = own + PULL * (now[b as usize] - own).max(0.0);
-                now[a as usize] = now[a as usize].max(pulled);
+            for (from, to) in pulls {
+                let own = scores[*to as usize];
+                let pulled = own + PULL * (now[*from as usize] - own).max(0.0);
+                now[*to as usize] = now[*to as usize].max(pulled);
             }
         }
         now
@@ -125,13 +129,13 @@ mod tests {
             let count = 2 + random(30);
             let mut scores: Vec<f32> = (0..count).map(|_| random(8) as f32 / 7.0).collect();
             scores[random(count) as usize] = 1.0;
-            let links: Vec<_> = (0..random(40)).map(|_| (random(count), random(count))).collect();
+            let pulls: Vec<_> = (0..random(80)).map(|_| (random(count), random(count))).collect();
             let mut ranked: Vec<_> =
                 (0..count).map(|id| (scores[id as usize], id)).filter(|(s, _)| *s > 0.0).collect();
             ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let exact = slow(&scores, &links);
+            let exact = slow(&scores, &pulls);
             let most = 1 + random(6) as usize;
-            let found = follow(&ranked, &links, most);
+            let found = follow(&ranked, &pulls, most);
             let mut best: Vec<f32> = exact.iter().copied().filter(|score| *score > 0.0).collect();
             best.sort_by(|a, b| b.total_cmp(a));
             for (id, best) in found.iter().zip(&best).take(most) {
@@ -140,7 +144,7 @@ mod tests {
             let different: HashSet<_> = found.iter().collect();
             assert_eq!(different.len(), found.len());
             assert!(ranked.iter().all(|(_, id)| different.contains(id)));
-            assert!(links.is_empty() || found[0] == ranked[0].1 || exact[found[0] as usize] >= 1.0);
+            assert!(pulls.is_empty() || found[0] == ranked[0].1 || exact[found[0] as usize] >= 1.0);
         }
     }
 

@@ -317,7 +317,7 @@ program would let each client write who wrote a note. Its fields are always thes
 `source`, `pinned`, `until`, `by`, `role`, `version`, `created`, `updated`, `links`, `model` and `vector`. A file with other fields, with checks, triggers or computed fields there, or with a link to it, does not open.
 
 `about` is the number of a collection, as in the names of the trees, and not its name. A note with a number that no collection has is not in
-an answer. `links` has the ids of other notes, with one space between two of them. An id without a note does not count. `vector` has one character for each number: the numbers are divided by the largest one, multiplied by 47 and rounded, and the characters from the blank to `~` stand for -47 to 47. `model` is the name of its model. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.
+an answer. `links` has the ids of other notes, with one space between two of them. An id without a note does not count. `vector` has one character for each number: the numbers are divided by the largest one, multiplied by 16 and rounded. The 33 characters of ASCII from the blank to `~` that are no letter and no digit stand for -16 to 16, in their order. So nobody can write a readable text there. `model` is the name of its model. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.
 
 ### Saved answers
 

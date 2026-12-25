@@ -1,7 +1,7 @@
 //! Reads notes: the ones that fit a question, or the newest ones.
 
 use std::borrow::Cow;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::time::Duration;
 
 use lobster_store::Direction;
@@ -9,7 +9,7 @@ use lobster_store::Direction;
 use super::links::{follow, from_text as links_of};
 use super::rank::{Rank, question};
 use super::vector::{Vector, cosine};
-use super::{MAX_SPACE, Note, OWNER, WRITER, can_see, check_text, rank, topic_of};
+use super::{MAX_SPACE, Note, OWNER, WRITER, can_see, check_text, compare, rank, topic_of};
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::Deadline;
@@ -150,7 +150,7 @@ impl Snapshot {
                     (head.also.unwrap_or_default(), IN_TEXT),
                 ];
                 if is_trusted {
-                    can_follow.push(id);
+                    can_follow.push((id, head.role.to_owned()));
                     links.extend(links_of(head.links)?.into_iter().map(|other| (id, other)));
                 }
                 let to = if is_trusted { &mut own } else { &mut others };
@@ -173,9 +173,10 @@ impl Snapshot {
         let (found, from_others) = if has_question {
             let ranked = own.sorted(|(place, _): &(Newest, u64)| *place);
             let ranked: Vec<_> = ranked.into_iter().map(|(score, (_, id))| (score, id)).collect();
-            // The scan reads the notes in the order of their ids.
-            links.retain(|(_, other)| can_follow.binary_search(other).is_ok());
-            (follow(&ranked, &links, MAX_NOTES), others.sorted(|(place, _)| *place).len())
+            (
+                follow(&ranked, &pulls(&can_follow, &links), MAX_NOTES),
+                others.sorted(|(place, _)| *place).len(),
+            )
         } else {
             listed.sort_unstable_by(|a, b| b.cmp(a));
             (listed.into_iter().map(|(_, id)| id).collect(), listed_others)
@@ -267,6 +268,21 @@ impl Snapshot {
         }
         Ok(())
     }
+}
+
+/// Which note pulls which one. `notes` has the role of the writer of each note that the client can get,
+/// in the order of the ids, and `links` the links of these notes.
+fn pulls(notes: &[(u64, String)], links: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let role = |id| notes.binary_search_by_key(&id, |(id, _)| *id).map(|i| notes[i].1.as_str());
+    let mut pulls = Vec::new();
+    for (id, other) in links {
+        let (Ok(writer), Ok(other_writer)) = (role(*id), role(*other)) else { continue };
+        pulls.push((*id, *other));
+        if compare(writer, other_writer).is_some_and(Ordering::is_ge) {
+            pulls.push((*other, *id));
+        }
+    }
+    pulls
 }
 
 /// The parts of a stored note that a recall looks at. It borrows them, so a scan copies nothing.
