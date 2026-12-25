@@ -340,7 +340,7 @@ impl Writer<'_> {
     /// Makes the collection for the notes. Its name is `memories` when the caller gives none.
     pub fn create_memory(&mut self, name: Option<&str>) -> Result<()> {
         self.refuse_role("make the memory")?;
-        if self.is_client() {
+        if !self.is_owner() {
             return Err(InputError::new("only the owner can make the memory")
                 .code(ErrorCode::NotAllowed)
                 .hint("use lobster memory create, or a token with the role admin")
@@ -373,7 +373,7 @@ impl Writer<'_> {
     pub fn remember(&mut self, new: &NewNote, is_owner: bool) -> Result<SavedNote> {
         let role = self.role_for_notes(is_owner);
         if self.catalog.memory().is_none() {
-            if self.change.limits.is_some() || self.is_client() {
+            if self.change.limits.is_some() || !self.is_owner() {
                 return Err(self.no_memory());
             }
             self.create_memory(None)?;
@@ -476,11 +476,6 @@ impl Writer<'_> {
             limits.can_write_notes()?;
         }
         Ok(c)
-    }
-
-    /// Returns `true` for a client that is not the owner.
-    pub(crate) fn is_client(&self) -> bool {
-        self.change.guarded.is_some()
     }
 
     /// Returns `false` for a note about a collection that the client cannot see.
@@ -642,7 +637,7 @@ impl Writer<'_> {
                 let role = values.get(Place::Role as usize);
                 matches!(role, Some(Value::Str(role)) if **role == *OWNER)
             };
-            if self.is_client() && old.into_iter().chain(new).any(is_of_owner) {
+            if !self.is_owner() && old.into_iter().chain(new).any(is_of_owner) {
                 return Err(not_yours());
             }
             return Ok(());

@@ -3,108 +3,16 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "this is a test")]
 
 mod common;
+#[path = "common/notes.rs"]
+mod notes;
 
 use common::TestDb;
 use lobster_core::{
-    Access, Database, Error, ErrorCode, Field, NewNote, Recall, Recalled, Result, Role, SavedNote,
-    Schedule, Timestamp, Trigger, Type,
+    Access, Database, ErrorCode, Field, NewNote, Recall, Recalled, Result, Role, Schedule,
+    Timestamp, Trigger, Type,
 };
+use notes::*;
 use serde_json::json;
-
-/// A client: its name, its role in the database, and if it is the owner.
-#[derive(Clone, Copy)]
-struct Client(&'static str, Option<&'static str>, bool);
-
-const OWNER: Client = Client("alex", None, true);
-const AGENT: Client = Client("agent", None, false);
-const SHOP: Client = Client("shop", Some("sales"), false);
-const SHOP2: Client = Client("shop2", Some("sales"), false);
-const GUEST: Client = Client("guest", Some("guest"), false);
-
-impl Client {
-    fn access(self) -> Option<Access> {
-        self.1.map(|role| Access { role: role.into(), user: self.0.into() })
-    }
-
-    fn change<T: Send + 'static>(
-        self,
-        db: &Database,
-        mut change: impl FnMut(&mut lobster_core::Writer<'_>) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        db.change(move |writer| {
-            writer.sign(self.0, None);
-            if let Some(access) = self.access() {
-                writer.limit_to(&access)?;
-            }
-            if !self.2 {
-                writer.keep_roles();
-            }
-            change(writer)
-        })
-    }
-
-    fn remember(self, db: &Database, note: NewNote) -> Result<SavedNote> {
-        self.change(db, move |writer| writer.remember(&note, self.2))
-    }
-
-    fn forget(self, db: &Database, id: u64) -> Result<()> {
-        self.change(db, move |writer| writer.forget(id, None, self.2))
-    }
-
-    #[allow(clippy::needless_pass_by_value, reason = "it makes the calls short")]
-    fn recall(self, db: &Database, wanted: Recall) -> Recalled {
-        db.read_as(self.access().as_ref()).unwrap().recall(&wanted).unwrap()
-    }
-
-    fn topics(self, db: &Database, wanted: Recall) -> Vec<String> {
-        self.recall(db, wanted).notes.into_iter().map(|note| note.topic).collect()
-    }
-}
-
-fn code<T: std::fmt::Debug>(result: Result<T>) -> ErrorCode {
-    match result.unwrap_err() {
-        Error::Input(input) => input.code,
-        other => panic!("{other}"),
-    }
-}
-
-fn note(topic: &str, text: &str) -> NewNote {
-    NewNote { topic: topic.into(), text: text.into(), ..NewNote::default() }
-}
-
-fn about(collection: &str, topic: &str, text: &str) -> NewNote {
-    NewNote { about: Some(collection.into()), ..note(topic, text) }
-}
-
-fn ask(text: &str) -> Recall {
-    Recall { text: Some(text.into()), ..Recall::default() }
-}
-
-fn everything() -> Recall {
-    Recall { limit: Some(50), from_others: true, ..Recall::default() }
-}
-
-/// Two collections, a memory, and two roles that see only `orders`.
-fn shop(name: &str) -> TestDb {
-    let test = TestDb::new(name);
-    let mut writer = test.db.write().unwrap();
-    for name in ["orders", "salaries"] {
-        writer.create_collection(name, vec![Field::new("total", Type::Decimal)]).unwrap();
-    }
-    writer.create_memory(None).unwrap();
-    let role = |name: &str, rule: &str| Role { name: name.into(), rule: rule.into() };
-    let roles = vec![
-        role("sales", "read orders; write memories"),
-        role("guest", "read orders, memories"),
-        role("blind", "read orders"),
-    ];
-    writer.set_roles(roles).unwrap();
-    writer.commit().unwrap();
-    test.db
-        .change(|writer| writer.set_history(Some(lobster_core::History { days: None })))
-        .unwrap();
-    test
-}
 
 #[test]
 fn the_first_note_of_the_owner_makes_the_memory() {

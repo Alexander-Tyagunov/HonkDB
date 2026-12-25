@@ -109,6 +109,10 @@ impl Writer<'_> {
         self.refuse_role("rename a collection")?;
         self.check_count()?;
         let c = self.catalog.position(collection)?;
+        if self.catalog.collections[c].memory && !self.is_owner() {
+            let error = InputError::new("only the owner can rename the memory");
+            return Err(error.code(ErrorCode::OwnerOnly).into());
+        }
         check_other(collection, to)?;
         validate_new_name(to)?;
         if self.catalog.position(to).is_ok() {
@@ -154,6 +158,7 @@ impl Writer<'_> {
     fn save_names(&mut self, after: Catalog, mut renamed: Renamed) -> Result<Renamed> {
         // An earlier change of this request must not hide behind the new names.
         self.check_places_of_roles()?;
+        after.check_memory()?;
         let after = self.with_new_rules(after, &mut renamed)?;
         self.use_changed_schema()?;
         self.catalog = after;

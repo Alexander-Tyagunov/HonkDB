@@ -86,6 +86,7 @@ ask again with another word. An agent that reads the notes can do both.
 - A client with a role gets no note about a collection that its role hides. For it, the memory has no name and is not in the schema.
   The engine looks only at `about`: a note without it can name what the role hides, and the role gets it.
 - A role that is made again with the same name gets the notes of the earlier one.
+- Only the owner can [rename](fields.md#rename-a-field-or-a-collection) the memory, and nobody can rename its fields. After a rename of any collection, the notes about it have the new name.
 - A client without a role can read all notes with [a query](lobsterquery.md), also those of `from_others`.
 - A rule can also select notes: `read orders; write memories where by = me()`.
 - `space` is an order for the notes, and **not a protection**: a client can name each space. For notes that a client must not see, use a role.
