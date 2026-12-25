@@ -21,6 +21,10 @@ New in the server, see [the API](docs/api/README.md):
 - `commit` in `/v1/info`, and in `lobster --version`: the commit of the source, or `unknown` for a build without a git repository.
 - The changes of one request can read and write 128 MiB of records, and no new change starts after 30 seconds. More get `422 write_too_large`, and
   nothing is saved. `write_work_bytes` in `/v1/info` has the number. A load can have more. Send fewer changes in one request.
+- A file in an answer has the member `sha256`, also in an export and in the history, and `GET /v1/file` has the header `Lobster-File-Sha256`. A
+  program that refuses unknown members needs a change. Keep an export with hashes as private as the files.
+- `PUT /v1/file` can replace only the file that the client read, with `expected` in the address and the hash in the header `Lobster-File-Expected`.
+  `expected` in `/v1/write` and in the tool `write` takes the hash of a file too. Before, a file there was an error. This is a draft.
 - The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 
 New in LobsterQuery:

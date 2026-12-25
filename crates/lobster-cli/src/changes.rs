@@ -271,6 +271,16 @@ pub fn is_old(error: &Error) -> bool {
     matches!(error, Error::Input(input) if input.code == ErrorCode::RecordChanged)
 }
 
+/// The result of a change of a record that has other values than the client read. Only a missing right
+/// is more important. The caller must save nothing.
+pub fn refuse_old<T>(result: Result<T>) -> Result<T> {
+    if result.as_ref().is_err_and(is_refusal) {
+        return result;
+    }
+    let error = InputError::new("the record has other values now");
+    Err(error.code(ErrorCode::RecordChanged).hint("read the record again").into())
+}
+
 /// Returns `true` when the client has no right to do this, or the disk failed.
 fn is_refusal(error: &Error) -> bool {
     use ErrorCode::{NotAllowed, RecordNotFound, UnknownName};
@@ -792,12 +802,7 @@ impl<'a> Run<'a> {
                 Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
             }
         };
-        // Only a missing right is more important than old values. The caller saves nothing.
-        if !is_current && !result.as_ref().is_err_and(is_refusal) {
-            let error = InputError::new("the record has other values now");
-            let error = error.code(ErrorCode::RecordChanged).hint("read the record again");
-            return Err(at(error.into(), i));
-        }
+        let result = if is_current { result } else { refuse_old(result) };
         result.map_err(|error| at(error, i))?;
         Ok(new)
     }

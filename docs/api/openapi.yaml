@@ -286,6 +286,10 @@ paths:
               schema:
                 type: string
                 pattern: "^attachment; filename\\*=UTF-8''([A-Za-z0-9._-]|%[0-9A-F]{2})+$"
+            Lobster-File-Sha256:
+              required: true
+              description: The SHA-256 of the content. It is as private as the file.
+              schema: { type: string, pattern: "^[0-9a-f]{64}$" }
           content:
             application/octet-stream:
               schema: { type: string, format: binary, maxLength: 26214400 }
@@ -309,6 +313,21 @@ paths:
             names that the server refuses.
           schema: { type: string, minLength: 1, maxLength: 765 }
           example: M%C3%A4rz%202026.pdf
+        - name: expected
+          in: query
+          required: false
+          description: >
+            Draft. With sha256, the server saves the file only when the field has the file of the header
+            Lobster-File-Expected. With null, only when it has no file. Otherwise the answer is 409
+            record_changed.
+          schema: { enum: [sha256, "null"] }
+        - name: Lobster-File-Expected
+          in: header
+          required: false
+          description: >
+            Draft. The SHA-256 of the file that the client wants to replace. Exactly one time with
+            expected=sha256, and never without it.
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
       requestBody:
         required: true
         content:
@@ -667,7 +686,8 @@ components:
     Expected:
       description: >-
         Values that the client read before. It needs the right to read the record and each field. Computed fields and
-        fields with the type file or json are not allowed. When one value is different now, nothing is saved, and the
+        fields with the type json are not allowed. The value of a file is the sha256 of an answer, or null for no
+        file. When one value is different now, nothing is saved, and the
         answer is 409 record_changed with only the position of the change. An empty object and null are 400, and only a
         missing member means no comparison. README.md has the order of the checks.
         Only in /v1/write and in the tool write of /mcp.

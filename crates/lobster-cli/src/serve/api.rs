@@ -327,6 +327,7 @@ impl App {
                     // The type comes from the person who wrote the file, so a browser does not get it.
                     let mut reply = Reply::new(StatusCode::OK, "application/octet-stream", content);
                     reply.extra.file_name = Some(name);
+                    reply.extra.file_hash = HeaderValue::try_from(file.sha256_text()).ok();
                     Ok(reply.memory(Memory::Has(transfer)))
                 })
                 .await
@@ -335,7 +336,7 @@ impl App {
                 // It can wait for another writer, so it takes no place from the reads.
                 let places = (file, take(Kind::Files).await?, take(Kind::Writes).await?);
                 self.blocking(places, move |app| {
-                    let place = address(&parts)?;
+                    let target = target(&parts)?;
                     let file = files::from_request(&parts.headers, &body);
                     let file = file.map_err(|error| Reply::problem(Problem::of_head(error)))?;
                     drop(body);
@@ -343,7 +344,7 @@ impl App {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
                     let has_role = client.author.access.is_some();
-                    let change = place.save(&app.db, file, client.author);
+                    let change = target.save(&app.db, file, client.author);
                     let change = change.map_err(|error| app.failed(error))?;
                     let mut answer = serde_json::json!({ "committed": true });
                     if let Some(change) = change.filter(|_| !has_role) {
@@ -498,9 +499,16 @@ impl App {
     }
 }
 
-fn address(parts: &Parts) -> Step<files::Place> {
+/// Where to read a file.
+pub(super) fn address(parts: &Parts) -> Step<files::Place> {
     let place = files::Place::parse(parts.uri.query().unwrap_or_default());
     place.map_err(|error| Reply::problem(Problem::of_head(error)))
+}
+
+/// Where to save a file, and which one it can replace.
+pub(super) fn target(parts: &Parts) -> Step<files::Target> {
+    let target = files::Target::parse(parts.uri.query().unwrap_or_default(), &parts.headers);
+    target.map_err(|error| Reply::problem(Problem::of_head(error)))
 }
 
 fn stem(path: &Path) -> String {

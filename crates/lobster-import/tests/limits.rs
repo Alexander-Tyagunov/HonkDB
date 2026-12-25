@@ -7,7 +7,7 @@ mod test_dir;
 use std::fs::{self, File};
 use std::io::Write;
 
-use lobster_core::Database;
+use lobster_core::{Database, Field, Type, Value};
 use lobster_import::{Plan, Source, read_tabs};
 use test_dir::TestDir;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -56,6 +56,35 @@ fn an_import_saves_at_most_64_levels() {
                 assert!(db.read().unwrap().catalog().collection(&into).is_err(), "{into}");
             }
         }
+    }
+}
+
+/// Who knows the hash of a file does not get its content into another record.
+#[test]
+fn an_import_does_not_take_a_hash_for_a_file() {
+    let dir = TestDir::new("import-hash");
+    let db = Database::create(dir.join("a.lobster")).unwrap();
+    let file = lobster_core::File::new("a.txt", None, b"BobMarker").unwrap();
+    let hash = file.sha256_text();
+    db.change(|writer| {
+        writer.create_collection("papers", vec![Field::new("scan", Type::File)])?;
+        writer.insert("papers", None, &[Value::File(Box::new(file.clone()))]).map(drop)
+    })
+    .unwrap();
+    for scan in [
+        format!("\"{hash}\""),
+        format!("{{\"sha256\":\"{hash}\"}}"),
+        format!("{{\"name\":\"a.txt\",\"type\":\"text/plain\",\"size\":9,\"sha256\":\"{hash}\"}}"),
+        format!("{{\"name\":\"a.txt\",\"text\":\"x\",\"sha256\":\"{hash}\"}}"),
+    ] {
+        let path = dir.join("a.jsonl");
+        fs::write(&path, format!("{{\"scan\":{scan}}}")).unwrap();
+        let source = Source::read(&path).unwrap();
+        let plan = Plan::new(&source, "papers", db.read().unwrap().catalog());
+        assert!(plan.run(&db, &source, |_| true).is_err(), "{scan}");
+        let papers = db.read().unwrap();
+        let collection = papers.catalog().collection("papers").unwrap();
+        assert_eq!(papers.count(collection).unwrap(), 1, "{scan}");
     }
 }
 

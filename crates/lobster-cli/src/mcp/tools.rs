@@ -155,7 +155,7 @@ fn change_fields() -> Json {
         },
         "expected": {
             "type": "object",
-            "description": "For update and delete: values of the record that you read before. If one is different now, nothing is saved, and the error is record_changed. Then read the record again"
+            "description": "For update and delete: values of the record that you read before. For a file, only its sha256, or null for no file. If one is different now, nothing is saved, and the error is record_changed. Then read the record again"
         },
         "field": {
             "type": "string", "description": "For create_index and all set_ operations"

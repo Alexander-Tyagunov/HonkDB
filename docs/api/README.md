@@ -208,7 +208,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 | `timestamp` | `"2026-12-24T04:33:42.5Z"`, always UTC | with `Z` or an offset. Without them, it is a local time in the zone of the database, or in `zone` of the request |
 | `appointment` | `"2027-05-03T09:00:00[Europe/Paris]"`, always with seconds | the same, also without the seconds. Without a zone, it gets the zone of the database |
 | `link customers` | `"981"`, the id as a string | a string or a JSON number |
-| `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files) |
+| `file` | `{"name": "a.pdf", "type": "application/pdf", "size": 1200, "sha256": "<64 characters>"}` | `{"name": "a.pdf", "content": "<base64>"}`, `{"name": "a.txt", "text": "..."}`, or [PUT /v1/file](#files). Never a `sha256` |
 | `json` | any JSON | any JSON. The server keeps the text of each number and each string, and removes only the spaces between the parts: `1.50` comes back as `1.50`, and a whole number above 2^64 keeps all its digits. A number has at most 1,000 digits, with the ones of its exponent, and an exponent from -400 to 400. Others are `400 invalid_value`, because some programs cannot read them. A value has at most 64 lists and objects in each other, and the ones of the request around it count too. A number above the largest 64-bit float, such as `1e400`, is `400 invalid_request`. In a `default`, the server still rounds a number to a 64-bit float. Many languages round numbers when they read or write JSON. JavaScript already loses digits of a whole number above 2^53. A number that must keep all its digits in each language is a string, or a value in a `decimal` field |
 
 - Each type can be `null`.
@@ -324,8 +324,8 @@ Lobster-File-Name: M%C3%A4rz%202026.pdf
 Content-Type: application/pdf
 ```
 
-- The address has `collection`, `id` and `field`, each exactly one time. Another part, also `name` or `type`, gets
-  `400 invalid_request`: a proxy writes addresses to its log.
+- The address has `collection`, `id` and `field`, each exactly one time, and `expected` for a [comparison](#replace-only-the-file-that-you-read).
+  Another part, also `name` or `type`, gets `400 invalid_request`: a proxy writes addresses to its log.
 - **`Lobster-File-Name`** is necessary, exactly one time. It has the name in UTF-8. Each byte that is not
   `A-Z a-z 0-9 - . _ ~` is written as `%` and two hexadecimal digits. The server also accepts the other visible ASCII
   characters except `%`. `+` is a plus and not a space.
@@ -348,13 +348,46 @@ Content-Disposition: attachment; filename*=UTF-8''M%C3%A4rz%202026.pdf
 X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'none'; sandbox
 Cache-Control: no-store
+Lobster-File-Sha256: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4dc02cff
 ```
 
 - `Content-Disposition` always has this form: only `filename*`, and all bytes except `A-Z a-z 0-9 - . _` are encoded. So the
   name cannot end the value or start another header.
-- The stored media type is in the record: `{"name", "type", "size"}`. A client MUST NOT show a file as a page because of
+- The stored media type is in the record: `{"name", "type", "size", "sha256"}`. A client MUST NOT show a file as a page because of
   this type, and MUST NOT use the name as a path without its own check.
+- `Lobster-File-Sha256` is the SHA-256 of the content, as 64 of the characters `0-9` and `a-f`. The record has the same value in `sha256`.
 - There are no ranges. A field without a file gets `404 record_not_found`, like a hidden or missing record.
+
+### Replace only the file that you read
+
+**This part is a draft.** Two clients can read the same file, and then both send a new one. With `expected` in the address, the server saves the new
+file only when the old one is still there:
+
+```
+PUT /v1/file?collection=bills&id=7&field=scan&expected=sha256
+Lobster-File-Name: scan.pdf
+Lobster-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4dc02cff
+```
+
+| Address | Header `Lobster-File-Expected` | The server saves the file |
+| --- | --- | --- |
+| without `expected` | none | always |
+| `expected=sha256` | the hash, exactly one time | when the field has a file with this hash |
+| `expected=null` | none | when the field has no file |
+
+- Each other combination is `400 invalid_request`, before the server reads the body: a header without `expected=sha256`, a header that is there twice or
+  empty, and a hash with capital letters. The error does not repeat the hash. A server that does not know this part refuses the address, and
+  never replaces a file without the comparison.
+- The hash is not in the address, because a proxy writes addresses to its log.
+- When the file is different now, the answer is `409 record_changed`, and nothing is saved. It does not have the hash of the file that is there. Only the content counts, and
+  not the name or the type.
+- The comparison is in the transaction of the write and needs the right to read the record. A hidden record and a missing one get the same
+  `404 record_not_found`, also when the hash is right.
+- To remove a file with the same comparison, send an `update` with [`expected`](#a-change-only-when-the-record-is-still-the-same) to `/v1/write`:
+  `{"op": "update", "collection": "bills", "id": "7", "expected": {"scan": "<hash>"}, "record": {"scan": null}}`.
+- **A hash never gives anybody the content.** A file with a `sha256` in an `insert`, an `update`, a load or an import is `400 invalid_value`.
+- **Keep a hash as private as the file.** Who has a hash and a copy of some file can find out that the two are the same. So an export with hashes, or a
+  log with them, tells which files somebody has.
 
 ## Writes
 
@@ -408,7 +441,7 @@ An `update` or a `delete` can have `expected`: the values that the client read b
      the time before the request, so it is also `404` when an earlier change of the request would make the record visible.
   2. The client can read each field. A field that does not exist, and one that the client can write but not see, get the same `400 unknown_name`,
      whatever the type of the field and the value in the request.
-  3. The fields and values are right. A computed field, a field with the type `file` or `json` and a value with a wrong format are `400 invalid_value`.
+  3. The fields and values are right. A computed field, a field with the type `json` and a value with a wrong format are `400 invalid_value`.
 - The first change with a different value stops the request, and the changes after it do not run. An error that only a later change would find, such as
   a record that does not exist, is then not in the answer.
 - The rights to write to the collections of all changes are more important. When the client has no right to one of them, the answer is that error and
@@ -428,6 +461,7 @@ An `update` or a `delete` can have `expected`: the values that the client read b
   | `timestamp` | a moment, so two offsets can name the same one |
   | `appointment` | the same local time and the same zone |
   | `float` | the same bits, but `-0` is the same as `0` |
+  | `file` | the SHA-256 of the content, as the text in `sha256` of an answer. The name and the type do not count. The object of an answer is `400 invalid_value` |
 
 - A field that is not in `expected` is not compared.
 - The server compares each change with the state after the changes before it in the same request, and with what their triggers did.

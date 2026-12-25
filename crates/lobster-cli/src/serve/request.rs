@@ -13,7 +13,7 @@ use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
 use lobster_core::{MAX_FILE, Timestamp};
 
-use super::api::App;
+use super::api::{self, App};
 use super::errors::{self, Code, wants_values};
 use super::guard;
 use super::held::Held;
@@ -40,6 +40,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("lobster-request-id");
 const API_VERSION: HeaderName = HeaderName::from_static("lobster-api-version");
 const REQUEST_CHECK: HeaderName = HeaderName::from_static("lobster-request-check");
 const REPLAYED: HeaderName = HeaderName::from_static("lobster-replayed");
+const FILE_SHA256: HeaderName = HeaderName::from_static("lobster-file-sha256");
 
 /// The two sides of a connection.
 #[derive(Clone, Copy)]
@@ -180,6 +181,9 @@ pub async fn answer(app: Arc<App>, peer: Peer, request: Request<Incoming>) -> Re
         let policy = HeaderValue::from_static("default-src 'none'; sandbox");
         headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     }
+    if let Some(hash) = reply.extra.file_hash {
+        headers.insert(FILE_SHA256, hash);
+    }
     if reply.status == StatusCode::UNAUTHORIZED {
         headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     }
@@ -237,11 +241,16 @@ async fn check_and_run(
             let message = "this token sends too many requests";
             return Err(Reply::error(Code::RATE_LIMITED, message).wait(wait));
         }
-        let has_address = matches!(route, Route::GetFile | Route::PutFile);
-        if parts.uri.query().is_some() && !has_address {
-            // The text can be a secret, so it is not in the answer.
-            let message = "this address has no parameters after a question mark";
-            return Err(Reply::error(Code::INVALID_REQUEST, message));
+        match route {
+            // A wrong address must not cost the upload of a file.
+            Route::GetFile => drop(api::address(&parts)?),
+            Route::PutFile => drop(api::target(&parts)?),
+            _ if parts.uri.query().is_some() => {
+                // The text can be a secret, so it is not in the answer.
+                let message = "this address has no parameters after a question mark";
+                return Err(Reply::error(Code::INVALID_REQUEST, message));
+            }
+            _ => {}
         }
         request_place = app.limits.take(&user, Kind::Requests, 1).await;
         if request_place.is_none() {

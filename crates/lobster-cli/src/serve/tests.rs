@@ -31,6 +31,7 @@ use crate::token::{self, Role, Tokens};
 mod contract;
 mod documents;
 mod export;
+mod files;
 mod labels;
 mod load;
 mod mcp;

@@ -104,6 +104,8 @@ pub struct Extra {
     pub problem: Option<Problem>,
     /// For a file: the header with its name.
     pub file_name: Option<HeaderValue>,
+    /// For a file: the SHA-256 of its content.
+    pub file_hash: Option<HeaderValue>,
     /// The time for the header `Retry-After`.
     pub wait: Option<Duration>,
     pub memory: Memory,

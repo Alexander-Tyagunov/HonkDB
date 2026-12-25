@@ -29,6 +29,7 @@ const MAX_NAME: usize = 255;
 const MAX_MEDIA_TYPE: usize = 100;
 /// The most characters of a name in a text for a person.
 const MAX_SHOWN: usize = 40;
+const SHA256_DIGITS: usize = 64;
 
 const FILES_TREE: &str = "files";
 const USES_TREE: &str = "file_uses";
@@ -149,6 +150,22 @@ impl File {
     /// The SHA-256 of the content.
     pub fn sha256(&self) -> [u8; 32] {
         self.hash
+    }
+
+    /// The SHA-256 of the content as 64 hexadecimal digits in small letters.
+    pub fn sha256_text(&self) -> String {
+        let mut text = String::with_capacity(SHA256_DIGITS);
+        for byte in self.hash {
+            for digit in [byte >> 4, byte & 15] {
+                text.push(char::from(b"0123456789abcdef"[usize::from(digit)]));
+            }
+        }
+        text
+    }
+
+    /// Returns `true` when the text has the form of [`File::sha256_text`]. Each hash has only one text.
+    pub fn is_sha256_text(text: &str) -> bool {
+        text.len() == SHA256_DIGITS && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 
     /// Makes a file from the parts in a record, or gives `None` for a damaged one.

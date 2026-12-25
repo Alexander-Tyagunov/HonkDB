@@ -140,7 +140,11 @@ fn a_file_goes_in_a_record_and_comes_back() {
     assert!(!output.status.success());
     put(&["März.pdf", "--name", "other", "--type", "text/html"]);
     let shown = lobster(&dir, &["query", "a.lobster", "bills | select scan"]);
-    assert!(shown.contains(r#"{"name":"other","type":"text/html","size":3}"#), "{shown}");
+    let wanted = concat!(
+        r#"{"name":"other","type":"text/html","size":3,"#,
+        r#""sha256":"26a66b061e8f48f39927c312f25293959729eee95978e2892d49d3512a5cc092"}"#
+    );
+    assert!(shown.contains(wanted), "{shown}");
 }
 
 #[test]

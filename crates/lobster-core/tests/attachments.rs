@@ -5,7 +5,7 @@
 mod common;
 
 use common::TestDb;
-use lobster_core::{Database, Error, Field, File, History, MAX_FILE, Result, Type, Value};
+use lobster_core::{Database, Error, Field, File, History, MAX_FILE, Result, State, Type, Value};
 use lobster_store::{Direction, Store, WriteTxn};
 use serde_json::{Value as Json, json};
 
@@ -54,9 +54,13 @@ fn a_query_shows_the_name_and_never_the_content() {
     let test = bills("files-query");
     let big: Vec<u8> = (0..3_000_000u32).map(|n| (n % 251) as u8).collect();
     let id = add(&test.db, file("Rechnung \"März\".pdf", &big));
+    // Another program calculated the hash.
     assert_eq!(
         test.rows("bills | select scan"),
-        r#"[[{"name":"Rechnung \"März\".pdf","type":"application/pdf","size":3000000}]]"#
+        concat!(
+            r#"[[{"name":"Rechnung \"März\".pdf","type":"application/pdf","size":3000000,"#,
+            r#""sha256":"4d3870d4655ed773027a713ea136507d22e076248e0e9cc920a996039653b76f"}]]"#
+        )
     );
     assert_eq!(content(&test.db, id).unwrap(), big);
     let empty = add(&test.db, file("empty.txt", b""));
@@ -122,9 +126,19 @@ fn the_history_keeps_an_earlier_file_until_it_goes_away() {
     let number = last(db);
     db.change(move |w| w.undo(number)).unwrap();
     assert_eq!(content(db, id).unwrap(), b"one");
-    // A purge must leave no content of the record.
+    // A purge must leave no content of the record, and no hash.
     let other = add(db, file("other.pdf", b"two"));
+    let has_hash = |id: u64, content: &[u8]| {
+        let hash = File::new("a", None, content).unwrap().sha256_text();
+        let states = db.read().unwrap().record_history("bills", id, 100).unwrap();
+        states.iter().flat_map(|change| [&change.before, &change.after]).any(|state| {
+            let State::Record(fields) = state else { return false };
+            fields.iter().any(|(_, value)| value.to_json().to_string().contains(&hash))
+        })
+    };
+    assert!(has_hash(id, b"one") && has_hash(id, b"two") && has_hash(other, b"two"));
     db.change(move |w| w.purge("bills", id)).unwrap();
+    assert!(!has_hash(id, b"one") && !has_hash(id, b"two") && has_hash(other, b"two"));
     assert_eq!(contents(&test), 1);
     assert_eq!(content(db, other).unwrap(), b"two");
     db.change(move |w| w.delete("bills", other)).unwrap();
@@ -175,7 +189,8 @@ fn json_gives_a_file_and_errors_do_not_repeat_the_content() {
         json!({ "name": "../a", "text": secret }),
         json!({ "name": "a", "type": "x\r\ny", "text": secret }),
         // This is what a query returns. It has no content, so it cannot be a new file.
-        json!({ "name": "a", "type": "text/plain", "size": 3 }),
+        json!({ "name": "a", "type": "text/plain", "size": 3, "sha256": "0".repeat(64) }),
+        json!({ "name": "a", "text": secret, "sha256": "0".repeat(64) }),
     ] {
         let Error::Input(error) = insert(wrong.clone()).unwrap_err() else { panic!("{wrong}") };
         let text = format!("{error}{:?}", error.hint);

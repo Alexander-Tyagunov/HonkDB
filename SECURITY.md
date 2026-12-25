@@ -119,6 +119,9 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   for its clients, and not for a person who has the file.
 - **A file from another person can have triggers and scheduled actions.** They can change or delete
   records of this file when you write to it or serve it. `lobster describe FILE` shows them.
+- **The hash of a file tells which file it is.** Queries, exports and the history have the SHA-256 of each file that the client can see. It does not
+  give the content, but who has a copy of some file can find out that the database has the same one. Keep an export with hashes as private as
+  the files.
 - **Nobody looks for viruses in a file.** The name and the media type are only what the writer said.
   Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it

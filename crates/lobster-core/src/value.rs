@@ -381,7 +381,9 @@ impl<'a> Value<'a> {
                 write_json_text(file.name(), out);
                 out.push_str(",\"type\":");
                 write_json_text(file.media_type(), out);
-                out.push_str(&format!(",\"size\":{}}}", file.size()));
+                // The hash has only hexadecimal digits.
+                let (size, hash) = (file.size(), file.sha256_text());
+                out.push_str(&format!(",\"size\":{size},\"sha256\":\"{hash}\"}}"));
             }
             other => out.push_str(&other.to_string()),
         }

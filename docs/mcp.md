@@ -73,7 +73,7 @@ Between the query of an agent and its `write`, another client can change the rec
 When one of these values is different now, nothing is saved, and the error has the code `record_changed`. The agent
 reads the record again and decides. The error does not have the new values. A record that the client cannot see gets the
 same error as one that does not exist: `record_not_found`. An `expected` that is empty or `null` is also an error, and
-nothing is saved. This part is a draft, and
+nothing is saved. For a field with a file, the value is the `sha256` that a query returns for it, or null for no file. This part is a draft, and
 [the HTTP API](api/README.md#a-change-only-when-the-record-is-still-the-same) has all its rules.
 
 ## Values in a query

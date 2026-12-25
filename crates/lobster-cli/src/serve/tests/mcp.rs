@@ -305,6 +305,9 @@ async fn expected_values_tell_nothing_about_a_hidden_record() {
         json!({ "owner": "bob" }),
         json!({ "total": "x" }),
         json!({ "nothing": "1" }),
+        // Both orders have no file.
+        json!({ "scan": null }),
+        json!({ "scan": "0".repeat(64) }),
         json!({}),
     ] {
         for (op, is_dry) in
