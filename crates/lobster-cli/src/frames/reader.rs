@@ -161,6 +161,13 @@ impl Ask for Reader {
     async fn ask(&self, query: &str, zone: Zone) -> Result<QueryResult, Trouble> {
         self.rows(query, zone, MAX_ROWS).await
     }
+
+    async fn work<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Trouble> {
+        self.reading.lend(work).await.map_err(busy)
+    }
 }
 
 /// Returns `true` when nobody answered. A part of an answer is not silence.

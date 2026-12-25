@@ -1,5 +1,7 @@
 //! From the settings of a frame to what its page draws. An answer has only what the picture shows.
 
+use std::sync::Arc;
+
 use anyhow::anyhow;
 use lobster_core::{InputError, Type, Value, Zone};
 use lobster_plot::cloud::{self, Data, Picture};
@@ -13,7 +15,7 @@ use super::prepared::{Shows, check_axes, layout};
 use super::reader::{Reader, Told, Trouble};
 use crate::web::builds;
 use crate::web::files::Schema;
-use crate::web::plot_data::{Failed, Known, Viewer};
+use crate::web::plot_data::{Ask, Failed, Known, Viewer};
 use crate::web::plot_form as form;
 
 /// The first rows for the owner, before a frame is published.
@@ -103,15 +105,20 @@ impl Finished {
                     plot.source = kept;
                 }
                 let names = known.keep_names(&plot, names).map_err(refused)?;
+                let known = Arc::new(known);
                 let made = known.shape(reader, &plot, Viewer::Others).await.map_err(trouble)?;
                 let mut shape = Box::new(made.1);
                 shape.title = short_name(title);
-                shape.keep_shown_digits();
-                if is_rounded {
-                    // The points of a scatter plot are values, and not numbers of records.
-                    let is_points = matches!(plot.kind, Kind::Scatter { .. });
-                    shape.round(plot.measure == Measure::Count && !is_points);
-                }
+                let work = move || {
+                    shape.keep_shown_digits();
+                    if is_rounded {
+                        // The points of a scatter plot are values, and not numbers of records.
+                        let is_points = matches!(plot.kind, Kind::Scatter { .. });
+                        shape.round(plot.measure == Measure::Count && !is_points);
+                    }
+                    shape
+                };
+                let shape = reader.work(work).await?;
                 Ok((Self::Plot { shape, has_blocks: *has_blocks }, names))
             }
             Shows::Records { collection, axes, color, layout: name } => {
@@ -126,18 +133,24 @@ impl Finished {
                 let from = kept.as_deref().unwrap_or(collection);
                 let query = cloud::query(from, &axes, color);
                 let answer = reader.rows(&query, known.zone, MOST_RECORDS).await?;
-                if answer.stats.truncated {
-                    return Err(Trouble::Refused(anyhow!(
-                        "there are more than {MOST_RECORDS} records. A frame never shows a part of them"
-                    )));
-                }
-                cloud::check_columns(&answer.columns, color).map_err(refused)?;
-                let text = |value: &Value<'_>| text(value, known.zone);
-                let data = Data::read(&answer.rows, &axes, known.zone, text);
-                let picture = Picture::new(title, &data, &axes, (layout, color, None));
-                let picture = Box::new(picture);
-                let sample = picture.sample(SAMPLE);
-                Ok((Self::Records { picture, sample }, LinkNames::default()))
+                let (title, color, zone) = (title.to_owned(), color.map(str::to_owned), known.zone);
+                // The rows go away with this work.
+                let work = move || {
+                    if answer.stats.truncated {
+                        return Err(Trouble::Refused(anyhow!(
+                            "there are more than {MOST_RECORDS} records. A frame never shows a part of them"
+                        )));
+                    }
+                    let color = color.as_deref();
+                    cloud::check_columns(&answer.columns, color).map_err(refused)?;
+                    let text = |value: &Value<'_>| text(value, zone);
+                    let data = Data::read(&answer.rows, &axes, zone, text);
+                    let picture = Picture::new(&title, &data, &axes, (layout, color, None));
+                    let picture = Box::new(picture);
+                    let sample = picture.sample(SAMPLE);
+                    Ok(Self::Records { picture, sample })
+                };
+                Ok((reader.work(work).await??, LinkNames::default()))
             }
         }
     }

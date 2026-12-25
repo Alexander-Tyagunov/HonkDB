@@ -183,6 +183,17 @@ impl Reading {
         Ok(value)
     }
 
+    /// Runs work on the open rows on a thread for long work. The request keeps its place for the next
+    /// part, and the work keeps it when the client goes away.
+    pub async fn lend<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Step<T> {
+        let (value, place) = self.place().await?.lend(work).await?;
+        *self.own() = Some(place);
+        Ok(value)
+    }
+
     /// The place for the build, which is the one of the rows when there are some.
     pub async fn place(&self) -> Step<Place> {
         let own = self.own().take();
@@ -308,6 +319,27 @@ mod tests {
         }
         let all = timeout(WAIT / 2, all.join_all()).await.unwrap();
         assert!(all.into_iter().all(|is_done| is_done));
+        assert!(is_free(&memory).await);
+    }
+
+    #[tokio::test]
+    async fn work_on_open_rows_has_its_own_thread_and_keeps_the_place() {
+        let (builds, memory) = (Arc::new(Builds::new()), Arc::new(Memory::new(1 << 30)));
+        let reading = Reading::new(&builds, &memory);
+        let held = reading.room().answer(100 << 10).await.unwrap();
+        assert!(reading.open(held, || ()).await.is_ok());
+        let thread = reading.lend(|| std::thread::current().id()).await.ok().unwrap();
+        assert_ne!(thread, std::thread::current().id());
+        assert_eq!(builds.places.available_permits(), BUILDS - 1);
+
+        // The client goes away while the work runs.
+        let work = reading.lend(|| std::thread::sleep(Duration::from_millis(200)));
+        assert!(timeout(Duration::from_millis(50), work).await.is_err());
+        drop(reading);
+        assert_eq!(builds.places.available_permits(), BUILDS - 1, "the work still runs");
+        assert!(!is_free(&memory).await);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(builds.places.available_permits(), BUILDS);
         assert!(is_free(&memory).await);
     }
 

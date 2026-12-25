@@ -4,6 +4,8 @@
 //! checks of the session and the same limits. The names in a plot come from the schema that this
 //! person may see, so a hidden collection is the same as a missing one.
 
+use std::sync::Arc;
+
 use hyper::StatusCode;
 use lobster_core::{InputError, QueryResult, Zone};
 use lobster_plot::{Control, MAX_ROWS, Plot, Shape, Source};
@@ -112,6 +114,10 @@ impl Ask for Asker<'_> {
         let rows = move || open::<Rows>(&body)?.result(zone).map_err(|error| defect(&error));
         self.reading.open(held, rows).await?
     }
+
+    async fn work<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Step<T> {
+        self.reading.lend(work).await
+    }
 }
 
 impl App {
@@ -127,7 +133,7 @@ impl App {
             Job::Files(Whole { of, plot, file, state, is_new }) => {
                 let count = self.builds.export(&from.signed.name)?;
                 let plot = plot.plot(of.into())?;
-                let known = ask.known(&plot.source).await?;
+                let known = Arc::new(ask.known(&plot.source).await?);
                 let (_, shape) =
                     ask.shape(&plot, &known).await?.map_err(|error| refused(&error))?;
                 let chart = Chart { shape, zone: known.zone, is_solid: false };
@@ -141,8 +147,10 @@ impl App {
                 let count = self.builds.export(&from.signed.name)?;
                 let zone = Zone::find(&shown.zone).map_err(|_| not_valid())?;
                 let (file, state, is_solid) = (shown.file, shown.state.take(), shown.is_solid);
-                let chart = Chart { shape: shown.shape()?, zone, is_solid };
-                let work = move || chart.answer(file, state.as_deref());
+                let work = move || {
+                    let chart = Chart { shape: shown.shape()?, zone, is_solid };
+                    chart.answer(file, state.as_deref())
+                };
                 ask.build(count, work).await
             }
         }
@@ -171,7 +179,7 @@ impl Asker<'_> {
     async fn draw(&self, job: Draw) -> Step<Drawing> {
         let source: Source = job.of.into();
         let settings = job.plot.map(|plot| plot.plot(source.clone())).transpose()?;
-        let known = self.known(&source).await?;
+        let known = Arc::new(self.known(&source).await?);
         let fields = known.fields();
         let columns = lobster_plot::columns(&fields);
         let mut plot = settings.unwrap_or_else(|| lobster_plot::suggest(source, &fields));
@@ -204,7 +212,11 @@ impl Asker<'_> {
     }
 
     /// The query of a plot and its finished numbers, or the reason why there are none.
-    async fn shape(&self, plot: &Plot, known: &Known) -> Step<Result<(String, Shape), InputError>> {
+    async fn shape(
+        &self,
+        plot: &Plot,
+        known: &Arc<Known>,
+    ) -> Step<Result<(String, Shape), InputError>> {
         match known.shape(self, plot, Viewer::Own).await {
             Ok(done) => Ok(Ok(done)),
             Err(Failed::Refused(error)) => Ok(Err(error)),

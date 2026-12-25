@@ -1,5 +1,7 @@
 //! The numbers of a plot from the database server. The web app and the frames use it.
 
+use std::sync::Arc;
+
 use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
 use lobster_plot::{Fields, LinkNames, Plot, Shape, Source, link_names};
 use serde::Deserialize;
@@ -19,6 +21,13 @@ pub trait Ask: Sync {
         query: &str,
         zone: Zone,
     ) -> impl Future<Output = Result<QueryResult, Self::Error>> + Send;
+
+    /// Runs work on the rows of the last answer on a thread for long work. It keeps the place of these
+    /// rows until it ends.
+    fn work<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> impl Future<Output = Result<T, Self::Error>> + Send;
 }
 
 /// Why there are no numbers.
@@ -109,7 +118,7 @@ impl Known {
 
     /// The query of a plot and its finished numbers.
     pub async fn shape<A: Ask>(
-        &self,
+        self: &Arc<Self>,
         ask: &A,
         plot: &Plot,
         viewer: Viewer,
@@ -132,12 +141,13 @@ impl Known {
                 Viewer::Own => lobster_plot::shape,
                 Viewer::Others => lobster_plot::shape_of_large_groups,
             };
-            let shape = finish(plot, &self.fields(), before.as_ref(), &answer);
+            // The rows go away with this work.
+            let (own, data, first_rows) = (plot.clone(), Arc::clone(self), before.clone());
+            let work = move || finish(&own, &data.fields(), first_rows.as_ref(), &answer);
+            let shape = ask.work(work).await.map_err(Failed::Asked)?;
             let (Err(error), Some(first)) = (&shape, &first) else {
                 return Ok((query, shape?));
             };
-            // The next query gives the place of these rows back.
-            drop(answer);
             let after = self.rows(ask, first).await?;
             let is_same = before.as_ref().is_some_and(|before| before.rows == after.rows);
             if is_same || tries == TRIES {
