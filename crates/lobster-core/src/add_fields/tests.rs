@@ -12,7 +12,7 @@ fn items(name: &str) -> (std::path::PathBuf, Database) {
     let dir = std::env::temp_dir().join(format!("lobster-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = Database::create(dir.join("a.lobster")).unwrap();
-    db.change(|w| {
+    db.change_alone(|w| {
         w.create_collection("items", vec![Field::new("n", Type::Int)])?;
         (0..COUNT).try_for_each(|n| w.insert("items", None, &[Value::Int(n as i64)]).map(drop))
     })
@@ -32,7 +32,7 @@ fn count(db: &Database, query: &str) -> usize {
 fn a_fill_reaches_the_records_of_all_parts() {
     let (dir, db) = items("add-parts");
     let field = Field::new("a", Type::Int).indexed();
-    let added = db.change(|w| w.add_fields("items", vec![field.clone()], &fill(&json!(7)))).unwrap();
+    let added = db.change_alone(|w| w.add_fields("items", vec![field.clone()], &fill(&json!(7)))).unwrap();
     assert_eq!(added.fields, [("a".to_owned(), COUNT as u64)]);
     assert_eq!(count(&db, "items | where a = 7"), COUNT);
     db.check().unwrap();
@@ -51,13 +51,13 @@ fn a_record_with_too_many_values_stops_a_change_that_reads_it() {
         w.txn.put(&wide.records_tree(), &keys::record(40), &bytes)?;
         Ok(())
     };
-    db.change(damage).unwrap();
+    db.change_alone(damage).unwrap();
     assert!(db.check().is_err());
     for (is_indexed, value) in [(true, None), (false, Some(json!(7))), (true, Some(json!(7)))] {
         let mut field = Field::new("a", Type::Int);
         field.indexed = is_indexed;
         let fill = value.as_ref().map(fill).unwrap_or_default();
-        let result = db.change(|w| w.add_fields("items", vec![field.clone()], &fill));
+        let result = db.change_alone(|w| w.add_fields("items", vec![field.clone()], &fill));
         let Err(Error::Input(error)) = result else { panic!("{result:?}") };
         assert!(error.message.contains("the record 40 of items has more values"), "{error}");
         assert_eq!(db.read().unwrap().catalog().collections[0].fields.len(), 1);
@@ -70,7 +70,7 @@ fn a_record_with_too_many_values_stops_a_change_that_reads_it() {
 #[test]
 fn an_old_name_still_opens_and_can_change() {
     let (dir, db) = items("add-old-name");
-    db.change(|w| {
+    db.change_alone(|w| {
         w.catalog.collections[0].fields[0].name = "True".into();
         w.change_schema();
         Ok(())
@@ -78,8 +78,8 @@ fn an_old_name_still_opens_and_can_change() {
     .unwrap();
     drop(db);
     let db = Database::open(dir.join("a.lobster")).unwrap();
-    db.change(|w| w.add_fields("items", vec![Field::new("a", Type::Int)], &Map::new())).unwrap();
-    db.change(|w| w.update("items", 1, &[(0, Value::Int(5))])).unwrap();
+    db.change_alone(|w| w.add_fields("items", vec![Field::new("a", Type::Int)], &Map::new())).unwrap();
+    db.change_alone(|w| w.update("items", 1, &[(0, Value::Int(5))])).unwrap();
     db.check().unwrap();
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -89,14 +89,14 @@ fn an_old_name_still_opens_and_can_change() {
 fn only_the_owner_sees_the_rule_that_stops_a_field() {
     let (dir, db) = items("add-hidden-rule");
     let role = Role { name: "secret_role".into(), rule: "read items where has(parts)".into() };
-    db.change(|w| {
+    db.change_alone(|w| {
         w.create_collection("parts", vec![Field::new("item", Type::Link("items".into()))])?;
         w.set_roles(vec![role.clone()])
     })
     .unwrap();
     let second = || vec![Field::new("other", Type::Link("items".into()))];
     let error = |is_owner: bool| {
-        let result = db.change(|w| {
+        let result = db.change_alone(|w| {
             if !is_owner {
                 w.keep_roles();
             }

@@ -150,7 +150,7 @@ fn add_field(db: &Database, choice: u8) {
             fill.insert("zz".into(), serde_json::from_str(value).unwrap());
         }
         let before = db.read().unwrap();
-        if db.change(|writer| writer.add_fields(name, vec![field.clone()], &fill)).is_err() {
+        if db.change_alone(|writer| writer.add_fields(name, vec![field.clone()], &fill)).is_err() {
             continue;
         }
         let after = db.read().unwrap();

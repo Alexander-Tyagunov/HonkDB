@@ -29,12 +29,12 @@ fn field(name: &str, ty: &str) -> Field {
 
 fn add(test: &TestDb, collection: &str, fields: &[Field], fill: Json) -> Result<AddedFields> {
     let fill = object(fill);
-    test.db.change(|w| w.add_fields(collection, fields.to_vec(), &fill))
+    test.db.change_alone(|w| w.add_fields(collection, fields.to_vec(), &fill))
 }
 
 fn insert(test: &TestDb, collection: &str, record: Json) -> Result<u64> {
     let record = object(record);
-    test.db.change(|w| w.insert_json(collection, &record))
+    test.db.change_alone(|w| w.insert_json(collection, &record))
 }
 
 fn input(error: Error) -> (ErrorCode, String) {
@@ -48,7 +48,7 @@ fn input(error: Error) -> (ErrorCode, String) {
 fn shop(name: &str) -> TestDb {
     let test = TestDb::new(name);
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             w.set_history(Some(History { days: None }))?;
             w.create_collection("customers", vec![field("name", "string")])?;
             let orders = vec![field("customer", "link customers"), field("total", "int")];
@@ -114,7 +114,7 @@ fn a_fill_gives_each_record_the_value() {
 fn a_later_change_of_the_same_transaction_uses_the_field() {
     let test = shop("add-same");
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             w.add_fields("customers", vec![field("vip", "bool")], &Map::new())?;
             w.update_json("customers", 2, &object(json!({ "vip": true })))
         })
@@ -126,7 +126,7 @@ fn a_later_change_of_the_same_transaction_uses_the_field() {
 fn a_wrong_field_or_fill_saves_nothing() {
     let test = shop("add-errors");
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             let double = Computed { name: "double".into(), expression: "total * 2".into() };
             w.set_computed("orders", vec![double])
         })
@@ -166,8 +166,8 @@ fn some_names_are_refused_in_each_letter_case() {
     for name in ["true", "True", "FALSE", "null", "Null", "not", "NOT", "id", "a b", ""] {
         let refused = [
             add(&test, "customers", &[Field::new(name, Type::Int)], json!({})).map(drop),
-            test.db.change(|w| w.create_collection(name, vec![field("a", "int")])),
-            test.db.change(|w| {
+            test.db.change_alone(|w| w.create_collection(name, vec![field("a", "int")])),
+            test.db.change_alone(|w| {
                 let computed = Computed { name: name.into(), expression: "total + 1".into() };
                 w.set_computed("orders", vec![computed])
             }),
@@ -204,7 +204,7 @@ fn a_collection_has_at_most_1000_fields() {
 fn a_fill_starts_no_trigger_and_must_pass_the_checks() {
     let test = shop("add-trigger");
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             w.create_collection("log", vec![field("n", "int")])?;
             let rule = "on update do insert log { n: 1 }".to_owned();
             w.set_triggers("customers", vec![Trigger { name: "log".into(), rule }])?;
@@ -215,7 +215,7 @@ fn a_fill_starts_no_trigger_and_must_pass_the_checks() {
     add(&test, "customers", &[field("a", "int")], json!({ "a": 1 })).unwrap();
     assert_eq!(test.rows("log"), "[]");
 
-    let result = test.db.change(|w| {
+    let result = test.db.change_alone(|w| {
         w.add_fields("orders", vec![field("part", "int")], &object(json!({ "part": 5 })))?;
         let check = Check { condition: "part < 5".into(), message: None };
         w.set_checks("orders", vec![check])
@@ -229,7 +229,7 @@ fn a_fill_starts_no_trigger_and_must_pass_the_checks() {
 fn a_required_field_must_not_break_a_rule_that_adds_records() {
     let test = shop("add-required");
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             w.create_collection("log", vec![field("n", "int")])?;
             let rule = "on update do insert log { n: 1 }".to_owned();
             w.set_triggers("customers", vec![Trigger { name: "copy".into(), rule }])
@@ -244,17 +244,17 @@ fn a_required_field_must_not_break_a_rule_that_adds_records() {
 
     // `set_rules` has the same check, and a scheduled action counts too.
     add(&test, "log", &[field("why", "string")], json!({})).unwrap();
-    test.db.change(|w| w.set_triggers("customers", Vec::new())).unwrap();
+    test.db.change_alone(|w| w.set_triggers("customers", Vec::new())).unwrap();
     let required = Rules { required: true, ..Rules::default() };
     let rule = "every day at 09:00 do insert log { n: 2 }".to_owned();
     let daily = Schedule { name: "daily".into(), rule };
-    test.db.change(|w| w.set_schedules(vec![daily.clone()])).unwrap();
-    let result = test.db.change(|w| w.set_rules("log", "why", required.clone()));
+    test.db.change_alone(|w| w.set_schedules(vec![daily.clone()])).unwrap();
+    let result = test.db.change_alone(|w| w.set_rules("log", "why", required.clone()));
     let (_, message) = input(result.unwrap_err());
     assert!(message.contains("the scheduled action 'daily'"), "{message}");
     // The rule can change in the same transaction.
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             w.set_rules("log", "why", required.clone())?;
             w.set_schedules(Vec::new())
         })
@@ -276,7 +276,7 @@ fn a_second_link_is_named_and_must_not_break_a_rule() {
 
     let test = shop("add-links-rule");
     let role = Role { name: "buyers".into(), rule: "read customers where has(orders)".into() };
-    test.db.change(|w| w.set_roles(vec![role.clone()])).unwrap();
+    test.db.change_alone(|w| w.set_roles(vec![role.clone()])).unwrap();
     let error = add(&test, "orders", &[link("billed_to")], json!({})).unwrap_err();
     assert!(error.to_string().contains("buyers"), "{error}");
     assert_eq!(test.db.read().unwrap().catalog().collection("orders").unwrap().fields.len(), 2);
@@ -286,9 +286,9 @@ fn a_second_link_is_named_and_must_not_break_a_rule() {
 fn a_client_with_a_role_learns_nothing_from_the_refusal() {
     let test = shop("add-role");
     let role = Role { name: "sales".into(), rule: "write orders".into() };
-    test.db.change(|w| w.set_roles(vec![role.clone()])).unwrap();
+    test.db.change_alone(|w| w.set_roles(vec![role.clone()])).unwrap();
     let refused = ["orders", "customers", "nobody"].map(|collection| {
-        let result = test.db.change(|w| {
+        let result = test.db.change_alone(|w| {
             w.limit_to(&Access { role: "sales".into(), user: "anna".into() })?;
             w.add_fields(collection, vec![field("total", "int")], &Map::new())
         });
@@ -303,12 +303,12 @@ fn an_earlier_time_has_null_and_an_undo_keeps_the_field() {
     let test = shop("add-history");
     let update = |id: u64, record: Json| {
         let record = object(record);
-        test.db.change(|w| w.update_json("customers", id, &record)).unwrap();
+        test.db.change_alone(|w| w.update_json("customers", id, &record)).unwrap();
         last(&test)
     };
-    let undo = |number: u64| test.db.change(|w| w.undo(number).map(drop));
+    let undo = |number: u64| test.db.change_alone(|w| w.undo(number).map(drop));
     let renamed = update(1, json!({ "name": "Eve" }));
-    test.db.change(|w| w.delete("customers", 3)).unwrap();
+    test.db.change_alone(|w| w.delete("customers", 3)).unwrap();
     let deleted = last(&test);
     add(&test, "customers", &[field("age", "int")], json!({ "age": 5 })).unwrap();
     let added = last(&test);
@@ -330,10 +330,10 @@ fn an_earlier_time_has_null_and_an_undo_keeps_the_field() {
 #[test]
 fn an_undo_of_a_delete_fails_when_the_new_field_is_required() {
     let test = shop("add-undo-required");
-    test.db.change(|w| w.delete("customers", 3)).unwrap();
+    test.db.change_alone(|w| w.delete("customers", 3)).unwrap();
     let deleted = last(&test);
     add(&test, "customers", &[field("age", "int").required()], json!({ "age": 5 })).unwrap();
-    let error = test.db.change(|w| w.undo(deleted).map(drop)).unwrap_err();
+    let error = test.db.change_alone(|w| w.undo(deleted).map(drop)).unwrap_err();
     let (code, message) = input(error);
     assert_eq!(code, ErrorCode::Required);
     assert!(message.contains("age"), "{message}");
@@ -343,17 +343,17 @@ fn an_undo_of_a_delete_fails_when_the_new_field_is_required() {
 fn an_undo_works_when_the_field_came_without_a_fill() {
     let test = shop("add-undo-null");
     let name = object(json!({ "name": "Eve" }));
-    test.db.change(|w| w.update_json("customers", 1, &name)).unwrap();
+    test.db.change_alone(|w| w.update_json("customers", 1, &name)).unwrap();
     let renamed = last(&test);
     let mut number = field("no", "string");
     number.auto = Some("{0000}".into());
-    test.db.change(|w| w.delete("customers", 3)).unwrap();
+    test.db.change_alone(|w| w.delete("customers", 3)).unwrap();
     let deleted = last(&test);
     add(&test, "customers", &[number, field("age", "int")], json!({})).unwrap();
-    assert!(test.db.change(|w| w.undo(last(&test)).map(drop)).is_err());
+    assert!(test.db.change_alone(|w| w.undo(last(&test)).map(drop)).is_err());
     // The record comes back without a number, and the next one gets the first number.
-    test.db.change(|w| w.undo(deleted).map(drop)).unwrap();
-    test.db.change(|w| w.undo(renamed).map(drop)).unwrap();
+    test.db.change_alone(|w| w.undo(deleted).map(drop)).unwrap();
+    test.db.change_alone(|w| w.undo(renamed).map(drop)).unwrap();
     insert(&test, "customers", json!({ "name": "Di" })).unwrap();
     assert_eq!(
         test.rows("customers | select name, no"),
@@ -366,7 +366,7 @@ fn an_undo_works_when_the_field_came_without_a_fill() {
 fn a_large_fill_or_index_stops_at_the_limit_and_saves_nothing() {
     let test = TestDb::new("add-limits");
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             w.create_collection("items", vec![field("text", "string")])?;
             let item = object(json!({ "text": "x".repeat(1000) }));
             (0..5000).try_for_each(|_| w.insert_json("items", &item).map(drop))
@@ -386,7 +386,7 @@ fn a_large_fill_or_index_stops_at_the_limit_and_saves_nothing() {
             let limit = |w: &mut Writer<'_>| {
                 if memory { w.limit_memory(100 << 10) } else { w.limit_work(1 << 20, None) }
             };
-            let real = test.db.change(|w| {
+            let real = test.db.change_alone(|w| {
                 limit(w);
                 run(w, indexed)
             });
@@ -407,7 +407,7 @@ fn a_large_fill_or_index_stops_at_the_limit_and_saves_nothing() {
     // A client that goes away stops the pass too.
     for indexed in [false, true] {
         let gone = Arc::new(AtomicBool::new(true));
-        let result = test.db.change(|w| {
+        let result = test.db.change_alone(|w| {
             w.stop_when(&[Arc::clone(&gone)]);
             run(w, indexed)
         });
@@ -415,7 +415,7 @@ fn a_large_fill_or_index_stops_at_the_limit_and_saves_nothing() {
     }
     // Without a fill and an index, the size of the collection does not matter.
     test.db
-        .change(|w| {
+        .change_alone(|w| {
             w.limit_work(1 << 10, None);
             w.add_fields("items", vec![field("b", "int")], &Map::new())
         })
@@ -448,7 +448,7 @@ fn an_old_file_gets_each_type() {
         for (kind, is_filled) in [("n", false), ("f", !value.is_null())] {
             let field = field(&format!("{kind}{i}_new"), ty);
             let fill = if is_filled { object(json!({ &field.name: value })) } else { Map::new() };
-            db.change(|w| w.add_fields(&name, vec![field.clone()], &fill))
+            db.change_alone(|w| w.add_fields(&name, vec![field.clone()], &fill))
                 .unwrap_or_else(|error| panic!("{ty}: {error}"));
         }
     }
@@ -507,7 +507,7 @@ impl Storage for Journal {
 fn a_crash_leaves_all_of_the_change_or_nothing() {
     let journal = Journal::default();
     let db = Database::create_in(Box::new(journal.clone())).unwrap();
-    db.change(|w| {
+    db.change_alone(|w| {
         w.set_history(Some(History { days: None }))?;
         w.create_collection("items", vec![field("text", "string")])?;
         let item = object(json!({ "text": "x".repeat(500) }));
@@ -520,7 +520,7 @@ fn a_crash_leaves_all_of_the_change_or_nothing() {
         state.0.clone()
     };
     let fill = object(json!({ "a": 7 }));
-    db.change(|w| w.add_fields("items", vec![field("a", "int").indexed()], &fill)).unwrap();
+    db.change_alone(|w| w.add_fields("items", vec![field("a", "int").indexed()], &fill)).unwrap();
     let writes = std::mem::take(&mut journal.0.lock().unwrap().1);
     assert!(writes.len() > 1);
 
