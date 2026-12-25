@@ -40,14 +40,14 @@ pub(super) fn scan(id: u64) -> Json {
 }
 
 /// What the page shows for a file.
-fn value(name: &str, kind: &str, content: &[u8]) -> Json {
+pub(super) fn value(name: &str, kind: &str, content: &[u8]) -> Json {
     let hash = lobster_core::File::new("a", None, content).unwrap().sha256_text();
     json!({ "name": name, "type": kind, "size": content.len(), "sha256": hash })
 }
 
 impl Web {
     /// Sends the first line of a change and the content, as the page does.
-    async fn change_file(&self, person: &Person, job: &Json, content: &[u8]) -> Answer {
+    pub(super) async fn change_file(&self, person: &Person, job: &Json, content: &[u8]) -> Answer {
         let body = [format!("{job}\n").as_bytes(), content].concat();
         let head = format!("Origin: {}\r\n{}", self.origin(), person.head());
         let whole = request("POST", "/api/file-change", &self.host(), &head, "");
@@ -72,7 +72,7 @@ impl Web {
         self.call(person, "/api/file", &json!({ "as": form, "place": place })).await
     }
 
-    async fn scan_of(&self, person: &Person, id: u64) -> Json {
+    pub(super) async fn scan_of(&self, person: &Person, id: u64) -> Json {
         self.rows(person, &format!("papers | where id = {id} | select scan")).await[0][0].clone()
     }
 }
@@ -346,6 +346,31 @@ async fn a_normal_write_changes_no_file() {
     let update =
         json!({ "op": "update", "collection": "papers", "id": "1", "record": { "title": null } });
     assert_eq!(write(json!([update])).await, (200, 200));
+    assert_eq!(web.scan_of(&anna, 1).await, now);
+}
+
+/// WEB-21, WEB-24: an empty cell would remove a file that the person of the import never saw. The rule
+/// holds for the check and for the save, because a program can send a save without a check.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_changes_no_file_of_an_old_record() {
+    let (web, anna) = start().await;
+    assert_eq!(web.put(&anna, &scan(1), "a.txt", b"one").await.status, 200);
+    let now = web.scan_of(&anna, 1).await;
+    let recipe = Some("into papers\nupdate by id");
+    // The record 3 has no file, and the rule is the same for it.
+    for file in ["id,scan\n1,\n", "id,title,scan\n1,new,\n", "id,scan\n3,\n"] {
+        for act in ["check", "save"] {
+            let answer = web.import(&anna, act, recipe, file).await;
+            assert_eq!(answer.status, 422, "{act} {file}: {}", answer.body);
+            assert!(answer.body.contains("files in 'scan' of old records"), "{}", answer.body);
+        }
+    }
+    let title = "papers | where id = 1 | select title";
+    assert_eq!(web.rows(&anna, title).await, json!([["open"]]));
+    // Without the column, the same import works, and the file stays.
+    let answer = web.import(&anna, "save", recipe, "id,title\n1,new\n").await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(web.rows(&anna, title).await, json!([["new"]]));
     assert_eq!(web.scan_of(&anna, 1).await, now);
 }
 

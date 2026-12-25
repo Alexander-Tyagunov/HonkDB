@@ -48,6 +48,8 @@ New in the commands:
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
 - A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
+- When two people change the file of a record at the same moment, only one change is saved, and the other person gets a message.
+  The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
 
@@ -63,6 +65,8 @@ New in LobsterQuery:
 
 Corrected:
 
+- An import with `update by` in the command and the app refuses an empty cell that would remove the file of a record. Before, it removed the file without
+  a warning. A cell with a file still replaces the earlier one.
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
   could refuse an unchanged value, and the server refused the largest float in the form of its own answers.
 - A number in a `json` field keeps all its digits and its form, in `/v1/write`, `/v1/load`, `/mcp` and `lobster mcp`. Before, a number with a fraction,

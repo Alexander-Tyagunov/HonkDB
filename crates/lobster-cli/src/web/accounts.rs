@@ -68,6 +68,7 @@ pub enum Command {
 }
 
 pub fn run(command: Command) -> Result<()> {
+    super::user::check_start()?;
     let mut out = io::stdout();
     match command {
         Command::Add { db, name, role, days, from } => {

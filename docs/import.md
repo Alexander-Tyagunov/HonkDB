@@ -86,6 +86,17 @@ The line `new fields` keeps the names for the next file. It never permits anothe
 have. When a role can use the collection, the command also asks about the roles each time. In the app, write the line in the recipe. The app then shows
 the fields and the roles that can read and write them, and the import starts only after you select **Add these fields**.
 
+### A column with files
+
+With `update by`, an empty cell makes the field of the record empty. But it never removes a file: when the record has a file and its cell
+in this column is empty, the command and the app refuse the whole import and save nothing. The message has the column, the row and the
+record. Leave the column out with `drop scan`, and all files stay as they are. Or put the file into the cell, and it replaces
+the earlier one. Only a JSON file can have files in its cells: `"scan": {"name": "a.pdf", "content": "<base64>"}`.
+
+The [web app](web.md#files-and-pictures) is more strict: there, an import that changes records cannot have such a column.
+
+### The steps
+
 The steps run in their order:
 
 | Step | What it does |

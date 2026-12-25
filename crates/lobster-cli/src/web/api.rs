@@ -25,7 +25,8 @@ use super::route::{Reply, Route, Step};
 use super::sessions::{Sessions, Signed, session_value};
 use super::throttle::Throttle;
 use super::upload::{Files, receive};
-use super::upstream::{Call, Upstream};
+use super::upstream::{Call, NoAnswer, Upstream};
+use super::wanted::{Gone, wait};
 use crate::log;
 use crate::names;
 use crate::serve::held::Held;
@@ -129,7 +130,7 @@ impl App {
         let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
         let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
         // A write is done, so the page must get its result. Data must not go to an old session.
-        if call != Call::Write && !may_go() {
+        if !call.is_write() && !may_go() {
             return Err(Reply::signed_out());
         }
         if answer.status == StatusCode::OK {
@@ -143,7 +144,13 @@ impl App {
         Err(errors::of_server(&answer))
     }
 
-    async fn run(self: Arc<Self>, route: Route, from: From, body: Bytes) -> Step<Reply> {
+    async fn run(
+        self: Arc<Self>,
+        route: Route,
+        from: From,
+        body: Bytes,
+        gone: Gone,
+    ) -> Step<Reply> {
         let From { headers, signed } = &from;
         if !self.is_still_signed(headers, signed) {
             return Err(Reply::signed_out());
@@ -154,7 +161,7 @@ impl App {
             Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Schema => self.call(Call::Schema, &from, b"").await,
-            Route::Export => self.export(&from, &body).await,
+            Route::Export => self.export(&from, &body, gone).await,
             Route::Limits => {
                 Ok(Reply::json(&json!({ "file_bytes": self.file_bytes(&from).await? })))
             }
@@ -164,13 +171,17 @@ impl App {
                 query["max_rows"] = rows.min(MOST_ROWS).into();
                 self.call(Call::Query, &from, query.to_string().as_bytes()).await
             }
+            Route::Pattern => {
+                self.call(Call::Pattern, &from, object(&body)?.to_string().as_bytes()).await
+            }
             Route::History => {
                 self.call(Call::History, &from, object(&body)?.to_string().as_bytes()).await
             }
             Route::Write => {
                 let changes = allowed(&body)?;
                 self.refuse_files(&from, &changes).await?;
-                self.call(Call::Write, &from, changes.to_string().as_bytes()).await
+                let call = Call::Write { is_dry: changes["dry_run"] == true };
+                self.call(call, &from, changes.to_string().as_bytes()).await
             }
             // They do not use the account, or have another form, so they never come here.
             Route::Page(_)
@@ -242,9 +253,14 @@ pub fn defect(error: &anyhow::Error) -> Reply {
     broken(&format!("{error:#}"))
 }
 
+/// The status is the same with [`NoAnswer`]: from 500 on, the page takes a change for perhaps saved.
 pub fn no_server(error: &anyhow::Error) -> Reply {
     log::error(&format!("no answer from the database server: {error:#}"));
-    let message = "The web server cannot reach the database server. Its log has the reason.";
+    let message = if error.is::<NoAnswer>() {
+        "The answer did not arrive, so the change can be saved."
+    } else {
+        "The web server cannot reach the database server. Its log has the reason."
+    };
     Reply::error(StatusCode::BAD_GATEWAY, message)
 }
 
@@ -359,12 +375,15 @@ async fn check_and_run(
             place.is_signed_in();
             *user = Some(signed.name.clone());
             let turn = app.files.enter(&signed.name).await?;
-            let (job, file) = receive(body, LIMITS.file).await?;
+            let (_waiting, gone) = wait();
+            let upload = receive(body, LIMITS.file);
+            let (job, file) = app.while_wanted(&signed, gone, upload).await?;
             let (app, from) = (Arc::clone(app), From { headers: parts.headers, signed });
-            // Nobody may stop a save halfway.
+            // Nobody may stop a save halfway, so it has a task of its own.
+            let (_waiting, gone) = wait();
             let task = tokio::spawn(async move {
                 let _turn = turn;
-                app.import(&from, job, file).await
+                app.import(&from, job, file, gone).await
             });
             task.await.unwrap_or_else(|_| Err(broken("an import stopped")))
         }
@@ -382,9 +401,13 @@ async fn check_and_run(
             *user = Some(signed.name.clone());
             let turn = app.files.enter(&signed.name).await?;
             let from = From { headers: parts.headers, signed };
-            // The database server would refuse a larger file only after all of it arrived here.
-            let most = app.file_bytes(&from).await?;
-            let (change, file) = receive(body, most as u64).await?;
+            let (_waiting, gone) = wait();
+            let upload = async {
+                // The database server would refuse a larger file only after all of it arrived here.
+                let most = app.file_bytes(&from).await?;
+                receive(body, most as u64).await
+            };
+            let (change, file) = app.while_wanted(&from.signed, gone, upload).await?;
             let app = Arc::clone(app);
             // Nobody may stop a save halfway.
             let task = tokio::spawn(async move {
@@ -399,10 +422,12 @@ async fn check_and_run(
             place.is_signed_in();
             *user = Some(signed.name.clone());
             let body = read(app, route, body).await?;
+            let (_waiting, gone) = wait();
             let task = tokio::spawn(Arc::clone(app).run(
                 route,
                 From { headers: parts.headers, signed },
                 body,
+                gone,
             ));
             task.await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }

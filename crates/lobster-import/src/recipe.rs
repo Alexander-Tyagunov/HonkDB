@@ -19,7 +19,7 @@
 
 use std::fmt;
 
-use lobster_core::{Catalog, Database, ID, InputError, Type, Value, Writer, Zone};
+use lobster_core::{Catalog, Database, ID, InputError, Snapshot, Type, Value, Writer, Zone};
 
 use crate::error::{Error, Result};
 use crate::keys::Keys;
@@ -136,13 +136,14 @@ impl Recipe {
             return Err(Error::Stopped);
         }
         writer.sign("import", None);
-        let mut keys = Keys::read(db, self)?;
+        let before = db.read()?;
+        let mut keys = Keys::read(&before, self)?;
         let mut imported = vec![Imported::default(); self.tabs.len()];
         let mut done = 0;
         for i in self.order()? {
             let (recipe, table) = (&self.tabs[i], &mut tables[i]);
             let mut progress = |n| progress(done + n);
-            let mut tab = || recipe.fill(&mut writer, table, &mut keys, &mut progress);
+            let mut tab = || recipe.fill(&before, &mut writer, table, &mut keys, &mut progress);
             let records = tab().map_err(|source| match source {
                 Error::Stopped => Error::Stopped,
                 source if recipe.tab.is_empty() => source,
@@ -302,6 +303,7 @@ impl TabRecipe {
     /// Writes the table, and returns the number of records.
     fn fill(
         &self,
+        before: &Snapshot,
         writer: &mut Writer<'_>,
         table: &mut Source,
         keys: &mut Keys,
@@ -324,12 +326,12 @@ impl TabRecipe {
         }
         let update = match &self.update_by {
             Some(column) if column == ID && table.has_valid_ids(table.column(ID)?) => {
-                Some((ID.to_owned(), keys.known(&self.into, ID)))
+                Some((ID.to_owned(), keys.known(&self.into, ID), before))
             }
             Some(column) => {
                 let field = plan.field_mut(table, column)?.name.clone();
                 let known = keys.known(&self.into, &field);
-                Some((field, known))
+                Some((field, known, before))
             }
             None => None,
         };

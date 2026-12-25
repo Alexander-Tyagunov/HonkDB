@@ -32,7 +32,7 @@ An import is one change: it saves all records or none. These options work with `
 | `--link COLUMN=COLLECTION` | makes the column a link. With `COLLECTION.FIELD`, it has the values of that field and not ids |
 | `--choice COLUMN` | makes the column a choice of the texts in the file |
 | `--index COLUMN` | adds an index |
-| `--update-by COLUMN` | changes the records with the same value in this column, and adds the others |
+| `--update-by COLUMN` | changes the records with the same value in this column, and adds the others. An empty cell makes the field empty, but [never removes a file](import.md#a-column-with-files) |
 
 When the file has a column that the collection does not have, the command shows it and asks if it can add a field. For a script, `--add-fields` says
 yes to each new field, and `--roles-can-use` says yes when a role can use the collection. Both also work with `--yes` and `--recipe`.
