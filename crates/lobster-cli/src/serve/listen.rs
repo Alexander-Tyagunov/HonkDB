@@ -180,10 +180,12 @@ mod tests {
         SocketAddr::new(ip, port)
     }
 
-    /// A port that is free on both addresses.
-    async fn free_port() -> u16 {
-        let all = Listeners::new(at(V4, 0)).await.unwrap();
-        all.addresses().unwrap()[0].port()
+    /// Another program with a port, and this port. It keeps the port from the start, so no other test
+    /// can get it.
+    async fn other_program(ip: IpAddr) -> (TcpListener, u16) {
+        let other = TcpListener::bind(at(ip, 0)).await.unwrap();
+        let port = other.local_addr().unwrap().port();
+        (other, port)
     }
 
     #[tokio::test]
@@ -206,15 +208,13 @@ mod tests {
     #[tokio::test]
     async fn a_taken_port_on_one_address_is_an_error() {
         for taken in [V4, V6] {
-            let port = free_port().await;
-            let _other = TcpListener::bind(at(taken, port)).await.unwrap();
+            let (_other, port) = other_program(taken).await;
             for listen in [V4, V6] {
                 let error = Listeners::new(at(listen, port)).await.err().unwrap().to_string();
                 assert!(error.contains(&at(taken, port).to_string()), "{listen}: {error}");
             }
         }
-        let port = free_port().await;
-        let _other = TcpListener::bind(at(V6, port)).await.unwrap();
+        let (_other, port) = other_program(V6).await;
         let all = SocketAddr::from(([0, 0, 0, 0], port));
         assert!(Listeners::new(all).await.is_err());
     }
@@ -222,8 +222,7 @@ mod tests {
     #[tokio::test]
     async fn a_program_on_all_addresses_has_the_port_too() {
         for all in ["0.0.0.0", "::"] {
-            let port = free_port().await;
-            let _other = TcpListener::bind(at(all.parse().unwrap(), port)).await.unwrap();
+            let (_other, port) = other_program(all.parse().unwrap()).await;
             for listen in [V4, V6, "0.0.0.0".parse().unwrap()] {
                 let error = Listeners::new(at(listen, port)).await.err();
                 let error = error.unwrap_or_else(|| panic!("{all} and {listen}")).to_string();

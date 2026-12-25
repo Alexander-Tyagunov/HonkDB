@@ -4,7 +4,7 @@
 
 use lobster_core::{Database, Known, RequestKey, Result, SavedAnswer, Timestamp, Writer};
 
-use super::{Author, Change, Changes, Form, Run, at, start_of};
+use super::{Author, Change, Changes, Form, Run, at, commit, start_of};
 
 /// What happened to a write with a key.
 pub enum Once<T> {
@@ -56,25 +56,28 @@ impl Run<'_> {
 }
 
 impl Changes {
-    /// The same as [`Changes::save_as`], but the changes run only once for each key.
+    /// The same as [`Changes::save_as`], but the changes run only once for each key. `now` is the clock
+    /// for the age of the keys.
     pub fn save_once(
         self,
         db: &Database,
         author: Author,
         form: Form,
         key: RequestKey,
+        now: impl Fn() -> Timestamp + Send + 'static,
     ) -> Result<Once<String>> {
         if self.dry_run {
             return self.show(db, &author, form).map(Once::New);
         }
         let has_role = author.access.is_some();
-        db.change(move |writer| {
-            let now = Timestamp::now();
-            let run = Run::start(writer, &author, self.reason.as_deref(), form)?;
+        let is_alone = self.needs_turn();
+        commit(db, is_alone, move |writer: &mut Writer<'_>| {
+            let now = now();
+            let run = self.start(writer, &author, form)?;
             let found = find(writer, &key, now, || self.check_rights(&run, writer))?;
             Ok(match found {
                 None => {
-                    let mut saved = self.run_all(run, writer)?;
+                    let mut saved = self.count_time(|| self.run_all(run, writer))?;
                     let defaults = saved.defaults_json(writer.catalog(), form)?;
                     writer.keep_answer(&key, now, saved.answer.clone())?;
                     Once::New(saved.json(&defaults, form, has_role))

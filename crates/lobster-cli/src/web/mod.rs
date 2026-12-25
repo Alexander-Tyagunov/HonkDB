@@ -27,6 +27,7 @@ mod plot_form;
 mod ports;
 mod prompt;
 mod proofs;
+mod record_files;
 mod role_limits;
 mod route;
 mod secret;
@@ -74,7 +75,8 @@ const STOP_TIME: Duration = Duration::from_secs(10);
 const MAX_HEAD: usize = 16 << 10;
 /// The time between two looks at the certificate files and at old sessions.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
-/// For requests and answers that are in the memory at one time.
+/// For requests and answers that are in the memory at one time. The files of records have a part of the
+/// half that is left, see [`upload::Reads`].
 const MEMORY: usize = 1 << 30;
 
 #[derive(clap::Args)]
@@ -130,7 +132,7 @@ pub fn run(args: Args) -> Result<()> {
         let files = Files::new(std::env::current_exe()?);
         let (upstream, memory) = (Upstream::new(server), Memory::new(MEMORY));
         let app = App::new(site, accounts, upstream, memory, files, Clock::default());
-        serve(ports, tls, app, stop_signal()).await
+        serve(ports, tls, Arc::new(app), stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();
@@ -162,10 +164,10 @@ fn check_listen(listen: SocketAddr) -> Result<()> {
 async fn serve(
     mut ports: Ports,
     tls: Option<Tls>,
-    app: App,
+    app: Arc<App>,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
-    let (app, tls) = (Arc::new(app), tls.map(Arc::new));
+    let tls = tls.map(Arc::new);
     let scheme = if tls.is_some() { "https" } else { "http" };
     log::line(&serde_json::json!({
         "event": "start", "address": format!("{scheme}://127.0.0.1:{}", ports.port())

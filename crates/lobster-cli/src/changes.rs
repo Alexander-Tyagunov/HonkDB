@@ -1,13 +1,20 @@
 //! The list of changes that an agent or a client sends as JSON.
 
+#[path = "changes/added.rs"]
+mod added;
 #[path = "changes/exact.rs"]
 pub mod exact;
 #[path = "changes/repeat.rs"]
 mod repeat;
+#[cfg(test)]
+#[path = "changes/tests.rs"]
+mod tests;
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeSet, HashSet};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use lobster_core::{
     Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
@@ -20,6 +27,7 @@ use serde_json::{Map, Value as Json};
 
 use super::history::{Lines, difference};
 use super::values::{self, Encoder, Form, quoted};
+use added::Added;
 #[allow(unused_imports, reason = "the fuzz target does not use it")]
 pub use repeat::{Once, find};
 
@@ -33,8 +41,10 @@ pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 /// writers wait. A record counts each time. It is far more than the bytes of a request, so only many
 /// changes of large records come near it.
 pub const MAX_WORK: u64 = 128 << 20;
-/// No new change of a request starts after this time.
+/// No new change of a request starts after this time, and a change of many records stops.
 const MAX_TIME: Duration = Duration::from_secs(30);
+/// The memory for a change of the schema, an undo or a purge: its lists and the changed pages.
+pub const MAX_MEMORY: u64 = 128 << 20;
 /// The error about `"expected": null`.
 pub const NULL_EXPECTED: &str =
     "leave expected out, or give it the values that you read, but not null";
@@ -47,6 +57,8 @@ pub struct Author {
     pub is_owner: bool,
     /// The role that limits the changes to some records.
     pub access: Option<Access>,
+    /// A long change stops soon after one of these is `true`.
+    pub stops: Vec<Arc<AtomicBool>>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +73,14 @@ pub struct Changes {
     /// The JSON that these changes come from, see [`Changes::with_text`].
     #[serde(skip)]
     text: Option<Box<dyn AsRef<[u8]> + Send>>,
+    #[serde(skip)]
+    has_no_limits: bool,
+    /// See [`Changes::with_memory`].
+    #[serde(skip)]
+    max_memory: Option<u64>,
+    /// The time of the runs until now.
+    #[serde(skip)]
+    spent: Cell<Duration>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +95,17 @@ pub enum Change {
         computed: Vec<Computed>,
         #[serde(default)]
         unique_together: Vec<Vec<String>>,
+    },
+    /// Adds fields at the end of a collection that exists.
+    AddFields {
+        collection: String,
+        fields: Vec<Field>,
+        /// The values of the new fields for the records that are there. Without it, they have null.
+        #[serde(default, deserialize_with = "filled")]
+        fill: Map<String, Json>,
+        /// The yes of the person: each role that can use the collection can use the fields too.
+        #[serde(default)]
+        roles_can_use: bool,
     },
     CreateIndex {
         collection: String,
@@ -195,6 +226,14 @@ fn not_null<'de, D: Deserializer<'de>>(
     values.map(Some).ok_or_else(|| D::Error::custom(NULL_EXPECTED))
 }
 
+/// Reads `fill` when it is there. A client that sends `null` wanted to fill the fields with something.
+fn filled<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Map<String, Json>, D::Error> {
+    let values = Option::deserialize(from)?;
+    values.ok_or_else(|| {
+        D::Error::custom("leave fill out, or give it the values for the records, but not null")
+    })
+}
+
 /// What the writes added.
 #[derive(Default)]
 pub struct Saved {
@@ -207,6 +246,8 @@ pub struct Saved {
     /// For each new record that got default values or a number: its collection, its id and these.
     defaults: Vec<(String, u64, FullRecord)>,
     triggers: Vec<TriggerRun>,
+    /// The new fields of collections that were there before.
+    added: Vec<Added>,
 }
 
 fn insert(
@@ -254,6 +295,16 @@ pub fn is_old(error: &Error) -> bool {
     matches!(error, Error::Input(input) if input.code == ErrorCode::RecordChanged)
 }
 
+/// The result of a change of a record that has other values than the client read. Only a missing right
+/// is more important. The caller must save nothing.
+pub fn refuse_old<T>(result: Result<T>) -> Result<T> {
+    if result.as_ref().is_err_and(is_refusal) {
+        return result;
+    }
+    let error = InputError::new("the record has other values now");
+    Err(error.code(ErrorCode::RecordChanged).hint("read the record again").into())
+}
+
 /// Returns `true` when the client has no right to do this, or the disk failed.
 fn is_refusal(error: &Error) -> bool {
     use ErrorCode::{NotAllowed, RecordNotFound, UnknownName};
@@ -263,6 +314,16 @@ fn is_refusal(error: &Error) -> bool {
         }
         _ => true,
     }
+}
+
+/// Saves changes. The ones that can be slow do not share their commit, so a neighbour that fails does
+/// not make them run again.
+fn commit<T: Send + 'static>(
+    db: &Database,
+    is_alone: bool,
+    save: impl FnMut(&mut Writer<'_>) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    if is_alone { db.change_alone(save) } else { db.change(save) }
 }
 
 fn runs_json(runs: &[TriggerRun], form: Form) -> String {
@@ -300,6 +361,11 @@ impl Saved {
         // A trigger can touch hidden records.
         if !self.triggers.is_empty() && !has_role {
             json.push_str(&format!(r#","triggers":{}"#, runs_json(&self.triggers, form)));
+        }
+        let added = added::members(&self.added, false, false);
+        if let Some(added) = added.strip_suffix(',') {
+            json.push(',');
+            json.push_str(added);
         }
         json.push('}');
         json
@@ -427,6 +493,28 @@ impl Changes {
         self
     }
 
+    /// Lets the changes read and write any number of records, for as long as they need. It is only for
+    /// the owner at the computer of the file, because all other writers wait.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn without_limits(mut self) -> Self {
+        self.has_no_limits = true;
+        self
+    }
+
+    /// Sets the most memory for a change of the schema, an undo or a purge. Without it, this is
+    /// [`MAX_MEMORY`].
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn with_memory(mut self, bytes: u64) -> Self {
+        self.max_memory = Some(bytes);
+        self
+    }
+
+    /// Returns `true` when one of the changes can read or write all records of a collection. A client
+    /// can run only one such request at a time, and it has a commit of its own.
+    pub fn needs_turn(&self) -> bool {
+        self.changes.iter().any(|change| !change.is_for_records())
+    }
+
     /// Returns `true` when the changes need no place for new data.
     #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn only_remove(&self) -> bool {
@@ -461,12 +549,43 @@ impl Changes {
             return self.show(db, &author, form);
         }
         let has_role = author.access.is_some();
-        let (saved, defaults) = db.change(move |writer| {
-            let mut saved = self.apply(writer, &author, form)?;
+        let is_alone = self.needs_turn();
+        let save = move |writer: &mut Writer<'_>| {
+            let mut saved = self.count_time(|| self.apply(writer, &author, form))?;
             let defaults = saved.defaults_json(writer.catalog(), form)?;
             Ok((saved, defaults))
-        })?;
+        };
+        let (saved, defaults) = commit(db, is_alone, save)?;
         Ok(saved.json(&defaults, form, has_role))
+    }
+
+    /// Adds the time of one run. The changes of others in the same commit can make this one run again,
+    /// and all its runs together have one limit. The time of the others does not count here.
+    fn count_time<T>(&self, run: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let result = run();
+        self.spent.set(self.spent.get().saturating_add(start.elapsed()));
+        result
+    }
+
+    /// Starts a run with the limits of these changes.
+    fn start<'a>(
+        &self,
+        writer: &mut Writer<'_>,
+        author: &'a Author,
+        form: Form,
+    ) -> Result<Run<'a>> {
+        let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
+        run.is_dry = self.dry_run;
+        if self.has_no_limits {
+            writer.limit_work(u64::MAX, None);
+            return Ok(run);
+        }
+        writer.limit_time(self.spent.get(), MAX_TIME);
+        if self.needs_turn() {
+            writer.limit_memory(self.max_memory.unwrap_or(MAX_MEMORY));
+        }
+        Ok(run)
     }
 
     /// Returns each record before and after the changes, and saves nothing.
@@ -484,6 +603,8 @@ impl Changes {
             let mut lines = Lines::within(form.max);
             let mut encoder = Encoder::new(writer.catalog(), form);
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
+                // An undo can touch very many records.
+                writer.check_stop()?;
                 // A new collection has no earlier state.
                 let is_old = before.catalog().collection(collection).is_ok();
                 let old = if is_old { before.full_record(collection, *id)? } else { None };
@@ -508,13 +629,13 @@ impl Changes {
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             let types = encoder.types();
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{records}"#))
+            let added = added::members(&saved.added, true, author.is_owner);
+            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{added}{records}"#))
         })
     }
 
     fn apply(&self, writer: &mut Writer<'_>, author: &Author, form: Form) -> Result<Saved> {
-        let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
-        run.is_dry = self.dry_run;
+        let run = self.start(writer, author, form)?;
         self.run_all(run, writer)
     }
 
@@ -575,6 +696,7 @@ impl<'a> Run<'a> {
         }
         writer.limit_triggers(TRIGGER_TIME);
         writer.limit_work(MAX_WORK, Some(MAX_TIME));
+        writer.stop_when(&author.stops);
         Ok(Self { author, form, is_dry: false, saved: Saved::default(), has_begun: false })
     }
 
@@ -621,7 +743,8 @@ impl<'a> Run<'a> {
         own: &[String],
         texts: &JsonTexts,
     ) -> Result<Option<u64>> {
-        // The first change always runs, because nobody can split it.
+        // The first change always starts, because nobody can split it. A change of the schema and an
+        // undo look at the limits themselves, for each record.
         if std::mem::replace(&mut self.has_begun, true) {
             writer.check_work().map_err(|error| at(error, i))?;
         }
@@ -657,6 +780,9 @@ impl<'a> Run<'a> {
             Change::SetTriggers { collection, triggers } => {
                 writer.set_triggers(collection, triggers.clone())
             }
+            Change::AddFields { collection, fields, fill, roles_can_use } => writer
+                .add_fields(collection, fields.clone(), fill)
+                .map(|fields| saved.added.push(Added::new(i, fields, *roles_can_use))),
             Change::CreateIndex { collection, field } => writer.create_index(collection, field),
             Change::SetRules {
                 collection,
@@ -709,18 +835,20 @@ impl<'a> Run<'a> {
                 Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
             }
         };
-        // Only a missing right is more important than old values. The caller saves nothing.
-        if !is_current && !result.as_ref().is_err_and(is_refusal) {
-            let error = InputError::new("the record has other values now");
-            let error = error.code(ErrorCode::RecordChanged).hint("read the record again");
-            return Err(at(error.into(), i));
-        }
+        let result = if is_current { result } else { refuse_old(result) };
         result.map_err(|error| at(error, i))?;
         Ok(new)
     }
 
     pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {
-        let Self { author, mut saved, .. } = self;
+        let Self { author, mut saved, is_dry, .. } = self;
+        for added in &mut saved.added {
+            let i = added.change;
+            added.find_roles(writer).map_err(|error| at(error, i))?;
+            if !is_dry {
+                added.check_yes(author.is_owner).map_err(|error| at(error, i))?;
+            }
+        }
         if author.access.is_none() && !saved.only_counts {
             // They name records that a role can hide.
             saved.triggers = writer.trigger_runs().to_vec();

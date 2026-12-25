@@ -7,11 +7,11 @@ use super::*;
 
 impl Web {
     /// Sends the head and one byte of the body, waits for `meanwhile`, and sends the rest.
-    async fn slowly(
+    pub(super) async fn slowly(
         &self,
         person: &Person,
         path: &str,
-        body: &Json,
+        body: &impl ToString,
         meanwhile: impl Future<Output = ()>,
     ) -> Answer {
         let origin = self.origin();

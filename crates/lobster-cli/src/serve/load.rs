@@ -6,13 +6,14 @@ use std::time::Duration;
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
 use lobster_core::{
-    Check, Computed, Field, InputError, JsonTexts, RequestKey, SavedAnswer, Timestamp, Writer,
+    Check, Computed, Field, InputError, JsonTexts, RequestKey, SavedAnswer, Writer,
 };
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tokio::time::{Instant, timeout_at};
 
 use super::api::App;
+use super::clock::Clock;
 use super::errors::{self, Code, parse};
 use super::labels::{Count, IN_JUMPS, Labels, MAX_LABELS};
 use super::limits::{Kind, Load, Place, SMALL_RESPONSE, User, open_size};
@@ -249,8 +250,9 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
         return Err(Reply::error(Code::DISK_FULL, reason));
     }
     let mut found = Found { labels: Labels::new(lines.count), ..Found::default() };
-    let mut run =
-        |writer: &mut Writer<'_>| run_all(lines, head, author, key.as_ref(), writer, &mut found);
+    let mut run = |writer: &mut Writer<'_>| {
+        run_all(lines, head, author, key.as_ref(), &app.clock, writer, &mut found)
+    };
     let saved = if head.dry_run {
         app.db.dry_run_as(author.access.as_ref(), |_, writer| run(writer))
     } else {
@@ -304,6 +306,7 @@ fn run_all(
     head: &Head,
     author: &Author,
     key: Option<&RequestKey>,
+    clock: &Clock,
     writer: &mut Writer<'_>,
     found: &mut Found,
 ) -> lobster_core::Result<Once<SavedAnswer>> {
@@ -333,7 +336,7 @@ fn run_all(
     }
     // As in `/v1/write`, the rights and the formats of all comparisons come first.
     let compared = || lines.changes().filter(|(_, line)| has_expected(line));
-    let now = Timestamp::now();
+    let now = clock.now();
     if let Some(key) = key {
         let found = changes::find(writer, key, now, || {
             let mut in_order = compared().chain(lines.changes());

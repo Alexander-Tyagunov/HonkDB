@@ -97,6 +97,13 @@ pub(crate) struct Ready {
     rule: Rule,
 }
 
+impl Ready {
+    /// Returns `true` when an action adds a record to the collection and gives no value to the field.
+    pub(crate) fn inserts_without(&self, collection: &str, field: &str) -> bool {
+        self.rule.actions.iter().any(|action| action.inserts_without(collection, field))
+    }
+}
+
 impl Triggers {
     pub(crate) fn is_running(&self) -> bool {
         !self.running.is_empty()

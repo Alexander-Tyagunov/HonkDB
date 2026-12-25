@@ -9,6 +9,7 @@ use lobster_store::Direction;
 
 use crate::database::{SCHEMA_TREE, Snapshot, damaged_schema, decode_u64};
 use crate::error::{InputError, cut};
+use crate::fill::key_cost;
 use crate::record::Reader;
 use crate::writer::Writer;
 use crate::{Collection, Date, Field, Result, Type, Value, keys};
@@ -219,6 +220,8 @@ impl Writer<'_> {
         let tree = self.txn.tree(SCHEMA_TREE)?;
         let mut range = tree.range(&start, end.as_deref(), Direction::Forward)?;
         while let Some(entry) = range.next_entry()? {
+            self.change.work.step(entry.key().len())?;
+            self.hold(key_cost(entry.key()))?;
             old.push(entry.key().to_vec());
         }
         for key in old {
@@ -238,9 +241,13 @@ impl Writer<'_> {
         let mut range = records.range(&[], None, Direction::Forward)?;
         while let Some(entry) = range.next_entry()? {
             let bytes = entry.value()?;
+            self.change.work.step(bytes.len())?;
             if let Value::Str(text) = Reader::new(&bytes, 0).nth(f)?
                 && let Some((period, number)) = template.read(&text)
             {
+                if !highest.contains_key(&period) {
+                    self.hold(key_cost(period.as_bytes()))?;
+                }
                 let last = highest.entry(period).or_insert(0);
                 *last = number.max(*last);
             }

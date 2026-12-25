@@ -172,7 +172,10 @@ impl App {
         if !self.is_still_signed(&from.headers, &from.signed) {
             return Err(Reply::signed_out());
         }
-        Ok(Reply { held: Some(built.held), ..Reply::new(StatusCode::OK, JSON, built.body) })
+        Ok(Reply {
+            held: Some(Box::new((built.held, None))),
+            ..Reply::new(StatusCode::OK, JSON, built.body)
+        })
     }
 
     async fn draw(&self, from: &From, reading: &Reading, job: Draw) -> Step<Drawing> {
@@ -277,7 +280,7 @@ impl App {
             return Err(broken("an answer has no place in the memory"));
         };
         let rows = move || open::<Rows>(&body)?.result(zone).map_err(|error| defect(&error));
-        reading.open(held, rows).await?
+        reading.open(held.0, rows).await?
     }
 
     /// The same request as `/api/query`, with the answer for this program.

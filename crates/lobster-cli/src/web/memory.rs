@@ -1,5 +1,6 @@
 //! The memory for requests and answers that are on their way.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -43,6 +44,11 @@ impl Memory {
         Self { requests: Pool::new(bytes / 64), answers: Pool::new(bytes / 4) }
     }
 
+    /// Only for the answers with files of records.
+    pub fn of_files(bytes: usize) -> Self {
+        Self { requests: Pool::new(0), answers: Pool::new(bytes) }
+    }
+
     pub async fn request(&self, bytes: usize) -> Option<OwnedSemaphorePermit> {
         self.requests.take(bytes).await
     }
@@ -54,6 +60,16 @@ impl Memory {
     /// For an answer that needs `more` bytes for the work on it.
     pub fn room(&self, more: usize) -> Room<'_> {
         Room { memory: self, more }
+    }
+}
+
+/// The error for an answer that got no place.
+#[derive(Debug)]
+pub struct Full;
+
+impl fmt::Display for Full {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the web server is busy")
     }
 }
 

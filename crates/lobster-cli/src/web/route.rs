@@ -3,10 +3,9 @@
 use hyper::body::Bytes;
 use hyper::header::HeaderValue;
 use hyper::{Method, StatusCode};
-use tokio::sync::OwnedSemaphorePermit;
 
 use super::api::JSON;
-use super::content::Download;
+use super::content::{Download, Hold};
 use super::pages::Page;
 
 #[derive(Clone, Copy)]
@@ -35,10 +34,16 @@ pub enum Route {
     Export,
     /// A plot that is ready to draw, or the files of a chart.
     Plot,
+    /// The file of a record, as a picture or for a download.
+    File,
+    /// Saves, replaces or removes the file of a record.
+    FileChange,
+    /// The most bytes of a new file.
+    Limits,
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 15] = [
+pub const API: [(&str, Route); 18] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -54,6 +59,9 @@ pub const API: [(&str, Route); 15] = [
     ("/api/import", Route::Import),
     ("/api/export", Route::Export),
     ("/api/plot", Route::Plot),
+    ("/api/file", Route::File),
+    ("/api/file-change", Route::FileChange),
+    ("/api/limits", Route::Limits),
 ];
 
 impl Route {
@@ -84,12 +92,15 @@ impl Route {
             Self::Import => "import",
             Self::Export => "export",
             Self::Plot => "plot",
+            Self::File => "file",
+            Self::FileChange => "file_change",
+            Self::Limits => "limits",
         }
     }
 
     /// The type of the body.
     pub fn accepts(self) -> &'static str {
-        if let Self::Import = self { "application/octet-stream" } else { JSON }
+        if let Self::Import | Self::FileChange = self { "application/octet-stream" } else { JSON }
     }
 
     /// The most bytes of a request.
@@ -114,9 +125,11 @@ pub struct Reply {
     pub tag: Option<&'static str>,
     /// The browser removes all that it stored for this address: keys and service workers.
     pub clears: bool,
-    pub held: Option<OwnedSemaphorePermit>,
+    pub held: Option<Hold>,
     /// This goes out in place of the body.
     pub file: Option<Box<Download>>,
+    /// A browser never shows it as a page. A `file` always has this protection.
+    pub is_attachment: bool,
 }
 
 impl Reply {
@@ -132,6 +145,7 @@ impl Reply {
             clears: false,
             held: None,
             file: None,
+            is_attachment: false,
         }
     }
 

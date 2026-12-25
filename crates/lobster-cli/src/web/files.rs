@@ -136,7 +136,7 @@ pub struct ComputedPart {
 pub struct FieldPart {
     pub name: String,
     #[serde(rename = "type")]
-    ty: String,
+    pub ty: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choices: Option<Vec<String>>,
     #[serde(default)]
@@ -151,6 +151,13 @@ pub struct FieldPart {
     default_expression: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     auto: Option<String>,
+}
+
+impl Part {
+    /// The names of the fields that have files.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.fields.iter().filter(|field| field.ty == "file").map(|field| field.name.as_str())
+    }
 }
 
 impl Schema {
