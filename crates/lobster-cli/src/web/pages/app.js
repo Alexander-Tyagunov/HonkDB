@@ -259,10 +259,18 @@ function showSignIn(message = "") {
     event.preventDefault();
     button.disabled = true;
     error.textContent = "";
+    let isIn = false;
     try {
       await signIn(name.value, password.value);
+      isIn = true;
       await showHome();
     } catch (failure) {
+      // The sign-in worked, here or in another tab. Only the server knows which session the browser has now.
+      if (isIn || failure.code === REPLACED) {
+        password.value = "";
+        await start("", "Your session ended. Sign in again.");
+        return;
+      }
       error.textContent = reason(failure);
       button.disabled = false;
     } finally {
@@ -325,8 +333,9 @@ function reason({ status, message }) {
 }
 
 /** Goes on with the session of this browser, or asks for a sign-in. `ended` is the message after a
- * session whose time is over. Only then, the same account can come back to its place. */
-async function start(ended = "") {
+ * session whose time is over. Only then, the same account can come back to its place. `message` is the text
+ * above the sign-in when there is no session. */
+async function start(ended = "", message = ended) {
   try {
     if (!canSignIn()) {
       const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
@@ -338,11 +347,11 @@ async function start(ended = "") {
     } else {
       if (!ended) earlier = null;
       await (ended ? endAll(true) : reset());
-      showSignIn(ended);
+      showSignIn(message);
     }
   } catch (failure) {
     // Somebody signed in while this page asked, so it goes on with the new session.
-    if (failure.code === REPLACED) return start(ended);
+    if (failure.code === REPLACED) return start(ended, message);
     // The session can still be good when only the database server does not answer.
     if (failure.status >= 429) return askAgain(`${ended} ${reason(failure)}`.trim());
     earlier = null;

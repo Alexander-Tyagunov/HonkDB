@@ -40,6 +40,8 @@ let current = new AbortController();
 const replaced = new WeakSet();
 /** The sign-in of this page that is under way: true when it succeeds. */
 let entering = null;
+/** Another tab reported a sign-in or an end during the sign-in of this page. */
+let inDoubt = false;
 /** When the page sent the last request that confirmed this session, or null without data on the page. */
 let known = null;
 /** The same for the last request that the server counts as a use. */
@@ -297,9 +299,15 @@ tabs.onmessage = ({ data }) => {
 function makeWay(kind) {
   // During a sign-out, the page has no data, and still needs its key and the name of its session.
   if (isEnding) return;
-  hide();
-  stopSession(kind === "started");
-  proof = own = "";
+  // The message can be about the session before this sign-in. The page has no data yet, and asks the
+  // server before it goes on.
+  if (entering) {
+    inDoubt = true;
+  } else {
+    hide();
+    stopSession(kind === "started");
+    proof = own = "";
+  }
   dispatchEvent(new CustomEvent("lobster-other-tab", { detail: kind }));
 }
 
@@ -548,14 +556,18 @@ export function signIn(name, password) {
 async function enter(name, password) {
   stopSession(true);
   own = "";
+  inDoubt = false;
   const session = current.signal;
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
   await store(pair.privateKey);
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const asked = clocks();
   const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof", undefined, session);
-  // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.
-  await store(pair.privateKey);
+  do {
+    if (inDoubt) await checkNew(answer.session, session);
+    // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.
+    await store(pair.privateKey);
+  } while (inDoubt);
   checkOpen(session);
   kept = pair.privateKey;
   proof = answer.proof;
@@ -564,6 +576,25 @@ async function enter(name, password) {
   // The cookie of another person can be new now, so no tab may go on with the data of the last one.
   tabs.postMessage("started");
   return answer.name;
+}
+
+/** Throws when the browser does not have the new session `named` any more. This comes before the page stores
+ * its key again, because the place can have the key of another person now. */
+async function checkNew(named, session) {
+  inDoubt = false;
+  let answer;
+  try {
+    answer = await readNamed("/api/challenge", {}, "challenge", undefined, session);
+  } catch (error) {
+    if (session.aborted) throw error;
+    if (error.status === 401) throw new Failure(401, { error: { message: "Your session ended. Sign in again." } });
+    // Without an answer, the next request of the page decides. It also names the session.
+    if (isLost || error.status === undefined) throw error;
+    return;
+  }
+  if (answer.session === named) return;
+  stopSession(true);
+  checkOpen(session);
 }
 
 /**
