@@ -2,8 +2,10 @@
 
 use std::future::poll_fn;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 
+use super::added::Mock;
 use super::*;
 
 /// Lets a request go on until it waits. Returns `false` when it has its answer.
@@ -102,4 +104,29 @@ async fn two_frames_read_at_one_time_and_the_others_wait_in_a_row() {
     assert!(last.await.is_ok());
     drop(held);
     assert!(ask(2).await.is_ok(), "a frame whose reader left can read later");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_reading_shows_its_result_and_does_not_run_again() {
+    let mut frames = Frames::start().await;
+    // Numbers of a role with a condition get old in a few seconds here.
+    frames.set_role("read orders");
+    let mock = Mock::start(&mut frames, |_, _| {});
+    let frame = frames.publish("long", &prepared("Orders", &bars())).await;
+    mock.queries();
+    let (clock, is_over) = (Arc::clone(&frames.app.results.clock), AtomicBool::new(false));
+    mock.set(move |path, _| {
+        if path == "/v1/query" && !is_over.swap(true, Ordering::SeqCst) {
+            clock.go(Duration::from_secs(90));
+        }
+    });
+    let session = frames.open(&frame).await;
+    let first = frames.data(&frame.id, &session).await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert!(!mock.queries().is_empty());
+    let number = first.json()["result"].clone();
+    assert_eq!(frames.check_result(&frame.id, &session, &number).await.status, 200);
+    let again = frames.data(&frame.id, &session).await;
+    assert_eq!((again.status, &again.json()["result"]), (200, &number));
+    assert!(mock.queries().is_empty(), "the stored result is good");
 }

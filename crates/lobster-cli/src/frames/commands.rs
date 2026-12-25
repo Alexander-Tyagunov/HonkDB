@@ -256,10 +256,10 @@ fn read(
 ) -> Result<(Told, Finished, Kept)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let reading = Reading::new(&Arc::new(Builds::new()), &Arc::new(Memory::new(super::MEMORY)));
-    let reader = Reader::new(socket, token, reading, Box::new(|| true))?;
+    let reader = Reader::new(socket, token, reading, Box::new(|| true), Arc::default())?;
     let work = async {
         let told = reader.rights().await?;
-        let (finished, kept) =
+        let (finished, kept, _) =
             Finished::read(&reader, &told, title, shows, kept, is_rounded).await?;
         // The owner learns here that the answers would be too large, and not from an empty frame.
         finished.store()?;

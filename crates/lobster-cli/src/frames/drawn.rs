@@ -10,6 +10,7 @@ use lobster_plot::{
 };
 use serde_json::json;
 
+use super::clock::Moment;
 use super::kept::Kept;
 use super::prepared::{Shows, check_axes, layout};
 use super::reader::{Reader, Told, Trouble};
@@ -47,6 +48,7 @@ fn trouble(failed: Failed<Trouble>) -> Trouble {
 impl Finished {
     /// Reads the data between two equal looks at the schema. `told` is the first one, from directly
     /// before. `kept` comes from the published frame. A new frame has none, and gets it from here.
+    /// The moment is the start of the second look, so the rights of the token were good then.
     pub async fn read(
         reader: &Reader,
         told: &Told,
@@ -54,7 +56,7 @@ impl Finished {
         shows: &Shows,
         kept: Option<&Kept>,
         is_rounded: bool,
-    ) -> Result<(Self, Kept), Trouble> {
+    ) -> Result<(Self, Kept, Moment), Trouble> {
         let names = kept.map(|kept| &kept.names);
         let mut own = match kept {
             Some(kept) => {
@@ -71,12 +73,13 @@ impl Finished {
 
         // The rows are gone, so nothing needs their place during this request.
         reader.pause();
+        let checked = reader.now();
         let after = reader.rights().await?;
         own.check(shows, &after).map_err(Trouble::Refused)?;
         if after.version != told.version || after.rights != told.rights {
             return Err(Trouble::Later(anyhow!("the structure of the database changed just now")));
         }
-        Ok((finished, own))
+        Ok((finished, own, checked))
     }
 
     /// `kept` takes the place of the collection or of the query text of the frame, see

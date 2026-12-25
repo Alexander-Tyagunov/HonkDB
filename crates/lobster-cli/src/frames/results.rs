@@ -161,12 +161,12 @@ pub struct Results {
     last: AtomicU64,
     /// The places for readings. Who waits longest gets the next one.
     pub(super) places: Arc<Semaphore>,
-    pub(super) clock: Clock,
+    pub(super) clock: Arc<Clock>,
 }
 
 impl Results {
     pub fn new(folder: Folder, memory: Arc<Memory>, builds: Arc<Builds>) -> Self {
-        let (slots, last, clock) = (Mutex::default(), AtomicU64::new(0), Clock::default());
+        let (slots, last, clock) = (Mutex::default(), AtomicU64::new(0), Arc::default());
         let places = Arc::new(Semaphore::new(READINGS));
         Self { folder, memory, builds, slots, last, places, clock }
     }
@@ -231,19 +231,20 @@ impl Results {
             return Err(Nothing::Refused);
         }
         match read {
-            Ok((_, drawn)) if stored + drawn.size() > MOST_BYTES => {
+            Ok((_, drawn, _)) if stored + drawn.size() > MOST_BYTES => {
                 log::error("the results of all frames need too much memory");
                 state.pause.fail(definition.version, Nothing::Later, now);
                 Err(Nothing::Later)
             }
-            Ok((told, drawn)) => {
+            Ok((told, drawn, checked)) => {
                 let (version, schema, drawn) = (definition.version, told.version, Arc::new(drawn));
                 // Only its difference from the others counts, and not the order of other memory.
                 let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
                 let lasts = lasts(definition, told.is_filtered);
                 let next = lasts.saturating_sub(now.since(start));
                 let found = Found { drawn: Arc::clone(&drawn), number, next };
-                state.accept(version, start, &schema);
+                // A long reading has a check of the token at its end, so its result can stay.
+                state.accept(version, checked, &schema);
                 state.pause.end();
                 state.stored = Some(Stored { version, number, schema, drawn, made: start, lasts });
                 Ok(found)
@@ -268,17 +269,24 @@ impl Results {
         found.map(Ok).or_else(|| state.pause.now(version, now).map(Err))
     }
 
-    /// Checks the token, and then reads the data.
-    async fn read(&self, id: &Id, definition: &Definition) -> Result<(Told, Drawn), Trouble> {
+    /// Checks the token, and then reads the data. Returns also the start of the last check, which
+    /// comes after the last query.
+    async fn read(
+        &self,
+        id: &Id,
+        definition: &Definition,
+    ) -> Result<(Told, Drawn, Moment), Trouble> {
         let reader = self.reader(id, definition)?;
         let told = check(&reader, definition).await?;
         let Definition { title, shows, kept, is_rounded, .. } = definition;
-        let (finished, _) =
+        let (finished, _, checked) =
             Finished::read(&reader, &told, title, shows, Some(kept), *is_rounded).await?;
         // The memory for the work stays taken until it ends.
         let work = move |_held| finished.store();
         let drawn = reader.place().await?.work(work).await;
-        Ok((told, drawn.map_err(|_| Trouble::Later(anyhow!("the work on a result stopped")))??))
+        let drawn =
+            drawn.map_err(|_| Trouble::Later(anyhow!("the work on a result stopped")))??;
+        Ok((told, drawn, checked))
     }
 
     /// Nothing goes to the server for a frame that stopped or changed in the meantime.
@@ -287,7 +295,8 @@ impl Results {
         let (folder, own, version) = (self.folder.clone(), id.clone(), definition.version);
         let may_go = Box::new(move || is_version(&folder, &own, version));
         let reading = Reading::new(&self.builds, &self.memory);
-        Reader::new(&definition.socket, token, reading, may_go).map_err(Trouble::Refused)
+        let clock = Arc::clone(&self.clock);
+        Reader::new(&definition.socket, token, reading, may_go, clock).map_err(Trouble::Refused)
     }
 
     fn is_current(&self, id: &Id, definition: &Definition) -> bool {

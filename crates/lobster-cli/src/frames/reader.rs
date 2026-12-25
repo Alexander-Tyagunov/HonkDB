@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use hyper::StatusCode;
@@ -16,6 +17,7 @@ use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value as Json;
 
+use super::clock::{Clock, Moment};
 use super::kept::Formulas;
 use crate::names;
 use crate::web::builds::{Place, Reading};
@@ -83,13 +85,24 @@ pub struct Reader {
     token: ServerToken,
     reading: Reading,
     may_go: MayGo,
+    clock: Arc<Clock>,
 }
 
 impl Reader {
     /// `may_go` runs directly before each request. When it returns `false`, nothing goes out.
-    pub fn new(socket: &Path, token: ServerToken, reading: Reading, may_go: MayGo) -> Result<Self> {
+    pub fn new(
+        socket: &Path,
+        token: ServerToken,
+        reading: Reading,
+        may_go: MayGo,
+        clock: Arc<Clock>,
+    ) -> Result<Self> {
         let to = Upstream::new(Server::socket(socket.to_owned())?);
-        Ok(Self { to, token, reading, may_go })
+        Ok(Self { to, token, reading, may_go, clock })
+    }
+
+    pub fn now(&self) -> Moment {
+        self.clock.now()
     }
 
     async fn send(&self, room: Room<'_>, read: Read, body: &[u8]) -> Result<Answer, Trouble> {
