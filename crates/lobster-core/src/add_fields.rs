@@ -117,7 +117,8 @@ impl Writer<'_> {
         for field in fields {
             if let Type::Link(target) = &field.ty {
                 self.catalog.collection(target)?;
-                second_links.extend(second_link(&new, &field, target));
+                let known = self.catalog.collections[c].fields.len();
+                second_links.extend(second_link(&new, known, &field, target));
             }
             new.fields.push(field);
         }
@@ -372,12 +373,17 @@ fn check_empty(
     Err(InputError::new(error).code(ErrorCode::Required).hint(hint).into())
 }
 
-/// The new link when `collection` has exactly one other link to the target.
-fn second_link(collection: &Collection, field: &Field, target: &str) -> Option<SecondLink> {
+/// The new link when `collection` has exactly one other link to the target, and this one is among its
+/// first `known` fields. The others are new too, so no query can use them yet.
+fn second_link(
+    collection: &Collection,
+    known: usize,
+    field: &Field,
+    target: &str,
+) -> Option<SecondLink> {
     let is_link = |old: &&Field| matches!(&old.ty, Type::Link(to) if to == target);
-    let mut links = collection.fields.iter().filter(is_link);
-    let first = links.next()?;
-    if links.next().is_some() {
+    let first = collection.fields[..known].iter().find(is_link)?;
+    if collection.fields.iter().filter(is_link).count() > 1 {
         return None;
     }
     Some(SecondLink {

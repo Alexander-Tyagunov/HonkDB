@@ -274,6 +274,10 @@ fn a_second_link_is_named_and_must_not_break_a_rule() {
     assert_eq!(test.rows(&query), r#"[["Ada"]]"#);
     assert!(add(&test, "orders", &[link("third")], json!({})).unwrap().second_links.is_empty());
 
+    // Without a link before, no query with has() can stop to work.
+    let both = [field("first", "link orders"), field("latest", "link orders")];
+    assert!(add(&test, "customers", &both, json!({})).unwrap().second_links.is_empty());
+
     let test = shop("add-links-rule");
     let role = Role { name: "buyers".into(), rule: "read customers where has(orders)".into() };
     test.db.change_alone(|w| w.set_roles(vec![role.clone()])).unwrap();
