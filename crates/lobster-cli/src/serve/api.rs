@@ -413,7 +413,8 @@ impl App {
             cancel: Some(Arc::clone(&client.cancel)),
             max_rows: args.max_rows.or(rows).unwrap_or(usize::MAX).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
-            timeout: Some(self.limits.query_time.saturating_sub(start.elapsed())),
+            timeout: Some(self.limits.query_time),
+            started: Some(start),
             can_read_history: client.role >= Role::Write,
         };
         Ok((view, args.query, options))

@@ -120,7 +120,8 @@ impl App {
                         cancel: Some(cancel),
                         max_rows: usize::MAX,
                         max_memory: app.limits.query_memory / 2,
-                        timeout: Some(TIME.saturating_sub(start.elapsed())),
+                        timeout: Some(TIME),
+                        started: Some(start),
                         ..options
                     };
                     app.write_lines(sink, |sink| view.query_into(&text, &options, sink).map(drop));

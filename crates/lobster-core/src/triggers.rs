@@ -231,7 +231,7 @@ impl Writer<'_> {
     ) -> Result<()> {
         let (id, old, new) = written;
         let event = rule.event(&self.catalog.collections[c], id, old, new);
-        let end = Deadline::within(Some(self.time_left()?));
+        let end = self.deadline()?;
         if !rule.applies(&self.catalog, event, end)? {
             return Ok(());
         }
@@ -300,8 +300,10 @@ impl Writer<'_> {
                 // The changes of an index wait in memory, and the search must see them.
                 self.write_indexes(*read)?;
             }
+            let (started, limit) = self.time()?;
             let options = QueryOptions {
-                timeout: Some(self.time_left()?),
+                timeout: Some(limit),
+                started: Some(started),
                 max_memory: MAX_MEMORY,
                 ..QueryOptions::default()
             };
@@ -340,7 +342,7 @@ impl Writer<'_> {
                     }
                     self.count_write()?;
                     let record = self.load(c, id)?;
-                    let end = Deadline::within(Some(self.time_left()?));
+                    let end = self.deadline()?;
                     let fields = &self.catalog.collections[c].fields;
                     let new = set.of(id, &record, fields, end)?;
                     self.update(&name, id, &new)?;
@@ -364,7 +366,7 @@ impl Writer<'_> {
 
     /// Counts one write of a trigger before it happens.
     fn count_write(&mut self) -> Result<()> {
-        self.time_left()?;
+        self.time()?;
         let most = self.limits().0;
         let state = &mut self.change.triggers;
         state.changed += 1;
@@ -394,18 +396,26 @@ impl Writer<'_> {
         }
     }
 
-    fn time_left(&self) -> Result<Duration> {
+    fn deadline(&self) -> Result<Deadline> {
+        let (started, limit) = self.time()?;
+        Ok(Deadline::since(started, Some(limit)))
+    }
+
+    /// A start and a limit that end with the time of the triggers. An error names this limit and not
+    /// the time that was left.
+    fn time(&self) -> Result<(Instant, Duration)> {
         let state = &self.change.triggers;
         let elapsed = state.started.map_or(Duration::ZERO, |started| started.elapsed());
-        let left = self.limits().1.checked_sub(elapsed);
-        let left = match state.limit {
-            Some(limit) => left.min(limit.checked_sub(state.used + elapsed)),
-            None => left,
-        };
-        left.filter(|left| !left.is_zero()).ok_or_else(|| {
-            InputError::new("the triggers and actions need too much time")
+        let one = (self.limits().1, elapsed);
+        let all = state.limit.map_or(one, |limit| (limit, state.used + elapsed));
+        let left = |(limit, used): (Duration, Duration)| limit.saturating_sub(used);
+        let (limit, used) = if left(all) < left(one) { all } else { one };
+        if used >= limit {
+            return Err(InputError::new("the triggers and actions need too much time")
                 .hint("add an index for their conditions, or send fewer changes at once")
-                .into()
-        })
+                .into());
+        }
+        let now = Instant::now();
+        Ok(now.checked_sub(used).map_or((now, limit - used), |start| (start, limit)))
     }
 }

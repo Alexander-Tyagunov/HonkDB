@@ -15,8 +15,6 @@ use crate::{Catalog, Collection, Result};
 const MAX_PATTERNS: usize = 20;
 /// The most patterns in all rules of a database. Each opening and each new schema builds all of them.
 const MAX_IN_FILE: usize = 500;
-/// The end of the errors for too many patterns, also of the one for a single rule.
-const TOO_MANY: &str = " patterns";
 /// The most patterns that the rules of a change keep in memory. Each one can use 2 MiB. A role and a
 /// collection always have space.
 const MAX_IN_USE: usize = 2 * MAX_PATTERNS;
@@ -55,13 +53,9 @@ fn within(count: usize, name: &str, most: usize) -> std::result::Result<(), Inpu
     if count <= most {
         return Ok(());
     }
-    Err(InputError::new(format!("the rules of {name} can have at most {most}{TOO_MANY}"))
+    Err(InputError::new(format!("the rules of {name} can have at most {most} patterns"))
+        .by_version()
         .hint("join patterns with |, as in \"DE.*|FR.*\""))
-}
-
-/// Returns `true` when a rule or a database has more patterns than this version permits.
-pub(crate) fn has_too_many(error: &InputError) -> bool {
-    error.message.ends_with(TOO_MANY)
 }
 
 impl Collection {

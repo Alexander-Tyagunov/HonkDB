@@ -16,8 +16,8 @@ use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
 use crate::query::{self, Deadline, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
-use crate::repair::is_over_limit;
 use crate::roles::{Access, Limits};
+use crate::rule_time::RuleTime;
 use crate::seen::LastChanges;
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
@@ -149,7 +149,7 @@ impl Database {
     /// Reads the complete file and checks pages, records, indexes and links. Writers can work
     /// while it runs.
     pub fn check(&self) -> Result<CheckReport> {
-        check::run(&self.store.check()?, &self.read()?, Deadline::NONE)
+        check::run(&self.store.check()?, &self.read()?, &RuleTime::default())
     }
 
     /// Copies the last commit to a new file, and checks all of the copy. Writers can work while it
@@ -161,8 +161,8 @@ impl Database {
         self.backup_within(path, None)
     }
 
-    /// The same, but fails when the rules of the copy cannot be checked in this time, which starts
-    /// after the copy. Only slow patterns need so much. A server needs such a limit.
+    /// The same, but fails when the rules need more than this time to check the copy. The time to
+    /// copy and to read the records does not count. A server needs such a limit for slow patterns.
     pub fn backup_within(
         &self,
         path: impl AsRef<Path>,
@@ -199,7 +199,7 @@ impl Database {
             .store
             .check()
             .map_err(Error::from)
-            .and_then(|pages| check::run(&pages, &copy.read()?, Deadline::within(rules)));
+            .and_then(|pages| check::run(&pages, &copy.read()?, &RuleTime::new(rules)));
         drop(copy);
         let report = report.and_then(|report| {
             fs::rename(&partial, path)
@@ -237,11 +237,11 @@ impl Database {
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
         let valid = catalog.validate();
         if let Err(error) = &valid
-            && is_over_limit(error)
+            && error.by_version
         {
-            // Another version had a higher limit. The file is good.
-            let hint = "another version saved it, and this one has a lower limit. To see and remove \
-                        what is too much: lobster repair FILE";
+            // Another version had other limits or other patterns. The file is good.
+            let hint = "another version saved it, and this one refuses it. To see and remove what \
+                        this version refuses: lobster repair FILE";
             return Err(InputError::new(&error.message).hint(hint).into());
         }
         if valid.is_err() || catalog.version != version {

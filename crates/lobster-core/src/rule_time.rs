@@ -19,6 +19,25 @@ pub(crate) struct RuleTime {
 }
 
 impl RuleTime {
+    pub(crate) fn new(limit: Option<Duration>) -> Self {
+        Self { limit, used: Cell::default() }
+    }
+
+    /// Runs a part of the rules `of` something, which must stop at the time that it gets.
+    pub(crate) fn run<T>(&self, of: &str, work: impl FnOnce(Deadline) -> Result<T>) -> Result<T> {
+        let Self { limit: Some(limit), used } = self else { return work(Deadline::NONE) };
+        let too_slow = || {
+            InputError::new(format!("the rules of {of} need more than {limit:?}"))
+                .code(ErrorCode::QueryTimeout)
+                .hint("use simpler patterns, shorter texts or fewer changes at once")
+        };
+        let left = limit.checked_sub(used.get()).ok_or_else(too_slow)?;
+        let start = Instant::now();
+        let result = work(Deadline::within(Some(left)));
+        used.set(used.get().saturating_add(start.elapsed()));
+        result.map_err(|error| if Self::is_over(&error) { too_slow().into() } else { error })
+    }
+
     /// Returns `true` for the error of a work that had no more time.
     pub(crate) fn is_over(error: &Error) -> bool {
         matches!(error, Error::Input(error) if error.code == ErrorCode::QueryTimeout)
@@ -35,18 +54,6 @@ impl Writer<'_> {
 
     /// Runs a part of the rules, which must stop at the time that it gets.
     pub(crate) fn in_time<T>(&self, work: impl FnOnce(Deadline) -> Result<T>) -> Result<T> {
-        let RuleTime { limit: Some(limit), used } = &self.change.rule_time else {
-            return work(Deadline::NONE);
-        };
-        let too_slow = || {
-            InputError::new(format!("the rules of this change need more than {limit:?}"))
-                .code(ErrorCode::QueryTimeout)
-                .hint("use simpler patterns, shorter texts or fewer changes at once")
-        };
-        let left = limit.checked_sub(used.get()).ok_or_else(too_slow)?;
-        let start = Instant::now();
-        let result = work(Deadline::within(Some(left)));
-        used.set(used.get().saturating_add(start.elapsed()));
-        result.map_err(|error| if RuleTime::is_over(&error) { too_slow().into() } else { error })
+        self.change.rule_time.run("this change", work)
     }
 }

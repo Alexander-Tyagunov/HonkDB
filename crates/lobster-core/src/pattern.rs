@@ -73,6 +73,11 @@ impl PartialEq for Pattern {
 impl Pattern {
     /// Reads a pattern. The span of an error is a place in `text`.
     pub fn new(text: &str) -> Result<Self, InputError> {
+        // The size and the syntax depend on the version of the library.
+        Self::build(text).map_err(InputError::by_version)
+    }
+
+    fn build(text: &str) -> Result<Self, InputError> {
         if text.len() > MAX_PATTERN {
             let error = format!("a pattern can have at most {MAX_PATTERN} bytes");
             return Err(InputError::new(error));

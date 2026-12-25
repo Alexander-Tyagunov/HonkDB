@@ -40,7 +40,6 @@ pub(crate) use grant::grants;
 pub(crate) use lexer::count_patterns;
 pub(crate) use lexer::{Token, tokenize};
 pub use params::Params;
-pub(crate) use parser::TOO_DEEP;
 pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
 
@@ -57,6 +56,8 @@ pub struct QueryOptions {
     /// The query fails after this time. The default is no limit, so a program that takes queries or
     /// patterns from others must set one.
     pub timeout: Option<Duration>,
+    /// The start of that time, when some work before the query is a part of it.
+    pub started: Option<Instant>,
     /// Whether `as of` works. It shows values that are not in the database any more.
     pub can_read_history: bool,
     /// The time zone of this query. Without it, the query uses the zone of the database.
@@ -75,6 +76,7 @@ impl Default for QueryOptions {
             max_rows: usize::MAX,
             max_memory: 1 << 30,
             timeout: None,
+            started: None,
             can_read_history: true,
             zone: None,
             params: Params::default(),

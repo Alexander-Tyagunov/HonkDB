@@ -199,7 +199,8 @@ impl Server {
                 let options = QueryOptions {
                     max_rows,
                     max_memory: self.max_memory,
-                    timeout: Some(self.max_time.saturating_sub(start.elapsed())),
+                    timeout: Some(self.max_time),
+                    started: Some(start),
                     can_read_history: author.is_some(),
                     zone,
                     params: values,

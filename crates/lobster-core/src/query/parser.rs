@@ -12,7 +12,6 @@ use crate::error::InputError;
 type Result<T> = std::result::Result<T, InputError>;
 
 const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
-pub(crate) const TOO_DEEP: &str = "the expression is too deep";
 /// Deeper nesting could use all of the stack.
 const MAX_DEPTH: usize = 64;
 /// A chain such as `1 + 1 + 1` makes a tree with one level for each operator. The type check, the
@@ -282,7 +281,7 @@ impl Parser {
     }
 
     fn too_deep(&self) -> InputError {
-        InputError::new(TOO_DEEP).at(self.span())
+        InputError::new("the expression is too deep").by_version().at(self.span())
     }
 
     fn count_operator(&mut self) -> Result<()> {

@@ -38,7 +38,12 @@ impl Deadline {
 
     /// A limit past the end of the clock is no limit.
     pub(crate) fn within(limit: Option<Duration>) -> Self {
-        Self(limit.and_then(|limit| Some((Instant::now().checked_add(limit)?, limit))))
+        Self::since(Instant::now(), limit)
+    }
+
+    /// A limit for work that started earlier.
+    pub(crate) fn since(start: Instant, limit: Option<Duration>) -> Self {
+        Self(limit.and_then(|limit| Some((start.checked_add(limit)?, limit))))
     }
 
     /// Fails with [`ErrorCode::QueryTimeout`] when the time is over.
@@ -69,7 +74,8 @@ pub(super) struct Budget {
 
 impl Budget {
     pub(super) fn new(options: &QueryOptions) -> Self {
-        let deadline = Deadline::within(options.timeout);
+        let deadline =
+            Deadline::since(options.started.unwrap_or_else(Instant::now), options.timeout);
         let (max_memory, cancel) = (options.max_memory, options.cancel.clone());
         Self { memory: max_memory, max_memory, deadline, cancel, steps: 0, unwatched: 0 }
     }

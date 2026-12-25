@@ -81,8 +81,7 @@ impl Request {
         let Some(Column { collection, field }) = &self.column else { return Ok(answer) };
         // All of the work before is a part of the limit too.
         let view = view()?;
-        let timeout = options.timeout.map(|limit| limit.saturating_sub(start.elapsed()));
-        let options = QueryOptions { timeout, ..options.clone() };
+        let options = QueryOptions { started: Some(start), ..options.clone() };
         let trial = view.try_pattern(collection, field, &pattern, MAX_EXAMPLES, &options)?;
         let examples = trial.examples.into_iter().map(|example| {
             let mut json = fit(example.fit);

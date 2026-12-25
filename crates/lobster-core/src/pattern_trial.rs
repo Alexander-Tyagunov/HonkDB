@@ -70,7 +70,7 @@ impl Snapshot {
         examples: usize,
         options: &QueryOptions,
     ) -> Result<PatternTrial> {
-        let start = Instant::now();
+        let start = options.started.unwrap_or_else(Instant::now);
         let source = self.catalog().collection(collection)?;
         let ty = &source.fields[source.field(field)?].ty;
         if !matches!(ty, Type::String | Type::Choice(_)) {
@@ -80,8 +80,8 @@ impl Snapshot {
         let run = |query: &str, max_rows: usize| {
             let json = serde_json::Map::from_iter([("p".to_owned(), pattern.text().into())]);
             let params = Params::from_json(&json, self.catalog().zone()?)?;
-            let timeout = options.timeout.map(|limit| limit.saturating_sub(start.elapsed()));
-            self.query(query, &QueryOptions { params, timeout, max_rows, ..options.clone() })
+            let started = Some(start);
+            self.query(query, &QueryOptions { params, started, max_rows, ..options.clone() })
         };
         let mut trial = PatternTrial { fits: 0, breaks: 0, empty: 0, examples: Vec::new() };
         let counts = format!(
@@ -105,7 +105,7 @@ impl Snapshot {
             "{collection} | where {field} != null and not {field} matches $p | select id, {field}"
         );
         let rows = run(&format!("{query} | take {examples}"), examples)?.rows;
-        let end = Deadline::within(options.timeout.map(|t| t.saturating_sub(start.elapsed())));
+        let end = Deadline::since(start, options.timeout);
         for row in rows {
             let [Value::Int(id), Value::Str(value) | Value::Choice(_, value)] = &row[..] else {
                 continue;

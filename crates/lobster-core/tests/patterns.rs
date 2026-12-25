@@ -431,6 +431,21 @@ fn a_role_hides_a_record_that_nobody_can_test() {
     }
 }
 
+#[test]
+fn an_error_names_the_complete_limit() {
+    let test = TestDb::new("named-limit");
+    let limit = Duration::from_millis(1);
+    let started = Some(Instant::now());
+    std::thread::sleep(2 * limit);
+    let options = QueryOptions { timeout: Some(limit), started, ..QueryOptions::default() };
+    let mut writer = test.db.write().unwrap();
+    writer.create_collection("a", vec![Field::new("s", Type::String)]).unwrap();
+    writer.insert("a", None, &[Value::Str("a".into())]).unwrap();
+    writer.commit().unwrap();
+    let error = test.db.query("a | where s matches 'a'", &options).unwrap_err().to_string();
+    assert!(error.contains("more than 1ms"), "{error}");
+}
+
 /// The patterns in the default values of new collections count too.
 #[test]
 fn new_collections_have_a_time_for_their_patterns() {
