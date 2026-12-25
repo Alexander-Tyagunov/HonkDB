@@ -194,8 +194,18 @@ fn the_copy_gives_the_answers_of_the_records() {
                     }
                 };
             }
+            // The copy has the numbers of the collections, so another name changes nothing in it.
+            let rename = |from: &'static str, to: &'static str| {
+                db.change(move |w| w.rename_collection(from, to).map(drop)).unwrap();
+            };
+            if step % 7 == 0 {
+                rename("orders", "sales");
+            }
             for (role, _) in CLIENTS {
-                let wanted = random.question();
+                let mut wanted = random.question();
+                if step % 7 == 0 {
+                    wanted.about = wanted.about.map(|_| "sales".to_owned());
+                }
                 let mut now = view(&db, *role);
                 let expected = from_records(&mut now, &wanted);
                 assert_eq!(now.recall(&wanted).unwrap(), expected, "{round} {step} {wanted:?}");
@@ -203,6 +213,9 @@ fn the_copy_gives_the_answers_of_the_records() {
                 if random.below(20) == 0 {
                     old.push((now, wanted, expected));
                 }
+            }
+            if step % 7 == 0 {
+                rename("sales", "orders");
             }
             // A view from before the last changes still has its own answers.
             for (view, wanted, expected) in &old {
