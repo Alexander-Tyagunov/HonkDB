@@ -283,13 +283,13 @@ fn an_import_tells_which_roles_work_again() {
     let phones = "the role 'phones' works again. It can read: people. It can write: nothing";
     let goods = "the role 'goods' works again. It can read: goods. It can write: goods";
     let both = "the role 'both' works again. It can read: people, goods. It can write: nothing";
-    let more = "tab more\nnew fields phone\ninto people\n";
-    let things = "tab things\ninto goods\n";
+    let more = "tab \"more\"\nnew fields phone\ninto people\n";
+    let things = "tab \"things\"\ninto goods\n";
     assert_eq!(changed(more), phones);
     assert_eq!(changed(things), goods);
     assert_eq!(changed(&format!("{more}\n{things}")), [phones, goods, both].join("\n"));
     // Without its line, the import does not add the field.
-    assert_eq!(changed("tab more\ninto people\n"), "");
+    assert_eq!(changed("tab \"more\"\ninto people\n"), "");
 }
 
 /// A code with a zero at the start stays text, also when other values look like amounts.

@@ -72,7 +72,7 @@ the name `old` or `new`. A database that has such a name already still opens.
 
 ```json
 {"dry_run": true, "changes": [
-  {"op": "rename_field", "collection": "customers", "field": "phone", "to": "mobile"},
+  {"op": "rename_field", "collection": "customers", "field": "name", "to": "full_name"},
   {"op": "rename_collection", "collection": "customers", "to": "clients"}
 ]}
 ```
@@ -107,7 +107,7 @@ cannot have it: the error is `name_retired`. This is the same for collections, a
 The owner can permit an old name with `reuse_names`, for example when no program uses it any more:
 
 ```json
-{"op": "add_fields", "collection": "clients", "fields": [{"name": "phone", "type": "string"}], "reuse_names": ["phone"]}
+{"op": "add_fields", "collection": "customers", "fields": [{"name": "phone", "type": "string"}], "reuse_names": ["phone"]}
 ```
 
 - `create_collection`, `add_fields`, `set_computed` and both renames take `reuse_names`.
