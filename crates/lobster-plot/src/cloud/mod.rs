@@ -179,7 +179,7 @@ impl Picture {
     /// The places come from the rounded numbers too, so they do not tell the exact ones. The order
     /// of the points comes from their numbers, so it does not tell the order of the records.
     pub fn new(
-        title: String,
+        title: &str,
         data: &Data,
         axes: &[Axis; 3],
         (layout, color, group): (Layout, Option<&str>, Option<usize>),
@@ -215,7 +215,7 @@ impl Picture {
         }
         own.measure();
         let color = color.map(str::to_owned);
-        let (title, first) = (short_name(&title), group.unwrap_or(0));
+        let (title, first) = (short_name(title), group.unwrap_or(0));
         Self { title, data: own, axes: axes.clone(), layout, color, first }
     }
 
@@ -366,7 +366,7 @@ mod tests {
 
     fn picture(layout: Layout, group: Option<usize>) -> Picture {
         let axes = [axis("placed", true), axis("total", false), axis("weight", false)];
-        Picture::new("Sales".into(), &data(), &axes, (layout, Some("status"), group))
+        Picture::new("Sales", &data(), &axes, (layout, Some("status"), group))
     }
 
     fn json(picture: &Picture) -> String {
@@ -404,8 +404,7 @@ mod tests {
         other.values.reverse();
         other.groups.reverse();
         let axes = [axis("placed", true), axis("total", false), axis("weight", false)];
-        let other =
-            Picture::new("Sales".into(), &other, &axes, (Layout::Stacks, Some("status"), None));
+        let other = Picture::new("Sales", &other, &axes, (Layout::Stacks, Some("status"), None));
         assert!(!json(&other).is_empty());
         assert_eq!(json(&other), json(&picture(Layout::Stacks, None)));
     }

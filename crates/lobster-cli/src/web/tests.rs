@@ -27,9 +27,9 @@ use super::identity::{SOCKET, Server};
 use super::memory::Memory;
 use super::ports::Ports;
 use super::proofs::Browser;
-use super::serve;
 use super::upload::Files;
 use super::upstream::Upstream;
+use super::{MEMORY, serve};
 use crate::token::{self, hex};
 
 mod answers;
@@ -154,7 +154,7 @@ impl Web {
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
         let upstream = Upstream::new(Server::socket(socket).unwrap());
-        let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(256 << 20));
+        let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(MEMORY));
         let (files, hands) = (Files::new(program), Hands::running());
         let app = App::new(site, Accounts::of(&path), upstream, memory, files, hands.clock());
         tasks.spawn(async move {

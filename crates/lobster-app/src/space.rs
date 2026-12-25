@@ -124,7 +124,7 @@ impl Space {
             let place =
                 Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(14.0, 14.0));
             ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
-                ui.add(Label::new(title(&short_name(&self.title()), 20.0)).truncate());
+                ui.add(Label::new(title(short_name(&self.title()), 20.0)).truncate());
             });
         }
         self.show_legend(ui, area);
@@ -362,7 +362,7 @@ impl Space {
         let table = files::of_points(&self.data, &axes, color, self.group);
         let title = self.title();
         let view = (self.layout, color, self.group);
-        let cloud = cloud::Picture::new(title.clone(), &self.data, &self.axes, view);
+        let cloud = cloud::Picture::new(&title, &self.data, &self.axes, view);
         let shows = Framed::Records {
             collection: self.collection.clone(),
             axes: self.axes.clone(),

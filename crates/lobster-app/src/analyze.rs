@@ -273,7 +273,7 @@ fn show_head(
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.set_max_width(ui.available_width() - 120.0);
         // The title is in the picture of a chart too, so it is the one of the other files.
-        ui.label(title(&short_name(text), size));
+        ui.label(title(short_name(text), size));
         ui.label(note(what, p));
     });
     let id = picture_id(text, query);

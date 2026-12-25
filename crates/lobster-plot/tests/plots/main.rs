@@ -263,15 +263,20 @@ fn a_text_with_the_start_of_a_formula_is_safe_and_a_number_stays_a_number() {
 
     // Spaces and invisible signs before a sign and the wide forms of a sign change nothing.
     let starts =
-        [" =1", "\u{a0}@a", "  -5", "＝1", "＋1", "－1", " ＠a", "\tb", "\u{200b}=1", "\u{feff}-5"];
-    let harmless = [" a", "a=1", "1-2", "'=1"];
-    let names = starts.iter().chain(&harmless).map(|name| (*name).to_owned()).collect();
+        [" =1", "\u{a0}@a", "  -5", "＝1", "＋1", "－1", " ＠a", "\u{200b}=1", "\u{feff}-5"];
+    let harmless = [" a", "a=1", "1-2", "'=2"];
+    let names =
+        starts.iter().chain(&harmless).chain(&["\tb"]).map(|name| (*name).to_owned()).collect();
     let kind = Kind::Bars(Bars::Plain);
-    let values = vec![(None, vec![1.0; starts.len() + harmless.len()])];
+    let values = vec![(None, vec![1.0; starts.len() + harmless.len() + 1])];
     let texts = csv(&Shape::of_numbers(kind, "t", ("x", "n"), names, values), Numbers::Shown);
     for start in starts {
+        // A name does not keep these two signs, but the sign after them still counts.
+        let start = start.trim_start_matches(['\u{200b}', '\u{feff}']);
         assert!(texts.contains(&format!("\n'{start},1\n")), "{start}: {texts}");
     }
+    // A tab also needs quotes around the text.
+    assert!(texts.contains("\n\"'\tb\",1\n"), "{texts}");
     for name in harmless {
         assert!(texts.contains(&format!("\n{name},1\n")), "{name}: {texts}");
     }

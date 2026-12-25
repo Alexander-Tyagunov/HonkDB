@@ -28,7 +28,7 @@ fn read(groups: &[&'static str]) -> Data {
 }
 
 fn page_of(data: &Data, layout: Layout) -> String {
-    let picture = Picture::new(HOSTILE.into(), data, &axes(), (layout, Some("status"), None));
+    let picture = Picture::new(HOSTILE, data, &axes(), (layout, Some("status"), None));
     cloud_page(&picture, "2026-12-24".parse().unwrap()).unwrap()
 }
 
@@ -53,7 +53,7 @@ fn a_page_has_rounded_values_one_script_and_no_id() {
             "3 records, one point each. 1 have an empty value and are not here"
         );
     }
-    let picture = Picture::new(HOSTILE.into(), &data, &axes(), (Layout::Space, None, None));
+    let picture = Picture::new(HOSTILE, &data, &axes(), (Layout::Space, None, None));
     let code = cloud_embed_code(&picture);
     assert!(code.contains("sandbox=\"allow-scripts\"") && !code.contains("<img"), "{code}");
 }
@@ -69,7 +69,7 @@ fn small_groups_become_one_group_without_names() {
 
 #[test]
 fn a_view_without_records_has_no_page() {
-    let picture = Picture::new("Sales".into(), &read(&[]), &axes(), (Layout::Space, None, None));
+    let picture = Picture::new("Sales", &read(&[]), &axes(), (Layout::Space, None, None));
     assert!(cloud_page(&picture, "2026-12-24".parse().unwrap()).is_err());
 }
 
@@ -78,7 +78,7 @@ fn a_view_with_a_number_near_the_end_of_the_range_has_no_page() {
     let mut data = read(&["paid", "open", "paid"]);
     data.values[0][1] = -1e308;
     let page = |layout| {
-        let picture = Picture::new("Sales".into(), &data, &axes(), (layout, None, None));
+        let picture = Picture::new("Sales", &data, &axes(), (layout, None, None));
         cloud_page(&picture, "2026-12-24".parse().unwrap())
     };
     let error = page(Layout::Space).unwrap_err();
@@ -92,7 +92,7 @@ fn the_records_of_a_frame_have_the_limit_of_an_answer() {
     let of = |count: usize, value: f64| {
         let mut data = read(&["paid"]);
         (data.values, data.groups) = (vec![[1.0, value, 2.0]; count], vec![0; count]);
-        cloud_data(&Picture::new("Sales".into(), &data, &axes(), (Layout::Space, None, None)))
+        cloud_data(&Picture::new("Sales", &data, &axes(), (Layout::Space, None, None)))
     };
     assert!(of(100_000, 12_345.678).unwrap().len() < MAX_FILE);
     // Each of these numbers has 301 digits.

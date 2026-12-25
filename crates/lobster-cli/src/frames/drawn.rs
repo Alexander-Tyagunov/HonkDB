@@ -134,7 +134,7 @@ impl Finished {
                 cloud::check_columns(&answer.columns, color).map_err(refused)?;
                 let text = |value: &Value<'_>| text(value, known.zone);
                 let data = Data::read(&answer.rows, &axes, known.zone, text);
-                let picture = Picture::new(title.to_owned(), &data, &axes, (layout, color, None));
+                let picture = Picture::new(title, &data, &axes, (layout, color, None));
                 let picture = Box::new(picture);
                 let sample = picture.sample(SAMPLE);
                 Ok((Self::Records { picture, sample }, LinkNames::default()))

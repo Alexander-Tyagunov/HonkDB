@@ -88,8 +88,8 @@ async fn a_collection_with_files_still_has_plots() {
     assert_eq!((&first["refusal"], &first["plot"]["x"]), (&Json::Null, &json!("state")));
     assert!(!first["controls"].to_string().contains("photo"), "{first}");
     let [first_hash, second_hash] = hashes();
-    // The linked records have a file in the field `name`, so their ids are their names.
-    for (path, group) in [("state", "open"), ("scan", "scans 1")] {
+    // The linked records have a file in the field `name`, so only their ids are there.
+    for (path, group) in [("state", "open"), ("scan", "1")] {
         let body = json!({ "act": "files", "of": { "collection": "sales" },
             "plot": plot("bars", Some(path), &json!({})) });
         let about = web.call(&bo, "/api/plot", &body).await.json();
@@ -98,7 +98,12 @@ async fn a_collection_with_files_still_has_plots() {
             (body["file"], body["state"]) = (kind.into(), about["state"].clone());
             let answer = web.call(&bo, "/api/plot", &body).await;
             assert_eq!(answer.status, 200, "{kind}: {}", answer.body);
-            assert!(answer.body.contains(group), "{kind}: {}", answer.body);
+            let file = answer.json()["file"].as_str().unwrap().to_owned();
+            let is_there = match kind {
+                "svg" | "html" => file.contains(&format!(">{group}</")),
+                _ => file.contains(&format!("\n{group},")),
+            };
+            assert!(is_there, "{kind}: {file}");
             for hidden in ["scan.txt", first_hash.as_str(), second_hash.as_str()] {
                 assert!(!answer.body.contains(hidden), "{kind}: {}", answer.body);
             }

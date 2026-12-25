@@ -264,12 +264,13 @@ async fn a_file_with_other_numbers_than_the_window_is_refused() {
     assert_eq!(file["file"], answer["file"]);
 }
 
-/// 1,200 groups with 8 series, and names of 1,000 apostrophes that differ only in their last signs.
+/// 800 groups with 8 series, and names of 210 apostrophes that differ only in their last signs.
+/// This is near the most that one query of the small test server can hold.
 fn fill_with_long_names(writer: &mut Writer<'_>) -> lobster_core::Result<()> {
     let fields = vec![Field::new("name", Type::String), Field::new("state", Type::String)];
     writer.create_collection("sales", fields)?;
-    let long = "'".repeat(1_000);
-    for i in 0..9_600 {
+    let long = "'".repeat(210);
+    for i in 0..6_400 {
         let (name, state) = (i / 8, i % 8);
         let record = json!({ "name": format!("{long}{name}"), "state": format!("{state}") });
         writer.insert_json("sales", record.as_object().unwrap())?;
@@ -285,16 +286,16 @@ async fn long_names_cannot_make_a_large_answer() {
     (plot["x"], plot["bucket"]) = ("name".into(), Json::Null);
     let answer = web.call(&bo, "/api/plot", &draw(&plot)).await;
     let shown = answer.json();
-    assert_eq!((answer.status, &shown["refusal"]), (200, &Json::Null), "{}", shown["refusal"]);
+    assert_eq!((answer.status, &shown["refusal"]), (200, &Json::Null), "{shown:.300}");
     let names: HashSet<&str> = shown["table"]["names"]
         .as_array()
         .unwrap()
         .iter()
         .map(|name| name.as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 1_200 + 8);
+    assert_eq!(names.len(), 800 + 8);
     assert!(names.iter().all(|name| name.chars().count() <= MAX_NAME));
-    // Each name is there a few times, and not one time for each of the 9,600 numbers.
+    // Each name is there a few times, and not one time for each of the 6,400 numbers.
     assert!(answer.body.len() < 4 << 20, "{}", answer.body.len());
     let body = json!({ "act": "files", "of": { "collection": "sales" }, "plot": plot });
     let state = web.call(&bo, "/api/plot", &body).await.json()["state"].clone();
