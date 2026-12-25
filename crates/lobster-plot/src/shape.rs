@@ -2,6 +2,8 @@
 
 use lobster_core::{Date, InputError, QueryResult, Type, Value};
 
+use crate::amount::numbers_too_large;
+use crate::cloud::MAX_NUMBER;
 use crate::grid::{Grid, Line, fold, total};
 use crate::linked::Names;
 use crate::name::{short_name, shorten};
@@ -421,9 +423,12 @@ fn groups(
         add_up(&mut lines, series.len())?;
     }
     if plot.kind.is_whole(plot.split.is_some()) {
-        // The picture puts all numbers of a group on top of each other, so their sum must fit too.
+        // The picture puts all numbers of a group on top of each other, so their sum must fit too, also
+        // after a frame rounded them up.
         for line in &lines {
-            line.total()?;
+            if line.total()?.is_some_and(|sum| sum.to_f64() > MAX_NUMBER) {
+                return Err(numbers_too_large());
+            }
         }
     }
     let series = series.into_iter().enumerate().map(|(i, group)| Series {

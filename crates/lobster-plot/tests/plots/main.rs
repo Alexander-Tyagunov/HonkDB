@@ -53,15 +53,15 @@ fn dates_have_no_hidden_gaps_and_sums_are_exact() {
     assert_eq!(numbers(&weeks, 0), ["1", "0", "0", "0", "1", "0", "0", "0", "2"]);
 }
 
-/// Two days in one month, each with one record of another status, and with 1e308 as each number.
-fn draw_huge(shop: &Shop, plot: &Plot) -> Result<Shape, InputError> {
+/// Two days in one month, each with one record of another status, and with `value` as each number.
+fn draw_huge(shop: &Shop, plot: &Plot, value: f64) -> Result<Shape, InputError> {
     let snapshot = shop.db.read().unwrap();
     let run = |text: &str| snapshot.query(text, &QueryOptions::default()).unwrap();
     let fields = Fields::of_collection(snapshot.catalog(), "sales").unwrap();
     let first = first_query(plot, &fields).unwrap().map(|text| run(&text));
     let mut answer = run(&query(plot, &fields, first.as_ref()).unwrap());
     for row in &mut answer.rows {
-        *row.last_mut().unwrap() = Value::Float(1e308);
+        *row.last_mut().unwrap() = Value::Float(value);
     }
     shape(plot, &fields, first.as_ref(), &answer)
 }
@@ -90,11 +90,15 @@ fn numbers_with_an_infinite_sum_are_too_large_to_draw() {
         of(Kind::Pie { donut: false }, "status", None, None),
         of(Kind::Progression, "placed", Some(Bucket::Day), None),
     ] {
-        let error = draw_huge(&shop, &plot).unwrap_err();
+        let error = draw_huge(&shop, &plot, 1e308).unwrap_err();
         assert_eq!(error.message, "the numbers are too large to draw", "{:?}", plot.kind);
     }
+    // A frame can round these numbers up, and then their sum would be infinite.
+    let stacked = by_month(Kind::Bars(Bars::Stacked));
+    assert!(draw_huge(&shop, &stacked, 8.95e307).is_err());
+    assert!(draw_huge(&shop, &stacked, 1e299).is_ok());
     // Without a sum, each number has its place.
-    let shape = draw_huge(&shop, &by_month(Kind::Bars(Bars::Grouped))).unwrap();
+    let shape = draw_huge(&shop, &by_month(Kind::Bars(Bars::Grouped)), 1e308).unwrap();
     let marks = picture(&shape, (960.0, 540.0), false).marks;
     let is_good = |area: &Area| {
         area.right > area.left && area.bottom > area.top && (0.0..=960.0).contains(&area.left)

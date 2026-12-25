@@ -29,9 +29,9 @@ impl Amount {
         let number = match value {
             Value::Null => return Ok(None),
             Value::Int(v) => Number::Exact(i128::from(*v) * ONE),
-            Value::Decimal(v) => Number::Exact(units(*v).ok_or_else(too_large)?),
+            Value::Decimal(v) => Number::Exact(units(*v).ok_or_else(numbers_too_large)?),
             Value::Float(v) if v.is_finite() => Number::Float(*v),
-            Value::Float(_) => return Err(too_large()),
+            Value::Float(_) => return Err(numbers_too_large()),
             _ => return Err(InputError::new("the answer has a value that is not a number")),
         };
         Ok(Some(Self(number)))
@@ -98,11 +98,11 @@ impl Amount {
     pub(crate) fn plus(self, other: Self) -> Result<Self> {
         let sum = match (self.0, other.0) {
             (Number::Exact(a), Number::Exact(b)) => {
-                Number::Exact(a.checked_add(b).ok_or_else(too_large)?)
+                Number::Exact(a.checked_add(b).ok_or_else(numbers_too_large)?)
             }
             _ => {
                 let sum = self.to_f64() + other.to_f64();
-                Number::Float(if sum.is_finite() { sum } else { return Err(too_large()) })
+                Number::Float(if sum.is_finite() { sum } else { return Err(numbers_too_large()) })
             }
         };
         Ok(Self(sum))
@@ -160,7 +160,7 @@ fn text(units: i128) -> String {
     format!("{sign}{whole}.{part:0DIGITS$}")
 }
 
-fn too_large() -> InputError {
+pub(crate) fn numbers_too_large() -> InputError {
     InputError::new("the numbers are too large to draw")
         .hint("filter the records, or use a larger unit in a query")
 }
