@@ -40,7 +40,7 @@ use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
-use crate::{describe, log, mcp, owner, pattern};
+use crate::{describe, log, mcp, notes, owner, pattern};
 
 const DEFAULT_ROWS: usize = 1000;
 /// The most time for the rules of a backup. Only slow patterns on many records need so much.
@@ -275,6 +275,19 @@ impl App {
                     app.pattern(&body, &client)
                 };
                 self.limits.pool.run(work).await.unwrap_or_else(|| Err(Reply::crashed()))
+            }
+            Route::Recall => {
+                let place = take(Kind::Queries).await?;
+                let app = Arc::clone(&self);
+                let recall = move || {
+                    let _held = (held, place);
+                    let request: notes::Request = parse(&body)?;
+                    let found =
+                        app.db.read_as(access.as_ref()).and_then(|view| request.find(&view));
+                    let found = found.map_err(|error| app.failed(error))?;
+                    Ok(Reply::json(notes::answer(&found, Form::EXACT)))
+                };
+                self.limits.pool.run(recall).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
             Route::Write => {
                 let place = take(Kind::Writes).await?;

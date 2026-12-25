@@ -142,6 +142,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
 | `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
+| `POST /v1/recall` | read | `{"text": "refund"}`, see [the contract](api/README.md#memory) | notes of the [memory](memory.md) |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
 | `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Lobster-File-Name` | the number of the change |

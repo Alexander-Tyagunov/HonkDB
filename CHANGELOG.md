@@ -80,8 +80,13 @@ New in the server, see [the API](docs/api/README.md):
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.
 - `set_rules` refuses to make a field required when a trigger or a scheduled action adds records to the collection without a value for it.
 
+- The memory: notes that people and agents keep in the database, see [Memory](docs/memory.md). `/v1/write` has the operations `remember`, `forget` and
+  `create_memory`, `POST /v1/recall` finds notes, and an agent has the tools `recall`, `remember` and `forget`. `describe` shows the pinned notes. **After the first
+  note, an earlier version of LobsterDB cannot open the file.** This is a draft.
+
 New in the commands:
 
+- `lobster memory` saves, finds and deletes notes.
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.

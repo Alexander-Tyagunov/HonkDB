@@ -20,6 +20,7 @@ pub enum Route {
     Describe,
     Schema,
     Query,
+    Recall,
     Export,
     Pattern,
     Write,
@@ -41,6 +42,7 @@ impl Route {
             "/v1/describe" => Self::Describe,
             "/v1/schema" => Self::Schema,
             "/v1/query" => Self::Query,
+            "/v1/recall" => Self::Recall,
             "/v1/export" => Self::Export,
             "/v1/pattern" => Self::Pattern,
             "/v1/write" => Self::Write,
@@ -64,6 +66,7 @@ impl Route {
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
             Self::Schema => ("schema", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
+            Self::Recall => ("recall", Method::POST, Some(Role::Read)),
             Self::Export => ("export", Method::POST, Some(Role::Read)),
             Self::Pattern => ("pattern", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
@@ -82,6 +85,7 @@ impl Route {
         matches!(
             self,
             Self::Query
+                | Self::Recall
                 | Self::Export
                 | Self::Pattern
                 | Self::Write

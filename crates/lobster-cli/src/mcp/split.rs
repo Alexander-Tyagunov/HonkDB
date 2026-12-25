@@ -9,6 +9,7 @@ use hyper::body::Bytes;
 use rmcp::model::JsonObject;
 use serde_json::Value as Json;
 
+use super::tools;
 use crate::changes::exact;
 
 /// The most bytes of one message. An agent writes less, and the API has more for a program.
@@ -61,10 +62,10 @@ impl Held {
 pub fn split(body: Bytes) -> serde_json::Result<(Bytes, Arguments)> {
     let mut message: Json = serde_json::from_slice(&body)?;
     let params = params_of_call(&mut message);
-    let is_write =
-        params.as_ref().and_then(|params| params.get("name")).is_some_and(|name| name == "write");
+    let name = params.as_ref().and_then(|params| params.get("name")?.as_str()).unwrap_or_default();
+    let (is_write, needs_text) = (tools::is_write(name), name == "write");
     let sent = params.and_then(take_arguments).map(|values| {
-        let text = text_of_arguments(&body).filter(|_| is_write);
+        let text = text_of_arguments(&body).filter(|_| needs_text);
         Sent { values, text: text.map(|text| body.slice_ref(text)).unwrap_or_default() }
     });
     drop(body);

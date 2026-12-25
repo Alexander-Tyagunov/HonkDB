@@ -5,6 +5,7 @@
 
 mod answer;
 mod docs;
+mod memory;
 mod picture;
 mod quota;
 mod split;
@@ -227,11 +228,20 @@ impl Server {
     fn tools(&self, client: &Client) -> Vec<Tool> {
         let mut list = vec![tools::describe(), tools::query(), tools::read_file(), tools::docs()];
         let access = client.author.access.as_ref();
-        let can_write = |access| self.db.read_as(Some(access)).is_ok_and(|view| view.can_write());
-        if client.role >= Role::Write && access.is_none_or(can_write) {
+        let view = self.db.read_as(access).ok();
+        let view = view.as_ref();
+        let is_writer = client.role >= Role::Write;
+        let can_remember = is_writer && view.is_some_and(Snapshot::can_remember);
+        if can_remember || view.is_some_and(|view| view.memory().is_some()) {
+            list.push(tools::recall());
+        }
+        if can_remember {
+            list.extend([tools::remember(), tools::forget()]);
+        }
+        if is_writer && (access.is_none() || view.is_some_and(Snapshot::can_write)) {
             list.push(tools::write());
         }
-        if client.role >= Role::Write && access.is_none() {
+        if is_writer && access.is_none() {
             list.push(tools::history());
         }
         list
@@ -283,6 +293,18 @@ impl Server {
             "docs" => {
                 let request: docs::Request = parse(args)?;
                 Ok(visible::json(request.answer().map_err(Error::from)?.to_string()))
+            }
+            "recall" => memory::recall(&view()?, args),
+            "remember" | "forget" => {
+                let author = author.ok_or(Failure::UnknownTool)?;
+                if name == "forget" {
+                    let changes = memory::change(name, args)?;
+                    return Ok(answer::saved(changes.save_as(&self.db, author, FORM)?));
+                }
+                if let Some(reason) = self.disk.refusal(&self.db, 0) {
+                    return Err(Failure::tool(reason));
+                }
+                memory::remember(&self.db, &author, &args)
             }
             "write" => match author {
                 Some(author) => {
@@ -468,7 +490,7 @@ impl ServerHandler for Server {
             Err(reason) => return Ok(Failure::tool(&reason).into_result().into()),
         };
         let parts = context.extensions.get::<hyper::http::request::Parts>();
-        let is_write = request.name == "write";
+        let is_write = tools::is_write(&request.name);
         let held = parts.and_then(|parts| parts.extensions.get::<Held>()?.take());
         let sent = match parts {
             Some(parts) => parts.extensions.get::<Arguments>().and_then(Arguments::take),

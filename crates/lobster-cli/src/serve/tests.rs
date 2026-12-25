@@ -39,6 +39,7 @@ mod labels;
 mod load;
 mod mcp;
 mod memory;
+mod notes;
 mod parts;
 mod pictures;
 mod planned;

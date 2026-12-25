@@ -17,7 +17,9 @@ mod key;
 mod lines;
 mod log;
 mod mcp;
+mod memory;
 mod names;
+mod notes;
 mod owner;
 mod pattern;
 mod pool;
@@ -144,6 +146,9 @@ enum Command {
     /// Change the schema of a database that is too large for a change through the server
     #[command(subcommand)]
     Schema(owner::SchemaCommand),
+    /// Find, save and delete notes that people and agents keep in the database
+    #[command(subcommand)]
+    Memory(memory::Command),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -278,6 +283,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Field(command) => command.run(open)?,
         Command::Collection(command) => command.run(open)?,
         Command::Schema(command) => command.run(open)?,
+        Command::Memory(command) => command.run(open)?,
         Command::History(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;

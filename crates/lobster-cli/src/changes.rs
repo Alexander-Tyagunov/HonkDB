@@ -4,6 +4,8 @@
 mod added;
 #[path = "changes/exact.rs"]
 pub mod exact;
+#[path = "changes/notes.rs"]
+pub mod notes;
 #[path = "changes/renamed.rs"]
 mod renamed;
 #[path = "changes/repeat.rs"]
@@ -20,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use lobster_core::{
     AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
-    History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State,
-    Trigger, TriggerRun, Type, Writer, Zone,
+    History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, SavedNote, Schedule,
+    State, Trigger, TriggerRun, Type, Writer, Zone,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -242,6 +244,14 @@ pub enum Change {
     },
     /// Stops the history and removes all of it.
     RemoveHistory,
+    /// Makes the collection for the notes. Without a name, it is `memories`.
+    CreateMemory {
+        collection: Option<String>,
+    },
+    /// Saves a note in the memory.
+    Remember(notes::Sent),
+    /// Deletes a note of the memory.
+    Forget(notes::Forgotten),
 }
 
 /// Reads `expected` when it is there. A client that sends `null` by mistake wants a comparison, so the
@@ -283,6 +293,8 @@ pub struct Saved {
     is_for_owner: bool,
     /// An undo took back only the records of a change that also changed the schema.
     keeps_schema: bool,
+    /// What each change with a note did.
+    notes: Vec<SavedNote>,
 }
 
 /// The member of the answer to an undo when new fields and other changes of the schema stay.
@@ -324,7 +336,7 @@ pub fn check_schema(author: &Author) -> Result<()> {
     if author.access.is_none() {
         return Ok(());
     }
-    let error = "a client with a role can only insert, update and delete records";
+    let error = "a client with a role can only insert, update and delete records, and write notes";
     Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
 }
 
@@ -410,6 +422,7 @@ impl Saved {
             json.push(',');
             json.push_str(SCHEMA_KEPT);
         }
+        json.push_str(&notes::member(&self.notes, form, false));
         json.push('}');
         json
     }
@@ -417,6 +430,13 @@ impl Saved {
     fn touch(&mut self, collection: &str, id: u64) {
         if !self.only_counts {
             self.records.push((collection.to_owned(), id));
+        }
+    }
+
+    /// A role has no names of the collection with the notes, so its answer has only `notes`.
+    fn touch_note(&mut self, writer: &Writer<'_>, id: u64) {
+        if let Some(memory) = writer.catalog().memory() {
+            self.touch(&memory.name, id);
         }
     }
 
@@ -466,6 +486,11 @@ impl Change {
         }
     }
 
+    /// Returns `true` for a note, which has rights of its own.
+    fn is_note(&self) -> bool {
+        matches!(self, Self::Remember(_) | Self::Forget(_))
+    }
+
     pub fn has_expected(&self) -> bool {
         matches!(
             self,
@@ -511,6 +536,8 @@ impl Change {
         let refuse = |what: &str| InputError::new(what).code(ErrorCode::NotAllowed);
         Err(match self {
             // The writer refuses these too, but only at the end, after errors with data.
+            // The writer looks at the rights for the notes.
+            _ if self.is_note() => return Ok(()),
             _ if author.access.is_some() && !self.is_for_records() => return check_schema(author),
             _ if author.is_owner => return Ok(()),
             Self::SetRoles { .. } => refuse("only the owner can set roles")
@@ -571,7 +598,7 @@ impl Changes {
     /// Returns `true` when one of the changes can read or write all records of a collection. A client
     /// can run only one such request at a time, and it has a commit of its own.
     pub fn needs_turn(&self) -> bool {
-        self.changes.iter().any(|change| !change.is_for_records())
+        self.changes.iter().any(|change| !change.is_for_records() && !change.is_note())
     }
 
     /// Returns `true` when the changes need no place for new data.
@@ -581,6 +608,7 @@ impl Changes {
             matches!(
                 change,
                 Change::Delete { .. }
+                    | Change::Forget(_)
                     | Change::Purge { .. }
                     | Change::KeepHistory { .. }
                     | Change::RemoveHistory
@@ -714,7 +742,10 @@ impl Changes {
                 schema.push_str(SCHEMA_KEPT);
                 schema.push(',');
             }
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{schema}{records}"#))
+            let notes = notes::member(&saved.notes, form, true);
+            Ok(format!(
+                r#"{{"committed":false,"dry_run":true{notes},{types}{triggers}{schema}{records}"#
+            ))
         })
     }
 
@@ -945,6 +976,15 @@ impl<'a> Run<'a> {
             Change::RemoveHistory => writer.set_history(None),
             Change::SetTimeZone { zone } => {
                 Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
+            }
+            Change::CreateMemory { collection } => writer.create_memory(collection.as_deref()),
+            Change::Remember(note) => note.save(writer, author.is_owner).map(|note| {
+                saved.touch_note(writer, note.id);
+                saved.notes.push(note);
+            }),
+            Change::Forget(note) => {
+                saved.touch_note(writer, note.id);
+                writer.forget(note.id, note.version, author.is_owner)
             }
         };
         let result = if is_current { result } else { refuse_old(result) };

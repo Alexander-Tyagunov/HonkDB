@@ -93,6 +93,24 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 [LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the
 server](server.md#tokens) those of roles.
 
+## Memory
+
+[Memory](memory.md) describes the notes. `recall` and `remember` print JSON.
+
+| Command | Effect |
+| --- | --- |
+| `lobster memory remember DB TOPIC TEXT` | saves a note. The first one makes the collection `memories` |
+| `lobster memory recall DB WORDS` | finds notes. Without words, it shows the pinned and then the newest ones |
+| `lobster memory forget DB ID` | deletes a note. The history keeps it |
+| `lobster memory create DB --name NAME` | makes the memory with another name |
+
+| Option | Effect |
+| --- | --- |
+| `--about COLLECTION`, `--space SPACE` | the collection or the space of the note. Both `remember` and `recall` have them |
+| `--also WORDS`, `--source TEXT`, `--pinned`, `--until TIME` | other parts of a new note |
+| `--replaces VERSION` | replaces the note with this version |
+| `--topic TOPIC`, `--from-others`, `--limit N` | for `recall`: one topic, also notes of clients with a role, and at most N notes |
+
 ## Add a field
 
 | Command | Effect |

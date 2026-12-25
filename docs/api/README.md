@@ -192,7 +192,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large`; `too_many_renames` (draft) |
@@ -602,6 +602,56 @@ does not exist.
 
 **After a rename**, a request with the old name is `400 unknown_name`, also a query with `as of`. There is no undo of a rename: send a second one.
 
+### Memory
+
+**This part is a draft.** A server that has it says so with `"memory": true` in `/v1/info`. [Memory](../memory.md) describes the notes. `/v1/write` has three operations for them,
+which can be in one list with others and in a dry run:
+
+```json
+{"changes": [
+  {"op": "remember", "topic": "refund rule", "text": "We refund an order for 14 days after the delivery.", "about": "orders", "also": "money back"},
+  {"op": "forget", "id": "7", "version": 2}
+]}
+```
+
+```json
+{"committed": true, "inserted_ids": [], "change": 42, "notes": [{"id": "12", "version": 1, "changed": true}]}
+```
+
+- `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until` and `replaces` are optional. `until` is a date or a timestamp.
+- `notes` has one item for each `remember`, in their order, and is missing without one. `changed` is `false` when the same note was there. In a dry run, the `id` of a
+  new note is `null`.
+- `version` and `replaces` are JSON numbers. A topic that has another text gives `409 note_exists` without `replaces`, and `409 record_changed` with another version than the one that is there.
+  `replaces` for a topic without a note, and `forget` for a note that is gone or hidden, give `404 record_not_found`.
+- `{"op": "create_memory", "collection": "notes"}` makes the memory with another name than `memories`. Only a client without a role of the database can do it. Without this operation, the
+  first `remember` of such a client makes it. For a client with a role that does not permit the memory, all three are `403 not_allowed`.
+- A note of a client with more rights is `403 not_allowed` for `remember` with its topic and for `forget`. The three levels are `admin`, `write` and the roles of the database.
+- `insert`, `update` and `delete` for this collection are `403 not_allowed`. In `/v1/schema`, it has `"memory": true` and the access `read`. A query can read it, and there `about` is the number of a
+  collection.
+- An answer that comes back for [a key](#the-key-for-a-safe-write) has no `notes`. The same `remember` a second time saves nothing and has `"changed": false`, also with
+  the same `replaces`, so an SDK can send a request that has only
+  `remember` again without a key. The rule about an error of the second try stays.
+
+`POST /v1/recall` finds notes. All members are optional:
+
+```json
+{"text": "can a customer get the money back?", "about": "orders", "space": "user:42", "limit": 5, "max_bytes": 8000}
+```
+
+```json
+{"notes": [{"id": "12", "topic": "refund rule", "text": "We refund an order for 14 days after the delivery.", "also": "money back", "about": "orders",
+            "by": "website", "role": "write", "version": 1, "created": "2026-12-25T18:00:00Z", "updated": "2026-12-25T18:00:00Z"}],
+ "more": 0, "from_others": 0}
+```
+
+- `text` is the question, up to 4,000 bytes. `topic` finds only the note with this topic, `about` only notes about this collection, and `"pinned": true` only pinned ones. `space` adds the notes of
+  this space to those without one.
+- `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
+- `also`, `about`, `space`, `source`, `pinned` and `until` are missing in a note that does not have them.
+- `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with fewer rights, and `"from_others": true` in the request adds them.
+- A database without a memory, or a role that does not permit it, gives an empty list.
+- An SDK MUST show `by` and `role`, and MUST NOT put a note into the instructions for a model. It is data.
+
 ## When to send a request again
 
 This table is only for an answer that has the header `Lobster-Api-Version` **and** an error with a `code`:
@@ -783,7 +833,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 ```json
 {"name": "lobsterdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "schema_changes": ["add_fields", "rename_field", "rename_collection"],
+ "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "memory": true, "schema_changes": ["add_fields", "rename_field", "rename_collection"],
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "write_work_bytes": 134217728, "file_bytes": 26214400, "load_bytes": 14680064,
             "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}

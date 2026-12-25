@@ -1,0 +1,104 @@
+//! Reads the memory for `/v1/recall`, for an agent and for the description of the schema.
+
+use lobster_core::{Note, Recall, Recalled, Result, Snapshot};
+use serde::Deserialize;
+use serde_json::{Map, Value as Json, json};
+
+use crate::mcp::TIMEOUT;
+use crate::values::Form;
+
+/// The most bytes of the notes in the description of the complete schema, and of one collection. An
+/// agent reads them before it knows if it needs them.
+const IN_SCHEMA: usize = 4_000;
+const IN_COLLECTION: usize = 8_000;
+/// The most notes in a description.
+const MAX_DESCRIBED: usize = 50;
+
+/// What a client asks for, see [`Recall`].
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub text: Option<String>,
+    pub topic: Option<String>,
+    pub about: Option<String>,
+    pub space: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub from_others: bool,
+    pub limit: Option<usize>,
+    pub max_bytes: Option<usize>,
+}
+
+impl Request {
+    pub fn find(self, view: &Snapshot) -> Result<Recalled> {
+        let Self { text, topic, about, space, pinned, from_others, limit, max_bytes } = self;
+        let timeout = Some(TIMEOUT);
+        view.recall(&Recall {
+            text,
+            topic,
+            about,
+            space,
+            pinned,
+            from_others,
+            limit,
+            max_bytes,
+            timeout,
+        })
+    }
+}
+
+/// The answer to a recall.
+pub fn answer(found: &Recalled, form: Form) -> String {
+    let notes: Json = found.notes.iter().map(|note| one(note, form)).collect();
+    json!({ "notes": notes, "more": found.more, "from_others": found.from_others }).to_string()
+}
+
+/// One note. A member without a value is not there, because an agent pays for each word.
+pub fn one(note: &Note, form: Form) -> Json {
+    let mut json = Map::new();
+    let mut add = |name: &str, value: Json| {
+        if !value.is_null() {
+            json.insert(name.to_owned(), value);
+        }
+    };
+    add("id", form.id(note.id));
+    add("topic", note.topic.as_str().into());
+    add("text", note.text.as_str().into());
+    add("also", note.also.as_deref().into());
+    add("about", note.about.as_deref().into());
+    add("space", note.space.as_deref().into());
+    add("source", note.source.as_deref().into());
+    if note.pinned {
+        add("pinned", true.into());
+    }
+    add("until", note.until.map(|until| until.to_string()).into());
+    add("by", note.by.as_str().into());
+    add("role", note.role.as_str().into());
+    add("version", note.version.into());
+    add("created", note.created.to_string().into());
+    add("updated", note.updated.to_string().into());
+    json.into()
+}
+
+/// The pinned notes for the description of the schema.
+pub fn of_schema(view: &Snapshot) -> Result<Recalled> {
+    view.recall(&Recall {
+        pinned: true,
+        limit: Some(MAX_DESCRIBED),
+        max_bytes: Some(IN_SCHEMA),
+        timeout: Some(TIMEOUT),
+        ..Recall::default()
+    })
+}
+
+/// The notes for the description of one collection.
+pub fn of_collection(view: &Snapshot, name: &str) -> Result<Recalled> {
+    view.recall(&Recall {
+        about: Some(name.to_owned()),
+        limit: Some(MAX_DESCRIBED),
+        max_bytes: Some(IN_COLLECTION),
+        timeout: Some(TIMEOUT),
+        ..Recall::default()
+    })
+}
