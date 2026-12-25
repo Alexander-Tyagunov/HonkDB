@@ -484,3 +484,31 @@ async fn a_request_for_files_cannot_get_more_than_a_chart_has() {
     }
     assert_eq!(answer["fields"], json!(["weight", "total"]));
 }
+
+/// The page keeps the old names until it reads the schema again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plot_with_an_old_name_says_so() {
+    let web = Web::start_of(program(), fill).await;
+    let bo = web.sign_in("bo").await;
+    let mut of_query = draw(&settings("bars"));
+    of_query["of"] = json!({ "query": "sales | where state != \"sent\"" });
+    let requests = [draw(&settings("bars")), of_query];
+    web.database
+        .change(|writer| writer.rename_field("sales", "state", "status").map(drop))
+        .unwrap();
+    for request in &requests {
+        let answer = web.call(&bo, "/api/plot", request).await;
+        assert!(answer.body.contains("state"), "{} {}", answer.status, answer.body);
+        assert_eq!(answer.json()["picture"], Json::Null, "{}", answer.body);
+        assert!(answer.status < 500, "{} {}", answer.status, answer.body);
+    }
+    // The person can still change the settings.
+    let shown = web.call(&bo, "/api/plot", &requests[0]).await.json();
+    assert!(shown["controls"].to_string().contains("status"), "{shown}");
+    web.database.change(|writer| writer.rename_collection("sales", "bills").map(drop)).unwrap();
+    for request in &requests {
+        let answer = web.call(&bo, "/api/plot", request).await;
+        assert!((400..500).contains(&answer.status), "{} {}", answer.status, answer.body);
+        assert!(answer.body.contains("sales"), "{}", answer.body);
+    }
+}
