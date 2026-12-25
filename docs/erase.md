@@ -182,7 +182,9 @@ lobster import restored.lobster customers.jsonl --into customers --update-by id
 
 Each record keeps its id, so links stay correct. For this, the export must have its column `id`.
 
-- An import cannot write attached files and computed fields. Leave them out of the export with `--step 'drop NAME'`.
+- An import of these exports cannot write attached files, because an export has only their description. It cannot write
+  computed fields either. With `--update-by`, an empty cell for a record that has a file also stops the import. So leave
+  the file fields and the computed fields out of the export with `--step 'drop NAME'`.
 - LobsterDB refuses an import with a link to a record that does not exist, and saves nothing of it. This can be the
   purged record or a lost one. Empty such links in the export first.
 - **If the import asks to add a field, answer `n`.** It then saves nothing. First add the field with its correct type,
@@ -273,10 +275,10 @@ must be erased, there are two ways:
   without its file fields, purge it, and import it as in step 6. Put its other files back, and compare them with the
   saved ones. LobsterDB refuses the purge while another record links to it. Nobody has tried this way in a trial.
 
-The content goes only when no record and no history uses it, so also look for the same file in other records. The free
-pages can have it until step 9. A trial erased a removed file in two ways: it removed the complete history, and it
-purged a record that had no other file. Nobody has tried it with the old version of a replaced file, or with the same
-file in two records.
+The content goes only when no record and no history uses it, so also look for the same file in other records.
+Parts of it can remain in the database until step 9. A trial erased a removed file in two ways: it removed the complete
+history, and it purged a record that had no other file. Nobody has tried it with the old version of a replaced file, or
+with the same file in two records.
 
 **The erased value can also be in other records**, for example when a trigger copied it. Look for it in each text field
 of each collection:
@@ -370,8 +372,8 @@ Nobody has run the steps in the app in a trial.
 
 ## 9. Write the file again and check it
 
-After a purge, free pages can still have the data. The upgrade writes a file without them. Run it when steps 5 to 8 are
-complete:
+After a purge, parts of removed values can remain in the file until `lobster upgrade` writes a new one. Run it when
+steps 5 to 8 are complete:
 
 ```bash
 lobster upgrade restored.lobster
