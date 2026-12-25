@@ -39,14 +39,20 @@ use `dry_run`, but its effect on existing records is not in the answer.
   `"today()"`. It cannot fill a `json` field, a file or an automatic number.
 - A new `required` field needs `fill` when the collection has records.
 - When the fill is too large for one request, add the field without `required`, update the records in parts, and then use `set_rules` with `required`.
-- The new fields are the last ones. Nobody can choose another place, and there is no operation that renames or removes a field.
+- The new fields are the last ones. Nobody can choose another place, and there is no operation that removes a field. A field can get
+  [another name](#rename-a-field-or-a-collection).
 - An automatic number starts at its first number. The records that are there stay without one.
 - A fill starts no triggers, but it must pass the checks. The history has the records from before.
 - If a saved rule does not work with the new fields, nothing changes. A trigger that inserts records into this collection must also give a value for a
   new `required` field without a `default`.
 
 **Roles can use the field at once.** A [role](server.md#tokens) permits a collection with all its fields. So a dry run shows which roles can read and
-write the new field, and the real request then needs `"roles_can_use": true`. Put values that a role must not see in their own collection.
+write the new field. The owner of the database decides if they can, and the real request then needs `"roles_can_use": true`. Put values that a role must
+not see in their own collection.
+
+A new field can also have the name that a role needs whose rule [does not work](#rename-a-field-or-a-collection). The role then works again, and its clients
+have their rights back. The owner gets the names of these roles and what they can read and write, and the request also needs `"roles_can_use": true`. `lobster field add`,
+`lobster import` and the import of the app ask the same question.
 
 An `as of` time before the change shows null in the new field. An undo never removes a field:
 
@@ -59,6 +65,55 @@ An `as of` time before the change shows null in the new field. An undo never rem
 
 A field, a computed field or a collection cannot have the name `true`, `false`, `null` or `not`, with capital letters or without. A link cannot have
 the name `old` or `new`. A database that has such a name already still opens.
+
+## Rename a field or a collection
+
+```json
+{"dry_run": true, "changes": [
+  {"op": "rename_field", "collection": "customers", "field": "phone", "to": "mobile"},
+  {"op": "rename_collection", "collection": "customers", "to": "clients"}
+]}
+```
+
+**Make a backup first.** After the first rename in a file, older versions of LobsterDB cannot open this file any more. The dry run says so.
+
+`rename_field` works for stored and computed fields. A later change in the same request uses the new name. No record changes. The new name goes into
+the links, the groups of `unique_together` and all saved rules: defaults, checks, computed fields, triggers, scheduled actions and roles. If a rule
+would then mean something else, or be too long, nothing changes.
+
+These keep the old name, so correct them yourself:
+
+- programs, import recipes, published frames and the code of an SDK
+- the `message` of a check.
+
+A query with the old name gets the error `unknown_name`. This is also so for a query with `as of`, which uses the names of today.
+
+**Rights.** A client needs the role `write`. When the rename changes a role, a trigger or a scheduled action, only the owner can do it, with the command
+or a token with the role `admin`. Others get `owner_only`. A client with a role of the database cannot rename.
+
+**A role that does not work** keeps its text in a rename, and `roles_not_changed` names it for the owner. While there is such a role, only the owner can
+add or rename fields and collections, or change types, choices, computed fields and the time zone. Others get `owner_only`, and the error names neither the
+role nor its rule. [Correct the role](problems.md#the-server-refuses-a-request) first.
+
+**Undo.** There is no undo of a rename. Rename it back, which always works for its own old name. An undo of an older change of a record still works.
+
+### Names that were used before
+
+A program that still uses an old name must get an error, and not the data of another field. So the file keeps each old name, and a new or renamed field
+cannot have it: the error is `name_retired`. This is the same for collections, and for a [computed field](#computed-fields) that somebody removed.
+
+The owner can permit an old name with `reuse_names`, for example when no program uses it any more:
+
+```json
+{"op": "add_fields", "collection": "clients", "fields": [{"name": "phone", "type": "string"}], "reuse_names": ["phone"]}
+```
+
+- `create_collection`, `add_fields`, `set_computed` and both renames take `reuse_names`.
+- To exchange two names in one request, use a third name for a moment. The renames then need `reuse_names` for both names.
+- A collection keeps at most 100 old names of its fields, and a file 1,000 in total. Only the owner can add the last 10 of a collection and the last 100
+  of the file. After that, a rename to another name and the removal of a computed field get `too_many_renames`. One request can have at most 100 renames.
+- Old names stay in the file and in its history for good. So do not use the name of a person as the name of a field.
+- Only the owner sees the renames in the history. Others see that the schema changed.
 
 ## Required, unique and default values
 
@@ -145,6 +200,12 @@ record. `set_computed` replaces all of them:
 {"op": "set_computed", "collection": "bills", "computed": [{"name": "overdue", "expression": "status = \"sent\" and due < today()"}]}
 ```
 
+A computed field that is not in the new list is gone, and the file keeps [its name](#names-that-were-used-before). **Make a backup before the first removal**:
+older versions of LobsterDB cannot open the file afterwards. The dry run says so. To give the field another name, use `rename_field`.
+
+**A new expression can give a name another meaning.** When the new list has the same name with another expression, the name stays in use, so the file keeps no old
+name and nothing refuses it. Programs that use the name get the new values without an error. When the meaning changes, use a new name.
+
 ## Time zone
 
 The time zone of the database decides when a day starts, for `today()`, for the months of a report and for the year in
@@ -177,3 +238,6 @@ Only a token with the role `admin` can save these three. Each operation replaces
 ```json
 {"op": "set_roles", "roles": [{"name": "sales", "rule": "write orders where owner = me()"}]}
 ```
+
+A role can use a computed field, a list of choices or the time zone in its condition. When one of them changes, the role can show other records. Only the
+owner can make such a change, and the dry run lists these roles in `roles_changed`. It also lists a role that did not work before and works after the change.

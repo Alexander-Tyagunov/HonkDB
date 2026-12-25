@@ -126,8 +126,12 @@ impl Writer<'_> {
             None => return Err(no_change(number, &log).into()),
         };
         if info.records == 0 {
+            let hint = match info.renamed.is_empty() {
+                true => "an undo takes back changes of records",
+                false => "to take back a rename, rename to the old name",
+            };
             return Err(InputError::new(format!("change {number} changed only the schema"))
-                .hint("an undo takes back changes of records")
+                .hint(hint)
                 .into());
         }
         for c in 0..self.catalog.collections.len() {

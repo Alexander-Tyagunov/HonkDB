@@ -249,11 +249,12 @@ impl Server {
         let access = client.author.access.clone();
         let view = || self.db.read_as(access.as_ref());
         let turn = client.schema_turn;
+        let is_owner = client.author.is_owner;
         let author = (client.role >= Role::Write).then_some(client.author);
         match name {
             "describe" => {
                 let args: DescribeArgs = parse(args)?;
-                schema(&view()?, args.collection.as_deref())
+                schema(&view()?, args.collection.as_deref(), is_owner)
             }
             "query" => {
                 let args: QueryArgs = parse(args)?;
@@ -301,7 +302,7 @@ impl Server {
             },
             "history" if author.as_ref().is_some_and(|author| author.access.is_none()) => {
                 let request = parse::<history::Request>(args)?;
-                Ok(visible::json(request.answer_as(&view()?, FORM)?))
+                Ok(visible::json(request.answer_as(&view()?, FORM, is_owner)?))
             }
             _ => Err(Failure::UnknownTool),
         }
@@ -376,12 +377,12 @@ impl Server {
 const FORM: values::Form = values::Form { max: MAX_ANSWER / 2, is_exact: true };
 
 /// Returns the complete schema, or only the names when it is too long.
-fn schema(view: &Snapshot, collection: Option<&str>) -> Result<String, Failure> {
+fn schema(view: &Snapshot, collection: Option<&str>, is_owner: bool) -> Result<String, Failure> {
     if let Some(name) = collection {
         let text = visible::json(describe::collection(view, name)?);
         return Ok(answer::within(text, "the rest of this collection is not shown"));
     }
-    let text = visible::json(describe::text(view)?);
+    let text = visible::json(describe::text(view, is_owner)?);
     if text.len() <= MAX_ANSWER {
         return Ok(text);
     }

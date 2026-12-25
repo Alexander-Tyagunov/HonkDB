@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::cache::Cache;
+use crate::feature::Features;
 use crate::file::{self, PageFile, Storage, sync_parent};
 use crate::freelist::Freelist;
 use crate::meta::{Meta, OLD_VERSION};
@@ -41,6 +42,8 @@ pub(crate) struct Shared {
     is_complete: bool,
     /// A commit keeps the format, so this needs no lock.
     is_old_format: bool,
+    /// The features at the open. A file never loses one, so this needs no lock.
+    first_features: Features,
 }
 
 pub(crate) struct WriterState {
@@ -126,6 +129,7 @@ impl Store {
             snapshots: Snapshots::new(meta.txid, meta.root),
             is_complete,
             is_old_format: meta.version == OLD_VERSION,
+            first_features: meta.features,
             writer: Mutex::new(WriterState { free, meta, commit_unknown: false, is_durable }),
         })))
     }
@@ -181,6 +185,11 @@ impl Store {
     /// for the writer.
     pub fn is_old_format(&self) -> bool {
         self.0.is_old_format
+    }
+
+    /// Returns `true` when the file had this feature at the open. It never waits for the writer.
+    pub fn opened_with(&self, feature: Feature) -> bool {
+        self.0.first_features.has(feature)
     }
 
     /// The features that the file uses.
