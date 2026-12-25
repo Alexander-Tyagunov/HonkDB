@@ -8,8 +8,8 @@ import { Count, MOST_READ, PLACE_TEXTS, placeIn } from "../../src/web/pages/plac
 const bytes = (...parts) => new Uint8Array(Buffer.concat(parts.map((part) => (
   typeof part === "string" ? Buffer.from(part, "latin1") : Buffer.from(part)))));
 
-/** One list with the place, whose fields have the given tags. */
-function exif(tags, isSmall = true) {
+/** One list with the place, whose fields have the given tags. `next` is the address of the list after the first. */
+function exif(tags, isSmall = true, next = 0) {
   const out = Buffer.alloc(8 + 2 + 12 + 4 + 2 + tags.length * 12);
   const [two, four] = isSmall ? ["writeUInt16LE", "writeUInt32LE"] : ["writeUInt16BE", "writeUInt32BE"];
   out.write(isSmall ? "II" : "MM");
@@ -18,6 +18,7 @@ function exif(tags, isSmall = true) {
   out[two](1, 8);
   out[two](0x8825, 10);
   out[four](26, 18);
+  out[four](next, 22);
   out[two](tags.length, 26);
   tags.forEach((tag, i) => out[two](tag, 28 + i * 12));
   return out;
@@ -32,7 +33,8 @@ const segment = (marker, ...body) => {
   const content = bytes(...body);
   return bytes([0xff, marker], size(content.length + 2, "writeUInt16BE", 2), content);
 };
-const jpeg = (...segments) => bytes([0xff, 0xd8], ...segments, segment(0xda, "a"), "pixels GPSLatitude");
+const END = [0xff, 0xd9];
+const jpeg = (...segments) => bytes([0xff, 0xd8], ...segments, segment(0xda, "a"), "pixels GPSLatitude", [0xff, 0, 0xff, 0xd0], END);
 const chunk = (name, ...body) => bytes(size(bytes(...body).length), name, ...body, [0, 0, 0, 0]);
 const png = (...chunks) => bytes([0x89], "PNG\r\n\x1a\n", chunk("IHDR", Buffer.alloc(13)), ...chunks, chunk("IEND"));
 const part = (name, ...body) => {
@@ -76,12 +78,76 @@ test("a photo with a place gives a warning", () => {
 test("a photo without a place has none in the parts that the page knows", () => {
   for (const [name, file] of Object.entries({
     jpeg: jpeg(segment(0xe0, "JFIF")),
+    "a jpeg with more scans": jpeg(segment(0xda, "a"), "pixels", segment(0xc4, "table")),
     // Some cameras write only the version of the list.
     "an empty list": jpeg(segment(0xe1, "Exif\0\0", exif([0]))),
     "other XMP": jpeg(segment(0xe1, APP, "<x:xmpmeta/>")),
     png: png(chunk("tEXt", "Comment\0GPSLatitude")),
     webp: webp(part("VP8 ", "abc")),
   })) assert.equal(placeIn(file), "none", name);
+});
+
+/** EXIF without a place in its first list, and with the list of `exif(tags)` as its second one. */
+function second(tags) {
+  const out = Buffer.concat([exif([0], true, 40), exif(tags).subarray(8)]);
+  // The fields of the second list have addresses from the start of the EXIF.
+  out.writeUInt32LE(58, 50);
+  return out;
+}
+
+test("a place in the second list or in the key of a text is found", () => {
+  for (const [name, file] of Object.entries({
+    jpeg: jpeg(segment(0xe1, "Exif\0\0", second([2]))),
+    png: png(chunk("eXIf", second([4]))),
+    webp: webp(part("EXIF", second([2]))),
+    tEXt: png(chunk("tEXt", "exif:GPSLatitude\0" + "52,30N")),
+    zTXt: png(chunk("zTXt", "exif:GPSLongitude\0\0packed")),
+    iTXt: png(chunk("iTXt", "GPSDestLatitude\0\0\0\0\0" + "52,30N")),
+    "a plain XMP text": png(chunk("tEXt", TEXT, XMP)),
+  })) assert.equal(placeIn(file), "found", name);
+  assert.equal(placeIn(jpeg(segment(0xe1, "Exif\0\0", second([0])))), "none");
+});
+
+test("a file with parts that the page does not read is unknown, but a place in the others wins", () => {
+  const none = segment(0xe1, "Exif\0\0", exif([0]));
+  const place = segment(0xe1, "Exif\0\0", exif([2]));
+  const half = XMP.indexOf("titude");
+  const damaged = exif([0], true, 5000);
+  const withLoop = exif([0], true, 8);
+  const cases = {
+    "more XMP": [segment(0xe1, APP, "<x:xmpmeta/>"), segment(0xe1, MORE, "0".repeat(40), "text")],
+    "XMP in two segments": [segment(0xe1, APP, XMP.slice(0, half)), segment(0xe1, APP, XMP.slice(half))],
+    "more pictures": [segment(0xe2, "MPF\0", "II")],
+    "a wrong second list": [segment(0xe1, "Exif\0\0", damaged)],
+    "a list that comes again": [segment(0xe1, "Exif\0\0", withLoop)],
+  };
+  for (const [name, parts] of Object.entries(cases)) {
+    assert.equal(placeIn(jpeg(none, ...parts)), "unknown", name);
+    assert.equal(placeIn(jpeg(place, ...parts)), "found", name);
+    if (name !== "a list that comes again") assert.equal(placeIn(jpeg(...parts, place)), "found", `${name} first`);
+  }
+  for (const marker of [0x01, 0xd0, 0xd7, 0xd8, 0xd9]) {
+    assert.equal(placeIn(jpeg([0xff, marker], none)), "unknown", `marker ${marker}`);
+    assert.equal(placeIn(jpeg(place, [0xff, marker])), "found", `marker ${marker}`);
+  }
+  assert.equal(placeIn(jpeg([0xff, 0xe0, 0, 0], none)), "unknown");
+  const old = chunk("tEXt", "Raw profile type exif\0");
+  assert.equal(placeIn(png(old)), "unknown");
+  assert.equal(placeIn(png(old, chunk("eXIf", exif([2])))), "found");
+  assert.equal(placeIn(png(chunk("tEXt", "k".repeat(90)))), "unknown");
+});
+
+test("data after the end of a picture is unknown, but a place before it wins", () => {
+  const more = jpeg(segment(0xe1, "Exif\0\0", exif([2])));
+  for (const end of [more, bytes("a"), bytes([0])]) {
+    assert.equal(placeIn(bytes(jpeg(), end)), "unknown");
+    assert.equal(placeIn(bytes(png(), end)), "unknown");
+    assert.equal(placeIn(bytes(webp(part("VP8 ", "abcd")), end)), "unknown");
+    assert.equal(placeIn(bytes("GIF89a", end)), "unknown");
+    assert.equal(placeIn(bytes(more, end)), "found");
+    assert.equal(placeIn(bytes(png(chunk("eXIf", exif([2]))), end)), "found");
+    assert.equal(placeIn(bytes(webp(part("EXIF", exif([2]))), end)), "found");
+  }
 });
 
 test("the page never says none for a file that it cannot read", () => {
@@ -95,7 +161,7 @@ test("the page never says none for a file that it cannot read", () => {
     jpeg(segment(0xe1, "Exif\0\0", wrong)), jpeg(segment(0xe1, "Exif\0\0", "text")), png().slice(0, -12)]) {
     assert.equal(placeIn(file), "unknown");
   }
-  for (let end = 0; end < good.length - 23; end++) assert.equal(placeIn(good.slice(0, end)), "unknown", `cut at ${end}`);
+  for (let end = 0; end < good.length; end++) assert.equal(placeIn(good.slice(0, end)), "unknown", `cut at ${end}`);
   const whole = webp(part("VP8 ", "abcd"), part("EXIF", exif([0])));
   assert.equal(placeIn(whole), "none");
   for (let end = 0; end < whole.length; end++) assert.equal(placeIn(whole.slice(0, end)), "unknown", `WebP cut at ${end}`);
@@ -154,7 +220,8 @@ test("a place after the limit is unknown, and one before it is found", () => {
 test("a large photo needs few steps", () => {
   const pixels = Buffer.alloc(20 * 2 ** 20, 0x55);
   const photo = (tags) => [
-    bytes(jpeg(segment(0xe0, "JFIF"), segment(0xe1, "Exif\0\0", exif(tags)), segment(0xe1, APP, " ".repeat(20_000))), pixels),
+    bytes(jpeg(segment(0xe0, "JFIF"), segment(0xe1, "Exif\0\0", exif(tags)), segment(0xe1, APP, " ".repeat(20_000))).slice(0, -2),
+      pixels, END),
     png(chunk("eXIf", exif(tags)), ...Array(320).fill(chunk("IDAT", pixels.subarray(0, 65_536)))),
     webp(part("VP8 ", pixels), part("EXIF", exif(tags))),
   ];
@@ -162,7 +229,8 @@ test("a large photo needs few steps", () => {
     for (const file of photo(tags)) {
       const [place, read] = check(file);
       assert.equal(place, expected);
-      assert.ok(read < MOST_READ / 100, `${read}`);
+      // Only the pixels of a JPEG have no length.
+      assert.ok(read < MOST_READ / (file[0] === 0xff ? 1.5 : 100), `${read}`);
     }
   }
 });
