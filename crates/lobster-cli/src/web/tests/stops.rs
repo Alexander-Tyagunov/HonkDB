@@ -228,6 +228,35 @@ async fn an_upload_ends_with_its_session() {
     assert_eq!(web.scan_of(&web.sign_in("bo").await, 1).await, Json::Null);
 }
 
+/// WEB-07, WEB-09: the browser takes the start of a file, and the person signs out. The rest stays here, and
+/// the next file of this person does not wait for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_on_its_way_ends_with_its_session() {
+    // No connection of this system keeps so much between the two programs.
+    const SIZE: usize = 24 << 20;
+    let (web, _) = record_files::start().await;
+    let bo = web.sign_in("bo").await;
+    assert_eq!(web.put(&bo, &record_files::scan(1), "a.bin", &vec![7; SIZE]).await.status, 200);
+    for is_sign_out in [false, true] {
+        let anna = web.sign_in("anna").await;
+        let head = format!("Origin: {}\r\n{}", web.origin(), anna.head());
+        let wanted = json!({ "as": "download", "place": record_files::scan(1) }).to_string();
+        let mut stream = TcpStream::connect(("127.0.0.1", web.port)).await.unwrap();
+        let text = request("POST", "/api/file", &web.host(), &head, &wanted);
+        stream.write_all(text.as_bytes()).await.unwrap();
+        let mut start = vec![0; 1000];
+        stream.read_exact(&mut start).await.unwrap();
+        assert!(start.starts_with(b"HTTP/1.1 200"));
+        if is_sign_out {
+            assert_eq!(web.call(&anna, "/api/sign-out", &json!({})).await.status, 200);
+        }
+        let mut rest = Vec::new();
+        let _ = stream.read_to_end(&mut rest).await;
+        assert_eq!(rest.len() + start.len() < SIZE, is_sign_out, "{} bytes", rest.len());
+        assert!(web.app.files.downloads.turns.enter("anna").await.is_ok());
+    }
+}
+
 /// WEB-09: when the write is on its way, the save goes on without the browser and after a sign-out. It
 /// saves all or nothing.
 #[tokio::test(flavor = "multi_thread")]

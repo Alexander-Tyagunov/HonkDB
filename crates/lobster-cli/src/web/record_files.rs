@@ -102,8 +102,12 @@ impl App {
             Form::Picture => picture(&answer.body)?,
         };
         let Answer { body, held, .. } = answer;
-        let reply = Reply::new(StatusCode::OK, kind, body);
-        Ok(Reply { held: Some(Box::new((held, Some(turn)))), is_attachment: true, ..reply })
+        Ok(Reply {
+            held: Some(Box::new((held, Some(turn)))),
+            end: Some(signed.end.clone()),
+            is_attachment: true,
+            ..Reply::new(StatusCode::OK, kind, body)
+        })
     }
 
     /// The most bytes of a new file: what the database server takes now, and never more than this one.

@@ -7,6 +7,7 @@ use hyper::{Method, StatusCode};
 use super::api::JSON;
 use super::content::{Download, Hold};
 use super::pages::Page;
+use super::sessions::End;
 
 #[derive(Clone, Copy)]
 pub enum Route {
@@ -130,6 +131,8 @@ pub struct Reply {
     /// The browser removes all that it stored for this address: keys and service workers.
     pub clears: bool,
     pub held: Option<Hold>,
+    /// The body stops at the end of this session.
+    pub end: Option<End>,
     /// This goes out in place of the body.
     pub file: Option<Box<Download>>,
     /// A browser never shows it as a page. A `file` always has this protection.
@@ -148,6 +151,7 @@ impl Reply {
             tag: None,
             clears: false,
             held: None,
+            end: None,
             file: None,
             is_attachment: false,
         }

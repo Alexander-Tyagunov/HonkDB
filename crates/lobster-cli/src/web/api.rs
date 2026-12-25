@@ -301,7 +301,7 @@ pub async fn answer(
     let is_attachment = reply.is_attachment || reply.file.is_some();
     let content = match reply.file {
         Some(file) => Content::file(*file),
-        None => Content::Held(Held::new(reply.body, reply.held)),
+        None => Content::Held { held: Held::new(reply.body, reply.held), end: reply.end },
     };
     let mut response = Response::new(content);
     *response.status_mut() = reply.status;
