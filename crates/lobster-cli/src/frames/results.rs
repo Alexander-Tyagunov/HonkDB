@@ -40,7 +40,7 @@ const TURN: Duration = Duration::from_secs(10);
 /// The server does not tell when the condition of a role changes, so a result of such a role does not
 /// get older than this.
 const MOST_AGE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 3_600 });
-/// All finished 3D views together.
+/// All stored results together.
 const MOST_BYTES: usize = 512 << 20;
 
 struct Stored {

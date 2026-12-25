@@ -42,6 +42,7 @@ mod query;
 pub mod scale;
 pub mod settings;
 mod shape;
+mod size;
 mod small;
 mod solid;
 mod svg;

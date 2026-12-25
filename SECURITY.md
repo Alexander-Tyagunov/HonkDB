@@ -229,7 +229,8 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - **A refusal tells nothing.** An unknown, a stopped and an ended frame and a wrong pass get the same answer.
 - **Groups with fewer than 5 records are not shown**, also not through a total or through an "Other" of one group. The numbers
   that leave the program have only the digits that the chart shows. The largest answer of a frame has the same limit as
-  a plot of the web app: 8 MiB, two at one time, and their memory is taken before the program opens the rows.
+  a plot of the web app: 8 MiB, two at one time, and their memory is taken before the program opens the rows. The stored
+  results of all frames have at most 512 MiB together, with their names and numbers.
 - **A stop is valid for the next request**, also when it came while the program was off. An open page clears itself after
   a refusal, or after 60 seconds without an answer. When the program cannot reach the database server for 60 seconds, it
   removes the numbers and refuses them.

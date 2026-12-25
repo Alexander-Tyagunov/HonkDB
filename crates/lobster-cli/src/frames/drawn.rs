@@ -215,12 +215,13 @@ impl Drawn {
         data + AROUND
     }
 
-    /// The bytes that it holds, about.
+    /// The bytes that it holds.
     pub fn size(&self) -> usize {
-        match &self.view {
-            View::Flat { .. } => 0,
-            View::Blocks(data) | View::Records(data) => data.len(),
-        }
+        let view = match &self.view {
+            View::Flat { shape, .. } => shape.size(),
+            View::Blocks(data) | View::Records(data) => data.capacity(),
+        };
+        size_of::<Self>() + self.title.capacity() + view
     }
 }
 
@@ -261,7 +262,10 @@ mod tests {
             let kind = shape.kind.clone();
             for has_blocks in [false, true] {
                 let shape = Box::new(shape.clone());
+                let own = shape.size();
                 let drawn = Finished::Plot { shape, has_blocks }.store().ok().unwrap();
+                let is_flat = matches!(drawn.view, View::Flat { .. });
+                assert!(drawn.size() > if is_flat { own } else { 0 }, "{kind:?} {has_blocks}");
                 for size in sides.iter().flat_map(|w| sides.map(|h| (*w, h))) {
                     let answer = drawn.answer(size, u64::MAX, u64::MAX).unwrap();
                     assert!(answer.len() <= drawn.most(), "{kind:?} {size:?} {has_blocks}");
