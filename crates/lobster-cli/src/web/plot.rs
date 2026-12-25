@@ -203,7 +203,7 @@ impl App {
 
     /// What this person can see of a source.
     async fn known(&self, from: &From, reading: &Reading, source: &Source) -> Step<Known> {
-        let schema: Schema = self.read(Call::Schema, from, b"").await?;
+        let schema: Schema = self.answer(Call::Schema, from, b"").await?;
         let catalog = schema.catalog().map_err(|error| defect(&error.into()))?;
         let zone = Zone::find(&schema.zone).map_err(|error| defect(&error.into()))?;
         let columns = match source {
@@ -284,7 +284,7 @@ impl App {
     }
 
     /// The same request as `/api/query`, with the answer for this program.
-    async fn read<T>(&self, call: Call, from: &From, body: &[u8]) -> Step<T>
+    async fn answer<T>(&self, call: Call, from: &From, body: &[u8]) -> Step<T>
     where
         T: DeserializeOwned + Send + 'static,
     {
