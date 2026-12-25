@@ -41,6 +41,9 @@ const CHECK: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 30_00
 const LOST: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 60_000 });
 /// The frames that read at one time. Each reading can need much work of the database server.
 const READINGS: usize = 2;
+/// The longest time for all requests and the work of one reading. Then its connection ends, and its
+/// place is free.
+pub(super) const LONGEST: Duration = Duration::from_secs(120);
 /// A request waits for the query of another one and for a place. After this time, it gets "busy".
 const TURN: Duration = Duration::from_secs(10);
 /// A result of a role that reads only some records does not get older than this. The version of the
@@ -223,7 +226,14 @@ impl Results {
     /// Reads new numbers and stores them. The caller has the turn of the frame and a place.
     async fn renew(&self, slot: &Slot, id: &Id, definition: &Definition) -> Answer {
         let (epoch, start) = (slot.lock().epoch, self.clock.now());
-        let read = self.read(id, definition).await;
+        let read = tokio::select! {
+            // The time starts before the first request.
+            biased;
+            () = self.clock.wait(LONGEST) => {
+                Err(Trouble::Later(anyhow!("the reading took too much time")))
+            }
+            read = self.read(id, definition) => read,
+        };
         let is_current = self.is_current(id, definition);
         let stored = self.stored_bytes(id);
         let (mut state, now) = (slot.lock(), self.clock.now());

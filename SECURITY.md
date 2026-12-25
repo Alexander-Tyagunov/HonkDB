@@ -335,7 +335,8 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   further one two times as long, up to 5 minutes. Only a result or a new publishing makes the pause short again. A reader
   who loads the page again and again, or leaves during a reading, changes nothing.
 - **At most two frames read the database at one time.** The others wait in a row, each with one place, also when it has many
-  readers. A reader who leaves gives up the place. The short checks of the tokens do not wait.
+  readers. A reader who leaves gives up the place. The short checks of the tokens do not wait. One reading has at most 2
+  minutes for all its requests. Then its connection ends, and its place is free, also when the server still sends.
 
 ### What live frames do not protect
 

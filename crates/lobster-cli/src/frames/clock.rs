@@ -31,6 +31,8 @@ impl Moment {
 pub struct Clock {
     #[cfg(test)]
     ahead: std::sync::Mutex<Duration>,
+    #[cfg(test)]
+    moved: tokio::sync::Notify,
 }
 
 impl Clock {
@@ -44,9 +46,30 @@ impl Clock {
         Moment::now().after(*self.ahead.lock().expect("no test stopped here"))
     }
 
+    #[cfg(not(test))]
+    pub async fn wait(&self, time: Duration) {
+        tokio::time::sleep(time).await;
+    }
+
+    /// Also ends when a test moves the clock far enough.
+    #[cfg(test)]
+    pub async fn wait(&self, time: Duration) {
+        let start = self.now();
+        loop {
+            // It must exist before the look at the time, or a move in between is lost.
+            let moved = self.moved.notified();
+            let rest = time.saturating_sub(self.now().since(start));
+            if rest.is_zero() {
+                return;
+            }
+            let _ = tokio::time::timeout(rest, moved).await;
+        }
+    }
+
     #[cfg(test)]
     pub fn go(&self, time: Duration) {
         *self.ahead.lock().expect("no test stopped here") += time;
+        self.moved.notify_waiters();
     }
 }
 

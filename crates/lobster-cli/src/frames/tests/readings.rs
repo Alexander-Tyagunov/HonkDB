@@ -2,15 +2,33 @@
 
 use std::future::poll_fn;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::Poll;
 
 use super::added::Mock;
 use super::*;
+use crate::frames::clock::Clock;
+use crate::frames::results::{LONGEST, Nothing};
 
 /// Lets a request go on until it waits. Returns `false` when it has its answer.
 async fn waits<T>(request: &mut Pin<Box<impl Future<Output = T>>>) -> bool {
     poll_fn(|context| Poll::Ready(request.as_mut().poll(context).is_pending())).await
+}
+
+/// A server that sends one byte at a time and never ends its answer. It counts the open connections.
+async fn drip(listener: UnixListener, open: Arc<AtomicUsize>) {
+    let mut connections = JoinSet::new();
+    loop {
+        let (mut client, _) = listener.accept().await.unwrap();
+        open.fetch_add(1, Ordering::SeqCst);
+        let open = Arc::clone(&open);
+        connections.spawn(async move {
+            while client.write_all(b"H").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            open.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -129,4 +147,38 @@ async fn a_long_reading_shows_its_result_and_does_not_run_again() {
     let again = frames.data(&frame.id, &session).await;
     assert_eq!((again.status, &again.json()["result"]), (200, &number));
     assert!(mock.queries().is_empty(), "the stored result is good");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_sends_byte_by_byte_loses_its_place_at_the_limit() {
+    let mut frames = Frames::start().await;
+    let frame = frames.publish("slow", &prepared("Orders", &bars())).await;
+    frames.stop_server();
+    let open = Arc::new(AtomicUsize::new(0));
+    let listener = listen(&frames.dir.join("run"));
+    frames.proxy = frames.tasks.spawn(drip(listener, Arc::clone(&open)));
+    let definition = frames.folder.live(&frame.id).unwrap().unwrap();
+    let results = Arc::clone(&frames.app.results);
+    let request = tokio::spawn(async move { results.get(&frame.id, &definition).await.err() });
+    until("no request came", async || open.load(Ordering::SeqCst) == 1).await;
+    let results = &frames.app.results;
+    assert_eq!(results.places.available_permits(), 1);
+
+    results.clock.go(LONGEST);
+    // The limit of a single request would end it later.
+    let answer = tokio::time::timeout(Duration::from_secs(1), request).await;
+    assert_eq!(answer.expect("the reading goes on").unwrap(), Some(Nothing::Later));
+    assert_eq!(results.places.available_permits(), 2);
+    until("the connection stays", async || open.load(Ordering::SeqCst) == 0).await;
+}
+
+#[tokio::test]
+async fn a_wait_ends_when_the_clock_comes_to_its_end() {
+    let clock = Clock::default();
+    let mut wait = Box::pin(clock.wait(LONGEST));
+    assert!(waits(&mut wait).await);
+    clock.go(LONGEST / 2);
+    assert!(waits(&mut wait).await);
+    clock.go(LONGEST / 2);
+    assert!(!waits(&mut wait).await);
 }
