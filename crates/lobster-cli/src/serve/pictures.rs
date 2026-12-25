@@ -15,7 +15,7 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn new(app: Arc<App>, user: Arc<User>) -> Self {
+    pub(super) fn new(app: Arc<App>, user: Arc<User>) -> Self {
         Self { app, user, used: Arc::default() }
     }
 
@@ -30,7 +30,7 @@ impl Room {
     }
 
     /// The memory of the answer, if it has a picture. The token can then read the next one.
-    pub fn memory(&self) -> Option<Place> {
+    pub(super) fn memory(&self) -> Option<Place> {
         let used = self.used.lock().unwrap_or_else(PoisonError::into_inner).take();
         used.map(|picture| picture.memory)
     }

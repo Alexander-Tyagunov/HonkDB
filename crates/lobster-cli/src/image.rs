@@ -385,7 +385,7 @@ pub mod samples {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
-    use super::samples::*;
+    use super::samples::{canvas, gif, jpeg, jpeg_segment, lossy, png, webp};
     use super::*;
 
     /// One picture of each kind, with the size 40 x 30.
