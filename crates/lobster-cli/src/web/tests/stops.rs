@@ -197,6 +197,37 @@ async fn a_person_can_start_again_directly_after_a_cancel() {
     drop(stream);
 }
 
+/// WEB-07, WEB-09, WEB-21: the rest of a file never comes. The end of the session ends the upload before
+/// its own time is over, and so does the end of the connection. Then the place of the person is free.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_ends_with_its_session() {
+    let (web, _) = record_files::start().await;
+    let place = record_files::scan(1);
+    let import = json!({ "act": "look", "name": "a", "extension": "csv", "recipe": null });
+    let change = json!({ "place": place, "name": "late.txt", "seen": null });
+    for (path, job) in [("/api/import", import), ("/api/file-change", change)] {
+        for is_sign_out in [true, false] {
+            let anna = web.sign_in("anna").await;
+            let head = format!("Origin: {}\r\n{}", web.origin(), anna.head());
+            let head = request("POST", path, &web.host(), &head, "");
+            let head = head.replace("Content-Length: 0", "Content-Length: 100000");
+            let mut stream = TcpStream::connect(("127.0.0.1", web.port)).await.unwrap();
+            stream.write_all(format!("{head}{job}\nlate").as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if is_sign_out {
+                assert_eq!(web.call(&anna, "/api/sign-out", &json!({})).await.status, 200);
+                let mut bytes = Vec::new();
+                let _ = stream.read_to_end(&mut bytes).await;
+                // An upload that waits for its next byte ends with 408.
+                assert_eq!(read(&bytes).status, 401, "{path}");
+            }
+            drop(stream);
+            assert!(web.app.files.enter("anna").await.is_ok(), "{path} {is_sign_out}");
+        }
+    }
+    assert_eq!(web.scan_of(&web.sign_in("bo").await, 1).await, Json::Null);
+}
+
 /// WEB-09: when the write is on its way, the save goes on without the browser and after a sign-out. It
 /// saves all or nothing.
 #[tokio::test(flavor = "multi_thread")]

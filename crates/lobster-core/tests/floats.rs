@@ -6,8 +6,8 @@ mod common;
 
 use common::TestDb;
 use lobster_core::{
-    Check, Computed, Database, Field, Params, QueryOptions, Role, Schedule, Trigger, Type, Value,
-    Writer, Zone,
+    Check, Computed, Database, Field, History, Params, QueryOptions, Role, Schedule, Trigger, Type,
+    Value, Writer, Zone,
 };
 use serde_json::{Map, Value as Json};
 
@@ -228,6 +228,28 @@ fn a_number_in_a_query_becomes_the_nearest_float() {
 }
 
 #[test]
+fn a_sum_adds_the_floats_in_the_order_of_the_records() {
+    let values: Vec<f64> = random()
+        .map(|bits| ((bits >> 11) as f64 / (1_u64 << 53) as f64 - 0.5) * 1e6)
+        .take(500)
+        .collect();
+    let test = TestDb::new("float-sum-order");
+    let mut w = test.db.write().unwrap();
+    w.create_collection("parts", vec![Field::new("n", Type::Float)]).unwrap();
+    for v in &values {
+        w.insert_json("parts", &object(&format!(r#"{{"n":{v}}}"#))).unwrap();
+    }
+    w.commit().unwrap();
+    let sum = values.iter().copied().reduce(|sum, v| sum + v).unwrap();
+    let wanted = [sum, sum / 500.0].map(f64::to_bits);
+    let found = ids(&test, "parts | agg s = sum(n), a = avg(n)", Params::default());
+    assert_eq!([&found[0], &found[1]].map(|v| float(v).to_bits()), wanted);
+    let query = "parts | group g = id > 0 | agg s = sum(n), a = avg(n)";
+    let found = ids(&test, query, Params::default());
+    assert_eq!([&found[1], &found[2]].map(|v| float(v).to_bits()), wanted);
+}
+
+#[test]
 fn a_sum_that_is_too_large_is_an_error() {
     let test = TestDb::new("float-sums");
     let mut w = test.db.write().unwrap();
@@ -241,5 +263,45 @@ fn a_sum_that_is_too_large_is_an_error() {
         assert!(error.contains("too large"), "{query}: {error}");
     }
     let sum = ids(&test, "parts | where id > 1 | agg sum(n)", Params::default());
+    assert_eq!(float(&sum[0]), 1e308);
+}
+
+/// The complete sum would fit, but the sum of the first two numbers does not.
+#[test]
+fn a_sum_must_fit_after_each_record() {
+    let test = TestDb::new("float-running-sums");
+    let mut w = test.db.write().unwrap();
+    w.create_collection("parts", vec![Field::new("n", Type::Float)]).unwrap();
+    for number in ["1e308", "1e308", "-1e308"] {
+        w.insert_json("parts", &object(&format!(r#"{{"n":{number}}}"#))).unwrap();
+    }
+    w.commit().unwrap();
+    for query in ["agg sum(n)", "agg avg(n)", "group g = id > 0 | agg sum(n)"] {
+        let error = test.error(&format!("parts | {query}"));
+        assert!(error.contains("too large"), "{query}: {error}");
+    }
+}
+
+#[test]
+fn a_sum_of_an_earlier_time_that_is_too_large_is_an_error() {
+    let test = TestDb::new("float-earlier-sums");
+    test.db
+        .change(|w| {
+            w.create_collection("parts", vec![Field::new("n", Type::Float)])?;
+            w.set_history(Some(History { days: None }))
+        })
+        .unwrap();
+    test.db
+        .change(|w| {
+            w.insert_json("parts", &object(r#"{"n":1e308}"#))?;
+            w.insert_json("parts", &object(r#"{"n":1e308}"#))
+        })
+        .unwrap();
+    test.db.change(|w| w.delete("parts", 2)).unwrap();
+    for query in ["agg sum(n)", "agg avg(n)", "group g = id > 0 | agg sum(n)"] {
+        let error = test.error(&format!("parts as of change 2 | {query}"));
+        assert!(error.contains("too large"), "{query}: {error}");
+    }
+    let sum = ids(&test, "parts | agg sum(n)", Params::default());
     assert_eq!(float(&sum[0]), 1e308);
 }

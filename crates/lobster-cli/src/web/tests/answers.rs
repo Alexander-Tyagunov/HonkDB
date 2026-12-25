@@ -3,8 +3,6 @@
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::web::api::no_answer;
-use crate::web::memory::Full;
 use crate::web::secret::ServerToken;
 use crate::web::upstream::Call;
 
@@ -45,6 +43,48 @@ async fn an_answer_for_another_request_shows_nothing() {
     }
 }
 
+/// WEB-09: the database server saved the records, and the web server has no memory for the answer. The
+/// person must not hear that nothing was saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_without_its_answer_can_be_saved() {
+    const RECORDS: usize = 3000;
+    const LOST: &str = "The answer did not arrive, so the change can be saved.";
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let insert = json!({ "op": "insert", "collection": "items", "record": { "name": "a" } });
+    let count = async || {
+        let rows = web.rows(&anna, "items | agg count()").await;
+        rows[0][0].to_string().trim_matches('"').to_owned()
+    };
+    let error = |answer: &Answer| {
+        let message = answer.json()["error"]["message"].as_str().unwrap().to_owned();
+        (answer.status, message)
+    };
+    // All the memory for answers. The ids of the new records need a part of it.
+    let held = web.app.memory.answer(MEMORY / 4).await.unwrap();
+    let changes = vec![insert.clone(); RECORDS];
+    let answer = web.call(&anna, "/api/write", &json!({ "changes": changes })).await;
+    drop(held);
+    assert_eq!(error(&answer), (502, LOST.to_owned()));
+    assert_eq!(count().await, RECORDS.to_string());
+
+    // The same without a good answer. After a dry run, nothing can be saved.
+    // A new session does not look at its token soon, so only the writes get the false answer.
+    let person = web.sign_in("anna").await;
+    tokio::time::sleep(OLD).await;
+    web.answer_with("200 OK", "Lobster-Api-Version: 1\r\n", "{}");
+    for (is_dry, is_lost) in [(json!(false), true), (Json::Null, true), (json!(true), false)] {
+        let mut body = json!({ "changes": [insert] });
+        if !is_dry.is_null() {
+            body["dry_run"] = is_dry;
+        }
+        let (status, message) = error(&web.call(&person, "/api/write", &body).await);
+        assert_eq!((status, message == LOST), (502, is_lost), "{body}: {message}");
+    }
+    *web.false_answer.text.lock().unwrap() = None;
+    assert_eq!(count().await, RECORDS.to_string());
+}
+
 /// WEB-17, WEB-19: the server sends one answer too many, and the next request on this connection is
 /// from another person.
 #[tokio::test(flavor = "multi_thread")]
@@ -82,26 +122,4 @@ async fn an_answer_too_many_does_not_go_to_the_next_person() {
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
     assert_eq!(connections.load(Ordering::Relaxed), 2, "the second one needs a new connection");
-}
-
-#[test]
-fn a_write_without_memory_for_its_answer_can_be_saved() {
-    let told = |call, error: &anyhow::Error| {
-        let reply = no_answer(call, error);
-        let body: Json = serde_json::from_slice(&reply.body).unwrap();
-        (reply.status.as_u16(), body["error"]["message"].as_str().unwrap().to_owned())
-    };
-    let full = anyhow::anyhow!("no place").context(Full);
-    for call in [Call::Write, Call::Load, Call::PutFile] {
-        let saved = "The answer did not arrive, so the change can be saved.";
-        assert_eq!(told(call, &full), (502, saved.to_owned()));
-    }
-    for call in [Call::Query, Call::History, Call::Info, Call::Export, Call::GetFile] {
-        assert_eq!(told(call, &full).0, 503, "a page can ask again");
-    }
-    let gone = anyhow::anyhow!("connection refused");
-    for call in [Call::Write, Call::Query] {
-        let (status, message) = told(call, &gone);
-        assert!(status == 502 && message.contains("cannot reach the database server"), "{message}");
-    }
 }

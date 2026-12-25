@@ -10,7 +10,7 @@ use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream,
     duplex,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -110,17 +110,52 @@ impl Drop for Making {
     }
 }
 
+/// Ends the input for the library, which then finishes the calls that it has and sends their answers.
+///
+/// A clone is the same stop.
+#[derive(Clone)]
+pub struct Stop(Arc<watch::Sender<bool>>);
+
+impl Default for Stop {
+    fn default() -> Self {
+        Self(Arc::new(watch::Sender::new(false)))
+    }
+}
+
+impl Stop {
+    pub fn set(&self) {
+        self.0.send_replace(true);
+    }
+
+    pub fn is_set(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    async fn wait(self) {
+        let mut state = self.0.subscribe();
+        // `self` has the sender, so this only ends after `set`.
+        drop(state.wait_for(|is_set| *is_set).await);
+    }
+}
+
 /// The two ends for the library, and the task that writes. Wait for it after the library stops, so
 /// that the client gets each answer.
 pub fn checked(
     input: impl AsyncRead + Send + Unpin + 'static,
     output: impl AsyncWrite + Send + Unpin + 'static,
     unread: Unread,
+    stop: Stop,
 ) -> (DuplexStream, DuplexStream, JoinHandle<()>) {
     let (to_library, from_client) = duplex(BUFFER);
     let (to_client, from_library) = duplex(BUFFER);
     let (send, errors) = mpsc::channel(16);
-    tokio::spawn(read(BufReader::new(input), to_library, send));
+    let all = read(BufReader::new(input), to_library, send);
+    tokio::spawn(async move {
+        tokio::select! {
+            () = all => {}
+            () = stop.wait() => {}
+        }
+    });
     let writer = tokio::spawn(write(BufReader::new(from_library), errors, output, unread));
     (from_client, to_client, writer)
 }
@@ -266,7 +301,8 @@ mod tests {
         let unread = Unread::default();
         let (_input, server) = duplex(BUFFER);
         let (output, mut answers) = duplex(16);
-        let (_from_client, mut to_client, _writer) = checked(server, output, unread.clone());
+        let (_from_client, mut to_client, _writer) =
+            checked(server, output, unread.clone(), Stop::default());
         for _ in 0..MOST_PICTURES {
             unread.enter().await.unwrap().keep();
         }
@@ -333,7 +369,8 @@ mod tests {
         .join("\n");
         let (mut client, server) = duplex(BUFFER);
         let (output, answers) = duplex(1 << 20);
-        let (from_client, mut to_client, writer) = checked(server, output, Unread::default());
+        let (from_client, mut to_client, writer) =
+            checked(server, output, Unread::default(), Stop::default());
         let send = tokio::spawn(async move { client.write_all(input.as_bytes()).await.unwrap() });
         let mut seen = String::new();
         BufReader::new(from_client).read_to_string(&mut seen).await.unwrap();

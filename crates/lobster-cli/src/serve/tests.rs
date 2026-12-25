@@ -29,6 +29,7 @@ use crate::test_dir::TestDir;
 use crate::token::{self, Role, Tokens};
 
 mod contract;
+mod disk;
 mod documents;
 mod export;
 mod fields;
@@ -1004,6 +1005,17 @@ async fn a_stop_finishes_the_running_request_and_takes_no_new_one() {
     server.stop().await;
 }
 
+#[cfg(unix)]
+#[test]
+fn only_root_gets_the_warning_about_root() {
+    let expected = "lobster serve is running as root. Run it as an ordinary user that owns only the \
+                    database folder.";
+    assert_eq!(super::root_warning(0), Some(expected));
+    for user in [1, 501, 1000, u32::MAX] {
+        assert_eq!(super::root_warning(user), None, "{user}");
+    }
+}
+
 /// The server of these tests has one thread, so one call that waits on it stops all others.
 async fn assert_reads_work(server: &Server) {
     let query = json!({ "query": "items | agg n = count()" }).to_string();
@@ -1082,10 +1094,46 @@ async fn reads_do_not_wait_for_a_scheduled_action() {
     server.stop().await;
 }
 
-/// A file whose sync fails on request.
+/// What fails on a [`BadDisk`] now.
+#[derive(Default)]
+struct Faults {
+    write: AtomicBool,
+    sync: AtomicBool,
+    /// Only the last page of a commit: the write after the next good sync.
+    last: AtomicBool,
+}
+
+/// A file whose writes and syncs fail on request, always with the same error.
 struct BadDisk {
     file: File,
-    is_bad: Arc<AtomicBool>,
+    kind: io::ErrorKind,
+    faults: Arc<Faults>,
+}
+
+impl BadDisk {
+    fn look(&self, fault: &AtomicBool) -> io::Result<()> {
+        let is_bad = fault.load(Ordering::SeqCst);
+        if is_bad { Err(io::Error::new(self.kind, "bad disk")) } else { Ok(()) }
+    }
+
+    /// An empty database on such a disk.
+    fn create(kind: io::ErrorKind) -> (TestDir, Database, Arc<Faults>) {
+        let dir = new_dir();
+        let path = dir.join("shop.lobster");
+        let file = File::options().read(true).write(true).create_new(true).open(path).unwrap();
+        let faults = Arc::<Faults>::default();
+        let disk = Self { file, kind, faults: Arc::clone(&faults) };
+        let db = Database::create_in(Box::new(disk)).unwrap();
+        (dir, db, faults)
+    }
+
+    /// A server with one record on such a disk.
+    async fn serve(kind: io::ErrorKind) -> (Server, Arc<Faults>) {
+        let (dir, db, faults) = Self::create(kind);
+        let server = Server::start_with(dir, db, None).await;
+        assert_eq!(server.insert(Role::Write, "a").await.0, 200);
+        (server, faults)
+    }
 }
 
 impl Storage for BadDisk {
@@ -1098,35 +1146,81 @@ impl Storage for BadDisk {
     }
 
     fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
+        self.look(&self.faults.write)?;
         Storage::write_at(&self.file, buf, offset)
     }
 
     fn sync(&self) -> io::Result<()> {
-        if self.is_bad.load(Ordering::SeqCst) { Err(io::Error::other("bad disk")) } else { Ok(()) }
+        self.look(&self.faults.sync)?;
+        if self.faults.last.load(Ordering::SeqCst) {
+            self.faults.write.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_failed_sync_stops_the_server() {
-    let write = insert("b");
+/// The same write for each address that can save it.
+fn writes(name: &str) -> [(&'static str, String); 3] {
+    let write = insert(name);
     let call = rpc("tools/call", &json!({ "name": "write", "arguments": write }));
-    for (path, body) in [("/v1/write", write.to_string()), ("/mcp", call)] {
-        let dir = new_dir();
-        let path_of_db = dir.join("shop.lobster");
-        let file =
-            File::options().read(true).write(true).create_new(true).open(path_of_db).unwrap();
-        let is_bad = Arc::new(AtomicBool::new(false));
-        let disk = BadDisk { file, is_bad: Arc::clone(&is_bad) };
-        let db = Database::create_in(Box::new(disk)).unwrap();
-        let server = Server::start_with(dir, db, None).await;
-        assert_eq!(server.insert(Role::Write, "a").await.0, 200);
-        is_bad.store(true, Ordering::SeqCst);
-        let (_, answer) = server.send(Role::Write, "POST", path, &body).await;
-        assert!(!answer.is_empty() && !answer.contains("committed"), "{answer}");
-        // It stops without a signal.
-        let state = timeout(Duration::from_secs(10), server.task).await;
-        assert_eq!(state.unwrap().unwrap(), State::Failed, "{path}");
+    let load = format!("{{}}\n{}\n", write["changes"][0]);
+    [("/v1/write", write.to_string()), ("/v1/load", load), ("/mcp", call)]
+}
+
+/// After each of these, nobody knows if the commit is on the disk.
+const UNKNOWN_FAULTS: [(&str, fn(&Faults) -> &AtomicBool); 2] =
+    [("sync", |faults| &faults.sync), ("last page", |faults| &faults.last)];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_with_an_unknown_outcome_stops_the_server() {
+    use io::ErrorKind::{Other, QuotaExceeded, StorageFull};
+    let [write, load, call] = writes("b").map(|(path, body)| ("POST", path, body));
+    let file = ("PUT", "/v1/file?collection=papers&id=1&field=scan", "two".to_owned());
+    let all = [write, load, call, file];
+    for kind in [Other, StorageFull, QuotaExceeded] {
+        for (fault, flag) in UNKNOWN_FAULTS {
+            for (method, path, body) in &all {
+                let case = format!("{kind}, {fault}, {path}");
+                let (server, faults) = BadDisk::serve(kind).await;
+                add_paper(&server.db);
+                flag(&faults).store(true, Ordering::SeqCst);
+                let (status, answer) = server.send(Role::Write, method, path, body).await;
+                // The write can be there after a new start, so no answer can say that it is not.
+                let (expected, text) = match *path {
+                    "/mcp" => (200, "the outcome of this write is unknown"),
+                    _ => (500, "\"internal\""),
+                };
+                assert_eq!(status, expected, "{case}: {answer}");
+                assert!(answer.contains(text), "{case}: {answer}");
+                for wrong in ["committed", "nothing was saved", "disk_full"] {
+                    assert!(!answer.contains(wrong), "{case}: {answer}");
+                }
+                // It stops without a signal.
+                let state = timeout(Duration::from_secs(10), server.task).await;
+                assert_eq!(state.unwrap().unwrap(), State::Failed, "{case}");
+            }
+        }
     }
+}
+
+/// The disk is full before the commit starts, so the server knows that nothing was saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_disk_before_the_commit_saves_nothing() {
+    let (server, faults) = BadDisk::serve(io::ErrorKind::StorageFull).await;
+    for (path, body) in writes("b") {
+        let count = server.count();
+        faults.write.store(true, Ordering::SeqCst);
+        let (status, answer) = server.send(Role::Write, "POST", path, &body).await;
+        assert_eq!(status, if path == "/mcp" { 200 } else { 507 }, "{path}: {answer}");
+        assert!(answer.contains("nothing was saved"), "{path}: {answer}");
+        assert_eq!(server.count(), count, "{path}");
+        // The server goes on when there is room again.
+        faults.write.store(false, Ordering::SeqCst);
+        let (status, answer) = server.send(Role::Write, "POST", path, &body).await;
+        assert!(status == 200 && answer.contains("committed"), "{path}: {answer}");
+        assert_ne!(server.count(), count, "{path}");
+    }
+    server.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

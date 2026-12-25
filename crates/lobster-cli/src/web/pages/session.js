@@ -27,12 +27,21 @@ let proof = "";
 let own = "";
 let proofStart = null;
 let renewal = null;
+/** The private key of this session. No script can read it. Another tab can remove the one in the storage,
+ * so the page keeps its own until the session ends. */
+let kept = null;
 /** The key during a sign-out that the server did not confirm yet. */
 let leaving = null;
 /** A sign-out started, and the server did not confirm it yet. */
 let isEnding = false;
 /** Stops with the session. An answer for an earlier session never reaches a screen. */
 let current = new AbortController();
+/** The signals of the sessions that ended because of a new sign-in, in this tab or another one. */
+const replaced = new WeakSet();
+/** The sign-in of this page that is under way: true when it succeeds. */
+let entering = null;
+/** Another tab reported a sign-in or an end during the sign-in of this page. */
+let inDoubt = false;
 /** When the page sent the last request that confirmed this session, or null without data on the page. */
 let known = null;
 /** The same for the last request that the server counts as a use. */
@@ -48,6 +57,8 @@ let touched = null;
 /** All tabs of this address. They share one session, so its end must reach each of them. */
 const tabs = new BroadcastChannel("lobster-session");
 let isLost = false;
+/** The number of writes without an answer. Another request can be the first to find out that the server is gone. */
+let writes = 0;
 let isLeaving = false;
 addEventListener("pagehide", () => (isLeaving = true));
 addEventListener("pageshow", () => (isLeaving = false));
@@ -92,14 +103,15 @@ function hide() {
  * The server is gone. The page sends nothing more: another program can have the port now. The data
  * stays readable only after a refused connection. After all else, something can be there that answers.
  */
-function lose(wasWrite, isRefused) {
+function lose(isRefused) {
   if (!isLost && !isLeaving) {
     // Behind a cover, nobody reads the data any more, and nothing can confirm the session now.
     const isOut = !isRefused || isCovered;
     if (isOut) hide();
     isLost = true;
     proof = "";
-    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
+    kept = null;
+    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite: writes > 0 } }));
     if (isOut) drop();
     waiting.forEach((one) => one.fail(new Failure(0)));
   }
@@ -109,8 +121,17 @@ function lose(wasWrite, isRefused) {
 /** Sends a request. A `Blob` goes out as it is, and `isWrite` marks one that can save something. */
 async function send(path, body, signal, session) {
   if (isLost) throw new Failure(0);
+  if (path !== "/api/write" && !body.isWrite) return exchange(path, body, signal, session, false);
+  writes++;
+  try {
+    return await exchange(path, body, signal, session, true);
+  } finally {
+    writes--;
+  }
+}
+
+async function exchange(path, body, signal, session, isWrite) {
   const isFile = body instanceof Blob;
-  const isWrite = path === "/api/write" || Boolean(body.isWrite);
   const asked = clocks();
   let answer;
   try {
@@ -133,10 +154,10 @@ async function send(path, body, signal, session) {
     // The page stopped this request, for example because a newer one replaces it.
     if (signal?.aborted || session.aborted) throw error;
     // The browser gives no reason. A refusal comes at once, and a connection that breaks usually later.
-    throw lose(isWrite, elapsed(asked) < REFUSED);
+    throw lose(elapsed(asked) < REFUSED);
   }
   // This address belongs to an earlier start of the program, or another program answers.
-  if (answer.status === 421 || answer.type === "opaqueredirect") throw lose(isWrite, false);
+  if (answer.status === 421 || answer.type === "opaqueredirect") throw lose(false);
   if (!answer.ok) {
     throw new Failure(answer.status, await answer.json().catch(() => null));
   }
@@ -156,8 +177,13 @@ async function read(path, body, signal, kind = "json", session = current.signal)
   }
 }
 
+/** The code of an error when a new sign-in took the place of the session. */
+export const REPLACED = "session_replaced";
+
 function checkOpen(session) {
-  if (session.aborted) throw new Failure(401, { error: { message: "This session is over." } });
+  if (!session.aborted) return;
+  const code = replaced.has(session) ? REPLACED : undefined;
+  throw new Failure(401, { error: { code, message: "This session is over." } });
 }
 
 /** 256 bits, as the server writes them. */
@@ -175,7 +201,7 @@ async function readNamed(path, body, name, signal, session = current.signal) {
   } catch {
     // It is no JSON, so it has no value.
   }
-  if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false, false);
+  if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false);
   return answer;
 }
 
@@ -256,11 +282,12 @@ function confirm(asked) {
   if (known && asked[0] >= known[0]) known = asked;
 }
 
-/** Drops all that runs for the session of this page. */
-function stopSession() {
+/** Drops all that runs for the session of this page. `isReplaced` says that a new sign-in is the reason. */
+function stopSession(isReplaced = false) {
+  if (isReplaced) replaced.add(current.signal);
   current.abort();
   current = new AbortController();
-  renewal = known = used = started = null;
+  renewal = known = used = started = kept = null;
 }
 
 tabs.onmessage = ({ data }) => {
@@ -283,9 +310,15 @@ tabs.onmessage = ({ data }) => {
 function makeWay(kind) {
   // During a sign-out, the page has no data, and still needs its key and the name of its session.
   if (isEnding) return;
-  hide();
-  stopSession();
-  proof = own = "";
+  // The message can be about the session before this sign-in. The page has no data yet, and asks the
+  // server before it goes on.
+  if (entering) {
+    inDoubt = true;
+  } else {
+    hide();
+    stopSession(kind === "started");
+    proof = own = "";
+  }
   dispatchEvent(new CustomEvent("lobster-other-tab", { detail: kind }));
 }
 
@@ -396,6 +429,7 @@ async function look({ asked, stop }) {
     return;
   }
   confirm(asked);
+  storeAgain(session);
   tabs.postMessage({ alive: asked[1], session: own });
   if (isCovered && isSeen()) uncover();
   if (isCovered) return;
@@ -454,8 +488,10 @@ addEventListener("focus", notice);
 addEventListener("pointerdown", touch, true);
 addEventListener("keydown", touch, true);
 
-/** Gets a new proof for the session. Returns false when the person must sign in. */
+/** Gets a new proof for the session. Returns false when the person must sign in. During a sign-in of this
+ * page, it waits for the new session, and touches neither its key nor its requests. */
 export function resume() {
+  if (entering) return entering;
   if (!renewal) {
     const mine = renew().finally(() => renewal === mine && (renewal = null));
     renewal = mine;
@@ -473,27 +509,46 @@ async function renew() {
       makeWay("started");
       return false;
     }
-    const key = leaving ?? (await stored((keys) => keys.get("browser"), "readonly"));
+    const key = leaving ?? kept ?? (await stored((keys) => keys.get("browser"), "readonly"));
+    checkOpen(session);
     if (!key) return false;
     const text = new TextEncoder().encode(`${PURPOSE}\n${location.origin}\n${challenge}`);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, text);
     const asked = clocks();
     const answer = await readNamed("/api/resume", { challenge, signature: hex(signature) }, "proof", undefined, session);
     // A challenge is good for one session only.
-    if (answer.session !== named) throw lose(false, false);
+    if (answer.session !== named) throw lose(false);
     proof = answer.proof;
     own = named;
     proofStart = asked;
-    // During a sign-out, there is no data on the page.
-    if (!isEnding) known ??= used ??= asked;
+    // During a sign-out, there is no data on the page, and the key must not come back.
+    if (!isEnding) {
+      known ??= used ??= asked;
+      kept = key;
+      storeAgain(session);
+    }
     confirm(asked);
     return true;
   } catch (error) {
+    // Nobody may take this for a missing session, and remove the key of the new one.
+    if (replaced.has(session)) checkOpen(session);
     // The person must know why the session ended when another program changed the cookies.
     const isExpected = error.status === 401 && error.code !== "cookies_changed";
     if (error instanceof Failure && !isExpected) throw error;
     return false;
   }
+}
+
+/** Stores the key after a yes of the server for this session, because another tab can have removed it. */
+async function storeAgain(session) {
+  if (!kept) return;
+  try {
+    await store(kept);
+  } catch {
+    // The page still has its key, and the next yes tries it again.
+  }
+  // The session ended during this, so the key goes again. After a new sign-in, the place has the new key.
+  if (session.aborted && !replaced.has(session)) await removeKey();
 }
 
 /** Says if this browser has all that a session needs. Nothing replaces a missing part. */
@@ -502,20 +557,55 @@ export function canSignIn() {
 }
 
 /** Makes a new key and signs in. Without a place for the key, there is no sign-in. */
-export async function signIn(name, password) {
-  stopSession();
+export function signIn(name, password) {
+  const work = enter(name, password);
+  const mine = work.then(() => true, () => false);
+  entering = mine;
+  return work.finally(() => entering === mine && (entering = null));
+}
+
+async function enter(name, password) {
+  stopSession(true);
   own = "";
+  inDoubt = false;
+  const session = current.signal;
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
-  await stored((keys) => keys.put(pair.privateKey, "browser"), "readwrite");
+  await store(pair.privateKey);
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const asked = clocks();
-  const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof");
+  const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof", undefined, session);
+  do {
+    if (inDoubt) await checkNew(answer.session, session);
+    // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.
+    await store(pair.privateKey);
+  } while (inDoubt);
+  checkOpen(session);
+  kept = pair.privateKey;
   proof = answer.proof;
   own = answer.session;
   known = used = started = proofStart = asked;
   // The cookie of another person can be new now, so no tab may go on with the data of the last one.
   tabs.postMessage("started");
   return answer.name;
+}
+
+/** Throws when the browser does not have the new session `named` any more. This comes before the page stores
+ * its key again, because the place can have the key of another person now. */
+async function checkNew(named, session) {
+  inDoubt = false;
+  let answer;
+  try {
+    answer = await readNamed("/api/challenge", {}, "challenge", undefined, session);
+  } catch (error) {
+    if (session.aborted) throw error;
+    if (error.status === 401) throw new Failure(401, { error: { message: "Your session ended. Sign in again." } });
+    // Without an answer, the next request of the page decides. It also names the session.
+    if (isLost || error.status === undefined) throw error;
+    return;
+  }
+  if (answer.session === named) return;
+  stopSession(true);
+  checkOpen(session);
 }
 
 /**
@@ -526,9 +616,10 @@ export async function signOut() {
   // At another try, a tab can have a new session already. Its key and its data stay.
   if (!isEnding) {
     isEnding = true;
+    leaving = kept;
     stopSession();
     tabs.postMessage("left");
-    leaving = (await stored((keys) => keys.get("browser"), "readonly").catch(() => null)) ?? null;
+    leaving ??= (await stored((keys) => keys.get("browser"), "readonly").catch(() => null)) ?? null;
     await removeKey();
   }
   try {
@@ -542,20 +633,23 @@ export async function signOut() {
   isEnding = false;
 }
 
-/** Removes the key and the proof of this browser. */
-export async function forget() {
+/** Drops all that this page knows about a session. The key in the storage stays: another tab can have
+ * stored it a moment ago for a sign-in. Without a session, the server tells the browser to remove it. */
+export function reset() {
   stopSession();
   proof = own = "";
   leaving = null;
   isEnding = false;
-  await removeKey();
 }
 
-/** The session is over on the server. This tells all tabs at once. */
+/** The session is over on the server. This tells all tabs at once, and removes the key. */
 export function endAll(isByTime = false) {
   tabs.postMessage(isByTime ? "expired" : "ended");
-  return forget();
+  reset();
+  return removeKey();
 }
+
+const store = (key) => stored((keys) => keys.put(key, "browser"), "readwrite");
 
 async function removeKey() {
   await new Promise((resolve) => {

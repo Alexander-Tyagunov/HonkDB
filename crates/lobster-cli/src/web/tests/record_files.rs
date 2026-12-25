@@ -349,6 +349,31 @@ async fn a_normal_write_changes_no_file() {
     assert_eq!(web.scan_of(&anna, 1).await, now);
 }
 
+/// WEB-21, WEB-24: an empty cell would remove a file that the person of the import never saw. The rule
+/// holds for the check and for the save, because a program can send a save without a check.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_changes_no_file_of_an_old_record() {
+    let (web, anna) = start().await;
+    assert_eq!(web.put(&anna, &scan(1), "a.txt", b"one").await.status, 200);
+    let now = web.scan_of(&anna, 1).await;
+    let recipe = Some("into papers\nupdate by id");
+    // The record 3 has no file, and the rule is the same for it.
+    for file in ["id,scan\n1,\n", "id,title,scan\n1,new,\n", "id,scan\n3,\n"] {
+        for act in ["check", "save"] {
+            let answer = web.import(&anna, act, recipe, file).await;
+            assert_eq!(answer.status, 422, "{act} {file}: {}", answer.body);
+            assert!(answer.body.contains("files in 'scan' of old records"), "{}", answer.body);
+        }
+    }
+    let title = "papers | where id = 1 | select title";
+    assert_eq!(web.rows(&anna, title).await, json!([["open"]]));
+    // Without the column, the same import works, and the file stays.
+    let answer = web.import(&anna, "save", recipe, "id,title\n1,new\n").await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(web.rows(&anna, title).await, json!([["new"]]));
+    assert_eq!(web.scan_of(&anna, 1).await, now);
+}
+
 /// WEB-21
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_change_saves_nothing_and_leaves_its_place() {

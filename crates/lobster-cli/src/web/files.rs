@@ -34,6 +34,9 @@ const SHOWN_ROWS: usize = 30;
 const SHOWN_CHARS: usize = 200;
 /// The most bytes of cells in all previews of one answer.
 const SHOWN_BYTES: usize = 2 << 20;
+/// What a person can do about a column without a field.
+const NO_NEW_FIELDS: &str = "The web app cannot add fields. Drop the column, or ask the person who \
+                             runs the server to import the file with the command lobster import.";
 
 /// What the process does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -380,8 +383,14 @@ fn preview(
         Some(recipe) => recipe,
         None => {
             let found = suggest(tabs, catalog)?;
-            let notes =
-                found.notes.iter().map(|note| json!({ "tab": note.tab, "text": note.text }));
+            let notes = found.notes.iter().map(|note| {
+                let text = match &note.problem {
+                    // The web app refuses the line that the text of the note gives.
+                    Some(problem) => format!("{problem} {NO_NEW_FIELDS}"),
+                    None => note.text.clone(),
+                };
+                json!({ "tab": note.tab, "text": text })
+            });
             answer["notes"] = notes.collect();
             let offers = found.offers.iter().map(|offer| {
                 json!({ "tab": offer.tab, "column": offer.column, "step": offer.step.to_string() })

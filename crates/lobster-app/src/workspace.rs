@@ -138,7 +138,11 @@ impl Workspace {
             Action::Export(query) => self.export = Some(ExportView::new(query)),
             Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
             // The app handles these.
-            Action::Changed(_) | Action::Saved(_) | Action::Close | Action::Upgrade => {}
+            Action::Changed(_)
+            | Action::Saved(_)
+            | Action::Purged(_)
+            | Action::Close
+            | Action::Upgrade => {}
         }
     }
 

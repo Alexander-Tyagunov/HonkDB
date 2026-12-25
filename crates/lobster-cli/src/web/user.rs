@@ -22,7 +22,8 @@ pub struct Process {
 /// The files of an account and of a frame belong to the user who makes them, and the programs read only
 /// their own.
 pub fn check_start() -> Result<()> {
-    let process = this_process().context("The system does not tell which user runs this command.")?;
+    let process =
+        this_process().context("The system does not tell which user runs this command.")?;
     check_users(&process.users)
 }
 
@@ -61,9 +62,8 @@ fn this_process() -> Option<Process> {
 /// the one for files. A right that is only permitted counts too, because the process can turn it on.
 #[cfg(any(target_os = "linux", test))]
 pub fn read_status(status: &str) -> Option<Process> {
-    let line = |name: &str| {
-        status.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))
-    };
+    let line =
+        |name: &str| status.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'));
     let users: Vec<u32> =
         line("Uid")?.split_whitespace().map(|user| user.parse().ok()).collect::<Option<_>>()?;
     if users.len() != 4 {

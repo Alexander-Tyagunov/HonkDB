@@ -62,6 +62,10 @@ The session is a random cookie as in the OWASP Session Management Cheat Sheet. T
    its memory and sends it in the header `X-Lobster-Proof`. The server stores only the SHA-256 of both.
 3. After a reload, the memory is empty. The page gets a challenge of 256 random bits, signs it, and gets a new proof.
 
+All tabs share one place for the key, so each page also keeps the key of its session in memory. It renews the session
+with this key, and stores it again after each yes of the server. The key leaves the memory with the session. A page that
+starts without a session removes no key, because another tab can be in the middle of a sign-in.
+
 The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
 time, for 30 seconds, in one session.
 
@@ -75,6 +79,10 @@ of the cookie. It is not a secret and gives no access. The page sends it back in
 - `/api/resume` gives no new proof to a page that names another session. A page that starts has no data and names none.
 - `/api/challenge` answers with the value of the cookie. When this is another one, the page removes its data at once and
   starts again. It does not repeat its last request.
+- When somebody signs in while a page still asks for the last session, the page drops these answers and goes on with the
+  new session. After a sign-out in another tab, it asks for a sign-in.
+- When another tab reports a sign-in or an end while a page signs in, the page asks `/api/challenge` before it stores its key
+  and shows data. When the cookie has another session by then, the page goes on with that one.
 
 | DPoP, RFC 9449 | Here | Reason |
 | --- | --- | --- |

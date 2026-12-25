@@ -54,13 +54,18 @@ pub enum Call {
     Query,
     /// Explains a pattern, and counts the values that fit.
     Pattern,
-    Write,
+    /// With `is_dry`, the server only checks the changes.
+    Write {
+        is_dry: bool,
+    },
     History,
     /// The limits of the server, and the rights of the token.
     Info,
     Schema,
     /// Many records in one transaction, as lines of JSON.
-    Load,
+    Load {
+        is_dry: bool,
+    },
     /// All rows of a query. Only [`Upstream::open`] can read its answer.
     Export,
     /// The two calls of [`Upstream::file`] and [`Upstream::save_file`].
@@ -92,11 +97,11 @@ impl Call {
             Self::Describe => ("GET", "/v1/describe"),
             Self::Query => ("POST", "/v1/query"),
             Self::Pattern => ("POST", "/v1/pattern"),
-            Self::Write => ("POST", "/v1/write"),
+            Self::Write { .. } => ("POST", "/v1/write"),
             Self::History => ("POST", "/v1/history"),
             Self::Info => ("GET", "/v1/info"),
             Self::Schema => ("GET", "/v1/schema"),
-            Self::Load => ("POST", "/v1/load"),
+            Self::Load { .. } => ("POST", "/v1/load"),
             Self::Export => ("POST", "/v1/export"),
             // The place comes after these.
             Self::GetFile => ("GET", "/v1/file"),
@@ -106,12 +111,18 @@ impl Call {
 
     /// Nobody may send it two times on its own.
     pub fn is_write(self) -> bool {
-        matches!(self, Self::Write | Self::Load | Self::PutFile)
+        matches!(self, Self::Write { .. } | Self::Load { .. } | Self::PutFile)
+    }
+
+    /// The server can have saved something when its answer does not arrive.
+    fn can_save(self) -> bool {
+        self.is_write()
+            && !matches!(self, Self::Write { is_dry: true } | Self::Load { is_dry: true })
     }
 
     fn kind(self) -> &'static str {
         match self {
-            Self::Load => "application/x-ndjson",
+            Self::Load { .. } => "application/x-ndjson",
             // The server then uses the ending of the name, and nobody has to believe a browser.
             Self::PutFile => "application/octet-stream",
             _ => "application/json",
@@ -124,7 +135,17 @@ impl Call {
     }
 
     fn time(self) -> Duration {
-        if self == Self::Load { LOAD_TIME } else { ANSWER_TIME }
+        if matches!(self, Self::Load { .. }) { LOAD_TIME } else { ANSWER_TIME }
+    }
+}
+
+/// The error of a change that went out without a complete answer. Nobody knows if the server saved it.
+#[derive(Debug)]
+pub struct NoAnswer;
+
+impl fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the answer to a change did not arrive")
     }
 }
 
@@ -219,7 +240,10 @@ impl Upstream {
                 return result;
             }
         }
-        self.exchange(self.connect().await?, head, body, room, may_go).await
+        // Without a connection, nothing went out, so this error is not a missing answer.
+        let stream = self.connect().await?;
+        let answer = self.exchange(stream, head, body, room, may_go).await;
+        if head.call.can_save() { answer.context(NoAnswer) } else { answer }
     }
 
     /// Starts an export. The connection ends together with the result, and then the server stops too.

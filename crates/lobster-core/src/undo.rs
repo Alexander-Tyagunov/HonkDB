@@ -11,7 +11,7 @@ use crate::history::{
     is_run, no_change, no_history, parts, read_info, two,
 };
 use crate::time::MICROS_PER_DAY;
-use crate::{Result, Writer, keys};
+use crate::{Error, Result, Writer, keys};
 
 /// One commit removes at most this many old states, so a commit stays fast.
 const MAX_EXPIRED: usize = 1000;
@@ -19,6 +19,15 @@ const MAX_EXPIRED: usize = 1000;
 const LIST_COST: usize = 160;
 /// The bytes of a number in a list that grows to the double.
 const NUMBER_COST: usize = 24;
+
+/// What [`Writer::undo`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Undone {
+    /// The records that have their earlier state again, each with its collection.
+    pub records: Vec<(String, u64)>,
+    /// The change also did something to the schema, and this stays: a new field for example.
+    pub keeps_schema: bool,
+}
 
 impl Writer<'_> {
     /// Removes some of the changes that are too old.
@@ -102,10 +111,10 @@ impl Writer<'_> {
     }
 
     /// Takes back a change: each record that it touched gets its earlier state. This is a new
-    /// change, so another undo can take it back too. Returns the records.
+    /// change, so another undo can take it back too. The schema stays as it is.
     ///
     /// It is an error when a later change touched one of the records.
-    pub fn undo(&mut self, number: u64) -> Result<Vec<(String, u64)>> {
+    pub fn undo(&mut self, number: u64) -> Result<Undone> {
         self.refuse_role("take back a change")?;
         if self.catalog.history.is_none() {
             return Err(no_history().into());
@@ -144,7 +153,7 @@ impl Writer<'_> {
                     self.change.gives_back = true;
                     let result = self.take_back(c, id, &before);
                     self.change.gives_back = false;
-                    result?;
+                    result.map_err(|error| schema_is_newer(error, number))?;
                     self.hold(LIST_COST + name.len())?;
                     changed.push((name.clone(), id));
                 }
@@ -154,7 +163,7 @@ impl Writer<'_> {
         }
         self.change.triggers.are_off = were_off;
         self.change.undoes = Some(number);
-        Ok(changed)
+        Ok(Undone { records: changed, keeps_schema: info.schema })
     }
 
     /// Fails for a change that added fields and filled them. An undo cannot remove a field, and the
@@ -301,6 +310,20 @@ impl Writer<'_> {
     pub(crate) fn exists(&self, c: usize, id: u64) -> Result<bool> {
         let tree = self.txn.tree(&self.catalog.collections[c].records_tree())?;
         Ok(tree.value_len(&keys::record(id))?.is_some())
+    }
+}
+
+/// Tells why an earlier state is not valid now. The state followed the rules of its time, so a missing
+/// value means that the field, or its rule, is newer.
+fn schema_is_newer(error: Error, number: u64) -> Error {
+    match error {
+        Error::Input(error) if error.code == ErrorCode::Required => error
+            .context(format_args!(
+                "the schema changed after the earlier records of change {number}"
+            ))
+            .hint("the earlier record has no value for this field: write the record again with one")
+            .into(),
+        other => other,
     }
 }
 
