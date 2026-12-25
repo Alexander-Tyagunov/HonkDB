@@ -128,8 +128,13 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   but a model can still obey a text in it. The picture goes to the company that runs the model, with the place and other
   data in the file. Give such an agent a role with only the rights that it needs. `lobster serve` reserves the memory
   for a picture until the client has it. Pictures always leave a part of this memory free, over all and for each token, so small
-  answers never wait for them. With `--memory` below 384, two clients that read a large picture slowly can make the pictures of
-  others wait, and these then get an error that says "try again". A picture that waited goes only to a
+  answers never wait for them. A token has at most two pictures at a time, also one with the role `admin`. **Limit:** clients that
+  read large pictures slowly can still make the pictures of other tokens wait, and these then get an error that says "try again".
+  This takes two clients of two tokens with `--memory` from 256 to 465, three of three with 512, eight of four with 1024, and 17
+  of nine with 2048. We calculated these numbers from the limits, and measured only 256. Small answers go on, a token with the role `admin` still
+  gets its pictures, and nobody gets data of another token. Such a client can keep its answer for up to 4 minutes. Then its memory is
+  free again, but the client can ask again. The server has no least speed for it yet, see S14 in [docs/release-ready.md](docs/release-ready.md#3-server).
+  Large answers to queries use the same memory, and there each token can have a half. A picture that waited goes only to a
   token that is still valid with the same rights, and the wait ends when the client closes its connection. `lobster mcp` keeps at
   most four pictures for a client that does not read them. A fifth one waits for up to 10 s and then gets the same error. Other
   answers have at most 40,000 bytes each, and no such limit.

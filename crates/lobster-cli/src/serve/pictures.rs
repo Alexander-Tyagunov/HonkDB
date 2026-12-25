@@ -73,7 +73,7 @@ impl Room {
         self.small.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
-    /// The memory of the answer, if it has a picture. The token can then read the next one.
+    /// The memory of the answer, if it has a picture. The token can then prepare the next one.
     pub(super) fn memory(&self) -> Option<Place> {
         let used = self.used.lock().unwrap_or_else(PoisonError::into_inner).take();
         used.map(|picture| picture.memory)

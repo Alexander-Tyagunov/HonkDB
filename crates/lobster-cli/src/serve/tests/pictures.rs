@@ -1,6 +1,7 @@
 //! Pictures that an agent reads with `read_file`: what is one, the rights, and the memory.
 
 use lobster_core::encode_base64;
+use tokio::net::TcpSocket;
 
 use super::*;
 use crate::changes::Author;
@@ -291,7 +292,7 @@ async fn an_error_quotes_the_name() {
     server.stop().await;
 }
 
-/// A call waits at four places. At each one, it ends when its client goes away, and keeps nothing.
+/// A call waits at five places. At each one, it ends when its client goes away, and keeps nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_goes_away_ends_each_wait() {
     let dir = new_dir();
@@ -304,9 +305,14 @@ async fn a_client_that_goes_away_ends_each_wait() {
     let limits = &app.limits;
     let (anna, other) = (limits.user("anna", false), limits.user("other", false));
     let most = crate::mcp::picture_memory();
-    for step in ["turn", "own memory", "shared memory", "place"] {
+    for step in ["two pictures", "turn", "own memory", "shared memory", "place"] {
         let (mut picture, mut places) = (None, Vec::new());
         match step {
+            "two pictures" => {
+                for _ in 0..2 {
+                    places.extend(limits.picture(&anna, 1).await.map(|picture| picture.memory));
+                }
+            }
             "turn" => picture = limits.picture(&anna, 1).await,
             "own memory" => {
                 places.extend(limits.take_bytes(&anna, Kind::Responses, MAX_RESPONSE / 2).await);
@@ -416,5 +422,76 @@ async fn a_slow_client_does_not_stop_the_pictures_of_others() {
         let (status, result) = call.await.unwrap();
         assert!(status == 200 && is_picture(&result), "{status} {result:.300}");
     }
+    Arc::into_inner(server).unwrap().stop().await;
+}
+
+/// Asks for a picture and reads only the start of the answer, so the server keeps its memory.
+async fn stop_reading(server: &Server, text: &str) -> TcpStream {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(8 << 10).unwrap();
+    let mut stream = socket.connect(server.address.parse().unwrap()).await.unwrap();
+    stream.write_all(text.as_bytes()).await.unwrap();
+    let mut start = [0; 12];
+    stream.read_exact(&mut start).await.unwrap();
+    assert_eq!(&start[9..], b"200");
+    stream
+}
+
+/// Two clients of one token do not read. Its third picture waits for one of them, and nothing else does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_third_picture_of_a_token_waits_for_a_slow_client() {
+    let server = Arc::new(start_within(Limits::new(1 << 30)).await);
+    put(&server, 1, "a.png", &large(MOST));
+    let text = request("POST", "/mcp", &server.login(Role::Read), &call(1));
+    let mut slow = vec![stop_reading(&server, &text).await];
+    let start = Instant::now();
+    slow.push(stop_reading(&server, &text).await);
+    let third = {
+        let server = Arc::clone(&server);
+        tokio::spawn(async move { (read(&server, 1).await, Instant::now()) })
+    };
+    let query = rpc("tools/call", &json!({ "name": "query", "arguments": { "query": "photos" } }));
+    let small = ask(&server, &server.tokens[0], &query).await.1;
+    assert_ne!(small["isError"], true, "{small}");
+    let other = ask(&server, &server.tokens[1], &call(1)).await.1;
+    assert!(is_picture(&other), "{other:.300}");
+    let (result, end) = third.await.unwrap();
+    assert!(is_picture(&result), "{result:.300}");
+    // In a test, the server closes the connection of such a client after 2 s.
+    assert!(end - start > Duration::from_millis(1500), "it did not wait: {:?}", end - start);
+    drop(slow);
+
+    // Two clients that go away give their places back at once, and not after the time for a slow one.
+    let start = Instant::now();
+    assert!(is_picture(&read(&server, 1).await));
+    let usual = start.elapsed();
+    drop([stop_reading(&server, &text).await, stop_reading(&server, &text).await]);
+    let start = Instant::now();
+    assert!(is_picture(&read(&server, 1).await));
+    let next = start.elapsed();
+    assert!(next < usual + Duration::from_secs(1), "{next:?}, and usually {usual:?}");
+    Arc::into_inner(server).unwrap().stop().await;
+}
+
+/// The file changes while two calls wait for memory. Their errors must keep no place of the token.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_after_the_wait_gives_the_place_back() {
+    let limits = Limits::new(256 << 20);
+    let taken = fill(&limits, 1).await;
+    let server = Arc::new(start_within(limits).await);
+    put(&server, 1, "a.png", &large(MOST));
+    let calls = [(); 2].map(|()| {
+        let server = Arc::clone(&server);
+        tokio::spawn(async move { read(&server, 1).await })
+    });
+    sleep(Duration::from_secs(1)).await;
+    put(&server, 1, "a.gif", &gif(40, 30, 2));
+    drop(taken);
+    for call in calls {
+        let result = call.await.unwrap();
+        assert!(error(&result).contains("more than one frame"), "{result}");
+    }
+    put(&server, 1, "a.png", &large(MOST));
+    assert!(is_picture(&read(&server, 1).await));
     Arc::into_inner(server).unwrap().stop().await;
 }

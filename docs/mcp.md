@@ -159,7 +159,7 @@ needs, see [Text in a record can lie](#text-in-a-record-can-lie).
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
 | A file for `read_file` | 256 KiB. A larger one gives an error. Each part fits into an answer of 40,000 bytes |
 | A picture for `read_file` | 3,500,000 bytes and 8000 x 8000 pixels. Only this answer can have more than 40,000 bytes: up to 4.7 MB in base64 |
-| Pictures at the same time | `lobster serve` prepares one for each token. Others wait for up to 10 s for their turn and up to 10 s for memory, and then get an error. Locally 4, with those that the client did not read yet. A fifth one waits for up to 10 s and then gets an error |
+| Pictures at the same time | `lobster serve` prepares one for each token, and a token can have two, until the client has almost all of the answer. Others wait for up to 10 s for their turn and up to 10 s for memory, and then get an error. Locally 4, with those that the client did not read yet. A fifth one waits for up to 10 s and then gets an error |
 
 Over a limit of calls, the answer is an error that says so, and nothing runs.
 
