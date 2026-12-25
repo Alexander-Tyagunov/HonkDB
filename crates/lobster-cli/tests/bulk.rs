@@ -192,9 +192,7 @@ fn a_write_with_a_key_survives_a_crash_one_time() {
 
 /// The memory that the server uses now, in MiB.
 fn memory(id: u32) -> u64 {
-    let id = id.to_string();
-    let ps = common::command(common::find("ps")).args(["-o", "rss=", "-p", &id]).output().unwrap();
-    String::from_utf8(ps.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
+    common::memory(id, "VmRSS") as u64 / 1024
 }
 
 /// Shows the memory after each 100 queries that the server refuses. Their JSON has 49,900 values, and
