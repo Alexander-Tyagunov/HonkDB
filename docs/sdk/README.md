@@ -38,7 +38,7 @@ The [API contract](../api/README.md) says what an SDK must do, and the SDK rules
 8. **A write.** Insert, update and delete in one call, which saves all of it or nothing. Also show a test run, which
    saves nothing. Put a warning before an example that changes or deletes records.
 9. **A write without an answer.** It can be saved or not. Show how the program finds out before it sends the write
-   again. The SDK does not repeat a write.
+   again. By default, the SDK does not repeat a write.
 10. **Errors.** Name each kind, and say if a write can be saved after it. Say which part of an error can have data of
     the server, so that nobody writes it to a log.
 11. **What other tools can see.** Say what a log, an error tool or a monitoring tool can show of the token and the

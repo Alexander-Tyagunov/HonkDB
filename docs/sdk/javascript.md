@@ -86,5 +86,5 @@ and all rules. `edit` uses `expected`, which is still a
 - A `number` is exact only up to 2^53 - 1. The client gives a larger `int` as a `bigint`, and a `decimal` or an amount
   of money as a `string`. Do not make a `number` of an amount.
 - In TypeScript, you can give the rows a type. Nothing checks this type when the program runs, so it must fit the query.
-- The client never sends a write again. After a broken connection, a write can be saved or not, and the client has an
-  error of its own for this. Look at the data before you send the write again.
+- By default, the client never sends a write again. After a broken connection, a write can be saved or not, and the
+  client has an error of its own for this. Look at the data before you send the write again.

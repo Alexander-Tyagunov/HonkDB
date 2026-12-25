@@ -75,5 +75,5 @@ example and all rules. `edit` uses `expected`, which is still a
 
 - Give each value as a [parameter](../lobsterquery.md#parameters), and never put it into the text of the query.
 - `Decimal` keeps each digit of an amount. A `float` does not, so do not use it for money.
-- The client never sends a write again. After a broken connection, a write can be saved or not, and the client has an
-  error of its own for this. Look at the data before you send the write again.
+- By default, the client never sends a write again. After a broken connection, a write can be saved or not, and the
+  client has an error of its own for this. Look at the data before you send the write again.
