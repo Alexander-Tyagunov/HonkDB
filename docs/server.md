@@ -300,10 +300,11 @@ When a database of an earlier version has a rule with too many levels, the progr
 the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
 the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
-A purge does not change your backups. Free pages of the file can also have the values until
-`lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`. These old
-files still have the data. Do not delete them until somebody has checked the new file and it has a new backup. Other
-records can also have a copy of the value, for example from a trigger.
+A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes
+a new one. The upgrade keeps the earlier file as `.before-upgrade`. These old files still have the data. Do not delete
+them until somebody has checked the new file, and it has a new backup without damage. Other records can also have a copy
+of the value, for example from a trigger. [After a purge or a deleted history](after-purge.md) has all steps in their
+order. The answer to `purge` and `remove_history` names them in `note`.
 
 ## Connect an agent
 

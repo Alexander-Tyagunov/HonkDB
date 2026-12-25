@@ -314,7 +314,7 @@ A page with a wrong checksum is another case: each read of it fails, and no writ
 While an answer is damaged, queries, `lobster export` and writes without a key work. `lobster backup` and `lobster upgrade` do not: they check the new copy
 and refuse it. There are two ways out:
 
-- Restore a good copy, and purge in it. Then run `lobster upgrade` on it.
+- Restore a good copy, and purge in it.
 - Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
   and the roles.
 
@@ -322,13 +322,12 @@ and refuse it. There are two ways out:
 [delete nothing yet](backup.md#erase-a-record-when-the-file-is-damaged).
 
 The new database can lack newer data and attached files, records that you erased earlier can be in it again, and other
-records can hold copies of the value. Check all three before you delete a file. Then do these steps in this order:
+records can hold copies of the value. Check all three before you delete a file. Then follow
+[After a purge or a deleted history](after-purge.md) with the new database, up to the check of the new backup. After a
+later purge, begin again with the upgrade.
 
-1. Run `lobster upgrade` on the new database after the last purge, because its free pages can still have the value.
-2. Go on only when `lobster check` finds no damage in it, and somebody has checked its data.
-3. Make the new backup only now. After a later purge, begin again with the upgrade.
-
-Then delete:
+Go on only when `lobster check` finds no damage in the new database and in its new backup, and somebody has checked the
+data. Then delete:
 
 - the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
 - the files `.before-upgrade` and `.before-repair` beside the damaged file and beside the new database. A second repair adds a number: `.before-repair-2`
