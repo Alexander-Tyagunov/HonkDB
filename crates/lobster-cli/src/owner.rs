@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use clap::{Args, Subcommand};
 use lobster_core::{
-    Access, Database, Error, History, InputError, Role, Schedule, StoreError, Timestamp, Trigger,
-    Zone,
+    AFTER_PURGE, Access, Database, Error, History, InputError, Role, Schedule, StoreError,
+    Timestamp, Trigger, Zone,
 };
 
-use crate::changes::{AFTER_PURGE, Author, Changes};
+use crate::changes::{Author, Changes};
 use crate::history::{DEFAULT_LINES, Request, setting};
 use crate::values::Form;
 use crate::{names, term};
@@ -328,7 +328,7 @@ pub fn purge(db: &Database, name: &str, id: u64) -> Result<()> {
     })?;
     writeln!(
         term::out(),
-        "removed {name} {id} and its history. {AFTER_PURGE} See docs/erase.md"
+        "removed {name} {id} and its history. {AFTER_PURGE} See docs/after-purge.md"
     )?;
     Ok(())
 }

@@ -319,7 +319,7 @@ and refuse it. There are two ways out:
   and the roles.
 
 **When you must erase data, this is not enough.** The damaged file and its backups still have that data. After you purged in the good copy, or left the record
-out of the new database, follow [Erase data for ever](erase.md), and also delete:
+out of the new database, follow [After a purge or a deleted history](after-purge.md), and also delete:
 
 - the damaged file, which `lobster restore --replace` keeps as `.before-restore`
 - the files `.before-upgrade` and `.before-repair` beside it

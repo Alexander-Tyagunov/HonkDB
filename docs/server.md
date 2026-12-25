@@ -299,7 +299,7 @@ the earlier file as `.before-repair`, which only its owner can read. No record c
 
 A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes a new one.
 Then make a new backup, and delete the older copies, including the `.before-upgrade` file and older backups. The answer to `purge`
-and `remove_history` says this in `note`. [Erase data for ever](erase.md) has all steps.
+and `remove_history` says this in `note`. [Erase data for ever](after-purge.md) has all steps.
 
 ## Connect an agent
 

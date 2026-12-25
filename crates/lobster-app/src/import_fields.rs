@@ -12,9 +12,13 @@ use crate::ui::problem;
 /// The label of the checkbox.
 pub const YES: &str = "Add these fields";
 
+/// The error when all rows give another question than the first rows of the preview.
+pub const ASKS_AGAIN: &str = "Nothing was saved. The new fields differ from the ones that you said \
+                              yes to, because the import reads all rows. Look at the question again.";
+
 /// The yes of the person. It is for the exact text of one question, so another field, type or role
 /// needs another yes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Consent {
     agreed: Option<String>,
 }

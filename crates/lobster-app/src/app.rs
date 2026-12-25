@@ -11,7 +11,7 @@ use crate::workspace::Workspace;
 
 /// How long a message stays, in seconds.
 const NOTICE_TIME: f64 = 4.0;
-/// The time for a text about possible damage.
+/// The time for a text about possible damage, or with steps that the person must do.
 const WARNING_TIME: f64 = 30.0;
 const RECOVERED: &str = "One part of this file is damaged, and the app uses the copy. This is normal \
                          after a power cut. If there was none, the last change can be missing: check \
@@ -40,6 +40,8 @@ pub enum Action {
     Export(String),
     /// The data changed, so all views must read it again.
     Changed(String),
+    /// Like `Changed`, but the text has the steps after a purge and stays longer.
+    Purged(String),
     /// Closes the database.
     Close,
     /// Writes the file again in the newest format, and opens it.
@@ -92,6 +94,11 @@ impl App {
                         }
                         Action::Changed(message) => {
                             let until = ui.input(|i| i.time) + NOTICE_TIME;
+                            self.notice = Some((message, until));
+                            workspace.reload();
+                        }
+                        Action::Purged(message) => {
+                            let until = ui.input(|i| i.time) + WARNING_TIME;
                             self.notice = Some((message, until));
                             workspace.reload();
                         }

@@ -93,8 +93,7 @@ fn the_answer_to_a_purge_tells_the_next_steps() {
         assert_eq!(save(change, false)["note"], json!(AFTER_PURGE));
     }
     // A backup from before the upgrade is not enough, so the order counts.
-    let steps =
-        ["lobster upgrade", "new backup", "delete the older copies", ".before-upgrade", "older backups"];
+    let steps = ["lobster upgrade", "new backup", "delete all older copies", ".before-upgrade"];
     let places = steps.map(|step| AFTER_PURGE.find(step).unwrap());
     assert!(places.is_sorted(), "{AFTER_PURGE}");
 }

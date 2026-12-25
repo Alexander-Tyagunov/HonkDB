@@ -82,7 +82,7 @@ pub use decimal::Decimal;
 pub use dry_run::FullRecord;
 pub use error::{Error, ErrorCode, InputError, Result, cut};
 pub use file::{File, MAX_FILE, write_copy};
-pub use history::{ChangeInfo, History, RecordChange, State};
+pub use history::{AFTER_PURGE, ChangeInfo, History, RecordChange, State};
 pub use links::BrokenLink;
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;

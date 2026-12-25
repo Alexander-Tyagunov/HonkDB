@@ -123,6 +123,18 @@ impl TabView {
             && self.consent.is_given(catalog, &self.recipe.into, fields)
     }
 
+    /// The yes of the person to the new fields.
+    pub fn consent(&self) -> Consent {
+        self.consent.clone()
+    }
+
+    /// Asks about the fields that all rows give. The preview knows only the first rows.
+    pub fn ask(&mut self, fields: Vec<NewField>) {
+        if let Some(preview) = &mut self.preview {
+            preview.new_fields = fields;
+        }
+    }
+
     /// The number of records, and `true` when it is exact.
     pub fn records(&self) -> (usize, bool) {
         match &self.preview {
@@ -335,8 +347,7 @@ impl Preview {
             }
         };
         let types = plan.targets.iter().zip(&table.names).map(ty).collect();
-        let mut new_fields = recipe.missing_fields(&table, catalog);
-        new_fields.retain(|field| recipe.new_fields.contains(&field.name));
+        let new_fields = recipe.fields_to_add(&table, catalog);
         Ok(Self { table, plan, types, new_fields, is_complete })
     }
 

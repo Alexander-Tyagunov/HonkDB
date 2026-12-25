@@ -9,10 +9,13 @@ use std::time::Duration;
 use eframe::egui::{Context, ProgressBar, ScrollArea, Ui, UiBuilder};
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database, Snapshot};
-use lobster_import::{Imported, KINDS, Recipe, Suggestion, Tab, read_tabs, suggest};
+use lobster_import::{
+    Imported, KINDS, NewField, Recipe, Source, Suggestion, Tab, read_tabs, suggest,
+};
 
 use crate::app::Action;
 use crate::grid::with_separators;
+use crate::import_fields::{ASKS_AGAIN, Consent};
 use crate::import_tab::{LinkTarget, TabView};
 use crate::mascot;
 use crate::task::{Task, finished};
@@ -46,12 +49,19 @@ struct Loaded {
 
 /// An import that runs on another thread.
 struct Run {
-    task: Option<Task<Result<Vec<Imported>, String>>>,
+    task: Option<Task<Result<Ended, String>>>,
     total: usize,
     /// The records that are done. It is only for the progress bar, so `Relaxed` is enough.
     done: Arc<AtomicUsize>,
     /// Asks the import to stop. No other data depends on it, so `Relaxed` is enough.
     stop: Arc<AtomicBool>,
+}
+
+/// How an import ends without an error.
+enum Ended {
+    Done(Vec<Imported>),
+    /// Nothing was written, because the person did not say yes to these fields of each tab.
+    Asks(Vec<Vec<NewField>>),
 }
 
 impl Import {
@@ -236,7 +246,14 @@ impl Loaded {
             if result.is_some() {
                 self.run = None;
             }
-            return result;
+            return result.map(|ended| match ended? {
+                Ended::Done(imported) => Ok(imported),
+                Ended::Asks(fields) => {
+                    let views = self.views.iter_mut().filter(|view| view.is_on);
+                    views.zip(fields).for_each(|(view, fields)| view.ask(fields));
+                    Err(ASKS_AGAIN.to_owned())
+                }
+            });
         }
         let mut threads = self.views.iter().filter(|view| view.is_loading()).count();
         for view in self.views.iter_mut().filter(|view| view.is_on) {
@@ -332,13 +349,32 @@ impl Loaded {
         let task = {
             let (db, tabs, recipe) = (db.clone(), Arc::clone(&self.tabs), self.recipe());
             let (done, stop) = (Arc::clone(&done), Arc::clone(&stop));
+            let on = self.views.iter().filter(|view| view.is_on);
+            let consents: Vec<Consent> = on.map(TabView::consent).collect();
             Task::start(ctx, move || {
                 let progress = |count| {
                     done.store(count, Ordering::Relaxed);
                     !stop.load(Ordering::Relaxed)
                 };
                 let tables = recipe.tables(&tabs, zone?).map_err(|e| e.to_string())?;
-                recipe.run(&db, tables, progress).map_err(|e| e.to_string())
+                let mut asks = None;
+                // The question came from the first rows, and another program can change the roles.
+                let agrees = |catalog: &Catalog, tables: &[Source]| {
+                    let tabs = recipe.tabs.iter().zip(tables);
+                    let fields: Vec<_> =
+                        tabs.map(|(tab, table)| tab.fields_to_add(table, catalog)).collect();
+                    let mut tabs = recipe.tabs.iter().zip(&consents).zip(&fields);
+                    let is_agreed = tabs.all(|((tab, consent), fields)| {
+                        consent.is_given(catalog, &tab.into, fields)
+                    });
+                    asks = (!is_agreed).then_some(fields);
+                    is_agreed
+                };
+                let result = recipe.run_if(&db, tables, agrees, progress);
+                match asks {
+                    Some(fields) => Ok(Ended::Asks(fields)),
+                    None => result.map(Ended::Done).map_err(|e| e.to_string()),
+                }
             })
         };
         Run { task: Some(task), total, done, stop }

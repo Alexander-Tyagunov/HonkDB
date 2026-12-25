@@ -45,6 +45,11 @@ pub(crate) const RUN: u8 = 3;
 /// The most characters of a name or a reason in the log.
 const MAX_LOG_TEXT: usize = 500;
 
+/// The steps after a purge or after the history is removed, in their order. All programs show this
+/// text. A backup from before the upgrade is one of the older copies.
+pub const AFTER_PURGE: &str = "Older bytes can remain in the file and in copies. Run lobster \
+    upgrade, make a new backup, then delete all older copies, also the file .before-upgrade.";
+
 /// The setting of a database that keeps its history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

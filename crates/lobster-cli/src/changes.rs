@@ -17,9 +17,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use lobster_core::{
-    Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
-    InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State, Trigger,
-    TriggerRun, Type, Writer, Zone,
+    AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
+    History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State,
+    Trigger, TriggerRun, Type, Writer, Zone,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -45,11 +45,6 @@ pub const MAX_WORK: u64 = 128 << 20;
 const MAX_TIME: Duration = Duration::from_secs(30);
 /// The memory for a change of the schema, an undo or a purge: its lists and the changed pages.
 pub const MAX_MEMORY: u64 = 128 << 20;
-/// The steps after a purge, in their order, for the answer and the command. A backup from before the
-/// upgrade is one of the older copies.
-pub const AFTER_PURGE: &str = "Parts of removed values can remain in the file until you run lobster \
-    upgrade. Then make a new backup, and delete the older copies, including the .before-upgrade \
-    file and older backups.";
 /// The error about `"expected": null`.
 pub const NULL_EXPECTED: &str =
     "leave expected out, or give it the values that you read, but not null";
