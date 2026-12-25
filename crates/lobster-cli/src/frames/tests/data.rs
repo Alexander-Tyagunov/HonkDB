@@ -199,8 +199,7 @@ async fn small_groups_are_never_in_an_answer() {
 }
 
 fn bars_as(kind: &str) -> Json {
-    let mut shows = bars();
-    shows["plot"]["kind"] = kind.into();
+    let mut shows = plot(kind, Some("region"));
     if ["shares", "stacked", "heatmap"].contains(&kind) {
         shows["plot"]["split"] = "region".into();
     }

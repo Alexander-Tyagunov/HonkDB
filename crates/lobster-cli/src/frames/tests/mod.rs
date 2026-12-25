@@ -80,11 +80,14 @@ fn bars() -> Json {
 }
 
 fn plot(kind: &str, x: Option<&str>) -> Json {
+    // Only bars can have another order than their groups.
+    let is_bars = ["bars", "grouped", "stacked", "shares"].contains(&kind);
+    let order = if is_bars { "largest" } else { "natural" };
     json!({
         "kind": "plot", "of": { "collection": "orders" }, "has_blocks": false,
         "plot": {
             "kind": kind, "x": x, "y": null, "bucket": null, "split": null, "measure": "count",
-            "field": null, "order": "largest", "limit": null,
+            "field": null, "order": order, "limit": null,
         },
     })
 }
