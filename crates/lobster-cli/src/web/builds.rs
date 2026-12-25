@@ -32,7 +32,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// The most bytes of an answer with a plot or a file, with the signs that JSON adds.
 pub const MOST: usize = lobster_plot::MAX_FILE;
 /// The memory of a build for each byte that its answer can have: the open rows, the parts, the open JSON,
-/// and the text. The largest plot, with 9,600 numbers, long names, its picture and a file, needs 53 MiB
+/// and the text. The largest plot, with 9,600 numbers, long names, its picture and a file, needs up to 56 MiB
 /// in a release build.
 const FOR_EACH: usize = 8;
 
