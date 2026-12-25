@@ -1,7 +1,7 @@
 # Problems
 
 Look for the message that you see. The text before it can name the file. In the table, `...` stands for a name or a
-number. No step here deletes data.
+number. No step on this page deletes data.
 
 ## The file does not open
 
@@ -46,7 +46,7 @@ number. No step here deletes data.
 | `... exists already`, or `File exists` | no command replaces a file that you did not name for it | choose another name. `lobster restore` has `--replace`, which keeps the old file |
 | `an Excel file needs a name` | an Excel file cannot go to the screen | add `--output FILE.xlsx` |
 | `the history has no change ...` | the number is wrong, or the change is older than the history | see the numbers with `lobster history` |
-| `nothing was changed or purged: ...` | the file is damaged, so the record is still there | see [When a file is damaged](backup.md#when-a-file-is-damaged) |
+| `nothing was changed or purged: ...` | the file is damaged, so the record is still there | do not delete the file, see [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged) |
 | `there is a token '...' already` | each name can have one token | remove the old one, or choose another name |
 
 ## An import stops
