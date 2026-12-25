@@ -99,6 +99,8 @@ write `total = null or total >= 0` to accept it. If records break a new check, n
 
 To refuse a word anywhere in a text, use `contains`. In a [pattern](lobsterquery.md#patterns), write `[\s\S]*` and not
 `.*`, which stops at the end of a line: a line break in the text would get past the check.
+`contains` looks at upper and lower case. To ignore it, use `lower(note) contains "secret"`, or `(?i)` at the start
+of a pattern.
 
 ## Computed fields
 

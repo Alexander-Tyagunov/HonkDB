@@ -107,6 +107,8 @@ expression.
   `[\s\S]*` on both sides: `note matches "[\s\S]*INV-\d+[\s\S]*"`.
 - **`.*` stops at the end of a line.** `not note matches ".*secret.*"` is true for a note with a line break before
   `secret`. In a role or a check, such a condition lets the record through, so use `contains` or `[\s\S]*` there.
+- **`contains` looks at upper and lower case.** To ignore it in a role or a check, use
+  `lower(note) contains "secret"`, or `(?i)` at the start of a pattern.
 - `\d` is 0 to 9, `\w` is A to Z, a to z, 0 to 9 and `_`, and `\s` is a space, a tab or the end of a line.
   `.` is any character except the end of a line. `(?i)` at the start ignores upper and lower case.
 - A backslash is a part of the pattern: write `\d`, and not `\\d`. In front of the quote that ends the

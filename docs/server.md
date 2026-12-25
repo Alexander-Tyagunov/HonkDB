@@ -101,6 +101,8 @@ Then use the name of the role when you make the token, for example `--role sales
   number is too large, the record is hidden.
 - To hide records by a word in a text, write `not note contains "secret"`. With `matches`, write `[\s\S]*` and not `.*`:
   `.*` stops at the end of a line, so a line break in the text would show the record.
+- `contains` looks at upper and lower case. To ignore it, use `lower(note) contains "secret"`, or `(?i)` at the start
+  of a pattern. Without it, `not note contains "secret"` shows a note with `Secret`.
 - A collection without a part does not exist for the client. A record that the condition refuses does
   not exist either: not in a total, not through a link and not in an error.
 - The client cannot save a record that the condition for `write` refuses. It cannot choose the `id` of a
