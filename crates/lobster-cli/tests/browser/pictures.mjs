@@ -340,7 +340,7 @@ test("WEB-09: an upload without an answer is named as perhaps saved", async () =
   assert.equal(await page.run(() => window.signal.aborted), false);
   await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
   await page.wait("#name");
-  assert.match(await page.text("#error"), /Perhaps saved: The file mine\.txt for papers \d+ \(its save had no answer yet, so it can be saved\)/);
+  assert.match(await page.text("#error"), /One change had no answer yet, so all or a part of it can be saved\./);
   await expect(page, () => window.signal.aborted, true);
 });
 

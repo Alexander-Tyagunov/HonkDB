@@ -173,13 +173,17 @@ const ways = {
   },
 };
 
-/** The next person at this page, or the same one after a new try, sees nothing of it. */
+/** The next person at this page sees nothing of it. After a new try, the same one is back at the chart. */
 async function goOn(page, texts, about) {
   await page.send("Fetch.disable");
-  if (await page.run(() => Boolean(document.querySelector("#again")))) await page.click("#again");
-  else if (await page.run(() => Boolean(document.querySelector("#name")))) await page.signIn("cleo");
-  await page.wait(ROWS);
-  await hasNone(page, texts, `${about}, later`);
+  if (await page.run(() => Boolean(document.querySelector("#again")))) {
+    await page.click("#again");
+    await page.wait('[aria-label="Records of visits"], .charts');
+  } else {
+    if (await page.run(() => Boolean(document.querySelector("#name")))) await page.signIn("cleo");
+    await page.wait(ROWS);
+    await hasNone(page, texts, `${about}, later`);
+  }
   await page.click("#sign-out");
   await page.wait("#name");
   await hasNone(page, texts, `${about}, after the next sign-out`);

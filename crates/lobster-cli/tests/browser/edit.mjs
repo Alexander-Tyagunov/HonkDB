@@ -132,10 +132,9 @@ test("a record with only a file to compare can be deleted, and the question says
   const id = await page.run(async () => {
     const { call } = await import("/session.js");
     const fields = [{ name: "data", type: "json" }, { name: "scan", type: "file" }];
-    const answer = await call("/api/write", { changes: [
-      { op: "create_collection", collection: "papers", fields },
-      { op: "insert", collection: "papers", record: { data: { page: 1 } } },
-    ] });
+    await call("/api/write", { changes: [{ op: "create_collection", collection: "papers", fields }] });
+    const insert = { op: "insert", collection: "papers", record: { data: { page: 1 } } };
+    const answer = await call("/api/write", { changes: [insert] });
     return answer.inserted_ids[0];
   });
   await page.reload();
