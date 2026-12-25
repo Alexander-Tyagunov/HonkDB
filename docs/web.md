@@ -109,8 +109,10 @@ or sign out. When a file has arrived, the page first asks the server if your ses
 start the preview or the download again.
 
 **A photo can contain the place where it was made.** Before an upload, the page looks for a place in the EXIF and XMP data
-of JPEG, PNG and WebP files, and warns you when it finds one. It does not remove the place, and it does not look at other data or
-at other kinds of files, such as HEIC, TIFF and PDF. So a file without a warning can still have a place. Everybody who can read the
+of JPEG, PNG and WebP files, and warns you when it finds one. When it finds none but did not read all parts of the file, it says that
+the file may contain a place. You will see this for many photos of a phone, because they have a second picture or more data
+behind the first one. You will also see it for damaged files, and for all other kinds of files, such as HEIC, TIFF, GIF and PDF. The page does not remove
+the place, and it does not look at other data. So a file in which the page finds no place can still have one. Everybody who can read the
 record can download the complete file.
 
 **Two people can change the same file.** Directly before a change, the server compares the name, type, size and SHA-256 of the file
