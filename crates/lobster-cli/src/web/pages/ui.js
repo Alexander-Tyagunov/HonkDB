@@ -3,6 +3,9 @@
 /** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
 export const unsaved = new Set();
 
+/** The names of the files that the browser did not get yet. The message at the end of a session has them. */
+export const openExports = new Set();
+
 /** Asks before an edit gets lost. Returns true when the person can go on. */
 export function mayLeave() {
   if (!unsaved.size) return true;

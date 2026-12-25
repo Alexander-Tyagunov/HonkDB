@@ -84,10 +84,10 @@ async function hidesCharts(page) {
 }
 
 /** Nobody confirms the session for more than five minutes, so its data leaves the page. */
-async function lose(page) {
+async function lose(page, message = /did not confirm your session/) {
   await answer(page, "/api/challenge", 503, NO_SERVER);
   await move(page, { steady: 6 * 60_000, day: 6 * 60_000 });
-  await isEmpty(page, /did not confirm your session/);
+  await isEmpty(page, message);
 }
 
 test("the cover hides the charts, the numbers at the pointer and the window for an export", async () => {
@@ -128,6 +128,9 @@ test("the cover hides the charts, the numbers at the pointer and the window for 
     pages.delete(page);
   }
 });
+
+/** The names of the files that wait for the browser. */
+const waiting = async () => [...(await import("/ui.js")).openExports];
 
 /** Starts to save a file, and holds it just before the window gets it. Returns what lets it go. */
 async function holdFile(page, kind) {
@@ -178,15 +181,39 @@ test("a file that is ready behind the cover waits for the person", async () => {
         await expect(page, () => window.files.length, 1);
         await expect(page, () => document.querySelectorAll("dialog").length, 0);
       } else {
-        await lose(page);
+        await lose(page, new RegExp(`did not confirm your session.* Not exported, so export it again: .*\\.${kind}\\.$`));
         await sleep(300);
         assert.deepEqual(await page.run(remains), nothing, kind);
+        assert.deepEqual(await page.run(waiting), [], kind);
       }
       assert.deepEqual(page.console, []);
       await page.close();
       pages.delete(page);
     }
   }
+});
+
+test("a chart file goes out after a yes that is newer than the file", async () => {
+  const page = await signIn();
+  const [button] = await screens.plot(page);
+  await page.click(button);
+  await page.wait(READY);
+  await page.click('.share [data-name="csv"]');
+  const held = [];
+  page.paused = ({ requestId }) => held.push(requestId);
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/challenge", requestStage: "Response" }] });
+  await page.click(READY);
+  await until(() => held.length, "a question about the session");
+  await sleep(300);
+  assert.deepEqual(await page.run(() => [window.files.length, window.addresses.size]), [0, 0]);
+  assert.match((await page.run(waiting)).join(), /\.csv$/);
+  // The other kinds are there to look at, and do not change the file.
+  await page.click('.share [data-name="svg"]');
+  await page.send("Fetch.continueRequest", { requestId: held[0] });
+  await expect(page, () => window.files.length, 1);
+  assert.match(await page.run(() => window.files[0].name), /\.csv$/);
+  await expect(page, () => document.querySelectorAll("dialog").length, 0);
+  assert.deepEqual([await page.run(waiting), page.console], [[], []]);
 });
 
 test("Cancel and Escape stop an export before the next picture of the browser", async () => {
@@ -222,6 +249,7 @@ test("Cancel and Escape stop an export before the next picture of the browser", 
       await sleep(300);
       assert.deepEqual(await page.run(() => [window.files.length, window.addresses.size]), [0, 0], about);
       assert.equal(await page.run(() => document.querySelectorAll(".share").length), 1, about);
+      assert.deepEqual(await page.run(waiting), [], about);
       assert.deepEqual(page.console, [], about);
       await page.close();
       pages.delete(page);

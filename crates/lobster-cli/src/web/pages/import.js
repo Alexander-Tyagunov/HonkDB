@@ -81,9 +81,11 @@ export class Import {
     this.element = make("section", { className: "import" }, this.status, this.problem, this.area);
     // A new drawing between press and release would take the button away from the pointer.
     this.element.addEventListener("pointerdown", () => {
+      // Only one of the two comes. A listener that stays would keep the rows after the end of the session.
+      const over = new AbortController();
       this.#pressed = new Promise((done) => {
         for (const name of ["pointerup", "pointercancel"]) {
-          addEventListener(name, () => setTimeout(done), { once: true });
+          addEventListener(name, () => (over.abort(), setTimeout(done)), { signal: over.signal });
         }
       });
     });
