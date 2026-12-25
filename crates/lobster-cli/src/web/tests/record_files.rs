@@ -263,6 +263,57 @@ async fn a_file_that_somebody_changed_stays() {
     assert_eq!(web.scan_of(&anna, 3).await, Json::Null);
 }
 
+/// WEB-24: only the address for files compares the file that is there, so no other way changes one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_normal_write_changes_no_file() {
+    let (web, anna) = start().await;
+    assert_eq!(web.put(&anna, &scan(1), "a.txt", b"one").await.status, 200);
+    let now = web.scan_of(&anna, 1).await;
+    let file = json!({ "name": "b.txt", "text": "two" });
+    let write = |changes: Json| {
+        let (web, anna) = (&web, &anna);
+        async move {
+            let mut statuses = Vec::new();
+            for dry_run in [true, false] {
+                let body = json!({ "changes": changes, "dry_run": dry_run });
+                statuses.push(web.call(anna, "/api/write", &body).await.status);
+            }
+            (statuses[0], statuses[1])
+        }
+    };
+    for value in [Json::Null, file.clone()] {
+        let record = json!({ "title": "new", "scan": value });
+        let update = json!({ "op": "update", "collection": "papers", "id": "1", "record": record });
+        let insert = json!({ "op": "insert", "collection": "papers", "record": record });
+        let title = json!({ "op": "insert", "collection": "papers", "record": { "title": "x" } });
+        let create = json!({ "op": "create_collection", "collection": "fresh",
+            "fields": [{ "name": "scan", "type": "file" }] });
+        let fresh = json!({ "op": "insert", "collection": "fresh", "record": { "scan": value } });
+        for changes in [
+            json!([update]),
+            json!([insert]),
+            json!([title, update]),
+            json!([create, fresh]),
+            json!([fresh, create]),
+        ] {
+            assert_eq!(write(changes.clone()).await, (403, 403), "{changes}");
+        }
+    }
+    // A value that is no file never replaces one.
+    for value in [json!("a.txt"), json!(1), json!([]), json!(true)] {
+        let record = json!({ "scan": value });
+        let update = json!({ "op": "update", "collection": "papers", "id": "1", "record": record });
+        assert_eq!(write(json!([update])).await, (400, 400), "{value}");
+    }
+    assert_eq!(web.scan_of(&anna, 1).await, now);
+    assert_eq!(web.rows(&anna, "papers").await.as_array().unwrap().len(), 3);
+    // An empty value in another field is still good.
+    let update =
+        json!({ "op": "update", "collection": "papers", "id": "1", "record": { "title": null } });
+    assert_eq!(write(json!([update])).await, (200, 200));
+    assert_eq!(web.scan_of(&anna, 1).await, now);
+}
+
 /// WEB-21
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_change_saves_nothing_and_leaves_its_place() {

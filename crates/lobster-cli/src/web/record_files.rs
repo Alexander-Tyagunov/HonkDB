@@ -3,6 +3,7 @@
 //! The database server checks the rights of the person at each request. This module trusts neither
 //! the name nor the stored type of a file: anybody who can write a record can choose them.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek};
 
@@ -121,6 +122,46 @@ impl App {
         Ok(Reply::json(&json!({ "saved": true })))
     }
 
+    /// Refuses a write that sets a field with a file, also to `null` and in a new record. Only
+    /// [`Self::change_file`] compares the file that is there with the one that the person saw.
+    ///
+    /// An undo stays possible: the server refuses it when a later change touched the record.
+    pub async fn refuse_files(&self, from: &From, changes: &Json) -> Step<()> {
+        let list = changes["changes"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut fields = HashSet::new();
+        for change in list {
+            let (Some(name), Some(record)) =
+                (change["collection"].as_str(), change["record"].as_object())
+            else {
+                continue;
+            };
+            // The server refuses all other values for a file, so most writes need no schema.
+            let can_be_file = |value: &Json| value.is_null() || value.is_object();
+            let found = record.iter().filter(|(_, value)| can_be_file(value));
+            fields.extend(found.map(|(field, _)| (name, field.as_str())));
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let schema: Schema = self.ask(Call::Schema, from, b"").await?;
+        let (mut known, mut files) = (HashSet::new(), HashSet::new());
+        for part in &schema.collections {
+            known.insert(part.name.as_str());
+            files.extend(part.files().map(|field| (part.name.as_str(), field)));
+        }
+        // A new collection is not in the schema yet. The page never fills one in the same request.
+        let creates = list.iter().any(|change| change["op"] == "create_collection");
+        let has_file = fields
+            .iter()
+            .any(|place| files.contains(place) || (creates && !known.contains(place.0)));
+        if has_file {
+            let message = "A file can change only on its own, and not with other values. Nothing was \
+                           saved.";
+            return Err(Reply::error(StatusCode::FORBIDDEN, message));
+        }
+        Ok(())
+    }
+
     /// Refuses a change when the file is not the one that the person saw.
     ///
     /// It compares the name, the type and the size, because the server gives no more to a query, and
@@ -130,12 +171,10 @@ impl App {
         let schema: Schema = self.ask(Call::Schema, from, b"").await?;
         // Only names from the schema go into a query, so a request cannot add to it.
         let part = schema.collections.iter().find(|part| part.name == place.collection);
-        let field = part.and_then(|part| {
-            part.fields.iter().find(|field| field.name == place.field && field.ty == "file")
-        });
+        let field = part.and_then(|part| part.files().find(|field| *field == place.field));
         let (Some(part), Some(field)) = (part, field) else { return Err(nothing_here()) };
         let query = json!({
-            "query": format!("{} | where id = $id | select {}", part.name, field.name),
+            "query": format!("{} | where id = $id | select {field}", part.name),
             "params": { "id": { "type": "int", "value": place.id.to_string() } },
         });
         let answer: Json = self.ask(Call::Query, from, query.to_string().as_bytes()).await?;

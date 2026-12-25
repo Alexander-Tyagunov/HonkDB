@@ -142,6 +142,9 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **A change of a file compares its name, type and size first.** The server refuses it when the page shows other values than the
   record has now. **Limit:** `/v1/file` cannot compare. So the web server asks directly before the change, and does not notice a
   new file with the same three values, or a change between its question and the save.
+- **No normal save changes a file.** The web server refuses it for each field with a file, also an empty value and a new record. So
+  nobody can avoid the comparison. An undo in the history can bring an earlier file back: the database server refuses it when a later
+  change touched the record.
 - **A file of a record is only a download**, with a neutral type and without a name in the answer. The page removes paths and hidden
   signs from the name. The exception is a preview of a PNG, JPEG, GIF or WebP picture. The first bytes decide, and never the name
   or the stored type. SVG, HTML and PDF have no preview.

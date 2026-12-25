@@ -142,6 +142,13 @@ pub struct FieldPart {
     auto: Option<String>,
 }
 
+impl Part {
+    /// The names of the fields that have files.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.fields.iter().filter(|field| field.ty == "file").map(|field| field.name.as_str())
+    }
+}
+
 impl Schema {
     /// A person with a role of the database cannot choose ids or change the structure.
     pub fn has_role(&self) -> bool {

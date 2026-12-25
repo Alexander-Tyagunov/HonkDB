@@ -50,6 +50,13 @@ const write = (page, change) => page.run(async (change) => {
   return (await call("/api/write", { changes: [change] })).inserted_ids?.[0];
 }, change);
 
+/** Saves a file without the screen. `seen` is the file that is there now. */
+const put = (page, collection, id, name, content, seen = null) => page.run(async (place, name, content, seen) => {
+  const { call } = await import("/session.js");
+  const bytes = Uint8Array.from(atob(content), (sign) => sign.charCodeAt(0));
+  await call("/api/file-change", new Blob([JSON.stringify({ place, name, seen }), "\n", bytes]));
+}, { collection, id: String(id), field: "scan" }, name, Buffer.from(content).toString("base64"), seen);
+
 const rows = (page, query) => page.run(async (query) => {
   const { call } = await import("/session.js");
   return (await call("/api/query", { query })).rows;
@@ -121,8 +128,8 @@ const watch = (page) => page.run(() => {
 /** Makes the only record of `papers`, with a file, and opens it. */
 async function openPaper(page, name, content) {
   for (const [id] of await rows(page, "papers | select id")) await write(page, { op: "delete", collection: "papers", id: String(id) });
-  const file = { name, content: Buffer.from(content).toString("base64") };
-  const id = await write(page, { op: "insert", collection: "papers", record: { title: "one", ...(content && { scan: file }) } });
+  const id = await write(page, { op: "insert", collection: "papers", record: { title: "one" } });
+  if (content) await put(page, "papers", id, name, content);
   await openFirst(page, "papers");
   return id;
 }
@@ -221,7 +228,8 @@ test("a photo with a place gives a warning before it goes out", async () => {
 test("WEB-24: the newer file of another person stays", async () => {
   const page = await signIn("anna");
   const id = await openPaper(page, "one.txt", "one");
-  await write(page, { op: "update", collection: "papers", id: String(id), record: { scan: { name: "two.txt", text: "two" } } });
+  const [[seen]] = await rows(page, "papers | select scan");
+  await put(page, "papers", id, "two.txt", "two", seen);
   await select(page, ".file input", "mine.txt", "mine");
   await page.wait(".question button");
   await press(page, "Upload");

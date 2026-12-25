@@ -166,6 +166,7 @@ impl App {
             }
             Route::Write => {
                 let changes = allowed(&body)?;
+                self.refuse_files(&from, &changes).await?;
                 self.call(Call::Write, &from, changes.to_string().as_bytes()).await
             }
             // They do not use the account, or have another form, so they never come here.
