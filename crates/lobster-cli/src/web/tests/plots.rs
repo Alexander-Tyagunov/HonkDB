@@ -61,7 +61,7 @@ fn settings(kind: &str) -> Json {
 
 impl Web {
     /// Asks for one file, as the window does when a person saves it.
-    async fn file(&self, person: &Person, chart: &Json, kind: &str, state: &Json) -> Answer {
+    async fn chart_file(&self, person: &Person, chart: &Json, kind: &str, state: &Json) -> Answer {
         let mut body = chart.clone();
         (body["file"], body["state"]) = (kind.into(), state.clone());
         self.call(person, "/api/plot", &body).await
@@ -166,7 +166,7 @@ async fn the_files_of_a_plot_are_safe_to_share() {
         (&Json::Null, &Json::Null, &Json::Null)
     );
     for kind in ["svg", "html", "shown", "exact"] {
-        let answer = web.file(&bo, &body, kind, &about["state"]).await;
+        let answer = web.chart_file(&bo, &body, kind, &about["state"]).await;
         assert_eq!(answer.status, 200, "{}", answer.body);
         // Not even the condition of the query is in a file.
         assert!(!answer.body.contains("where total") && !answer.body.contains("sales"));
@@ -186,7 +186,7 @@ async fn the_files_of_a_plot_are_safe_to_share() {
             _ => assert!(text.contains("'=paid") && !text.contains("\n=paid"), "{text}"),
         }
     }
-    assert_eq!(web.file(&bo, &body, "png", &Json::Null).await.status, 400);
+    assert_eq!(web.chart_file(&bo, &body, "png", &Json::Null).await.status, 400);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -202,7 +202,7 @@ async fn incomplete_months_and_values_of_single_records_are_marked() {
     let chart = json!({ "act": "shown", "kind": "line", "title": "x", "x_name": "month",
         "value_name": "n", "zone": "UTC", "groups": ["May", "June"], "parts": [false, true],
         "series": [{ "name": null, "values": [2, 1] }] });
-    let csv = web.file(&bo, &chart, "shown", &Json::Null).await.json();
+    let csv = web.chart_file(&bo, &chart, "shown", &Json::Null).await.json();
     assert_eq!(csv["file"], "month,n\nMay,2\nJune (a part),1\n");
 
     let mut plot = settings("number");
@@ -246,11 +246,11 @@ async fn a_file_with_other_numbers_than_the_window_is_refused() {
     let anna = web.sign_in("anna").await;
     let body = json!({ "act": "files", "of": { "collection": "sales" }, "plot": settings("bars") });
     let state = web.call(&anna, "/api/plot", &body).await.json()["state"].clone();
-    assert_eq!(web.file(&anna, &body, "exact", &state).await.status, 200);
+    assert_eq!(web.chart_file(&anna, &body, "exact", &state).await.status, 200);
     let changes = json!([{ "op": "insert", "collection": "sales", "record": { "state": "sent" } }]);
     let written = web.call(&anna, "/api/write", &json!({ "changes": changes })).await;
     assert_eq!(written.status, 200, "{}", written.body);
-    let answer = web.file(&anna, &body, "exact", &state).await;
+    let answer = web.chart_file(&anna, &body, "exact", &state).await;
     assert_eq!((answer.status, &answer.json()["error"]["code"]), (409, &"plot_changed".into()));
     // The new picture and its file are of one reading, so no later change can come between them.
     let mut newest = body.clone();
@@ -260,7 +260,7 @@ async fn a_file_with_other_numbers_than_the_window_is_refused() {
     let answer = answer.json();
     assert!(answer["file"].as_str().unwrap().contains("sent,9\n"), "{answer}");
     assert!(answer["picture"].is_object() && answer["fields"].is_array(), "{answer}");
-    let file = web.file(&anna, &body, "exact", &answer["state"]).await.json();
+    let file = web.chart_file(&anna, &body, "exact", &answer["state"]).await.json();
     assert_eq!(file["file"], answer["file"]);
 }
 
@@ -300,7 +300,7 @@ async fn long_names_cannot_make_a_large_answer() {
     let body = json!({ "act": "files", "of": { "collection": "sales" }, "plot": plot });
     let state = web.call(&bo, "/api/plot", &body).await.json()["state"].clone();
     for kind in ["svg", "html", "shown", "exact"] {
-        let answer = web.file(&bo, &body, kind, &state).await;
+        let answer = web.chart_file(&bo, &body, kind, &state).await;
         assert!(answer.body.len() <= MAX_FILE, "{kind}: {}", answer.body.len());
         // Each apostrophe has five signs in a page.
         assert_eq!(answer.status, if kind == "html" { 422 } else { 200 }, "{kind}");
@@ -342,17 +342,17 @@ async fn a_chart_of_the_page_gets_the_same_files() {
     assert_eq!(answer.status, 200, "{}", answer.body);
     let about = answer.json();
     assert_eq!(about["names"]["png"], "x.png");
-    let html = web.file(&bo, &chart, "html", &about["state"]).await.json();
+    let html = web.chart_file(&bo, &chart, "html", &about["state"]).await.json();
     assert!(!html["file"].as_str().unwrap().contains("<i>"));
     // A view in 3D needs all numbers.
     let mut whole = chart.clone();
     whole["is_solid"] = true.into();
-    let refused = web.file(&bo, &whole, "html", &Json::Null).await;
+    let refused = web.chart_file(&bo, &whole, "html", &Json::Null).await;
     assert_eq!(refused.status, 422, "{}", refused.body);
     whole["series"][0]["values"] = json!([1.5, 4]);
     let about = web.call(&bo, "/api/plot", &whole).await.json();
     assert_eq!(about["picture"], Json::Null);
-    let solid = web.file(&bo, &whole, "html", &about["state"]).await.json();
+    let solid = web.chart_file(&bo, &whole, "html", &about["state"]).await.json();
     let solid = solid["file"].as_str().unwrap();
     assert!(solid.contains("script-src 'sha256-") && !solid.contains("<i>"));
     for part in ["bo\"", web.dir.to_str().unwrap(), &web.host()] {
@@ -477,7 +477,7 @@ async fn a_request_for_files_cannot_get_more_than_a_chart_has() {
     let text = "The file contains the values of 2 single records: weight, total.";
     assert_eq!(answer["warning"], text, "{answer}");
     for numbers in ["shown", "exact"] {
-        let file = web.file(&bo, &part, numbers, &answer["state"]).await.json();
+        let file = web.chart_file(&bo, &part, numbers, &answer["state"]).await.json();
         let csv = file["file"].as_str().unwrap();
         assert_eq!(csv.lines().count(), 3, "{csv}");
         assert!(!csv.contains("state") && !csv.contains("day"), "{csv}");
