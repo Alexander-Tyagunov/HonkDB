@@ -108,6 +108,8 @@ pub struct Schema {
 /// Who asks.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Caller {
+    /// What the account can do: `read`, or more.
+    pub role: String,
     /// The role of the database, which limits what an import can do.
     pub database_role: Option<String>,
 }
@@ -153,6 +155,13 @@ impl Schema {
     /// A person with a role of the database cannot choose ids or change the structure.
     pub fn has_role(&self) -> bool {
         self.caller.database_role.is_some()
+    }
+
+    /// Says if this person can change any record. Without a role of the database, a person who can write
+    /// can also make the first collection.
+    pub fn can_write(&self) -> bool {
+        self.caller.role != "read"
+            && (!self.has_role() || self.collections.iter().any(|part| part.access == "write"))
     }
 
     fn catalog(&self) -> Result<Catalog> {

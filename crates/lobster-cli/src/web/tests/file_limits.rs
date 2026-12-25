@@ -1,6 +1,6 @@
 //! WEB-21: the limits for files of records, so that nobody can stop the others.
 
-use lobster_core::MAX_FILE;
+use lobster_core::{MAX_FILE, Role};
 
 use super::record_files::{scan, start};
 use super::*;
@@ -21,6 +21,38 @@ async fn each_person_has_one_file_of_a_kind_at_one_time() {
     // A preview does not wait for an import of the same person.
     let _import = files.enter("anna").await.ok().unwrap();
     assert!(files.previews.turns.enter("anna").await.is_ok());
+}
+
+/// WEB-17, WEB-21: a person who can only read gets the answer without a place for a file. The upload of
+/// a person who can write waits for a place, and gets none here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_can_only_read_takes_no_place() {
+    let (web, anna) = start().await;
+    let (bo, cleo) = (web.sign_in("bo").await, web.sign_in("cleo").await);
+    let mut held = Vec::new();
+    for name in ["w", "x", "y", "z"] {
+        held.extend(web.app.files.enter(name).await.ok());
+    }
+    let both = async |person: &Person| {
+        let import = web.import(person, "look", None, "title\na\n").await;
+        let change = web.put(person, &scan(1), "a.txt", b"a").await;
+        [import, change].map(|answer| (answer.status, answer.body))
+    };
+    let (import, change) = tokio::join!(
+        web.import(&anna, "look", None, "title\na\n"),
+        web.put(&cleo, &scan(1), "a.txt", b"a")
+    );
+    assert_eq!((import.status, change.status), (503, 503));
+    let rule = vec![Role { name: "sales".into(), rule: "read papers".into() }];
+    web.database.change(move |writer| writer.set_roles(rule)).unwrap();
+    for person in [&bo, &cleo] {
+        for (status, body) in both(person).await {
+            assert_eq!(status, 403, "{body}");
+            assert!(body.contains("can only read"), "{body}");
+        }
+    }
+    drop(held);
+    assert_eq!(web.put(&anna, &scan(1), "a.txt", b"a").await.status, 200);
 }
 
 /// WEB-21: three browsers take their pictures slowly, or never.

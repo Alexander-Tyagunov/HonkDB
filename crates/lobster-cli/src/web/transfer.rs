@@ -220,6 +220,16 @@ impl App {
         Ok(Reply::json(&answer))
     }
 
+    /// Refuses a person who can only read. This comes before a file, so it takes no place from the others.
+    /// The database server checks each change again.
+    pub async fn can_write(&self, from: &From) -> Step<()> {
+        let schema: Schema = self.ask(Call::Schema, from, b"").await?;
+        if schema.can_write() {
+            return Ok(());
+        }
+        Err(Reply::error(StatusCode::FORBIDDEN, "Your account can only read. Nothing was saved."))
+    }
+
     /// Sends a request and reads its answer. An answer that is not good ends the request.
     pub async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;

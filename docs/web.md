@@ -90,7 +90,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side |
 | Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words: select one with the arrow keys and Enter, or press Escape |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
-| Import a file | Reads Excel, CSV and JSON |
+| Import a file | Reads Excel, CSV and JSON. An account that can only read does not get this |
 | New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form

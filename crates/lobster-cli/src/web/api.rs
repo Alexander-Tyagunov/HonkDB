@@ -386,11 +386,13 @@ async fn check_and_run(
             let signed = app.signed(&parts.headers).await?;
             place.is_signed_in();
             *user = Some(signed.name.clone());
-            let turn = app.files.enter(&signed.name).await?;
+            let from = From { headers: parts.headers, signed };
+            app.can_write(&from).await?;
+            let turn = app.files.enter(&from.signed.name).await?;
             let (_waiting, gone) = wait();
             let upload = receive(body, LIMITS.file);
-            let (job, file) = app.while_wanted(&signed, gone, upload).await?;
-            let (app, from) = (Arc::clone(app), From { headers: parts.headers, signed });
+            let (job, file) = app.while_wanted(&from.signed, gone, upload).await?;
+            let app = Arc::clone(app);
             // Nobody may stop a save halfway, so it has a task of its own.
             let (_waiting, gone) = wait();
             let task = tokio::spawn(async move {
@@ -411,8 +413,9 @@ async fn check_and_run(
             let signed = app.signed(&parts.headers).await?;
             place.is_signed_in();
             *user = Some(signed.name.clone());
-            let turn = app.files.enter(&signed.name).await?;
             let from = From { headers: parts.headers, signed };
+            app.can_write(&from).await?;
+            let turn = app.files.enter(&from.signed.name).await?;
             let (_waiting, gone) = wait();
             let upload = async {
                 // The database server would refuse a larger file only after all of it arrived here.

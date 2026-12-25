@@ -39,7 +39,8 @@ export class Workspace {
       () => this.#leave(() => this.#import()));
     this.fresh = button({ name: "plus", text: "New collection", title: "Makes a place for records, with the fields that you choose.", id: "new-collection" },
       () => this.#leave(() => this.#make()));
-    this.fresh.hidden = true;
+    // The schema says what this account can do.
+    this.fresh.hidden = this.bring.hidden = true;
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
     const out = button({ name: "out", text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
@@ -104,6 +105,7 @@ export class Workspace {
     } else if (screen === "history") {
       await this.#history();
     } else if (screen === "import") {
+      if (!this.#schema.canImport) return false;
       this.#import();
     } else if (!this.#schema.has(collection)) {
       return false;
@@ -116,6 +118,7 @@ export class Workspace {
   #drawSide() {
     const current = this.list.querySelector("[aria-current]")?.dataset.collection;
     this.fresh.hidden = !canMake(this.#schema);
+    this.bring.hidden = !this.#schema.canImport;
     this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
     this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
       const entry = button({ name: "layers", text: name }, () => this.#leave(() => this.#open(name)));
@@ -168,8 +171,8 @@ export class Workspace {
     this.title.textContent = "No collections yet";
     // It stops like a screen, when another one replaces it.
     this.#screen = new Scene();
-    const ways = make("div", { className: "tools" },
-      button({ name: "import", text: "Import a file", look: "main" }, () => this.#import()));
+    const ways = make("div", { className: "tools" });
+    if (this.#schema.canImport) ways.append(button({ name: "import", text: "Import a file", look: "main" }, () => this.#import()));
     if (canMake(this.#schema)) ways.append(button({ name: "plus", text: "New collection", look: "quiet" }, () => this.#make()));
     this.content.replaceChildren(make("div", { className: "empty" }, this.#screen.element,
       make("p", { textContent: "This database has no collection that you can see." }), ways));

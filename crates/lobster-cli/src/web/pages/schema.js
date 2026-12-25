@@ -30,6 +30,12 @@ class Schema {
     return this.collections.find(({ name }) => name === collection)?.fields ?? [];
   }
 
+  /** Says if the page offers an import. A person who can write can also make the first collection. */
+  get canImport() {
+    const { role, database_role: limits } = this.caller;
+    return role !== "read" && (!limits || this.collections.some(({ access }) => access === "write"));
+  }
+
   /** Says if the page shows buttons to edit. The server checks each write again. */
   canWrite(collection) {
     const access = this.collections.find(({ name }) => name === collection)?.access;
