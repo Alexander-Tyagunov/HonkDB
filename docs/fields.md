@@ -48,6 +48,8 @@ use `dry_run`, but its effect on existing records is not in the answer.
 **Roles can use the field at once.** A [role](server.md#tokens) permits a collection with all its fields. So a dry run shows which roles can read and
 write the new field, and the real request then needs `"roles_can_use": true`. Put values that a role must not see in their own collection.
 
+In the desktop app, open the collection and select **New field**. The app shows the same facts first, and saves nothing before you select **Add field**.
+
 An `as of` time before the change shows null in the new field. An undo of the change itself is refused, because an undo does not remove a field. An
 undo of an older delete brings the record back with null in the new field, and it fails when the field is `required`.
 

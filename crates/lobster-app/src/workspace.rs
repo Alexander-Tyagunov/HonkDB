@@ -8,6 +8,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use lobster_core::{Database, Snapshot};
 
+use crate::add_field::AddField;
 use crate::analyze::Analysis;
 use crate::app::Action;
 use crate::command::{Command, CommandMenu};
@@ -38,6 +39,7 @@ pub struct Workspace {
     pub history: HistoryView,
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
+    pub add_field: Option<AddField>,
     pub indexes: Option<Indexes>,
     pub rules: Option<Rules>,
     zones: Option<Zones>,
@@ -80,6 +82,7 @@ impl Workspace {
             history: HistoryView::default(),
             record: None,
             new_collection: None,
+            add_field: None,
             indexes: None,
             zones: None,
             rules: None,
@@ -157,6 +160,16 @@ impl Workspace {
                 Answer::Created(created) => {
                     actions.extend(created);
                     self.new_collection = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.add_field {
+            match dialog.show(ui, &self.db, &snapshot) {
+                Answer::Open => {}
+                Answer::Cancelled => self.add_field = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    self.add_field = None;
                 }
             }
         }
@@ -362,6 +375,9 @@ impl Workspace {
                 });
                 if icon_button(ui, icon::LIGHTNING, "Faster searches").clicked() {
                     self.indexes = Some(Indexes::new(records.collection.clone()));
+                }
+                if icon_button(ui, icon::TEXT_COLUMNS, "New field").clicked() {
+                    self.add_field = Some(AddField::new(records.collection.clone()));
                 }
                 if icon_button(ui, icon::SHIELD_CHECK, "Rules").clicked() {
                     self.rules = Some(Rules::new(schema, snapshot.catalog()));

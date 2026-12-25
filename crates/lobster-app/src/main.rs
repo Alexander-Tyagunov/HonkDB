@@ -2,6 +2,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod add_field;
 mod analyze;
 mod app;
 mod charts;

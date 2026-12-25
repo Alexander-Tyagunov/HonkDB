@@ -81,7 +81,7 @@ starts with `#` is a remark.
 
 A collection that exists gets no new field without a yes. For each column without a field, the command shows the name, the type and an example, and asks. It
 also says which roles can use the new field. The line `new fields` keeps this answer for the next file. A script can use `--add-fields` and
-`--roles-can-use`. The app does not ask: write the line in the recipe. The records that were there have null in a new field.
+`--roles-can-use`. The app does not ask: write the line in the recipe, or add the field with **New field** first. The records that were there have null in a new field.
 
 The steps run in their order:
 

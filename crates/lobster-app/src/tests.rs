@@ -13,6 +13,7 @@ use egui_kittest::kittest::Queryable;
 use lobster_core::{Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
 
+use crate::add_field::AddField;
 use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
 use crate::export::ExportView;
@@ -26,6 +27,7 @@ use crate::start::EXAMPLE;
 use crate::theme;
 use crate::workspace::View;
 
+mod add_field;
 mod edits;
 
 /// An app with the demo shop in a private directory. Drop removes the directory.
@@ -58,6 +60,7 @@ impl Shop {
             let dialog = workspace.indexes.as_ref().is_none_or(Indexes::is_ready)
                 && workspace.rules.as_ref().is_none_or(Rules::is_ready);
             let dialog = dialog && workspace.export.as_ref().is_none_or(ExportView::is_ready);
+            let dialog = dialog && workspace.add_field.as_ref().is_none_or(AddField::is_ready);
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
