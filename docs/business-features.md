@@ -44,6 +44,7 @@ collection invoices
 | Defaults and computed fields | `= value`, `= today()`, `= now()`, `= expression`, `:= expression` | an index on a computed field, and its use over a link | F |
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps, the year in the zone of the database | | F |
 | New fields in a collection that has records | `add_fields`, `lobster field add`, or a yes at an import; with a value for the earlier records | | |
+| Another name for a field or a collection | `lobster field rename`, `lobster collection rename`; links and saved rules keep their meaning. Older versions cannot open the file afterwards | | |
 | Two people change one record | a write with `expected` saves nothing when the record changed | | |
 | A web page for people | `lobster web` with accounts, for browsers on the same computer | | |
 | Files | `file`, stored in the database, at most 25 MB each; a preview of pictures in the web app | search in the content; a preview in the desktop app | F |

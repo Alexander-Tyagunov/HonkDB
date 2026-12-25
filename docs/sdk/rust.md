@@ -98,7 +98,8 @@ older server refuses `add_fields` and this `expected`, and saves nothing then.
 
 - `Change::add_fields` adds fields to a collection that exists. **Do a dry run first.** `added_fields` in its result
   shows how many records get a value, and if a role of the database can use the new field. When there is such a role,
-  the server saves nothing until a person agrees, see [Change a collection](../fields.md#change-a-collection).
+  the server saves nothing until the owner of the database agrees, see
+  [Change a collection](../fields.md#change-a-collection).
 - `second_links` in the result is a warning: a saved query with `has` must name the link now.
 - `schema_changes` in the answer of `info` shows if the server has `add_fields`.
 - `upload_file_expecting` replaces only the file with the hash that you read. With `ExpectedFile::NoFile`, it saves the
