@@ -300,10 +300,14 @@ When a database of an earlier version has a rule with too many levels, the progr
 the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
 the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
-A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes a new one.
-Then make a new backup and check it with `lobster check`, and then delete the older copies, including the `.before-upgrade` file and
-older backups. But keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it. The answer to
-`purge` and `remove_history` says this in `note`. [Erase data for ever](after-purge.md) has all steps.
+A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes
+a new one. The upgrade keeps the earlier file as `.before-upgrade`. These old files still have the data. Do not delete
+them until somebody has checked the new file, and it has a new backup without damage. But keep a damaged file, also one
+that is now `.before-restore`, while newer data can be only in it. Other records can also have a copy of the value, for
+example from a trigger. [After a purge or a deleted history](after-purge.md) has all steps in their order. The answer to
+`purge` and `remove_history` names them in `note`.
+[Step 7](erase.md#7-remove-what-came-back-and-copies-of-the-value) of the steps for a damaged file says how to find such
+copies. Begin there at the words "The erased value can also be in other records".
 
 ## Connect an agent
 
