@@ -246,11 +246,8 @@ impl Catalog {
         // Triggers, scheduled actions and roles name other collections and what is in them.
         let seen = self.collections.iter().filter(|c| grants.contains_key(&c.number));
         // The old names can be of collections that the client cannot see.
-        let without = |c: &Collection| Collection {
-            triggers: Vec::new(),
-            retired: None,
-            ..c.clone()
-        };
+        let without =
+            |c: &Collection| Collection { triggers: Vec::new(), retired: None, ..c.clone() };
         let collections = seen.map(without).collect();
         let catalog = Catalog {
             collections,

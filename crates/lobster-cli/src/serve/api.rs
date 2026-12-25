@@ -312,8 +312,8 @@ impl App {
                 self.blocking((held, take(Kind::Queries).await?), move |app| {
                     let request: history::Request = parse(&body)?;
                     let view = app.db.read_as(access.as_ref());
-                    let answer = view
-                        .and_then(|view| request.answer_as(&view, Form::EXACT, is_owner));
+                    let answer =
+                        view.and_then(|view| request.answer_as(&view, Form::EXACT, is_owner));
                     answer.map(Reply::json).map_err(|error| app.failed(error))
                 })
                 .await
