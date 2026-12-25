@@ -5,8 +5,10 @@ import { Requests } from "./session.js";
 /** Reads the collections, their numbers of records and the time zone. */
 export async function readSchema() {
   const requests = new Requests();
+  // Without an answer, the page offers less, and the rest of it works.
+  const changes = requests.call("/api/schema-changes").then((answer) => answer.schema_changes ?? [], () => []);
   const { collections, zone, caller } = await requests.call("/api/schema");
-  return new Schema(collections, zone, caller, requests);
+  return new Schema(collections, zone, caller, requests, await changes);
 }
 
 class Schema {
@@ -14,8 +16,10 @@ class Schema {
   /** All screens of one session share these. */
   #requests;
 
-  constructor(collections, zone, caller, requests) {
+  /** `changes` are the new changes of the structure that this version of the server can make. */
+  constructor(collections, zone, caller, requests, changes) {
     this.#requests = requests;
+    this.changes = changes;
     this.collections = collections;
     this.zone = zone;
     this.caller = caller;

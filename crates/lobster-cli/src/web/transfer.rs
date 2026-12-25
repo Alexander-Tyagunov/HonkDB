@@ -192,7 +192,7 @@ impl App {
     }
 
     /// Sends a request and reads its answer. An answer that is not good ends the request.
-    async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
+    pub async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
         let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;

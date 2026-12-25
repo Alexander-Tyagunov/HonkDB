@@ -26,6 +26,8 @@ pub enum Route {
     Describe,
     /// The collections and fields as JSON.
     Schema,
+    /// The changes of the structure that not every version of the database server can make.
+    SchemaChanges,
     Query,
     /// Explains a pattern, and counts the values that fit. It changes nothing.
     Pattern,
@@ -38,7 +40,7 @@ pub enum Route {
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 15] = [
+pub const API: [(&str, Route); 16] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -48,6 +50,7 @@ pub const API: [(&str, Route); 15] = [
     ("/api/confirm", Route::Confirm),
     ("/api/describe", Route::Describe),
     ("/api/schema", Route::Schema),
+    ("/api/schema-changes", Route::SchemaChanges),
     ("/api/query", Route::Query),
     ("/api/pattern", Route::Pattern),
     ("/api/write", Route::Write),
@@ -78,6 +81,7 @@ impl Route {
             Self::Confirm => "confirm",
             Self::Describe => "describe",
             Self::Schema => "schema",
+            Self::SchemaChanges => "schema_changes",
             Self::Query => "query",
             Self::Pattern => "pattern",
             Self::Write => "write",

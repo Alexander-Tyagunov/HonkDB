@@ -5,7 +5,7 @@
 
 import { call } from "./session.js";
 import { button, icon, isRefused, make, makeProblem, Save, showError, unsaved } from "./ui.js";
-import { idOf, isNumber, linkTarget, typeIcon } from "./schema.js";
+import { idOf, isNumber, linkTarget, readSchema, typeIcon } from "./schema.js";
 
 /** The server cannot compare these, so a change here could hide the change of another person. */
 const FIXED = ["json", "file"];
@@ -153,6 +153,10 @@ async function read(collection, id, names, requests) {
   return row ? Object.fromEntries(names.map((name, i) => [name, row[i + 1]])) : null;
 }
 
+/** The fields that a form can change. */
+const formFields = (schema, collection, id) => (
+  schema.fields(collection).filter(({ type }) => id === null ? type !== "file" : !FIXED.includes(type)));
+
 export class Editor {
   #isSaving = false;
   /** The answer to a save did not come, so the same save must not go out again. */
@@ -164,7 +168,7 @@ export class Editor {
   /** Makes a form. Without an `id`, it is for a new record. `done(id)` follows a save, a deletion and Cancel.
    * `requests` belong to the screen, and stop with it. */
   static async open(schema, collection, id, done, requests) {
-    const known = schema.fields(collection).filter(({ type }) => id === null ? type !== "file" : !FIXED.includes(type));
+    const known = formFields(schema, collection, id);
     const record = id === null ? {} : await read(collection, id, known.map(({ name }) => name), requests);
     return record && new Editor(schema, collection, id, known, record, done, requests);
   }
@@ -192,6 +196,22 @@ export class Editor {
       this.#save();
     });
     this.#update();
+  }
+
+  /** Adds the fields that came to the collection while the form for a new record was open, and keeps all
+   * texts in it. Returns their names. A form for a saved record goes on without them. */
+  grow(schema) {
+    if (this.id !== null || this.#isStopped) return [];
+    const fresh = formFields(schema, this.collection, null)
+      .filter(({ name }) => !this.fields.some((field) => field.name === name));
+    for (const field of fresh) {
+      const added = new Field(schema, field, true, null, () => this.#update(), this.requests);
+      const last = this.fields.at(-1);
+      if (last) last.element.after(added.element);
+      else this.element.prepend(added.element);
+      this.fields.push(added);
+    }
+    return fresh.map(({ name }) => name);
   }
 
   get #changed() {
@@ -247,6 +267,13 @@ export class Editor {
       if (error.code === "record_changed") await this.#meet(place);
       else {
         showError(place, error);
+        // Another person can have added a field that this form does not have yet.
+        const now = error.code === "required" && this.id === null ? await readSchema().catch(() => null) : null;
+        const added = now ? this.grow(now) : [];
+        if (added.length) {
+          const text = `The collection has new fields. This form has them now: ${added.join(", ")}.`;
+          place.append(make("span", { className: "hint", textContent: text }));
+        }
         if (!isRefused(error)) {
           this.#isUnknown = true;
           place.append(make("span", { textContent: "Look at the record before you try again: the change can be saved." }));

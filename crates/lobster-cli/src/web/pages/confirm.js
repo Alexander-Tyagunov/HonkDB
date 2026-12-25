@@ -25,17 +25,26 @@ export function sameAs(schema, collection, refresh) {
   };
 }
 
+const CHANGED = { message: "This changed in the meantime. Nothing was saved.", hint: "You see how it is now. Look at it again before you save." };
+
 /**
  * Opens the window. `parts` is the form, and `changes()` makes the changes from it. After the server
- * checked them, `describe(changes)` gives the elements that show them. `check(signal)` can stop both
- * steps. `done(changes)` follows after the save. `name(changes)` names the save in the message after a
- * session that ended before the answer.
+ * checked them, `describe(changes, answer, allow)` gives the elements that show them. `answer` is the
+ * one of the dry run, and `allow(false)` keeps the save off until `allow(true)`. `check(signal)` can stop
+ * both steps. `done(changes)` follows after the save. `name(changes)` names the save in the message after
+ * a session that ended before the answer.
+ *
+ * With `isRepeated`, the save starts with another dry run, and a new answer is shown before anything is
+ * saved. `agreed(changes)` adds what the person agreed to. `explain(error, changes)` can give an error
+ * other words.
  */
-export function askInSteps({ id, title, action, parts, changes, describe, name, check = () => {}, done }) {
+export function askInSteps({ id, title, action, parts, changes, describe, name, check = () => {}, done,
+  isRepeated = false, agreed = (list) => list, explain = (error) => error }) {
   const request = new AbortController();
   const { signal } = request;
   let isSaving = false;
   let sent = null;
+  const preview = (list) => call("/api/write", { changes: list, dry_run: true }, signal);
   const problem = makeProblem();
   const next = make("button", { className: "main", id: `${id}-check`, textContent: "Next" });
   const form = make("form", {}, ...parts,
@@ -51,7 +60,11 @@ export function askInSteps({ id, title, action, parts, changes, describe, name, 
     dialog.remove();
   });
 
-  const show = (list, elements) => {
+  const show = async (list, answer, reason = null) => {
+    /** A save is on its way, or nobody knows its result. */
+    let isBlocked = false;
+    let isAllowed = true;
+    const update = () => (save.disabled = isBlocked || !isAllowed);
     const back = button({ text: "Back", look: "quiet" }, () => {
       showError(problem, null);
       summary.hidden = true;
@@ -59,45 +72,73 @@ export function askInSteps({ id, title, action, parts, changes, describe, name, 
       form.querySelector("input, textarea, select")?.focus();
     });
     const save = button({ text: action, look: "main", id: `${id}-save` }, async () => {
-      save.disabled = back.disabled = isSaving = true;
+      back.disabled = isBlocked = true;
+      update();
       showError(problem, null);
       let isSent = false;
       try {
         await check(signal);
-        isSent = true;
+        if (isRepeated) {
+          const now = await preview(list);
+          if (JSON.stringify(now) !== JSON.stringify(answer)) {
+            await show(list, now, CHANGED);
+            return;
+          }
+        }
+        // The window can be closed before its `close` event comes, which Chrome sends with the next frame.
+        if (signal.aborted || !dialog.open) return;
+        isSent = isSaving = true;
         sent?.stop();
         sent = new Save(name(list));
         // Exactly the changes that the person saw.
-        await sent.run(() => call("/api/write", { changes: list }, signal));
+        await sent.run(() => call("/api/write", { changes: agreed(list) }, signal));
       } catch (error) {
         if (signal.aborted) return;
-        back.disabled = isSaving = false;
-        showError(problem, error);
-        if (!isSent || isRefused(error)) save.disabled = false;
-        else problem.append(make("span", { textContent: MAYBE_SAVED }));
+        isSaving = false;
+        let failure = error;
+        // A role came after the dry run. Only the person can agree to it, so the same request does not go out again.
+        if (isRepeated && error.code === "roles_can_use") {
+          try {
+            await show(list, await preview(list), CHANGED);
+            return;
+          } catch (next) {
+            if (signal.aborted) return;
+            failure = next;
+          }
+        }
+        back.disabled = false;
+        isBlocked = isSent && !isRefused(error);
+        update();
+        showError(problem, explain(failure, list));
+        if (isBlocked) problem.append(make("span", { textContent: MAYBE_SAVED }));
         return;
       }
       dialog.close();
       done(list);
     });
+    const elements = await describe(list, answer, (isYes) => {
+      isAllowed = isYes;
+      update();
+    });
+    if (signal.aborted) return;
     summary.replaceChildren(...elements, make("footer", {}, back, save));
+    showError(problem, reason);
     form.hidden = true;
     summary.hidden = false;
-    save.focus();
+    (save.disabled ? summary.querySelector("input") : save)?.focus();
   };
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     showError(problem, null);
     next.disabled = true;
+    let list = [];
     try {
-      const list = changes();
+      list = changes();
       await check(signal);
-      await call("/api/write", { changes: list, dry_run: true }, signal);
-      const elements = await describe(list);
-      if (!signal.aborted) show(list, elements);
+      await show(list, await preview(list));
     } catch (error) {
-      if (!signal.aborted) showError(problem, error);
+      if (!signal.aborted) showError(problem, explain(error, list));
     } finally {
       next.disabled = false;
     }

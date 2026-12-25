@@ -35,8 +35,9 @@ const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 })
 const MOST_ROWS: u64 = 10_000;
 /// What a person can change from the page. The owner does the rest with the `lobster` command, so a
 /// stolen session cannot remove the history or change who sees what.
-const CHANGES: [&str; 12] = [
+const CHANGES: [&str; 13] = [
     "create_collection",
+    "add_fields",
     "create_index",
     "set_rules",
     "set_computed",
@@ -160,6 +161,10 @@ impl App {
             Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Schema => self.call(Call::Schema, &from, b"").await,
+            Route::SchemaChanges => {
+                let info: Json = self.ask(Call::Info, &from, b"").await?;
+                Ok(Reply::json(&json!({ "schema_changes": schema_changes(&info) })))
+            }
             Route::Export => self.export(&from, &body, gone).await,
             Route::Query => {
                 let mut query = object(&body)?;
@@ -192,6 +197,13 @@ impl App {
 pub struct From {
     pub headers: HeaderMap,
     pub signed: Signed,
+}
+
+/// The new changes of the structure that the database server knows and a page can send. The rest of
+/// the answer, such as its token and its version, does not go to the browser.
+fn schema_changes(info: &Json) -> Vec<&str> {
+    let known = info["schema_changes"].as_array().into_iter().flatten().filter_map(Json::as_str);
+    known.filter(|name| CHANGES.contains(name)).collect()
 }
 
 /// Refuses each change that is not in the list. The server gets the text that this function read,

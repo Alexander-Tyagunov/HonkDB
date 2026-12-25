@@ -18,7 +18,7 @@ const RULES = [["required", "Required", "Each record must have a value"],
   ["indexed", "Index", "An index makes filters and sorts on this field fast"]];
 
 /** One line of the form. */
-class Row {
+export class Row {
   constructor(collections, remove) {
     this.name = make("input", { type: "text", required: true, autocomplete: "off", spellcheck: false });
     this.name.setAttribute("aria-label", "Name of the field");
