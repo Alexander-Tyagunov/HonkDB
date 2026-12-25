@@ -34,6 +34,9 @@ mod steps;
 mod suggest;
 mod task;
 #[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
 mod tests;
 mod theme;
 mod ui;

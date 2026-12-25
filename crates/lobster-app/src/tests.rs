@@ -26,6 +26,8 @@ use crate::start::EXAMPLE;
 use crate::theme;
 use crate::workspace::View;
 
+mod edits;
+
 /// An app with the demo shop in a private directory. Drop removes the directory.
 struct Shop {
     dir: PathBuf,
@@ -266,108 +268,6 @@ fn an_edit_is_saved_only_after_the_button() {
     shop.click("Save changes");
     assert_eq!(shop.value("customers | where id = 3 | select name"), format!("{old}X"));
     assert!(shop.has("Saved record 3 in customers"));
-}
-
-/// Each save compares again, so also a change after the first message is not lost.
-#[test]
-fn an_edit_does_not_replace_a_change_that_the_user_did_not_see() {
-    let mut shop = Shop::new("changed");
-    let db = shop.ui.state_mut().workspace().database().clone();
-    let customers = db.read().unwrap().catalog().collection("customers").unwrap().clone();
-    let position = |name: &str| customers.field(name).unwrap();
-    let (name, email, country) = (position("name"), position("email"), position("country"));
-    let text = |text: &'static str| Value::Str(text.into());
-    // The numbers of marks at edited fields and at the other ones.
-    let marks = |shop: &Shop| {
-        ["Saved now: ", "Changed while you edited."]
-            .map(|mark| shop.ui.query_all_by_label_contains(mark).count())
-    };
-    let mut values = vec![Value::Null; customers.fields.len()];
-    values[name] = text("Ada");
-    values[email] = text("ada@example.com");
-    let id = db.change(move |w| w.insert("customers", None, &values)).unwrap();
-    let change = |changes: Vec<(usize, Value<'static>)>| {
-        db.change(move |w| w.update("customers", id, &changes)).unwrap();
-    };
-    let saved = |shop: &mut Shop| {
-        ["name", "email", "country"]
-            .map(|field| shop.value(&format!("customers | where id = {id} | select {field}")))
-    };
-
-    shop.show("customers", id);
-    shop.click("Edit");
-    shop.ui.get_by_label_contains("name  (").focus();
-    shop.settle();
-    shop.ui.key_press(Key::End);
-    shop.ui.get_by_label_contains("name  (").type_text("X");
-    shop.settle();
-
-    // Somebody changes the same field and another one.
-    change(vec![(name, text("Bo")), (country, text("FR"))]);
-    shop.click("Save changes");
-    assert!(shop.has("Nothing was saved: this record changed while you edited it."));
-    assert_eq!(saved(&mut shop), ["Bo", "ada@example.com", "FR"]);
-    // The edit stays, with the saved value beside it. The country has its new value and a mark. The
-    // email did not change, so it has no mark.
-    assert!(shop.has_input("AdaX") && shop.has("Saved now: Bo") && shop.has_input("FR"));
-    assert_eq!(marks(&shop), [1, 1]);
-
-    change(vec![(email, text("bo@example.com"))]);
-    shop.click("Save changes");
-    assert_eq!(saved(&mut shop), ["Bo", "bo@example.com", "FR"]);
-    assert!(shop.has_input("AdaX") && shop.has_input("bo@example.com"));
-    // Only the email changed since the last message.
-    assert_eq!(marks(&shop), [0, 1]);
-
-    shop.click("Save changes");
-    assert_eq!(saved(&mut shop), ["AdaX", "bo@example.com", "FR"]);
-    assert!(shop.has(&format!("Saved record {id} in customers")));
-
-    shop.click("Edit");
-    assert_eq!(marks(&shop), [0, 0]);
-    change(vec![(country, text("DE"))]);
-    shop.click("Save changes");
-    assert_eq!(marks(&shop), [0, 1]);
-    shop.click("Discard");
-    shop.click("Edit");
-    assert_eq!(marks(&shop), [0, 0]);
-    db.change(move |w| w.delete("customers", id)).unwrap();
-    shop.click("Save changes");
-    assert!(shop.has("Nothing was saved: this record was deleted while you edited it."));
-}
-
-/// The save starts while another writer works, and that writer changes the record. A form that compared
-/// before it waited would replace the change.
-#[test]
-fn a_save_compares_after_it_waited_for_another_writer() {
-    let mut shop = Shop::new("waits");
-    let db = shop.ui.state_mut().workspace().database().clone();
-    let country = db.read().unwrap().catalog().collection("customers").unwrap().field("country");
-    let country = country.unwrap();
-    shop.show("customers", 3);
-    shop.click("Edit");
-    shop.ui.get_by_label_contains("name  (").focus();
-    shop.settle();
-    shop.ui.get_by_label_contains("name  (").type_text("X");
-    shop.settle();
-    let query = "customers | where id = 3 | select name";
-    let old = shop.value(query);
-
-    let (ready, is_ready) = std::sync::mpsc::channel();
-    let other = std::thread::spawn(move || {
-        let mut writer = db.write().unwrap();
-        ready.send(()).unwrap();
-        // Time for the click. A later click makes the test weaker, but never wrong.
-        std::thread::sleep(Duration::from_millis(500));
-        writer.update("customers", 3, &[(country, Value::Str("XX".into()))]).unwrap();
-        writer.commit().unwrap();
-    });
-    is_ready.recv().unwrap();
-    shop.click("Save changes");
-    other.join().unwrap();
-    assert!(shop.has("Nothing was saved: this record changed while you edited it."));
-    assert_eq!(shop.value(query), old);
-    assert_eq!(shop.value("customers | where id = 3 | select country"), "XX");
 }
 
 #[test]

@@ -71,11 +71,7 @@ impl RecordPanel {
     pub fn add(collection: &Collection, zone: Zone) -> Self {
         let mut panel = Self::new(collection.name.clone(), 0);
         panel.id = None;
-        let text = |field: &Field| match field.default_now(zone) {
-            Ok(Value::Null) | Err(_) => String::new(),
-            Ok(value) => grid::text(&value, zone),
-        };
-        panel.draft = Some(collection.fields.iter().map(text).collect());
+        panel.draft = Some(collection.fields.iter().map(|f| default_text(f, zone)).collect());
         panel
     }
 
@@ -105,6 +101,28 @@ impl RecordPanel {
         self.changed.clear();
         self.files.clear();
         self.error = None;
+    }
+
+    /// Adds the fields to the form that the collection got after the form was opened. In a saved record
+    /// they start with their values of now, so the next save does not replace these.
+    fn take_new_fields(&mut self, snapshot: &Snapshot, schema: &Collection) {
+        let Some(draft) = &mut self.draft else { return };
+        if draft.len() >= schema.fields.len() {
+            return;
+        }
+        let zone = grid::zone(snapshot);
+        let record = self.id.and_then(|id| snapshot.get(&self.collection, id).ok().flatten());
+        for field in &schema.fields[draft.len()..] {
+            if self.id.is_none() {
+                draft.push(default_text(field, zone));
+                continue;
+            }
+            let value = record.as_ref().and_then(|record| record.value(&field.name).ok());
+            let value = value.unwrap_or(Value::Null).into_owned();
+            let text = grid::text(&value, zone);
+            draft.push(text.clone());
+            self.start.push((text, value));
+        }
     }
 
     /// Goes on with the values that are saved now. What the user edited stays in the form.
@@ -137,6 +155,7 @@ impl RecordPanel {
         ui.add_space(4.0);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.draft.is_some() {
+                self.take_new_fields(snapshot, schema);
                 self.show_form(ui, db, snapshot, schema, &mut answer);
             } else if let Some(id) = self.id {
                 match snapshot.get(&self.collection, id) {
@@ -441,6 +460,14 @@ impl RecordPanel {
                 answer.close = self.id.is_none();
             }
         });
+    }
+}
+
+/// The text of a field in the form of a new record.
+fn default_text(field: &Field, zone: Zone) -> String {
+    match field.default_now(zone) {
+        Ok(Value::Null) | Err(_) => String::new(),
+        Ok(value) => grid::text(&value, zone),
     }
 }
 

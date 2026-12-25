@@ -35,7 +35,8 @@ pub(super) fn is_edited(
 /// Saves the fields that the user changed. An empty text is null.
 ///
 /// The comparison with `start` is in the write transaction, so nobody can change the record between
-/// the comparison and the commit.
+/// the comparison and the commit. The collection can have more fields by then. The user did not see
+/// them, so an update leaves them out, and a new record gets their defaults.
 pub(super) fn save(
     db: &Database,
     schema: &Collection,
@@ -67,9 +68,9 @@ pub(super) fn save(
             let Some(record) = writer.full_record(&schema.name, id)? else {
                 return Ok(Saved::Gone);
             };
-            // The computed fields come after the stored ones.
-            let now = record.into_iter().take(schema.fields.len()).map(|(_, value)| value);
-            let now: Vec<_> = now.collect();
+            // New fields and the computed ones come after the fields of the form.
+            let now: Vec<_> =
+                record.into_iter().take(start.len()).map(|(_, value)| value).collect();
             if !now.iter().eq(start.iter().map(|(_, value)| value)) {
                 return Ok(Saved::Changed(now));
             }
@@ -78,7 +79,12 @@ pub(super) fn save(
         }
         None => {
             let mut values: Vec<_> = changes.into_iter().map(|(_, value)| value).collect();
-            writer.calculate_defaults(&schema.name, &mut values, |f| !draft[f].is_empty())?;
+            let fields = writer.catalog().collection(&schema.name)?.fields.clone();
+            for field in fields.iter().skip(values.len()) {
+                values.push(field.default_now(zone)?.into_owned());
+            }
+            let is_given = |f: usize| draft.get(f).is_some_and(|text| !text.is_empty());
+            writer.calculate_defaults(&schema.name, &mut values, is_given)?;
             writer.insert(&schema.name, None, &values)?
         }
     };
@@ -124,6 +130,7 @@ mod tests {
 
     use super::super::RecordPanel;
     use super::*;
+    use crate::test_dir::TestDir;
 
     /// The form after a click on "Edit".
     fn open(db: &Database, collection: &str, id: u64) -> RecordPanel {
@@ -179,5 +186,35 @@ mod tests {
         }
         assert!(!dir.join("a.pdf.part").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The field comes after the last frame of the form, so only the write transaction knows it.
+    #[test]
+    fn a_save_keeps_a_field_that_the_form_does_not_have() {
+        let dir = TestDir::new("app-later");
+        let db = Database::create(dir.join("a.lobster")).unwrap();
+        db.change_alone(|w| {
+            w.create_collection("bills", vec![Field::new("name", Type::String)])?;
+            w.insert("bills", None, &[Value::Str("a".into())])
+        })
+        .unwrap();
+        let schema = db.read().unwrap().catalog().collection("bills").unwrap().clone();
+        let start = open(&db, "bills", 1).start;
+        db.change_alone(|w| {
+            let level = Field::new("level", Type::String).default_value("new");
+            let fill = [("level".to_owned(), "gold".into())];
+            w.add_fields("bills", vec![level], &fill.into_iter().collect())
+        })
+        .unwrap();
+        let none = HashMap::new();
+        let old = save(&db, &schema, Some(1), &["b".to_owned()], &start, &none).unwrap();
+        let new = save(&db, &schema, None, &["c".to_owned()], &Start::new(), &none).unwrap();
+        assert_eq!((old, new), (Saved::Done(1), Saved::Done(2)));
+        let snapshot = db.read().unwrap();
+        for (id, values) in [(1, ["b", "gold"]), (2, ["c", "new"])] {
+            let record = snapshot.get("bills", id).unwrap().unwrap();
+            let found = ["name", "level"].map(|field| record.value(field).unwrap().to_string());
+            assert_eq!(found, values);
+        }
     }
 }

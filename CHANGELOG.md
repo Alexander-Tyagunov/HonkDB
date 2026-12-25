@@ -56,6 +56,7 @@ New in the desktop app:
 
 - When a record changed while a person edited it, the form saves nothing and marks each field that changed. An edited field shows the value that is
   saved now, and each other field gets its new value. The person can save again or discard the edits. A save writes only the fields that the person changed.
+- A field that is added to a collection while a form is open appears in this form. A save of the form does not change its value.
 
 Corrected:
 
