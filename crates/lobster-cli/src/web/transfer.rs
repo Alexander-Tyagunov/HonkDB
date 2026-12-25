@@ -87,6 +87,16 @@ impl App {
             })
         };
         let known = recipe.as_deref().map(read).transpose()?;
+        let mut tabs = known.iter().flat_map(|recipe| &recipe.tabs);
+        if let Some(field) = tabs.find_map(|tab| tab.new_fields.first()) {
+            // The page has no question for this, and without one the line would do nothing.
+            let field: String = field.chars().take(100).collect();
+            let message = format!(
+                "The recipe has the line 'new fields' with '{field}'. The web app cannot add fields."
+            );
+            let hint = "Use the command lobster import for this recipe, or remove the line.";
+            return Err(with_hint(&message, hint));
+        }
         let (existing, sizes) = match (&known, act) {
             (_, Act::Look) => (None, None),
             (None, _) => return Err(not_valid()),
