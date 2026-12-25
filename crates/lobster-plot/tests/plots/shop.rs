@@ -37,7 +37,6 @@ pub fn shop(name: &str, sales: &[Sale<'_>]) -> Shop {
         Field::new("status", Type::String),
         Field::new("total", Type::Decimal),
         Field::new("items", Type::Int),
-        Field::new("True", Type::Int),
     ];
     writer.create_collection("sales", fields).unwrap();
     for (placed, status, total, items) in sales {
