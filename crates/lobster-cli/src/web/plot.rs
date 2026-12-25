@@ -4,6 +4,8 @@
 //! checks of the session and the same limits. The names in a plot come from the schema that this
 //! person may see, so a hidden collection is the same as a missing one.
 
+use std::sync::Arc;
+
 use hyper::StatusCode;
 use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
 use lobster_plot::{Control, Fields, MAX_ROWS, Plot, Shape, Source};
@@ -130,7 +132,7 @@ impl App {
             Job::Files(Whole { of, plot, file, state, is_new }) => {
                 let count = self.builds.export(&from.signed.name)?;
                 let plot = plot.plot(of.into())?;
-                let known = self.known(from, &reading, &plot.source).await?;
+                let known = Arc::new(self.known(from, &reading, &plot.source).await?);
                 let shape = self.shape(from, &reading, &plot, &known).await?;
                 let (_, shape) = shape.map_err(|error| refused(&error))?;
                 let chart = Chart { shape, zone: known.zone, is_solid: false };
@@ -144,8 +146,10 @@ impl App {
                 let count = self.builds.export(&from.signed.name)?;
                 let zone = Zone::find(&shown.zone).map_err(|_| not_valid())?;
                 let (file, state, is_solid) = (shown.file, shown.state.take(), shown.is_solid);
-                let chart = Chart { shape: shown.shape()?, zone, is_solid };
-                let work = move || chart.answer(file, state.as_deref());
+                let work = move || {
+                    let chart = Chart { shape: shown.shape()?, zone, is_solid };
+                    chart.answer(file, state.as_deref())
+                };
                 self.build(from, &reading, count, work).await
             }
         }
@@ -174,7 +178,7 @@ impl App {
     async fn draw(&self, from: &From, reading: &Reading, job: Draw) -> Step<Drawing> {
         let source: Source = job.of.into();
         let settings = job.plot.map(|plot| plot.plot(source.clone())).transpose()?;
-        let known = self.known(from, reading, &source).await?;
+        let known = Arc::new(self.known(from, reading, &source).await?);
         let fields = known.fields();
         let columns = lobster_plot::columns(&fields);
         let mut plot = settings.unwrap_or_else(|| lobster_plot::suggest(source, &fields));
@@ -224,7 +228,7 @@ impl App {
         from: &From,
         reading: &Reading,
         plot: &Plot,
-        known: &Known,
+        known: &Arc<Known>,
     ) -> Step<Result<(String, Shape), InputError>> {
         let first = match lobster_plot::first_query(plot, &known.fields()) {
             Ok(first) => first,
@@ -241,12 +245,14 @@ impl App {
                 Err(error) => return Ok(Err(error)),
             };
             let answer = self.ask_rows(from, reading, &query, known.zone).await?;
-            let shape = lobster_plot::shape(plot, &known.fields(), before.as_ref(), &answer);
+            // The rows go away with this work.
+            let (own, data, first_rows) = (plot.clone(), Arc::clone(known), before.clone());
+            let work =
+                move || lobster_plot::shape(&own, &data.fields(), first_rows.as_ref(), &answer);
+            let shape = reading.lend(work).await?;
             let (Err(error), Some(first)) = (&shape, &first) else {
                 return Ok(shape.map(|shape| (query, shape)));
             };
-            // The next query gives the place of these rows back.
-            drop(answer);
             let after = self.ask_rows(from, reading, first, known.zone).await?;
             let is_same = before.as_ref().is_some_and(|before| before.rows == after.rows);
             if is_same || tries == TRIES {
