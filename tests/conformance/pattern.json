@@ -15,5 +15,11 @@
   {"name": "a pattern that is too large", "path": "/v1/pattern", "token": "anna", "json": {"pattern": "(a{1000}){1000}"}, "answer": {"status": 400, "code": "invalid_input"}},
   {"name": "an unknown member", "path": "/v1/pattern", "token": "anna", "json": {"pattern": "a", "value": "a"}, "answer": {"status": 400, "code": "invalid_request"}},
   {"name": "no token", "path": "/v1/pattern", "json": {"pattern": "a"}, "answer": {"status": 401, "code": "unauthorized"}},
-  {"name": "in a query", "path": "/v1/query", "token": "anna", "json": {"query": "products | where name matches $p | select name", "params": {"p": "\\w{4}"}}, "answer": {"status": 200, "has": {"rows": [["Desk"], ["Lamp"]]}}}
+  {"name": "in a query", "path": "/v1/query", "token": "anna", "json": {"query": "products | where name matches $p | select name", "params": {"p": "\\w{4}"}}, "answer": {"status": 200, "has": {"rows": [["Desk"], ["Lamp"]]}}},
+  {"name": "a text with a line break", "path": "/v1/write", "token": "write", "json": {"changes": [{"op": "insert", "collection": "products", "record": {"name": "this is\nsecret"}}]}, "answer": {"status": 200}},
+  {"name": "a dot stops at a line break", "path": "/v1/query", "token": "anna", "json": {"query": "products | where not name matches $p | select id", "params": {"p": ".*secret.*"}}, "answer": {"status": 200, "has": {"rows": [["1"], ["2"], ["3"]]}}},
+  {"name": "each character, also a line break", "path": "/v1/query", "token": "anna", "json": {"query": "products | where not name matches $p | select id", "params": {"p": "[\\s\\S]*secret[\\s\\S]*"}}, "answer": {"status": 200, "has": {"rows": [["1"], ["2"]]}}},
+  {"name": "contains finds a word after a line break", "path": "/v1/query", "token": "anna", "json": {"query": "products | where not name contains $p | select id", "params": {"p": "secret"}}, "answer": {"status": 200, "has": {"rows": [["1"], ["2"]]}}},
+  {"name": "the place of a line break", "path": "/v1/pattern", "token": "anna", "json": {"pattern": ".*secret.*", "values": ["this is\nsecret"]}, "answer": {"status": 200, "has": {"values": [{"fits": false, "stops_at": 7}]}}},
+  {"name": "each character, also with accents", "path": "/v1/pattern", "token": "anna", "json": {"pattern": "[\\s\\S]*secret[\\s\\S]*", "values": ["é\n…secret\r\n"]}, "answer": {"status": 200, "has": {"values": [{"fits": true}]}}}
 ]}
