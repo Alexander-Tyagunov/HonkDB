@@ -15,6 +15,7 @@ use serde_json::{Value as Json, json};
 use super::api::{App, From, broken, no_server, not_valid, object};
 use super::files::Schema;
 use super::route::{Reply, Step};
+use super::sessions::Signed;
 use super::transfer::blocking;
 use super::upload::with_hint;
 use super::upstream::{Answer, Call};
@@ -93,6 +94,8 @@ impl App {
         if name.as_ref().is_some_and(|name| name.len() > MOST_NAME) {
             return Err(with_hint("The name of the file is too long.", "Rename the file."));
         }
+        // The upload took some time. The owner can have changed the token or its role since the start.
+        self.keep(&Signed { needs_look: true, ..from.signed.clone() }).await?;
         self.check_seen(from, &place, &seen).await?;
         let Some(name) = name else {
             let record = Json::from_iter([(place.field, Json::Null)]);
@@ -113,6 +116,8 @@ impl App {
         });
         let content = content.await?;
         let From { headers, signed } = from;
+        // This is the last look at the session, directly before the first byte goes out. After it, only
+        // the database server can refuse the file, with the token and the rule of its role.
         let may_go = || self.is_still_signed(headers, signed);
         let new = (&place, name.as_str());
         let sent =

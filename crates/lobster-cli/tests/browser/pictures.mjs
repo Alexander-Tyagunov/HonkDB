@@ -297,6 +297,54 @@ test("WEB-09: a late answer makes no picture and no download", async () => {
   }
 });
 
+test("WEB-09: the result of an upload behind the cover shows after the cover, and only to its session", async () => {
+  for (const isOver of [false, true]) {
+    const page = await signIn("anna");
+    await openPaper(page, "", "");
+    await select(page, ".file input", "mine.txt", "mine");
+    await page.wait(".question button");
+    await page.run(() => {
+      const { fetch } = window;
+      const until = (name) => new Promise((go) => addEventListener(name, go, { once: true }));
+      window.fetch = async (path, options) => {
+        if (path === "/api/file-change") {
+          // The server saves the file, and its answer comes late.
+          const [answer] = await Promise.all([fetch(path, { ...options, signal: null }), until("answer")]);
+          window.isAnswered = true;
+          return answer;
+        }
+        if (path === "/api/challenge" && window.isCovered) await until("confirm");
+        return fetch(path, options);
+      };
+    });
+    await press(page, "Upload");
+    await page.run(async () => {
+      window.isCovered = true;
+      (await import("/session.js")).cover();
+    });
+    if (isOver) {
+      await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+      await page.wait("#name");
+    }
+    await page.run(() => dispatchEvent(new Event("answer")));
+    await expect(page, () => window.isAnswered, true);
+    if (isOver) {
+      await sleep(300);
+      assert.equal(await page.run(() => document.querySelector(".file")), null);
+      continue;
+    }
+    const shows = () => /mine\.txt, 4 bytes/.test(document.querySelector(".file")?.textContent);
+    await expect(page, shows, true);
+    assert.equal(await page.run(() => getComputedStyle(document.querySelector(".file")).visibility), "hidden");
+    await page.run(() => {
+      window.isCovered = false;
+      dispatchEvent(new Event("confirm"));
+    });
+    await expect(page, () => getComputedStyle(document.querySelector(".file")).visibility, "visible");
+    assert.equal(await page.run(shows), true);
+  }
+});
+
 test("WEB-09: an upload without an answer is named as perhaps saved", async () => {
   const page = await signIn("anna");
   await openPaper(page, "", "");

@@ -154,7 +154,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **A preview comes only after a click**, in an image element. The policy permits addresses of data in the memory of the page only
   for images. The picture leaves the page when the record closes, the page is covered or the session ends. A late answer makes no
   picture.
-- **The database server checks the rights for each preview, download and change.** A hidden record, a missing one, and one without a
+- **The database server checks the rights for each preview, download and change.** A preview and a download need the right to read this
+  record, and an upload and a removal the right to write it. A hidden record, a missing one, and one without a
   file give the same answer. The place of a file is in no address of the browser and in no log of the web server.
 - **Each person has one preview or download and one upload at a time**, and all people together have 3 and 4. A file has at most
   25 MiB, also when the browser says another size.
@@ -209,7 +210,12 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   of a camera or in a HEIC file. It never says that a file has none.
 - The database server has no way to read only a part of a file. So the web server reads up to 25 MiB before it knows that a file has no
   preview.
-- The upload of a file continues while the page is covered. The end of the session stops it, and the page then lists it as perhaps saved.
+- The upload of a file continues while the page is covered, and its result shows only after the cover, in the same session. The end of the
+  session stops it, and the page then lists it as perhaps saved.
+- **An upload has two last checks.** The web server looks at the token and its role after it has the complete file, and at the session
+  and the account directly before it sends the first byte to the database server. The database server checks the token again before
+  it reads the file, and the rule of the role in the transaction that saves it. A sign-out, a new password or a removed account after the
+  first byte does not stop the save. A history keeps the earlier file.
 - An exported file has no protection. The browser puts it into its folder for downloads.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.

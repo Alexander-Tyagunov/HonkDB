@@ -222,6 +222,32 @@ async fn a_hidden_file_and_a_missing_one_give_the_same_answer() {
     assert_eq!(web.scan_of(&anna, 2).await["name"], "hidden.png");
 }
 
+/// WEB-17: Cleo sees all papers, and can write only the open ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_needs_the_right_to_write_this_record() {
+    let (web, anna) = start().await;
+    let photo = png(40, 30, &[]);
+    for id in [1, 2] {
+        assert_eq!(web.put(&anna, &scan(id), "a.png", &photo).await.status, 200);
+    }
+    let rule = "read papers; write papers where title = \"open\"";
+    web.database.change(move |writer| writer.set_roles(role(rule))).unwrap();
+    let cleo = web.sign_in("cleo").await;
+    let seen = value("a.png", "image/png", &photo);
+    for (id, status) in [(2, 403), (1, 200)] {
+        for form in ["picture", "download"] {
+            assert_eq!(web.file(&cleo, form, &scan(id)).await.status, 200, "{form} {id}");
+        }
+        let new = json!({ "place": scan(id), "name": "b.txt", "seen": seen });
+        assert_eq!(web.change_file(&cleo, &new, b"b").await.status, status, "{id}");
+        let now = web.scan_of(&anna, id).await;
+        let away = json!({ "place": scan(id), "name": null, "seen": now });
+        assert_eq!(web.change_file(&cleo, &away, b"").await.status, status, "{id}");
+    }
+    assert_eq!(web.scan_of(&anna, 2).await, seen);
+    assert_eq!(web.scan_of(&anna, 1).await, Json::Null);
+}
+
 /// WEB-17
 #[tokio::test(flavor = "multi_thread")]
 async fn a_person_who_can_only_read_changes_no_file() {
@@ -408,6 +434,61 @@ async fn a_file_does_not_go_to_a_person_who_signed_out() {
         assert_eq!((status, answer.status), (200, 401), "{}", answer.body);
         assert_eq!(web.file(&anna, form, &place).await.status, 401);
     }
+}
+
+/// WEB-09: the server has a part of the upload when the session or the rights of the person end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_upload_does_not_outlive_its_session() {
+    let (web, anna) = start().await;
+    for name in ["dan", "eve", "finn"] {
+        accounts::add(&web.db, name, "write", 1, PASSWORD).unwrap();
+    }
+    let bo = web.sign_in("bo").await;
+    let job = json!({ "place": scan(1), "name": "late.txt", "seen": null });
+    let late = format!("{job}\nlate");
+    let path = "/api/file-change";
+
+    let answer = web.slowly(&anna, path, &late, async {
+        assert_eq!(web.call(&anna, "/api/sign-out", &json!({})).await.status, 200);
+    });
+    assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (401, Json::Null), "sign-out");
+
+    let (one, two) = (web.sign_in("anna").await, web.sign_in("anna").await);
+    let answer = web.slowly(&one, path, &late, async {
+        let body = json!({ "old": PASSWORD, "new": "a completely new sentence" });
+        assert_eq!(web.call(&two, "/api/password", &body).await.status, 200);
+    });
+    assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (401, Json::Null), "password");
+
+    let dan = web.sign_in("dan").await;
+    let answer = web.slowly(&dan, path, &late, async {
+        accounts::remove(&web.db, "dan").unwrap();
+    });
+    assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (401, Json::Null), "account");
+
+    let eve = web.sign_in("eve").await;
+    let answer = web.slowly(&eve, path, &late, async {
+        web.change_tokens(r#""name":"eve","role":"write""#, r#""name":"eve","role":"read""#);
+    });
+    assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (401, Json::Null), "role");
+
+    // The new role could write this record too, but it is not the one of this session.
+    let finn = web.sign_in("finn").await;
+    let answer = web.slowly(&finn, path, &late, async {
+        web.change_tokens(
+            r#""name":"finn","role":"write""#,
+            r#""name":"finn","role":"write","only":"sales""#,
+        );
+    });
+    assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (401, Json::Null), "new role");
+
+    // The rule of a role can change, and its name stays. The database server follows the new rule.
+    let cleo = web.sign_in("cleo").await;
+    let answer = web.slowly(&cleo, path, &late, async {
+        let rule = "read papers; write papers where title = \"closed\"";
+        web.database.change(move |writer| writer.set_roles(role(rule))).unwrap();
+    });
+    assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (403, Json::Null), "rule");
 }
 
 /// WEB-21: nobody can fill the memory with many files at one time.

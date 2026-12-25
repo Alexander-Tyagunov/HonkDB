@@ -23,9 +23,11 @@ impl Web {
     }
 
     /// Changes the file of the tokens, as the owner could do it by hand.
-    fn change_tokens(&self, from: &str, to: &str) {
+    pub(super) fn change_tokens(&self, from: &str, to: &str) {
         let file = self.dir.join("shop.lobster.tokens");
-        let old = fs::read_to_string(&file).unwrap();
+        // Without the spaces and lines of the file.
+        let old: Json = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let old = old.to_string();
         let new = old.replacen(from, to, 1);
         assert_ne!(old, new, "{old}");
         // The server sees a new file by its number, also when the size and the time are the same.
