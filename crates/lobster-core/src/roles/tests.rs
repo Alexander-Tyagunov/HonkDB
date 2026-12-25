@@ -224,7 +224,7 @@ fn the_owner_learns_which_role_a_change_makes_work() {
         reads: vec!["orders".into(), "goods".into()],
         writes: vec!["goods".into()],
     };
-    assert_eq!(before.roles_changed(&after), [expected.clone()]);
+    assert_eq!(before.roles_changed(&after), std::slice::from_ref(&expected));
     let text = expected.to_string();
     assert!(text.contains("read: orders, goods. It can write: goods"), "{text}");
     // The opposite direction, and a role with a new rule.
