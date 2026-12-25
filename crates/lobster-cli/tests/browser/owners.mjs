@@ -225,18 +225,67 @@ test("the data is hidden also when the window of the cover does not open", async
   assert.equal((await page.run(() => document.body.innerText)).trim(), "");
 });
 
-test("only a page that somebody sees or touches uncovers itself", async () => {
-  // The browser says hidden from now on, and the page has the focus.
-  const away = async () => {
-    const page = await signIn();
-    await page.run(() => {
-      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-      document.hasFocus = () => true;
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
+/** A page of Anna. The browser says hidden from now on, and the page has the focus. */
+async function away() {
+  const page = await signIn();
+  await page.run(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.hasFocus = () => true;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await covered(page);
+  return page;
+}
+
+const pressKey = (page) => page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Shift", code: "ShiftLeft" });
+
+test("a hidden page covers itself again one minute after the last key", async () => {
+  const uncovered = async (page) => until(async () => !(await isCovered(page)), "the data after a key");
+  // In the second case, the steady clock stands still, as during a sleep on some systems.
+  const cases = { "both clocks": (time) => ({ steady: time, day: time }), "the time of day": (time) => ({ day: time }) };
+  for (const [name, by] of Object.entries(cases)) {
+    const page = await away();
+    await pressKey(page);
+    await uncovered(page);
+    await move(page, by(50_000));
+    await sleep(400);
+    assert.ok(!(await isCovered(page)), `${name}: a person can still read after 50 seconds`);
+    // A new key starts the minute again.
+    await pressKey(page);
+    await sleep(200);
+    const asked = count(page, "/api/challenge");
+    await move(page, by(62_000));
+    await until(() => count(page, "/api/challenge") > asked, "the question of this minute");
+    await sleep(200);
+    await move(page, by(105_000));
+    await sleep(400);
+    assert.ok(!(await isCovered(page)), `${name}: 55 seconds after the second key`);
+    // The server says yes all the time, and that must not keep the data in view.
+    await move(page, by(112_000));
     await covered(page);
-    return page;
-  };
+    const before = count(page, "/api/challenge");
+    await move(page, by(174_000));
+    await until(() => count(page, "/api/challenge") > before, "a question");
+    await sleep(400);
+    assert.ok(await isCovered(page), `${name}: a yes does not uncover`);
+    await pressKey(page);
+    await uncovered(page);
+    await page.close();
+  }
+  // Somebody set the time of day back, so nobody knows how old the key is.
+  const back = await away();
+  await pressKey(back);
+  await uncovered(back);
+  await move(back, { steady: 61_000 });
+  await covered(back);
+  // A visible page needs no key.
+  const page = await signIn();
+  await move(page, { steady: 65_000, day: 65_000 });
+  await sleep(600);
+  assert.ok(!(await isCovered(page)), "a visible page");
+});
+
+test("only a page that somebody sees or touches uncovers itself", async () => {
   for (const event of ["focus", "pointerdown", "keydown", "pageshow", "resume"]) {
     const page = await away();
     const before = count(page, "/api/challenge");
@@ -250,7 +299,7 @@ test("only a page that somebody sees or touches uncovers itself", async () => {
     await page.close();
   }
   const real = {
-    key: (page) => page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Shift", code: "ShiftLeft" }),
+    key: pressKey,
     button: (page) => page.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 50, y: 50, button: "left", clickCount: 1 }),
   };
   for (const [name, press] of Object.entries(real)) {

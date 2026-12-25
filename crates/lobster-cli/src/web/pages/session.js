@@ -367,6 +367,8 @@ function comeBack() {
 
 setInterval(() => {
   if (!known) return;
+  // After a key uncovered a page that the browser calls hidden, no new event tells that the person left.
+  if (!isCovered && document.visibilityState !== "visible" && age(touched) > LOOK_AGAIN) cover();
   // The page behind the message of a stopped server stays for a person who copies an edit, but not
   // longer than a session.
   if (isOver() || (isLost && isCovered)) return drop();
