@@ -216,6 +216,22 @@ It cannot reach the address of the next start. Close the tabs of `lobster web` w
 Use `--tls-cert` and `--tls-key` with a certificate that the browser trusts. `lobster web` refuses each address that is
 not on this computer, also with TLS. [SECURITY.md](../SECURITY.md#the-web-app) has all protections and their limits.
 
+## Memory
+
+`lobster web` has no setting for its memory. These are the most bytes that it reserves at one time, and most of the time it uses
+only a small part:
+
+| For | Memory |
+| --- | --- |
+| Answers of the database server, imports, and files on their way to it | 256 MiB |
+| Requests, which can need 16 times their size while the program reads them | 16 MiB, so 256 MiB of memory |
+| Previews of pictures | 128 MiB |
+| Downloads of files in records | 128 MiB |
+| Checks of passwords, at most 4 at one time | 64 MiB for each |
+
+Smaller lists, such as the values that an import looks up, are not in this table. The process that reads an imported file or writes an export is a program of its own and needs more memory. When a part is full, a
+request waits for up to 10 seconds, and then the page says that the server is busy.
+
 ## Test it in Chrome
 
 With Node 24 and Google Chrome:
