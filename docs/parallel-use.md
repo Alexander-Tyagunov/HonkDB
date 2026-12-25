@@ -65,10 +65,10 @@ read the record again and decide. `expected` works in `/v1/write` and in the too
 [The contract](api/README.md#a-change-only-when-the-record-is-still-the-same) has all rules.
 
 The clients for [JavaScript and TypeScript](sdk/javascript.md#change-a-record-without-a-lost-change),
-[Python](sdk/python.md#change-a-record-without-a-lost-change), [Go](sdk/go.md#change-a-record-without-a-lost-change) and
-[Java](sdk/java.md#change-a-record-without-a-lost-change) have `edit` (`Edit` in Go), which does these steps for you: it
-reads, runs your function and writes with `expected`. When one of the fields changed in the meantime, it starts again,
-with at most 5 runs in total.
+[Python](sdk/python.md#change-a-record-without-a-lost-change), [Go](sdk/go.md#change-a-record-without-a-lost-change),
+[Java](sdk/java.md#change-a-record-without-a-lost-change) and [Rust](sdk/rust.md#change-a-record-without-a-lost-change)
+have `edit` (`Edit` in Go), which does these steps for you: it reads, runs your function and writes with `expected`.
+When one of the fields changed in the meantime, it starts again, with at most 5 runs in total.
 
 A file in a record has the same protection. `PUT /v1/file` compares the SHA-256 of the old file when the request asks for it: see
 [Replace only the file that you read](api/README.md#replace-only-the-file-that-you-read).

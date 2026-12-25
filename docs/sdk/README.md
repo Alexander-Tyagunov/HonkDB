@@ -40,8 +40,9 @@ The [API contract](../api/README.md) says what an SDK must do, and the SDK rules
 9. **A write without an answer.** It can be saved or not. Show how the program finds out before it sends the write
    again. By default, the SDK does not repeat a write.
 10. **Errors.** Name each kind, and say if a write can be saved after it. The code `saved_answer_unavailable` means "saved,
-    answer unavailable", and an SDK never reports it as "not saved". Say which part of an error can have data of
-    the server, so that nobody writes it to a log.
+    answer unavailable", and an SDK never reports it as "not saved". An error code that the SDK does not know means
+    that the write can be saved. Say which part of an error can have data of the server, so that nobody writes it to a
+    log.
 11. **What other tools can see.** Say what a log, an error tool or a monitoring tool can show of the token and the
     data.
 12. **Files.** The name comes from the person who saved the file. It is not a safe path, so the program chooses the
