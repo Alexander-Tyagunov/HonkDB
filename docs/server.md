@@ -24,6 +24,8 @@ client, write the literal address, such as `127.0.0.1`.
 While the server runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the running
 requests first.
 
+Run the server as an ordinary user that owns only the database folder. As `root`, it starts with a warning.
+
 ### A socket and no port
 
 On Linux and macOS, the server can use a Unix socket:

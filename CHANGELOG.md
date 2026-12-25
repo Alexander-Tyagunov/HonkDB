@@ -36,6 +36,7 @@ New in the commands:
 
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
   the line `new fields`.
+- `lobster serve` shows a warning when it runs as `root`.
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
