@@ -362,6 +362,14 @@ fn a_purge_removes_a_note_for_ever() {
     assert!(states().contains("555-0100"));
     OWNER.change(db, move |writer| writer.purge("memories", id)).unwrap();
     assert!(!states().contains("555-0100"));
+    // The owner does not have to forget the note before.
+    let id = OWNER.remember(db, note("mail", "Ada has ada@example.com")).unwrap().id;
+    let of_agent = AGENT.change(db, move |writer| writer.purge("memories", id));
+    assert_eq!(code(of_agent), ErrorCode::NotAllowed);
+    OWNER.change(db, move |writer| writer.purge("memories", id)).unwrap();
+    assert!(AGENT.recall(db, everything()).notes.is_empty());
+    let states = format!("{:?}", db.read().unwrap().record_history("memories", id, 10));
+    assert!(!states.contains("example.com"));
 }
 
 #[test]

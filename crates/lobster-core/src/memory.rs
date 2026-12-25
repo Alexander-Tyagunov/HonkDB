@@ -479,7 +479,7 @@ impl Writer<'_> {
     }
 
     /// Returns `true` for a client that is not the owner.
-    fn is_client(&self) -> bool {
+    pub(crate) fn is_client(&self) -> bool {
         self.change.guarded.is_some()
     }
 
