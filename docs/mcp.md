@@ -159,14 +159,14 @@ needs, see [Text in a record can lie](#text-in-a-record-can-lie).
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
 | A file for `read_file` | 256 KiB. A larger one gives an error. Each part fits into an answer of 40,000 bytes |
 | A picture for `read_file` | 3,500,000 bytes and 8000 x 8000 pixels. Only this answer can have more than 40,000 bytes: up to 4.7 MB in base64 |
-| Pictures at the same time | `lobster serve` prepares one for each token. Others wait for up to 10 s for their turn and up to 10 s for memory, and then get an error. Locally 4 |
+| Pictures at the same time | `lobster serve` prepares one for each token. Others wait for up to 10 s for their turn and up to 10 s for memory, and then get an error. Locally 4, with those that the client did not read yet. A fifth one waits for up to 10 s and then gets an error |
 
 Over a limit of calls, the answer is an error that says so, and nothing runs.
 
 ## Stop a call
 
 - **Over standard input,** `notifications/cancelled` with the id of the call stops a query. The call gets no answer.
-- **Over HTTP,** close the connection of the call. This stopped a query in about 0.1 s in a test. The server answers
+- **Over HTTP,** close the connection of the call. This stopped a query in about 0.1 s in a test. It also ends the wait of a picture. The server answers
   `notifications/cancelled` with `202`, but the query runs on until it is ready or its 30 s are over.
 - **A write that has started runs to its end** in both cases, and it can be saved without an answer to the client. Before
   you send it again, read the records, or `history` if the client has this tool. Without that, the same change can be

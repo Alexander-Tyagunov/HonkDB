@@ -6,7 +6,8 @@ use super::*;
 use crate::changes::Author;
 use crate::files::Place;
 use crate::image::samples::{canvas, gif, jpeg, lossy, png, webp};
-use crate::serve::limits::Kind;
+use crate::serve::limits::{Kind, MAX_RESPONSE};
+use crate::serve::pictures::Room;
 
 const MOST: usize = 3_500_000;
 
@@ -237,6 +238,29 @@ async fn fill(limits: &Limits, left: usize) -> Vec<crate::serve::limits::Place> 
     taken
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_goes_away_during_the_wait_gets_no_picture() {
+    let limits = Limits::new(256 << 20);
+    let taken = fill(&limits, 1).await;
+    let server = Arc::new(start_within(limits).await);
+    let path = server.dir.join("shop.lobster");
+    put(&server, 1, "a.png", &large(MOST));
+    let mut calls = Vec::new();
+    for name in ["removed", "stays"] {
+        let token = token::add(&path, name, Role::Read, None, Some(1)).unwrap();
+        let server = Arc::clone(&server);
+        calls.push(tokio::spawn(async move { ask(&server, &token, &call(1)).await.1 }));
+    }
+    sleep(Duration::from_secs(1)).await;
+    token::run(token::Command::Remove { db: path, name: "removed".into() }).unwrap();
+    drop(taken);
+    let stays = calls.pop().unwrap().await.unwrap();
+    let removed = calls.pop().unwrap().await.unwrap();
+    assert!(is_picture(&stays), "{stays:.300}");
+    assert!(error(&removed).contains("not valid any more"), "{removed}");
+    Arc::into_inner(server).unwrap().stop().await;
+}
+
 /// Without the memory for a picture, a file of another kind still gets its answer.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_large_file_that_is_no_picture_does_not_wait() {
@@ -263,6 +287,74 @@ async fn an_error_quotes_the_name() {
         let message = answer["error"]["message"].as_str().unwrap();
         assert!(message.starts_with("the file \"a\\\" is good."), "{message}");
         assert!(!message.contains(&"x".repeat(121)), "{message}");
+    }
+    server.stop().await;
+}
+
+/// A call waits at four places. At each one, it ends when its client goes away, and keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_goes_away_ends_each_wait() {
+    let dir = new_dir();
+    let path = dir.join("shop.lobster");
+    let db = Database::create(&path).unwrap();
+    let secret = token::add(&path, "anna", Role::Read, None, Some(1)).unwrap();
+    let tokens = Tokens::of(&path);
+    let token = Arc::new(tokens.find(&secret).unwrap().unwrap());
+    let app = Arc::new(App::new(db, path, tokens, Limits::new(256 << 20), None));
+    let limits = &app.limits;
+    let (anna, other) = (limits.user("anna", false), limits.user("other", false));
+    let most = crate::mcp::picture_memory();
+    for step in ["turn", "own memory", "shared memory", "place"] {
+        let (mut picture, mut places) = (None, Vec::new());
+        match step {
+            "turn" => picture = limits.picture(&anna, 1).await,
+            "own memory" => {
+                places.extend(limits.take_bytes(&anna, Kind::Responses, MAX_RESPONSE / 2).await);
+            }
+            "shared memory" => places = fill(limits, 1).await,
+            _ => {
+                while let Ok(Some(place)) =
+                    timeout(Duration::from_millis(100), limits.take(&other, Kind::Queries, 1)).await
+                {
+                    places.push(place);
+                }
+            }
+        }
+        let (here, gone) = tokio::sync::watch::channel(());
+        let room = Room::new(Arc::clone(&app), Arc::clone(&anna), Arc::clone(&token), gone, None);
+        let waiting = tokio::spawn(async move { room.enter(most).await.is_some() });
+        sleep(Duration::from_millis(300)).await;
+        assert!(!waiting.is_finished(), "{step}: the call did not wait");
+        drop(here);
+        let done = timeout(Duration::from_secs(2), waiting).await;
+        assert!(!done.expect(step).unwrap(), "{step}: the call went on");
+        drop((picture, places));
+        // The next picture of this token finds all of it free.
+        let start = Instant::now();
+        assert!(limits.picture(&anna, most).await.is_some(), "{step}");
+        assert!(start.elapsed() < Duration::from_secs(1), "{step}: {:?}", start.elapsed());
+    }
+}
+
+/// The memory is enough for a small picture and not for the large one. The large one waits, and its client
+/// closes the connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_connection_does_not_stop_the_next_picture() {
+    let limits = Limits::new(256 << 20);
+    let _taken = fill(&limits, 8).await;
+    let server = start_within(limits).await;
+    put(&server, 1, "a.png", &large(MOST));
+    put(&server, 2, "b.png", &large(300 << 10));
+    let head = server.login(Role::Read);
+    for _ in 0..3 {
+        let mut stream = server.connect().await;
+        let text = request("POST", "/mcp", &head, &call(1));
+        stream.write_all(text.as_bytes()).await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+        drop(stream);
+        let start = Instant::now();
+        assert!(is_picture(&read(&server, 2).await));
+        assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
     }
     server.stop().await;
 }

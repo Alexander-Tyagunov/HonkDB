@@ -6,6 +6,9 @@ use rmcp::model::ContentBlock;
 use super::answer::{MAX_ANSWER, short};
 use crate::files::{MAX_FOR_AGENT, Place, part_json};
 use crate::image::{Image, Refusal};
+use crate::lines::{Making, Unread};
+use crate::serve::limits;
+use crate::serve::pictures::Room;
 use crate::visible;
 
 /// The most bytes of a picture in the database. In base64, it has 4.7 MB, and the programs that give
@@ -50,6 +53,50 @@ impl Picture {
 pub fn memory(size: u64) -> usize {
     let size = usize::try_from(size).unwrap_or(usize::MAX);
     size.div_ceil(3).saturating_mul(4 * 3).saturating_add(MAX_ANSWER)
+}
+
+/// Who gives a call the memory for a picture: the server, or `lobster mcp` for its only client.
+pub enum Source {
+    Server(Room),
+    Local(Unread),
+}
+
+/// The memory for one picture. It is free after the drop.
+pub enum Memory {
+    Server(Room, limits::Picture),
+    Local(Making),
+}
+
+impl Source {
+    /// Waits for the memory, and on a server also for a place for the work. Not for long.
+    pub async fn enter(self, size: u64) -> Option<(Memory, Option<limits::Place>)> {
+        match self {
+            Self::Server(room) => {
+                let (memory, place) = room.enter(memory(size)).await?;
+                Some((Memory::Server(room, memory), Some(place)))
+            }
+            Self::Local(unread) => Some((Memory::Local(unread.enter().await?), None)),
+        }
+    }
+}
+
+impl Memory {
+    /// Says if the client can still read. It could change during the wait. The rules of a role are not a
+    /// part of this, because each read looks at them.
+    pub fn has_client(&self) -> bool {
+        match self {
+            Self::Server(room, _) => room.has_token(),
+            Self::Local(_) => true,
+        }
+    }
+
+    /// Keeps the memory until the client has the picture.
+    pub fn keep(self) {
+        match self {
+            Self::Server(room, memory) => room.keep(memory),
+            Self::Local(making) => making.keep(),
+        }
+    }
 }
 
 impl Read {

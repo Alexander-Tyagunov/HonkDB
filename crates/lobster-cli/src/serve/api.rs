@@ -35,6 +35,7 @@ use super::schema;
 use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
 use crate::history;
+use crate::lines::Unread;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
@@ -89,6 +90,7 @@ impl App {
             disk: disk.clone(),
             pool: limits.pool.clone(),
             quota: mcp::Quota::new(mcp::MAX_WAITING),
+            unread: Unread::default(),
         };
         // `check_and_run` looks at the host and refuses all requests with an origin.
         let config = StreamableHttpServerConfig::default()
@@ -185,7 +187,7 @@ impl App {
         if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
             return self.export(ready, &user).await;
         }
-        let Ready { parts, body, held, file, load: lines, user, client, key } = ready;
+        let Ready { parts, body, held, file, load: lines, user, client, key, gone } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
             Route::Ready => {
@@ -354,11 +356,12 @@ impl App {
                     let message = format!("a message without its arguments can have {max} KiB");
                     return Err(Reply::error(Code::REQUEST_TOO_LARGE, &message));
                 }
+                let Some(token) = client.token.clone() else { return Err(Reply::crashed()) };
                 let mut request = Request::from_parts(parts, Full::new(rest));
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
                 request.extensions_mut().insert(places);
-                let room = Room::new(Arc::clone(&self), Arc::clone(&user), memory);
+                let room = Room::new(Arc::clone(&self), Arc::clone(&user), token, gone, memory);
                 request.extensions_mut().insert(room.clone());
                 let reply = self.mcp(request).await;
                 if let Some(memory) = room.memory() {

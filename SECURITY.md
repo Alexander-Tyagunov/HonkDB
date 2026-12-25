@@ -129,8 +129,10 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   data in the file. Give such an agent a role with only the rights that it needs. `lobster serve` reserves the memory
   for a picture until the client has it. Pictures always leave a part of this memory free, over all and for each token, so small
   answers never wait for them. With `--memory` below 384, two clients that read a large picture slowly can make the pictures of
-  others wait, and these then get an error that says "try again". `lobster mcp` reserves none: at most four calls run at the same time, but the
-  answers that its client does not read stay in the memory.
+  others wait, and these then get an error that says "try again". A picture that waited goes only to a
+  token that is still valid with the same rights, and the wait ends when the client closes its connection. `lobster mcp` keeps at
+  most four pictures for a client that does not read them. A fifth one waits for up to 10 s and then gets the same error. Other
+  answers have at most 40,000 bytes each, and no such limit.
 - **An old `.xls` file can need much memory.** The library that reads it has no limit for the texts. So the import
   takes at most 32 MiB and 10 million cells. Save a file from somebody you do not know as `.xlsx`.
 - **A deleted record stays in the history** until its days are over. `lobster purge` removes it with its

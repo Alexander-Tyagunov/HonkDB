@@ -37,7 +37,7 @@ pub enum Role {
     Admin,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Token {
     pub name: String,
@@ -254,6 +254,15 @@ impl Tokens {
 
     /// Finds a valid token. An error in the file refuses all tokens.
     pub fn find(&self, secret: &str) -> Result<Option<Token>> {
+        self.find_hash(&hash(secret))
+    }
+
+    /// Says if a token from [`Self::find`] is still valid, with the same rights.
+    pub fn has(&self, token: &Token) -> Result<bool> {
+        Ok(self.find_hash(&token.sha256)?.as_ref() == Some(token))
+    }
+
+    fn find_hash(&self, hash: &str) -> Result<Option<Token>> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         let stamp = fs::metadata(&self.path).and_then(|file| stamp(&file)).ok();
         if stamp.is_none() || stamp != loaded.stamp {
@@ -263,7 +272,7 @@ impl Tokens {
             *loaded = Loaded { stamp, by_hash };
         }
         let today = Date::today().days();
-        let token = loaded.by_hash.get(&hash(secret));
+        let token = loaded.by_hash.get(hash);
         Ok(token.filter(|token| token.last_day.is_none_or(|day| today <= day)).cloned())
     }
 

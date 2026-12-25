@@ -28,13 +28,14 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use self::answer::{MAX_ANSWER, short};
-use self::picture::{Answer, MAX_PICTURE, Read};
+use self::picture::{Answer, Read, Source};
 pub use self::quota::Quota;
 use self::split::{Arguments, Sent, unpack};
 pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
 
 use crate::changes::{Author, Changes};
 use crate::files::Place;
+use crate::lines::Unread;
 use crate::pool::Pool;
 use crate::serve::pictures::Room;
 use crate::serve::place::{Disk, full_disk};
@@ -66,12 +67,14 @@ pub struct Server {
     pub disk: Disk,
     pub pool: Pool,
     pub quota: Quota,
+    /// Only for the standard input. Over HTTP, a [`Room`] has the memory.
+    pub unread: Unread,
 }
 
 /// The memory for the largest picture that a tool returns.
 #[cfg(test)]
 pub fn picture_memory() -> usize {
-    picture::memory(MAX_PICTURE)
+    picture::memory(picture::MAX_PICTURE)
 }
 
 /// The client of a request over HTTP.
@@ -140,6 +143,7 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
     db.read_as(access.as_ref())?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
+        let unread = Unread::default();
         let service = Server {
             db,
             allow_writes,
@@ -149,8 +153,10 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
             disk: Disk::new(path),
             pool: Pool::new(MAX_CALLS),
             quota: Quota::new(MAX_WAITING),
+            unread: unread.clone(),
         };
-        let (input, output, writer) = lines::checked(tokio::io::stdin(), tokio::io::stdout());
+        let (input, output, writer) =
+            lines::checked(tokio::io::stdin(), tokio::io::stdout(), unread);
         let service = service.serve((input, output)).await?;
         service.waiting().await?;
         writer.await?;
@@ -187,16 +193,11 @@ impl Server {
         list
     }
 
-    /// `most` is the largest picture that the call has memory for.
-    fn read_file(
-        &self,
-        args: JsonObject,
-        access: Option<Access>,
-        most: u64,
-    ) -> Result<Answer, Failure> {
+    /// A call has no memory for a picture yet, so it gets [`Answer::NeedsMemory`] for one.
+    fn read_file(&self, args: JsonObject, access: Option<Access>) -> Result<Answer, Failure> {
         let FileArgs { collection, id, field, from } = parse(args)?;
         let place = Place { collection, id, field };
-        Ok(Read { place, from: from.unwrap_or(0), access }.answer(&self.db, most)?)
+        Ok(Read { place, from: from.unwrap_or(0), access }.answer(&self.db, 0)?)
     }
 
     fn call(&self, name: &str, sent: Sent, client: Client) -> Result<String, Failure> {
@@ -262,29 +263,47 @@ impl Server {
         &self,
         read: Read,
         size: u64,
-        room: &Room,
+        source: Source,
         call: impl Send + 'static,
         is_cancelled: Arc<AtomicBool>,
+        cancelled: impl Future<Output = ()>,
     ) -> Option<Result<Answer, Failure>> {
-        let busy = || Some(Err(Failure::tool("too many pictures at the same time: try again")));
-        let Some(memory) = room.take(picture::memory(size)).await else { return busy() };
-        let Some(place) = room.place().await else { return busy() };
+        let entry = tokio::select! {
+            biased;
+            () = cancelled => return Some(Err(Failure::tool(CANCELLED))),
+            entry = source.enter(size) => entry,
+        };
+        let Some((memory, place)) = entry else {
+            let message = "too many pictures at the same time: try again when you have the others";
+            return Some(Err(Failure::tool(message)));
+        };
         let db = self.db.clone();
+        let stopped = Arc::clone(&is_cancelled);
         // The work owns the memory, so it stays reserved also when nobody waits any more.
         let work = move || {
             let _held = (call, place);
             let result = if is_cancelled.load(Ordering::Relaxed) {
                 Err(Failure::tool(CANCELLED))
+            } else if !memory.has_client() {
+                Err(Failure::tool("this token is not valid any more"))
             } else {
                 read.answer(&db, size).map_err(Failure::from)
             };
             (result, memory)
         };
         let (result, memory) = self.pool.run(work).await?;
-        if matches!(result, Ok(Answer::Picture(_))) {
-            room.keep(memory);
+        match result {
+            // The library throws this answer away, so it must not keep a place.
+            Ok(Answer::Picture(_)) if stopped.load(Ordering::Relaxed) => {
+                Some(Err(Failure::tool(CANCELLED)))
+            }
+            result => {
+                if matches!(result, Ok(Answer::Picture(_))) {
+                    memory.keep();
+                }
+                Some(result)
+            }
         }
-        Some(result)
     }
 }
 
@@ -390,11 +409,13 @@ impl ServerHandler for Server {
             values: request.arguments.unwrap_or_default(),
             ..Sent::default()
         });
-        let room = parts.and_then(|parts| parts.extensions.get::<Room>().cloned());
+        let source = match parts {
+            Some(parts) => parts.extensions.get::<Room>().cloned().map(Source::Server),
+            None => Some(Source::Local(self.unread.clone())),
+        };
         let cancel = Arc::clone(&client.cancel);
         let stop = StopOnDrop(Arc::clone(&cancel));
-        // On the standard input, only the number of calls limits the memory for pictures.
-        let most = if room.is_some() { 0 } else { MAX_PICTURE };
+        let cancelled = context.ct.clone().cancelled_owned();
         let is_cancelled = Arc::clone(&cancel);
         // A long query must not stop the protocol loop.
         let work = move || {
@@ -402,7 +423,7 @@ impl ServerHandler for Server {
             let result = if cancel.load(Ordering::Relaxed) {
                 Err(Failure::tool(CANCELLED))
             } else if request.name == "read_file" {
-                server.read_file(sent.values, client.author.access, most)
+                server.read_file(sent.values, client.author.access)
             } else {
                 server.call(&request.name, sent, client).map(Answer::Text)
             };
@@ -417,9 +438,9 @@ impl ServerHandler for Server {
                 true => tokio::task::spawn_blocking(work).await.ok()?,
                 false => self.pool.run(work).await?,
             };
-            match (result, room) {
-                (Ok(Answer::NeedsMemory(read, size)), Some(room)) => {
-                    self.picture(read, size, &room, call, is_cancelled).await
+            match (result, source) {
+                (Ok(Answer::NeedsMemory(read, size)), Some(source)) => {
+                    self.picture(read, size, source, call, is_cancelled, cancelled).await
                 }
                 (result, _) => Some(result),
             }

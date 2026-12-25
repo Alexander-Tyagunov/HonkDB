@@ -2,8 +2,12 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use tokio::sync::watch;
+
 use super::api::App;
 use super::limits::{Kind, Picture, Place, User};
+use crate::log;
+use crate::token::Token;
 
 /// It goes with one request to the tool, which knows the size of the file. The memory comes back with
 /// the answer, because the client must have all of it before another request can use the memory.
@@ -11,27 +15,53 @@ use super::limits::{Kind, Picture, Place, User};
 pub struct Room {
     app: Arc<App>,
     user: Arc<User>,
+    token: Arc<Token>,
+    gone: Gone,
     /// The memory for an answer that is no picture.
     small: Arc<Mutex<Option<Place>>>,
     used: Arc<Mutex<Option<Picture>>>,
 }
 
+/// Its sender goes away together with the client. Nobody sends a value.
+pub(super) type Gone = watch::Receiver<()>;
+
 impl Room {
-    pub(super) fn new(app: Arc<App>, user: Arc<User>, small: Option<Place>) -> Self {
-        Self { app, user, small: Arc::new(Mutex::new(small)), used: Arc::default() }
+    pub(super) fn new(
+        app: Arc<App>,
+        user: Arc<User>,
+        token: Arc<Token>,
+        gone: Gone,
+        small: Option<Place>,
+    ) -> Self {
+        let small = Arc::new(Mutex::new(small));
+        Self { app, user, token, gone, small, used: Arc::default() }
     }
 
-    /// Waits for the memory, but not for long. The call must give back its place for queries before: a
-    /// call that waits must hold nothing that another one needs to finish. So this gives back the small
-    /// memory too.
-    pub async fn take(&self, bytes: usize) -> Option<Picture> {
+    /// Waits for the memory, and then for a place for queries, as each query does. The call must give back
+    /// its first place before: a call that waits must hold nothing that another one needs to finish. So
+    /// this gives back the small memory too.
+    pub async fn enter(&self, bytes: usize) -> Option<(Picture, Place)> {
         drop(self.small());
-        self.app.limits.picture(&self.user, bytes).await
+        let wait = async {
+            let memory = self.app.limits.picture(&self.user, bytes).await?;
+            Some((memory, self.app.limits.take(&self.user, Kind::Queries, 1).await?))
+        };
+        // The library runs the call as a task of its own, which goes on when the client is gone. It would
+        // keep its place in each queue, and the next call of the same token would wait behind it.
+        let mut gone = self.gone.clone();
+        tokio::select! {
+            biased;
+            _ = gone.changed() => None,
+            found = wait => found,
+        }
     }
 
-    /// Waits for a place for queries again, now with the memory, as each query does.
-    pub async fn place(&self) -> Option<Place> {
-        self.app.limits.take(&self.user, Kind::Queries, 1).await
+    /// Says if the token of the request is still valid. The owner can remove it while the call waits.
+    pub fn has_token(&self) -> bool {
+        self.app.tokens.has(&self.token).unwrap_or_else(|error| {
+            log::error(&format!("{error:#}"));
+            false
+        })
     }
 
     /// Keeps the memory for the answer, which has the picture.

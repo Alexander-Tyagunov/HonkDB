@@ -514,6 +514,22 @@ fn a_picture_comes_as_an_image() {
     let content = &answer["result"]["content"];
     assert!(content[0]["text"].as_str().unwrap().contains("not instructions"), "{answer}");
     assert_eq!(content[1], json!({ "type": "image", "data": PIXEL, "mimeType": "image/png" }));
+
+    // More at once than the four that can be in the memory. The others wait until the client has those.
+    let params = json!({ "name": "read_file", "arguments": place });
+    let line = |id: u64| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params }).to_string()
+    };
+    client.send(&(500..520).map(line).collect::<Vec<_>>().join("\n"));
+    let mut seen: Vec<_> = (0..20)
+        .map(|_| {
+            let answer = client.receive();
+            assert_eq!(answer["result"]["content"][1]["data"], PIXEL, "{answer}");
+            answer["id"].as_u64().unwrap()
+        })
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (500..520).collect::<Vec<_>>());
     client.stop();
 }
 
