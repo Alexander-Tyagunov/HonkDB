@@ -47,6 +47,7 @@ New for agents, see [pictures](docs/mcp.md#pictures):
 
 - `read_file` returns a PNG, JPEG, GIF or WebP with one frame as an image, up to 3,500,000 bytes and 8000 x 8000 pixels. Before, a small one came in
   base64 and a larger one gave an error. A picture with more than one frame gives an error now. All other files come as before.
+  The answer with an image has no `sha256`.
 
 New in LobsterQuery:
 

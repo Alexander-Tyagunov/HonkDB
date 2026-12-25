@@ -155,6 +155,37 @@ test("a person with a role sees what the import cannot do, and goes on without i
   assert.match(jobs.at(-1).recipe, /drop id\ndrop boss/);
 });
 
+test("a column without a field names what the person can do, and not a line that the web app refuses", async () => {
+  const page = await signIn("anna");
+  await bring(page, "customers.csv", "name,email,shoe_size\nLia,lia@import.test,38\n");
+  await page.wait("#import-check");
+  const text = await page.text(".import");
+  assert.match(text, /customers has no field 'shoe_size'\. The web app cannot add fields\. Drop the column/);
+  assert.match(text, /ask the person who runs the server to import the file with the command lobster import/);
+  assert.doesNotMatch(text, /new fields/);
+});
+
+test("an index that is too much work has a hint of its own", async () => {
+  const page = await signIn("anna");
+  await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");
+  await expect(page, isReady, true);
+  // The server decides this from the size of the collection, so a changed answer is sufficient for the page.
+  const hint = "This index is too much work for the running server. Ask the person who runs the server to stop it and "
+    + "create the index with the `lobster` command.";
+  await page.run((hint) => {
+    const { fetch } = window;
+    window.fetch = async (path, options) => {
+      if (path !== "/api/import") return fetch(path, options);
+      const error = { code: "write_too_large", message: "The changes are too much work.", hint };
+      return new Response(JSON.stringify({ error }), { status: 422 });
+    };
+  }, hint);
+  await page.click("#import-check");
+  await page.wait(".import > .problem:not([hidden])");
+  assert.equal(await page.text(".import > .problem .hint"), hint);
+  assert.equal(await page.run(() => document.querySelectorAll("dialog").length), 0);
+});
+
 test("a save without an answer says that the data can be there", async () => {
   const page = await signIn("anna");
   await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");

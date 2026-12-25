@@ -108,6 +108,12 @@ async fn a_recipe_that_adds_fields_is_refused_and_saves_nothing() {
         let fields: Vec<&str> = collections[0].fields.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(fields, ["name"]);
     }
+    // So the page must not tell the person to write the line.
+    let job = json!({ "act": "look", "name": "items", "extension": "csv", "recipe": null });
+    let look = web.post("/api/import", &anna.head(), &format!("{job}\n{file}")).await;
+    let notes = look.json()["notes"].to_string();
+    assert!(notes.contains("items has no field 'color'. The web app cannot add fields."), "{notes}");
+    assert!(notes.contains("lobster import") && !notes.contains("new fields"), "{notes}");
     // Without the line, the same file is good.
     let save = web.import(&anna, "save", Some("drop color\ninto items"), file).await;
     assert_eq!(save.status, 200, "{}", save.body);

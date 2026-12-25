@@ -216,7 +216,7 @@ collection: `customer.overdue` is an error.
 ## Not in v0
 
 - Filters inside `json` fields and in the content of files. You can select these fields and compare them
-  with null. A file shows its name, type and size.
+  with null. A file shows its name, type, size and `sha256`.
 - The orders of a customer as a column, or a condition in `has()`. Start from `orders` and group by
   `customer`: `orders | where status = "paid" | group customer | agg count()`.
 - Writes. Use `import`, the Rust API, or the `write` tool of the MCP server.

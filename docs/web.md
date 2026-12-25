@@ -134,7 +134,9 @@ A column with numbers as text stays text until you select **Change to a number**
 `0017`, always stay text unless you change the type yourself.
 
 The import cannot add a field to a collection that exists. It refuses a recipe with the line `new fields`. Use the
-command [`lobster import`](import.md#the-lines-of-a-recipe) for it.
+command [`lobster import`](import.md#the-lines-of-a-recipe) for it. An index on a large collection can be too much work for
+the running server. The page then says so: stop the server, and create the index with
+[`lobster schema apply`](commands.md#large-changes-of-the-schema).
 
 **An account with a role of the database can do less.** The server gives the ids of its new records. So a new record of
 the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
