@@ -157,7 +157,7 @@ impl Plan {
         Ok(columns)
     }
 
-    fn fields(&self) -> impl Iterator<Item = &Field> {
+    pub(crate) fn fields(&self) -> impl Iterator<Item = &Field> {
         self.targets.iter().filter_map(|target| match target {
             Target::Field(field) => Some(field),
             _ => None,

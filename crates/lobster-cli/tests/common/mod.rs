@@ -2,6 +2,9 @@
 
 #![allow(dead_code, reason = "each test uses a part")]
 
+#[cfg(unix)]
+pub mod dir;
+
 #[path = "../../../test_dir.rs"]
 mod test_dir;
 

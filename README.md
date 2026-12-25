@@ -67,7 +67,8 @@ until you add `--allow-writes`. See [docs/mcp.md](docs/mcp.md) for the tools, ri
 ## Use it from other programs
 
 `lobster serve shop.lobster` gives the database to many programs and agents over HTTP and MCP, with
-tokens, roles and TLS. See [docs/server.md](docs/server.md).
+tokens, roles and TLS. See [docs/server.md](docs/server.md). `lobster web` shows a sign-in page in a browser. Its
+screens for data are not ready. See [docs/web.md](docs/web.md).
 
 ## Keep your data safe
 
