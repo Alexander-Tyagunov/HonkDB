@@ -4,10 +4,10 @@
 
 use std::path::PathBuf;
 
-use lobster_core::{Catalog, Column, Database, Field, QueryOptions, Snapshot, Type};
+use lobster_core::{Catalog, Column, Database, Field, QueryOptions, Snapshot, Type, Value};
 use lobster_plot::{
     Bars, Fields, GroupKind, Kind, MAX_NAME, MAX_ROWS, Numbers, Order, Plot, Shape, Source,
-    counted_query, query, shape, shape_of_large_groups,
+    counted_query, first_query, link_names, query, shape, shape_of_large_groups,
 };
 use serde_json::json;
 
@@ -148,4 +148,60 @@ fn a_person_who_cannot_read_the_linked_records_sees_ids() {
     let bars = draw(&snapshot, &plot, &fields);
     assert_eq!(labels(&bars), ["1", "2", "Empty"]);
     assert_eq!(bars.x_name, "customer");
+}
+
+#[test]
+fn a_field_that_comes_later_does_not_name_the_records_of_an_earlier_plot() {
+    let (_dir, db) = shop("later", &[(Some("Zoe"), 3), (Some("Ann"), 2)]);
+    let snapshot = db.read().unwrap();
+    let plot = by_customer(Kind::Bars(Bars::Plain));
+    // Before somebody added the field `name`, the first field named a customer.
+    let mut earlier = snapshot.catalog().clone();
+    let customers = earlier.collections.iter_mut().find(|own| own.name == "customers").unwrap();
+    assert_eq!(customers.fields.pop().unwrap().name, "name");
+    let names = link_names(&plot, &Fields::of_collection(&earlier, "orders").unwrap()).unwrap();
+    assert_eq!(names, [Some("customer.country".into()), None]);
+
+    let today = || Fields::of_collection(snapshot.catalog(), "orders").unwrap();
+    assert_eq!(draw(&snapshot, &plot, &today()).x_name, "customer name");
+    let kept = draw(&snapshot, &plot, &today().with_names(names));
+    assert_eq!(kept.x_name, "customer country and id");
+    assert_eq!(labels(&kept), ["NL (1)", "NL (2)", "Empty"]);
+
+    // A plot that showed ids still shows them.
+    let ids = draw(&snapshot, &plot, &today().with_names([None, None]));
+    assert_eq!((labels(&ids), ids.x_name.as_str()), (vec!["1", "2", "Empty"], "customer"));
+    let gone = today().with_names([Some("customer.gone".into()), None]);
+    assert!(query(&plot, &gone, None).is_err());
+    let number = today().with_names([Some("customer.id".into()), None]);
+    assert!(query(&plot, &number, None).is_err());
+}
+
+#[test]
+fn an_answer_with_another_column_is_refused() {
+    let (_dir, db) = shop("columns", &[(Some("Zoe"), 3), (Some("Ann"), 2)]);
+    let snapshot = db.read().unwrap();
+    let fields = Fields::of_collection(snapshot.catalog(), "orders").unwrap();
+    let run = |text: &str| snapshot.query(text, &QueryOptions::default()).unwrap();
+    let points = Plot { x: Some("id".into()), ..by_customer(Kind::Scatter { y: "id".into() }) };
+    let steps = Plot { x: Some("id".into()), ..by_customer(Kind::Histogram) };
+    for plot in [by_customer(Kind::Bars(Bars::Plain)), points, steps] {
+        let first = first_query(&plot, &fields).unwrap().map(|text| run(&text));
+        let answer = run(&query(&plot, &fields, first.as_ref()).unwrap());
+        shape(&plot, &fields, first.as_ref(), &answer).unwrap();
+
+        let late = Column { name: "late".into(), ty: Type::String };
+        let mut wider = answer.clone();
+        wider.columns.push(late.clone());
+        wider.rows.iter_mut().for_each(|row| row.push(Value::Str("value".into())));
+        assert!(shape(&plot, &fields, first.as_ref(), &wider).is_err(), "{:?}", plot.kind);
+        let mut turned = answer.clone();
+        turned.columns.reverse();
+        assert!(shape(&plot, &fields, first.as_ref(), &turned).is_err(), "{:?}", plot.kind);
+        if let Some(mut first) = first {
+            first.columns.push(late);
+            first.rows.iter_mut().for_each(|row| row.push(Value::Str("value".into())));
+            assert!(shape(&plot, &fields, Some(&first), &answer).is_err(), "{:?}", plot.kind);
+        }
+    }
 }

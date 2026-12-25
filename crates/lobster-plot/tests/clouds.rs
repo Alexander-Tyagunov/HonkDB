@@ -2,8 +2,8 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
-use lobster_core::{Value, Zone};
-use lobster_plot::cloud::{Axis, COLORS, Data, Layout, Picture, query};
+use lobster_core::{Column, Type, Value, Zone};
+use lobster_plot::cloud::{Axis, COLORS, Data, Layout, Picture, check_columns, query};
 use lobster_plot::{MAX_FILE, MAX_NAME, cloud_data, cloud_embed_code, cloud_page};
 
 const HOSTILE: &str = "</script><img src=x onerror=alert(1)>";
@@ -114,4 +114,18 @@ fn long_names_of_groups_are_cut_and_stay_different() {
 fn the_query_reads_only_the_axes_and_the_color() {
     let text = query("sales", &axes(), Some("status"));
     assert_eq!(text, "sales | select r = id, x = placed, y = total, z = weight, c = status");
+}
+
+#[test]
+fn an_answer_with_another_column_is_not_for_this_view() {
+    let columns = |names: &[&str]| -> Vec<Column> {
+        names.iter().map(|name| Column { name: (*name).into(), ty: Type::Int }).collect()
+    };
+    let (plain, colored) = (["r", "x", "y", "z"], ["r", "x", "y", "z", "c"]);
+    assert!(check_columns(&columns(&plain), None).is_ok());
+    assert!(check_columns(&columns(&colored), Some("status")).is_ok());
+    assert!(check_columns(&columns(&colored), None).is_err());
+    assert!(check_columns(&columns(&plain), Some("status")).is_err());
+    assert!(check_columns(&columns(&["r", "x", "y", "z", "late"]), Some("status")).is_err());
+    assert!(check_columns(&columns(&["r", "y", "x", "z"]), None).is_err());
 }

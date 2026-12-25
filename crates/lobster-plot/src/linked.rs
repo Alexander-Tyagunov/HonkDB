@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use lobster_core::{Collection, Field, Type};
+use lobster_core::{Collection, Field, InputError, Type};
 
 use crate::name::{seen, short_name, with_end};
-use crate::{Fields, Group, GroupKind, Plot};
+use crate::{Fields, Group, GroupKind, Plot, Result};
 
 /// The field that names a record: `name` or `title`, or the first field when it is a text. Another
 /// text, for example a status, does not identify the record.
@@ -13,6 +13,20 @@ pub fn name_field(collection: &Collection) -> Option<&Field> {
     let is_name = |field: &&Field| ["name", "title"].contains(&field.name.as_str());
     let named = collection.fields.iter().find(is_name);
     named.or(collection.fields.first()).filter(|field| field.ty == Type::String)
+}
+
+/// The paths of the names for the x axis and for the split, for example `customer.name`. `None` stands
+/// for a field that is no link, and for records that show their id.
+pub type LinkNames = [Option<String>; 2];
+
+/// The names that a plot shows with the schema of today. [`Fields::with_names`] keeps them for later,
+/// when the linked records can have another field that names them.
+///
+/// # Errors
+///
+/// Returns an error when `fields` has names already, and one of them is not a text any more.
+pub fn link_names(plot: &Plot, fields: &Fields<'_>) -> Result<LinkNames> {
+    Ok(Names::of(plot, fields)?.map(|names| names.map(|names| names.path)))
 }
 
 /// Where the names for a link are.
@@ -25,18 +39,32 @@ pub(crate) struct Names {
 
 impl Names {
     /// Returns `None` for a field that is no link, and for records that this person cannot read or
-    /// that have no name.
-    fn find(path: &str, fields: &Fields<'_>) -> Option<Self> {
-        let Ok(Type::Link(target)) = fields.find(path) else { return None };
-        let name = name_field(fields.catalog().collection(&target).ok()?)?;
+    /// that have no name. `place` is the one in [`LinkNames`].
+    fn find(path: Option<&str>, fields: &Fields<'_>, place: usize) -> Result<Option<Self>> {
+        let Some(path) = path else { return Ok(None) };
+        let Ok(Type::Link(target)) = fields.find(path) else { return Ok(None) };
+        let name = match fields.names() {
+            Some(names) => names[place].clone(),
+            None => Self::usual(path, &target, fields),
+        };
+        let Some(path) = name else { return Ok(None) };
+        if fields.find(&path)? != Type::String {
+            return Err(InputError::new(format!("'{path}' is not a name any more")));
+        }
+        Ok(Some(Self { path, target }))
+    }
+
+    /// The path of the name in the schema of today.
+    fn usual(path: &str, target: &str, fields: &Fields<'_>) -> Option<String> {
+        let name = name_field(fields.catalog().collection(target).ok()?)?;
         let path = format!("{path}.{}", name.name);
-        fields.find(&path).ok()?;
-        Some(Self { path, target })
+        fields.find(&path).is_ok().then_some(path)
     }
 
     /// The names for the x axis and for the split.
-    pub(crate) fn of(plot: &Plot, fields: &Fields<'_>) -> [Option<Self>; 2] {
-        [&plot.x, &plot.split].map(|path| Self::find(path.as_deref()?, fields))
+    pub(crate) fn of(plot: &Plot, fields: &Fields<'_>) -> Result<[Option<Self>; 2]> {
+        let x = Self::find(plot.x.as_deref(), fields, 0)?;
+        Ok([x, Self::find(plot.split.as_deref(), fields, 1)?])
     }
 
     /// The text for a record without a name.

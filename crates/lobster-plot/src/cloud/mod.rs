@@ -2,7 +2,7 @@
 
 mod layout;
 
-use lobster_core::{Date, ID, InputError, Type, Value, Zone};
+use lobster_core::{Column, Date, ID, InputError, Type, Value, Zone};
 
 pub use layout::{Axis, HALF, Label, Layout, Shape, Vec3, View, build, random, ring_axes};
 
@@ -68,6 +68,16 @@ pub fn query(collection: &str, axes: &[Axis; 3], color: Option<&str>) -> String 
     let [x, y, z] = [0, 1, 2].map(|i| &axes[i].path);
     let color = color.map(|color| format!(", c = {color}")).unwrap_or_default();
     format!("{collection} | select r = {ID}, x = {x}, y = {y}, z = {z}{color}")
+}
+
+/// Checks that an answer has the columns of [`query`] and no other, before [`Data::read`].
+///
+/// # Errors
+///
+/// Returns an error for another, a missing or an additional column, and for another order.
+pub fn check_columns(answer: &[Column], color: Option<&str>) -> Result<()> {
+    let all = ["r", "x", "y", "z", "c"];
+    crate::query::check_columns(answer, if color.is_some() { &all } else { &all[..4] })
 }
 
 impl Data {

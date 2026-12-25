@@ -2,7 +2,7 @@
 
 use lobster_core::{Catalog, Column, ID, InputError, Type};
 
-use crate::Result;
+use crate::{LinkNames, Result};
 
 /// The longest path. A name in the engine has at most 100 bytes.
 const MAX_PATH: usize = 301;
@@ -17,6 +17,7 @@ const NOT_COLLECTIONS: [&str; 2] = ["select", "from"];
 pub struct Fields<'a> {
     catalog: &'a Catalog,
     columns: Vec<Column>,
+    names: Option<LinkNames>,
 }
 
 impl<'a> Fields<'a> {
@@ -28,12 +29,21 @@ impl<'a> Fields<'a> {
         let mut columns = vec![Column { name: ID.to_owned(), ty: Type::Int }];
         columns.extend(own);
         columns.extend(catalog.computed_columns(collection)?);
-        Ok(Self { catalog, columns })
+        Ok(Self { catalog, columns, names: None })
     }
 
     /// The columns of the result of a query.
     pub fn of_query(catalog: &'a Catalog, columns: Vec<Column>) -> Self {
-        Self { catalog, columns }
+        Self { catalog, columns, names: None }
+    }
+
+    /// Uses these names for linked records, and not the ones that the schema has now.
+    pub fn with_names(self, names: LinkNames) -> Self {
+        Self { names: Some(names), ..self }
+    }
+
+    pub(crate) fn names(&self) -> Option<&LinkNames> {
+        self.names.as_ref()
     }
 
     /// The columns, without the ones behind links.

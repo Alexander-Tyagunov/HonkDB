@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use lobster_core::Date;
-use lobster_plot::REFRESH;
+use lobster_plot::{LinkNames, REFRESH};
 use zeroize::Zeroizing;
 
 use super::definition::{Access, Definition, Folder, Id, token_text};
@@ -122,8 +122,14 @@ pub fn tested(folder: &Folder, id: &str) -> Result<Vec<String>> {
     ensure!(frame.is_live(), "the last day of the frame was {}", day(frame.last_day));
     let token = folder.token(&id)?;
     let own = Rights { database_role: frame.database_role.clone(), last_day: frame.last_day };
-    let (told, finished) =
-        read(&frame.socket, token, &frame.title, &frame.shows, frame.is_rounded)?;
+    let (told, finished) = read(
+        &frame.socket,
+        token,
+        &frame.title,
+        &frame.shows,
+        Some(&frame.names),
+        frame.is_rounded,
+    )?;
     ensure!(told.rights == own, "the role or the last day of the token changed");
     // As in the program, the owner can change or stop the frame while the query runs.
     ensure!(folder.live(&id)?.as_ref() == Some(&frame), "the frame changed during this test");
@@ -186,7 +192,7 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     let text = token_text(&token_file)?;
     let token = ServerToken::new(text.clone()).context("the file has no token")?;
     let Prepared { title, shows, website, refresh_minutes, is_rounded } = &prepared;
-    let (told, finished) = read(&socket, token, title, shows, *is_rounded)?;
+    let (told, finished) = read(&socket, token, title, shows, None, *is_rounded)?;
     let Told { rights, is_filtered, .. } = told;
     ensure!(rights.last_day >= Date::today().days(), "the token ended");
 
@@ -221,7 +227,8 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
         "warning: who compares two readings of the data can see what a new record added"
     ))?;
     let Rights { database_role, last_day } = rights;
-    Ok((Definition::new(prepared, Access { socket, database_role, last_day }), text))
+    let access = Access { socket, database_role, last_day };
+    Ok((Definition::new(prepared, finished.names(), access), text))
 }
 
 /// The fields and the first rows, one line for each.
@@ -246,6 +253,7 @@ fn read(
     token: ServerToken,
     title: &str,
     shows: &Shows,
+    names: Option<&LinkNames>,
     is_rounded: bool,
 ) -> Result<(Told, Finished)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
@@ -253,7 +261,8 @@ fn read(
     let reader = Reader::new(socket, token, reading, Box::new(|| true))?;
     let work = async {
         let told = reader.rights().await?;
-        let finished = Finished::read(&reader, &told.schema, title, shows, is_rounded).await?;
+        let finished =
+            Finished::read(&reader, &told.schema, title, shows, names, is_rounded).await?;
         // The owner learns here that the answers would be too large, and not from an empty frame.
         finished.store()?;
         Ok((told, finished))

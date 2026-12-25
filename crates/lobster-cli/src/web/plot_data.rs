@@ -1,7 +1,7 @@
 //! The numbers of a plot from the database server. The web app and the frames use it.
 
 use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
-use lobster_plot::{Fields, Plot, Shape, Source};
+use lobster_plot::{Fields, LinkNames, Plot, Shape, Source, link_names};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -50,6 +50,8 @@ pub enum Viewer {
 pub struct Known {
     catalog: Catalog,
     columns: Vec<Column>,
+    /// See [`Known::keep_names`].
+    names: Option<LinkNames>,
     pub zone: Zone,
 }
 
@@ -77,11 +79,28 @@ impl Known {
                 ask.ask(&query, zone).await.map_err(Failed::Asked)?.columns
             }
         };
-        Ok(Self { catalog, columns, zone })
+        Ok(Self { catalog, columns, names: None, zone })
     }
 
     pub fn fields(&self) -> Fields<'_> {
-        Fields::of_query(&self.catalog, self.columns.clone())
+        let fields = Fields::of_query(&self.catalog, self.columns.clone());
+        match &self.names {
+            Some(names) => fields.with_names(names.clone()),
+            None => fields,
+        }
+    }
+
+    /// Uses only these names for the linked records of a plot, or without them the ones of today.
+    /// Returns the names, for the next time.
+    pub fn keep_names(
+        &mut self,
+        plot: &Plot,
+        names: Option<&LinkNames>,
+    ) -> Result<LinkNames, InputError> {
+        self.names = names.cloned();
+        let names = link_names(plot, &self.fields())?;
+        self.names = Some(names.clone());
+        Ok(names)
     }
 
     async fn rows<A: Ask>(&self, ask: &A, query: &str) -> Result<QueryResult, Failed<A::Error>> {

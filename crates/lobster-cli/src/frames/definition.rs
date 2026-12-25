@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use lobster_core::{Date, sync_parent};
+use lobster_plot::LinkNames;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -82,6 +83,8 @@ pub struct Definition {
     pub version: u64,
     pub title: String,
     pub shows: Shows,
+    /// The fields that name linked records, from the schema at the time of the command.
+    pub names: LinkNames,
     /// The origin of the website, see [`website::origin`].
     pub website: String,
     pub refresh_minutes: u32,
@@ -105,7 +108,7 @@ pub struct Access {
 
 impl Definition {
     /// The first version. Its key comes with [`Folder::add`].
-    pub fn new(prepared: Prepared, access: Access) -> Self {
+    pub fn new(prepared: Prepared, names: LinkNames, access: Access) -> Self {
         let Prepared { title, shows, website, refresh_minutes, is_rounded } = prepared;
         let Access { socket, database_role, last_day } = access;
         Self {
@@ -113,6 +116,7 @@ impl Definition {
             version: 1,
             title,
             shows,
+            names,
             website,
             refresh_minutes,
             is_rounded,

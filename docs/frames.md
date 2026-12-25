@@ -41,7 +41,8 @@ else, export it as a web page or as a picture.
    It shows the title, the fields, some of the numbers, the role, the website and the last day. Read them, and type
    `yes`. The command then tells the name of the frame and the file with its key.
    The groups of a linked record have its name. The field is then, for example, `customer name and id`, because the
-   page shows the id too when two records have the same name.
+   page shows the id too when two records have the same name. The frame keeps the field of these names, also when somebody
+   later adds the field `name` to the linked records. To show the new names, use `lobster frames change`.
 
 5. Move the key to the server of your website. Remove `chart.token`, because the frame has its own copy.
 
@@ -162,6 +163,8 @@ reader first. A website at `localhost` with a port does not have this problem.
   the program cannot see a change of this condition.
 - **Numbers end with the right to read them.** When the role loses a collection or a field, the program finds it within a
   minute, deletes its numbers and reads new ones. An open page then asks for them, or clears itself.
+- **A new field of a collection is not in the frame**, because a frame shows only what you published. But a computed field
+  gives its new values when somebody changes its expression.
 - **Small groups are not shown.** At each reading, a group with fewer than 5 records goes into "Other" or is hidden. So
   is a total from which somebody can calculate a hidden group. A plot of points and the 3D view of single records show
   each record. The lowest and the highest value of a group are each from one record. The command warns you of both before
@@ -184,6 +187,8 @@ browser can fail to find the name, and then the frame stays empty.
 The page never says why. Use `lobster frames test` with the name of the frame. The usual reasons:
 
 - The frame or its token ended, or its role changed. A role that can write anything stops the frame at once.
+- The chart comes from a query with `has(orders)`, and somebody added a second link from the orders. Then the query must
+  name the link: `has(orders.customer)`.
 - `lobster serve` does not run, or has another version than `lobster frames`.
 - The website has another address than the published one. The port is a part of it.
 - The server of the website runs as another user, or looks for the socket in another folder. Then it gets no pass.

@@ -223,8 +223,9 @@ impl Results {
     async fn read(&self, id: &Id, definition: &Definition) -> Result<(Told, Drawn), Trouble> {
         let reader = self.reader(id, definition)?;
         let told = check(&reader, definition).await?;
-        let Definition { title, shows, is_rounded, .. } = definition;
-        let finished = Finished::read(&reader, &told.schema, title, shows, *is_rounded).await?;
+        let Definition { title, shows, names, is_rounded, .. } = definition;
+        let finished =
+            Finished::read(&reader, &told.schema, title, shows, Some(names), *is_rounded).await?;
         // The memory for the work stays taken until it ends.
         let work = move |_held| finished.store();
         let drawn = reader.place().await?.work(work).await;

@@ -1,6 +1,6 @@
 //! The queries of a plot. All names come from the schema, and all numbers from this crate.
 
-use lobster_core::{InputError, QueryResult, stages};
+use lobster_core::{Column, InputError, QueryResult, stages};
 
 use crate::linked::Names;
 use crate::shape::Known;
@@ -17,6 +17,15 @@ pub(crate) const COUNT: &str = "k";
 pub(crate) const X_NAME: &str = "xn";
 pub(crate) const SPLIT_NAME: &str = "sn";
 
+/// Checks that an answer has exactly these columns in this order. The rows are read by place, so a
+/// column more or in another place would show the values of another field.
+pub(crate) fn check_columns(answer: &[Column], expected: &[&str]) -> Result<()> {
+    if answer.iter().map(|column| column.name.as_str()).eq(expected.iter().copied()) {
+        return Ok(());
+    }
+    Err(InputError::new("the answer has other columns than the plot"))
+}
+
 /// A query with the columns of a source and no rows, for a program that does not know them yet.
 pub fn columns_query(from: &Source) -> Result<String> {
     Ok(format!("{}| take 0", source(from)?))
@@ -30,6 +39,7 @@ pub fn first_query(plot: &Plot, fields: &Fields<'_>) -> Result<Option<String>> {
     check(plot, fields)?;
     let source = source(&plot.source)?;
     let x = plot.x.as_deref().unwrap_or_default();
+    // `Known::read` checks the names of these columns.
     Ok(match &plot.kind {
         Kind::Scatter { y } => {
             Some(format!("{source}| where {x} != null and {y} != null | agg n = count()"))
@@ -98,7 +108,7 @@ fn write(
             let name = |column: &str, names: Option<Names>| {
                 names.map(|names| format!("{column} = {}, ", names.path)).unwrap_or_default()
             };
-            let [x_name, split_name] = Names::of(plot, fields);
+            let [x_name, split_name] = Names::of(plot, fields)?;
             let x_name = name(X_NAME, x_name);
             let split = plot
                 .split

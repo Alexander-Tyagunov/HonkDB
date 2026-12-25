@@ -212,6 +212,9 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   each result, and compares it at each check of the token. After a change, it deletes the result, and an open page must
   load new numbers. The version does not tell when only the condition of a role changes, so the numbers of a role with a
   condition are at most one hour old. The command says this before it publishes.
+- **A frame shows only the fields that it had when it was published.** The definition has their names, also the name of the
+  field that names a linked record. A field that somebody adds later is thus not in the frame, also when its name is `name`.
+  An answer with another, a missing or an additional column is an error, and the frame then shows nothing.
 - **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
   are an error, and the frame then shows nothing. The program reads the definition again for each request.
 - **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a
@@ -246,6 +249,8 @@ What it does not protect:
   smallest and the largest value. A plot of points and the 3D view of single records show single records, and a
   lowest or highest value is from one record. The command warns of this before it publishes.
 - While the program is stopped, another program on this computer can take its port and show a false chart.
+- A frame uses a computed field by its name. When somebody changes the expression of this field, the frame shows the new
+  values, also when they come from a field that the frame did not have.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.
 

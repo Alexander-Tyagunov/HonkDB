@@ -58,7 +58,7 @@ pub use check::{check, suggest};
 pub use controls::{Change, Choice, Control, columns, controls, fit};
 pub use fields::Fields;
 pub use grid::{Group, GroupKind, Series};
-pub use linked::name_field;
+pub use linked::{LinkNames, link_names, name_field};
 pub use name::{MAX_NAME, file_name, short_name};
 pub use page::{embed_code, page};
 pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, picture};

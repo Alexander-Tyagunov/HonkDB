@@ -4,7 +4,7 @@ use anyhow::anyhow;
 use lobster_core::{InputError, Type, Value, Zone};
 use lobster_plot::cloud::{self, Data, Picture};
 use lobster_plot::{
-    Kind, MAX_FILE, Measure, Numbers, Shape, Source, cloud_data, short_name, solid_data,
+    Kind, LinkNames, MAX_FILE, Measure, Numbers, Shape, Source, cloud_data, short_name, solid_data,
 };
 use serde_json::json;
 
@@ -25,7 +25,7 @@ const SMALL_GROUPS: &str = "Groups with fewer than 5 records are not here, or th
 
 /// The numbers of a frame, ready for other people.
 pub enum Finished {
-    Plot { shape: Box<Shape>, has_blocks: bool },
+    Plot { shape: Box<Shape>, names: LinkNames, has_blocks: bool },
     Records { picture: Box<Picture>, sample: Vec<String> },
 }
 
@@ -42,19 +42,22 @@ fn trouble(failed: Failed<Trouble>) -> Trouble {
 }
 
 impl Finished {
-    /// Reads the data. The schema comes from the check of the token directly before.
+    /// Reads the data. The schema comes from the check of the token directly before. `names` are the
+    /// ones of the published frame. The first time there are none, and [`Finished::names`] has them.
     pub async fn read(
         reader: &Reader,
         schema: &Schema,
         title: &str,
         shows: &Shows,
+        names: Option<&LinkNames>,
         is_rounded: bool,
     ) -> Result<Self, Trouble> {
         match shows {
             Shows::Plot { has_blocks, .. } => {
                 let plot = shows.plot().map_err(Trouble::Refused)?;
                 let plot = plot.ok_or_else(|| Trouble::Refused(anyhow!("this is not a plot")))?;
-                let known = Known::read(reader, schema, &plot.source).await.map_err(trouble)?;
+                let mut known = Known::read(reader, schema, &plot.source).await.map_err(trouble)?;
+                let names = known.keep_names(&plot, names).map_err(refused)?;
                 let made = known.shape(reader, &plot, Viewer::Others).await.map_err(trouble)?;
                 let mut shape = Box::new(made.1);
                 shape.title = short_name(title);
@@ -64,7 +67,7 @@ impl Finished {
                     let is_points = matches!(plot.kind, Kind::Scatter { .. });
                     shape.round(plot.measure == Measure::Count && !is_points);
                 }
-                Ok(Self::Plot { shape, has_blocks: *has_blocks })
+                Ok(Self::Plot { shape, names, has_blocks: *has_blocks })
             }
             Shows::Records { collection, axes, color, layout: name } => {
                 let layout = layout(name).map_err(Trouble::Refused)?;
@@ -82,6 +85,7 @@ impl Finished {
                         "there are more than {MOST_RECORDS} records. A frame never shows a part of them"
                     )));
                 }
+                cloud::check_columns(&answer.columns, color).map_err(refused)?;
                 let text = |value: &Value<'_>| text(value, known.zone);
                 let data = Data::read(&answer.rows, &axes, known.zone, text);
                 let picture = Picture::new(title.to_owned(), &data, &axes, (layout, color, None));
@@ -89,6 +93,15 @@ impl Finished {
                 let sample = picture.sample(SAMPLE);
                 Ok(Self::Records { picture, sample })
             }
+        }
+    }
+
+    /// The fields that name linked records. A frame keeps them, so a field that comes later never
+    /// takes their place.
+    pub fn names(&self) -> LinkNames {
+        match self {
+            Self::Plot { names, .. } => names.clone(),
+            Self::Records { .. } => LinkNames::default(),
         }
     }
 
@@ -132,7 +145,7 @@ impl Finished {
                 let view = View::Records(cloud_data(picture).map_err(refused)?);
                 Drawn { title: picture.title().to_owned(), note: "", view }
             }
-            Self::Plot { shape, has_blocks } => {
+            Self::Plot { shape, has_blocks, .. } => {
                 let blocks = if *has_blocks { solid_data(shape).ok() } else { None };
                 let title = shape.title.clone();
                 let is_points = matches!(shape.kind, Kind::Scatter { .. });
@@ -263,7 +276,8 @@ mod tests {
             for has_blocks in [false, true] {
                 let shape = Box::new(shape.clone());
                 let own = shape.size();
-                let drawn = Finished::Plot { shape, has_blocks }.store().ok().unwrap();
+                let drawn = Finished::Plot { shape, names: LinkNames::default(), has_blocks };
+                let drawn = drawn.store().ok().unwrap();
                 let is_flat = matches!(drawn.view, View::Flat { .. });
                 assert!(drawn.size() > if is_flat { own } else { 0 }, "{kind:?} {has_blocks}");
                 for size in sides.iter().flat_map(|w| sides.map(|h| (*w, h))) {

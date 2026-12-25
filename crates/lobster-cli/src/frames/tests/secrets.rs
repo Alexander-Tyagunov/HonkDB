@@ -1,5 +1,7 @@
 //! Keys, passes and sessions at a wrong time or a wrong place.
 
+use lobster_plot::LinkNames;
+
 use super::super::clock::Moment;
 use super::super::definition::{Access, Definition, KEY_START, PASS_START, SESSION_START, hash_of};
 use super::super::passes::{
@@ -12,7 +14,7 @@ fn definition() -> Definition {
     let text = prepared("Orders", &bars()).to_string();
     let access =
         Access { socket: "/tmp/none".into(), database_role: "viewer".into(), last_day: 100_000 };
-    Definition::new(Prepared::read(text.as_bytes()).unwrap(), access)
+    Definition::new(Prepared::read(text.as_bytes()).unwrap(), LinkNames::default(), access)
 }
 
 fn session(passes: &Passes, id: &Id, definition: &Definition, now: Moment) -> String {

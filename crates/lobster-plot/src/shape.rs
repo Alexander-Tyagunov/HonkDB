@@ -6,7 +6,7 @@ use crate::grid::{Grid, Line, fold, total};
 use crate::linked::Names;
 use crate::name::{short_name, shorten};
 use crate::plot::in_words;
-use crate::query::{COUNT, SPLIT, SPLIT_NAME, VALUE, X, X_NAME};
+use crate::query::{COUNT, SPLIT, SPLIT_NAME, VALUE, X, X_NAME, check_columns};
 use crate::small::{LEAST, hide, merge, split_counts};
 use crate::{
     Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES, Order,
@@ -84,7 +84,14 @@ impl Known {
             return Ok(Self::default());
         }
         let wrong = || InputError::new("the plot needs the answer to its first query");
-        let row = first.and_then(|first| first.rows.first()).ok_or_else(wrong)?;
+        let first = first.ok_or_else(wrong)?;
+        let columns: &[&str] = match plot.kind {
+            Kind::Scatter { .. } => &["n"],
+            Kind::Histogram => &["n", "k", "a", "b"],
+            _ => &["a", "b"],
+        };
+        check_columns(&first.columns, columns)?;
+        let row = first.rows.first().ok_or_else(wrong)?;
         if !has_points {
             let days = match row.as_slice() {
                 [Value::Date(first), Value::Date(last)] => Some((*first, *last)),
@@ -166,7 +173,7 @@ fn finish(
         return Err(InputError::new("there are too many groups for a complete plot")
             .hint("select larger groups, or filter the records first"));
     }
-    let names = Names::of(plot, fields);
+    let names = Names::of(plot, fields)?;
     let mut expected = Vec::new();
     expected.extend(names[0].is_some().then_some(X_NAME));
     expected.extend((plot.kind != Kind::Number).then_some(X));
@@ -175,9 +182,7 @@ fn finish(
     expected.push(VALUE);
     let has_counts = only_large && !matches!(plot.kind, Kind::Scatter { .. });
     expected.extend(has_counts.then_some(COUNT));
-    if !answer.columns.iter().map(|column| column.name.as_str()).eq(expected) {
-        return Err(InputError::new("the answer has other columns than the plot"));
-    }
+    check_columns(&answer.columns, &expected)?;
     let known = Known::read(plot, fields, first)?;
     let shape = empty_shape(plot, fields, answer)?;
     let split = if has_counts { Some(split_counts(&answer.rows)?) } else { None };
