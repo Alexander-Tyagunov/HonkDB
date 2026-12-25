@@ -216,20 +216,40 @@ of each collection:
 lobster query restored.lobster 'orders | where note contains "Ada Miller"'
 ```
 
-A query does not search in attached files and `json` fields: look at these yourself. Also look for other ways to write
-the value.
+Purge each record that has it. An update is not enough, because the history keeps the old value. Also look for other
+ways to write the value.
 
-Purge each record that has it. An update is not enough, because the history keeps the old value. A record can also have
-had the value earlier, and then only its history shows it:
+**A query of the present records does not search in these places,** so look at them yourself:
+
+- **The content of attached files, and `json` fields.**
+- **The names of attached files,** such as `ada-miller.pdf`. The query for the file fields above shows them. Remove such
+  a file, or save it again with another `--name`. The history still has the old name.
+- **The history of other records.** A record can have had the value earlier, and then only its history shows it, for
+  example `lobster history restored.lobster orders 12`.
+- **The reasons of changes.** A purge keeps the lines of the log, with who made a change and why. This command shows
+  the last 1000 lines at most, so an older reason can be there without being shown:
+
+  ```bash
+  lobster history restored.lobster --limit 1000
+  ```
+
+- **The rules:** roles, triggers, scheduled actions, checks, default values, computed fields and lists of choices.
+  Search the text of `lobster describe`, `lobster role`, `lobster trigger` and `lobster schedule`. Also search the
+  texts that you saved in steps 2 and 4, because step 8 uses them again.
+
+**Only `--keep none` makes sure that no earlier value is left** in the history and in the reasons. It removes the
+complete history, and nobody can undo an earlier change after it. Do this as the last part of this step:
 
 ```bash
-lobster history restored.lobster orders 12
+lobster history restored.lobster --keep none
 ```
 
-If you do not need the history, `lobster history restored.lobster --keep none` removes all of it. Then nobody can undo
-an earlier change. `--keep 90` starts a new history.
+`lobster history restored.lobster --keep 90` starts a new history. Nobody has run the parts about reasons, file names
+and rules in a trial.
 
 ## 8. Start the rules again
+
+Keep this order: first the numbers, then the triggers. A trigger that runs already would act on the "void" record.
 
 **Automatic numbers.** After a new start, the next number comes after the highest one in the records of this year or
 month. When the record with the highest number is gone, the program would use that number again. To prevent this, add a
@@ -290,17 +310,18 @@ The check reads the complete file, but it cannot know what is missing. So look a
 
 **If you still find the value,** make no backup yet:
 
-1. Stop the automatic numbers as in step 4, because LobsterDB does not purge a record with a running number. If you must
-   change a link first, also remove the triggers.
-2. Purge each record that has the value, as in step 7.
-3. Start the numbers and the triggers again as in step 8. Add the record with the highest number if you purged it.
-4. Give the file of the first upgrade another name. The next upgrade needs this name and stops when it is in use:
+1. Remove the triggers and stop the automatic numbers, as in step 4. LobsterDB does not purge a record with a running
+   number, and a trigger would act on the changes that follow.
+2. Remove the value as in step 7: purge each record that has it, and look at the other places too.
+3. If you purged the record with the highest number, add the "void" record of step 8 now.
+4. Start the numbers again, and only then add the triggers again, as in step 8.
+5. Give the file of the first upgrade another name. The next upgrade needs this name and stops when it is in use:
 
    ```bash
    mv -n restored.lobster.before-upgrade restored-1.lobster.before-upgrade
    ```
 
-5. Do this step again from its start. Step 11 deletes both old files.
+6. Do this step again from its start. Step 11 deletes both old files.
 
 Nobody has run this second upgrade in a trial.
 
@@ -367,13 +388,16 @@ Nobody has run the new names, the tokens or the first start of the server in a t
 `lobster check` must find the damage in `shop-damaged.lobster`, and no damage in the database that you use now. If not,
 delete nothing.
 
+**If a collection or some records could not be exported, their newer data is only in the damaged file.** Delete it only
+if you accept that loss.
+
 **Keep these two:** the new database, which is now `shop.lobster`, and its new backup `shop-new.lobster`.
 
 Then delete these in each place where you keep them:
 
 - the damaged file `shop-damaged.lobster` and each copy of it, also copies that you made for this work
 - all old backups that have the record, also `shop-copy.lobster`, the backup that you restored from in step 3
-- the exports, also the ones that you changed, the saved attached files, and the texts from step 2
+- the exports, also the ones that you changed, the saved attached files, and the texts from steps 2 and 4
 - the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and the new database, also those
   with a new name from step 9 or 10. The file of the new database is still `restored.lobster.before-upgrade`.
   [Saved answers](format.md#saved-answers) has the complete list of such files
