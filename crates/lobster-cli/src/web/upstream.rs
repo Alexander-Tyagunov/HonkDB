@@ -20,7 +20,7 @@ use super::chunks::Chunks;
 use super::identity::{Server, Stream};
 use super::memory::{Full, Memory};
 use super::secret::ServerToken;
-use crate::files::{FILE_NAME, Place, encode};
+use crate::files::{FILE_EXPECTED, FILE_NAME, Place, encode};
 use crate::serve::limits::MAX_RESPONSE;
 use crate::token::{hex, random};
 
@@ -60,9 +60,17 @@ struct Head<'h> {
     call: Call,
     /// The place of a file, when the call has one. It is not in an error or in the log.
     place: Option<&'h Place>,
-    /// The name of a new file.
-    name: Option<&'h str>,
+    new: Option<NewFile<'h>>,
     token: &'h ServerToken,
+}
+
+/// A new file, without its content.
+#[derive(Clone, Copy)]
+pub struct NewFile<'f> {
+    pub name: &'f str,
+    /// The SHA-256 of the file that it replaces, or `None` when there must be no file. The server
+    /// compares it in the transaction of the save.
+    pub replaces: Option<&'f str>,
 }
 
 impl Call {
@@ -151,7 +159,7 @@ impl Upstream {
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call, place: None, name: None, token };
+        let head = Head { call, place: None, new: None, token };
         self.send_with(&head, body, memory, may_go).await
     }
 
@@ -163,20 +171,20 @@ impl Upstream {
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call: Call::GetFile, place: Some(place), name: None, token };
+        let head = Head { call: Call::GetFile, place: Some(place), new: None, token };
         self.send_with(&head, b"", memory, may_go).await
     }
 
-    /// Saves a file with this name in a record that exists.
+    /// Saves a file in a record that exists.
     pub async fn save_file(
         &self,
-        (place, name): (&Place, &str),
+        (place, new): (&Place, NewFile<'_>),
         token: &ServerToken,
         content: &[u8],
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call: Call::PutFile, place: Some(place), name: Some(name), token };
+        let head = Head { call: Call::PutFile, place: Some(place), new: Some(new), token };
         self.send_with(&head, content, memory, may_go).await
     }
 
@@ -212,7 +220,7 @@ impl Upstream {
         }
         let work = async {
             let check = hex(&random::<16>()?);
-            let head = Head { call: Call::Export, place: None, name: None, token };
+            let head = Head { call: Call::Export, place: None, new: None, token };
             self.write(&mut stream, &head, &check, body).await?;
             let (head, rest) = read_head(&mut stream, &check, MOST).await?;
             match head.length {
@@ -239,16 +247,25 @@ impl Upstream {
         body: &[u8],
     ) -> Result<()> {
         let (method, path) = head.call.address();
-        // Both are encoded, so no text of a person can end the line.
-        let path = head.place.map_or_else(|| path.to_owned(), Place::address);
-        let name = head.name.map(|name| format!("{FILE_NAME}: {}\r\n", encode(name)));
+        // Both are encoded, and the hash has only hex digits, so no text of a person can end the line.
+        let mut path = head.place.map_or_else(|| path.to_owned(), Place::address);
+        let mut more = String::new();
+        if let Some(NewFile { name, replaces }) = head.new {
+            more = format!("{FILE_NAME}: {}\r\n", encode(name));
+            if let Some(hash) = replaces {
+                path += "&expected=sha256";
+                more += &format!("{FILE_EXPECTED}: {hash}\r\n");
+            } else {
+                path += "&expected=null";
+            }
+        }
         let head = Zeroizing::new(format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
              Lobster-Request-Check: {check}\r\nContent-Type: {}\r\n{}Content-Length: {}\r\n\r\n",
             self.server.host(),
             head.token.expose(),
             head.call.kind(),
-            name.unwrap_or_default(),
+            more,
             body.len()
         ));
         stream.write_all(head.as_bytes()).await?;

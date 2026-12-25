@@ -194,12 +194,18 @@ export class Records {
       canWrite, requests, () => this.#again(id, name)).element;
     const head = make("header", {}, title, close);
     let content;
+    const files = {};
     try {
       const { columns, select } = await plan(this.schema, this.collection, open, requests);
       const query = `${this.collection} | where id = $id | select ${select}`;
       const answer = await requests.call("/api/query", { query, params: { id: idOf(id) } });
       const [row] = answer.rows;
       const types = columnsOf(answer);
+      const stored = this.schema.fields(this.collection).map(({ name }) => name);
+      // The server cannot compare a computed field. Its file comes from a stored one.
+      columns.forEach(({ name }, i) => {
+        if (row && types[i].type === "file" && stored.includes(name)) files[name] = row[i];
+      });
       content = row
         ? make("dl", {}, ...columns.flatMap((column, i) => (types[i].type === "file"
           ? [nameOf(column, "file"), make("dd", {}, file(column.name, row[i]))] : field(column, types[i].type, row))))
@@ -210,7 +216,7 @@ export class Records {
     }
     if (requests.signal.aborted) return;
     if (content.matches("dl") && canWrite) {
-      title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id)));
+      title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id, files)));
     }
     this.panel.replaceChildren(head, content);
     this.panel.hidden = false;
@@ -243,8 +249,8 @@ export class Records {
     return (this.#panel = new Requests());
   }
 
-  /** Shows the form for a record, or for a new one without an `id`. */
-  async #edit(id) {
+  /** Shows the form for a record with these files, or for a new one without an `id`. */
+  async #edit(id, files) {
     const requests = this.#newPanel();
     if (!requests) return;
     // Not the id: a late answer for the open record, such as the one of an upload, must not close the form.
@@ -259,7 +265,7 @@ export class Records {
     const title = make("h2", { textContent: id === null ? `New in ${this.collection}` : `${this.collection} ${id}` });
     let content;
     try {
-      const editor = await Editor.open(this.schema, this.collection, id, done, requests);
+      const editor = await Editor.open(this.schema, this.collection, id, done, requests, files);
       // The person opened another record while this one came.
       if (requests.signal.aborted) return;
       this.#editor = editor;

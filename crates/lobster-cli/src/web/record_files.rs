@@ -9,7 +9,7 @@ use std::io::{Read, Seek};
 use std::time::Duration;
 
 use hyper::StatusCode;
-use lobster_core::MAX_FILE;
+use lobster_core::{ErrorCode, MAX_FILE};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::time::timeout;
@@ -22,7 +22,7 @@ use super::sessions::Signed;
 use super::sizes;
 use super::transfer::blocking;
 use super::upload::with_hint;
-use super::upstream::{Answer, Call};
+use super::upstream::{Answer, Call, NewFile};
 use crate::files::Place;
 use crate::image::{Image, Refusal};
 
@@ -128,14 +128,18 @@ impl App {
         // The upload took some time. The owner can have changed the token or its role since the start.
         self.keep(&Signed { needs_look: true, ..from.signed.clone() }).await?;
         self.check_seen(from, &place, &seen).await?;
+        // The save compares the content again, because another person can be faster.
+        let replaces = hash_of(&seen)?;
         let Some(name) = name else {
+            let expected = Json::from_iter([(place.field.clone(), replaces)]);
             let record = Json::from_iter([(place.field, Json::Null)]);
             let change = json!({
                 "op": "update", "collection": place.collection, "id": place.id.to_string(),
-                "record": record,
+                "expected": expected, "record": record,
             });
             let body = json!({ "changes": [change] }).to_string();
-            self.ask::<Json>(Call::Write, from, body.as_bytes()).await?;
+            let saved = self.ask::<Json>(Call::Write, from, body.as_bytes()).await;
+            saved.map_err(changed)?;
             return Ok(Reply::json(&json!({ "saved": true })));
         };
         let _held = self.memory.answer(size).await.ok_or_else(Reply::busy)?;
@@ -150,11 +154,11 @@ impl App {
         // This is the last look at the session, directly before the first byte goes out. After it, only
         // the database server can refuse the file, with the token and the rule of its role.
         let may_go = || self.is_still_signed(headers, signed);
-        let new = (&place, name.as_str());
+        let new = (&place, NewFile { name: &name, replaces });
         let sent =
             self.upstream.save_file(new, &signed.token, &content, &self.memory, &may_go).await;
         let answer = sent.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
-        self.good(from, answer)?;
+        self.good(from, answer).map_err(changed)?;
         Ok(Reply::json(&json!({ "saved": true })))
     }
 
@@ -200,18 +204,13 @@ impl App {
 
     /// Refuses a change when the file is not the one that the person saw.
     ///
-    /// It compares the name, the type, the size and the SHA-256. It does not notice a change that comes
-    /// between this question and the save.
+    /// It compares the name, the type, the size and the SHA-256. The save compares the SHA-256 once more,
+    /// so only a new name or type of the same content can come in between.
     async fn check_seen(&self, from: &From, place: &Place, seen: &Json) -> Step<()> {
         if self.current(from, place).await? == *seen {
             return Ok(());
         }
-        let message = "Somebody changed this file since you opened the record. Nothing was saved.";
-        let body = json!({ "error": {
-            "code": "file_changed", "message": message,
-            "hint": "Load the record again and look at the file that is there now.",
-        } });
-        Err(Reply::new(StatusCode::CONFLICT, "application/json", body.to_string()))
+        Err(file_changed())
     }
 
     /// The value of a field with a file: `null`, or the name, type, size and SHA-256.
@@ -229,6 +228,33 @@ impl App {
         let now = answer["rows"].get(0).and_then(|row| row.get(0));
         now.cloned().ok_or_else(nothing_here)
     }
+}
+
+/// The SHA-256 in the value of a field, or `None` without a file. It goes into the head of a request.
+fn hash_of(seen: &Json) -> Step<Option<&str>> {
+    if seen.is_null() {
+        return Ok(None);
+    }
+    let hash = seen["sha256"].as_str().filter(|hash| lobster_core::File::is_sha256_text(hash));
+    hash.map(Some).ok_or_else(|| broken("the database server sent a file without its SHA-256"))
+}
+
+fn file_changed() -> Reply {
+    let message = "Somebody changed this file since you opened the record. Nothing was saved.";
+    let body = json!({ "error": {
+        "code": "file_changed", "message": message,
+        "hint": "Load the record again and look at the file that is there now.",
+    } });
+    Reply::new(StatusCode::CONFLICT, "application/json", body.to_string())
+}
+
+/// The answer when the comparison in the save found another file. The person gets the same words as
+/// from the first comparison.
+fn changed(reply: Reply) -> Reply {
+    let is_changed = reply.status == StatusCode::CONFLICT
+        && serde_json::from_slice::<Json>(&reply.body)
+            .is_ok_and(|body| body["error"]["code"] == ErrorCode::RecordChanged.name());
+    if is_changed { file_changed() } else { reply }
 }
 
 /// One answer for a record or a field that is missing, that a role hides, or that has no file. The

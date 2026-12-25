@@ -145,8 +145,10 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now.
 - **A change of a file compares its name, type, size and SHA-256 first.** The server refuses it when the page has other values than
-  the record has now. **Limit:** the web server asks directly before the change, and does not use the comparison of `/v1/file` yet. So
-  it does not notice a change between its question and the save.
+  the record has now. The web server asks directly before the change, and the database server compares the SHA-256 once more in the
+  transaction of the save, also when there must be no file and when a file goes away. **Limit:** when only the name or the type changes
+  between the two, and the content stays the same, the change still goes on. The deletion of a record compares only the SHA-256 of
+  its files, one time, in its transaction. So it does not notice a new name or type of the same content.
 - **No normal save changes a file.** The web server refuses it for each field with a file, also an empty value and a new record. So
   nobody can avoid the comparison. An import does not change the files of old records either. An undo in the history can bring an
   earlier file back: the database server refuses it when a later change touched the record.

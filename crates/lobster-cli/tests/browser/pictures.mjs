@@ -1,6 +1,7 @@
 // Tests of the files in records, in Chrome and with the real programs. See security.mjs.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, shop, sleep, web } from "./chrome.mjs";
@@ -35,6 +36,7 @@ async function signIn(name) {
   return page;
 }
 
+const hash = (content) => createHash("sha256").update(content).digest("hex");
 const nameOf = async (page) => (await rows(page, "papers | select scan"))[0][0]?.name;
 /** The page has pictures of its own too. */
 const pictures = () => document.querySelectorAll("img[src^='blob:']").length;
@@ -140,6 +142,55 @@ test("WEB-24: the newer file of another person stays", async () => {
   assert.equal(await nameOf(page), "two.txt");
   await press(page, "Load the record again");
   await expect(page, () => /two\.txt/.test(document.querySelector(".file")?.textContent), true);
+});
+
+test("WEB-24: a deletion of a record does not take a newer file with it", async () => {
+  const page = await signIn("anna");
+  const scan = async () => (await rows(page, "papers | select scan"))[0]?.[0] ?? null;
+  // The file that the person sees, and if the other one comes before the form opens or after it.
+  for (const [content, isEarly] of [["one", false], ["one", true], ["", false], ["", true]]) {
+    const id = await openPaper(page, "a.txt", content);
+    // Only the content is another one, when there is a file.
+    const change = async () => put(page, "papers", id, "a.txt", "two", await scan());
+    if (isEarly) await change();
+    await page.click("#edit");
+    await page.wait("#delete");
+    if (!isEarly) await change();
+    await page.click("#delete");
+    await page.wait("dialog.ask");
+    assert.doesNotMatch(await page.text("dialog"), /JSON/);
+    await press(page, "Delete");
+    await page.wait("dialog .problem:not([hidden])");
+    assert.match(await page.text("dialog .problem"), /Another person changed this record\. Nothing was saved\..*the file in scan/);
+    assert.equal((await scan()).sha256, hash("two"));
+  }
+  // The person knows about the other file now, and can still decide to delete the record.
+  await page.click("dialog footer button");
+  await expect(page, () => document.querySelector("dialog.ask") === null, true);
+  await page.click("#delete");
+  await page.wait("dialog.ask");
+  await press(page, "Delete");
+  await expect(page, () => document.querySelector(".panel").hidden, true);
+  assert.deepEqual(await rows(page, "papers"), []);
+});
+
+test("a record with a computed file can be deleted", async () => {
+  const page = await signIn("anna");
+  await write(page, { op: "create_collection", collection: "copies",
+    fields: [{ name: "title", type: "string" }, { name: "scan", type: "file" }] });
+  await write(page, { op: "set_computed", collection: "copies", computed: [{ name: "copy", expression: "scan" }] });
+  const id = await write(page, { op: "insert", collection: "copies", record: { title: "one" } });
+  await put(page, "copies", id, "a.txt", "one");
+  await openFirst(page, "copies");
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".file")].map((one) => one.getAttribute("aria-label"))), ["scan", "copy"]);
+  await page.click("#edit");
+  await page.wait("#delete");
+  await page.click("#delete");
+  await page.wait("dialog.ask");
+  await press(page, "Delete");
+  await expect(page, () => document.querySelector("dialog .problem:not([hidden])")?.textContent
+    ?? document.querySelector(".panel").hidden, true);
+  assert.deepEqual(await rows(page, "copies"), []);
 });
 
 test("a person who can only read gets no buttons for a change", async () => {
@@ -390,10 +441,10 @@ test("a collection with only json and file fields can add, change and delete", a
   await page.run(() => document.querySelector(".edit").requestSubmit());
   await page.click("#delete");
   await page.wait("dialog.ask");
-  assert.match(await page.text("dialog"), /can have changed since you opened it/);
+  assert.match(await page.text("dialog"), /The JSON in this record can have changed since you opened it/);
   await press(page, "Delete");
   await expect(page, () => document.querySelector("dialog .problem:not([hidden])")?.textContent
     ?? document.querySelector(".panel").hidden, true);
-  assert.deepEqual(await page.run(() => window.writes), [{ op: "delete", collection: "photos", id }]);
+  assert.deepEqual(await page.run(() => window.writes), [{ op: "delete", collection: "photos", id, expected: { scan: hash(png()) } }]);
   assert.deepEqual(await rows(page, "photos"), []);
 });
