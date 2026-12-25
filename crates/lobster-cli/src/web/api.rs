@@ -135,7 +135,7 @@ impl App {
         if answer.status == StatusCode::OK {
             let kind = if call == Call::Describe { "text/plain; charset=utf-8" } else { JSON };
             let reply = Reply::new(answer.status, kind, answer.body);
-            return Ok(Reply { held: Some((answer.held, None)), ..reply });
+            return Ok(Reply { held: Some(Box::new((answer.held, None))), ..reply });
         }
         if answer.status == StatusCode::UNAUTHORIZED {
             self.sessions.end(&signed.id);

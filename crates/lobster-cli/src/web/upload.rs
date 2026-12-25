@@ -270,8 +270,8 @@ pub fn unnamed_file() -> io::Result<File> {
 /// A number of bytes without a rounded value. The page writes the same limit in the same way.
 fn in_words(bytes: u64) -> String {
     match bytes {
-        1.. if bytes % (1 << 20) == 0 => format!("{} MiB", bytes >> 20),
-        1.. if bytes % (1 << 10) == 0 => format!("{} KiB", bytes >> 10),
+        1.. if bytes.is_multiple_of(1 << 20) => format!("{} MiB", bytes >> 20),
+        1.. if bytes.is_multiple_of(1 << 10) => format!("{} KiB", bytes >> 10),
         _ => format!("{bytes} bytes"),
     }
 }

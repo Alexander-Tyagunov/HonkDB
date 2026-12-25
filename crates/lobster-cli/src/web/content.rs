@@ -22,8 +22,8 @@ pub struct Download {
 }
 
 /// What an answer keeps until the browser has all of it: its memory, and for a file of a record the
-/// turn of the person, without the place that other people wait for.
-pub type Hold = (OwnedSemaphorePermit, Option<Turn>);
+/// turn of the person, without the place that other people wait for. The box keeps each reply small.
+pub type Hold = Box<(OwnedSemaphorePermit, Option<Turn>)>;
 
 pub enum Content {
     Held(Held<Hold>),
