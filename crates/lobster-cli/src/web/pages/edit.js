@@ -5,6 +5,7 @@
 
 import { call } from "./session.js";
 import { button, icon, isRefused, make, makeProblem, Save, showError, unsaved } from "./ui.js";
+import { changeFile, FilePicker } from "./file.js";
 import { idOf, isNumber, linkTarget, typeIcon } from "./schema.js";
 
 /** The server cannot compare these, so a change here could hide the change of another person. */
@@ -157,6 +158,8 @@ export class Editor {
   #isUnknown = false;
   /** The last change that went out, unless the server refused it. */
   #sent = null;
+  /** The new record is saved, and only its files can still go out. */
+  #isAdded = false;
   #isStopped = false;
 
   /** Makes a form. Without an `id`, it is for a new record. `done(id)` follows a save, a deletion and Cancel.
@@ -175,12 +178,15 @@ export class Editor {
       new Field(schema, field, id === null, record[field.name] ?? null, () => this.#update(), requests)));
     this.save = make("button", { className: "main", id: "save", textContent: id === null ? "Add" : "Save" });
     const tools = make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => this.#end(id)), this.save);
-    const parts = [...this.fields.map(({ element }) => element)];
-    const rest = schema.fields(collection).filter(({ name }) => !known.some((field) => field.name === name));
-    if (rest.length) {
-      const names = rest.map(({ name }) => name).join(", ");
-      parts.push(make("p", { className: "note", textContent: `This form cannot change ${names}.` }));
-    }
+    const files = schema.fields(collection).filter(({ type }) => type === "file");
+    // A file needs a record that exists, so a new one gets its files after the save.
+    this.files = (id === null ? files : []).map(({ name, type }) => new FilePicker(name,
+      make("label", { htmlFor: `field-${name}`, title: type }, icon(typeIcon(type)), name), () => this.#update()));
+    const parts = [...this.fields, ...this.files].map(({ element }) => element);
+    const rest = schema.fields(collection).filter(({ name, type }) => type !== "file" && !known.some((field) => field.name === name));
+    const say = (text) => parts.push(make("p", { className: "note", textContent: text }));
+    if (rest.length) say(`This form cannot change ${rest.map(({ name }) => name).join(", ")}.`);
+    if (files.length && id !== null) say(`Close this form to change the file in ${files.map(({ name }) => name).join(", ")}.`);
     this.element = make("form", { className: "edit" }, ...parts, this.problem, tools);
     if (id !== null) {
       this.element.append(button({ text: "Delete this record", look: "danger", id: "delete" }, () => this.#askDelete()));
@@ -199,17 +205,20 @@ export class Editor {
   #update() {
     // A late answer must not put the name of this edit into the list of the next page.
     if (this.#isStopped) return;
-    const isChanged = this.#changed.length > 0;
+    const isChanged = !this.#isAdded && (this.#changed.length > 0 || this.files.some(({ file }) => file));
     // A save on its way has its own entry, because nobody knows yet if this edit is saved.
     if (isChanged && this.#sent?.name !== this.name) unsaved.add(this.name);
     else unsaved.delete(this.name);
     this.element.classList.toggle("changed-form", isChanged);
-    this.save.disabled = this.#isSaving || this.#isUnknown || this.fields.some(({ other }) => other !== null)
+    this.save.disabled = this.#isSaving || this.#isUnknown || this.#isAdded || this.fields.some(({ other }) => other !== null)
+      || this.files.some(({ isReading }) => isReading)
       || (this.id !== null && !isChanged);
   }
 
-  /** All values that the person saw, because a decision can come from another field. */
+  /** All values that the person saw, because a decision can come from another field. Without a field to
+   * compare, it is undefined, so the request does not have it: the server refuses an empty one. */
   get #expected() {
+    if (!this.fields.length) return undefined;
     return Object.fromEntries(this.fields.map(({ name, value }) => [name, value]));
   }
 
@@ -225,7 +234,41 @@ export class Editor {
       return;
     }
     const answer = await this.#write(change, this.problem);
-    if (answer) this.#end(this.id ?? answer.inserted_ids[0], true);
+    if (!answer) return;
+    const id = this.id ?? answer.inserted_ids[0];
+    if (this.id !== null || await this.#addFiles(id)) this.#end(id, true);
+  }
+
+  /** Gives a new record its files. Returns false when one of them is not there, and says so. */
+  async #addFiles(id) {
+    this.#isAdded = true;
+    this.#update();
+    const status = make("p", { className: "note" });
+    status.setAttribute("role", "status");
+    // Nobody can stop the record any more, or add it a second time.
+    this.element.replaceChildren(status, this.problem);
+    const failures = [];
+    const waiting = this.files.filter(({ file }) => file).map(({ name, file }) => (
+      { name, file, label: `The file ${file.name} for ${this.collection} ${id}` }));
+    // The page asks before somebody leaves them behind, and names them when the session ends.
+    waiting.forEach(({ label }) => unsaved.add(label));
+    for (const { name, file, label } of waiting) {
+      unsaved.delete(label);
+      if (this.#isStopped) continue;
+      status.textContent = `The record is saved. Uploading ${file.name}`;
+      const place = { collection: this.collection, id: String(id), field: name };
+      await changeFile(place, file, null, this.requests.signal).catch((error) => failures.push({ file, error }));
+    }
+    if (this.#isStopped) return false;
+    if (!failures.length) return true;
+    status.textContent = "";
+    showError(this.problem, { message: `The record is saved as ${this.collection} ${id}, but not with all its files.` });
+    const open = button({ text: "Open the record", look: "main", id: "open-saved" }, () => this.#end(id, true));
+    this.element.append(make("ul", {}, ...failures.map(({ file, error }) => make("li", {
+      textContent: `${file.name} ${isRefused(error) ? "is not saved" : "can be saved or not"}: ${error.message}`,
+    }))), make("p", { className: "note", textContent: "You can add a file in the open record." }), open);
+    open.focus();
+    return false;
   }
 
   /** Sends one change. Returns nothing after an error, which `place` shows. */
@@ -286,6 +329,8 @@ export class Editor {
     });
     const dialog = make("dialog", { className: "ask" }, make("h2", { id: "ask-title", textContent: `Delete ${this.name}?` }),
       make("p", { className: "note", textContent: "History keeps it when your database has one, and there you can take the deletion back." }),
+      ...(this.fields.length ? [] : [make("p", { className: "note",
+        textContent: "This record can have changed since you opened it. The app cannot check that for this collection." })]),
       problem, make("footer", {}, cancel, confirm));
     dialog.setAttribute("aria-labelledby", "ask-title");
     dialog.addEventListener("close", () => dialog.remove());
