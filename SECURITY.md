@@ -127,7 +127,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   what is a picture, and one with more than one frame gets an error. The server writes before each picture that it is data,
   but a model can still obey a text in it. The picture goes to the company that runs the model, with the place and other
   data in the file. Give such an agent a role with only the rights that it needs. `lobster serve` reserves the memory
-  for a picture until the client has it. `lobster mcp` reserves none: at most four calls run at the same time, but the
+  for a picture until the client has it. With `--memory` below 384, two clients that read a large picture slowly can make the
+  others wait, and these then get an error that says "try again". `lobster mcp` reserves none: at most four calls run at the same time, but the
   answers that its client does not read stay in the memory.
 - **An old `.xls` file can need much memory.** The library that reads it has no limit for the texts. So the import
   takes at most 32 MiB and 10 million cells. Save a file from somebody you do not know as `.xlsx`.

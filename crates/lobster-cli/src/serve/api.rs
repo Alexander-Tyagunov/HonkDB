@@ -358,7 +358,7 @@ impl App {
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
                 request.extensions_mut().insert(places);
-                let room = Room::new(Arc::clone(&self), Arc::clone(&user));
+                let room = Room::new(Arc::clone(&self), Arc::clone(&user), memory);
                 request.extensions_mut().insert(room.clone());
                 let reply = self.mcp(request).await;
                 if let Some(memory) = room.memory() {
@@ -374,7 +374,7 @@ impl App {
                 // The work is done, so this is the last owner of the memory for the body.
                 let held = Arc::into_inner(held).flatten().filter(|_| is_write);
                 let has_enough = reply.body.len() <= AGENT_ANSWER;
-                Ok(match (memory.filter(|_| has_enough), held) {
+                Ok(match (room.small().filter(|_| has_enough), held) {
                     (Some(memory), _) => reply.memory(Memory::Has(memory)),
                     (None, Some(held)) => reply.memory(Memory::Saved(held)),
                     (None, None) => reply,

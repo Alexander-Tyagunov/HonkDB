@@ -257,22 +257,22 @@ impl Server {
 
 impl Server {
     /// Reads a file again after there is memory for a picture of this size. In between, the file and the
-    /// rights can change, so nothing of the first look counts. `held` is free when the work ends.
+    /// rights can change, so nothing of the first look counts. `call` ends together with the work.
     async fn picture(
         &self,
         read: Read,
         size: u64,
         room: &Room,
-        held: impl Send + 'static,
+        call: impl Send + 'static,
         is_cancelled: Arc<AtomicBool>,
     ) -> Option<Result<Answer, Failure>> {
-        let Some(memory) = room.take(picture::memory(size)).await else {
-            return Some(Err(Failure::tool("too many pictures at the same time: try again")));
-        };
+        let busy = || Some(Err(Failure::tool("too many pictures at the same time: try again")));
+        let Some(memory) = room.take(picture::memory(size)).await else { return busy() };
+        let Some(place) = room.place().await else { return busy() };
         let db = self.db.clone();
         // The work owns the memory, so it stays reserved also when nobody waits any more.
         let work = move || {
-            let _held = held;
+            let _held = (call, place);
             let result = if is_cancelled.load(Ordering::Relaxed) {
                 Err(Failure::tool(CANCELLED))
             } else {
@@ -399,7 +399,6 @@ impl ServerHandler for Server {
         // A long query must not stop the protocol loop.
         let work = move || {
             // It counts until the work ends, also when the client does not wait for it.
-            let held = (call, held);
             let result = if cancel.load(Ordering::Relaxed) {
                 Err(Failure::tool(CANCELLED))
             } else if request.name == "read_file" {
@@ -407,19 +406,20 @@ impl ServerHandler for Server {
             } else {
                 server.call(&request.name, sent, client).map(Answer::Text)
             };
-            // A picture has more work, so it keeps its places.
+            // A picture has more work, so its call goes on. It waits for memory, so its place is free.
+            drop(held);
             let has_more = matches!(result, Ok(Answer::NeedsMemory(..)));
-            (result, has_more.then_some(held))
+            (result, has_more.then_some(call))
         };
         // A write can wait for a long one. On the threads for queries, it would stop the reads.
         let call = async {
-            let (result, held) = match is_write {
+            let (result, call) = match is_write {
                 true => tokio::task::spawn_blocking(work).await.ok()?,
                 false => self.pool.run(work).await?,
             };
             match (result, room) {
                 (Ok(Answer::NeedsMemory(read, size)), Some(room)) => {
-                    self.picture(read, size, &room, held, is_cancelled).await
+                    self.picture(read, size, &room, call, is_cancelled).await
                 }
                 (result, _) => Some(result),
             }

@@ -261,3 +261,28 @@ async fn many_pictures_at_once_leave_no_memory_behind() {
     }
     Arc::into_inner(server).unwrap().stop().await;
 }
+
+/// A client that reads its picture slowly keeps that memory. The others still take turns: a call that
+/// waits for memory must hold nothing that another one needs to finish.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_client_does_not_stop_the_pictures_of_others() {
+    let limits = Limits::new(256 << 20);
+    let slow = limits.user("slow", false);
+    let _slow = limits.picture(&slow, crate::mcp::picture_memory()).await.unwrap();
+    let server = Arc::new(start_within(limits).await);
+    put(&server, 1, "a.png", &large(MOST));
+    let path = server.dir.join("shop.lobster");
+    let mut calls = Vec::new();
+    for i in 0..8 {
+        let token = token::add(&path, &format!("t{i}"), Role::Read, None, Some(1)).unwrap();
+        for _ in 0..4 {
+            let (server, token) = (Arc::clone(&server), token.clone());
+            calls.push(tokio::spawn(async move { ask(&server, &token, &call(1)).await }));
+        }
+    }
+    for call in calls {
+        let (status, result) = call.await.unwrap();
+        assert!(status == 200 && is_picture(&result), "{status} {result:.300}");
+    }
+    Arc::into_inner(server).unwrap().stop().await;
+}
