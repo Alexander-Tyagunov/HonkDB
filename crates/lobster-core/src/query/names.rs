@@ -120,6 +120,16 @@ impl Resolved {
         Ok(Self { tree: Tree::Role(grants), uses })
     }
 
+    /// The places of all names, in the order of the text.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Place> + '_ {
+        self.uses.iter().map(|one| one.place)
+    }
+
+    /// Returns `true` for a role that shows or changes only some records of a collection.
+    pub(crate) fn has_condition(&self) -> bool {
+        matches!(&self.tree, Tree::Role(grants) if grants.iter().any(|g| g.condition.is_some()))
+    }
+
     /// Returns `true` when both rules have the same parts in the same order, and the same places.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
         let is_same_tree = match (&self.tree, &other.tree) {

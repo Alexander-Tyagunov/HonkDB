@@ -83,6 +83,9 @@ pub struct ChangeInfo {
     /// It changed collections, fields or rules.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub schema: bool,
+    /// The renames in their order, for example `renamed customers.phone to customers.mobile`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamed: Vec<String>,
 }
 
 /// A record before or after a change.
@@ -148,6 +151,12 @@ pub(crate) struct OpenChange {
     /// The collection and the field that each new record must have a value for since this change.
     pub(crate) now_required: BTreeSet<(usize, usize)>,
     pub(crate) schema: bool,
+    /// The lines of [`ChangeInfo::renamed`].
+    pub(crate) renamed: Vec<String>,
+    /// See [`Writer::reuse_names`].
+    pub(crate) reused_names: Vec<String>,
+    /// The numbers of the collections whose records the client changed, see `answers.rs`.
+    pub(crate) touched: BTreeSet<u32>,
     records: u64,
     pub(crate) log: Option<Log>,
     /// For a collection: the first id and the number of ids of the run that still grows.
@@ -155,18 +164,18 @@ pub(crate) struct OpenChange {
 }
 
 /// A time in the file is a number.
-mod micros {
+pub(crate) mod micros {
     use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use crate::Timestamp;
 
     #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
-    pub(super) fn serialize<S: Serializer>(at: &Timestamp, to: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(at: &Timestamp, to: S) -> Result<S::Ok, S::Error> {
         at.micros().serialize(to)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Timestamp, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Timestamp, D::Error> {
         Timestamp::from_micros(i64::deserialize(from)?).ok_or_else(|| D::Error::custom("no time"))
     }
 }
@@ -449,6 +458,7 @@ impl Writer<'_> {
             undoes: change.undoes,
             records: change.records,
             schema: change.schema,
+            renamed: change.renamed,
         };
         let line = serde_json::to_vec(&info).map_err(|_| damaged_schema())?;
         self.txn.put(CHANGES_TREE, &log.last.to_be_bytes(), &line)?;

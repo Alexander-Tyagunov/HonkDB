@@ -42,6 +42,19 @@ impl TabRecipe {
         missing.collect()
     }
 
+    /// Finds the columns with the old name of a field, each with the name of the field today. Only the
+    /// owner may see them.
+    pub fn renamed_fields(&self, table: &Source, catalog: &Catalog) -> Vec<(String, String)> {
+        let Ok(collection) = catalog.collection(&self.into) else { return Vec::new() };
+        let missing = self.missing_fields(table, catalog);
+        let old = |name: &str| collection.old_names().iter().find(|old| old.name == name);
+        let renamed = missing.into_iter().filter_map(|field| {
+            let now = old(&field.name)?.to.clone();
+            Some((field.name, now))
+        });
+        renamed.collect()
+    }
+
     /// The missing fields that the recipe permits, so that the import adds them.
     pub fn fields_to_add(&self, table: &Source, catalog: &Catalog) -> Vec<NewField> {
         if self.new_fields.is_empty() {

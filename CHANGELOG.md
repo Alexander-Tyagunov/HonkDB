@@ -28,6 +28,11 @@ New in the server, see [the API](docs/api/README.md):
 - The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 - `add_fields` adds fields to a collection that exists, in `/v1/write` and the tool `write`, with a value for the records that are there in `fill`. When a
   role can use the collection, the request needs `roles_can_use`. This is a draft. A program that keeps the fields of a collection must read them again.
+- `rename_field` and `rename_collection` give a field or a collection [another name](docs/fields.md#rename-a-field-or-a-collection), in `/v1/write` and the
+  tool `write`. Links and saved rules keep their meaning. The file keeps the old names: a second use gets `409 name_retired`, and only the owner can
+  permit it with `reuse_names`. The other new codes are `same_name`, `owner_only` and `too_many_renames`. The history shows a rename in `renamed`. This is a draft.
+- A repeated write whose client lost its right gets `409 saved_answer_unavailable`: the write is saved, and its answer can't be shown. Before, the
+  client got the error of a new write.
 - An undo of a change that also changed the schema has `schema_kept` in its dry run and in its answer: the records have their earlier values, and a new
   field stays. An undo that fails because of a new required field says that the schema changed.
 - The hint of `write_too_large` also names `lobster undo`, for an undo that needs more memory than the server has for it.
@@ -43,6 +48,7 @@ New in the commands:
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.
+- `lobster field rename` and `lobster collection rename` give another name. They show what changes, and ask first.
 - `lobster serve` shows a warning when it runs as `root`.
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
@@ -89,6 +95,9 @@ Corrected:
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.
+
+After the first rename of a field or a collection, LobsterDB 0.1.0 and earlier builds of 0.2.0 cannot open the database any more, also when you rename it
+back. Make a backup before the first rename.
 
 A saved rule with an exponent, such as `1.5e-7` in a trigger, a role, a schedule, a check, a default or a calculated field, also needs 0.2.0. LobsterDB
 0.1.0 does not open a file that had such a rule, also when the rule is gone. Write the number without an exponent when you perhaps need 0.1.0 again.

@@ -85,12 +85,16 @@ impl Limits {
     }
 
     fn can_write(&self, name: &str) -> std::result::Result<(), InputError> {
-        let number = self.catalog.collection(name)?.number;
-        if self.grants.get(&number).is_some_and(|granted| granted.write.is_some()) {
+        if self.can_write_number(self.catalog.collection(name)?.number) {
             return Ok(());
         }
         Err(InputError::new(format!("the role '{}' cannot write {name}", self.role))
             .code(ErrorCode::NotAllowed))
+    }
+
+    /// Returns `true` when the client can write to at least some records of the collection.
+    pub(crate) fn can_write_number(&self, number: u32) -> bool {
+        self.grants.get(&number).is_some_and(|granted| granted.write.is_some())
     }
 
     /// Returns `true` when the client can write a record with these values.
@@ -187,12 +191,19 @@ impl Catalog {
             .collect();
         // Triggers, scheduled actions and roles name other collections and what is in them.
         let seen = self.collections.iter().filter(|c| grants.contains_key(&c.number));
-        let collections = seen.map(|c| Collection { triggers: Vec::new(), ..c.clone() }).collect();
+        // The old names can be of collections that the client cannot see.
+        let without = |c: &Collection| Collection {
+            triggers: Vec::new(),
+            retired: None,
+            ..c.clone()
+        };
+        let collections = seen.map(without).collect();
         let catalog = Catalog {
             collections,
             history: None,
             schedules: Vec::new(),
             roles: Vec::new(),
+            retired: None,
             ..self.clone()
         };
         let Role { name, rule } = role.clone();

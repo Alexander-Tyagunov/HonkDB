@@ -111,6 +111,14 @@ impl Args {
         recipe: &mut TabRecipe,
         table: &Source,
     ) -> Result<()> {
+        // An old recipe must not bring back an old name.
+        if let Some((old, new)) = recipe.renamed_fields(table, catalog).first() {
+            bail!(
+                "the column '{old}' has no field in {}: the field was renamed to '{new}'. Change the \
+                 recipe, or add this step to it: rename {old} to {new}",
+                recipe.into
+            );
+        }
         let missing = recipe.missing_fields(table, catalog);
         let mut added = Vec::new();
         for field in missing.iter().filter(|field| !recipe.new_fields.contains(&field.name)) {

@@ -1,6 +1,6 @@
 //! New fields of a collection in the answer to a write, and the yes that a role can use them.
 
-use lobster_core::{AddedFields, ErrorCode, InputError, Result, Writer};
+use lobster_core::{AddedFields, ErrorCode, InputError, Renamed, Result, Writer};
 use serde_json::{Value as Json, json};
 
 /// The new fields of one change.
@@ -18,6 +18,40 @@ pub struct Added {
 impl Added {
     pub fn new(change: usize, fields: AddedFields, has_yes: bool) -> Self {
         Self { change, fields, has_yes, readers: Vec::new(), writers: Vec::new() }
+    }
+
+    /// Uses the new names of a later change in the same request.
+    pub fn rename(&mut self, renamed: &Renamed) {
+        let Renamed { collection, field, to, .. } = renamed;
+        let is_there = self.fields.collection == *collection;
+        let set = |name: &mut String, old: &str| {
+            if name == old {
+                to.clone_into(name);
+            }
+        };
+        let Some(field) = field else {
+            set(&mut self.fields.collection, collection);
+            for link in &mut self.fields.second_links {
+                set(&mut link.collection, collection);
+                set(&mut link.target, collection);
+                if let Some(rest) = link.instead.strip_prefix(&format!("has({collection}.")) {
+                    link.instead = format!("has({to}.{rest}");
+                }
+            }
+            return;
+        };
+        if !is_there {
+            return;
+        }
+        for (name, _) in &mut self.fields.fields {
+            set(name, field);
+        }
+        for link in &mut self.fields.second_links {
+            set(&mut link.field, field);
+            if link.instead == format!("has({collection}.{field})") {
+                link.instead = format!("has({collection}.{to})");
+            }
+        }
     }
 
     /// Looks for the roles that can use the new fields. A request can also set the roles, so this

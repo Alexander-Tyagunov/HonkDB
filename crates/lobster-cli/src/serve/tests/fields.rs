@@ -123,6 +123,73 @@ async fn two_clients_that_add_the_same_field_give_one_field() {
     assert_eq!(fields(&server), 2);
 }
 
+fn rename(field: &str, to: &str) -> Json {
+    json!({ "op": "rename_field", "collection": "items", "field": field, "to": to })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_clients_that_rename_the_same_field_give_one_name() {
+    let server = Server::start().await;
+    let (first, second) = tokio::join!(
+        write(&server, Role::Write, json!([rename("name", "a")]), false),
+        write(&server, Role::Admin, json!([rename("name", "b")]), false)
+    );
+    let mut found = [first.0, second.0];
+    found.sort_unstable();
+    assert_eq!(found, [200, 400], "{} {}", first.1, second.1);
+    assert_eq!(fields(&server), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_shows_no_rule_to_others() {
+    let server = Server::start().await;
+    let rule = "read items where name = \"secret_word\"";
+    let set = write(&server, Role::Admin, json!([roles(rule)]), false).await;
+    assert_eq!(set.0, 200, "{}", set.1);
+    for dry_run in [true, false] {
+        let (status, answer) =
+            write(&server, Role::Write, json!([rename("name", "title")]), dry_run).await;
+        assert_eq!((status, &answer["error"]["code"]), (403, &json!("owner_only")), "{answer}");
+        let text = answer.to_string();
+        assert!(text.contains("a saved rule") && !text.contains("secret_"), "{text}");
+    }
+    let (_, answer) = write(&server, Role::Admin, json!([rename("name", "title")]), true).await;
+    assert!(answer["renamed"][0]["rules"][0].to_string().contains("secret_role"), "{answer}");
+    let (status, answer) =
+        write(&server, Role::Admin, json!([rename("name", "title")]), false).await;
+    assert_eq!(status, 200, "{answer}");
+
+    // The time of the old name and the name of today are only for the owner.
+    let old = json!([agreed("name")]);
+    let (status, answer) = write(&server, Role::Write, old.clone(), false).await;
+    assert_eq!((status, &answer["error"]["code"]), (409, &json!("name_retired")), "{answer}");
+    assert!(!answer.to_string().contains("title"), "{answer}");
+    let (_, answer) = write(&server, Role::Admin, old, false).await;
+    assert!(answer.to_string().contains("title"), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_uses_the_new_name_after_the_rename() {
+    let server = Server::start().await;
+    assert_eq!(server.insert(Role::Write, "x").await.0, 200);
+    let changes = json!([
+        { "op": "update", "collection": "items", "id": "1", "record": { "name": "y" } },
+        rename("name", "title"),
+        { "op": "rename_collection", "collection": "items", "to": "things" },
+        { "op": "update", "collection": "things", "id": "1",
+          "expected": { "title": "y" }, "record": { "title": "z" } },
+    ]);
+    // The record before the request has the new names too, so a reader can compare.
+    let (status, dry) = write(&server, Role::Write, changes.clone(), true).await;
+    assert_eq!(status, 200, "{dry}");
+    let records = dry["records"].to_string();
+    assert_eq!(dry["records"].as_array().unwrap().len(), 1, "{dry}");
+    assert!(records.contains("title") && !records.contains("name"), "{records}");
+    assert!(records.contains("\"x\"") && records.contains("\"z\""), "{records}");
+    let (status, answer) = write(&server, Role::Write, changes, false).await;
+    assert_eq!((status, answer["renamed"].as_array().unwrap().len()), (200, 2), "{answer}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_adds_a_field_with_the_same_rules() {
     let server = Server::start().await;

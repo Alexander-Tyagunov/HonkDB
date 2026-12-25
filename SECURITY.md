@@ -64,8 +64,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - An error has the values of a request or a record only when the client asks for them with a header.
   It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
 - A write with an `Idempotency-Key` runs once. The key belongs to one token, and nothing tells another token that it exists. Before the
-  server repeats an answer, it checks the token and its right to each collection again, and a client with a role gets no id of a
-  record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
+  server repeats an answer, it checks the token and its right to each collection again, by the number of the collection and not by its
+  name. Without the right, the client learns only that the write is saved. A client with a role gets no id of a record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
   HMAC-SHA256 of the request with the key as its secret. This holds only for a random key: somebody with the file can test guesses of a key such as a number.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
@@ -246,6 +246,12 @@ A role permits a collection with all its fields, also the ones that somebody add
 role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. Put values that a role
 must not see in their own collection. A client without the role `admin` that adds a field does not learn the names of the roles or of a saved
 rule that stops it, only that there is one.
+
+A [rename](docs/fields.md#rename-a-field-or-a-collection) gives no role another right. The server compares what each role means before and after
+the change, with collections by their number and fields by their place, and saves nothing when something is different. A new
+collection with the old name of another one does not belong to the roles of the old one. Only the owner can do a rename that changes the text of a role, a trigger
+or a scheduled action, and only the owner can permit a second use of an old name. Others learn only that a name was used before,
+and not when or for what. Old names stay in the file and in its history for good, so do not use the name of a person as a name of a field.
 
 A client with a role can still learn this:
 

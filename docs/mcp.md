@@ -68,6 +68,18 @@ rules.
 2. Do a dry run. It shows who can read and write the new field in `visible_to_roles` and `writable_by_roles`.
 3. Tell the person who can use the field. Ask before you send `"roles_can_use": true`.
 
+### Rename a field or a collection
+
+`write` with `rename_field` or `rename_collection` [gives another name](fields.md#rename-a-field-or-a-collection). An agent does it in this order:
+
+1. Do a dry run. `outside` says what keeps the old name, and `older_versions` is there when older versions cannot open the file afterwards.
+2. Tell the person both, and that programs with the old name can break. Ask before you save.
+3. After the error `name_retired`, use another name. Only the owner can permit an old one with `reuse_names`, and an agent is the owner only with a token
+   with the role `admin`. Ask the person before you send it.
+
+The error `owner_only` means that the rename changes a role, a trigger or a scheduled action. Give the command to the owner:
+`lobster field rename` or `lobster collection rename`.
+
 ### Change a record only when it is still the same
 
 Between the query of an agent and its `write`, another client can change the record. With `expected`, an `update` or a

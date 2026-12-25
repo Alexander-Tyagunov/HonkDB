@@ -346,6 +346,68 @@ fn a_damaged_answer_is_an_error_and_takes_no_memory() {
     }
 }
 
+#[test]
+fn after_a_rename_an_answer_belongs_to_the_numbers_of_its_collections() {
+    let db = database(&Disk::default());
+    save(&db, key(1, 1), at(0)).unwrap();
+    db.change_alone(|w| {
+        w.rename_field("items", "name", "title")?;
+        w.rename_field("items", "title", "name").map(drop)
+    })
+    .unwrap();
+    save(&db, key(1, 2), at(0)).unwrap();
+    db.change_alone(|w| w.create_collection("other", vec![Field::new("a", Type::Int)])).unwrap();
+    let saved = |id: u8| match db.read().unwrap().known(&key(1, id), at(1)).unwrap() {
+        Known::Saved(answer) => answer,
+        other => panic!("{other:?}"),
+    };
+    // The first one is from before the first rename.
+    assert_eq!((saved(1).collections, saved(2).collections), (None, Some(vec![0])));
+
+    // What a client with this rule gets for both answers, and for some names in its old request.
+    let look = |rule: &str| {
+        let role = crate::Role { name: "some".into(), rule: rule.into() };
+        db.change_alone(|w| w.set_roles(vec![role.clone()])).unwrap();
+        db.change_alone(|w| {
+            w.limit_to(&crate::Access { role: "some".into(), user: "me".into() })?;
+            let answers = [1, 2].map(|id| w.can_have_answer(&saved(id)));
+            Ok((answers, ["items", "things", "other"].map(|name| w.can_repeat(name))))
+        })
+        .unwrap()
+    };
+    assert_eq!(look("write items"), ([None, Some(true)], [true, false, false]));
+    db.change_alone(|w| w.rename_collection("items", "things")).unwrap();
+    assert_eq!(look("write things"), ([None, Some(true)], [true, true, false]));
+    assert_eq!(look("read things"), ([Some(false); 2], [false; 3]));
+    // Another collection has the old name now, and it does not help.
+    db.change_alone(|w| {
+        w.reuse_names(&["items".to_owned()])?;
+        w.create_collection("items", vec![Field::new("a", Type::Int)])
+    })
+    .unwrap();
+    let (answers, names) = look("write items; read things");
+    assert_eq!((answers, names[0]), ([Some(false); 2], false));
+    db.check().unwrap();
+}
+
+#[test]
+fn numbers_of_collections_have_one_form() {
+    let with = |numbers: &[u32]| {
+        let answer = SavedAnswer { collections: Some(numbers.to_vec()), ..SavedAnswer::default() };
+        Entry { at: micros(at(0)), request: [1; 32], answer }.write().unwrap()
+    };
+    assert!(Entry::read(&with(&[])).is_ok() && Entry::read(&with(&[0, 2])).is_ok());
+    assert!(Entry::read(&with(&[2, 0])).is_err() && Entry::read(&with(&[1, 1])).is_err());
+
+    // Without the word of the feature in the file, no program wrote them.
+    let db = database(&Disk::default());
+    save(&db, key(1, 1), at(0)).unwrap();
+    damage(&db, &with(&[0]), false);
+    assert!(db.check().is_err());
+    db.change_alone(|w| w.rename_field("items", "name", "title").map(drop)).unwrap();
+    db.check().unwrap();
+}
+
 /// Puts these bytes in the place of the answer of `key(1, 1)`.
 fn damage(db: &Database, bytes: &[u8], removes_time: bool) {
     let mut writer = db.write().unwrap();

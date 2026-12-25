@@ -62,6 +62,8 @@ struct Create {
     computed: Vec<Computed>,
     #[serde(default)]
     unique_together: Vec<Vec<String>>,
+    #[serde(default)]
+    reuse_names: Vec<String>,
 }
 
 /// The lines of a body. Each one is correct JSON.
@@ -297,8 +299,15 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
 /// Reads the new collection of the first line.
 fn new_collection(line: &[u8]) -> Step<Change> {
     let NewCollection { create } = parse(line)?;
-    let Create { collection, fields, checks, computed, unique_together } = create;
-    Ok(Change::CreateCollection { collection, fields, checks, computed, unique_together })
+    let Create { collection, fields, checks, computed, unique_together, reuse_names } = create;
+    Ok(Change::CreateCollection {
+        collection,
+        fields,
+        checks,
+        computed,
+        unique_together,
+        reuse_names,
+    })
 }
 
 fn run_all(
@@ -330,23 +339,31 @@ fn run_all(
     run.is_dry = head.dry_run;
     // A load can be long, so its limit grows with its size, and it has no limit for the time.
     writer.limit_work(MAX_WORK + WORK_PER_BYTE * lines.bytes.len() as u64, None);
-    if head.create.is_some() {
-        // Before the name and the definition, so the answer tells nothing about other collections.
-        changes::check_schema(author).map_err(|error| changes::at(error, 0))?;
-    }
-    // As in `/v1/write`, the rights and the formats of all comparisons come first.
-    let compared = || lines.changes().filter(|(_, line)| has_expected(line));
     let now = clock.now();
     if let Some(key) = key {
-        let found = changes::find(writer, key, now, || {
-            let mut in_order = compared().chain(lines.changes());
-            in_order.try_for_each(|(i, line)| run.check_right(writer, i, &open(i, line)?))
+        let found = changes::find(writer, key, now, |answer| {
+            if head.create.is_some() && changes::check_schema(author).is_err() {
+                return Ok(false);
+            }
+            if let Some(has_rights) = writer.can_have_answer(answer) {
+                return Ok(has_rights);
+            }
+            for (i, line) in lines.changes() {
+                if !open(i, line)?.can_repeat_name(writer) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         })?;
         if let Some(found) = found {
             return Ok(found);
         }
     }
+    // As in `/v1/write`, the rights and the formats of all comparisons come first.
+    let compared = || lines.changes().filter(|(_, line)| has_expected(line));
     if head.create.is_some() {
+        // Before the name and the definition, so the answer tells nothing about other collections.
+        changes::check_schema(author).map_err(|error| changes::at(error, 0))?;
         let create = new_collection(lines.first()).map_err(|reply| refuse(reply, 0))?;
         run.add_with_own(writer, 0, &create, &[], &JsonTexts::new())?;
     }

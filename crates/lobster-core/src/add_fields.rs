@@ -106,6 +106,7 @@ impl Writer<'_> {
                 let error = format!("{} has a {kind} '{}' already", new.name, cut(name));
                 return Err(InputError::new(error).into());
             }
+            self.check_not_retired(Some(c), name, None)?;
             if let Some(default) = &field.default {
                 let exact = self.check_exact(&field.ty, default);
                 exact.map_err(|error| error.context(format!("field '{}'", cut(name))))?;

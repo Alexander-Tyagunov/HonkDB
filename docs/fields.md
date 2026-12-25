@@ -39,7 +39,8 @@ use `dry_run`, but its effect on existing records is not in the answer.
   `"today()"`. It cannot fill a `json` field, a file or an automatic number.
 - A new `required` field needs `fill` when the collection has records.
 - When the fill is too large for one request, add the field without `required`, update the records in parts, and then use `set_rules` with `required`.
-- The new fields are the last ones. Nobody can choose another place, and there is no operation that renames or removes a field.
+- The new fields are the last ones. Nobody can choose another place, and there is no operation that removes a field. A field can get
+  [another name](#rename-a-field-or-a-collection).
 - An automatic number starts at its first number. The records that are there stay without one.
 - A fill starts no triggers, but it must pass the checks. The history has the records from before.
 - If a saved rule does not work with the new fields, nothing changes. A trigger that inserts records into this collection must also give a value for a
@@ -59,6 +60,49 @@ An `as of` time before the change shows null in the new field. An undo never rem
 
 A field, a computed field or a collection cannot have the name `true`, `false`, `null` or `not`, with capital letters or without. A link cannot have
 the name `old` or `new`. A database that has such a name already still opens.
+
+## Rename a field or a collection
+
+```json
+{"dry_run": true, "changes": [
+  {"op": "rename_field", "collection": "customers", "field": "phone", "to": "mobile"},
+  {"op": "rename_collection", "collection": "customers", "to": "clients"}
+]}
+```
+
+**Make a backup first.** After the first rename in a file, older versions of LobsterDB cannot open this file any more. The dry run says so.
+
+`rename_field` works for stored and computed fields. A later change in the same request uses the new name. No record changes. The new name goes into
+the links, the groups of `unique_together` and all saved rules: defaults, checks, computed fields, triggers, scheduled actions and roles. If a rule
+would then mean something else, or be too long, nothing changes.
+
+These keep the old name, so correct them yourself:
+
+- programs, import recipes, published frames and the code of an SDK
+- the `message` of a check.
+
+A query with the old name gets the error `unknown_name`. This is also so for a query with `as of`, which uses the names of today.
+
+**Rights.** A client needs the role `write`. When the rename changes a role, a trigger or a scheduled action, only the owner can do it, with the command
+or a token with the role `admin`. Others get `owner_only`. A client with a role of the database cannot rename.
+
+**Undo.** There is no undo of a rename. Rename it back, which always works for its own old name. An undo of an older change of a record still works.
+
+### Names that were used before
+
+A program that still uses an old name must get an error, and not the data of another field. So the file keeps each old name, and a new or renamed field
+cannot have it: the error is `name_retired`. This is the same for collections.
+
+The owner can permit an old name with `reuse_names`, for example when no program uses it any more:
+
+```json
+{"op": "add_fields", "collection": "clients", "fields": [{"name": "phone", "type": "string"}], "reuse_names": ["phone"]}
+```
+
+- `create_collection`, `add_fields`, `set_computed` and both renames take `reuse_names`.
+- To exchange two names in one request, use a third name for a moment. The renames then need `reuse_names` for both names.
+- A collection keeps at most 100 old names of its fields, and a file 1,000 in total. After that, a rename to another name gets `too_many_renames`.
+- Old names stay in the file and in its history for good. So do not use the name of a person as the name of a field.
 
 ## Required, unique and default values
 

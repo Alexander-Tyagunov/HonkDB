@@ -1,4 +1,4 @@
-//! The `field` command, and the questions before a new field.
+//! The commands `field` and `collection`, and the questions before a new field or a new name.
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,52 @@ pub enum Command {
     /// The records that are there get null, or the value of --fill. A default is only for new
     /// records. Nobody can choose the place of the field: it is the last one.
     Add(Add),
+    /// Give a field another name
+    ///
+    /// The records and the saved rules keep their meaning. Programs, import recipes and frames
+    /// outside the database keep the old name.
+    Rename(RenameField),
+}
+
+/// The commands of `lobster collection`.
+#[derive(clap::Subcommand)]
+pub enum CollectionCommand {
+    /// Give a collection another name
+    ///
+    /// The links and the saved rules keep their meaning. Programs, import recipes and frames
+    /// outside the database keep the old name.
+    Rename(RenameCollection),
+}
+
+#[derive(clap::Args)]
+pub struct RenameField {
+    db: PathBuf,
+    collection: String,
+    field: String,
+    /// The new name
+    to: String,
+    #[command(flatten)]
+    options: RenameOptions,
+}
+
+#[derive(clap::Args)]
+pub struct RenameCollection {
+    db: PathBuf,
+    collection: String,
+    /// The new name
+    to: String,
+    #[command(flatten)]
+    options: RenameOptions,
+}
+
+#[derive(clap::Args)]
+struct RenameOptions {
+    /// Permit a new name that was used before. A program with the old name can get wrong data
+    #[arg(long)]
+    reuse_name: bool,
+    /// Do not ask. It is for scripts
+    #[arg(long)]
+    yes: bool,
 }
 
 #[derive(clap::Args)]
@@ -51,9 +97,67 @@ pub struct Add {
 
 impl Command {
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
-        let Self::Add(add) = self;
-        add.run(&open(&add.db)?)
+        match self {
+            Self::Add(add) => add.run(&open(&add.db)?),
+            Self::Rename(RenameField { db, collection, field, to, options }) => {
+                let change = json!({
+                    "op": "rename_field", "collection": collection, "field": field, "to": to,
+                });
+                options.run(&open(&db)?, change, &to)
+            }
+        }
     }
+}
+
+impl CollectionCommand {
+    pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
+        let Self::Rename(RenameCollection { db, collection, to, options }) = self;
+        let change = json!({ "op": "rename_collection", "collection": collection, "to": to });
+        options.run(&open(&db)?, change, &to)
+    }
+}
+
+impl RenameOptions {
+    /// Tries the rename, shows what it means, and asks before it is saved.
+    fn run(&self, db: &Database, mut change: Json, to: &str) -> Result<()> {
+        if self.reuse_name {
+            change["reuse_names"] = json!([to]);
+        }
+        let tried = send(db, &change, true)?;
+        let renamed = &tried["renamed"][0];
+        for rule in renamed["rules"].as_array().into_iter().flatten() {
+            let rule = rule.as_str().unwrap_or_default();
+            term::line(format_args!("gets the new name: {}", term::one_line(rule)))?;
+        }
+        let links = renamed["links_changed"].as_u64().unwrap_or_default();
+        if links > 0 {
+            term::line(format_args!("link fields that get the new name: {links}"))?;
+        }
+        let notes = ["outside", "older_versions", "reuse_risk"];
+        let notes: Vec<_> = notes.iter().filter_map(|name| tried[*name].as_str()).collect();
+        let text = format!("note: {}", notes.join("\nnote: "));
+        let is_agreed = if self.yes {
+            term::line(format_args!("{text}"))?;
+            true
+        } else {
+            ask(&text, "Rename?", "--yes")?
+        };
+        if !is_agreed {
+            bail!("nothing was changed");
+        }
+        send(db, &change, false)?;
+        term::line(format_args!("the new name is {to}"))?;
+        Ok(())
+    }
+}
+
+/// Sends an operation as a client does, and returns the answer.
+fn send(db: &Database, change: &Json, is_dry: bool) -> Result<Json> {
+    let changes: Changes =
+        serde_json::from_value(json!({ "changes": [change], "dry_run": is_dry }))?;
+    // The file is open only here, so no other writer waits.
+    let answer = changes.without_limits().save_as(db, owner::author(), Form::EXACT)?;
+    Ok(serde_json::from_str(&answer)?)
 }
 
 impl Add {
@@ -82,7 +186,6 @@ impl Add {
         Ok(())
     }
 
-    /// Sends the operation as a client does, and returns the answer.
     fn send(&self, db: &Database, is_dry: bool) -> Result<Json> {
         let mut field = json!({
             "name": self.name, "type": self.ty.to_string(), "required": self.required,
@@ -98,11 +201,7 @@ impl Add {
         if let Some(fill) = &self.fill {
             change["fill"] = json!({ self.name.as_str(): self.value(fill)? });
         }
-        let changes = json!({ "changes": [change], "dry_run": is_dry });
-        let changes: Changes = serde_json::from_value(changes)?;
-        // The file is open only here, so no other writer waits.
-        let answer = changes.without_limits().save_as(db, owner::author(), Form::EXACT)?;
-        Ok(serde_json::from_str(&answer)?)
+        send(db, &change, is_dry)
     }
 
     /// Reads a value of the command line. Only a number and a bool are not a text in JSON.

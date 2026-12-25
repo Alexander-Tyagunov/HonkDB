@@ -4,14 +4,15 @@
 //! another time zone can change its result, and then a role shows records that the owner wanted to
 //! hide. This part does not try to find out if a change shows more or less: each one needs the owner.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::add_fields::SOME_RULE;
+use crate::conditions::is_same_type;
+use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
-use crate::query::{Resolved, Token, tokenize};
+use crate::query::{FormulaKind, Place, Resolved};
 use crate::writer::Writer;
-use crate::{Catalog, Collection, Result};
+use crate::{Catalog, Field, Result};
 
 impl Writer<'_> {
     /// Refuses each change of the schema that can change what a role shows, until the end of this
@@ -36,21 +37,19 @@ impl Writer<'_> {
         if before.roles != now.roles {
             return refuse("the roles".to_owned());
         }
-        let words = words_of_conditions(before)?;
-        if words.is_empty() {
+        let rules = before.roles.iter().map(|role| Resolved::role(before, &role.rule));
+        let mut rules = rules.collect::<std::result::Result<Vec<_>, _>>()?;
+        rules.retain(Resolved::has_condition);
+        if rules.is_empty() {
             return Ok(());
         }
         // A condition can compare a time with a day, with or without the name of a function.
         if before.zone != now.zone {
             return refuse("the time zone".to_owned());
         }
-        for old in &before.collections {
-            // The number, because another collection can have the name now.
-            let Some(new) = now.collections.iter().find(|new| new.number == old.number) else {
-                return refuse(old.name.clone());
-            };
-            if let Some(name) = changed(old, new, &words)? {
-                return refuse(format!("'{name}' of {}", old.name));
+        for place in rules.iter().flat_map(Resolved::places) {
+            if let Some(what) = changed(before, now, place)? {
+                return refuse(what);
             }
         }
         Ok(())
@@ -92,44 +91,47 @@ impl Writer<'_> {
     }
 }
 
-/// All words in the rules of the roles that have a condition. It is empty when no role has one.
-fn words_of_conditions(catalog: &Catalog) -> Result<BTreeSet<String>> {
-    let mut all = BTreeSet::new();
-    for role in &catalog.roles {
-        let words = words(&role.rule)?;
-        if words.iter().any(|word| word.eq_ignore_ascii_case("where")) {
-            all.extend(words);
-        }
-    }
-    Ok(all)
-}
-
-fn words(text: &str) -> Result<BTreeSet<String>> {
-    let words = tokenize(text)?.into_iter().filter_map(|(token, _)| match token {
-        Token::Word(word) => Some(word),
-        _ => None,
-    });
-    Ok(words.collect())
-}
-
-/// The first field that a condition can use and that is not the same any more. A field with the name
-/// of any word in a rule counts, so this refuses too much rather than too little.
-fn changed(
-    old: &Collection,
-    new: &Collection,
-    words_of_rules: &BTreeSet<String>,
-) -> Result<Option<String>> {
-    let mut used = words_of_rules.clone();
-    for field in old.computed.iter().filter(|field| words_of_rules.contains(&field.name)) {
-        if !new.computed.contains(field) {
-            return Ok(Some(field.name.clone()));
-        }
-        used.extend(words(&field.expression)?);
-    }
-    let has_other_type = |(i, field): &(usize, &crate::Field)| {
-        let same = |other: &crate::Field| other.name == field.name && other.ty == field.ty;
-        used.contains(&field.name) && !new.fields.get(*i).is_some_and(same)
+/// What a condition uses at this place, when it is not the same any more. A collection has its number
+/// and a stored field its position, so another name alone changes nothing.
+fn changed(before: &Catalog, now: &Catalog, place: Place) -> Result<Option<String>> {
+    let number = match place {
+        Place::State { .. } => return Ok(None),
+        Place::Collection(c)
+        | Place::LinkFrom(c, _)
+        | Place::Id(c)
+        | Place::Field(c, _)
+        | Place::Computed(c, _) => c,
     };
-    let field = old.fields.iter().enumerate().find(has_other_type);
-    Ok(field.map(|(_, field)| field.name.clone()))
+    let old = before.numbered(number).ok_or_else(damaged_schema)?;
+    let Some(new) = now.numbered(number) else {
+        return Ok(Some(old.name.clone()));
+    };
+    match place {
+        Place::State { .. } | Place::Collection(_) | Place::Id(_) => Ok(None),
+        Place::Field(_, f) | Place::LinkFrom(_, f) => {
+            let field = old.fields.get(f).ok_or_else(damaged_schema)?;
+            let same = |new: &Field| is_same_type((before, &field.ty), (now, &new.ty));
+            let is_kept = new.fields.get(f).is_some_and(same);
+            Ok((!is_kept).then(|| format!("'{}' of {}", field.name, old.name)))
+        }
+        Place::Computed(_, i) => {
+            let field = old.computed.get(i).ok_or_else(damaged_schema)?;
+            let what = format!("'{}' of {}", field.name, old.name);
+            let kind = FormulaKind::Calculation;
+            let rule = Resolved::formula(before, old, kind, &field.expression)?;
+            // The rule of the role has the name, and the list can have another order.
+            let same = new.computed.iter().find(|other| other.name == field.name);
+            let same = same.map(|other| Resolved::formula(now, new, kind, &other.expression));
+            if !matches!(same, Some(Ok(other)) if rule.is_same(&other)) {
+                return Ok(Some(what));
+            }
+            // An expression uses only stored fields, so this goes one step down.
+            for place in rule.places() {
+                if let Some(what) = changed(before, now, place)? {
+                    return Ok(Some(what));
+                }
+            }
+            Ok(None)
+        }
+    }
 }

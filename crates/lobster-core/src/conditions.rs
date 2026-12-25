@@ -20,7 +20,7 @@ use crate::{
 /// The most checks of a collection. Each write computes all of them.
 const MAX_CHECKS: usize = 100;
 /// The most bytes of an expression, and of a message.
-const MAX_TEXT: usize = 1000;
+pub(crate) const MAX_TEXT: usize = 1000;
 
 /// A condition for each record of a collection.
 ///
@@ -107,8 +107,18 @@ fn has_same_formulas(
     (before, old): (&Catalog, &Collection),
     (after, new): (&Catalog, &Collection),
 ) -> bool {
-    // The groups and the triggers are only for writes.
-    let Collection { number, name: _, fields, checks, computed, together: _, triggers: _ } = old;
+    let Collection {
+        number,
+        name: _,
+        fields,
+        checks,
+        computed,
+        // The groups and the triggers are only for writes.
+        together: _,
+        triggers: _,
+        // No formula can use an old name.
+        retired: _,
+    } = old;
     let mut pairs = fields.iter().zip(&new.fields);
     // New fields come after the old ones, and the same formulas cannot use them: an old formula names
     // only old fields.
@@ -138,7 +148,10 @@ fn has_same_formulas(
 
 /// Returns `true` when both types have the same values with the same meaning. A link has the number of
 /// its target here, because the name can change.
-fn is_same_type((before, old): (&Catalog, &Type), (after, new): (&Catalog, &Type)) -> bool {
+pub(crate) fn is_same_type(
+    (before, old): (&Catalog, &Type),
+    (after, new): (&Catalog, &Type),
+) -> bool {
     let number = |catalog: &Catalog, name: &str| {
         catalog.collections.iter().find(|c| c.name == name).map(|c| c.number)
     };

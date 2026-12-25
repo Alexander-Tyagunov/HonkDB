@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::{fmt, fs, io, path::Path};
 
-use lobster_store::Error as StoreError;
+use lobster_store::{Error as StoreError, Feature};
 
 use crate::database::{CATALOG_KEY, DEFAULT_CACHE, SCHEMA_TREE, VERSION_KEY, damaged_schema};
 use crate::error::InputError;
@@ -51,6 +51,7 @@ impl Database {
             Err(error) if is_too_deep(&error) => {}
             Err(_) => return Err(damaged_schema()),
         }
+        old.check_retired(db.store.opened_with(Feature::ChangedSchema))?;
         let (mut new, refused) = without_refused(&old)?;
         if !remove {
             return Ok((refused, None));
@@ -188,6 +189,13 @@ mod tests {
         let both = vec![schedule("deep", "n > 5"), schedule("good", "n > 5")];
         db.change(move |w| w.set_schedules(both.clone())).unwrap();
 
+        // A repair keeps the list of old names.
+        db.change_alone(|w| {
+            w.rename_field("a", "n", "m")?;
+            w.rename_field("a", "m", "n").map(drop)
+        })
+        .unwrap();
+
         // What an earlier version could save. The text of a rule can be longer.
         let deep = format!("n{} > 0", " + 1".repeat(240));
         let deepest = format!("n{} > 0", " + 1".repeat(900));
@@ -244,6 +252,7 @@ mod tests {
             let a = &snapshot.catalog().collections[0];
             let names = (a.computed.len(), a.checks.len(), a.triggers.len());
             assert_eq!(names, (1, 1, 1));
+            assert_eq!((a.old_names().len(), a.old_names()[0].name.as_str()), (1, "m"));
             assert_eq!(snapshot.catalog().roles[0].name, "good");
             assert_eq!(snapshot.catalog().schedules[0].name, "good");
             assert_eq!(db.query("a", &QueryOptions::default()).unwrap().rows.len(), 1);

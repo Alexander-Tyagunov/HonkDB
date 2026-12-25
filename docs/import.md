@@ -86,6 +86,9 @@ The line `new fields` keeps the names for the next file. It never permits anothe
 have. When a role can use the collection, the command also asks about the roles each time. In the app, write the line in the recipe. The app then shows
 the fields and the roles that can read and write them, and the import starts only after you select **Add these fields**.
 
+A recipe that you saved keeps its names when somebody [renames a field](fields.md#rename-a-field-or-a-collection) in the database. The import then stops, and
+the error names the column. The command also says the new name and the step to add, such as `rename phone to mobile`.
+
 The steps run in their order:
 
 | Step | What it does |

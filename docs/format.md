@@ -55,6 +55,7 @@ would lose the last commit.
 | `roles` | which records a client can read and write |
 | `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
+| `changed_schema` | the old names of fields and collections, see [old names](#old-names) |
 
 ## Versions
 
@@ -242,6 +243,23 @@ The type of a choice field has its list: `choice [draft, "a, b", paid#7]`. A nam
 is a JSON string. The number after `#` is the number of the choice; without it, the number is the
 position in the list, from 1. A choice keeps its number when its name or its position changes.
 
+### Old names
+
+The first rename of a field or a collection sets the feature `changed_schema`, which stays for good. It is a required one, so **an older program cannot
+open the file after the first rename**. From then on, the schema has the list `retired` with the old names of collections, and each collection has a
+list `retired` with the old names of its fields. A list can be empty. An entry has these members:
+
+| Member | |
+|---|---|
+| `name` | the old name. It is only one time in a list |
+| `to` | the name of the same field or collection today. A later rename changes it |
+| `at` | the time of the rename, in microseconds from 1970-01-01 |
+
+A rename back to an old name removes the entry with this name, because the name is in use again. A collection has at most 100 entries, and a file 1,000 in
+total. A missing list in a file with the feature is damage, and so is a list in a file without it. A repair keeps the lists.
+
+A rename changes only the schema: the types of links, the unique groups and the texts of the rules. Records, indexes and trees have positions and numbers.
+
 ### Records
 
 A record is one tagged value for each field, in schema order. Tags: 0 null, 1 false, 2 true,
@@ -268,7 +286,8 @@ The history needs the feature `history`, and the schema has `history` with the n
 change is all that one caller does in one transaction. The numbers of the changes have no gaps, and
 the time never goes back. All numbers in the keys are big-endian u64.
 
-A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `records` and `schema`.
+A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `records`, `schema` and `renamed`, a list of texts
+such as `renamed customers.phone to customers.mobile`. A member without a value is missing.
 `history/<collection>` has one entry for each record that a change touched. The first byte is:
 
 | Byte | Rest |
@@ -295,6 +314,10 @@ and no key. The time is a big-endian u64, in microseconds from 1970-01-01.
 The answer is JSON after the first 40 bytes of the value: the new ids, the counts, the number of the change, and if the server
 added values. It has no value of a record. The ids are runs of the number of the collection in the catalog, the first id and the count. A purge
 of a record puts 0 in the place of its id.
+
+In a file with the feature `changed_schema`, the answer also has `collections`: the numbers of the collections whose records the client changed, each one
+time and in their order. So the rights for a repeated answer do not depend on a name. An answer from before the first rename does not have it, and a
+program then finds the collection through the old names. The member in a file without the feature is damage.
 
 An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
 one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the

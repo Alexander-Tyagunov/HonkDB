@@ -1,4 +1,4 @@
-//! Runs `lobster field add`, and an import with a column that has no field.
+//! Runs `lobster field` and `lobster collection`, and an import with a column that has no field.
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
@@ -81,6 +81,55 @@ fn a_script_must_say_yes_for_the_roles() {
     good(&dir, &[&phone[..], &["--roles-can-use"]].concat());
     // No role can use the other collection.
     good(&dir, &add(&["bills", "note", "string"]));
+}
+
+#[test]
+fn the_owner_renames_a_field_and_a_collection() {
+    let dir = shop("field-rename");
+    good(&dir, &["role", "a.lobster", "staff", "read people where name = \"Ann\""]);
+    let field = ["field", "rename", "a.lobster", "people", "name", "full_name"];
+    // Without an answer, the command only shows what would happen.
+    let text = refused(&dir, &field);
+    for part in ["the role 'staff'", "Older LobsterDB versions", "recipes", "--yes"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!good(&dir, &["describe", "a.lobster"]).contains("full_name"));
+    good(&dir, &[&field[..], &["--yes"]].concat());
+    let rename = ["collection", "rename", "a.lobster", "people", "persons", "--yes"];
+    let text = good(&dir, &rename);
+    assert!(text.contains("link fields that get the new name: 1"), "{text}");
+    let query = "bills | where person.full_name = \"Ann\" | agg count()";
+    let rows = good(&dir, &["query", "a.lobster", query]);
+    assert!(rows.contains("[[1]]"), "{rows}");
+
+    // An old name comes back only with a clear wish.
+    let old = ["field", "rename", "a.lobster", "bills", "total", "sum", "--yes"];
+    good(&dir, &old);
+    let again = add(&["bills", "total", "int"]);
+    assert!(refused(&dir, &again).contains("used before"));
+    good(&dir, &add(&["bills", "other", "int"]));
+    let other = ["field", "rename", "a.lobster", "bills", "other", "total", "--yes"];
+    assert!(refused(&dir, &other).contains("used before"));
+    let text = good(&dir, &[&other[..], &["--reuse-name"]].concat());
+    assert!(text.contains("published frame"), "{text}");
+    good(&dir, &["check", "a.lobster"]);
+}
+
+#[test]
+fn an_old_recipe_names_the_column_of_a_renamed_field() {
+    let dir = shop("field-rename-recipe");
+    good(&dir, &["field", "rename", "a.lobster", "people", "name", "full_name", "--yes"]);
+    fs::write(dir.join("a.recipe"), "into people\n").unwrap();
+    let import = ["import", "a.lobster", "people.csv", "--recipe", "a.recipe"];
+    let with_yes = [&import[..], &["--add-fields"]].concat();
+    for args in [&import[..], &with_yes] {
+        let text = refused(&dir, args);
+        assert!(text.contains("'name'") && text.contains("renamed to 'full_name'"), "{text}");
+    }
+    fs::write(dir.join("a.recipe"), "rename name to full_name\ninto people\n").unwrap();
+    good(&dir, &import);
+    let rows = good(&dir, &["query", "a.lobster", "people | agg count()"]);
+    assert!(rows.contains("[[4]]"), "{rows}");
 }
 
 #[test]

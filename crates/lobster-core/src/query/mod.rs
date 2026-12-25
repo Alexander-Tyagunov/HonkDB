@@ -38,7 +38,7 @@ pub use exec::RowSink;
 pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
 pub(crate) use lexer::{Token, tokenize};
-pub(crate) use names::{FormulaKind, Resolved};
+pub(crate) use names::{FormulaKind, Place, Resolved};
 pub use params::Params;
 pub(crate) use parser::TOO_DEEP;
 pub use parser::stages;

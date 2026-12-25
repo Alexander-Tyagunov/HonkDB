@@ -127,6 +127,9 @@ fn info(change: &ChangeInfo) -> String {
     if change.schema {
         out.push_str(r#","schema":true"#);
     }
+    if !change.renamed.is_empty() {
+        out.push_str(&format!(r#","renamed":{}"#, serde_json::json!(change.renamed)));
+    }
     out
 }
 

@@ -48,20 +48,23 @@ impl Code {
             ErrorCode::InvalidInput if error.span.is_some() => {
                 return Self("invalid_query", StatusCode::BAD_REQUEST);
             }
-            ErrorCode::NotAllowed => StatusCode::FORBIDDEN,
+            ErrorCode::NotAllowed | ErrorCode::OwnerOnly => StatusCode::FORBIDDEN,
             ErrorCode::RecordNotFound => StatusCode::NOT_FOUND,
             ErrorCode::IdExists
             | ErrorCode::NotUnique
             | ErrorCode::BrokenLink
             | ErrorCode::RecordChanged
-            | ErrorCode::RolesCanUse => StatusCode::CONFLICT,
+            | ErrorCode::RolesCanUse
+            | ErrorCode::NameRetired
+            | ErrorCode::SavedAnswerUnavailable => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed
             | ErrorCode::QueryTooLarge
             | ErrorCode::QueryTimeout
-            | ErrorCode::WriteTooLarge => StatusCode::UNPROCESSABLE_ENTITY,
+            | ErrorCode::WriteTooLarge
+            | ErrorCode::TooManyRenames => StatusCode::UNPROCESSABLE_ENTITY,
             ErrorCode::Canceled => StatusCode::REQUEST_TIMEOUT,
-            // With InvalidInput, InvalidValue and UnknownName.
+            // With InvalidInput, InvalidValue, UnknownName and SameName.
             _ => StatusCode::BAD_REQUEST,
         };
         Self(error.code.name(), status)

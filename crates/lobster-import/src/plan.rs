@@ -88,7 +88,7 @@ impl Plan {
             writer.create_collection(&self.into, self.fields().cloned().collect())?;
         }
         let collection = writer.catalog().collection(&self.into)?.clone();
-        let columns = self.columns(&collection)?;
+        let columns = self.columns(source, &collection)?;
         let mut update = match &mut update {
             Some((name, known)) if name != ID => Some((Some(collection.field(name)?), known)),
             Some((_, known)) => Some((None, known)),
@@ -154,13 +154,23 @@ impl Plan {
     }
 
     /// The columns that the import uses, with the position of the field. `None` is the id.
-    fn columns(&self, collection: &Collection) -> Result<Vec<(usize, Option<usize>)>> {
+    fn columns(
+        &self,
+        source: &Source,
+        collection: &Collection,
+    ) -> Result<Vec<(usize, Option<usize>)>> {
         let mut columns = Vec::new();
         for (i, target) in self.targets.iter().enumerate() {
             match target {
                 Target::Skip => {}
                 Target::Id => columns.push((i, None)),
-                Target::Field(field) => columns.push((i, Some(collection.field(&field.name)?))),
+                Target::Field(field) => {
+                    let known = collection.field(&field.name).map_err(|mut error| {
+                        error.message = format!("column '{}': {}", source.names[i], error.message);
+                        error
+                    })?;
+                    columns.push((i, Some(known)));
+                }
             }
         }
         Ok(columns)

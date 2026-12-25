@@ -92,6 +92,25 @@ server](server.md#tokens) those of roles.
 lobster field add shop.lobster customers country string --fill DE --default DE --required
 ```
 
+## Rename a field or a collection
+
+| Command | Effect |
+| --- | --- |
+| `lobster field rename DB COLLECTION FIELD TO` | gives a field [another name](fields.md#rename-a-field-or-a-collection) |
+| `lobster collection rename DB COLLECTION TO` | gives a collection another name |
+
+The command tries the rename first. It shows the rules that change and what keeps the old name, and then asks. After the first rename in a file, older
+versions cannot open it, so make a backup before it.
+
+| Option | Effect |
+| --- | --- |
+| `--yes` | does not ask. It is for scripts |
+| `--reuse-name` | permits a new name that something else had before. A program that still uses this name then gets the wrong data |
+
+```text
+lobster field rename shop.lobster customers email mail
+```
+
 ## Large changes of the schema
 
 | Command | Effect |

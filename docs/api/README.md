@@ -92,7 +92,7 @@ connection. For a write without an `Idempotency-Key`, it reports that the result
 **A write with an `Idempotency-Key`** is the exception. An SDK can send it again on a new connection, with the same key, exactly the same bytes and a new
 value of `Lobster-Request-Check`, before the [time of the key](#the-key-for-a-safe-write) ends. It MUST NOT do this when `idempotency` in `/v1/info` is `null` or missing, which is so for
 a database with the first file format. The answer to the repeated write then counts, when its value is right: a 200 means that the write is saved one time.
-An error [tells only about the second try](#the-key-for-a-safe-write), so without a 200 the result stays unknown.
+`409 saved_answer_unavailable` also means that it is saved. Each other error [tells only about the second try](#the-key-for-a-safe-write), so the result stays unknown.
 
 ## Tokens
 
@@ -119,7 +119,7 @@ An error [tells only about the second try](#the-key-for-a-safe-write), so withou
   - `schema` and `update` need `read`, because their answers and errors show data. The command refuses a token without it, and names what is missing.
   - `insert` and `delete` work without `read`. But each dry run needs `read`, and so does each `expected`.
   - `schema` is for collections, fields, indexes, rules, checks, computed fields, choices, numbers, currencies and the time zone. `set_choices` with `replace`
-    and `add_fields` with `fill` change records, so they also need `update`.
+    and `add_fields` with `fill` change records, so they also need `update`. `rename_field` and `rename_collection` need `schema` and `read`.
   - When it is built, `/v1/info`, `/mcp` and the web app give the same rule.
   - `undo` can insert, change and delete records, so it needs all three: `insert`, `update` and `delete`.
   - `--can` is only for the role `write`. So `purge` and all other operations of `admin` are never possible with it.
@@ -174,16 +174,16 @@ program asked for it.
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter. `invalid_value`: a value does not fit its field or its type |
+| 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter. `invalid_value`: a value does not fit its field or its type. `same_name` (draft): the new name is the name of today |
 | 401 | `unauthorized` |
-| 403 | `forbidden`: the role of the token does not permit this route, or the request has an `Origin`. `not_allowed`: the engine refuses this operation for this client |
+| 403 | `forbidden`: the role of the token does not permit this route, or the request has an `Origin`. `not_allowed`: the engine refuses this operation for this client. `owner_only` (draft): only an `admin` can do this [rename](#rename-a-field-or-a-collection) or send `reuse_names` |
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `roles_can_use` (draft) |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
-| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large` |
+| 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large`; `too_many_renames` (draft) |
 | 429 | `rate_limited`, with `Retry-After` |
 | 500 | `internal`. The log of the server has the reason under the request ID. When a damaged file stops a `/v1/write` of an `admin`, `message` also has the reason, and starts with `nothing was changed or purged` |
 | 503 | `busy`, with `Retry-After` |
@@ -221,7 +221,7 @@ The same types and texts are in results, writes, defaults, dry runs, the history
 - The fields of a collection can change. Fields can be added, renamed and removed, and collections too. `types` is right for the values of the same
   answer, and a client MUST NOT use it for another answer. A client MUST accept a field that it does not know. Within the life of a field, its values
   never change from one kind to another, and amounts never get another currency. A `decimal` field can become `money`, and then its old values are
-  shown as `money` too. Today a server can only add fields: `schema_changes` in `/v1/info` names the operations that it has.
+  shown as `money` too. Today a server can add fields and rename fields and collections: `schema_changes` in `/v1/info` names the operations that it has.
 - An `id` of a record is a string in each answer: in `rows`, `inserted_ids`, `defaults` and the history. A request can
   use a string or a number.
 - Counts and numbers of the server itself are JSON numbers: `change`, `rows`, `records`, `more`, `size`. They are
@@ -423,7 +423,8 @@ Lobster-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4
 - The field and schema docs describe all operations that change the schema, and [server.md](../server.md#requests) the others.
 
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
-1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above.
+1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above. A change with a
+[rename](#rename-a-field-or-a-collection) also has `renamed`, a list of texts such as `"renamed customers.phone to customers.mobile"`. (Draft)
 
 ### A change only when the record is still the same
 
@@ -473,16 +474,15 @@ An `update` or a `delete` can have `expected`: the values that the client read b
 - The values count for the [limits](#limits) of a request. A name can be in `expected` only once.
 - A dry run compares too, and can answer `409 record_changed`. It needs the same rights as the write. It does not look up, store or use up a key.
 - With an [`Idempotency-Key`](#the-key-for-a-safe-write), the server looks up the key before it compares. When the first try was saved, a repeated request gets the stored
-  answer, also when the record changed since then. Before that, the server checks the token and its rights again, also the right to
-  the operation, and to read the collection and the fields in `expected`. It does not look for the record again, because the write itself can have
-  deleted or hidden it. When a right is missing now, the client does not get the stored answer, and the error does not tell that a key exists.
+  answer, also when the record changed since then. Before that, the server checks the token and its rights again. It does not look for the record
+  again, because the write itself can have deleted or hidden it. When a right is missing now, the answer is `409 saved_answer_unavailable`.
 - The server never stores a `409 record_changed`. The same request with the same key after a `409` is a new try, and it can succeed later.
 
 An SDK MUST NOT send the write again on its own after `record_changed`. The program reads the record again and decides.
 
 ### New fields in a collection
 
-**This part is a draft.** A server that has it says so with `"schema_changes": ["add_fields"]` in `/v1/info`. The operation `add_fields` works in
+**This part is a draft.** A server that has it says so with `"add_fields"` in the list `schema_changes` of `/v1/info`. The operation `add_fields` works in
 `/v1/write` and in the tool `write` of the MCP server. `/v1/load` refuses it.
 
 ```json
@@ -531,7 +531,49 @@ An undo can need more memory than the write did. Then it is `422 write_too_large
 their order: run `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also the file `.before-upgrade`. A
 repeated answer has it too, and a dry run does not. An SDK MUST give it to the program, and MUST NOT compare its text.
 
-A repeated answer to the same `Idempotency-Key` has none of `added_fields`, `second_links` and `schema_kept`.
+A repeated answer to the same `Idempotency-Key` has none of `added_fields`, `second_links`, `schema_kept` and `renamed`.
+
+### Rename a field or a collection
+
+**This part is a draft.** A server that has it says so with `"rename_field"` and `"rename_collection"` in the list `schema_changes` of `/v1/info`. Both
+operations work in `/v1/write` and in the tool `write` of the MCP server. `/v1/load` refuses them.
+
+```json
+{"dry_run": true, "changes": [
+  {"op": "rename_field", "collection": "customers", "field": "phone", "to": "mobile"},
+  {"op": "rename_collection", "collection": "customers", "to": "clients"}
+]}
+```
+
+```json
+{"committed": false, "dry_run": true, "renamed": [
+  {"collection": "customers", "field": "phone", "to": "mobile", "rules_changed": 1, "links_changed": 0, "rules": ["the role 'sales'"]},
+  {"collection": "customers", "field": null, "to": "clients", "rules_changed": 1, "links_changed": 2, "rules": ["the role 'sales'"]}
+], "outside": "names outside the database do not change: ...", "older_versions": "this is the first rename in the file. ...",
+ "types": {}, "records": [], "more": 0}
+```
+
+- `field` can be a stored or a computed field. `to` follows the rules for a new name. The name of today is `400 same_name`.
+- The renames run in the order of the request, and a later change uses the new name. They are one transaction with the other changes.
+- No record changes. The server writes the new name into links, unique groups and saved rules. When a rule would then mean something else or be too
+  long, the request is an error and nothing is saved.
+- `rules_changed` counts the rules and unique groups with a new text, and `links_changed` the link fields. Only an `admin` gets `rules` with their names.
+- These texts are only in a dry run. `outside` says what keeps the old name. `older_versions` is there when this is the first rename in the file:
+  older versions of LobsterDB cannot open the file afterwards. An `admin` who sends `reuse_names` also gets `reuse_risk`. An SDK MUST NOT compare the texts.
+- The free `message` of a check keeps the old name.
+
+**Rights.** It needs the role `write`. When the rename changes a role, a trigger or a scheduled action, a token without `admin` gets `403 owner_only`, and
+the message says only "a saved rule". A token with a [role of the database](#what-a-client-cannot-see) gets `403 not_allowed`, the same for a name that
+does not exist.
+
+**Old names.** The file keeps each old name. Another field or collection that gets such a name is `409 name_retired`. This is also so in `add_fields`,
+`create_collection`, `set_computed` and the `create` of a load. A field or a collection can always have its own old name again.
+
+- All these operations take `"reuse_names": ["phone"]`, which permits these names. Only an `admin` can send it, and others get `403 owner_only`. A
+  program that still uses the old name would read and write other data. So an SDK MUST NOT add it on its own.
+- A collection keeps 100 old names of its fields, and a file 1,000 in total. After that, a rename is `422 too_many_renames`.
+
+**After a rename**, a request with the old name is `400 unknown_name`, also a query with `as of`. There is no undo of a rename: send a second one.
 
 ## When to send a request again
 
@@ -540,7 +582,8 @@ This table is only for an answer that has the header `Lobster-Api-Version` **and
 | Answer | Did a write save something? |
 | --- | --- |
 | 200 | yes |
-| each 4xx, 507 | no |
+| 409 with the code `saved_answer_unavailable` | **yes**, the first try did. An SDK reports "saved, answer unavailable", and never "not saved" |
+| each other 4xx, 507 | no |
 | 503 | **no, never** |
 | 500 | perhaps |
 
@@ -568,8 +611,9 @@ write. It is `null` for a database that has the first file format.
   that somebody uses it.
 - Only a write that was saved uses its key. An error does not, and a dry run does not look for the key and does not store it.
 - Of two requests with the same key at the same time, one writes. The other one waits for it and gets its answer.
-- Before the server repeats an answer, it checks the token and its right to each collection and field of the request again. When one of these rights is gone, the client gets the
-  error of a new write, and not the old answer. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
+- Before the server repeats an answer, it checks the token again, and its right to the operations and to write to the collections that the first try changed. It knows them
+  by their numbers, so a [rename](#rename-a-field-or-a-collection) in between changes nothing. When one of these rights is gone, the answer is `409 saved_answer_unavailable`: the write is saved, and
+  the client MUST NOT send it with a new key. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
   role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
 - `"0"` in `inserted_ids` means "no id": the answer does not tell it. An SDK MUST NOT give it to the program as an id. It gives "no id" at this position, for example
   `null`, and the other ids keep their positions. See [the id 0](#the-id-0).
@@ -584,7 +628,7 @@ write. It is `null` for a database that has the first file format.
 - A database that somebody restored from a backup does not have the keys after that backup. So a repeated write can then be saved again.
 
 **An error of a second try tells only about the second try.** The first one can be saved. For example, the token can end between the two, and then the second
-try gets a `401`. When the first try had no clear answer and no later one is a 200, the result is unknown, and an SDK MUST report that.
+try gets a `401`. When the first try had no clear answer and no later one is a 200 or a `409 saved_answer_unavailable`, the result is unknown, and an SDK MUST report that.
 
 After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, which is a defect in the program.
 
@@ -705,7 +749,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 ```json
 {"name": "lobsterdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "schema_changes": ["add_fields"],
+ "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "schema_changes": ["add_fields", "rename_field", "rename_collection"],
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "write_work_bytes": 134217728, "file_bytes": 26214400, "load_bytes": 14680064,
             "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}

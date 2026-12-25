@@ -81,6 +81,7 @@ impl Writer<'_> {
         // The caller can send the fields of an old file again, and their names are not new.
         for field in computed.iter().filter(|new| old.iter().all(|old| old.name != new.name)) {
             validate_new_name(&field.name)?;
+            self.check_not_retired(Some(c), &field.name, None)?;
         }
         let new = Collection { computed, ..self.catalog.collections[c].clone() };
         new.validate()?;

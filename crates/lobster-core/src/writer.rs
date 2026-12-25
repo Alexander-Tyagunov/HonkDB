@@ -129,6 +129,10 @@ impl<'s> Writer<'s> {
                 exact.map_err(|error| error.context(format!("field '{}'", cut(&field.name))))?;
             }
         }
+        // A name that is there now gets the error of `add`.
+        if self.catalog.position(name).is_err() {
+            self.check_not_retired(None, name, None)?;
+        }
         self.catalog.add(name, fields)?;
         self.change_schema();
         self.use_rules(self.catalog.collections.len() - 1)
@@ -181,6 +185,7 @@ impl<'s> Writer<'s> {
         is_checked: &[bool],
     ) -> Result<u64> {
         let c = self.writable(collection)?;
+        self.note_touched(c);
         if id.is_some() {
             self.refuse_id()?;
         }
@@ -261,6 +266,7 @@ impl<'s> Writer<'s> {
         is_checked: bool,
     ) -> Result<()> {
         let c = self.writable(collection)?;
+        self.note_touched(c);
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
         let mut new = old.clone();
@@ -300,6 +306,7 @@ impl<'s> Writer<'s> {
     /// Removes a record. The commit fails if another record still links to it.
     pub fn delete(&mut self, collection: &str, id: u64) -> Result<()> {
         let c = self.writable(collection)?;
+        self.note_touched(c);
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
         numbers::check_delete(&self.catalog.collections[c], id, &old)?;

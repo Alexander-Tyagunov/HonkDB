@@ -11,6 +11,7 @@ number. No step here deletes data.
 | `No such file or directory` | there is no file with this name | look at the path. `lobster new` makes a new one |
 | `failed to fill whole buffer`, or `the file is damaged or is not a database` | the file is not a database, is not complete, or is damaged | see [A damaged file](#a-damaged-file) |
 | `file format version ... is not supported`, or `the file uses '...'` | a newer version wrote the file | install that version, or use the backup from before, see [Before you use a newer version](backup.md#before-you-use-a-newer-version) |
+| `the file uses 'changed_schema'` | somebody renamed a field or a collection with a newer version | install that version. The old one cannot read this file any more |
 | `the file has an old format without '...'` | an older version wrote the file | `lobster upgrade` writes it again, and keeps the old one |
 | `the database is encrypted, give its password or key` | the command has no key | add `--key-file` or `--password-file`, see [Encryption](encryption.md) |
 | `this is not the password or the key of the database, or somebody changed the file` | the key is wrong, or the file is not as LobsterDB wrote it | look for the correct key. Then try the last copy |
@@ -57,7 +58,8 @@ An import saves everything or nothing, so correct the reason and start it again.
 | --- | --- | --- |
 | `the file has several tabs` | `--into` takes one tab | add `--tab`, or import without `--into` to get a recipe for all tabs |
 | `the column '...' has no field`, or `unknown field in ...` | the file has a column that the collection does not have | correct the name of the column, remove it with the step `drop`, or add it with the line `new fields` in the recipe |
-| `nobody can answer the question here` | a script cannot say yes to a new field | read the text above the message, then use the option that it names |
+| `the field was renamed to '...'` | the recipe has a name from before a rename | change the recipe, or add the step that the message shows |
+| `nobody can answer the question here` | a script cannot say yes to a new field or a rename | read the text above the message, then use the option that it names |
 | `... is not a valid decimal`, or another type | a cell does not fit | correct the cell, or add `or empty` to the step, as the message says |
 | `--choice works only for a new collection` | the collection exists | leave out `--choice` |
 
@@ -98,8 +100,13 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 When a connection breaks before the answer to a write, the server can have saved it. See
 [A write without an answer](parallel-use.md#a-write-without-an-answer).
 
+A [rename](fields.md#rename-a-field-or-a-collection) can also give `400 same_name`, when the name is the same already, `403 owner_only`, when only the owner can do
+this rename, and `422 too_many_renames`, when the list of old names is full.
+
 | Code with status 409 | What to do |
 | --- | --- |
+| `name_retired` | a field or a collection had this name before a rename. Use another name, or see [Names that were used before](fields.md#names-that-were-used-before) |
+| `saved_answer_unavailable` | the first try of this write is saved, but the token has no right to its answer any more. Do not send the write again with a new key |
 | `record_changed` | another client changed the record after you read it. Read it again and decide |
 | `roles_can_use` | a role can use the collection, and so also its new field. Look at a dry run, then see [Change a collection](fields.md#change-a-collection) |
 | `key_reused` | the same `Idempotency-Key` came with another request, and this one was not saved. Make a new random key for each write |

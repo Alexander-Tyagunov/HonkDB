@@ -4,6 +4,8 @@
 mod added;
 #[path = "changes/exact.rs"]
 pub mod exact;
+#[path = "changes/renamed.rs"]
+mod renamed;
 #[path = "changes/repeat.rs"]
 mod repeat;
 #[cfg(test)]
@@ -28,6 +30,7 @@ use serde_json::{Map, Value as Json};
 use super::history::{Lines, difference};
 use super::values::{self, Encoder, Form, quoted};
 use added::Added;
+use renamed::Renames;
 #[allow(unused_imports, reason = "the fuzz target does not use it")]
 pub use repeat::{Once, find};
 
@@ -95,6 +98,9 @@ pub enum Change {
         computed: Vec<Computed>,
         #[serde(default)]
         unique_together: Vec<Vec<String>>,
+        /// Old names that the owner permits again.
+        #[serde(default)]
+        reuse_names: Vec<String>,
     },
     /// Adds fields at the end of a collection that exists.
     AddFields {
@@ -106,6 +112,23 @@ pub enum Change {
         /// The yes of the person: each role that can use the collection can use the fields too.
         #[serde(default)]
         roles_can_use: bool,
+        #[serde(default)]
+        reuse_names: Vec<String>,
+    },
+    /// Gives a stored or a computed field another name.
+    RenameField {
+        collection: String,
+        field: String,
+        to: String,
+        #[serde(default)]
+        reuse_names: Vec<String>,
+    },
+    /// Gives a collection another name.
+    RenameCollection {
+        collection: String,
+        to: String,
+        #[serde(default)]
+        reuse_names: Vec<String>,
     },
     CreateIndex {
         collection: String,
@@ -127,6 +150,8 @@ pub enum Change {
     SetComputed {
         collection: String,
         computed: Vec<Computed>,
+        #[serde(default)]
+        reuse_names: Vec<String>,
     },
     /// Replaces all groups of fields that are unique together.
     SetUniqueTogether {
@@ -248,6 +273,9 @@ pub struct Saved {
     triggers: Vec<TriggerRun>,
     /// The new fields of collections that were there before.
     added: Vec<Added>,
+    renames: Renames,
+    /// The answer can have the names of rules.
+    is_for_owner: bool,
     /// An undo took back only the records of a change that also changed the schema.
     keeps_schema: bool,
 }
@@ -367,10 +395,11 @@ impl Saved {
         if !self.triggers.is_empty() && !has_role {
             json.push_str(&format!(r#","triggers":{}"#, runs_json(&self.triggers, form)));
         }
-        let added = added::members(&self.added, false, false);
-        if let Some(added) = added.strip_suffix(',') {
+        let members = added::members(&self.added, false, false)
+            + &self.renames.members(false, self.is_for_owner);
+        if let Some(members) = members.strip_suffix(',') {
             json.push(',');
-            json.push_str(added);
+            json.push_str(members);
         }
         if self.keeps_schema {
             json.push(',');
@@ -414,6 +443,22 @@ impl Saved {
 impl Change {
     pub fn is_for_records(&self) -> bool {
         matches!(self, Self::Insert { .. } | Self::Update { .. } | Self::Delete { .. })
+    }
+
+    fn is_rename(&self) -> bool {
+        matches!(self, Self::RenameField { .. } | Self::RenameCollection { .. })
+    }
+
+    /// The old names that this change can use again. See [`Writer::reuse_names`].
+    fn reuse_names(&self) -> &[String] {
+        match self {
+            Self::CreateCollection { reuse_names, .. }
+            | Self::AddFields { reuse_names, .. }
+            | Self::SetComputed { reuse_names, .. }
+            | Self::RenameField { reuse_names, .. }
+            | Self::RenameCollection { reuse_names, .. } => reuse_names,
+            _ => &[],
+        }
     }
 
     pub fn has_expected(&self) -> bool {
@@ -615,19 +660,23 @@ impl Changes {
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
             };
-            let mut touched = saved.records;
-            for (collection, ids) in saved.triggers.iter().flat_map(|run| &run.changed) {
-                touched.extend(ids.iter().map(|id| (collection.clone(), *id)));
-            }
+            let of_triggers = saved.triggers.iter().flat_map(|run| &run.changed);
+            let of_triggers = of_triggers
+                .flat_map(|(name, ids)| ids.iter().map(move |id| (name.clone(), *id)));
+            let touched: Vec<_> = saved.records.iter().cloned().chain(of_triggers).collect();
             let mut seen = HashSet::new();
             let mut lines = Lines::within(form.max);
             let mut encoder = Encoder::new(writer.catalog(), form);
             for (collection, id) in touched.iter().filter(|record| seen.insert(*record)) {
                 // An undo can touch very many records.
                 writer.check_stop()?;
-                // A new collection has no earlier state.
-                let is_old = before.catalog().collection(collection).is_ok();
-                let old = if is_old { before.full_record(collection, *id)? } else { None };
+                // A new collection has no earlier state, and a renamed one had another name.
+                let old = match before.catalog().same_collection(writer.catalog(), collection) {
+                    Some(same) => before
+                        .full_record(&same.name, *id)?
+                        .map(|record| saved.renames.with_new_names(&same.name, record)),
+                    None => None,
+                };
                 let mut new = writer.full_record(collection, *id)?;
                 if old.is_none() && new.is_none() {
                     continue;
@@ -649,12 +698,13 @@ impl Changes {
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             let types = encoder.types();
-            let mut added = added::members(&saved.added, true, author.is_owner);
+            let mut schema = added::members(&saved.added, true, author.is_owner)
+                + &saved.renames.members(true, author.is_owner);
             if saved.keeps_schema {
-                added.push_str(SCHEMA_KEPT);
-                added.push(',');
+                schema.push_str(SCHEMA_KEPT);
+                schema.push(',');
             }
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{added}{records}"#))
+            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{schema}{records}"#))
         })
     }
 
@@ -666,8 +716,15 @@ impl Changes {
     fn run_all(&self, mut run: Run<'_>, writer: &mut Writer<'_>) -> Result<Saved> {
         // First the rights and the formats for all of them. The result comes later, because
         // earlier changes of this request can change the same record.
+        let mut has_new_names = false;
         for (i, change) in self.changes.iter().enumerate() {
-            run.check(writer, i, change)?;
+            // The names after a rename do not exist yet. Then the change itself compares the values.
+            if has_new_names {
+                run.check_form(writer, i, change)?;
+            } else {
+                run.check(writer, i, change)?;
+            }
+            has_new_names |= change.is_rename();
         }
         let parts = OnceCell::new();
         let part = |i: usize| {
@@ -733,6 +790,12 @@ impl<'a> Run<'a> {
 
     /// Looks at the right to compare the record with earlier values, and at these values.
     pub fn check(&self, writer: &Writer<'_>, i: usize, change: &Change) -> Result<()> {
+        self.check_form(writer, i, change)?;
+        change.is_current(writer).map(drop).map_err(|error| at(error, i))
+    }
+
+    /// Looks at the parts of a change that need no record.
+    fn check_form(&self, writer: &Writer<'_>, i: usize, change: &Change) -> Result<()> {
         let is_load = self.saved.only_counts;
         if !is_load && matches!(change, Change::Insert { label: Some(_), .. }) {
             return Err(at(InputError::new("ref works only in /v1/load").into(), i));
@@ -742,8 +805,7 @@ impl<'a> Run<'a> {
             let error = "expected works only in /v1/write and in the MCP tool write";
             return Err(at(InputError::new(error).into(), i));
         }
-        let work = writer.check_work();
-        work.and_then(|()| change.is_current(writer)).map(drop).map_err(|error| at(error, i))
+        writer.check_work().map_err(|error| at(error, i))
     }
 
     /// Looks at the right to do a change that does not run any more, because an earlier one has old
@@ -775,20 +837,35 @@ impl<'a> Run<'a> {
         let mut new = None;
         let Self { author, saved, is_dry, .. } = self;
         let is_current = change.is_current(writer).map_err(|error| at(error, i))?;
-        let allowed = change.check_client(author, *is_dry);
+        // Without names, this forgets the ones of the change before.
+        let names = change.reuse_names();
+        let allowed =
+            change.check_client(author, *is_dry).and_then(|()| writer.reuse_names(names));
+        saved.renames.has_reused |= !names.is_empty();
         let result = match change {
             _ if allowed.is_err() => allowed,
-            Change::CreateCollection { collection, fields, checks, computed, unique_together } => {
-                writer
-                    .create_collection(collection, fields.clone())
-                    .and_then(|()| writer.set_computed(collection, computed.clone()))
-                    .and_then(|()| writer.set_checks(collection, checks.clone()))
-                    .and_then(|()| writer.set_unique_together(collection, unique_together.clone()))
+            Change::CreateCollection {
+                collection,
+                fields,
+                checks,
+                computed,
+                unique_together,
+                ..
+            } => writer
+                .create_collection(collection, fields.clone())
+                .and_then(|()| writer.set_computed(collection, computed.clone()))
+                .and_then(|()| writer.set_checks(collection, checks.clone()))
+                .and_then(|()| writer.set_unique_together(collection, unique_together.clone())),
+            Change::RenameField { collection, field, to, .. } => {
+                writer.rename_field(collection, field, to).map(|renamed| saved.rename(renamed))
+            }
+            Change::RenameCollection { collection, to, .. } => {
+                writer.rename_collection(collection, to).map(|renamed| saved.rename(renamed))
             }
             Change::SetUniqueTogether { collection, unique_together } => {
                 writer.set_unique_together(collection, unique_together.clone())
             }
-            Change::SetComputed { collection, computed } => {
+            Change::SetComputed { collection, computed, .. } => {
                 writer.set_computed(collection, computed.clone())
             }
             Change::SetChecks { collection, checks } => {
@@ -804,7 +881,7 @@ impl<'a> Run<'a> {
             Change::SetTriggers { collection, triggers } => {
                 writer.set_triggers(collection, triggers.clone())
             }
-            Change::AddFields { collection, fields, fill, roles_can_use } => writer
+            Change::AddFields { collection, fields, fill, roles_can_use, .. } => writer
                 .add_fields(collection, fields.clone(), fill)
                 .map(|fields| saved.added.push(Added::new(i, fields, *roles_can_use))),
             Change::CreateIndex { collection, field } => writer.create_index(collection, field),
@@ -879,6 +956,7 @@ impl<'a> Run<'a> {
             saved.triggers = writer.trigger_runs().to_vec();
         }
         saved.answer.change = writer.change_number()?;
+        saved.is_for_owner = author.is_owner;
         Ok(saved)
     }
 }
