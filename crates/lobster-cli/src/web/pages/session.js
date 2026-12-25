@@ -40,6 +40,8 @@ let used = null;
 /** When the person signed in. */
 let started = null;
 let checking = null;
+/** What leaves the page only after a yes of the server, such as the file of an export. */
+const waiting = new Set();
 let isCovered = false;
 /** When a person last pressed a key or a button in this page. */
 let touched = null;
@@ -99,6 +101,7 @@ function lose(wasWrite, isRefused) {
     proof = "";
     dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
     if (isOut) drop();
+    waiting.forEach((one) => one.fail(new Failure(0)));
   }
   return new Failure(0);
 }
@@ -322,7 +325,45 @@ function check() {
   }
   const mine = { asked: clocks(), stop: new AbortController() };
   checking = mine;
-  look(mine).finally(() => checking === mine && (checking = null));
+  look(mine).finally(() => {
+    if (checking === mine) checking = null;
+    // This question went out before something started to wait. A failed one covers the page, so this ends.
+    if (waiting.size && !isCovered && !isLost) check();
+  });
+}
+
+/**
+ * Runs `work` in the moment when the server says yes to a question from after this call, on a page without
+ * a cover. Use it before data leaves the page: the page can still be unaware that its session is over.
+ * Behind a cover, it waits. It throws, and never runs `work`, when the data leaves the page first.
+ */
+export function whenConfirmed(work, signal) {
+  const session = current.signal;
+  return new Promise((done, fail) => {
+    const stop = (error) => {
+      waiting.delete(one);
+      fail(error);
+    };
+    const one = {
+      from: clocks(),
+      fail: stop,
+      run() {
+        waiting.delete(one);
+        try {
+          done(work());
+        } catch (error) {
+          fail(error);
+        }
+      },
+    };
+    if (isLost || !known) return stop(new Failure(0));
+    if (signal.aborted) return stop(signal.reason);
+    waiting.add(one);
+    session.addEventListener("abort", () => stop(new Failure(401)), { once: true });
+    signal.addEventListener("abort", () => stop(signal.reason), { once: true });
+    if (isOver()) drop();
+    else check();
+  });
 }
 
 async function look({ asked, stop }) {
@@ -346,6 +387,8 @@ async function look({ asked, stop }) {
   confirm(asked);
   tabs.postMessage({ alive: asked[1], session: own });
   if (isCovered && isSeen()) uncover();
+  if (isCovered) return;
+  for (const one of [...waiting]) if (asked[0] >= one.from[0]) one.run();
 }
 
 /**

@@ -18,7 +18,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the levels of an expression (100), the operators (1000), the stages (100), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
-| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. In Excel, all texts have the type text. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
+| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
@@ -139,6 +139,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   it, and the check stops before a change goes to the server.
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
+- **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived. Behind a
+  cover, the file waits, and it goes away with the data of the page.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
@@ -176,7 +178,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   there until the session ends. A sign-out ends it at once.
 - A browser does not say why a connection failed. When something on the port ends a connection within one second, the page
   takes this for a stopped server, and its data stays readable until the person leaves the tab or the session time is over.
-- A download that started before the end of its session continues.
+- The browser completes a download that it got before the end of its session. The server looks at the account and its token
+  at most every 5 seconds, so an export can still pass in the first 5 seconds after somebody removed the account.
 - On systems other than macOS and Linux, only the time of day counts a sleep of the computer.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
@@ -204,6 +207,7 @@ A client with a role can still learn this:
 
 - The names of all fields in its collections, and the names of the collections that they link to.
 - The `id` of a hidden record that one of its own records links to. All other fields of that record stay hidden.
+  With this `id`, it can see which of its records link to the same hidden record, and count them.
 - That a hidden record exists: a value of a `unique` field is taken, a hidden record links to a record
   that the client wants to delete, or a trigger stops a change.
 - About how many records a collection has or had, from the `id` of the first record that it makes: a new one gets

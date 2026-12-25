@@ -131,6 +131,9 @@ token, and gives the same answer for each reason. The question does not count as
   of the session, so a page that loaded again also knows the 12 hours.
 - The message at an end names the open edits in two groups. "Not saved" is for an edit that never went out, or that the
   server refused. "Perhaps saved" is for a change without a clear answer, because the answer does not reach the page any more.
+- When the file of an export has arrived, the page asks one more time, and gives the file to the browser only after a yes to
+  this question and without a cover. Until then, the file has no address. When the data leaves the page first, the file goes
+  too, and the message names it under "Not exported".
 
 After the end by time, the page keeps the place of the person for the next sign-in: the name of the screen and the
 collection, and the text of the filter or query. No page shows it. It is for one account, and not for one name. `/api/me` gives

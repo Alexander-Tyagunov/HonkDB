@@ -116,9 +116,14 @@ collections before you import the file another time.
 Select the arrow next to the filter, or **Export** below a query. The formats are Excel, CSV and JSON. Steps can change the
 data in the file, and not your records. When your last password is older than 15 minutes, the page asks for it again.
 
-For a spreadsheet, use the Excel format: it marks each text as text. In a CSV file, only the start of a text is protected
-from running as a formula. When you open a CSV file in a spreadsheet, make sure that the separator is the comma. With
-another separator, such as the semicolon, a part in the middle of a text can become a cell of its own.
+Before the browser gets the file, the page asks the server if your session is still good. When you look at another tab at
+that moment, the file waits until you come back. If the session ends first, the page throws the file away and says so. Sign
+in, and export it again.
+
+For a spreadsheet, and always for data from other people, use the Excel format: it marks each text as text. In a CSV file,
+only the start of a text is protected from running as a formula. When you open a CSV file in a spreadsheet, make sure
+that the separator is the comma. With a semicolon or a tab as the separator, a part in the middle of a text can become a cell
+of its own. The quotes around such a text prevent this only in the first column.
 
 ## What a session can do
 
@@ -126,7 +131,7 @@ A session ends after 30 minutes without a request and after 12 hours. The time d
 new password ends all sessions of the person and replaces the token for the server. Select **Change password** at the side
 to change it.
 
-After a session ends, the server answers no request of it. A download that started before the end continues.
+After a session ends, the server answers no request of it. The browser completes a download that it already has.
 
 **The page hides its data when you leave the tab.** When you come back, it asks the server, and shows the data again after
 the server confirms your session. Unsaved text stays behind the cover during this time.
@@ -188,7 +193,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,owners,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,owners,records,edit,files,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an
