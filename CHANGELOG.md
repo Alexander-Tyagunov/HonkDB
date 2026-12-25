@@ -65,6 +65,8 @@ New in LobsterQuery:
 
 Corrected:
 
+- A program that closes a database can open it again at once, also while it starts another program. Before, it sometimes got the error "the database is
+  open in another process".
 - An import with `update by` in the command and the app refuses an empty cell that would remove the file of a record. Before, it removed the file without
   a warning. A cell with a file still replaces the earlier one.
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`

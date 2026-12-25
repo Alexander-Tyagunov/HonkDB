@@ -64,8 +64,42 @@ impl Storage for File {
     }
 }
 
+/// The file of a database, with its lock.
+///
+/// A program that the process starts at this moment has a copy of the open file for a short time, and
+/// that copy would keep the lock after the close. So the end of this value gives the lock back first.
+///
+/// Nothing in the engine may use the file after that, or two programs could write. So this type gives no
+/// second handle to the file: all users of a store share this one value, and the last one ends it.
+pub(crate) struct LockedFile(File);
+
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        // After an error, the close gives the lock back.
+        let _ = self.0.unlock();
+    }
+}
+
+impl Storage for LockedFile {
+    fn size(&self) -> io::Result<u64> {
+        self.0.size()
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        self.0.read_at(buf, offset)
+    }
+
+    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
+        self.0.write_at(buf, offset)
+    }
+
+    fn sync(&self) -> io::Result<()> {
+        self.0.sync()
+    }
+}
+
 /// Opens the file and takes the exclusive lock. With `create`, the file must not exist.
-pub(crate) fn open(path: &Path, create: bool) -> Result<File> {
+pub(crate) fn open(path: &Path, create: bool) -> Result<LockedFile> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(create);
     // Other users of the computer must not read a new database.
@@ -73,7 +107,7 @@ pub(crate) fn open(path: &Path, create: bool) -> Result<File> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(path)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(LockedFile(file)),
         Err(TryLockError::WouldBlock) => Err(Error::Locked),
         Err(TryLockError::Error(e)) => Err(e.into()),
     }
@@ -177,3 +211,6 @@ fn write_at(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
