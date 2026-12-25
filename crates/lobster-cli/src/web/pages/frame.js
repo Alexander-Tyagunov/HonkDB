@@ -2,7 +2,7 @@
 // page publishes nothing. It downloads a file with the settings, and shows the command with which the
 // owner checks and publishes it. The command checks each value again.
 
-import { download } from "./export.js";
+import { giveFile } from "./export.js";
 import { button, make, makeProblem, showError } from "./ui.js";
 
 const FORMAT = 1;
@@ -18,8 +18,8 @@ const REFRESH = [
 const OF_POINTS = "Each point is one record, so readers see single records.";
 const OF_VALUES = "Each lowest or highest value is from one record, so readers see values of single records.";
 
-/** The form. `job` has `of` and `plot`, as for the files of the plot, and `life` ends a download. */
-export function frameForm(title, { of, plot }, life) {
+/** The form. `job` has `of` and `plot`, as for the files of the plot. `signal` and `life` are for `giveFile`. */
+export function frameForm(title, { of, plot }, signal, life) {
   const name = make("input", { type: "text", maxLength: MOST_TITLE, value: title.replace(/\p{Cc}/gu, "").slice(0, MOST_TITLE) });
   const website = make("input", { type: "url", placeholder: "https://shop.example", autocomplete: "off", spellcheck: false });
   const refresh = make("select", {}, ...REFRESH.map(([value, textContent]) => make("option", { value, textContent })));
@@ -31,7 +31,7 @@ export function frameForm(title, { of, plot }, life) {
   const result = make("div", { hidden: true });
   result.setAttribute("role", "status");
 
-  const prepare = button({ text: "Prepare the file", look: "main" }, () => {
+  const prepare = button({ text: "Prepare the file", look: "main" }, async () => {
     showError(problem, null);
     if (!name.value.trim() || !website.value.trim()) {
       showError(problem, new Error("Write a title and the address of the website."));
@@ -43,7 +43,18 @@ export function frameForm(title, { of, plot }, life) {
       format: FORMAT, title: name.value, website: website.value.trim(), refresh_minutes: Number(refresh.value),
       is_rounded: rounded.checked, shows: { kind: "plot", of, plot, has_blocks: blocks.checked },
     });
-    download(new Blob([text], { type: "application/json" }), `${file}.json`, life);
+    prepare.disabled = true;
+    try {
+      const content = () => new Blob([text], { type: "application/json" });
+      await giveFile(`${file}.json`, { make: content, done: () => showCommand(file), signal, life });
+    } catch (error) {
+      if (!signal.aborted) showError(problem, error);
+    } finally {
+      prepare.disabled = false;
+    }
+  });
+
+  const showCommand = (file) => {
     const command = `lobster frames publish ${file}`;
     const status = make("span", { className: "note" });
     const copy = button({ text: "Copy the command", look: "quiet" }, async () => {
@@ -56,7 +67,7 @@ export function frameForm(title, { of, plot }, life) {
       make("p", { className: "note", textContent: "The command shows what other people will see, and asks before it publishes. "
         + "It needs a token that can only read." }));
     result.hidden = false;
-  });
+  };
 
   const field = (text, input) => make("label", {}, text, input);
   const choice = (text, input) => make("label", { className: "choice" }, input, text);

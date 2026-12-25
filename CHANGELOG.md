@@ -56,6 +56,7 @@ Corrected:
   integer 0.
 - The `version` of `/v1/schema` for a token with a role of the database also changes when the rule of this role changes. It is another one after each
   start of the server.
+- `lobster export` and the app put quotes around a CSV text that has a semicolon or a tab. Each CSV reader gives the same text as before.
 - An error that repeats a name or a value of the client has at most the first 200 bytes of it, and `…`.
 - A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.
 - One token can use at most half of the memory for answers that the tokens without the role `admin` share, and an agent uses less of it. For this, a

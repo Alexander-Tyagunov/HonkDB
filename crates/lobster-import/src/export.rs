@@ -106,8 +106,11 @@ impl TableWriter {
         let mut out: Box<dyn Write + Send> = Box::new(out);
         let output = match kind {
             FileKind::Csv => {
-                let mut csv = csv::Writer::from_writer(out);
-                csv.write_record(columns.iter().map(|column| guarded(column.name.clone())))?;
+                // The library can only quote for one separator, so `quoted` does it.
+                let mut csv =
+                    csv::WriterBuilder::new().quote_style(csv::QuoteStyle::Never).from_writer(out);
+                let names = columns.iter().map(|column| guarded(column.name.clone()));
+                csv.write_record(names.map(quoted))?;
                 Output::Csv(csv)
             }
             FileKind::Excel => {
@@ -134,7 +137,7 @@ impl TableWriter {
     /// Writes a row with one value for each column.
     pub fn row(&mut self, row: &[Value<'_>]) -> Result<()> {
         match &mut self.output {
-            Output::Csv(csv) => csv.write_record(row.iter().map(csv_text))?,
+            Output::Csv(csv) => csv.write_record(row.iter().map(csv_text).map(quoted))?,
             Output::Excel(book, formats) => {
                 if self.rows == MAX_SHEET_ROWS {
                     return Err(limit(format!("a sheet can have {MAX_SHEET_ROWS} records")));
@@ -316,6 +319,18 @@ pub fn starts_like_formula(text: &str) -> bool {
     let start = text.trim_start_matches(is_skipped);
     start.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
         || text.starts_with(['\t', '\r', '\n'])
+}
+
+/// Puts quotes around a cell that needs them, also for a semicolon or a tab: a program for tables can
+/// split a file there, and `a;=1+1` would give a cell with a formula.
+///
+/// This helps only in the first column. After a comma, such a program is already in the middle of
+/// its cell, and does not take the quote as the start of one.
+fn quoted(text: String) -> String {
+    if !text.contains(['"', ',', ';', '\t', '\r', '\n']) {
+        return text;
+    }
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// What to export: a collection or a query, and the steps that change it.

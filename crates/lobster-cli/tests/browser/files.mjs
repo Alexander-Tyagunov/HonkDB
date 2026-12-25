@@ -1,16 +1,20 @@
 // Tests of the screens for import and export, in Chrome and with the real programs. See security.mjs.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+import { remembers } from "./parts/memory.mjs";
 
+let data;
 let app;
 let browser;
 const pages = new Set();
 
 before(async () => {
-  const data = await shop();
+  data = await shop();
   [app, browser] = await Promise.all([web(data), chrome()]);
 });
 after(end);
@@ -256,4 +260,37 @@ test("WEB-23, WEB-26: an export asks first, and wants the password after some ti
   assert.ok(requests.every(({ hasProof }) => hasProof));
   assert.equal(JSON.parse(requests[2].body).query, "customers");
   await expect(page, () => document.querySelector("dialog") === null, true);
+});
+
+test("WEB-07: no row of an import stays in memory after a sign-out and another sign-in", async () => {
+  const page = await signIn("anna");
+  // The test gives the file by its path, so its text is in no command to the page.
+  const secret = "kept-row-7719";
+  const file = path.join(data.dir, "rows.csv");
+  fs.writeFileSync(file, `name,email\n${secret},row@import.test\n`);
+  await press(page, "Import a file");
+  await page.wait("#file");
+  const { root } = await page.send("DOM.getDocument");
+  const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file" });
+  await page.send("DOM.setFileInputFiles", { files: [file], nodeId });
+  await expect(page, isReady, true);
+  await page.send("DOM.disable");
+  // A real press, which ends with only one of the two events.
+  const [x, y] = await page.run(() => {
+    const { left, top } = document.querySelector(".import").getBoundingClientRect();
+    return [left + 5, top + 5];
+  });
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  }
+  assert.ok(await remembers(page, secret), "the row is in memory during the import");
+  await press(page, "Sign out");
+  await page.wait("#leave");
+  await page.click("#leave footer button");
+  await page.wait("#name");
+  const isKept = { afterSignOut: await remembers(page, secret) };
+  await page.signIn("bo");
+  await page.wait(".grid-row:not(.waiting)");
+  isKept.withAnotherPerson = await remembers(page, secret);
+  assert.deepEqual(isKept, { afterSignOut: false, withAnotherPerson: false });
 });

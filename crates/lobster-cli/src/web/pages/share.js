@@ -3,7 +3,7 @@
 
 import { orEmpty } from "./analysis.js";
 import { hideTip } from "./draw.js";
-import { download } from "./export.js";
+import { giveFile } from "./export.js";
 import { frameForm } from "./frame.js";
 import { percent, short } from "./numbers.js";
 import { onCanvas, paint } from "./paint.js";
@@ -85,18 +85,6 @@ function choices(label, list, select) {
   return { element, press };
 }
 
-/** Waits while the page covers its data. The wait fails when `signal` ends. */
-function uncovered(signal) {
-  return new Promise((done, stop) => {
-    if (!document.documentElement.classList.contains("covered")) {
-      done();
-      return;
-    }
-    signal.addEventListener("abort", () => stop(signal.reason), { once: true });
-    addEventListener("lobster-cover", ({ detail }) => detail === null && done(), { signal });
-  });
-}
-
 /**
  * Exports a chart. `job` is the request for its files, and each file is a request of its own. A view in 3D gives `view()`, which returns a
  * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
@@ -108,7 +96,7 @@ export async function askChart(title, job, life, view, note = "") {
   // The picture is the one that the person saw when the window opened.
   const seen = view?.();
   // Only a plot has settings with which another program can read its numbers again.
-  const frame = job.plot && !seen ? frameForm(title, job, life) : null;
+  const frame = job.plot && !seen ? frameForm(title, job, requests.signal, life) : null;
   if (seen) job = { ...job, is_solid: true };
   /** The same with the title of the other files, which the server made short. */
   let titled = null;
@@ -232,29 +220,28 @@ export async function askChart(title, job, life, view, note = "") {
     requests.stop();
   };
 
+  /** The file as the person selected it. They can look at another kind while the page waits for it. */
+  const content = async () => {
+    if (kind === "png") {
+      const canvas = titled ?? onCanvas(files.picture);
+      const picture = await new Promise((done) => canvas.toBlob(done, "image/png"));
+      if (canvas !== titled) canvas.width = 0;
+      requests.check();
+      if (!picture) throw new Error("The browser could not make the picture.");
+      return picture;
+    }
+    const [file, type] = [wanted(), TYPES[kind]];
+    const { file: text } = ready?.kind === file ? { file: ready.text }
+      : await requests.call("/api/plot", { ...job, file, state: files.state });
+    requests.check();
+    return new Blob([text], { type });
+  };
+
   const write = async () => {
     showError(problem, null);
     save.disabled = true;
     try {
-      let content;
-      if (kind === "png") {
-        const canvas = titled ?? onCanvas(files.picture);
-        content = await new Promise((done) => canvas.toBlob(done, "image/png"));
-        if (canvas !== titled) canvas.width = 0;
-        requests.check();
-        if (!content) throw new Error("The browser could not make the picture.");
-      } else {
-        const file = wanted();
-        const { file: text } = ready?.kind === file ? { file: ready.text }
-          : await requests.call("/api/plot", { ...job, file, state: files.state });
-        requests.check();
-        content = new Blob([text], { type: TYPES[kind] });
-      }
-      // No file leaves the page before the server confirms the session again.
-      await uncovered(requests.signal);
-      requests.check();
-      download(content, files.names[kind], life);
-      close();
+      await giveFile(files.names[kind], { make: content, done: close, signal: requests.signal, life });
     } catch (error) {
       if (requests.signal.aborted) return;
       // The person must see the new numbers before they are in a file.

@@ -277,6 +277,17 @@ fn a_text_with_the_start_of_a_formula_is_safe_and_a_number_stays_a_number() {
     }
 }
 
+/// The same quotes as in an export of records.
+#[test]
+fn a_text_with_a_semicolon_or_a_tab_has_quotes() {
+    let names = ["a;=1+1", "a\t=1+1", "-5;b", "a,\"b\"", "plain"].map(str::to_owned).to_vec();
+    let values = vec![(None, vec![1.0; names.len()])];
+    let shape = Shape::of_numbers(Kind::Bars(Bars::Plain), "t", ("x;y", "n;m"), names, values);
+    let lines = ["\"a;=1+1\",1", "\"a\t=1+1\",1", "\"'-5;b\",1", "\"a,\"\"b\"\"\",1", "plain,1"];
+    let file = format!("\"x;y\",\"n;m\"\n{}\n", lines.join("\n"));
+    assert_eq!(csv(&shape, Numbers::Shown), file);
+}
+
 #[test]
 fn a_file_has_no_formula_no_markup_and_only_the_digits_of_the_picture() {
     let list = [
