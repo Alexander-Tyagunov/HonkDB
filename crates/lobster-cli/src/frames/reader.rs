@@ -67,9 +67,8 @@ pub struct Told {
     pub schema: Schema,
     /// The computed fields of each collection.
     pub formulas: HashMap<String, Formulas>,
-    /// It changes with the collections, the fields and the rights that the role has. It stays the
-    /// same when only the condition of a rule changes. It comes from the content, so it is the old one
-    /// again when a change is undone.
+    /// It changes with the collections, the fields and the rules of the role, and with each start of
+    /// the server. It comes from the content, so it is the old one again when a change is undone.
     pub version: String,
     /// The role reads only some records of a collection.
     pub is_filtered: bool,
@@ -177,6 +176,8 @@ fn reason(body: &[u8]) -> String {
 struct Info {
     name: String,
     version: String,
+    /// The commit of the source of the server. It gives no right.
+    commit: IgnoredAny,
     api: String,
     instance: IgnoredAny,
     token: Token,
@@ -347,7 +348,8 @@ mod tests {
 
     fn info() -> Json {
         json!({
-            "name": "lobsterdb", "version": env!("CARGO_PKG_VERSION"), "api": "1", "instance": "a",
+            "name": "lobsterdb", "version": env!("CARGO_PKG_VERSION"), "commit": "", "api": "1",
+            "instance": "a",
             "token": {
                 "name": "shop", "role": "write", "database_role": "sales", "can": null,
                 "last_day": "2999-01-02",

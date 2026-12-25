@@ -150,7 +150,7 @@ fn it_only_reads_without_the_flag() {
     let answer = client.request("tools/list", &json!({}));
     let tools = answer["result"]["tools"].as_array().unwrap();
     let names: Vec<_> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["describe", "query", "read_file"]);
+    assert_eq!(names, ["describe", "query", "read_file", "docs"]);
     assert!(tools.iter().all(|tool| tool["annotations"]["readOnlyHint"] == true), "{tools:?}");
     for tool in ["write", "history", "backup", "drop"] {
         let answer = client.request("tools/call", &json!({ "name": tool, "arguments": {} }));
@@ -365,6 +365,35 @@ fn a_value_from_an_answer_goes_back_unchanged() {
         let (text, is_error) = client.call("write", &json!({ "changes": [change] }));
         assert!(is_error, "{id}: {text}");
     }
+    client.stop();
+}
+
+#[test]
+fn a_number_in_a_json_field_keeps_its_text() {
+    let mut client = Client::with_writes("json-numbers");
+    let fields = json!([{ "name": "data", "type": "json" }]);
+    let new = json!({ "op": "create_collection", "collection": "notes", "fields": fields });
+    client.write(&json!([new]));
+    let data = r#"[0.1234567890123456789012345,18446744073709551616,-0,1.5e3,1.50]"#;
+    // The client cannot give another text beside its arguments.
+    for (id, meta) in [
+        (101, ""),
+        (102, r#","_meta":{"progressToken":1}"#),
+        (103, r#","_meta":{"lobsterdb/arguments":"{\"changes\":[]}"}"#),
+    ] {
+        let insert =
+            format!(r#"{{"op":"insert","collection":"notes","record":{{"data": {data}}}}}"#);
+        let arguments = format!(r#"{{"changes":[{insert}]}}"#);
+        let params = format!(r#"{{"name":"write","arguments":{arguments}{meta}}}"#);
+        client.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{params}}}"#
+        ));
+        let answer = client.receive();
+        assert_eq!(answer["id"], id, "{answer}");
+        assert!(answer.to_string().contains("inserted_ids"), "{answer}");
+    }
+    let (text, _) = client.call("query", &json!({ "query": "notes | select data" }));
+    assert!(text.contains(&format!("[[{data}],[{data}],[{data}]]")), "{text}");
     client.stop();
 }
 
@@ -603,5 +632,22 @@ fn it_opens_no_port() {
     let pid = client.child.id().to_string();
     let open = Command::new("/usr/sbin/lsof").args(["-nP", "-a", "-i", "-p", &pid]).output();
     assert_eq!(String::from_utf8(open.unwrap().stdout).unwrap(), "");
+    client.stop();
+}
+
+#[test]
+fn it_quotes_its_documents() {
+    let mut client = Client::start(new_dir("docs"), &[]);
+    let found = client.json("docs", &json!({ "search": "largest file in a record" }));
+    let first = found["found"][0]["address"].clone();
+    let section = client.json("docs", &json!({ "read": first }));
+    assert_eq!(section["source"], "docs/limits.md", "{section}");
+    assert!(section["text"].as_str().unwrap().contains("25 MiB"), "{section}");
+    for wrong in ["../../etc/hosts", "http://127.0.0.1/", "\u{202e}limits"] {
+        let (text, is_error) = client.call("docs", &json!({ "read": wrong }));
+        assert!(is_error && !text.contains("127.0.0.1\n") && text.contains("section"), "{text}");
+    }
+    let (text, is_error) = client.call("docs", &json!({ "read": "limits", "path": "/etc" }));
+    assert!(is_error, "{text}");
     client.stop();
 }

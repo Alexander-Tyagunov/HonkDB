@@ -54,6 +54,11 @@ fn save(db: &Database, key: RequestKey, now: Timestamp) -> Result<(Known, bool)>
     })
 }
 
+/// Moves the clock that cannot jump. The other one is the parameter `now` of each call.
+fn pass(db: &Database, minutes: u64) {
+    db.ages.skip(Duration::from_secs(60 * minutes));
+}
+
 fn count(db: &Database) -> u64 {
     let snapshot = db.read().unwrap();
     snapshot.count(snapshot.catalog().collection("items").unwrap()).unwrap()
@@ -92,11 +97,13 @@ fn only_old_answers_go_away() {
     assert!(matches!(save(&db, key(1, 0), at(69)).unwrap().0, Known::Saved(_)));
 
     // The first answer is too old now, so there is one place.
+    pass(&db, 72);
     assert_eq!(save(&db, key(1, 20), at(71)).unwrap(), (Known::New, true));
     assert_eq!(answers(&db), 21);
     assert!(matches!(save(&db, key(1, 1), at(71)).unwrap().0, Known::Saved(_)));
 
     // The answers of clients that never come back go away too, a few with each write.
+    pass(&db, 72);
     for i in 0..4 {
         let before = answers(&db);
         assert_eq!(save(&db, key(3, i), at(500)).unwrap(), (Known::New, true));
@@ -112,9 +119,87 @@ fn an_old_key_can_start_again() {
     for i in 0..12 {
         save(&db, key(1, i), at(i.into())).unwrap();
     }
+    pass(&db, 72);
     assert_eq!(save(&db, key(1, 11), at(200)).unwrap(), (Known::New, true));
     assert!(matches!(save(&db, key(1, 11), at(201)).unwrap().0, Known::Saved(_)));
     assert_eq!((count(&db), answers(&db)), (13, 4));
+}
+
+/// The clock of the computer jumps, and a client then repeats its write.
+#[test]
+fn a_clock_that_jumps_ends_no_key() {
+    let is_saved = |db: &Database, key: RequestKey, now: i64| {
+        let known = db.read().unwrap().known(&key, at(now)).unwrap();
+        assert_eq!(db.write().unwrap().known(&key, at(now)).unwrap(), known);
+        matches!(known, Known::Saved(_))
+    };
+    let disk = Disk::default();
+    let db = database(&disk);
+    save(&db, key(1, 1), at(0)).unwrap();
+    // All of these answers are younger than 7 days.
+    for now in [71, 5_000, -5_000] {
+        assert!(matches!(save(&db, key(1, 1), at(now)).unwrap().0, Known::Saved(_)), "{now}");
+        // A new write must not remove it either. Its own time can be a wrong one.
+        assert_eq!(save(&db, key(now as u8, 2), at(now)).unwrap(), (Known::New, true));
+        assert!(is_saved(&db, key(1, 1), 5_000) && is_saved(&db, key(now as u8, 2), 5_000));
+    }
+    assert_eq!((count(&db), answers(&db)), (4, 4));
+
+    // After a start, nobody knows the age of the answers in the file.
+    drop(db);
+    let db = open(&disk);
+    pass(&db, 69);
+    assert!(is_saved(&db, key(1, 1), 5_000));
+    save(&db, key(1, 3), at(50)).unwrap();
+    pass(&db, 3);
+    // Now this program ran for more than 70 minutes, and only the last answer is younger.
+    assert!(!is_saved(&db, key(1, 1), 5_000) && is_saved(&db, key(1, 3), 5_000));
+    // By the clock of the computer, it is not old yet.
+    assert!(is_saved(&db, key(1, 1), 60));
+    assert_eq!(save(&db, key(1, 1), at(5_000)).unwrap(), (Known::New, true));
+}
+
+/// The clock of a computer without a battery can jump by years while the program runs.
+#[test]
+fn a_large_jump_ends_no_key_of_this_run() {
+    const JUMP: i64 = 8 * 24 * 60;
+    let disk = Disk::default();
+    let db = database(&disk);
+    save(&db, key(1, 1), at(0)).unwrap();
+    drop(db);
+    let db = open(&disk);
+    save(&db, key(1, 2), at(1)).unwrap();
+    // Another client also looks for old answers when it writes.
+    assert_eq!(save(&db, key(2, 1), at(JUMP)).unwrap(), (Known::New, true));
+    for minutes in [0, 69] {
+        pass(&db, minutes);
+        assert!(matches!(save(&db, key(1, 2), at(JUMP + 69)).unwrap().0, Known::Saved(_)));
+    }
+    assert_eq!(count(&db), 3);
+    pass(&db, 3);
+    assert_eq!(save(&db, key(1, 2), at(JUMP + 72)).unwrap(), (Known::New, true));
+}
+
+/// A program that never runs for 70 minutes also removes old answers.
+#[test]
+fn a_short_program_removes_answers_after_a_week() {
+    const DAY: i64 = 24 * 60;
+    let disk = Disk::default();
+    let db = database(&disk);
+    // This client has its limit.
+    for i in 0..20 {
+        save(&db, key(1, i), at(0)).unwrap();
+    }
+    drop(db);
+    let db = open(&disk);
+    assert!(matches!(save(&db, key(1, 1), at(6 * DAY)).unwrap().0, Known::Saved(_)));
+    assert_eq!(save(&db, key(1, 20), at(6 * DAY)).unwrap(), (Known::New, false));
+    drop(db);
+    let db = open(&disk);
+    assert_eq!(db.read().unwrap().known(&key(1, 1), at(8 * DAY)).unwrap(), Known::New);
+    assert_eq!(save(&db, key(1, 20), at(8 * DAY)).unwrap(), (Known::New, true));
+    // One write removes 8 of them.
+    assert_eq!((count(&db), answers(&db)), (21, 13));
 }
 
 #[test]
@@ -200,6 +285,7 @@ fn a_time_without_an_answer_goes_away() {
         writer.txn.put(TIMES_TREE, &key(1, i).time(5), &[]).unwrap();
     }
     writer.commit().unwrap();
+    pass(&db, 72);
     for i in 20..22 {
         save(&db, key(1, i), at(0)).unwrap();
     }
@@ -263,6 +349,7 @@ fn a_damaged_answer_stops_only_a_purge() {
         assert_eq!(save(&db, key(1, 2), at(1)).unwrap(), (Known::New, true));
         assert_eq!(db.query("items", &QueryOptions::default()).unwrap().rows.len(), 3);
 
+        pass(&db, 72);
         assert_eq!(save(&db, key(1, 3), at(100)).unwrap(), (Known::New, true));
         assert_eq!((purge().is_ok(), db.check().is_ok()), (goes_away, goes_away));
         assert_eq!(count(&db), if goes_away { 3 } else { 4 });

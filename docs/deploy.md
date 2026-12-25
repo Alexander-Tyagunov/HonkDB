@@ -25,7 +25,7 @@ git clone --branch m2-links https://github.com/Alexander-Tyagunov/LobsterDB.git 
 ```
 
 ```bash
-docker build --platform linux/arm64 -t lobsterdb .
+docker build --platform linux/arm64 --build-arg LOBSTER_COMMIT="$(git rev-parse HEAD)" -t lobsterdb .
 ```
 
 On the machine:
@@ -255,6 +255,9 @@ sudo docker tag lobsterdb lobsterdb:before
 
 Then remove the container and run the command of step 2 again. The data is on the disk, not in the
 container. If the new version has a problem, do the same with `lobsterdb:before`.
+
+The old version can refuse the file when the new one already saved something that it does not know, and then you need
+the backup. [Before you use a newer version](backup.md#before-you-use-a-newer-version) tells when this is so.
 
 Ubuntu installs its own security updates. A new kernel needs a restart of the machine, and the server
 starts again by itself.

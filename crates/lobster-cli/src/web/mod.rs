@@ -7,6 +7,7 @@ pub mod accounts;
 pub(crate) mod api;
 pub(crate) mod builds;
 mod chunks;
+mod clock;
 pub(crate) mod content;
 mod entry;
 mod errors;
@@ -32,6 +33,7 @@ mod role_limits;
 pub(crate) mod route;
 pub(crate) mod secret;
 mod sessions;
+mod sizes;
 #[cfg(test)]
 pub mod tests;
 mod throttle;
@@ -53,6 +55,7 @@ use crate::serve::tls::Tls;
 use crate::token::{hex, random};
 use accounts::Accounts;
 use api::App;
+use clock::Clock;
 use guard::Site;
 use identity::Server;
 use memory::Memory;
@@ -116,7 +119,8 @@ pub fn run(args: Args) -> Result<()> {
         // Not in the log: a log can go to other people and programs.
         writeln!(io::stdout(), "Open this address in a browser: {}", site.address())?;
         let files = Files::new(std::env::current_exe()?);
-        let app = App::new(site, accounts, Upstream::new(server), Memory::new(MEMORY), files);
+        let (upstream, memory) = (Upstream::new(server), Memory::new(MEMORY));
+        let app = App::new(site, accounts, upstream, memory, files, Clock::default());
         serve(ports, tls, app, stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));

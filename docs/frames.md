@@ -159,10 +159,9 @@ reader first. A website at `localhost` with a port does not have this problem.
 ## What the reader sees
 
 - **New numbers** come after the time that you selected, one hour if you selected nothing. This time starts again when
-  the program starts. When the role reads only some records of a collection, they come after one hour at most, because
-  the program cannot see a change of this condition.
-- **Numbers end with the right to read them.** When the role loses a collection or a field, the program finds it within a
-  minute, deletes its numbers and reads new ones. An open page then asks for them, or clears itself.
+  the program starts. When the role reads only some records of a collection, they come after one hour at most.
+- **Numbers end with the right to read them.** When the role loses a collection or a field, or gets another condition, the
+  program finds it within a minute, deletes its numbers and reads new ones. An open page then asks for them, or clears itself.
 - **A new field of a collection is not in the frame**, because a frame shows only what you published. A computed field
   keeps the expression that it had then: when somebody changes it, the frame shows nothing until the old expression is back,
   or until you publish the new one with `lobster frames change`. A page that became empty needs a new load.

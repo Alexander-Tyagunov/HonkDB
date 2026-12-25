@@ -68,7 +68,7 @@ lobster web shop.lobster --server 127.0.0.1:7600 --server-cert server-cert
 | --- | --- |
 | `lobster web-account add DB NAME --role read` | Adds a person, and makes a token of the server for this person |
 | `lobster web-account list DB` | Shows the names |
-| `lobster web-account remove DB NAME` | Removes the person and the token. Open sessions end at the next request |
+| `lobster web-account remove DB NAME` | Removes the person and the token. The server ends open sessions at the next request. An open page asks each minute |
 
 The role can be `read`, `write` or a role of the database, but not `admin`. An account ends after 365 days, or after
 the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner can read this file.
@@ -107,8 +107,11 @@ A column with numbers as text stays text until you select **Change to a number**
 the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
 this before anything is sent. Leave out the column, or ask a person whose account has the role `write`.
 
-With a new collection and more than about 4 MiB of data, the check covers only the structure. The records are checked
-during the save: when one is wrong, no record is saved, and the new collections stay empty.
+With a new collection and more than about 4 MiB of data, the check covers only the structure. With a database
+server that has less than 512 MiB of memory, this starts at about 1 MiB, and an import can have fewer records. The records are checked
+during the save: when one is wrong, no record is saved, and the new collections stay empty. The same can happen when your
+session ends during the save. The page then says what is saved, and does not send the file again. Look at the new
+collections before you import the file another time.
 
 ### Export
 
@@ -121,13 +124,39 @@ another separator, such as the semicolon, a part in the middle of a text can bec
 
 ## What a session can do
 
-A session ends after 30 minutes without a request and after 12 hours. A new password ends all sessions of the person
-and replaces the token for the server.
-After a session ends, the data leaves the page, in all tabs. For a session that ends without a click in this browser, this
-takes about one minute, or longer in a tab that you do not see. When the same person signs in again on this page, it
-opens the same collection with the same filter, or the same query text. When the page says that another program changed
-the cookies of the app, the app removed them and ended the session: sign in again. Select **Change password** at the side
-to change the password.
+A session ends after 30 minutes without a request and after 12 hours. The time during which the computer sleeps counts. A
+new password ends all sessions of the person and replaces the token for the server. Select **Change password** at the side
+to change it.
+
+After a session ends, the server answers no request of it. A download that started before the end continues.
+
+**The page hides its data when you leave the tab.** When you come back, it asks the server, and shows the data again after
+the server confirms your session. Unsaved text stays behind the cover during this time.
+A file of a chart that becomes ready behind the cover is saved after you come back.
+
+| What happened | What the page does |
+| --- | --- |
+| The session ended, or somebody removed the account or its token, or gave it another role | The data leaves the page, in all tabs. A page that you see asks each minute. It covers the data when it has no confirmation for about 70 seconds |
+| Another person signed in at another tab of this browser | The data of the first person leaves the page, and nothing is saved in the name of the second one |
+| The time of the session is over | The data leaves the page at once, also before an answer of the server |
+| The server gives an error or no answer to this question | The data stays covered, and the page asks again. When the last confirmation is more than 5 minutes old, the data and unsaved text leave the page |
+| `lobster web` stopped, and the computer refuses the connection | A page that you look at can stay readable for up to 30 minutes after your last request, as long as nobody leaves the tab. The 12 hours of the session also end it. A covered page loses its data at once |
+| The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page names what was not saved |
+
+When a session ends while a change is on its way to the server, the page lists the change under "Perhaps saved". Look at the
+data before you make the change again.
+
+A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
+then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
+page in view, the screen can show the last picture for a moment after it opens.
+
+When the time of a session is over and you sign in again on this page within 12 hours, it opens the same collection with the
+same filter, or the same query text. The page forgets them after each other end of a session, after a new password, and
+when another account signs in. A new account with the name of a removed one is another account. When the page says that
+another program changed the cookies of the app, the app removed them and ended the session: sign in again.
+
+**When you make the rules inside a role stricter**, each new request follows the new rules. Data that is already on a screen
+can stay there until the session ends or the page loads it again. A sign-out ends it at once.
 
 A sign-out does not stop a save that has reached the database. The database completes it, and the page does not show the
 answer any more. When you signed out during a save, look at the record after the next sign-in.
@@ -144,6 +173,7 @@ Without TLS, a browser cannot know which program answers. While `lobster web` is
 computer can take the port. It can then:
 
 - show a false page for the sign-in in a tab that is still open, and get the password,
+- get what you type in a tab that is still open, when it imitates LobsterDB,
 - use what the browser stores for the old address, such as the key for the session. The session itself ended with the
   program.
 
@@ -161,7 +191,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,owners,covered,plots,records,edit,files,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

@@ -28,17 +28,13 @@ use super::errors;
 use super::files::{self, Keys, ReadJob, Records, Schema, Work, WriteJob};
 use super::identity::Stream;
 use super::route::{Reply, Step};
+use super::sizes::Sizes;
 use super::upload::{unnamed_file, with_hint};
 use super::upstream::{Answer, Call, Opened};
 use crate::names;
 
 /// A preview has its own limits, and they are smaller.
 const MOST_LOOK: usize = 16 << 20;
-/// The changes of one import. The server can permit less, see `load_bytes`. All places for files
-/// together need half of the memory for answers.
-const MOST_CHANGES: usize = 32 << 20;
-/// A request to `/v1/write` can have this size, with a little place for its other parts.
-const MOST_WRITE: usize = (4 << 20) - (64 << 10);
 /// The values for links and updates.
 const MOST_KEYS: usize = 16 << 20;
 /// The rows of an export before they are a file.
@@ -91,14 +87,16 @@ impl App {
             })
         };
         let known = recipe.as_deref().map(read).transpose()?;
-        let (existing, most) = match (&known, act) {
-            (_, Act::Look) => (None, MOST_LOOK),
+        let (existing, sizes) = match (&known, act) {
+            (_, Act::Look) => (None, None),
             (None, _) => return Err(not_valid()),
             (Some(recipe), _) => {
                 let records = self.records(from, &schema, recipe).await?;
-                (Some(records), self.most_changes(from).await?)
+                let info: Json = self.ask(Call::Info, from, b"").await?;
+                (Some(records), Some(Sizes::of(&info)))
             }
         };
+        let most = sizes.as_ref().map_or(MOST_LOOK, |sizes| sizes.load);
         let into: HashSet<String> =
             known.iter().flat_map(|recipe| &recipe.tabs).map(|tab| tab.into.clone()).collect();
         let is_known = schema.collections.iter().map(|part| part.name.clone()).collect();
@@ -112,41 +110,41 @@ impl App {
         // The output can be in the memory two times: as the lines, and as the request.
         let _held = self.memory.answer(most).await.ok_or_else(Reply::busy)?;
         let output = self.files.read(file, most).await?;
-        if act == Act::Look {
+        let Some(sizes) = sizes else {
             let is_json = serde_json::from_slice::<serde::de::IgnoredAny>(&output).is_ok();
             return if is_json {
                 Ok(Reply::new(StatusCode::OK, "application/json", output))
             } else {
                 Err(broken("the file process wrote no JSON"))
             };
-        }
+        };
         let ready = blocking(move || Ok(Ready::read(output, &into, &is_known)));
         let ready = ready.await?.map_err(|error| defect(&error))?;
-        self.save(from, ready, act == Act::Check).await
+        self.save(from, ready, &sizes, act == Act::Check).await
     }
 
     /// Sends the changes. With `is_dry`, the server only checks them.
-    async fn save(&self, from: &From, ready: Ready, is_dry: bool) -> Step<Reply> {
+    async fn save(&self, from: &From, ready: Ready, sizes: &Sizes, is_dry: bool) -> Step<Reply> {
         let Ready { schema, lines, values, summary } = ready;
         let mut answer = json!({ "summary": summary, "saved": !is_dry, "is_complete": true });
         let schema_text = schema.iter().map(Json::to_string).collect::<Vec<_>>().join(",");
         // Each change of the schema has fewer values than bytes.
-        let is_small = lines.len() + schema_text.len() <= MOST_WRITE
-            && values + schema_text.len() / 4 <= names::MAX_VALUES
-            && lines.iter().filter(|byte| **byte == b'\n').count() < names::MAX_LIST / 2;
-        if is_small {
+        let (bytes, values) = (lines.len() + schema_text.len(), values + schema_text.len() / 4);
+        let changes = lines.iter().filter(|byte| **byte == b'\n').count();
+        if sizes.is_one_write(bytes, values, changes) {
             // All of it is one transaction.
             let records = String::from_utf8(lines).map_err(|error| defect(&error.into()))?;
             let records = records.trim_end().replace('\n', ",");
             let comma = if schema_text.is_empty() || records.is_empty() { "" } else { "," };
             let body = write_body(is_dry, &format!("{schema_text}{comma}{records}"));
-            let result: Json = self.ask(Call::Write, from, body.as_bytes()).await?;
+            let result = self.ask::<Json>(Call::Write, from, body.as_bytes()).await;
+            let result = result.map_err(divide)?;
             answer["change"] = result["change"].clone();
             return Ok(Reply::json(&answer));
         }
         if !schema.is_empty() {
             let body = write_body(is_dry, &schema_text);
-            self.ask::<Json>(Call::Write, from, body.as_bytes()).await?;
+            self.ask::<Json>(Call::Write, from, body.as_bytes()).await.map_err(divide)?;
             if is_dry {
                 // The server cannot check records for a collection that it does not have yet.
                 answer["is_complete"] = false.into();
@@ -157,7 +155,7 @@ impl App {
         body.push(b'\n');
         body.extend_from_slice(&lines);
         drop(lines);
-        let result = self.ask::<Json>(Call::Load, from, &body).await;
+        let result = self.ask::<Json>(Call::Load, from, &body).await.map_err(divide);
         let result =
             result.map_err(|reply| if schema.is_empty() { reply } else { half(&reply) })?;
         answer["change"] = result["change"].clone();
@@ -183,14 +181,6 @@ impl App {
             self.sessions.end(&from.signed.id);
         }
         Err(errors::of_server(&answer))
-    }
-
-    /// Without the member, the server has no `/v1/load`, and only small imports work.
-    async fn most_changes(&self, from: &From) -> Step<usize> {
-        let info: Json = self.ask(Call::Info, from, b"").await?;
-        let most = info["limits"]["load_bytes"].as_u64().and_then(|most| most.try_into().ok());
-        // The first line of the load needs a little place.
-        Ok(most.map_or(MOST_WRITE, |most: usize| most.saturating_sub(4 << 10)).min(MOST_CHANGES))
     }
 
     /// Reads the values that the links and updates of a recipe need, with the rights of the person.
@@ -383,9 +373,26 @@ fn write_body(is_dry: bool, changes: &str) -> String {
     format!(r#"{{"dry_run":{is_dry},"reason":"{REASON}","changes":[{changes}]}}"#)
 }
 
+/// The hint of the server for too much work is about requests, and a person has a file.
+fn divide(reply: Reply) -> Reply {
+    match serde_json::from_slice::<Json>(&reply.body) {
+        Ok(mut body) if body["error"]["code"] == "write_too_large" => {
+            body["error"]["hint"] = "Divide the file into smaller ones.".into();
+            Reply { body: body.to_string().into(), ..reply }
+        }
+        _ => reply,
+    }
+}
+
 /// Adds that the new collections are saved. Only some answers tell that the records are not.
+///
+/// The status is never 401. The page takes 401 for a request that did nothing, gets a new proof and
+/// sends the same file again. The code tells the page that it must not offer the same save again.
 fn half(reply: &Reply) -> Reply {
+    let over = Reply::error(StatusCode::CONFLICT, "Your session ended during the import.");
+    let reply = if reply.status == StatusCode::UNAUTHORIZED { &over } else { reply };
     let mut body: Json = serde_json::from_slice(&reply.body).unwrap_or_default();
+    body["error"]["code"] = "half_saved".into();
     let reason = body["error"]["message"].as_str().unwrap_or_default();
     // The server tells only about its last transaction, and the collections were in an earlier one.
     let reason = reason.strip_suffix("; nothing was saved").unwrap_or(reason);
@@ -531,12 +538,19 @@ mod tests {
                 "No server.",
                 "No server. The new collections are saved, and the records can be saved",
             ),
+            (
+                401,
+                "Sign in to continue.",
+                "Your session ended during the import. The new collections are saved, but without",
+            ),
         ] {
             let status = StatusCode::from_u16(status).unwrap();
             let reply = half(&Reply::error(status, message));
             let body: Json = serde_json::from_slice(&reply.body).unwrap();
             let text = body["error"]["message"].as_str().unwrap();
             assert!(text.contains(expected), "{status}: {text}");
+            assert_eq!(body["error"]["code"], "half_saved");
+            assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "the page would send it again");
         }
     }
 

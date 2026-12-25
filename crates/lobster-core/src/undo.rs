@@ -211,9 +211,10 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Looks for a record without reading it, because it can be large.
     pub(crate) fn exists(&self, c: usize, id: u64) -> Result<bool> {
         let tree = self.txn.tree(&self.catalog.collections[c].records_tree())?;
-        Ok(tree.get(&keys::record(id))?.is_some())
+        Ok(tree.value_len(&keys::record(id))?.is_some())
     }
 }
 

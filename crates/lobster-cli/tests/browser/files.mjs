@@ -163,7 +163,58 @@ test("a save without an answer says that the data can be there", async () => {
   await page.click("#import-save");
   await page.wait("#lost");
   assert.match(await page.text("#lost"), /The last change did not get an answer/);
-  assert.match(await page.text("#unsaved"), /The import of customers.csv/);
+  assert.match(await page.text("#unanswered"), /The import of customers.csv/);
+});
+
+/** Opens the question before the save, and answers the save in place of the server. Without an answer, it
+ * never ends. */
+async function askSave(page, answer) {
+  await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");
+  await expect(page, isReady, true);
+  await page.click("#import-check");
+  await page.wait("#import-save");
+  await page.run((answer) => {
+    const { fetch } = window;
+    window.saves = 0;
+    window.fetch = async (path, options) => {
+      const isSave = path === "/api/import" && (await options.body.slice(0, 200).text()).includes('"act":"save"');
+      if (!isSave) return fetch(path, options);
+      window.saves++;
+      return answer ? new Response(JSON.stringify(answer.body), { status: answer.status }) : new Promise(() => {});
+    };
+  }, answer);
+  await page.click("#import-save");
+}
+
+test("WEB-09: an import that stopped after its first step is not sent again", async () => {
+  for (const [status, label] of [[409, /are saved, without its records/], [502, /are saved, and perhaps its records/]]) {
+    const page = await signIn("anna");
+    await askSave(page, { status, body: { error: { code: "half_saved", message: "The new collections are saved." } } });
+    await page.wait("#import-half");
+    // The browser removes a closed window a moment later.
+    await expect(page, () => document.querySelectorAll("dialog, #import-save, #import-check").length, 0);
+    const seen = await page.run(async () => ({
+      text: document.querySelector("#import-half").textContent,
+      saves: window.saves,
+      unsaved: [...(await import("/ui.js")).unsaved].join(),
+    }));
+    assert.match(seen.text, /stopped after its first step.*The new collections are saved\./);
+    assert.equal(seen.saves, 1);
+    assert.match(seen.unsaved, label);
+    await press(page, "Start again");
+    await page.wait(".drop");
+    assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
+  }
+});
+
+test("WEB-09: the end of a session during a save says that a part can be saved", async () => {
+  const page = await signIn("anna");
+  await askSave(page, null);
+  await expect(page, () => window.saves, 1);
+  await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+  await page.wait("#name");
+  assert.match(await page.text("#error"), /Perhaps saved: The import of customers.csv \(its save had no answer yet, so all or a part of it can be saved\)/);
+  assert.equal(await page.run(() => document.querySelectorAll("dialog, .workspace").length), 0);
 });
 
 test("WEB-23, WEB-26: an export asks first, and wants the password after some time", async () => {

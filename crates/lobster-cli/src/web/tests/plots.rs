@@ -392,6 +392,67 @@ async fn a_person_who_signed_out_gets_no_files() {
     assert_eq!(web.call(&bo, "/api/plot", &body).await.status, 401);
 }
 
+/// WEB-07, WEB-09: the time of a session, and the name of the session in each request, also count for
+/// all that a chart asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_or_another_session_gets_no_plot_and_no_file() {
+    let web = Web::start_of(program(), fill).await;
+    let files =
+        json!({ "act": "files", "of": { "collection": "sales" }, "plot": settings("bars") });
+    let chart = json!({ "act": "shown", "kind": "line", "title": "x", "x_name": "month",
+        "value_name": "n", "zone": "UTC", "groups": ["May", "June"],
+        "series": [{ "name": null, "values": [2, 1] }] });
+    let with_file = |chart: &Json| {
+        let mut body = chart.clone();
+        body["file"] = "svg".into();
+        body
+    };
+    let jobs = [
+        ("/api/plot", draw(&settings("bars"))),
+        ("/api/plot", with_file(&files)),
+        ("/api/plot", files),
+        ("/api/plot", with_file(&chart)),
+        ("/api/plot", chart),
+        ("/api/export", json!({ "query": "sales", "kind": "csv", "name": "sales" })),
+    ];
+    let (anna, bo) = (web.sign_in("anna").await, web.sign_in("bo").await);
+    let mixed = bo.head().replace(&bo.session, &anna.session);
+    for (path, body) in &jobs {
+        let answer = web.post(path, &mixed, &body.to_string()).await;
+        assert_eq!(answer.status, 401, "{body}: {}", answer.body);
+        assert_eq!(answer.header("clear-site-data"), None, "Bo keeps the key");
+        let answer = web.call(&bo, path, body).await;
+        assert_eq!(answer.status, 200, "{body}: {}", answer.body);
+    }
+
+    let (now, night) = (Some(0), Some(13 * 60 * 60));
+    let clocks = [(night, now), (now, night), (None, now), (now, None)];
+    for (i, (path, body)) in jobs.iter().enumerate() {
+        let (steady, day) = clocks[i % clocks.len()];
+        let bo = web.sign_in("bo").await;
+        web.hands.set(steady, day);
+        let answer = web.call(&bo, path, body).await;
+        assert_eq!(answer.status, 401, "{steady:?} {day:?} {body}: {}", answer.body);
+        web.hands.set(now, now);
+    }
+
+    // The time is over while the database server works.
+    for (path, body) in [&jobs[0], &jobs[1], &jobs[5]] {
+        let bo = web.sign_in("bo").await;
+        // The connections of the sign-in end.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        web.delay.store(500, Ordering::Relaxed);
+        let end = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            web.hands.set(night, night);
+        };
+        let (answer, ()) = tokio::join!(web.call(&bo, path, body), end);
+        assert_eq!(answer.status, 401, "{body}: {}", answer.body);
+        web.delay.store(0, Ordering::Relaxed);
+        web.hands.set(now, now);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_for_files_cannot_get_more_than_a_chart_has() {
     let web = Web::start_of(program(), fill).await;

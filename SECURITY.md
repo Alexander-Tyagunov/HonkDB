@@ -53,10 +53,12 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
 - HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an
   `Origin`) get an error, and so do requests for a host that the server does not know. This stops
   attacks through a browser, also when a page makes its own name point to this computer.
-- Time, size, connections, queries and memory have limits, so one client cannot stop the others.
+- Time, size, connections, queries, memory and the work of one write have limits, so one client cannot stop the others.
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
   that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
   for the number of values and for the bytes.
+- A number in a `json` field has at most 1,000 digits and an exponent from -400 to 400. The server sends it back as it was written, and
+  some JSON readers fail or need much memory at a larger one.
 - Each token has only a share of the connections, the memory and the places for work, also while its
   request arrives slowly. One address can have at most half of the connections. Memory is reserved only for a client with a
   token, so a stranger cannot use it up.
@@ -88,8 +90,16 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   The proof ends after 15 minutes, and the page then needs a new one. The server looks at the session again directly
   before a request goes to the database and before data goes out, so a slow request does not outlive its session.
 - **The end of a session clears all its tabs.** A sign-out, a new password and the end of a session reach the other tabs of
-  the browser at once. A page that nobody touches asks the server each minute if its session is over, which does not make
-  the session longer. An answer that arrives after the end, such as a preview or an export, goes to no screen and no file.
+  the browser at once. A page that somebody sees asks the server each minute about its session, account, role and token,
+  which does not make the session longer. An answer that arrives after the end, such as a preview or an export, goes to no
+  screen and no file.
+- **A page works only for the session that its data comes from.** Each request names this session, and the server refuses it
+  when the cookie belongs to another one. So after another person signs in at the same browser, an old tab reads and
+  saves nothing in the name of this person.
+- **A page out of sight covers its data**, and shows it again only after the server confirms the same session. An error, no
+  answer or an incomplete answer is not a confirmation.
+- **The time during sleep counts.** Two clocks measure each time limit of a session, and the earlier end wins. The wait
+  after wrong passwords uses only the clock that nobody can set.
 - **A page that loads again signs a random text** with a private key that no script can read. The browser made
   it at the sign-in, and it belongs to this address and port. Without the key, the person signs in again.
 - **Requests from other pages get an error.** `Origin` and `Host` must be exact, with the port. All requests
@@ -135,7 +145,8 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   missing one. The queries go to the database server with the token of the person, and at most 10,000 rows come back.
 - **The files of a chart are only downloads.** The server makes them from the numbers that the chart shows, and the page
   never opens one. A plot, a 3D view, the export dialog and a file that is not ready yet go away with the session, and an
-  answer that comes later is not drawn or saved. The files need no new password, because the page already has these
+  answer that comes later is not drawn or saved. While the page covers its data, it also covers these parts, a finished file
+  waits until the server confirms the session, and the file before it has no address any more. The files need no new password, because the page already has these
   numbers. For a plot, the server asks the database again, with the same session, rights and limits as for the drawing:
   at most 5,000 points, or 1,200 groups with 8 series. A person can save parts of the data one after the other, but only
   of records that `/api/query` shows to the same person.
@@ -166,7 +177,9 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   slow and expensive. Use a long password.
 - While `lobster web` is stopped, another program on this computer can take its port. A tab that is still open then
   shows what that program sends after a reload, for example a false page that asks for the password. Without TLS, the
-  browser cannot see the difference. On a shared computer, use `--tls-cert` with a certificate that the browser trusts.
+  browser cannot see the difference. An open tab checks the form of the answers, which stops only a program that is there
+  by accident. One that imitates LobsterDB can get what a person types in this tab. On a shared computer, use `--tls-cert`
+  with a certificate that the browser trusts.
 - The new address is tested only in Chrome 159. Safari and Firefox are not tested.
 - A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait. After each
   new start without TLS, all browsers are new.
@@ -177,13 +190,21 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   one second.
 - A program on this computer can add a cookie again and again. A person then cannot stay signed in, but the program gets
   no data and no session.
+- A browser can stop a tab, and sleep stops all tabs. The data of a session that ended is then covered, but stays in the
+  memory of the browser until the tab runs again. The screen can show its last picture for a moment after a sleep.
+- When you make the rules inside a role stricter, each new request follows them. Data that is already on a screen can stay
+  there until the session ends. A sign-out ends it at once.
+- A browser does not say why a connection failed. When something on the port ends a connection within one second, the page
+  takes this for a stopped server, and its data stays readable until the person leaves the tab or the session time is over.
+- A download that started before the end of its session continues.
+- On systems other than macOS and Linux, only the time of day counts a sleep of the computer.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
   could thus give an attacker the rights of this user. The limit for new processes stops copies of the process, but not a
   change into another program. This is acceptable only while no other computer can connect.
-- A large import with a new collection makes the collection first. When the records are then refused, the empty collection
-  stays, and the page says so.
+- A large import with a new collection makes the collection first. When the records are then refused, or the session ends
+  before they go out, the empty collection stays. The page says so and does not send the file again.
 - An exported file has no protection. The browser puts it into its folder for downloads.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.
@@ -210,7 +231,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   and query.
 - **Numbers do not outlive the right to read them.** The program keeps the version of the structure that the role sees with
   each result, and compares it at each check of the token. After a change, it deletes the result, and an open page must
-  load new numbers. The version does not tell when only the condition of a role changes, so the numbers of a role with a
+  load new numbers. The version also changes with the condition of a role. As a second limit, the numbers of a role with a
   condition are at most one hour old. The command says this before it publishes.
 - **A frame shows only the fields that it had when it was published.** The definition has their names, also the name of the
   field that names a linked record. A field that somebody adds later is thus not in the frame, also when its name is `name`.
@@ -250,7 +271,7 @@ What it does not protect:
 - A script on the page of the website can take the pass before the frame uses it.
 - Between two checks of a token, its role can get a right to write. The program sends no write in this time, but another
   program with the same token could.
-- After a change of only the condition of a role, a frame can show the earlier numbers for one more hour.
+- After a change of the condition of a role, a frame can show the earlier numbers until the next check of its token.
 - Who compares two readings of the data can see what a new record added. The steps of a histogram tell something about the
   smallest and the largest value. A plot of points and the 3D view of single records show single records, and a
   lowest or highest value is from one record. The command warns of this before it publishes.
@@ -277,6 +298,8 @@ A client with a role can still learn this:
   the highest `id` plus one, and hidden records count too. From two of its own, it learns how many others made
   between them. An automatic number shows the same. A dry run shows neither of them for a new record.
 - About how much hidden data there is, from the time of a query.
+- About how large hidden records are, when a trigger changes them after a write of the client, also in a dry run. The limit for the work of one
+  write counts them too, so the client can try how much more work fits.
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
 
@@ -285,8 +308,9 @@ The name of a token is the result of `me()`. Only the owner of the file can make
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
 others there. They then get "503" after 10 seconds. A body that arrives slowly has no place for a
-query, a write or a file yet, and takes only the memory for the bytes that are here. Four tokens or more that send
-large bodies at the same time can still delay the others. An `admin` token has its own places.
+query, a write or a file yet, and takes only the memory for the bytes that are here. Two tokens or more that send
+large bodies at the same time can still delay the others. An `admin` token has its own places. One token has at most half
+of the memory for complete requests, and of the one for answers, that the tokens without the role `admin` share.
 
 Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
@@ -319,6 +343,10 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **A deleted or purged record can stay in free pages** until the engine writes them again.
   `lobster upgrade` writes a file without them, but keeps the earlier file until you delete it.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
+- **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
+  When it jumps forward, scheduled actions run early, so one that deletes old records can delete newer ones, and the history loses its old changes too
+  soon. This is an open point for a later version.
+- **An export checks its token only at the start.** When you remove the token, an export that runs already goes on to its end. This is an open point too.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.

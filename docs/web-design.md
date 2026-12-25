@@ -65,6 +65,17 @@ The session is a random cookie as in the OWASP Session Management Cheat Sheet. T
 The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
 time, for 30 seconds, in one session.
 
+**A request names the session that its page belongs to.** All tabs of a browser send the same cookie, so another person can
+sign in at one tab while a second one still has the data of the last person. The answers of `/api/sign-in`, `/api/challenge`
+and `/api/resume` have the value `session`: the SHA-256 of `lobster web session id v1`, a zero byte and the stored SHA-256
+of the cookie. It is not a secret and gives no access. The page sends it back in the header `X-Lobster-Session`.
+
+- The server answers 401 to a request for data, a write or a sign-out without this header, or with the value of another
+  session, also when the cookie and the proof are good. The session of the cookie goes on.
+- `/api/resume` gives no new proof to a page that names another session. A page that starts has no data and names none.
+- `/api/challenge` answers with the value of the cookie. When this is another one, the page removes its data at once and
+  starts again. It does not repeat its last request.
+
 | DPoP, RFC 9449 | Here | Reason |
 | --- | --- | --- |
 | The browser signs each request | It signs once for each load of the page and at least every 15 minutes, and then sends the proof | A script in the page could use the key in both designs. The proof is never in the storage. It can be stolen only from the memory of the page, or from the connection, which stays on this computer or has TLS |
@@ -82,6 +93,50 @@ proof ends. With DPoP, a stolen signature works for one request only. These limi
 - A new proof does not count as a use of the session, so a page that nobody touches still loses its session after 30 minutes.
 - The proof is only in the header of requests to the address of the page. It is never in an address or in the storage.
 
+## The clocks
+
+Two clocks measure the time of a session, a proof, a challenge and the password before an export. The time is over when one
+of them says so, and also when a clock goes back or cannot be read.
+
+| Clock | macOS | Linux | Other systems |
+| --- | --- | --- | --- |
+| Steady | `CLOCK_MONOTONIC`, which counts during sleep | `CLOCK_BOOTTIME`, which counts during sleep | The monotonic clock of Rust, which can stand still during sleep |
+| Time of day | Yes | Yes | Yes |
+
+The wait after wrong passwords uses only the steady clock, because a person can set the time of day. If the program cannot
+read the steady clock, the wait has its longest time.
+
+The page compares `performance.now()` and `Date.now()` in the same way. It counts from the time when it sent a request, so a late
+answer does not make a session look new.
+
+## A page that nobody touches
+
+The page asks `/api/challenge` if its session is still good. The server then looks at the session, the account, the role and the
+token, and gives the same answer for each reason. The question does not count as a use of the session.
+
+- The page covers its data when it goes out of sight, before the browser stops it. The cover is a modal window, and
+  `visibility: hidden` removes all the rest from the picture, the keyboard, the search and screen readers.
+- Only a yes removes the cover: a status 200 with a complete challenge and the value of the session of this page, within 5
+  seconds. An error or no answer is not a yes. Another answer with status 200 is from another program, and the data goes at
+  once. Answers to other requests confirm nothing, so the page asks each minute also while somebody works.
+- The cover goes only from a page that the browser calls visible, or within 5 seconds after a real key or mouse button. The
+  focus is not sufficient, because a hidden page can have it. When the browser calls the page hidden and the last real key or
+  button is more than a minute old, by either clock, the cover comes back, also when the server confirms the session.
+- At each end, the style sheet hides the data first. Then the data leaves the page, and only then does the code of a screen
+  run. When a later step fails, nobody can read the data.
+- An error is also not a no, because a short failure of the database server must not destroy an edit. The page asks
+  again every 5 seconds. When the last yes is more than 5 minutes old, the next failed question removes the data. After a
+  sleep, the page thus asks one time before it removes an edit.
+- When 30 minutes without a use or 12 hours are over, the data leaves the page without a question. `/api/me` gives the age
+  of the session, so a page that loaded again also knows the 12 hours.
+- The message at an end names the open edits in two groups. "Not saved" is for an edit that never went out, or that the
+  server refused. "Perhaps saved" is for a change without a clear answer, because the answer does not reach the page any more.
+
+After the end by time, the page keeps the place of the person for the next sign-in: the name of the screen and the
+collection, and the text of the filter or query. No page shows it. It is for one account, and not for one name. `/api/me` gives
+the SHA-256 of `lobster web account id v1`, a zero byte and the version of the account. The version is random, it is not the
+salt, and it is new for each account and each password. The page deletes the place after 12 hours.
+
 ## The end of a session
 
 1. The page removes the key from the storage of the browser, and keeps it only in its memory.
@@ -98,9 +153,18 @@ server ends it, because its browser cannot use it any more. The answer has the c
 ## When the server is gone
 
 After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
-says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. One request can still go to
-another program: the first one after it took the port. It has the cookie and the proof of a session that ended with
-`lobster web`, and the content of the request.
+says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. The data leaves the page when
+the person leaves the tab or the time of the session is over. It leaves at once when another program answers, or when the
+connection breaks after more than one second. A browser does not tell a page why a connection failed, so the page takes a
+failure within one second as a port without a program.
+
+Requests can still go to another program that took the port. They have the cookie and the proof of a session that ended with
+`lobster web`, and their content, for example what a person types:
+
+- When the program gives no answer, 421 or a redirect, it gets one request.
+- When it answers 200 to all requests, it gets them until the next check of the session, which is up to about 70 seconds.
+- **The check stops a program that is there by accident, and not one that imitates LobsterDB.** Such a program can answer
+  the check too. Only TLS shows a browser which program answers.
 
 ## The database server
 

@@ -1,4 +1,5 @@
 /target
+/check-logs
 /fuzz/target
 /fuzz/corpus
 /fuzz/artifacts

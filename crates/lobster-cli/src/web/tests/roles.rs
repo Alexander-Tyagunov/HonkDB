@@ -85,6 +85,12 @@ impl Two {
             for values in answer.headers.values_mut().flatten() {
                 *values = values.replace(&web.port.to_string(), "PORT");
             }
+            if path == "/api/schema" && answer.status == 200 {
+                // Each server makes this value with a secret key of its own.
+                let version = answer.json()["version"].as_str().unwrap().to_owned();
+                assert_eq!(version.len(), 16);
+                answer.body = answer.body.replacen(&version, "VERSION", 1);
+            }
             answer
         };
         let (all, seen) = (send(&self.all).await, send(&self.seen).await);

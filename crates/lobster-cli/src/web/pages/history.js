@@ -1,7 +1,7 @@
 // The changes of the database and of one record, with a button to take each one back.
 
 import { call } from "./session.js";
-import { button, make, plural, showError } from "./ui.js";
+import { button, isRefused, make, MAYBE_SAVED, plural, Save, showError } from "./ui.js";
 import { linkTarget, show } from "./schema.js";
 
 const PAGE = 50;
@@ -82,14 +82,16 @@ async function takeBack(number, zone, place, done) {
   const problem = make("p", { className: "problem", hidden: true });
   problem.setAttribute("role", "alert");
   const cancel = button({ text: "Cancel" }, () => dialog.close());
+  const sent = new Save(`The undo of change ${number}`);
   const confirm = button({ name: "undo", text: "Take back", look: "main" }, async () => {
     confirm.disabled = true;
     try {
-      await call("/api/write", { changes });
+      await sent.run(() => call("/api/write", { changes }));
     } catch (error) {
       showError(problem, error);
       // The server can have saved the change before the error, so the button must not send it again.
-      if (error.status !== 0 && error.status < 500) confirm.disabled = false;
+      if (isRefused(error)) confirm.disabled = false;
+      else problem.append(make("span", { textContent: MAYBE_SAVED }));
       return;
     }
     dialog.close();
@@ -104,7 +106,10 @@ async function takeBack(number, zone, place, done) {
   dialog.setAttribute("aria-labelledby", "ask-title");
   dialog.append(title, make("p", { className: "note", textContent: UNDO }),
     make("div", { className: "preview" }, ...list), problem, make("footer", {}, cancel, confirm));
-  dialog.addEventListener("close", () => dialog.remove());
+  dialog.addEventListener("close", () => {
+    sent.stop();
+    dialog.remove();
+  });
   document.body.append(dialog);
   dialog.showModal();
   cancel.focus();

@@ -38,8 +38,8 @@ const LOST: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 60_0
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 /// A request waits for the query of another one. After this time, it gets "busy".
 const TURN: Duration = Duration::from_secs(10);
-/// The server does not tell when the condition of a role changes, so a result of such a role does not
-/// get older than this.
+/// A result of a role that reads only some records does not get older than this. The version of the
+/// schema also changes with the condition of the role, and this limit does not depend on it.
 const MOST_AGE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 3_600 });
 /// All stored results together.
 const MOST_BYTES: usize = 512 << 20;

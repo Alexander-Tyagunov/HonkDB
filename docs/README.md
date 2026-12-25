@@ -18,6 +18,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Commands](commands.md): each command of `lobster` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.
+- [Parallel use and crashes](parallel-use.md): what readers and writers see at the same time, and when a write is safe.
 - [Limits](limits.md): the largest file, record, query and import, each with its test.
 
 ## Serve
@@ -46,6 +47,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [API contract](api/README.md): what `lobster serve` must do, for the authors of SDKs. The server does not do all of it yet.
 - [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover. None has a release yet.
 - [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe. It has no release yet.
+- [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe. It has no release yet.
 - [File format](format.md): each byte of the file.
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.

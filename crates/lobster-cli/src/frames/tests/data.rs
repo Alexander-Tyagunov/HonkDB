@@ -112,7 +112,7 @@ async fn a_narrower_condition_of_a_role_ends_its_numbers() {
     let session = frames.open(&frame).await;
     let first = frames.data(&frame.id, &session).await;
     assert!(first.body.contains("west"));
-    // The server tells no difference between the two roles, so only the age of the result counts.
+    // The version of the schema changes with the condition, and the next check of the token sees it.
     frames.set_role("read orders where region = \"north\"");
     let number = first.json()["result"].clone();
     until("the page keeps its numbers", async || {

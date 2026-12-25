@@ -16,7 +16,7 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
-use std::{env, fs, thread};
+use std::{env, thread};
 
 use common::{Server, TestDir};
 
@@ -169,17 +169,9 @@ fn start(db: &Path) -> (Server, String) {
     (server, address)
 }
 
-/// In MiB. Only Linux knows the most memory until now, `VmHWM`. Others give the memory of now.
+/// In MiB.
 fn memory(id: u32, kind: &str) -> u64 {
-    if let Ok(status) = fs::read_to_string(format!("/proc/{id}/status")) {
-        let line = status.lines().find(|line| line.starts_with(kind)).unwrap();
-        return line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024;
-    }
-    let output = common::command(common::find("ps"))
-        .args(["-o", "rss=", "-p", &id.to_string()])
-        .output()
-        .unwrap();
-    String::from_utf8(output.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
+    common::memory(id, kind) as u64 / 1024
 }
 
 /// The path and the time of each request.
