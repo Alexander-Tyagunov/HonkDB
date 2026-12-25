@@ -4,13 +4,13 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::TestDb;
-use lobster_core::{Check, Field, Type, Value};
+use lobster_core::{Check, Field, InputError, Type, Value};
 
 fn shop(name: &str) -> TestDb {
     let test = TestDb::new(name);
@@ -73,6 +73,105 @@ fn a_failed_change_does_not_harm_the_others() {
     let good: Vec<i64> = (0..(THREADS * EACH) as i64).filter(|n| n % 10 != 3).collect();
     let expected = [Value::Int(good.len() as i64), Value::Int(good.iter().sum())];
     assert_eq!(result.rows, [expected]);
+    db.check().unwrap();
+}
+
+/// A caller that reads the database after its error must find the state that caused the error.
+#[test]
+fn an_error_comes_after_the_commit_of_the_change_that_caused_it() {
+    let test = shop("refused");
+    let db = &test.db;
+    let add = |name: &'static str| {
+        db.change(move |writer| {
+            if writer.full_record("customers", 2)?.is_some() {
+                return Err(InputError::new("somebody was faster").into());
+            }
+            // It runs again after each error, so an early answer would come long before the commit.
+            thread::sleep(Duration::from_millis(20));
+            writer.insert("customers", Some(2), &[Value::Str(name.into())])
+        })
+    };
+    for _ in 0..3 {
+        let writer = db.write().unwrap();
+        thread::scope(|scope| {
+            // This one waits for the writer alone, and the others wait to share the next commit.
+            scope.spawn(|| db.change(|_| Ok(())).unwrap());
+            thread::sleep(Duration::from_millis(20));
+            for name in ["Bo", "Cy", "Di"] {
+                scope.spawn(move || {
+                    if add(name).is_err() {
+                        let snapshot = db.read().unwrap();
+                        assert!(snapshot.get("customers", 2).unwrap().is_some());
+                    }
+                });
+            }
+            thread::sleep(Duration::from_millis(20));
+            drop(writer);
+        });
+        db.change(|writer| writer.delete("customers", 2)).unwrap();
+    }
+}
+
+/// The change that caused the error can fail when it runs again. Then the error was about a value
+/// that nobody saves.
+#[test]
+fn a_refused_change_runs_again_when_the_cause_is_not_saved() {
+    refused_again("refused-again", false);
+}
+
+/// The same, but the cause is not the first change of the transaction.
+#[test]
+fn a_refused_change_runs_again_after_a_change_that_works() {
+    refused_again("refused-again-later", true);
+}
+
+fn refused_again(name: &str, has_other: bool) {
+    let test = shop(name);
+    let db = &test.db;
+    let runs = Arc::new(AtomicUsize::new(0));
+    let wait = || thread::sleep(Duration::from_millis(100));
+    let writer = db.write().unwrap();
+    thread::scope(|scope| {
+        // This one waits for the writer alone, and the others wait to share the next commit.
+        scope.spawn(|| db.change(|_| Ok(())).unwrap());
+        wait();
+        if has_other {
+            scope.spawn(|| {
+                let other = db.change(|writer| {
+                    writer.insert("customers", Some(3), &[Value::Str("Di".into())])
+                });
+                assert_eq!(other.unwrap(), 3);
+            });
+            wait();
+        }
+        let count = runs.clone();
+        scope.spawn(move || {
+            let first = db.change(move |writer| {
+                if count.fetch_add(1, Ordering::Relaxed) > 0 {
+                    return Err(InputError::new("only the first run works").into());
+                }
+                writer.insert("customers", Some(2), &[Value::Str("Bo".into())])
+            });
+            assert!(first.unwrap_err().to_string().contains("only the first run works"));
+        });
+        wait();
+        scope.spawn(move || {
+            let second = db.change(|writer| {
+                if writer.full_record("customers", 2)?.is_some() {
+                    return Err(InputError::new("somebody was faster").into());
+                }
+                writer.insert("customers", Some(2), &[Value::Str("Cy".into())])
+            });
+            assert_eq!(second.unwrap(), 2);
+        });
+        wait();
+        drop(writer);
+    });
+    // The second run is the one after the error of the other change.
+    assert_eq!(runs.load(Ordering::Relaxed), 2);
+    assert_eq!(test.rows("customers | where id = 2 | select name"), r#"[["Cy"]]"#);
+    let count = if has_other { "[[1]]" } else { "[[0]]" };
+    assert_eq!(test.rows("customers | where id = 3 | agg count()"), count);
     db.check().unwrap();
 }
 

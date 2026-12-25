@@ -108,6 +108,231 @@ test("a write of one person never goes out for another one", async () => {
   }
 });
 
+/** Counts how often the page shows who Anna is. */
+const SEES_ANNA = `window.leaks = 0;
+  new MutationObserver(() => {
+    if (/Signed in as anna/.test(document.body?.textContent)) window.leaks++;
+  }).observe(document, { childList: true, subtree: true, characterData: true });`;
+
+/** A new tab goes on with the session of Anna, and the answer for `path` waits. Returns the tab, and a
+ * function that lets the answer go. */
+async function starting(context, path) {
+  const page = await browser.open("about:blank", context);
+  pages.add(page);
+  const held = [];
+  let isFree = false;
+  const go = (requestId) => page.send("Fetch.continueRequest", { requestId }).catch(() => {});
+  page.paused = ({ requestId }) => (isFree ? go(requestId) : held.push(requestId));
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: `*${path}`, requestStage: "Response" }] });
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: CLOCKS + SEES_ANNA });
+  await page.goto(app.found);
+  await until(() => held.length, `the request for ${path}`);
+  const free = async () => {
+    isFree = true;
+    await Promise.all(held.map(go));
+  };
+  return [page, free];
+}
+
+const signInAsHugo = (page) => page.run(async (password) => {
+  await (await import("/session.js")).signIn("hugo", password);
+}, PASSWORD);
+
+const isHugo = (page, what) => until(async () => /Signed in as hugo/.test((await page.text("#who")) ?? ""), what);
+
+test("a person who signs in while a page starts gets this page, and the last one does not", async () => {
+  for (const path of ["/api/challenge", "/api/resume", "/api/me"]) {
+    for (const where of ["the same tab", "another tab"]) {
+      const what = `${path}, ${where}`;
+      const first = await signIn();
+      const [page, free] = await starting(first.context, path);
+      await signInAsHugo(where === "the same tab" ? page : first);
+      // The answer for Anna comes after the sign-in of Hugo.
+      await free();
+      await isHugo(page, `the page of Hugo: ${what}`);
+      assert.equal(await page.run(() => window.leaks), 0, what);
+      // The cookie, the key and the session value belong together, so a new start needs no password.
+      await page.reload();
+      await isHugo(page, `Hugo after a new start: ${what}`);
+      for (const open of [first, page]) await open.close();
+    }
+  }
+});
+
+test("a sign-out in another tab while a page starts leads to the sign-in", async () => {
+  for (const path of ["/api/challenge", "/api/resume", "/api/me"]) {
+    const first = await signIn();
+    const [page, free] = await starting(first.context, path);
+    // The server did not end the session yet, so its answers would still bring Anna back.
+    await first.run(() => new BroadcastChannel("lobster-session").postMessage("left"));
+    await page.wait("#name");
+    await free();
+    await sleep(300);
+    assert.ok(await page.run(() => Boolean(document.querySelector("#name"))), path);
+    assert.equal(await page.run(() => window.leaks), 0, path);
+    for (const open of [first, page]) await open.close();
+  }
+});
+
+const removeKey = (page) => page.run(() => new Promise((done) => {
+  const request = indexedDB.deleteDatabase("lobster");
+  request.onsuccess = request.onerror = request.onblocked = done;
+}));
+
+test("a sign-in keeps its key when another tab starts or removes it at the same time", async () => {
+  for (const what of ["starts", "removes the key"]) {
+    const context = await browser.newContext();
+    const page = await tab(context);
+    await page.wait("#name");
+    const held = [];
+    page.paused = ({ requestId }) => held.push(requestId);
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/sign-in", requestStage: "Response" }] });
+    const signed = page.signIn("hugo");
+    await until(() => held.length, "the answer of the sign-in");
+    const other = await tab(context);
+    await other.wait("#name, #who");
+    if (what !== "starts") await removeKey(other);
+    await page.send("Fetch.continueRequest", { requestId: held[0] });
+    await signed;
+    await isHugo(page, `the page of Hugo: ${what}`);
+    await page.send("Fetch.disable");
+    await page.reload();
+    await isHugo(page, `Hugo after a new start: ${what}`);
+  }
+});
+
+/** A tab where `name` signs in, and the answer waits. Returns the tab, and a function that lets the answer go. */
+async function entering(name) {
+  const context = await browser.newContext();
+  const page = Object.assign(await tab(context), { context });
+  await page.wait("#name");
+  const held = [];
+  page.paused = ({ requestId }) => held.push(requestId);
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/sign-in", requestStage: "Response" }] });
+  const signed = page.signIn(name);
+  await until(() => held.length, "the answer of the sign-in");
+  const free = async () => {
+    await page.send("Fetch.continueRequest", { requestId: held[0] });
+    await signed;
+    await page.send("Fetch.disable");
+  };
+  return [page, free];
+}
+
+const tell = (page, message) => page.run((message) => new BroadcastChannel("lobster-session").postMessage(message), message);
+
+test("a sign-in goes on when another tab reports the end of the last session", async () => {
+  for (const message of ["left", "ended", "expired"]) {
+    const [page, free] = await entering("hugo");
+    const other = await tab(page.context);
+    await other.wait("#name, #who");
+    await tell(other, message);
+    await sleep(100);
+    await free();
+    await isHugo(page, `the page of Hugo: ${message}`);
+    await page.reload();
+    await isHugo(page, `Hugo after a new start: ${message}`);
+  }
+});
+
+test("a session that ended during its sign-in shows no data, and a new start asks for a password", async () => {
+  data.run(["web-account", "add", "shop.lobster", "ida", "--role", "write", "--from", "-"], PASSWORD);
+  const [page, free] = await entering("ida");
+  const other = await tab(page.context);
+  await other.wait("#name, #who");
+  data.run(["web-account", "remove", "shop.lobster", "ida"]);
+  await tell(other, "ended");
+  await sleep(100);
+  await free();
+  await until(async () => (await page.text("#error")) === "Your session ended. Sign in again.", "the reason");
+  assert.equal(await dataOf(page), 0);
+  assert.equal(await page.run(async () => (await indexedDB.databases()).length), 0, "the key is gone");
+  await page.reload();
+  await page.wait("#name");
+});
+
+test("a person who signs in at another tab during a sign-in has both tabs, and keeps the key", async () => {
+  const [page, free] = await entering("hugo");
+  const other = await tab(page.context);
+  await other.wait("#name, #who");
+  await other.run(async (password) => {
+    await (await import("/session.js")).signIn("anna", password);
+  }, PASSWORD);
+  await free();
+  const isAnna = (one, what) => until(async () => /Signed in as anna/.test((await one.text("#who")) ?? ""), what);
+  await isAnna(page, "the page of Anna");
+  // At once, so no later yes can have stored the key again.
+  await page.reload();
+  await isAnna(page, "Anna after a new start");
+  await other.reload();
+  await isAnna(other, "Anna in the other tab");
+});
+
+test("a tab that starts without a session leaves the key of a sign-in in another tab", async () => {
+  const context = await browser.newContext();
+  const page = await tab(context);
+  await page.wait("#name");
+  const [other, free] = await starting(context, "/api/challenge");
+  await page.signIn("hugo");
+  await isHugo(page, "the page of Hugo");
+  // This answer is from before the sign-in, and says that there is no session.
+  await free();
+  await other.wait("#name, #who");
+  await page.reload();
+  await isHugo(page, "Hugo after a new start");
+});
+
+test("a page renews its session and stores its key again when another program removed the key", async () => {
+  const page = await signIn();
+  await removeKey(page);
+  const answer = await page.run(async () => {
+    window.moved.day += 14 * 60_000;
+    return Boolean(await (await import("/session.js")).call("/api/schema"));
+  });
+  assert.ok(answer);
+  await until(() => page.run(async () => (await indexedDB.databases()).length === 1), "the key in the storage");
+  await page.reload();
+  await page.wait(ROWS);
+});
+
+test("no key comes back after a sign-out, in any tab", async () => {
+  const first = await signIn();
+  const second = await tab(first.context);
+  await second.wait("#who");
+  // The second tab got a yes, and is going to store its key again. That waits until after the sign-out.
+  await second.run(() => {
+    const { open } = IDBFactory.prototype;
+    window.opens = 0;
+    const gate = new Promise((done) => (window.letGo = done));
+    IDBFactory.prototype.open = function (...args) {
+      window.opens++;
+      const late = {};
+      gate.then(() => {
+        const real = open.apply(this, args);
+        for (const name of ["onupgradeneeded", "onsuccess", "onerror"]) {
+          real[name] = () => {
+            late.result = real.result;
+            late[name]?.();
+          };
+        }
+      });
+      return late;
+    };
+  });
+  await move(second, { day: 61_000 });
+  await until(() => second.run(() => window.opens > 0), "the storing of the key");
+  await first.click("#sign-out");
+  await first.wait("#name");
+  await second.wait("#name");
+  await second.run(() => window.letGo());
+  await sleep(500);
+  for (const page of [first, second]) {
+    assert.equal(await page.run(async () => (await indexedDB.databases()).length), 0);
+    await page.reload();
+    await page.wait("#name");
+  }
+});
+
 test("the page takes only a complete answer for a yes", async () => {
   const texts = ["{}", "null", "[]", "", "hello", '"text"', `{"challenge":"${VALUE}"}`, `{"session":"${VALUE}"}`,
     `{"challenge":"${VALUE}","session":"abc"}`, `{"challenge":["${VALUE}"],"session":"${VALUE}"}`,

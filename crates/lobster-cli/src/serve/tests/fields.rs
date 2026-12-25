@@ -89,6 +89,28 @@ async fn a_word_of_a_rule_can_be_a_name_and_no_rule_leaks() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_undo_says_that_the_new_field_stays() {
+    let server = Server::start().await;
+    let insert = json!({ "op": "insert", "collection": "items", "record": { "name": "x" } });
+    let undo = |answer: &Json| json!([{ "op": "undo", "change": answer["change"] }]);
+    let keep = json!([{ "op": "keep_history" }]);
+    let (status, answer) = write(&server, Role::Admin, keep, false).await;
+    assert_eq!(status, 200, "{answer}");
+
+    let (status, only_records) = write(&server, Role::Write, json!([insert]), false).await;
+    assert_eq!(status, 200, "{only_records}");
+    let (status, mixed) = write(&server, Role::Write, json!([add("a"), insert]), false).await;
+    assert_eq!(status, 200, "{mixed}");
+    for dry_run in [true, false] {
+        let (status, answer) = write(&server, Role::Write, undo(&mixed), dry_run).await;
+        assert_eq!((status, &answer["schema_kept"]), (200, &json!(true)), "{answer}");
+        let (status, answer) = write(&server, Role::Write, undo(&only_records), dry_run).await;
+        assert_eq!((status, answer.get("schema_kept")), (200, None), "{answer}");
+    }
+    assert_eq!(fields(&server), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_clients_that_add_the_same_field_give_one_field() {
     let server = Server::start().await;
     let (first, second) = tokio::join!(

@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lobster_core::{Computed, Database, Field, File, QueryOptions, Type, Value};
+use lobster_core::{AFTER_PURGE, Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
 use lobster_plot::cloud::Layout;
 
@@ -365,6 +365,27 @@ fn a_change_and_a_delete_can_be_taken_back() {
 }
 
 #[test]
+fn delete_for_ever_tells_the_next_steps() {
+    let mut shop = Shop::new("purge");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let customers = db.read().unwrap().catalog().collection("customers").unwrap().clone();
+    let mut values = vec![Value::Null; customers.fields.len()];
+    values[customers.field("name").unwrap()] = Value::Str("Ada".into());
+    // No order links to these two customers.
+    let ids = [(); 2].map(|()| {
+        let values = values.clone();
+        db.change(move |w| w.insert("customers", None, &values)).unwrap()
+    });
+    for (id, label) in ids.into_iter().zip(["Delete record", "Delete for ever"]) {
+        shop.show("customers", id);
+        shop.click("Delete");
+        shop.click(label);
+        assert!(shop.has(&format!("Deleted record {id} from customers")));
+        assert_eq!(shop.has(AFTER_PURGE), label == "Delete for ever");
+    }
+}
+
+#[test]
 fn an_existing_field_gets_an_index() {
     let mut shop = Shop::new("index");
     let query = "orders | where note = \"gift wrap\" | agg count()";
@@ -580,6 +601,44 @@ fn a_computed_field_is_in_the_table_and_in_the_record() {
 }
 
 #[test]
+fn tab_fills_in_a_suggestion_only_while_the_hint_shows() {
+    let mut shop = Shop::new("autofill");
+    let hint = "Press Tab to autofill";
+    let is_focused = |shop: &Shop| shop.ui.get_by_role(Role::MultilineTextInput).is_focused();
+    shop.click("Ask a query");
+    shop.ui.get_by_role(Role::MultilineTextInput).focus();
+    shop.settle();
+    assert!(!shop.has(hint), "nothing is typed, so Tab must leave the editor");
+    // One frame for each key: a person can press Tab before the app draws again.
+    shop.ui.event(Event::Text("custo".into()));
+    shop.ui.step();
+    assert!(shop.has(hint));
+    shop.ui.key_press(Key::Tab);
+    shop.ui.step();
+    shop.settle();
+    assert_eq!(shop.ui.state_mut().workspace().query.text(), "customers");
+    assert!(is_focused(&shop) && !shop.has(hint));
+
+    shop.ui.event(Event::Text(" | wh".into()));
+    shop.settle();
+    assert!(shop.has(hint));
+    shop.ui.key_press(Key::Escape);
+    shop.settle();
+    assert!(is_focused(&shop) && !shop.has(hint));
+    shop.ui.key_press(Key::Tab);
+    shop.settle();
+    assert!(!is_focused(&shop), "Tab must leave the editor after Escape");
+
+    shop.ui.get_by_role(Role::MultilineTextInput).focus();
+    shop.settle();
+    assert!(shop.has(hint));
+    shop.ui.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    shop.settle();
+    assert!(!is_focused(&shop), "Shift+Tab must always leave the editor");
+    assert_eq!(shop.ui.state_mut().workspace().query.text(), "customers | wh");
+}
+
+#[test]
 fn a_wrong_name_in_a_query_has_a_correction() {
     let mut shop = Shop::new("query");
     shop.click("Ask a query");
@@ -623,6 +682,73 @@ fn a_column_of_a_file_becomes_a_choice() {
     let catalog = db.read().unwrap().catalog().clone();
     let bills = catalog.collection("bills").unwrap();
     assert_eq!(bills.fields[0].ty.to_string(), "choice [sent, draft]");
+}
+
+#[test]
+fn a_recipe_adds_a_field_only_after_a_yes() {
+    let mut shop = Shop::new("import-fields");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        writer.create_collection("notes", vec![Field::new("title", Type::String)])?;
+        let role =
+            |name: &str, rule: &str| lobster_core::Role { name: name.into(), rule: rule.into() };
+        writer.set_roles(vec![role("staff", "read notes"), role("boss", "write notes")])
+    })
+    .unwrap();
+    let file = shop.dir.join("notes.csv");
+    std::fs::write(&file, "title,phone\nCall,12 34\n").unwrap();
+    let recipe = shop.dir.join("notes.recipe");
+    std::fs::write(&recipe, "new fields phone\ninto notes\n").unwrap();
+    shop.import(file);
+    shop.import(recipe);
+    let fields = || db.read().unwrap().catalog().collection("notes").unwrap().fields.len();
+
+    assert!(shop.has("adds fields to notes: phone"));
+    assert!(shop.has("Can read them: staff, boss. Can write them: boss."));
+    assert!(shop.has("Will be added: "));
+    assert!(!shop.has("has no field"));
+    shop.click("Import 1 records");
+    assert_eq!((fields(), shop.has("Imported 1 records")), (1, false));
+    shop.click(crate::import_fields::YES);
+    shop.click("Import 1 records");
+    assert!(shop.has("Imported 1 records"));
+    assert_eq!(fields(), 2);
+}
+
+/// The preview reads the first 5,000 rows, and the last row changes the type of the field.
+#[test]
+fn an_import_asks_again_when_all_rows_give_another_type() {
+    let mut shop = Shop::new("import-types");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        writer.create_collection("notes", vec![Field::new("title", Type::String)]).map(drop)
+    })
+    .unwrap();
+    let file = shop.dir.join("notes.csv");
+    let rows = "Call,12\n".repeat(5_000);
+    std::fs::write(&file, format!("title,phone\n{rows}Call,ask Ann\n")).unwrap();
+    let recipe = shop.dir.join("notes.recipe");
+    std::fs::write(&recipe, "new fields phone\ninto notes\n").unwrap();
+    shop.import(file);
+    shop.import(recipe);
+    let import = |shop: &mut Shop| {
+        shop.ui.get_by_label_contains("Import about").click();
+        shop.settle();
+    };
+    let fields = || db.read().unwrap().catalog().collection("notes").unwrap().fields.len();
+
+    assert!(shop.has("adds fields to notes: phone") && !shop.has("phone: Text"));
+    shop.click(crate::import_fields::YES);
+    import(&mut shop);
+    assert!(shop.has("Nothing was saved") && shop.has("phone: Text"));
+    assert_eq!((fields(), shop.value("notes | agg count()")), (1, "0".into()));
+    // The earlier yes was for another type.
+    import(&mut shop);
+    assert_eq!(fields(), 1);
+    shop.click(crate::import_fields::YES);
+    import(&mut shop);
+    assert!(shop.has("Imported 5,001 records"));
+    assert_eq!((fields(), shop.value("notes | agg count()")), (2, "5001".into()));
 }
 
 #[test]

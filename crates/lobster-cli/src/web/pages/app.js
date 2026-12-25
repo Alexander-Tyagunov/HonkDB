@@ -1,5 +1,6 @@
 import {
-  canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, resume, signIn, signOut, uncover, whoIsIt,
+  canSignIn, clocks, cover, elapsed, endAll, isSeen, LONGEST, REPLACED, reset, resume, signIn, signOut, uncover,
+  whoIsIt,
 } from "./session.js";
 import { Scene } from "./scene.js";
 import { HALF_SAVED, make, NO_ANSWER, openExports, unsaved } from "./ui.js";
@@ -44,6 +45,9 @@ function clear() {
   });
 }
 
+/** The browser keeps the last text that a pattern fits, for example a query. After this, it is an empty one. */
+const forgetMatch = () => void /^/.test("");
+
 /** Replaces everything on the page. */
 function put(element) {
   clear();
@@ -54,8 +58,9 @@ function put(element) {
   // A screen that failed to stop can leave the name of its edit here.
   unsaved.clear();
   openExports.clear();
-  // The browser keeps the last text that a pattern fits, for example a query. Now this is an empty one.
-  /^/.test("");
+  forgetMatch();
+  // An answer that came just before the end can still go through its last steps.
+  setTimeout(forgetMatch);
   dispatchEvent(new CustomEvent("lobster-cleared"));
   app.replaceChildren(element);
 }
@@ -254,10 +259,18 @@ function showSignIn(message = "") {
     event.preventDefault();
     button.disabled = true;
     error.textContent = "";
+    let isIn = false;
     try {
       await signIn(name.value, password.value);
+      isIn = true;
       await showHome();
     } catch (failure) {
+      // The sign-in worked, here or in another tab. Only the server knows which session the browser has now.
+      if (isIn || failure.code === REPLACED) {
+        password.value = "";
+        await start("", "Your session ended. Sign in again.");
+        return;
+      }
       error.textContent = reason(failure);
       button.disabled = false;
     } finally {
@@ -312,13 +325,17 @@ async function leave() {
 }
 
 /** The reason of an error on a page without data. The web server writes the texts of these answers. In
- * another one, a text of the database server can repeat a name or a value. */
-const reason = ({ status, message }) => ([undefined, 0, 401, 429, 500, 502, 503].includes(status)
-  ? message : "The server refused the request.");
+ * another one, a text of the database server can repeat a name or a value. An error without a status is
+ * from the browser, and it can quote an answer that the page cannot read. */
+function reason({ status, message }) {
+  if (status === undefined) return "This page had an error. Try again.";
+  return [0, 401, 429, 500, 502, 503].includes(status) ? message : "The server refused the request.";
+}
 
 /** Goes on with the session of this browser, or asks for a sign-in. `ended` is the message after a
- * session whose time is over. Only then, the same account can come back to its place. */
-async function start(ended = "") {
+ * session whose time is over. Only then, the same account can come back to its place. `message` is the text
+ * above the sign-in when there is no session. */
+async function start(ended = "", message = ended) {
   try {
     if (!canSignIn()) {
       const text = "This browser cannot make the key that protects a session. Use a current Google Chrome.";
@@ -329,10 +346,12 @@ async function start(ended = "") {
       await showHome();
     } else {
       if (!ended) earlier = null;
-      await (ended ? endAll(true) : forget());
-      showSignIn(ended);
+      await (ended ? endAll(true) : reset());
+      showSignIn(message);
     }
   } catch (failure) {
+    // Somebody signed in while this page asked, so it goes on with the new session.
+    if (failure.code === REPLACED) return start(ended, message);
     // The session can still be good when only the database server does not answer.
     if (failure.status >= 429) return askAgain(`${ended} ${reason(failure)}`.trim());
     earlier = null;

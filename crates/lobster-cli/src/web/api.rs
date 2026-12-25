@@ -27,7 +27,7 @@ use super::route::{Reply, Route, Step};
 use super::sessions::{Sessions, Signed, session_value};
 use super::throttle::Throttle;
 use super::upload::{Files, receive};
-use super::upstream::{Call, Upstream};
+use super::upstream::{Call, NoAnswer, Upstream};
 use super::wanted::{Gone, wait};
 use crate::log;
 use crate::names;
@@ -146,7 +146,7 @@ impl App {
         let answer =
             answer.map_err(|error| no_answer(call, &error))?.ok_or_else(Reply::signed_out)?;
         // A write is done, so the page must get its result. Data must not go to an old session.
-        if call != Call::Write && !may_go() {
+        if !call.is_write() && !may_go() {
             return Err(Reply::signed_out());
         }
         if answer.status == StatusCode::OK {
@@ -197,7 +197,8 @@ impl App {
             Route::Write => {
                 let changes = allowed(&body)?;
                 self.refuse_files(&from, &changes).await?;
-                self.call(Call::Write, &from, changes.to_string().as_bytes()).await
+                let call = Call::Write { is_dry: changes["dry_run"] == true };
+                self.call(call, &from, changes.to_string().as_bytes()).await
             }
             // They do not use the account, or have another form, so they never come here.
             Route::Page(_)
@@ -291,9 +292,14 @@ pub fn no_answer(call: Call, error: &anyhow::Error) -> Reply {
     if is_busy { Reply::busy() } else { no_server(error) }
 }
 
+/// The status is the same with [`NoAnswer`]: from 500 on, the page takes a change for perhaps saved.
 pub fn no_server(error: &anyhow::Error) -> Reply {
     log::error(&format!("no answer from the database server: {error:#}"));
-    let message = "The web server cannot reach the database server. Its log has the reason.";
+    let message = if error.is::<NoAnswer>() {
+        "The answer did not arrive, so the change can be saved."
+    } else {
+        "The web server cannot reach the database server. Its log has the reason."
+    };
     Reply::error(StatusCode::BAD_GATEWAY, message)
 }
 
@@ -434,9 +440,13 @@ async fn check_and_run(
             *user = Some(signed.name.clone());
             let turn = app.files.enter(&signed.name).await?;
             let from = From { headers: parts.headers, signed };
-            // The database server would refuse a larger file only after all of it arrived here.
-            let most = app.file_bytes(&from).await?;
-            let (change, file) = receive(body, most as u64).await?;
+            let (_waiting, gone) = wait();
+            let upload = async {
+                // The database server would refuse a larger file only after all of it arrived here.
+                let most = app.file_bytes(&from).await?;
+                receive(body, most as u64).await
+            };
+            let (change, file) = app.while_wanted(&from.signed, gone, upload).await?;
             let app = Arc::clone(app);
             // Nobody may stop a save halfway.
             let task = tokio::spawn(async move {

@@ -37,7 +37,14 @@ pub fn memory() -> u64 {
 /// pages too, so a disk that is completely full would stop them.
 const RESERVE: u64 = 128 << 20;
 
-/// Returns the text for a client when the disk had no place for its changes.
+/// Returns `true` when a commit failed and nobody knows what is on the disk. Such a write can be
+/// there after a new start. It waits for the current commit.
+pub fn is_unknown(db: &Database) -> bool {
+    matches!(db.write(), Err(Error::Store(StoreError::CommitUnknown)))
+}
+
+/// Returns the text for a client when the disk had no place for its changes. After a write, ask
+/// [`is_unknown`] first: the disk can also be full at the end of a commit.
 pub fn full_disk(error: &Error) -> Option<&'static str> {
     match error {
         Error::Store(StoreError::Io(error))

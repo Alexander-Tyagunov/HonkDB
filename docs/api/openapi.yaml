@@ -455,8 +455,9 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Error:
       description: >
-        An error with a code. 401 has WWW-Authenticate, and 429 and 503 have Retry-After. Only after
-        500 or without an answer, a write can be saved.
+        An error with a code. 401 has WWW-Authenticate, and 429 and 503 have Retry-After. A write may have
+        been saved after the code internal, after a code that the client does not know, and without a
+        readable code or an answer.
       headers:
         Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
         Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
@@ -475,7 +476,9 @@ components:
           properties:
             code:
               type: string
-              description: A client accepts codes that are not in this list. No server sends cursor_expired yet.
+              description: >-
+                A client accepts codes that are not in this list. For a read, it then uses the status. For a write, it reports that
+                the write may have been saved. No server sends cursor_expired yet.
               x-known-codes:
                 "400": [invalid_request, invalid_query, invalid_input, invalid_value, unknown_name]
                 "401": [unauthorized]
@@ -787,6 +790,19 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AddedField" }
         second_links: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SecondLink" } }
+        schema_kept:
+          description: >-
+            Only for an undo of a change that also changed the schema, and never in a repeated answer. The records have their earlier
+            values, and the schema stays, for example a new field.
+          x-state: draft
+          const: true
+        note:
+          description: >-
+            Only after purge or remove_history, also in a repeated answer. A text for a person with the next steps: run
+            lobster upgrade, make a new backup and check it, then delete all older copies. But keep a damaged file while newer data can
+            be only in it.
+          x-state: draft
+          type: string
         triggers: { type: array, items: { type: object } }
     DryRun:
       type: object
@@ -799,6 +815,7 @@ components:
         more: { $ref: "#/components/schemas/Count" }
         added_fields: { type: array, x-state: draft, items: { $ref: "#/components/schemas/AddedField" } }
         second_links: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SecondLink" } }
+        schema_kept: { const: true, x-state: draft, description: "Only for an undo, as in Written" }
         triggers: { type: array, items: { type: object } }
     Difference:
       type: object
