@@ -38,6 +38,7 @@ mod dir;
 mod ends;
 mod files;
 mod identity;
+mod record_files;
 mod requests;
 mod review;
 mod roles;
@@ -228,7 +229,8 @@ impl Web {
 }
 
 fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> String {
-    let kind = if path == "/api/import" { "octet-stream" } else { "json" };
+    let is_file = ["/api/import", "/api/file-change"].contains(&path);
+    let kind = if is_file { "octet-stream" } else { "json" };
     format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
          Content-Type: application/{kind}\r\nContent-Length: {}\r\n{head}\r\n{body}",

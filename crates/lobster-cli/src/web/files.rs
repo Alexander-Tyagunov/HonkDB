@@ -125,7 +125,7 @@ pub struct Part {
 pub struct FieldPart {
     pub name: String,
     #[serde(rename = "type")]
-    ty: String,
+    pub ty: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choices: Option<Vec<String>>,
     #[serde(default)]

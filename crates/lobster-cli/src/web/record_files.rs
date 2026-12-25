@@ -1,0 +1,185 @@
+//! The file in a field of a record: a picture for the page, a download, and a change of it.
+//!
+//! The database server checks the rights of the person at each request. This module trusts neither
+//! the name nor the stored type of a file: anybody who can write a record can choose them.
+
+use std::fs::File;
+use std::io::{Read, Seek};
+
+use hyper::StatusCode;
+use lobster_core::MAX_FILE;
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
+
+use super::api::{App, From, broken, no_server, not_valid, object};
+use super::files::Schema;
+use super::route::{Reply, Step};
+use super::transfer::blocking;
+use super::upload::with_hint;
+use super::upstream::{Answer, Call};
+use crate::files::Place;
+use crate::image::{Image, Refusal};
+
+/// The longest side of a picture. Graphics hardware usually has the same limit, and one line of a
+/// picture with 1 x 50,000,000 pixels helps nobody.
+const MOST_SIDE: u32 = 16_384;
+/// A photo with 48 megapixels fits. The browser needs 4 bytes for each pixel, so 200 MB.
+const MOST_PIXELS: u64 = 50_000_000;
+/// The database server has the exact rule for a name. A longer one could break the head of the request,
+/// and then nobody knows if the server saved the file.
+const MOST_NAME: usize = 1 << 10;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    #[serde(rename = "as")]
+    form: Form,
+    place: Place,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Form {
+    Picture,
+    Download,
+}
+
+/// The first line of a change. The content of a new file comes after it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    place: Place,
+    /// The name of the new file. Without one, the change removes the file.
+    name: Option<String>,
+    /// The value of the field that the page shows: `null`, or the name, type and size.
+    seen: Json,
+}
+
+impl App {
+    /// Reads the file of a record.
+    pub async fn file(&self, from: &From, body: &[u8]) -> Step<Reply> {
+        let wanted = serde_json::from_value(object(body)?).map_err(|_| not_valid())?;
+        let Wanted { form, place } = wanted;
+        let turn = self.files.views.enter(&from.signed.name).await?;
+        let From { headers, signed } = from;
+        let may_go = || self.is_still_signed(headers, signed);
+        let answer = self.upstream.file(&place, &signed.token, &self.memory, &may_go).await;
+        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        // The session can end while the file comes.
+        if !may_go() {
+            return Err(Reply::signed_out());
+        }
+        let answer = self.good(from, answer).map_err(no_file)?;
+        let kind = match form {
+            Form::Download => "application/octet-stream",
+            Form::Picture => picture(&answer.body)?,
+        };
+        let Answer { body, held, .. } = answer;
+        let reply = Reply::new(StatusCode::OK, kind, body);
+        Ok(Reply { held: Some((held, Some(turn))), is_attachment: true, ..reply })
+    }
+
+    /// Saves, replaces or removes the file of a record, when it is still the one that the person saw.
+    pub async fn change_file(&self, from: &From, change: Change, mut file: File) -> Step<Reply> {
+        let Change { place, name, seen } = change;
+        let size = file.metadata().ok().and_then(|data| usize::try_from(data.len()).ok());
+        let size = size.filter(|size| *size <= MAX_FILE);
+        let size = size.ok_or_else(|| broken("an upload has no size within its limit"))?;
+        // A request that lost its name must not remove a file.
+        if name.is_none() && size > 0 {
+            return Err(not_valid());
+        }
+        if name.as_ref().is_some_and(|name| name.len() > MOST_NAME) {
+            return Err(with_hint("The name of the file is too long.", "Rename the file."));
+        }
+        self.check_seen(from, &place, &seen).await?;
+        let Some(name) = name else {
+            let record = Json::from_iter([(place.field, Json::Null)]);
+            let change = json!({
+                "op": "update", "collection": place.collection, "id": place.id.to_string(),
+                "record": record,
+            });
+            let body = json!({ "changes": [change] }).to_string();
+            self.ask::<Json>(Call::Write, from, body.as_bytes()).await?;
+            return Ok(Reply::json(&json!({ "saved": true })));
+        };
+        let _held = self.memory.answer(size).await.ok_or_else(Reply::busy)?;
+        let content = blocking(move || {
+            file.rewind()?;
+            let mut content = Vec::with_capacity(size);
+            file.take(size as u64).read_to_end(&mut content)?;
+            Ok(content)
+        });
+        let content = content.await?;
+        let From { headers, signed } = from;
+        let may_go = || self.is_still_signed(headers, signed);
+        let new = (&place, name.as_str());
+        let sent =
+            self.upstream.save_file(new, &signed.token, &content, &self.memory, &may_go).await;
+        let answer = sent.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        self.good(from, answer)?;
+        Ok(Reply::json(&json!({ "saved": true })))
+    }
+
+    /// Refuses a change when the file is not the one that the person saw.
+    ///
+    /// It compares the name, the type and the size, because the server gives no more to a query, and
+    /// `expected` refuses a field with a file. So it does not notice another content with the same three
+    /// values, and not a change that comes between this question and the save.
+    async fn check_seen(&self, from: &From, place: &Place, seen: &Json) -> Step<()> {
+        let schema: Schema = self.ask(Call::Schema, from, b"").await?;
+        // Only names from the schema go into a query, so a request cannot add to it.
+        let part = schema.collections.iter().find(|part| part.name == place.collection);
+        let field = part.and_then(|part| {
+            part.fields.iter().find(|field| field.name == place.field && field.ty == "file")
+        });
+        let (Some(part), Some(field)) = (part, field) else { return Err(nothing_here()) };
+        let query = json!({
+            "query": format!("{} | where id = $id | select {}", part.name, field.name),
+            "params": { "id": { "type": "int", "value": place.id.to_string() } },
+        });
+        let answer: Json = self.ask(Call::Query, from, query.to_string().as_bytes()).await?;
+        match answer["rows"].get(0).and_then(|row| row.get(0)) {
+            None => Err(nothing_here()),
+            Some(now) if now == seen => Ok(()),
+            Some(_) => {
+                let message = "Somebody changed this file since you opened the record. Nothing was \
+                               saved.";
+                let body = json!({ "error": {
+                    "code": "file_changed", "message": message,
+                    "hint": "Load the record again and look at the file that is there now.",
+                } });
+                Err(Reply::new(StatusCode::CONFLICT, "application/json", body.to_string()))
+            }
+        }
+    }
+}
+
+/// One answer for a record or a field that is missing, that a role hides, or that has no file. The
+/// texts of the server can tell them apart.
+fn no_file(reply: Reply) -> Reply {
+    match reply.status {
+        StatusCode::BAD_REQUEST
+        | StatusCode::FORBIDDEN
+        | StatusCode::NOT_FOUND
+        | StatusCode::CONFLICT
+        | StatusCode::UNPROCESSABLE_ENTITY => nothing_here(),
+        _ => reply,
+    }
+}
+
+fn nothing_here() -> Reply {
+    Reply::error(StatusCode::NOT_FOUND, "There is no file here, or your role does not show it.")
+}
+
+/// The type of a picture that the page can show. It is one of four, and comes from the bytes.
+fn picture(bytes: &[u8]) -> Step<&'static str> {
+    let refuse = |message: &str| Err(with_hint(message, "You can download the file."));
+    match Image::read(bytes) {
+        Ok(image) if image.fits(MOST_SIDE, MOST_PIXELS) => Ok(image.kind.media_type()),
+        Ok(_) => refuse("This picture is too large to show here."),
+        Err(Refusal::NoPicture) => refuse("Only PNG, JPEG, GIF and WebP pictures can show here."),
+        Err(Refusal::Damaged) => refuse("This picture is damaged, so it does not show here."),
+        Err(Refusal::Animated) => refuse("Pictures that move do not show here."),
+    }
+}

@@ -20,13 +20,16 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::api::{broken, not_valid};
-use super::files::{LIMITS, NO_LIMITS, Work};
+use super::files::{NO_LIMITS, Work};
 use super::route::{Reply, Step};
 use crate::names;
 use crate::token::{hex, random};
 
 /// The files of all people at one time, from the first byte of an upload to the last of an answer.
 const TURNS: usize = 4;
+/// The files of records that people look at or download at one time. With the places above, they leave a
+/// part of the memory for the answers to queries.
+const VIEWS: usize = 3;
 /// The processes at one time. Each one can need a processor and much memory.
 const PROCESSES: usize = 2;
 const WAIT: Duration = Duration::from_secs(10);
@@ -47,8 +50,16 @@ const MOST_ERROR: u64 = 16 << 10;
 pub struct Files {
     /// This program, which runs again for each file.
     program: PathBuf,
-    turns: Arc<Semaphore>,
+    /// For an import, an export and a change of the file of a record.
+    pub turns: Turns,
+    /// For a picture or a download from a record. They wait for no import.
+    pub views: Turns,
     processes: Arc<Semaphore>,
+}
+
+/// Places for files on their way.
+pub struct Turns {
+    places: Arc<Semaphore>,
     /// The people with a file on its way.
     people: Arc<Mutex<HashSet<String>>>,
 }
@@ -76,21 +87,14 @@ impl Files {
     pub fn new(program: PathBuf) -> Self {
         Self {
             program,
-            turns: Arc::new(Semaphore::new(TURNS)),
+            turns: Turns::new(TURNS),
+            views: Turns::new(VIEWS),
             processes: Arc::new(Semaphore::new(PROCESSES)),
-            people: Arc::default(),
         }
     }
 
     pub async fn enter(&self, name: &str) -> Step<Turn> {
-        let place = timeout(WAIT, Arc::clone(&self.turns).acquire_owned()).await;
-        let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
-        let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
-        if !people.insert(name.to_owned()) {
-            let message = "Another import or export of this account is not done yet. Wait for it.";
-            return Err(Reply::error(StatusCode::CONFLICT, message));
-        }
-        Ok(Turn { name: name.to_owned(), people: Arc::clone(&self.people), _place: place })
+        self.turns.enter(name).await
     }
 
     /// Starts the process. It gets nothing from this one but the two streams.
@@ -138,6 +142,23 @@ impl Files {
         };
         check(Work::Read, status, &errors)?;
         Ok(output)
+    }
+}
+
+impl Turns {
+    fn new(most: usize) -> Self {
+        Self { places: Arc::new(Semaphore::new(most)), people: Arc::default() }
+    }
+
+    pub async fn enter(&self, name: &str) -> Step<Turn> {
+        let place = timeout(WAIT, Arc::clone(&self.places).acquire_owned()).await;
+        let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
+        let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
+        if !people.insert(name.to_owned()) {
+            let message = "Another file of this account is still on its way. Wait for it.";
+            return Err(Reply::error(StatusCode::CONFLICT, message));
+        }
+        Ok(Turn { name: name.to_owned(), people: Arc::clone(&self.people), _place: place })
     }
 }
 
@@ -220,9 +241,8 @@ pub fn unnamed_file() -> io::Result<File> {
     Ok(file)
 }
 
-/// Reads an upload: one line of JSON, and then the bytes of the file.
-pub async fn receive<T: DeserializeOwned>(mut body: Incoming) -> Step<(T, File)> {
-    let most = LIMITS.file;
+/// Reads an upload: one line of JSON, and then at most `most` bytes of the file.
+pub async fn receive<T: DeserializeOwned>(mut body: Incoming, most: u64) -> Step<(T, File)> {
     let too_large = || {
         let message = format!("A file can have at most {} MiB here.", most >> 20);
         Reply::error(StatusCode::PAYLOAD_TOO_LARGE, &message)

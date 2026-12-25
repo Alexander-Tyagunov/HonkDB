@@ -165,7 +165,7 @@ impl App {
     }
 
     /// Sends a request and reads its answer. An answer that is not good ends the request.
-    async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
+    pub async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
         let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
@@ -175,7 +175,7 @@ impl App {
             .map_err(|_| broken("the database server answered in another form"))
     }
 
-    fn good(&self, from: &From, answer: Answer) -> Step<Answer> {
+    pub fn good(&self, from: &From, answer: Answer) -> Step<Answer> {
         if answer.status == StatusCode::OK {
             return Ok(answer);
         }
@@ -371,7 +371,7 @@ async fn next(lines: &mut Chunks<Stream>) -> Step<Option<hyper::body::Bytes>> {
 }
 
 /// Runs work with files in a thread that can wait.
-async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> Step<T> {
     let done = tokio::task::spawn_blocking(work).await;

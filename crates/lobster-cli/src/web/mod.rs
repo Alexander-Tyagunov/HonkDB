@@ -22,6 +22,7 @@ mod places;
 mod ports;
 mod prompt;
 mod proofs;
+mod record_files;
 mod role_limits;
 mod route;
 mod secret;

@@ -151,6 +151,12 @@ impl Place {
 }
 
 impl Place {
+    /// The address that [`Place::parse`] reads.
+    pub fn address(&self) -> String {
+        let (collection, field) = (encode(&self.collection), encode(&self.field));
+        format!("/v1/file?collection={collection}&id={}&field={field}", self.id)
+    }
+
     /// Reads the parameters of an address: `/v1/file?collection=bills&id=7&field=scan`.
     pub fn parse(query: &str) -> std::result::Result<Self, InputError> {
         const KEYS: [&str; 3] = ["collection", "id", "field"];
@@ -226,8 +232,13 @@ fn decode(text: &str, is_form: bool) -> Option<String> {
 
 /// The header that makes a browser save the file and never show it (RFC 6266 and RFC 8187).
 pub fn disposition(name: &str) -> String {
-    let mut out = String::from("attachment; filename*=UTF-8''");
-    for byte in name.bytes() {
+    format!("attachment; filename*=UTF-8''{}", encode(name))
+}
+
+/// Writes a text with `%` codes, so that it cannot end its place in an address or a header.
+pub fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
             out.push(byte.into());
         } else {
@@ -249,6 +260,13 @@ mod tests {
     fn an_address_names_one_place() {
         let place = Place { collection: "a b".into(), id: 7, field: "ä&".into() };
         assert_eq!(Place::parse("collection=a+b&id=7&field=%C3%A4%26"), Ok(place));
+        for text in ["scan", "a b&id=8", "x\r\nHost: y", "ä#?/%2F+"] {
+            let place = Place { collection: text.into(), id: 7, field: text.into() };
+            let address = place.address();
+            assert!(address.bytes().all(|byte| byte.is_ascii_graphic()), "{address}");
+            let (path, query) = address.split_once('?').unwrap();
+            assert_eq!((path, Place::parse(query)), ("/v1/file", Ok(place)));
+        }
         for wrong in [
             "",
             "collection=a&id=1",

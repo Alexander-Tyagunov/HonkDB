@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use hyper::StatusCode;
 use hyper::body::Bytes;
+use lobster_core::MAX_FILE;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::OwnedSemaphorePermit;
 use zeroize::Zeroizing;
@@ -19,6 +20,7 @@ use super::chunks::Chunks;
 use super::identity::{Server, Stream};
 use super::memory::Memory;
 use super::secret::ServerToken;
+use crate::files::{FILE_NAME, Place, encode};
 use crate::serve::limits::MAX_RESPONSE;
 use crate::token::{hex, random};
 
@@ -48,6 +50,19 @@ pub enum Call {
     Load,
     /// All rows of a query. Only [`Upstream::open`] can read its answer.
     Export,
+    /// The two calls of [`Upstream::file`] and [`Upstream::save_file`].
+    GetFile,
+    PutFile,
+}
+
+/// The parts of a request before its body.
+struct Head<'h> {
+    call: Call,
+    /// The place of a file, when the call has one. It is not in an error or in the log.
+    place: Option<&'h Place>,
+    /// The name of a new file.
+    name: Option<&'h str>,
+    token: &'h ServerToken,
 }
 
 impl Call {
@@ -61,16 +76,29 @@ impl Call {
             Self::Schema => ("GET", "/v1/schema"),
             Self::Load => ("POST", "/v1/load"),
             Self::Export => ("POST", "/v1/export"),
+            // The place comes after these.
+            Self::GetFile => ("GET", "/v1/file"),
+            Self::PutFile => ("PUT", "/v1/file"),
         }
     }
 
     /// Nobody may send it two times on its own.
     pub fn is_write(self) -> bool {
-        matches!(self, Self::Write | Self::Load)
+        matches!(self, Self::Write | Self::Load | Self::PutFile)
     }
 
     fn kind(self) -> &'static str {
-        if self == Self::Load { "application/x-ndjson" } else { "application/json" }
+        match self {
+            Self::Load => "application/x-ndjson",
+            // The server then uses the ending of the name, and nobody has to believe a browser.
+            Self::PutFile => "application/octet-stream",
+            _ => "application/json",
+        }
+    }
+
+    /// The most bytes of an answer.
+    fn most(self) -> usize {
+        if self == Self::GetFile { MAX_FILE } else { MOST }
     }
 
     fn time(self) -> Duration {
@@ -123,15 +151,51 @@ impl Upstream {
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
+        let head = Head { call, place: None, name: None, token };
+        self.send_with(&head, body, memory, may_go).await
+    }
+
+    /// Reads the file of a record. The server has no way to read only its first bytes.
+    pub async fn file(
+        &self,
+        place: &Place,
+        token: &ServerToken,
+        memory: &Memory,
+        may_go: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Answer>> {
+        let head = Head { call: Call::GetFile, place: Some(place), name: None, token };
+        self.send_with(&head, b"", memory, may_go).await
+    }
+
+    /// Saves a file with this name in a record that exists.
+    pub async fn save_file(
+        &self,
+        (place, name): (&Place, &str),
+        token: &ServerToken,
+        content: &[u8],
+        memory: &Memory,
+        may_go: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Answer>> {
+        let head = Head { call: Call::PutFile, place: Some(place), name: Some(name), token };
+        self.send_with(&head, content, memory, may_go).await
+    }
+
+    async fn send_with(
+        &self,
+        head: &Head<'_>,
+        body: &[u8],
+        memory: &Memory,
+        may_go: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Answer>> {
         // The server can close an old connection at each moment. Then nobody knows if it did a
         // write, so a write gets a new connection and is never sent two times.
-        let old = if call.is_write() { None } else { self.idle() };
+        let old = if head.call.is_write() { None } else { self.idle() };
         if let Some(stream) = old
-            && let Ok(answer) = self.exchange(stream, call, token, body, memory, may_go).await
+            && let Ok(answer) = self.exchange(stream, head, body, memory, may_go).await
         {
             return Ok(answer);
         }
-        self.exchange(self.connect().await?, call, token, body, memory, may_go).await
+        self.exchange(self.connect().await?, head, body, memory, may_go).await
     }
 
     /// Starts an export. The connection ends together with the result, and then the server stops too.
@@ -148,8 +212,9 @@ impl Upstream {
         }
         let work = async {
             let check = hex(&random::<16>()?);
-            self.write(&mut stream, Call::Export, token, &check, body).await?;
-            let (head, rest) = read_head(&mut stream, &check).await?;
+            let head = Head { call: Call::Export, place: None, name: None, token };
+            self.write(&mut stream, &head, &check, body).await?;
+            let (head, rest) = read_head(&mut stream, &check, MOST).await?;
             match head.length {
                 Length::Parts if head.status == StatusCode::OK => {
                     Ok(Opened::Lines(Chunks::new(stream, rest)))
@@ -169,18 +234,21 @@ impl Upstream {
     async fn write(
         &self,
         stream: &mut Stream,
-        call: Call,
-        token: &ServerToken,
+        head: &Head<'_>,
         check: &str,
         body: &[u8],
     ) -> Result<()> {
-        let (method, path) = call.address();
+        let (method, path) = head.call.address();
+        // Both are encoded, so no text of a person can end the line.
+        let path = head.place.map_or_else(|| path.to_owned(), Place::address);
+        let name = head.name.map(|name| format!("{FILE_NAME}: {}\r\n", encode(name)));
         let head = Zeroizing::new(format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
-             Lobster-Request-Check: {check}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
+             Lobster-Request-Check: {check}\r\nContent-Type: {}\r\n{}Content-Length: {}\r\n\r\n",
             self.server.host(),
-            token.expose(),
-            call.kind(),
+            head.token.expose(),
+            head.call.kind(),
+            name.unwrap_or_default(),
             body.len()
         ));
         stream.write_all(head.as_bytes()).await?;
@@ -191,8 +259,7 @@ impl Upstream {
     async fn exchange(
         &self,
         mut stream: Stream,
-        call: Call,
-        token: &ServerToken,
+        request: &Head<'_>,
         body: &[u8],
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
@@ -204,15 +271,16 @@ impl Upstream {
             let check = hex(&random::<16>()?);
             // An early refusal comes before the server read all of a load. Then the write fails, and
             // the answer has the reason.
-            let written = self.write(&mut stream, call, token, &check, body).await;
-            let (head, rest) = match read_head(&mut stream, &check).await {
+            let written = self.write(&mut stream, request, &check, body).await;
+            let most = request.call.most();
+            let (head, rest) = match read_head(&mut stream, &check, most).await {
                 Ok(read) => read,
                 Err(error) => return Err(written.err().unwrap_or(error)),
             };
             let stays_open = head.stays_open && written.is_ok();
             anyhow::Ok((read_body(&mut stream, head, rest, memory).await?, stays_open))
         };
-        let work = tokio::time::timeout(call.time(), work).await;
+        let work = tokio::time::timeout(request.call.time(), work).await;
         let (answer, stays_open) = work.context("the database server is too slow")??;
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         if stays_open && idle.len() < MOST_IDLE {
@@ -224,7 +292,7 @@ impl Upstream {
 
 /// Reads the head of an answer, and returns the bytes that came after it. It accepts only the form
 /// that `lobster serve` sends, and only the answer to the request with the value `check`.
-async fn read_head(stream: &mut Stream, check: &str) -> Result<(Head, Vec<u8>)> {
+async fn read_head(stream: &mut Stream, check: &str, most: usize) -> Result<(AnswerHead, Vec<u8>)> {
     let mut bytes = Vec::with_capacity(4096);
     let end = loop {
         if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
@@ -235,7 +303,7 @@ async fn read_head(stream: &mut Stream, check: &str) -> Result<(Head, Vec<u8>)> 
         }
     };
     let head = std::str::from_utf8(&bytes[..end]).context("the answer is not HTTP")?;
-    let head = parse(head)?;
+    let head = parse(head, most)?;
     // The HTTP library of the server answers some requests before the API sees them. After a write,
     // such an answer does not tell what was saved, so it is an error like no answer.
     if !head.is_from_api {
@@ -249,11 +317,11 @@ async fn read_head(stream: &mut Stream, check: &str) -> Result<(Head, Vec<u8>)> 
 
 async fn read_body(
     stream: &mut Stream,
-    head: Head,
+    head: AnswerHead,
     mut body: Vec<u8>,
     memory: &Memory,
 ) -> Result<Answer> {
-    let Head { status, length, wait, .. } = head;
+    let AnswerHead { status, length, wait, .. } = head;
     let Length::Bytes(size) = length else { bail!("the answer has no length") };
     if body.len() > size {
         bail!("the answer is longer than its length");
@@ -270,7 +338,7 @@ async fn read_body(
 }
 
 #[derive(Debug, PartialEq)]
-struct Head {
+struct AnswerHead {
     status: StatusCode,
     length: Length,
     stays_open: bool,
@@ -288,7 +356,7 @@ enum Length {
     Parts,
 }
 
-fn parse(head: &str) -> Result<Head> {
+fn parse(head: &str, most: usize) -> Result<AnswerHead> {
     let mut lines = head.split("\r\n");
     let status = lines.next().and_then(|line| line.strip_prefix("HTTP/1.1 ")?.get(..3));
     let status = StatusCode::from_bytes(status.context("the answer is not HTTP/1.1")?.as_bytes())?;
@@ -305,7 +373,7 @@ fn parse(head: &str) -> Result<Head> {
             if size.is_some() || !is_number {
                 bail!("the answer has a wrong length");
             }
-            size = Some(value.parse().ok().filter(|size| *size <= MOST));
+            size = Some(value.parse().ok().filter(|size| *size <= most));
         } else if name.eq_ignore_ascii_case("transfer-encoding") {
             if has_parts || !value.eq_ignore_ascii_case("chunked") {
                 bail!("the answer has a wrong form");
@@ -330,7 +398,7 @@ fn parse(head: &str) -> Result<Head> {
         None if has_parts => Length::Parts,
         None => bail!("the answer has no length"),
     };
-    Ok(Head { status, length, stays_open, wait, is_from_api, check })
+    Ok(AnswerHead { status, length, stays_open, wait, is_from_api, check })
 }
 
 #[cfg(test)]
@@ -344,8 +412,8 @@ mod tests {
     fn only_a_plain_answer_with_one_length_is_good() {
         let head = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nX: y\r\nLobster-Api-Version: 1\r\n\
                     Lobster-Request-Check: ab";
-        let good = parse(head).unwrap();
-        let expected = Head {
+        let good = parse(head, MOST).unwrap();
+        let expected = AnswerHead {
             status: StatusCode::OK,
             length: Length::Bytes(7),
             stays_open: true,
@@ -354,7 +422,7 @@ mod tests {
             check: Some("ab".into()),
         };
         assert_eq!(good, expected);
-        let parts = parse("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked").unwrap();
+        let parts = parse("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked", MOST).unwrap();
         assert_eq!(parts.length, Length::Parts);
         let large = format!("HTTP/1.1 200 OK\r\ncontent-length: {}", MOST + 1);
         for wrong in [
@@ -374,7 +442,7 @@ mod tests {
             "HTTP/1.1 é",
             &large,
         ] {
-            assert!(parse(wrong).is_err(), "{wrong}");
+            assert!(parse(wrong, MOST).is_err(), "{wrong}");
         }
     }
 }
