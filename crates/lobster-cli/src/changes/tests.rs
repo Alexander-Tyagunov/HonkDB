@@ -99,6 +99,9 @@ fn the_answer_to_a_purge_tells_the_next_steps() {
         "lobster check",
         "delete all older copies",
         ".before-upgrade",
+        "keep a damaged file",
+        ".before-restore",
+        "newer data",
     ];
     let places = steps.map(|step| AFTER_PURGE.find(step).unwrap());
     assert!(places.is_sorted(), "{AFTER_PURGE}");

@@ -32,7 +32,8 @@ New in the server, see [the API](docs/api/README.md):
   field stays. An undo that fails because of a new required field says that the schema changed.
 - The hint of `write_too_large` also names `lobster undo`, for an undo that needs more memory than the server has for it.
 - The answer to `purge` and `remove_history` has `note`. `lobster purge`, `lobster history --keep none` and "Delete for ever" in the app say the same: run
-  `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also the file `.before-upgrade`. The new page
+  `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also `.before-upgrade`. But keep a
+  damaged file, also one that is now `.before-restore`, while newer data can be only in it. The new page
   [After a purge or a deleted history](docs/after-purge.md) has the steps.
 - A new field, computed field or collection cannot have the name `True`, `NULL` or `Not` in any letter case, and a new link cannot have the name `old` or
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.

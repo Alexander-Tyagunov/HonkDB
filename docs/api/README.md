@@ -529,8 +529,9 @@ answer have `"schema_kept": true`. When a state of a record is from before the n
 An undo can need more memory than the write did. Then it is `422 write_too_large`, and nothing is saved: see [Limits](../limits.md#a-large-undo).
 
 **Purge.** The answer to a request with `purge` or `remove_history` has `note`, a text for the person who erases data. It names the next steps in
-their order: run `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also the file `.before-upgrade`. A
-repeated answer has it too, and a dry run does not. An SDK MUST give it to the program, and MUST NOT compare its text.
+their order: run `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also `.before-upgrade`. But
+keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it. A repeated answer has `note` too, and a dry run does not. An
+SDK MUST give it to the program, and MUST NOT compare its text.
 
 A repeated answer to the same `Idempotency-Key` has none of `added_fields`, `second_links` and `schema_kept`.
 

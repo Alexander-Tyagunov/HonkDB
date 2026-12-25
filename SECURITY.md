@@ -334,7 +334,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **Bytes of a deleted, changed or purged record can stay in the file**, in free pages and also in pages in use, until
   `lobster upgrade` writes a new file. Parts of a value in an index can stay there too, and a backup that you make before the upgrade
   can have them. So run `lobster upgrade`, then make a new backup and check it with `lobster check`, and then delete the older copies, including the
-  `.before-upgrade` file and older backups. [Erase data](docs/after-purge.md) has the steps.
+  `.before-upgrade` file and older backups. But keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it.
+  [Erase data](docs/after-purge.md) has the steps.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
 - **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
   When it jumps forward, scheduled actions run early, so one that deletes old records can delete newer ones, and the history loses its old changes too
