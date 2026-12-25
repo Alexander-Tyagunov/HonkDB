@@ -455,7 +455,8 @@ impl<'s> Writer<'s> {
         let changed = self.catalog.collections.iter();
         let changed = changed.filter(|c| self.txn.has_changed(&c.records_tree()));
         self.last_changes.add(changed.map(|c| c.number), self.txn.next_txid());
-        if self.catalog.memory().is_some_and(|c| self.txn.has_changed(&c.records_tree())) {
+        let has_notes = |c: &Collection| self.is_purge || self.txn.has_changed(&c.records_tree());
+        if self.catalog.memory().is_some_and(has_notes) {
             let notes = if self.is_purge { BTreeSet::new() } else { self.changed_notes };
             self.kept.add(self.txn.next_txid(), notes);
         }

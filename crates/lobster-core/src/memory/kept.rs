@@ -20,8 +20,9 @@ use super::vector::Numbers;
 use crate::database::damaged_schema;
 use crate::{Result, Timestamp, keys};
 
-/// The most changed notes that wait for a recall. With more, the next one reads all notes again.
-const MAX_CHANGES: usize = 4_096;
+/// The most changed notes that wait for a recall. With more, the next one reads all notes again. It is
+/// also the most that other recalls wait for.
+const MAX_CHANGES: usize = 1_024;
 /// The bytes that a small part needs beside its content.
 const PLACE: usize = 64;
 
@@ -46,6 +47,8 @@ enum All {
     Here(Arc<Copy>),
     /// To make the copy costs more than one recall, so a program with only one does not make it.
     NotYet,
+    /// One recall makes the copy now.
+    Reading,
     /// There was no place for this number of notes.
     TooLarge(u64),
 }
@@ -81,7 +84,7 @@ impl Notes {
         }
     }
 
-    /// Removes the copy, after a purge.
+    /// Removes the copy, after a purge or a change of the history.
     pub(crate) fn clear(&self) {
         *lock(&self.copy) = None;
     }
@@ -105,50 +108,87 @@ impl Notes {
     }
 
     /// The copy for the commit of a snapshot. `records` are the notes there. It is `None` when the notes
-    /// have no place, and for a snapshot from before the copy.
+    /// have no place, while another recall makes the copy, and for a snapshot from before it.
     pub(super) fn at(
         &self,
         collection: u32,
         commit: u64,
         records: &Tree<'_>,
     ) -> Result<Option<Arc<Copy>>> {
+        // A view from before a purge must not bring the words back.
+        if commit < lock(&self.changes).after {
+            return Ok(None);
+        }
         let mut place = lock(&self.copy);
-        if place.as_ref().is_some_and(|kept| kept.commit > commit) {
+        if place.as_ref().is_some_and(|kept| {
+            kept.commit > commit
+                || (kept.collection == collection && matches!(kept.all, All::Reading))
+        }) {
             return Ok(None);
         }
         // After an error there is no copy, so nobody gets a half of the changes.
         let kept = place.take().filter(|kept| kept.collection == collection);
         let all = match kept {
+            None => All::NotYet,
             // A new try costs much, so it waits until some notes are gone.
             Some(Kept { all: All::TooLarge(count), .. }) if records.len() > count / 4 * 3 => {
                 All::TooLarge(count)
             }
-            Some(Kept { commit: before, all: All::Here(mut copy), .. }) => {
+            Some(Kept { commit: before, all: All::Here(mut copy), .. })
+                if !copy.has_many_old_words() =>
+            {
                 match self.changed(before, commit) {
-                    Some(changed) if !copy.has_many_old_words() => {
+                    Some(changed) => {
                         if !changed.is_empty() {
                             Arc::make_mut(&mut copy).read_again(&changed, records)?;
                         }
-                        All::Here(copy)
+                        self.fitting(copy, records)
                     }
-                    _ => {
-                        // Two copies would need two times the memory.
-                        drop(copy);
-                        All::Here(Arc::new(Copy::read(records, self.most)?))
-                    }
+                    None => All::Reading,
                 }
             }
-            Some(_) => All::Here(Arc::new(Copy::read(records, self.most)?)),
-            None => All::NotYet,
+            Some(_) => All::Reading,
         };
-        let all = match all {
-            All::Here(copy) if copy.size() > self.most => All::TooLarge(records.len()),
-            all => all,
-        };
-        self.drop_until(commit);
-        let copy = if let All::Here(copy) = &all { Some(Arc::clone(copy)) } else { None };
+        let is_reading = matches!(all, All::Reading);
+        let copy = all.copy();
         *place = Some(Kept { collection, commit, all });
+        drop(place);
+        if is_reading {
+            return self.read(collection, commit, records);
+        }
+        self.drop_until(commit);
         Ok(copy)
+    }
+
+    /// Makes a new copy. It can take long, so the other recalls do not wait and use the records.
+    fn read(&self, collection: u32, commit: u64, records: &Tree<'_>) -> Result<Option<Arc<Copy>>> {
+        let copy = Copy::read(records, self.most);
+        let mut place = lock(&self.copy);
+        // After a purge in the meantime, the copy can have a word that must go away.
+        let is_mine = place.as_ref().is_some_and(|kept| {
+            kept.commit == commit
+                && kept.collection == collection
+                && matches!(kept.all, All::Reading)
+        });
+        if !is_mine {
+            return Ok(None);
+        }
+        *place = None;
+        let all = self.fitting(Arc::new(copy?), records);
+        let copy = all.copy();
+        *place = Some(Kept { collection, commit, all });
+        self.drop_until(commit);
+        Ok(copy)
+    }
+
+    fn fitting(&self, copy: Arc<Copy>, records: &Tree<'_>) -> All {
+        if copy.size() > self.most { All::TooLarge(records.len()) } else { All::Here(copy) }
+    }
+}
+
+impl All {
+    fn copy(&self) -> Option<Arc<Copy>> {
+        if let Self::Here(copy) = self { Some(Arc::clone(copy)) } else { None }
     }
 }
 

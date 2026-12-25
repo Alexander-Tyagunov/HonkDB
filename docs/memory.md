@@ -138,7 +138,7 @@ less than this:
 | 10,000 of 3,000 bytes | 186 ms | 2.7 ms |
 
 These times had a page cache of 128 MiB. With a smaller one, a recall from the file takes longer. The copy itself took 0.1 s for the notes of 240 bytes, and 1.2 s for the ones of 3,000 bytes. A save does not
-wait for it. A recall directly after a save took at most 0.3 ms more for short notes.
+wait for it, and other recalls read the file until it is there. A purge or a change of the history removes the copy. A recall directly after a save took at most 0.3 ms more for short notes.
 
 10,000 notes of 240 bytes need about 8 MiB, and 24 MiB with vectors of 1,536 numbers. A server keeps the copy when it fits into 1/32 of `--memory`, or into 8 MiB with
 less than 256 MiB. A program that opens the file itself has half of its page cache, and at least 8 MiB. When the notes need more, each recall reads the file. It

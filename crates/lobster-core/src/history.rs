@@ -355,6 +355,8 @@ impl Writer<'_> {
         } else {
             self.remove_history()?;
         }
+        // A forgotten note can go away for ever here, so its words must leave the memory too.
+        self.is_purge = true;
         self.catalog.history = history;
         self.change_schema();
         Ok(())

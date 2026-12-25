@@ -266,13 +266,56 @@ fn a_purge_leaves_no_word_in_the_copy() {
     let old = db.read().unwrap();
     change(&db, owner, |w| w.purge("memories", 2)).unwrap();
     assert!(!has_word() && !has_copy(&db));
-    // A view from before the purge can make a copy again, and the next recall removes it.
+    // A view from before the purge has its own answer, but it makes no copy again.
     let wanted = self::ask("zebedee");
-    assert_eq!(old.recall(&wanted).unwrap().notes.len(), 1);
-    assert_eq!(old.recall(&wanted).unwrap().notes.len(), 1);
-    assert!(has_word());
+    for _ in 0..3 {
+        assert_eq!(old.recall(&wanted).unwrap().notes.len(), 1);
+        assert!(!has_word() && !has_copy(&db));
+    }
+    assert_eq!((ask("soup"), ask("soup"), ask("zebedee")), (1, 1, 0));
+    assert!(has_copy(&db) && !has_word());
+
+    // Without the history, a forgotten note is gone for ever.
+    let new = plain("person", "somebody called zebedee");
+    let id = change(&db, owner, move |w| w.remember(&new, true)).unwrap().id;
+    assert_eq!(ask("zebedee"), 1);
+    change(&db, owner, move |w| w.forget(id, None, true)).unwrap();
     assert_eq!(ask("zebedee"), 0);
-    assert!(!has_word());
+    assert!(has_word());
+    change(&db, owner, |w| w.set_history(None)).unwrap();
+    assert!(!has_word() && !has_copy(&db));
+}
+
+#[test]
+fn nobody_waits_for_a_new_copy() {
+    let db = shop();
+    let owner = (None, true);
+    let new = plain("person", "somebody called zebedee");
+    change(&db, owner, move |w| w.remember(&new, true)).unwrap();
+    let start = |commit| {
+        let place = Kept { collection: number(&db), commit, all: All::Reading };
+        *lock(&db.notes.copy) = Some(place);
+    };
+    let view = db.read().unwrap();
+    let records = view.records(view.catalog().memory().unwrap()).unwrap();
+    let wanted = ask("zebedee");
+
+    // Another recall makes the copy, and this one has its answer from the records.
+    start(view.commit());
+    assert_eq!(view.recall(&wanted).unwrap().notes.len(), 1);
+    assert!(!has_copy(&db));
+    assert!(db.notes.read(number(&db), view.commit(), &records).unwrap().is_some());
+    assert!(has_copy(&db));
+
+    // A purge while the other one reads: the copy goes away.
+    start(view.commit());
+    change(&db, owner, |w| w.purge("memories", 1)).unwrap();
+    assert!(db.notes.read(number(&db), view.commit(), &records).unwrap().is_none());
+    assert!(!has_copy(&db));
+}
+
+fn number(db: &Database) -> u32 {
+    db.read().unwrap().catalog().memory().unwrap().number
 }
 
 #[test]
