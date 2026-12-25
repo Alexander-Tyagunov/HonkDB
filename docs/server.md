@@ -298,8 +298,8 @@ the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it
 the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
 A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes a new one.
-Then make a new backup, and delete the older copies, including the `.before-upgrade` file and older backups. The answer to `purge`
-and `remove_history` says this in `note`. [Erase data for ever](after-purge.md) has all steps.
+Then make a new backup and check it with `lobster check`, and then delete the older copies, including the `.before-upgrade` file and
+older backups. The answer to `purge` and `remove_history` says this in `note`. [Erase data for ever](after-purge.md) has all steps.
 
 ## Connect an agent
 

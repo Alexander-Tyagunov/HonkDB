@@ -49,7 +49,8 @@ Stop the server and the app first, because no other program can use the database
 
 A server can do step 1 with the operations `purge` and `remove_history` in [`/v1/write`](server.md#history-and-undo). Then
 stop it for the other steps. The commands, the app and the answers of the server name them: "Older bytes can remain in the
-file and in copies. Run lobster upgrade, make a new backup, then delete all older copies, also the file .before-upgrade."
+file and in copies. Run lobster upgrade, make a new backup and check it with lobster check, then delete all older copies,
+also the file .before-upgrade."
 
 ## What stays
 

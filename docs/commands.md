@@ -121,8 +121,8 @@ first, because no other program can use the database until the command ends.
 `lobster undo` also takes back a change that is [too large for the server](limits.md#a-large-undo). Stop the server first.
 
 Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either. After each
-of them, parts of removed values can remain in the file until you run `lobster upgrade`. Then make a new backup, and delete the older
-copies, including the `.before-upgrade` file and older backups: see [Erase data for ever](after-purge.md).
+of them, parts of removed values can remain in the file until you run `lobster upgrade`. Then make a new backup and check it with
+`lobster check`, and then delete the older copies, including the `.before-upgrade` file and older backups: see [Erase data for ever](after-purge.md).
 
 ## Files in records
 
