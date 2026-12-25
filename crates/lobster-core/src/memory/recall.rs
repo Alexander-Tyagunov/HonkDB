@@ -7,7 +7,7 @@ use std::time::Duration;
 use lobster_store::Direction;
 
 use super::rank::{Rank, question};
-use super::{Note, WRITER, rank, topic_of};
+use super::{Note, OWNER, WRITER, can_see, rank, topic_of};
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::Deadline;
@@ -41,8 +41,11 @@ pub struct Recall {
     pub space: Option<String>,
     /// Only pinned notes.
     pub pinned: bool,
-    /// Also notes of clients with fewer rights, and of other roles.
+    /// Also notes of clients with a role of the database. A client with such a role never gets the
+    /// notes of another one, and not their number.
     pub from_others: bool,
+    /// Only notes of the owner. [`Recalled::more`] also counts the other ones.
+    pub of_owner: bool,
     /// The most notes, 5 without a number and at most 50.
     pub limit: Option<usize>,
     /// The most bytes of all notes together, 8,000 without a number and at most 32,000.
@@ -78,8 +81,8 @@ impl Snapshot {
     /// Returns `true` when the client can save notes.
     pub fn can_remember(&self) -> bool {
         match &self.limits {
-            Some(limits) => limits.memory.as_ref().is_some_and(|memory| self.can_write_to(memory)),
-            None => true,
+            Some(limits) => limits.can_write_notes().is_ok(),
+            None => self.catalog().memory().is_some(),
         }
     }
 
@@ -99,23 +102,33 @@ impl Snapshot {
         let words = wanted.text.as_deref().map(question).unwrap_or_default();
         let has_question = wanted.text.as_ref().is_some_and(|text| !text.trim().is_empty());
         let topic = wanted.topic.as_deref().map(topic_of);
+        // A note has its space without the blanks around it.
+        let space = wanted.space.as_deref().map(str::trim);
         let end = Deadline::within(wanted.timeout);
         let now = Timestamp::now();
         let mut own = Rank::new(words.clone());
         let mut others = Rank::new(words);
-        let (mut listed, mut listed_others) = (Vec::new(), 0);
+        let (mut listed, mut listed_others, mut not_shown) = (Vec::new(), 0, 0);
         self.each_note(memory, end, |id, bytes| {
             let head = Head::read(bytes)?;
             let is_wanted = topic.as_ref().is_none_or(|topic| *topic == head.topic)
                 && about.is_none_or(|about| Some(about.number) == head.about)
                 && (head.pinned || !wanted.pinned)
-                && (head.space.is_none() || head.space == wanted.space.as_deref())
+                && (head.space.is_none() || head.space == space)
                 && head.until.is_none_or(|until| until > now)
                 && head.about.is_none_or(|number| self.catalog().numbered(number).is_some());
             if !is_wanted {
                 return Ok(());
             }
-            let is_trusted = wanted.from_others || self.trusts(head.role);
+            if self.limits.as_ref().is_some_and(|limits| !can_see(&limits.role, head.role)) {
+                return Ok(());
+            }
+            let is_trusted =
+                wanted.from_others || self.limits.is_some() || rank(head.role) >= rank(WRITER);
+            if wanted.of_owner && is_trusted && head.role != OWNER {
+                not_shown += 1;
+                return Ok(());
+            }
             let place = (head.pinned, head.updated, Reverse(id));
             if has_question {
                 let parts = [
@@ -163,14 +176,7 @@ impl Snapshot {
             free = free.saturating_sub(size);
             notes.push(note);
         }
-        Ok(Recalled { more: found.len() - notes.len(), notes, from_others })
-    }
-
-    /// Notes of the clients that this one trusts: itself, others with the same role, and clients that can
-    /// change the complete database.
-    fn trusts(&self, writer: &str) -> bool {
-        rank(writer) >= rank(WRITER)
-            || self.limits.as_ref().is_some_and(|limits| limits.role == writer)
+        Ok(Recalled { more: found.len() - notes.len() + not_shown, notes, from_others })
     }
 
     /// Reads each note that the role of the client shows.

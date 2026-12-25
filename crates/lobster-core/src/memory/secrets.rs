@@ -3,7 +3,7 @@
 //! This is a net for accidents and no protection: a secret can have any form.
 
 /// The start of a key of a known service, and the fewest characters after it.
-const STARTS: [(&str, usize); 14] = [
+const STARTS: [(&str, usize); 19] = [
     ("lob_", 20),
     ("sk-", 20),
     ("sk_live_", 10),
@@ -15,9 +15,14 @@ const STARTS: [(&str, usize); 14] = [
     ("glpat-", 16),
     ("xoxb-", 16),
     ("xoxp-", 16),
+    ("ghu_", 20),
+    ("ghr_", 20),
+    ("xoxa-", 16),
     ("AKIA", 16),
+    ("ASIA", 16),
     ("AIza", 30),
     ("eyJhbGciOi", 20),
+    ("eyJ0eXAi", 20),
 ];
 
 pub(super) fn is_in(text: &str) -> bool {

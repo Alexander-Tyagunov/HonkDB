@@ -6,10 +6,12 @@ database file, beside the records that they explain.
 A note is about a collection, or about nothing in the database. An agent finds the notes that fit its question, and gets the pinned ones
 together with the schema.
 
-**This part is a draft.** The first note marks the file, and then a LobsterDB version without the memory cannot open it. A file without a
-memory does not change.
+**This part is a draft.** Only the owner makes the memory. This marks the file, and then a LobsterDB version without the memory cannot open
+it. A file without a memory does not change, and its agents do not see the tools for notes.
 
 ## Save and find a note
+
+The first note of the owner makes the memory. `lobster memory create shop.lobster` makes an empty one.
 
 ```bash
 lobster memory remember shop.lobster 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned
@@ -32,8 +34,8 @@ An agent has the tools `remember`, `recall` and `forget` of [the MCP server](mcp
 | `about` | the collection that the note is about |
 | `space` | for whom or what it is, such as `user:42` or `task:move`, up to 200 bytes. A recall without a space does not find it |
 | `source` | where the writer has it from, up to 400 bytes. Nobody checks it |
-| `pinned` | everybody who reads the schema sees the note |
-| `until` | nobody gets the note after this time |
+| `pinned` | the note comes first when somebody asks without a question. A pinned note of the owner is also in `describe` |
+| `until` | no recall shows the note after this time. A query, the history and a backup still have it |
 | `by`, `role` | the name of the token and its role. The engine writes them, and nobody can choose them |
 | `version`, `created`, `updated` | the engine writes these too |
 
@@ -46,7 +48,8 @@ The same `topic`, `about` and `space` are the same note. So the memory has one a
    true, it writes both in one text, or uses another topic.
 3. When somebody else changed the note in between, the error is `record_changed`, and nothing is saved.
 
-To send the same note again changes nothing. A note that replaces another one keeps its pin, and needs all other parts again.
+To send the same note again changes nothing. When a client with more rights sends the text of a note that is there, it needs `replaces`, and the note is then its
+own. A note that replaces another one keeps its pin, and needs all other parts again.
 
 `forget` deletes a note. [The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
 memories ID` removes a note with all its versions for ever, but it does not change your backups.
@@ -72,13 +75,19 @@ ask again with another word. An agent that reads the notes can do both.
 | a token with the role `read`, or `lobster mcp` | nothing | the notes of `admin` and `write` |
 | a token with a role of the database | its own notes, when the rule has `write memories` | the notes of `admin`, `write` and its own role, when the rule has `memories` |
 
-- `from_others` in an answer counts the notes that fit and that clients with fewer rights wrote. To see them, ask with `from_others`. So a text of a
+- `from_others` in an answer counts the notes that fit and that clients with a role of the database wrote. To see them, ask with `from_others`. So a text of a
   client with few rights does not come to an agent with many rights by itself.
+- A client with a role never gets a note of another role, and not the number of them.
+- `describe` shows only notes of the owner, and the number of the others. An agent reads it before its work, so nobody else can put a text there.
 - A client with a role gets no note about a collection that its role hides. For it, the memory has no name and is not in the schema.
+  The engine looks only at `about`: a note without it can name what the role hides, and the role gets it.
+- A role that is made again with the same name gets the notes of the earlier one.
+- A client without a role can read all notes with [a query](lobsterquery.md), also those of `from_others`.
 - A rule can also select notes: `read orders; write memories where by = me()`.
 - `space` is an order for the notes, and **not a protection**: a client can name each space. For notes that a client must not see, use a role.
 
-`insert`, `update` and `delete` do not work for the notes, because they could write another name into `by`.
+`insert`, `update` and `delete` do not work for the notes, because they could write another name into `by`. No link, trigger or scheduled action can use the notes
+either. `topic` and `space` cannot have invisible characters.
 
 ## A note can lie
 
@@ -93,10 +102,10 @@ conversation. LobsterDB marks each note as data and shows who wrote it, but the 
 
 | What | Largest |
 | --- | --- |
-| Notes in a database | 10,000. When it is full, a new note removes some that are over. Without such notes, it is an error |
+| Notes in a database | 10,000. When it is full, a new note removes some that are over. Without such notes, it is an error. One token with the role `write` can fill it |
 | Notes of one client with a role of the database | 1,000 |
 | Notes in one answer | 50, with 32,000 bytes |
-| Notes in `describe` | the pinned ones with 4,000 bytes, and for one collection all of its notes with 8,000 bytes |
+| Notes in `describe` | those of the owner: the pinned ones with 4,000 bytes, and for one collection all about it with 8,000 bytes |
 
 A recall reads all notes, so its time grows with them. On a virtual machine with a 2.1 GHz Xeon processor, half of the recalls took less than 4 ms with 1,000
 notes of 240 bytes, 42 ms with 10,000 of them, and 0.5 s with 10,000 notes of 3,000 bytes. For more text than this, use a normal collection

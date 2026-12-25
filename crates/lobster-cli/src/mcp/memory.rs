@@ -46,22 +46,23 @@ pub fn change(op: &str, mut args: JsonObject) -> Result<Changes, Failure> {
 pub fn remember(db: &Database, author: &Author, args: &JsonObject) -> Result<String, Failure> {
     let changes = change("remember", args.clone())?;
     let text = |name: &str| args.get(name).and_then(Json::as_str).map(str::to_owned);
-    let near =
-        |topic: Option<String>, question: Option<String>| -> lobster_core::Result<Recalled> {
-            let (about, space) = (text("about"), text("space"));
-            let limit = Some(MAX_SIMILAR + 1);
-            let request =
-                notes::Request { text: question, topic, about, space, limit, ..Default::default() };
-            request.find(&db.read_as(author.access.as_ref())?)
-        };
+    let near = |request: notes::Request| -> lobster_core::Result<Recalled> {
+        let request = notes::Request { about: text("about"), space: text("space"), ..request };
+        request.find(&db.read_as(author.access.as_ref())?)
+    };
     let saved = match changes.save_as(db, author.clone(), FORM) {
         Ok(saved) => saved,
         Err(Error::Input(error))
             if matches!(error.code, ErrorCode::NoteExists | ErrorCode::RecordChanged) =>
         {
-            let notes = near(text("topic"), None)?.notes;
-            // The topic alone can find the shared note next to the one of the space.
-            let note = notes.iter().find(|note| is_place_of(note, args)).or(notes.first());
+            // The topic alone also finds the notes about other collections, and the shared one next to
+            // the one of the space. With the version of another note, the agent could replace the
+            // wrong one, so it gets only the exact one.
+            let (limit, max_bytes) = (Some(usize::MAX), Some(usize::MAX));
+            let request =
+                notes::Request { topic: text("topic"), limit, max_bytes, ..Default::default() };
+            let notes = near(request)?.notes;
+            let note = notes.iter().find(|note| is_place_of(note, args));
             return Err(with_note(&error_json(&error), note));
         }
         Err(error) => return Err(error.into()),
@@ -69,7 +70,10 @@ pub fn remember(db: &Database, author: &Author, args: &JsonObject) -> Result<Str
     let saved: Json = serde_json::from_str(&saved).unwrap_or_default();
     let mut answer = saved["notes"][0].clone();
     // The note is saved, so a failure of this extra must not look like a failure of the write.
-    let similar = near(None, text("topic")).map(|found| found.notes).unwrap_or_default();
+    let limit = Some(MAX_SIMILAR + 1);
+    let similar = near(notes::Request { text: text("topic"), limit, ..Default::default() })
+        .map(|found| found.notes)
+        .unwrap_or_default();
     let similar = similar.iter().filter(|note| FORM.id(note.id) != answer["id"]).take(MAX_SIMILAR);
     let similar: Vec<Json> = similar
         .map(|note| {
@@ -87,7 +91,8 @@ pub fn remember(db: &Database, author: &Author, args: &JsonObject) -> Result<Str
 
 fn is_place_of(note: &Note, args: &JsonObject) -> bool {
     let is_same = |name: &str, value: &Option<String>| {
-        args.get(name).and_then(Json::as_str) == value.as_deref()
+        let sent = args.get(name).and_then(Json::as_str).map(str::trim);
+        sent.filter(|text| !text.is_empty()) == value.as_deref()
     };
     is_same("about", &note.about) && is_same("space", &note.space)
 }

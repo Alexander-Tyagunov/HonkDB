@@ -7,7 +7,7 @@ mod common;
 use common::TestDb;
 use lobster_core::{
     Access, Database, Error, ErrorCode, Field, NewNote, Recall, Recalled, Result, Role, SavedNote,
-    Timestamp, Type,
+    Schedule, Timestamp, Trigger, Type,
 };
 use serde_json::json;
 
@@ -107,15 +107,23 @@ fn shop(name: &str) -> TestDb {
 }
 
 #[test]
-fn the_first_note_makes_the_memory() {
+fn the_first_note_of_the_owner_makes_the_memory() {
     let test = TestDb::new("memory-first");
     assert!(AGENT.recall(&test.db, ask("refund")).notes.is_empty());
-    let saved = AGENT.remember(&test.db, note("Refund_Rule", "Refunds need a receipt.")).unwrap();
+    // Earlier programs cannot open the file after this, so only the owner decides it.
+    let first = || note("Refund_Rule", "Refunds need a receipt.");
+    assert_eq!(code(AGENT.remember(&test.db, first())), ErrorCode::NotAllowed);
+    assert_eq!(
+        code(AGENT.change(&test.db, |writer| writer.create_memory(None))),
+        ErrorCode::NotAllowed
+    );
+    assert!(test.db.read().unwrap().memory().is_none());
+    let saved = OWNER.remember(&test.db, first()).unwrap();
     assert_eq!((saved.version, saved.is_changed), (1, true));
     let found = AGENT.recall(&test.db, ask("what is the rule for a refund?")).notes;
     assert_eq!(found.len(), 1);
     let found = &found[0];
-    assert_eq!((&*found.topic, &*found.by, &*found.role), ("refund rule", "agent", "write"));
+    assert_eq!((&*found.topic, &*found.by, &*found.role), ("refund rule", "alex", "admin"));
     test.db.check().unwrap();
 }
 
@@ -231,7 +239,7 @@ fn a_client_with_more_rights_does_not_get_the_text_of_one_with_fewer() {
     // Clients with the same role trust each other, and all trust the ones with more rights.
     assert_eq!(SHOP2.recall(db, ask("refund")).notes.len(), 2);
     let guest = GUEST.recall(db, ask("refund"));
-    assert_eq!((guest.notes.len(), guest.from_others), (1, 1));
+    assert_eq!((guest.notes.len(), guest.from_others), (1, 0));
     assert_eq!(code(GUEST.remember(db, note("a", "b"))), ErrorCode::NotAllowed);
 }
 
@@ -272,14 +280,19 @@ fn a_normal_write_cannot_make_or_change_a_note() {
     });
     let forged = forged.as_object().unwrap().clone();
     for client in [OWNER, AGENT, SHOP] {
+        // For a role, the collection has no name.
+        let wanted = match client.1 {
+            Some(_) => ErrorCode::UnknownName,
+            None => ErrorCode::NotAllowed,
+        };
         let record = forged.clone();
         let insert = client.change(db, move |writer| writer.insert_json("memories", &record));
-        assert_eq!(code(insert), ErrorCode::NotAllowed);
+        assert_eq!(code(insert), wanted);
         let record = forged.clone();
         let update = client.change(db, move |writer| writer.update_json("memories", id, &record));
-        assert_eq!(code(update), ErrorCode::NotAllowed);
+        assert_eq!(code(update), wanted);
         let delete = client.change(db, move |writer| writer.delete("memories", id));
-        assert_eq!(code(delete), ErrorCode::NotAllowed);
+        assert_eq!(code(delete), wanted);
     }
     let field = || vec![Field::new("extra", Type::Int)];
     assert!(db.change(move |w| w.add_fields("memories", field(), &Default::default())).is_err());
@@ -304,11 +317,14 @@ fn an_old_note_is_gone_and_its_topic_is_free() {
     let now = Timestamp::now().micros();
     let soon = Timestamp::from_micros(now + 300_000);
     AGENT.remember(db, NewNote { until: soon, ..note("sale", "20% off") }).unwrap();
+    OWNER.remember(db, NewNote { until: soon, ..note("hours", "10 to 4") }).unwrap();
     assert_eq!(AGENT.recall(db, ask("sale")).notes.len(), 1);
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert!(AGENT.recall(db, ask("sale")).notes.is_empty());
     assert!(AGENT.recall(db, everything()).notes.is_empty());
     assert_eq!(AGENT.remember(db, note("sale", "over")).unwrap().version, 2);
+    // Also when the old note is of a client with more rights.
+    assert_eq!(AGENT.remember(db, note("hours", "9 to 5")).unwrap().version, 1);
     let past = NewNote { until: Timestamp::from_micros(1), ..note("b", "c") };
     assert_eq!(code(AGENT.remember(db, past)), ErrorCode::InvalidValue);
 }
@@ -363,4 +379,159 @@ fn a_role_can_be_only_for_its_own_notes() {
     assert_eq!((found.notes.len(), &*found.notes[0].text, found.from_others), (1, "mine", 0));
     assert_eq!(code(SHOP.forget(db, 2)), ErrorCode::RecordNotFound);
     SHOP.forget(db, 1).unwrap();
+}
+
+#[test]
+fn a_role_knows_nothing_about_the_notes_of_another_role() {
+    let test = shop("memory-roles");
+    let db = &test.db;
+    let id = SHOP.remember(db, note("discount", "Mrs. Miller gets 20%")).unwrap().id;
+    SHOP.remember(db, NewNote { pinned: Some(true), ..about("orders", "late", "Call first") })
+        .unwrap();
+    let wanted = [
+        ask("discount miller"),
+        Recall { topic: Some("discount".into()), ..Recall::default() },
+        Recall { about: Some("orders".into()), ..Recall::default() },
+        Recall { pinned: true, ..Recall::default() },
+        Recall::default(),
+    ];
+    for wanted in wanted {
+        for from_others in [false, true] {
+            let found = GUEST.recall(db, Recall { from_others, ..wanted.clone() });
+            assert_eq!(found, Recalled::default(), "{wanted:?}");
+            assert!(!SHOP2.recall(db, Recall { from_others, ..wanted.clone() }).notes.is_empty());
+        }
+    }
+    db.change(|writer| {
+        let role =
+            |name: &str| Role { name: name.into(), rule: "read orders; write memories".into() };
+        writer.set_roles(vec![role("sales"), role("guest")])
+    })
+    .unwrap();
+    // The topic is free, and the note is as one that is not there.
+    assert_eq!(GUEST.remember(db, note("discount", "none")).unwrap().version, 1);
+    assert_eq!(code(GUEST.forget(db, id)), ErrorCode::RecordNotFound);
+}
+
+#[test]
+fn a_normal_write_tells_a_role_nothing_about_the_memory() {
+    let test = shop("memory-normal");
+    let db = &test.db;
+    let id = AGENT.remember(db, about("salaries", "bonus", "in May")).unwrap().id;
+    let answers = |name: &'static str| {
+        let write = |change: fn(&mut lobster_core::Writer<'_>, &str, u64) -> Result<()>, id| {
+            let error = SHOP.change(db, move |writer| change(writer, name, id)).unwrap_err();
+            format!("{error:?}").replace(name, "NAME")
+        };
+        let mut all = Vec::new();
+        for id in [id, 999] {
+            all.push(write(|w, name, _| w.insert(name, None, &[]).map(drop), id));
+            all.push(write(|w, name, id| w.update(name, id, &[]), id));
+            all.push(write(delete, id));
+            all.push(write(|w, name, id| w.is_same(name, id, &expected("in May")).map(drop), id));
+            all.push(write(|w, name, id| w.is_same(name, id, &expected("x")).map(drop), id));
+            all.push(write(|w, name, _| w.check_right(name, Some(&expected("x"))), id));
+        }
+        all
+    };
+    assert_eq!(answers("memories"), answers("missings"));
+}
+
+fn delete(writer: &mut lobster_core::Writer<'_>, name: &str, id: u64) -> Result<()> {
+    writer.delete(name, id)
+}
+
+fn expected(text: &str) -> serde_json::Map<String, serde_json::Value> {
+    [("text".to_owned(), text.into())].into_iter().collect()
+}
+
+#[test]
+fn the_same_text_of_the_owner_makes_it_a_note_of_the_owner() {
+    let test = shop("memory-owner");
+    let db = &test.db;
+    AGENT.remember(db, note("vat", "19%")).unwrap();
+    assert_eq!(code(OWNER.remember(db, note("vat", "19%"))), ErrorCode::NoteExists);
+    let mine = NewNote { replaces: Some(1), ..note("vat", "19%") };
+    let saved = OWNER.remember(db, mine.clone()).unwrap();
+    assert_eq!((saved.version, saved.is_changed), (2, true));
+    assert!(!OWNER.remember(db, mine).unwrap().is_changed);
+    let late = NewNote { replaces: Some(2), ..note("vat", "7%") };
+    assert_eq!(code(AGENT.remember(db, late)), ErrorCode::NotAllowed);
+}
+
+#[test]
+fn a_topic_has_no_secret_and_no_hidden_character() {
+    let test = shop("memory-topic");
+    let db = &test.db;
+    let key = "a1b2c3d4".repeat(4);
+    for topic in [
+        format!("sk-{key}"),
+        format!("ghp_{key}"),
+        format!("AKIA{}", &key[..16]),
+        format!("lob_{key}"),
+        "refund\u{200b}".into(),
+        "\u{202e}refund".into(),
+    ] {
+        assert_eq!(code(AGENT.remember(db, note(&topic, "x"))), ErrorCode::InvalidValue, "{topic}");
+    }
+    let space = NewNote { space: Some("user:1\u{2060}".into()), ..note("a", "b") };
+    assert_eq!(code(AGENT.remember(db, space)), ErrorCode::InvalidValue);
+    let result = db.change(move |writer| {
+        writer.sign("agent", Some(&format!("from sk-{key}")));
+        writer.remember(&note("a", "b"), false)
+    });
+    assert_eq!(code(result), ErrorCode::InvalidValue);
+}
+
+#[test]
+fn no_link_and_no_rule_uses_the_memory() {
+    let test = shop("memory-rules");
+    let db = &test.db;
+    let link = OWNER.change(db, |writer| {
+        let link = Field::new("note", Type::Link("memories".into()));
+        writer.create_collection("calls", vec![link])
+    });
+    assert!(link.unwrap_err().to_string().contains("cannot link to a note"));
+    let link = OWNER.change(db, |writer| {
+        let link = Field::new("note", Type::Link("memories".into()));
+        writer.add_fields("orders", vec![link], &serde_json::Map::new())
+    });
+    assert!(link.unwrap_err().to_string().contains("cannot link to a note"));
+    for action in [
+        "insert memories { topic: \"a\", text: \"b\" }",
+        "update memories where id = 1 set text = \"b\"",
+        "delete memories where id = 1",
+    ] {
+        let rule = format!("on insert do {action}");
+        let trigger = OWNER.change(db, move |writer| {
+            writer.set_triggers("orders", vec![Trigger { name: "t".into(), rule: rule.clone() }])
+        });
+        assert!(trigger.unwrap_err().to_string().contains("cannot write to memories"), "{action}");
+        let rule = format!("every day at 03:00 do {action}");
+        let schedule = OWNER.change(db, move |writer| {
+            writer.set_schedules(vec![Schedule { name: "s".into(), rule: rule.clone() }])
+        });
+        assert!(schedule.unwrap_err().to_string().contains("cannot write to memories"), "{action}");
+    }
+    for name in ["admin", "write", "read"] {
+        let role = Role { name: name.into(), rule: "read orders".into() };
+        assert!(OWNER.change(db, move |writer| writer.set_roles(vec![role.clone()])).is_err());
+    }
+}
+
+#[test]
+fn an_upgrade_and_a_backup_keep_the_writer_of_a_note() {
+    let test = shop("memory-upgrade");
+    OWNER.remember(&test.db, note("vat", "19%")).unwrap();
+    SHOP.remember(&test.db, about("orders", "late", "Call first")).unwrap();
+    let before = OWNER.recall(&test.db, everything());
+    assert_eq!(before.notes.len(), 2);
+    let copy = test.path("copy.lobster");
+    test.db.backup(&copy).unwrap();
+    assert_eq!(OWNER.recall(&Database::open(&copy).unwrap(), everything()), before);
+    Database::upgrade(&copy).unwrap();
+    let db = Database::open(&copy).unwrap();
+    assert_eq!(OWNER.recall(&db, everything()), before);
+    assert_eq!(code(AGENT.remember(&db, note("vat", "7%"))), ErrorCode::NotAllowed);
+    db.check().unwrap();
 }

@@ -44,6 +44,7 @@ impl Request {
             limit,
             max_bytes,
             timeout,
+            of_owner: false,
         })
     }
 }
@@ -81,24 +82,27 @@ pub fn one(note: &Note, form: Form) -> Json {
     json.into()
 }
 
-/// The pinned notes for the description of the schema.
+/// The pinned notes of the owner for the description of the schema, and the number of the others. An
+/// agent reads this before its work, so nobody else can put a text there.
 pub fn of_schema(view: &Snapshot) -> Result<Recalled> {
     view.recall(&Recall {
         pinned: true,
         limit: Some(MAX_DESCRIBED),
         max_bytes: Some(IN_SCHEMA),
         timeout: Some(TIMEOUT),
+        of_owner: true,
         ..Recall::default()
     })
 }
 
-/// The notes for the description of one collection.
+/// The same for all notes about one collection.
 pub fn of_collection(view: &Snapshot, name: &str) -> Result<Recalled> {
     view.recall(&Recall {
         about: Some(name.to_owned()),
         limit: Some(MAX_DESCRIBED),
         max_bytes: Some(IN_COLLECTION),
         timeout: Some(TIMEOUT),
+        of_owner: true,
         ..Recall::default()
     })
 }

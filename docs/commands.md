@@ -99,7 +99,7 @@ server](server.md#tokens) those of roles.
 
 | Command | Effect |
 | --- | --- |
-| `lobster memory remember DB TOPIC TEXT` | saves a note. The first one makes the collection `memories` |
+| `lobster memory remember DB TOPIC TEXT` | saves a note. The first one of the owner makes the collection `memories` |
 | `lobster memory recall DB WORDS` | finds notes. Without words, it shows the pinned and then the newest ones |
 | `lobster memory forget DB ID` | deletes a note. The history keeps it |
 | `lobster memory create DB --name NAME` | makes the memory with another name |

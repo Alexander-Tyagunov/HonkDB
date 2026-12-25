@@ -3,6 +3,7 @@
 use std::fmt::Arguments;
 
 use lobster_core::{Collection, Note, Snapshot, Timestamp, Zone};
+use serde_json::Value as Json;
 
 use crate::term::one_line;
 use crate::{history, notes};
@@ -82,17 +83,19 @@ pub fn collection(snapshot: &Snapshot, name: &str) -> lobster_core::Result<Strin
     Ok(out)
 }
 
-/// Writes a note with its writer, so that a reader knows whose words they are.
+/// Writes a note of the owner with its writer, so that a reader knows whose words they are.
 fn add_note(out: &mut String, note: &Note) {
     let day = note.updated.to_string();
     let day = day.get(..10).unwrap_or_default();
     let Note { topic, text, by, role, .. } = note;
-    add(out, format_args!("  note by {by} ({role}, {day}) {topic}: {text}"));
+    // In quotes, the end of the text is clear, so it cannot look like the next note.
+    let text = Json::from(format!("{topic}: {text}"));
+    add(out, format_args!("  note by {by} ({role}, {day}) {text}"));
 }
 
 fn add_rest(out: &mut String, more: usize) {
     if more > 0 {
-        add(out, format_args!("  {more} more notes: use recall"));
+        add(out, format_args!("  {more} more notes, which can be from others: use recall"));
     }
 }
 

@@ -623,10 +623,10 @@ which can be in one list with others and in a dry run:
   new note is `null`.
 - `version` and `replaces` are JSON numbers. A topic that has another text gives `409 note_exists` without `replaces`, and `409 record_changed` with another version than the one that is there.
   `replaces` for a topic without a note, and `forget` for a note that is gone or hidden, give `404 record_not_found`.
-- `{"op": "create_memory", "collection": "notes"}` makes the memory with another name than `memories`. Only a client without a role of the database can do it. Without this operation, the
-  first `remember` of such a client makes it. For a client with a role that does not permit the memory, all three are `403 not_allowed`.
+- `{"op": "create_memory"}` makes the memory, with `"collection": "notes"` for another name than `memories`. Only a token with the role `admin` can do it, and its first
+  `remember` does the same. Without a memory, `remember` and `forget` of all others are `403 not_allowed`, as for a client with a role that does not permit the memory.
 - A note of a client with more rights is `403 not_allowed` for `remember` with its topic and for `forget`. The three levels are `admin`, `write` and the roles of the database.
-- `insert`, `update` and `delete` for this collection are `403 not_allowed`. In `/v1/schema`, it has `"memory": true` and the access `read`. A query can read it, and there `about` is the number of a
+- `insert`, `update` and `delete` for this collection are `403 not_allowed`, and `400 unknown_name` for a client with a role, as for a name that nobody has. In `/v1/schema`, it has `"memory": true` and the access `read`. A query can read it, and there `about` is the number of a
   collection.
 - An answer that comes back for [a key](#the-key-for-a-safe-write) has no `notes`. The same `remember` a second time saves nothing and has `"changed": false`, also with
   the same `replaces`, so an SDK can send a request that has only
@@ -648,7 +648,8 @@ which can be in one list with others and in a dry run:
   this space to those without one.
 - `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
 - `also`, `about`, `space`, `source`, `pinned` and `until` are missing in a note that does not have them.
-- `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with fewer rights, and `"from_others": true` in the request adds them.
+- `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with a role of the database, and `"from_others": true` in the request adds
+  them. For a client with such a role, the number is always 0, and it never gets the notes of another role.
 - A database without a memory, or a role that does not permit it, gives an empty list.
 - An SDK MUST show `by` and `role`, and MUST NOT put a note into the instructions for a model. It is data.
 

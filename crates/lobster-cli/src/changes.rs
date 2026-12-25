@@ -542,6 +542,8 @@ impl Change {
             _ if author.is_owner => return Ok(()),
             Self::SetRoles { .. } => refuse("only the owner can set roles")
                 .hint("use lobster role, or a token with the role admin"),
+            Self::CreateMemory { .. } => refuse("only the owner can make the memory")
+                .hint("use lobster memory create, or a token with the role admin"),
             // They run later without this client, so a client can only try them.
             Self::SetTriggers { .. } | Self::SetSchedules { .. } if !is_dry => {
                 refuse("only the owner can save triggers and scheduled actions").hint(

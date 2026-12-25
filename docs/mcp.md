@@ -66,10 +66,11 @@ rules.
 
 ### Memory
 
-An agent keeps what it learned as [notes](memory.md) in the database, for its next conversation and for other agents. A client that can only read has `recall` when
-the database has a memory. `remember` and `forget` need the right to write.
+An agent keeps what it learned as [notes](memory.md) in the database, for its next conversation and for other agents. The owner makes
+the memory first, with `lobster memory create`, and then each client has `recall`. `remember` and `forget` also need the right to write.
 
-- `describe` shows the pinned notes, and for one collection all of its notes. Each line starts with `note by`, the name of the writer, its role and the day.
+- `describe` shows the pinned notes of the owner, and for one collection all notes of the owner about it. Each line starts with `note by`, the name of the writer,
+  its role and the day, and the text is in quotes. Of the notes of others, it shows only the number, because an agent reads it before its work.
 - `remember` answers with `note_exists` and the note that is there, when the topic has another text already. The agent then sends its `version` in
   `replaces`, or uses another topic.
 - `write` takes the same operations as `/v1/write`, with `{"op": "remember", ...}`, for several notes in one transaction or a dry run.

@@ -184,6 +184,11 @@ impl OpenChange {
     pub(crate) fn author(&self) -> Option<&str> {
         self.by.as_deref()
     }
+
+    /// Why the client writes, in its own words.
+    pub(crate) fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
 }
 
 /// A time in the file is a number.

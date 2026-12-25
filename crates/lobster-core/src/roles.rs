@@ -110,12 +110,19 @@ impl Limits {
     }
 
     fn can_write(&self, name: &str) -> std::result::Result<(), InputError> {
-        let memory = self.memory.as_ref().filter(|memory| memory.name == name);
-        let of = memory.map_or_else(|| self.catalog.collection(name), Ok)?;
-        if self.can_write_number(of.number) {
+        if self.can_write_number(self.catalog.collection(name)?.number) {
             return Ok(());
         }
         Err(InputError::new(format!("the role '{}' cannot write {name}", self.role))
+            .code(ErrorCode::NotAllowed))
+    }
+
+    /// The same for the memory, which has no name for this client.
+    pub(crate) fn can_write_notes(&self) -> std::result::Result<(), InputError> {
+        if self.memory.as_ref().is_some_and(|memory| self.can_write_number(memory.number)) {
+            return Ok(());
+        }
+        Err(InputError::new(format!("the role '{}' cannot write notes", self.role))
             .code(ErrorCode::NotAllowed))
     }
 
@@ -324,9 +331,11 @@ impl Snapshot {
 
     /// Returns `true` when the client can write to at least one collection.
     pub fn can_write(&self) -> bool {
-        self.limits
-            .as_ref()
-            .is_none_or(|limits| limits.grants.values().any(|granted| granted.write.is_some()))
+        self.limits.as_ref().is_none_or(|limits| {
+            let memory = limits.memory.as_ref().map(|memory| memory.number);
+            let mut grants = limits.grants.iter();
+            grants.any(|(number, granted)| granted.write.is_some() && Some(*number) != memory)
+        })
     }
 
     /// The rule of the role of the client, or `None` for a client without a role. It is not for the
@@ -391,7 +400,8 @@ impl Writer<'_> {
 
     /// Finds a collection that the client can write.
     pub(crate) fn writable(&self, name: &str) -> Result<usize> {
-        if let Some(limits) = self.limits_now() {
+        // An operation of the memory looked at the right already.
+        if let Some(limits) = self.limits_now().filter(|_| !self.change.writes_note) {
             limits.can_write(name)?;
         }
         Ok(self.catalog.position(name)?)

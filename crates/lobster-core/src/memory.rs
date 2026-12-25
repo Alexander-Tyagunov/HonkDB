@@ -18,6 +18,7 @@ use lobster_store::{Direction, Feature};
 use crate::catalog::validate_new_name;
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError, cut};
+use crate::invisible::is_invisible;
 use crate::record::Reader;
 use crate::{Catalog, Collection, Field, Result, Timestamp, Type, Value, Writer, keys};
 
@@ -250,6 +251,12 @@ fn compare(client: &str, writer: &str) -> Option<Ordering> {
     (order != Ordering::Equal || client == writer).then_some(order)
 }
 
+/// Returns `true` when a client with a role of the database can know about a note: it is from a client
+/// for all records, or from its own role.
+fn can_see(client: &str, writer: &str) -> bool {
+    rank(writer) >= rank(WRITER) || client == writer
+}
+
 impl Catalog {
     /// The collection with the notes, or `None` when the database has no memory.
     pub fn memory(&self) -> Option<&Collection> {
@@ -264,12 +271,40 @@ impl Catalog {
             && memory.computed.is_empty()
             && memory.together.is_empty()
             && memory.triggers.is_empty());
+        // A note that goes away must not change or stop a record of another collection.
+        if let Some((c, f)) = self.links_to(&memory.name).first() {
+            let source = &self.collections[*c];
+            let error = format!("{}.{} cannot link to a note", source.name, source.fields[*f].name);
+            return Err(InputError::new(error).hint("it is the memory of the database"));
+        }
         if found.next().is_some() || has_rules || memory.fields != fields() {
             let error = format!("the fields and the rules of {} cannot change", memory.name);
             return Err(InputError::new(error).hint("it is the memory of the database"));
         }
         Ok(())
     }
+}
+
+/// Refuses a name that looks the same as another one, or that hides a part of itself.
+fn check_visible(name: &str, text: &str) -> std::result::Result<(), InputError> {
+    if !text.chars().any(is_invisible) {
+        return Ok(());
+    }
+    let error = format!("the {name} of a note has a character that nobody can see");
+    Err(InputError::new(error)
+        .code(ErrorCode::InvalidValue)
+        .hint("write it without this character"))
+}
+
+/// Refuses a text that looks like it has a key or a password.
+fn check_secret(name: &str, text: &str) -> std::result::Result<(), InputError> {
+    if !secrets::is_in(text) {
+        return Ok(());
+    }
+    let hint = "everyone who reads the memory would see it. Say where the secret is, and not what \
+                it is";
+    let error = format!("the {name} of a note looks like it has a secret");
+    Err(InputError::new(error).code(ErrorCode::InvalidValue).hint(hint))
 }
 
 /// Makes a topic comparable: small letters, and one space in the place of spaces, `_` and `-`.
@@ -291,18 +326,19 @@ fn check_text(name: &str, text: &str, max: usize) -> std::result::Result<(), Inp
     if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
         return Err(error(format!("the {name} of a note has a control character")));
     }
-    if secrets::is_in(text) {
-        let hint = "everyone who reads the memory would see it. Say where the secret is, and not \
-                    what it is";
-        return Err(error(format!("the {name} of a note looks like it has a secret")).hint(hint));
-    }
-    Ok(())
+    check_secret(name, text)
 }
 
 impl Writer<'_> {
     /// Makes the collection for the notes. Its name is `memories` when the caller gives none.
     pub fn create_memory(&mut self, name: Option<&str>) -> Result<()> {
         self.refuse_role("make the memory")?;
+        if self.is_client() {
+            return Err(InputError::new("only the owner can make the memory")
+                .code(ErrorCode::NotAllowed)
+                .hint("use lobster memory create, or a token with the role admin")
+                .into());
+        }
         if let Some(memory) = self.catalog.memory() {
             let error = format!("the database has a memory already: {}", memory.name);
             return Err(InputError::new(error).into());
@@ -323,13 +359,14 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Saves a note. The first one of a client without a role makes the memory.
+    /// Saves a note. The first one of the owner makes the memory. Nobody else can make it, because
+    /// earlier versions of LobsterDB cannot open the file after that.
     ///
     /// `is_owner` is `true` for the owner of the database. Nobody else can change a note of the owner.
     pub fn remember(&mut self, new: &NewNote, is_owner: bool) -> Result<SavedNote> {
         let role = self.role_for_notes(is_owner);
         if self.catalog.memory().is_none() {
-            if self.change.limits.is_some() {
+            if self.change.limits.is_some() || self.is_client() {
                 return Err(self.no_memory());
             }
             self.create_memory(None)?;
@@ -350,7 +387,8 @@ impl Writer<'_> {
         };
         let note = Note { pinned: new.pinned.unwrap_or(old.pinned), ..note };
         // The client can send a note again when it got no answer.
-        if !old.is_old(now) && old.has_content_of(&note) {
+        // With more rights, the note gets a new version, so that a client with fewer cannot change it.
+        if !old.is_old(now) && old.role == note.role && old.has_content_of(&note) {
             return Ok(SavedNote { id: old.id, version: old.version, is_changed: false });
         }
         if new.replaces.is_some_and(|version| version != old.version) {
@@ -382,7 +420,8 @@ impl Writer<'_> {
         }
         let bytes = self.stored(c, id)?.ok_or_else(missing)?;
         let note = Note::read(id, &bytes)?;
-        if !self.shows_about(&note) {
+        let is_of_other_role = self.change.limits.is_some() && !can_see(&role, &note.role);
+        if is_of_other_role || !self.shows_about(&note) {
             return Err(missing().into());
         }
         if compare(&role, &note.role).is_none_or(Ordering::is_lt) {
@@ -414,7 +453,7 @@ impl Writer<'_> {
     fn no_memory(&self) -> crate::Error {
         InputError::new("this client has no memory here")
             .code(ErrorCode::NotAllowed)
-            .hint("the owner can make one, and permit it in the role")
+            .hint("the owner can make one with create_memory, and permit it in the role")
             .into()
     }
 
@@ -426,7 +465,15 @@ impl Writer<'_> {
         {
             return Err(self.no_memory());
         }
-        self.writable(&self.catalog.collections[c].name)
+        if let Some(limits) = &self.change.limits {
+            limits.can_write_notes()?;
+        }
+        Ok(c)
+    }
+
+    /// Returns `true` for a client that is not the owner.
+    fn is_client(&self) -> bool {
+        self.change.guarded.is_some()
     }
 
     /// Returns `false` for a note about a collection that the client cannot see.
@@ -438,6 +485,11 @@ impl Writer<'_> {
     fn new_note(&self, new: &NewNote, role: String, now: Timestamp) -> Result<Note> {
         let topic = topic_of(&new.topic);
         check_text("topic", &topic, MAX_TOPIC)?;
+        check_visible("topic", &topic)?;
+        // A key has another form in the comparable topic.
+        check_secret("topic", &new.topic)?;
+        check_secret("reason", self.change.reason().unwrap_or_default())?;
+        check_visible("space", new.space.as_deref().unwrap_or_default())?;
         check_text("text", &new.text, MAX_TEXT)?;
         let optional = |name, text: &Option<String>, max| -> Result<Option<String>> {
             let text = text.as_deref().map(str::trim).filter(|text| !text.is_empty());
@@ -475,6 +527,7 @@ impl Writer<'_> {
     /// the same rights or fewer. A note of a client with more rights is an error. A role of the
     /// database has its own notes, so it cannot prepare a topic for the clients with more rights.
     fn same_topic(&mut self, c: usize, new: &Note) -> Result<Option<Note>> {
+        let now = new.created;
         // An earlier change of this transaction can have added the note.
         let topic = Place::Topic as usize;
         self.write_index(c, topic)?;
@@ -498,6 +551,8 @@ impl Writer<'_> {
                 continue;
             }
             match compare(&new.role, &note.role) {
+                // Nobody gets this note any more, so its topic is free.
+                Some(Ordering::Less) if note.is_old(now) => {}
                 Some(Ordering::Less) => return Err(not_yours()),
                 Some(Ordering::Equal) => found = Some(note),
                 Some(Ordering::Greater) if rank(&note.role) > 0 && found.is_none() => {
@@ -579,8 +634,7 @@ impl Writer<'_> {
                 let role = values.get(Place::Role as usize);
                 matches!(role, Some(Value::Str(role)) if **role == *OWNER)
             };
-            let is_client = self.change.guarded.is_some();
-            if is_client && old.into_iter().chain(new).any(is_of_owner) {
+            if self.is_client() && old.into_iter().chain(new).any(is_of_owner) {
                 return Err(not_yours());
             }
             return Ok(());

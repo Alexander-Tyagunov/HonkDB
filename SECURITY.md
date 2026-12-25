@@ -473,7 +473,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   write only when you trust the data. [docs/mcp.md](docs/mcp.md#text-in-a-record-can-lie) tells what to do.
 - **A note in the memory can have instructions for a later agent.** Studies put false notes into the memory of an agent in most of their tries, and no rule for a model stopped all
   of them. So the engine, and not the client, writes the name and the role of the writer into each note. A client cannot change a note of one with more rights. A note
-  of a client with a role of the database comes to a client with more rights only when it asks for such notes, and only their number is in other answers. The order of
+  of a client with a role of the database comes to a client with more rights only when it asks for such notes, and only their number is in other answers. A client with a role gets neither the notes of another role nor their number. `describe` shows only notes of the owner. The order of
   the results depends only on the notes that the client can read. A client with a role learns nothing about notes for hidden collections, apart from the number of notes in the `id` of its
   next one, and the time of a recall. **Limits:** all clients with the role `write` trust each other, so one that obeys a planted text can write a note that all others read. The `space` of a note protects nothing. The search for
   secrets in a note knows only some forms. [Memory](docs/memory.md#a-note-can-lie) tells what to do.

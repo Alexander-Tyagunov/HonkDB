@@ -155,7 +155,7 @@ pub fn recall() -> Tool {
             "pinned": { "type": "boolean", "description": "Only pinned notes" },
             "from_others": {
                 "type": "boolean",
-                "description": "Also notes of clients with fewer rights than write. Trust them less"
+                "description": "Also notes of clients with a role of the database. Trust them less"
             },
             "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 },
             "max_bytes": { "type": "integer", "minimum": 1, "maximum": 32000, "default": 8000 }
@@ -195,7 +195,7 @@ pub fn remember() -> Tool {
             },
             "pinned": {
                 "type": "boolean",
-                "description": "Show it in describe to each agent. Only for what everybody must know. A note that replaces another one keeps its pin"
+                "description": "It comes first in a recall. Only for what everybody must know. A note that replaces another one keeps its pin"
             },
             "until": { "type": "string", "description": "After this date or time, nobody gets it" },
             "replaces": {
@@ -215,7 +215,8 @@ pub fn remember() -> Tool {
     Tool::new("remember", description, schema).with_annotations(
         ToolAnnotations::new()
             .read_only(false)
-            .destructive(false)
+            // It can replace a note.
+            .destructive(true)
             .idempotent(true)
             .open_world(false),
     )

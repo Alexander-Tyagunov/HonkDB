@@ -276,6 +276,11 @@ impl Action {
         let target = catalog
             .collection(&self.target.text)
             .map_err(|error| error.at(self.target.span.clone()))?;
+        if target.memory {
+            let error = format!("a rule cannot write to {}", target.name);
+            let hint = "it is the memory of the database, and only remember and forget write to it";
+            return Err(InputError::new(error).hint(hint).at(self.target.span.clone()));
+        }
         // The values of an insert use the record of the event, and there is no other one.
         let scope = (self.kind != Kind::Insert).then_some(target);
         let mut binder = Binder::for_action(catalog, scope, event, zone);
