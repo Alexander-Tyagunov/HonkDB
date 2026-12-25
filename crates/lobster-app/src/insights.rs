@@ -4,8 +4,8 @@
 use lobster_core::{Collection, Date, Snapshot, Value};
 
 use crate::charts::{
-    Chart, Kind, LEAST_SPREAD, MAX_GROUPS, Measure, TOP, Time, agg, or_empty, percent, plain, run,
-    sentence,
+    Chart, Kind, LEAST_SPREAD, MAX_GROUPS, Measure, TOP, Time, agg, fits, or_empty, percent, plain,
+    run, sentence,
 };
 use crate::grid::{self, zone};
 use crate::scale::{month_name, parse_month, short};
@@ -106,7 +106,8 @@ fn split(snapshot: &Snapshot, query: &str, last: i64) -> Option<Split> {
         let group = &mut groups[at];
         if month == last { group.2 += value } else { group.1 += value }
     }
-    (groups.len() > 1).then_some(Split { groups })
+    let has_sum = fits(groups.iter().flat_map(|(_, before, after)| [*before, *after]));
+    (groups.len() > 1 && has_sum).then_some(Split { groups })
 }
 
 /// The first group in words. `bars` starts with the largest change in the direction of `net`.
@@ -168,7 +169,8 @@ fn curve(values: &[f64]) -> Option<Vec<(f64, f64)>> {
     const LEAST: usize = 20;
     const MOST: usize = 240;
     let total: f64 = values.iter().sum();
-    if values.len() < LEAST || total <= 0.0 || values.iter().any(|v| *v < 0.0) {
+    if values.len() < LEAST || !total.is_finite() || total <= 0.0 || values.iter().any(|v| *v < 0.0)
+    {
         return None;
     }
     let count = values.len();
@@ -212,7 +214,8 @@ pub fn weekdays(
         bars[day].1 = row[1].as_f64()? / f64::from(counts[day]);
     }
     let (low, high) = bars.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v.1), b.max(v.1)));
-    if low < 0.0 || high <= low * LEAST_SPREAD {
+    let sums = bars.iter().zip(counts).map(|(bar, count)| bar.1 * f64::from(count));
+    if low < 0.0 || high <= low * LEAST_SPREAD || !fits(sums) {
         return None;
     }
     let days = f64::from(counts.iter().sum::<u32>());

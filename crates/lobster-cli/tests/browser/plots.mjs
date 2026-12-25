@@ -246,6 +246,20 @@ test("the automatic charts and their export have no signs that turn a text", asy
   assert.deepEqual(page.console, []);
 });
 
+test("numbers without a finite sum give no chart, and the page says so", async () => {
+  const page = await charts("orders");
+  const [fits, message, texts] = await page.run(async () => {
+    const { Reader } = await import("/analysis.js");
+    const { short } = await import("/numbers.js");
+    const reader = new Reader("orders", [], {});
+    const fits = [[1e308, 1], [1e308, 1e308], [1e308, -1e308]].map((numbers) => reader.fits(numbers));
+    return [fits, reader.failure.message, [1.234e40, -1e308, 1.5e12].map(short)];
+  });
+  assert.deepEqual(fits, [true, false, false]);
+  assert.match(message, /too large to draw/);
+  assert.deepEqual(texts, ["1.23e40", "-1e308", "1,500B"]);
+});
+
 test("a sign-out in one tab removes the charts, the export and its files in another tab", async () => {
   const context = await browser.newContext();
   const [first, second] = [await browser.open(app.found, context), await browser.open(undefined, context)];

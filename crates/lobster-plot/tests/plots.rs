@@ -7,11 +7,11 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lobster_core::{Database, Field, InputError, QueryOptions, Type};
+use lobster_core::{Database, Field, InputError, QueryOptions, Type, Value};
 use lobster_plot::{
-    Bars, Bucket, Fields, GroupKind, Kind, MAX_FILE, MAX_NAME, MAX_ROWS, Mark, Measure, Numbers,
-    Order, Paint, Plot, Shape, Source, check, embed_code, file_name, first_query, page, picture,
-    query, shape, solid_embed_code, solid_page, suggest, svg,
+    Area, Bars, Bucket, Fields, GroupKind, Kind, MAX_FILE, MAX_NAME, MAX_ROWS, Mark, Measure,
+    Numbers, Order, Paint, Plot, Shape, Source, check, embed_code, file_name, first_query, page,
+    picture, query, shape, solid_embed_code, solid_page, suggest, svg,
 };
 use serde_json::json;
 
@@ -125,6 +125,57 @@ fn dates_have_no_hidden_gaps_and_sums_are_exact() {
     let weeks = shop.draw(&weeks);
     assert_eq!((labels(&weeks)[0], labels(&weeks)[8]), ("2025-W01 (a part)", "2025-W09"));
     assert_eq!(numbers(&weeks, 0), ["1", "0", "0", "0", "1", "0", "0", "0", "2"]);
+}
+
+/// Two days in one month, each with one record of another status, and with 1e308 as each number.
+fn draw_large(shop: &Shop, plot: &Plot) -> Result<Shape, InputError> {
+    let snapshot = shop.db.read().unwrap();
+    let run = |text: &str| snapshot.query(text, &QueryOptions::default()).unwrap();
+    let fields = Fields::of_collection(snapshot.catalog(), "sales").unwrap();
+    let first = first_query(plot, &fields).unwrap().map(|text| run(&text));
+    let mut answer = run(&query(plot, &fields, first.as_ref()).unwrap());
+    for row in &mut answer.rows {
+        *row.last_mut().unwrap() = Value::Float(1e308);
+    }
+    shape(plot, &fields, first.as_ref(), &answer)
+}
+
+#[test]
+fn numbers_with_an_infinite_sum_are_too_large_to_draw() {
+    let shop = shop(
+        "large",
+        &[
+            (Some("2025-01-02"), Some("paid"), "1", None),
+            (Some("2025-01-03"), Some("open"), "1", None),
+        ],
+    );
+    let of = |kind, x: &str, bucket, split: Option<&str>| Plot {
+        x: Some(x.into()),
+        bucket,
+        split: split.map(Into::into),
+        measure: total(),
+        ..sales(kind)
+    };
+    let by_month = |kind| of(kind, "placed", Some(Bucket::Month), Some("status"));
+    for plot in [
+        by_month(Kind::Bars(Bars::Stacked)),
+        by_month(Kind::Bars(Bars::Share)),
+        by_month(Kind::Area),
+        of(Kind::Pie { donut: false }, "status", None, None),
+        of(Kind::Progression, "placed", Some(Bucket::Day), None),
+    ] {
+        let error = draw_large(&shop, &plot).unwrap_err();
+        assert_eq!(error.message, "the numbers are too large to draw", "{:?}", plot.kind);
+    }
+    // Without a sum, each number has its place.
+    let shape = draw_large(&shop, &by_month(Kind::Bars(Bars::Grouped))).unwrap();
+    let marks = picture(&shape, (960.0, 540.0), false).marks;
+    let is_good = |area: &Area| {
+        area.right > area.left && area.bottom > area.top && (0.0..=960.0).contains(&area.left)
+    };
+    let bars = marks.iter().filter(|mark| matches!(mark, Mark::Rect(area, _) if is_good(area)));
+    // Two bars, and two colors of the names.
+    assert_eq!(bars.count(), 4);
 }
 
 #[test]

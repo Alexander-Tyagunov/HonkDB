@@ -341,6 +341,12 @@ fn groups(
     if plot.kind == Kind::Progression {
         add_up(&mut lines, series.len())?;
     }
+    if plot.kind.is_whole(plot.split.is_some()) {
+        // The picture puts all numbers of a group on top of each other, so their sum must fit too.
+        for line in &lines {
+            line.total()?;
+        }
+    }
     let series = series.into_iter().enumerate().map(|(i, group)| Series {
         group,
         values: lines.iter().map(|line| line.values[i]).collect(),

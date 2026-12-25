@@ -125,6 +125,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         let mut bars = bars_of(&shape);
         if bars.len() <= MAX_GROUPS
             && bars.iter().filter(|(label, _)| !label.is_empty()).count() > 1
+            && fits(bars.iter().map(|bar| bar.1))
             && has_signal(&bars)
         {
             bars.truncate(TOP);
@@ -141,6 +142,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         let query = format!("{name} | group {} | {agg} | sort -n | take {TOP}", field.name);
         if let Some(bars) = linked(snapshot, &query, target)
             && bars.len() > 1
+            && fits(bars.iter().map(|bar| bar.1))
             && has_signal(&bars)
         {
             let title = lead(&bars, total);
@@ -225,6 +227,13 @@ fn bars_of(shape: &Shape) -> Vec<(String, f64)> {
         _ => group.label.clone(),
     });
     names.zip(values(shape)).collect()
+}
+
+/// Returns `false` when the numbers have no finite sum. No chart can show such a sum or a part of it.
+pub fn fits(mut values: impl Iterator<Item = f64>) -> bool {
+    values
+        .try_fold(0.0, |sum: f64, value| Some(sum + value.abs()).filter(|s| s.is_finite()))
+        .is_some()
 }
 
 /// Returns `false` when all bars are nearly equal, for example for the ids of orders.
@@ -385,15 +394,18 @@ fn facts(
         if !values.is_empty() {
             let sum: f64 = values.iter().sum();
             let average = sum / values.len() as f64;
-            facts.push(Fact {
-                name: format!("Sum of {field}"),
-                value: short(sum),
-                note: exact(sum),
-            });
+            let (value, note, average) = if fits(values.iter().copied()) {
+                (short(sum), exact(sum), format!("average {}", short(average)))
+            } else {
+                // The page has no other place that says why a chart is missing.
+                let note = "too large to draw, so some charts are missing";
+                ("Too large".to_owned(), note.to_owned(), String::new())
+            };
+            facts.push(Fact { name: format!("Sum of {field}"), value, note });
             facts.push(Fact {
                 name: format!("Typical {field}"),
                 value: short(median(&values)),
-                note: format!("average {}", short(average)),
+                note: average,
             });
         }
     }
@@ -442,6 +454,13 @@ mod tests {
         assert!(!has_signal(&bars(&[12.0, 12.0, 12.0])));
         assert!(!has_signal(&bars(&[666.0, 663.0, 637.0])));
         assert!(has_signal(&bars(&[93.0, 39.0])));
+    }
+
+    #[test]
+    fn numbers_without_a_finite_sum_do_not_fit() {
+        assert!(fits([1e308, -1.0].into_iter()));
+        assert!(!fits([1e308, 1e308].into_iter()));
+        assert!(!fits([1e308, -1e308].into_iter()), "the distance between them is infinite too");
     }
 
     #[test]
