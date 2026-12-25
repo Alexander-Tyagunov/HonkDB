@@ -89,9 +89,9 @@ enum Command {
     Upgrade {
         db: PathBuf,
     },
-    /// Show the definitions of an earlier version that this one refuses, or remove them
+    /// Show the rules of another version that this one refuses, or remove them
     ///
-    /// Only for a database that does not open because an expression has too many levels.
+    /// Only for a database that does not open because this version refuses one of its rules.
     Repair {
         db: PathBuf,
         /// Remove them. The earlier file is kept as DB.before-repair
