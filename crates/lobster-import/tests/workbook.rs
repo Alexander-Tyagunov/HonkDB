@@ -225,6 +225,59 @@ fn two_possible_orders_of_a_date_give_a_note() {
 }
 
 #[test]
+fn a_recipe_adds_only_the_fields_that_it_names() {
+    let dir = Dir::new("new-fields");
+    let db = dir.database();
+    import(&db, &dir.file("a.csv", "email,name\na@x.org,Ann\n"), "into people").unwrap();
+    let tabs = dir.file("b.csv", "email,name,phone,age\nb@x.org,Bo,+46 70,41\nc@x.org,Cy,,\n");
+
+    let recipe = Recipe::read("into people").unwrap();
+    let tables = recipe.tables(&tabs, db.read().unwrap().catalog().zone().unwrap()).unwrap();
+    let missing = recipe.tabs[0].missing_fields(&tables[0], db.read().unwrap().catalog());
+    let shown: Vec<_> = missing
+        .iter()
+        .map(|field| (field.name.as_str(), field.ty.to_string(), field.example.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("phone", "string".to_owned(), Some("+46 70")), ("age", "int".to_owned(), Some("41"))]
+    );
+    // Without the line, or with only one of the fields, nothing changes.
+    for recipe in ["into people", "into people\nnew fields phone"] {
+        import(&db, &tabs, recipe).unwrap_err();
+        let fields = db.read().unwrap().catalog().collection("people").unwrap().fields.len();
+        assert_eq!((fields, query(&db, "people").len()), (2, 1), "{recipe}");
+    }
+    let line = "into people\nnew fields phone, age";
+    let kept = Recipe::read(line).unwrap();
+    assert_eq!(kept.tabs[0].new_fields, ["phone", "age"]);
+    assert_eq!(Recipe::read(&kept.to_string()).unwrap(), kept);
+    import(&db, &tabs, line).unwrap();
+    // The same recipe works again, now without a new field.
+    import(&db, &dir.file("c.csv", "email,phone,age\nd@x.org,1,2\n"), line).unwrap();
+    assert_eq!(
+        query(&db, "people | sort id | select name, phone, age"),
+        ["Ann null null", "Bo +46 70 41", "Cy null null", "null 1 2"]
+    );
+    db.check().unwrap();
+}
+
+#[test]
+fn a_title_that_is_no_permitted_name_gets_another_one() {
+    let dir = Dir::new("titles");
+    let db = dir.database();
+    import(&db, &dir.file("a.csv", "name,True,NULL,not\nAnn,1,2,3\n"), "into people").unwrap();
+    let snapshot = db.read().unwrap();
+    let names = snapshot.catalog().collection("people").unwrap().fields.iter();
+    let names: Vec<_> = names.map(|field| field.name.to_lowercase()).collect();
+    assert_eq!(names.len(), 4);
+    assert!(
+        !names.iter().any(|name| ["true", "null", "not"].contains(&name.as_str())),
+        "{names:?}"
+    );
+}
+
+#[test]
 fn exports_can_be_imported_again() {
     let dir = Dir::new("export");
     let db = dir.database();

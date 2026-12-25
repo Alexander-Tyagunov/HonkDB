@@ -1,0 +1,146 @@
+//! The `field` command, and the questions before a new field.
+
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use lobster_core::{Catalog, Database, Type};
+use serde_json::{Value as Json, json};
+
+use crate::changes::Changes;
+use crate::values::Form;
+use crate::{owner, term};
+
+/// The commands of `lobster field`.
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// Add a field to a collection that exists
+    ///
+    /// The records that are there get null, or the value of --fill. A default is only for new
+    /// records. Nobody can choose the place of the field: it is the last one.
+    Add(Add),
+}
+
+#[derive(clap::Args)]
+pub struct Add {
+    db: PathBuf,
+    collection: String,
+    name: String,
+    /// For example string, int, 'money EUR', date, 'link customers' or 'choice [new, paid]'
+    #[arg(value_name = "TYPE")]
+    ty: Type,
+    /// Give this value to all records that are there. The command tries it first
+    #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
+    fill: Option<String>,
+    /// The value of a new record without this field
+    #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
+    default: Option<String>,
+    /// Refuse a record without a value
+    #[arg(long)]
+    required: bool,
+    /// Refuse a value that another record has
+    #[arg(long)]
+    unique: bool,
+    /// Add an index
+    #[arg(long)]
+    indexed: bool,
+    /// Do not ask when a role can use the collection. It is for scripts
+    #[arg(long)]
+    roles_can_use: bool,
+}
+
+impl Command {
+    pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
+        let Self::Add(add) = self;
+        add.run(&open(&add.db)?)
+    }
+}
+
+impl Add {
+    fn run(&self, db: &Database) -> Result<()> {
+        let is_agreed = self.roles_can_use || agree(db.read()?.catalog(), &self.collection)?;
+        if !is_agreed {
+            bail!("nothing was changed");
+        }
+        if self.fill.is_some() {
+            let answer = self.send(db, true)?;
+            let count = &answer["added_fields"][0]["filled"];
+            let (collection, name) = (&self.collection, &self.name);
+            term::line(format_args!("{count} records of {collection} get a value in {name}"))?;
+        }
+        let answer = self.send(db, false)?;
+        term::line(format_args!("added the field {} to {}", self.name, self.collection))?;
+        for link in answer["second_links"].as_array().into_iter().flatten() {
+            let (target, instead) = (&link["target"], &link["use"]);
+            term::line(format_args!(
+                "note: two fields of {} link to {} now. A query with has({0}) must select one: {}",
+                self.collection,
+                target.as_str().unwrap_or_default(),
+                instead.as_str().unwrap_or_default(),
+            ))?;
+        }
+        Ok(())
+    }
+
+    /// Sends the operation as a client does, and returns the answer.
+    fn send(&self, db: &Database, is_dry: bool) -> Result<Json> {
+        let mut field = json!({
+            "name": self.name, "type": self.ty.to_string(), "required": self.required,
+            "unique": self.unique, "indexed": self.indexed,
+        });
+        if let Some(default) = &self.default {
+            field["default"] = self.value(default)?;
+        }
+        let mut change = json!({
+            "op": "add_fields", "collection": self.collection, "fields": [field],
+            "roles_can_use": true,
+        });
+        if let Some(fill) = &self.fill {
+            change["fill"] = json!({ self.name.as_str(): self.value(fill)? });
+        }
+        let changes = json!({ "changes": [change], "dry_run": is_dry });
+        let changes: Changes = serde_json::from_value(changes)?;
+        // The file is open only here, so no other writer waits.
+        let answer = changes.without_limits().save_as(db, owner::author(), Form::EXACT)?;
+        Ok(serde_json::from_str(&answer)?)
+    }
+
+    /// Reads a value of the command line. Only a number and a bool are not a text in JSON.
+    fn value(&self, text: &str) -> Result<Json> {
+        match self.ty {
+            Type::Int | Type::Float | Type::Bool | Type::Link(_) => serde_json::from_str(text)
+                .with_context(|| format!("'{}' is not a {}", term::one_line(text), self.ty)),
+            _ => Ok(text.into()),
+        }
+    }
+}
+
+/// Asks if the roles that can use the collection can also use its new fields. Returns `true` when
+/// there is no such role.
+pub fn agree(catalog: &Catalog, collection: &str) -> Result<bool> {
+    let (readers, writers) = catalog.roles_of(collection)?;
+    if readers.is_empty() {
+        return Ok(true);
+    }
+    let writers = if writers.is_empty() { "nobody".to_owned() } else { writers.join(", ") };
+    let text = format!(
+        "These roles can read each new field of {collection}: {}. These can write it: {writers}.",
+        readers.join(", ")
+    );
+    ask(&text, "Continue?", "--roles-can-use")
+}
+
+/// Asks a question. The answer is no without a clear yes. A script cannot answer, so it needs the
+/// option.
+pub fn ask(text: &str, question: &str, option: &str) -> Result<bool> {
+    term::line(format_args!("{text}"))?;
+    if !io::stdin().is_terminal() {
+        bail!("nobody can answer the question here: read the text above, then use {option}");
+    }
+    let mut out = term::out();
+    write!(out, "{question} [y/N] ")?;
+    out.flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}

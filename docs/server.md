@@ -186,7 +186,7 @@ It shows at most 100 records or 256 KiB, and `more` counts the others. Ids and a
 numbers can be different later if another client writes first. Other writes wait during a dry run. A
 schema change is checked, but its effect on existing records is not in the list.
 
-The same request changes the schema: `create_collection`, `create_index`, and operations for rules, choices, automatic
+The same request changes the schema: `create_collection`, `add_fields`, `create_index`, and operations for rules, choices, automatic
 numbers, checks and computed fields. [Fields and rules](fields.md) shows each of them.
 
 An error has a code for programs, a message, and often a hint:
@@ -245,8 +245,13 @@ and `%`, needs its `%` code as UTF-8. The ending of the name gives the media typ
 name, so treat a file as you treat one from an e-mail. The answer always is a download of the type
 `application/octet-stream`, also for HTML and SVG.
 
-An agent has the tool `read_file` for files up to 256 KiB. A long file comes in parts, and each part fits into an answer
-of 40,000 bytes, see [the tools of the MCP server](mcp.md#tools). Without a server, use
+A query returns the name, the type, the size and the SHA-256 of a file, and never its content. A client can send the hash back, so that it
+[replaces only the file that it read](api/README.md#replace-only-the-file-that-you-read). Keep a hash as private as the file: who has a copy of
+some file can compare its hash and find out that you have the same one. This is also so for an export, because it has the hashes.
+
+An agent has the tool `read_file` for files up to 256 KiB, and for [pictures](mcp.md#pictures) up to 3,500,000 bytes. A
+long file comes in parts, and each part fits into an answer of 40,000 bytes, see
+[the tools of the MCP server](mcp.md#tools). Without a server, use
 `lobster file put DB bills 7 scan invoice.pdf` and `lobster file get DB bills 7 scan copy.pdf`.
 
 ## History and undo

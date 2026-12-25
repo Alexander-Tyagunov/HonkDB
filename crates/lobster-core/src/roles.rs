@@ -104,6 +104,26 @@ impl Limits {
 }
 
 impl Catalog {
+    /// The names of the roles that can read records of a collection, and of the ones that can write
+    /// them. Who can write a record can also read it. A role can use all fields of a record.
+    pub fn roles_of(
+        &self,
+        collection: &str,
+    ) -> std::result::Result<(Vec<String>, Vec<String>), InputError> {
+        let (mut readers, mut writers) = (Vec::new(), Vec::new());
+        for role in &self.roles {
+            let mut grants = grants(&role.rule).map_err(|error| role.wrong(error))?;
+            grants.retain(|grant| grant.names.iter().any(|name| name.text == collection));
+            if !grants.is_empty() {
+                readers.push(role.name.clone());
+            }
+            if grants.iter().any(|grant| grant.can_write) {
+                writers.push(role.name.clone());
+            }
+        }
+        Ok((readers, writers))
+    }
+
     /// Checks the names and the types in the roles.
     pub(crate) fn check_roles(&self) -> std::result::Result<(), InputError> {
         if self.roles.len() > MAX_ROLES {

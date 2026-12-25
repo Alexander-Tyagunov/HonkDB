@@ -82,6 +82,14 @@ pub fn suggest(tabs: &[Tab], catalog: &Catalog) -> Result<Suggestion> {
         // The types of an existing collection decide.
         if let Ok(known) = catalog.collection(&recipe.into) {
             recipe.links = known_links(known, &tables[i], &into, &keys);
+            for field in recipe.missing_fields(&tables[i], catalog) {
+                let text = format!(
+                    "{} has no field '{}'. To add it as {}, write: new fields {1}",
+                    recipe.into, field.name, field.ty
+                );
+                let tab = recipe.tab.replace(char::is_control, " ");
+                suggestion.notes.push(Note { tab, text });
+            }
             continue;
         }
         for column in 0..tables[i].names.len() {

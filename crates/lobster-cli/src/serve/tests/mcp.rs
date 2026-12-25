@@ -281,6 +281,27 @@ async fn a_saved_write_tells_nothing_about_hidden_values() {
 /// the one for a record that does not exist, also when the values are right.
 #[tokio::test(flavor = "multi_thread")]
 async fn expected_values_tell_nothing_about_a_hidden_record() {
+    let file = lobster_core::File::new("a.txt", None, &b"HIDDEN2222222"[..]).unwrap();
+    // Record 2 has the total 7 and the owner bob.
+    let tried = [
+        json!({ "total": "7" }),
+        json!({ "total": "8" }),
+        json!({ "owner": "bob" }),
+        json!({ "total": "x" }),
+        json!({ "nothing": "1" }),
+        // Record 2 has a file, and this is its right hash.
+        json!({ "scan": file.sha256_text() }),
+        json!({ "scan": "0".repeat(64) }),
+        json!({ "scan": null }),
+        json!({}),
+    ];
+    // One client can send at most 60 calls at once, and each value needs 8.
+    for part in tried.chunks(4) {
+        compare_hidden_and_missing(part).await;
+    }
+}
+
+async fn compare_hidden_and_missing(tried: &[Json]) {
     let (server, token) = shop("write orders where owner = me()", "2222222").await;
     let try_one = async |id: &str, op: &str, expected: &Json, is_dry: bool| {
         let mut change =
@@ -298,20 +319,13 @@ async fn expected_values_tell_nothing_about_a_hidden_record() {
     assert!(changed.contains("record_changed") && changed.contains("change 1:"), "{changed}");
     assert!(!changed.contains("mine") && !changed.contains("total"), "{changed}");
 
-    // Record 2 has the total 7 and the owner bob. There is no record 99.
-    for expected in [
-        json!({ "total": "7" }),
-        json!({ "total": "8" }),
-        json!({ "owner": "bob" }),
-        json!({ "total": "x" }),
-        json!({ "nothing": "1" }),
-        json!({}),
-    ] {
+    // Record 2 is hidden, and there is no record 99.
+    for expected in tried {
         for (op, is_dry) in
             [("update", true), ("update", false), ("delete", true), ("delete", false)]
         {
-            let hidden = try_one("2", op, &expected, is_dry).await;
-            let missing = try_one("99", op, &expected, is_dry).await;
+            let hidden = try_one("2", op, expected, is_dry).await;
+            let missing = try_one("99", op, expected, is_dry).await;
             assert!(missing.contains("record_not_found"), "{op} {expected}: {missing}");
             // The error repeats the id that the client sent.
             let missing = missing.replace("record 99", "record 2");

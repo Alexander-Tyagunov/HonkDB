@@ -1,7 +1,8 @@
-//! The most that an import can send to the database server in one request.
+//! The most that an import or a new file can send to the database server in one request.
 //!
-//! These numbers depend on the memory of that server, so the web app asks for them before each import.
+//! These numbers depend on that server, so the web app asks for them before each import and each file.
 
+use lobster_core::MAX_FILE;
 use serde_json::Value as Json;
 
 use crate::names::{MAX_LIST, MAX_VALUES};
@@ -17,6 +18,13 @@ const SMALL_VALUES: usize = 120_000;
 /// The place for the other parts of a request, in bytes and in values.
 const OTHER_BYTES: usize = 64 << 10;
 const OTHER_VALUES: usize = 100;
+
+/// The most bytes of a new file in a record, from the answer of `/v1/info`. A missing number counts as the
+/// smallest one of the servers that exist now, and they all have [`MAX_FILE`].
+pub fn file_bytes(info: &Json) -> usize {
+    let most = info["limits"]["file_bytes"].as_u64().and_then(|most| usize::try_from(most).ok());
+    most.unwrap_or(MAX_FILE).min(MAX_FILE)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sizes {
@@ -53,6 +61,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// WEB-21
+    #[test]
+    fn a_file_is_never_larger_than_both_servers_permit() {
+        let of = |most: Json| file_bytes(&json!({ "limits": { "file_bytes": most } }));
+        assert_eq!((of(json!(1000)), of(json!(0))), (1000, 0));
+        for most in [json!(MAX_FILE), json!(MAX_FILE + 1), json!(u64::MAX), Json::Null, json!("1")]
+        {
+            assert_eq!(of(most.clone()), MAX_FILE, "{most}");
+        }
+        assert_eq!(file_bytes(&Json::Null), MAX_FILE);
+    }
 
     /// WEB-21
     #[test]

@@ -114,6 +114,53 @@ fn a_failed_rule_does_not_harm_the_others() {
     db.check().unwrap();
 }
 
+/// Nobody can make a change run again that has its own commit.
+#[test]
+fn a_change_alone_runs_one_time() {
+    const OTHERS: usize = 40;
+    let test = shop("alone");
+    let db = &test.db;
+    let runs = AtomicU64::new(0);
+    let everyone = Barrier::new(OTHERS + 1);
+    thread::scope(|scope| {
+        for i in 0..OTHERS {
+            let everyone = &everyone;
+            scope.spawn(move || {
+                everyone.wait();
+                for _ in 0..10 {
+                    // Each second one fails.
+                    let customer = if i % 2 == 0 { 1 } else { 99 };
+                    let add = db.change(move |writer| {
+                        writer.insert("orders", None, &[Value::Int(customer), Value::Int(1)])
+                    });
+                    assert_eq!(add.is_ok(), customer == 1);
+                }
+            });
+        }
+        everyone.wait();
+        for _ in 0..10 {
+            db.change_alone(|writer| {
+                runs.fetch_add(1, Ordering::Relaxed);
+                writer.insert("orders", None, &[Value::Int(1), Value::Int(2)])
+            })
+            .unwrap();
+        }
+    });
+    assert_eq!(runs.into_inner(), 10);
+    assert_eq!(test.rows("orders | where n = 2 | agg count()"), "[[10]]");
+    assert_eq!(test.rows("orders | where n = 1 | agg count()"), "[[200]]");
+
+    // An error saves nothing, and the next change does not wait.
+    let wrong = db.change_alone(|writer| {
+        writer.insert("orders", None, &[Value::Int(1), Value::Int(3)])?;
+        writer.insert("orders", None, &[Value::Int(99), Value::Int(3)])
+    });
+    assert!(wrong.unwrap_err().to_string().contains("customers 99"));
+    assert_eq!(test.rows("orders | where n = 3 | agg count()"), "[[0]]");
+    db.change(|writer| writer.insert("orders", None, &[Value::Int(1), Value::Int(4)])).unwrap();
+    db.check().unwrap();
+}
+
 /// Without a limit, each change that fails makes the slow one run again, and all callers wait.
 #[test]
 fn failed_changes_do_not_repeat_a_slow_one() {

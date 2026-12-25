@@ -22,14 +22,18 @@ impl Web {
         self.post("/api/resume", &head, &body).await
     }
 
-    /// Changes the role of a token in its file, as the owner could do it by hand.
     fn change_role(&self, name: &str, role: &str) {
+        self.change_token(name, "role", role);
+    }
+
+    /// Changes one member of a token in its file, as the owner could do it by hand.
+    pub(super) fn change_token(&self, name: &str, member: &str, value: &str) {
         let file = self.dir.join("shop.lobster.tokens");
         let mut all: Json = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         let tokens = all["tokens"].as_array_mut().unwrap();
         let token = tokens.iter_mut().find(|token| token["name"] == name).unwrap();
-        assert_ne!(token["role"], role);
-        token["role"] = role.into();
+        assert_ne!(token[member], value);
+        token[member] = value.into();
         // The server sees a new file by its number, also when the size and the time are the same.
         let next = self.dir.join("next");
         fs::write(&next, all.to_string()).unwrap();

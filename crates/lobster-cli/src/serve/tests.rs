@@ -20,6 +20,7 @@ use tokio::time::{sleep, timeout};
 use tokio_rustls::client::TlsStream;
 
 use super::api::App;
+use super::clock::Clock;
 use super::limits::Limits;
 use super::listen::Listeners;
 use super::tls::Tls;
@@ -30,10 +31,13 @@ use crate::token::{self, Role, Tokens};
 mod contract;
 mod documents;
 mod export;
+mod fields;
+mod files;
 mod labels;
 mod load;
 mod mcp;
 mod memory;
+mod pictures;
 mod queries;
 mod repeat;
 #[cfg(unix)]
@@ -47,6 +51,7 @@ struct Server {
     tokens: [String; 3],
     stop: Mutex<Option<oneshot::Sender<()>>>,
     task: JoinHandle<State>,
+    clock: Clock,
     /// The last one, because Windows removes no open file.
     dir: TestDir,
 }
@@ -82,8 +87,22 @@ impl Server {
         let path = dir.join("shop.lobster");
         let tokens = [Role::Read, Role::Write, Role::Admin]
             .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
+        Self::run(listeners, dir, db, tokens, tls, limits, Clock::default())
+    }
+
+    fn run(
+        listeners: Listeners,
+        dir: TestDir,
+        db: Database,
+        tokens: [String; 3],
+        tls: Option<Tls>,
+        limits: Limits,
+        clock: Clock,
+    ) -> Self {
+        let path = dir.join("shop.lobster");
         let backups = Some(dir.to_path_buf());
-        let app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups);
+        let mut app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups);
+        app.clock = clock.clone();
         let address = listeners.addresses().unwrap().first().map(ToString::to_string);
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
@@ -95,8 +114,28 @@ impl Server {
             tokens,
             stop: Mutex::new(Some(stop)),
             task,
+            clock,
             dir,
         }
+    }
+
+    /// Stops the server, and starts another one with the same file, tokens and clock.
+    async fn restart(self) -> Self {
+        self.signal_stop();
+        let Self { db, tokens, task, clock, dir, .. } = self;
+        assert_eq!(task.await.unwrap(), State::Stopping);
+        drop(db);
+        let end = Instant::now() + Duration::from_secs(10);
+        // The thread of the last request can still have the file open.
+        let db = loop {
+            match Database::open(dir.join("shop.lobster")) {
+                Ok(db) => break db,
+                Err(error) => assert!(Instant::now() < end, "{error}"),
+            }
+            sleep(Duration::from_millis(20)).await;
+        };
+        let listeners = Listeners::new("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        Self::run(listeners, dir, db, tokens, None, Limits::new(256 << 20), clock)
     }
 
     async fn connect(&self) -> TcpStream {

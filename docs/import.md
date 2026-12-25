@@ -76,7 +76,23 @@ starts with `#` is a remark.
 | `link customer to customers by email` | The column has emails, and becomes a link to the customer with this email |
 | `link customer to customers` | The column has record ids |
 | `index status` | Makes filters and sorts on this field fast |
+| `new fields phone, country` | Adds these fields when the collection exists without them |
 | `update by email` | Changes the record with the same email, and adds the others. `update by id` works too |
+
+A collection that exists gets no new field without a yes. For each column without a field, the command shows the name, the type and an example, and asks. It
+also says which roles can use the new field. The line `new fields` keeps this answer for the next file. A script can use `--add-fields` and
+`--roles-can-use`. The app does not ask: write the line in the recipe. The records that were there have null in a new field.
+
+### A column with files
+
+With `update by`, an empty cell makes the field of the record empty. But it never removes a file: when the record has a file and its cell
+in this column is empty, the command and the app refuse the whole import and save nothing. The message has the column, the row and the
+record. Leave the column out with `drop scan`, and all files stay as they are. Or put the file into the cell, and it replaces
+the earlier one. Only a JSON file can have files in its cells: `"scan": {"name": "a.pdf", "content": "<base64>"}`.
+
+The [web app](web.md#files-and-pictures) is more strict: there, an import that changes records cannot have such a column.
+
+### The steps
 
 The steps run in their order:
 

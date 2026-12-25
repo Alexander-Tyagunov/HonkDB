@@ -57,6 +57,8 @@ let touched = null;
 /** All tabs of this address. They share one session, so its end must reach each of them. */
 const tabs = new BroadcastChannel("lobster-session");
 let isLost = false;
+/** The number of writes without an answer. Another request can be the first to find out that the server is gone. */
+let writes = 0;
 let isLeaving = false;
 addEventListener("pagehide", () => (isLeaving = true));
 addEventListener("pageshow", () => (isLeaving = false));
@@ -101,7 +103,7 @@ function hide() {
  * The server is gone. The page sends nothing more: another program can have the port now. The data
  * stays readable only after a refused connection. After all else, something can be there that answers.
  */
-function lose(wasWrite, isRefused) {
+function lose(isRefused) {
   if (!isLost && !isLeaving) {
     // Behind a cover, nobody reads the data any more, and nothing can confirm the session now.
     const isOut = !isRefused || isCovered;
@@ -109,7 +111,7 @@ function lose(wasWrite, isRefused) {
     isLost = true;
     proof = "";
     kept = null;
-    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
+    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite: writes > 0 } }));
     if (isOut) drop();
     waiting.forEach((one) => one.fail(new Failure(0)));
   }
@@ -119,8 +121,17 @@ function lose(wasWrite, isRefused) {
 /** Sends a request. A `Blob` goes out as it is, and `isWrite` marks one that can save something. */
 async function send(path, body, signal, session) {
   if (isLost) throw new Failure(0);
+  if (path !== "/api/write" && !body.isWrite) return exchange(path, body, signal, session, false);
+  writes++;
+  try {
+    return await exchange(path, body, signal, session, true);
+  } finally {
+    writes--;
+  }
+}
+
+async function exchange(path, body, signal, session, isWrite) {
   const isFile = body instanceof Blob;
-  const isWrite = path === "/api/write" || Boolean(body.isWrite);
   const asked = clocks();
   let answer;
   try {
@@ -143,10 +154,10 @@ async function send(path, body, signal, session) {
     // The page stopped this request, for example because a newer one replaces it.
     if (signal?.aborted || session.aborted) throw error;
     // The browser gives no reason. A refusal comes at once, and a connection that breaks usually later.
-    throw lose(isWrite, elapsed(asked) < REFUSED);
+    throw lose(elapsed(asked) < REFUSED);
   }
   // This address belongs to an earlier start of the program, or another program answers.
-  if (answer.status === 421 || answer.type === "opaqueredirect") throw lose(isWrite, false);
+  if (answer.status === 421 || answer.type === "opaqueredirect") throw lose(false);
   if (!answer.ok) {
     throw new Failure(answer.status, await answer.json().catch(() => null));
   }
@@ -190,7 +201,7 @@ async function readNamed(path, body, name, signal, session = current.signal) {
   } catch {
     // It is no JSON, so it has no value.
   }
-  if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false, false);
+  if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false);
   return answer;
 }
 
@@ -506,7 +517,7 @@ async function renew() {
     const asked = clocks();
     const answer = await readNamed("/api/resume", { challenge, signature: hex(signature) }, "proof", undefined, session);
     // A challenge is good for one session only.
-    if (answer.session !== named) throw lose(false, false);
+    if (answer.session !== named) throw lose(false);
     proof = answer.proof;
     own = named;
     proofStart = asked;

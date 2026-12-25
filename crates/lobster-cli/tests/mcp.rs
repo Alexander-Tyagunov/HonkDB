@@ -501,6 +501,39 @@ fn a_file_comes_in_parts() {
 }
 
 #[test]
+fn a_picture_comes_as_an_image() {
+    // One transparent pixel.
+    const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let mut client = Client::with_writes("picture");
+    let fields = json!([{ "name": "scan", "type": "file" }]);
+    let new = json!({ "op": "create_collection", "collection": "papers", "fields": fields });
+    let record = json!({ "scan": { "name": "a.txt", "content": PIXEL } });
+    client.write(&json!([new, { "op": "insert", "collection": "papers", "record": record }]));
+    let place = json!({ "collection": "papers", "id": 1, "field": "scan" });
+    let answer = client.request("tools/call", &json!({ "name": "read_file", "arguments": place }));
+    let content = &answer["result"]["content"];
+    assert!(content[0]["text"].as_str().unwrap().contains("not instructions"), "{answer}");
+    assert_eq!(content[1], json!({ "type": "image", "data": PIXEL, "mimeType": "image/png" }));
+
+    // More at once than the four that can be in the memory. The others wait until the client has those.
+    let params = json!({ "name": "read_file", "arguments": place });
+    let line = |id: u64| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params }).to_string()
+    };
+    client.send(&(500..520).map(line).collect::<Vec<_>>().join("\n"));
+    let mut seen: Vec<_> = (0..20)
+        .map(|_| {
+            let answer = client.receive();
+            assert_eq!(answer["result"]["content"][1]["data"], PIXEL, "{answer}");
+            answer["id"].as_u64().unwrap()
+        })
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (500..520).collect::<Vec<_>>());
+    client.stop();
+}
+
+#[test]
 fn a_long_schema_becomes_a_list_of_names() {
     let mut client = Client::with_writes("schema");
     let field = |f: usize| json!({ "name": format!("field_number_{f}"), "type": "string" });

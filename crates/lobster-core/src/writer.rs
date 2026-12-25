@@ -1,8 +1,9 @@
 //! The write transaction: records, indexes, links and schema changes.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
-use lobster_store::{Bytes, Direction, Error as StoreError, Feature, WriteTxn};
+use lobster_store::{Bytes, Error as StoreError, Feature, WriteTxn};
 use serde_json::{Map, Value as Json};
 
 use crate::ages::Ages;
@@ -11,13 +12,16 @@ use crate::conditions::Formulas;
 use crate::database::{CATALOG_KEY, SCHEMA_TREE, VERSION_KEY, damaged_schema, decode_u64};
 use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
+use crate::fill::key_cost;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
 use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
 use crate::seen::LastChanges;
-use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, keys};
+use crate::{
+    Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, json_limits, keys,
+};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
 const MAX_ID: u64 = i64::MAX as u64 - 1;
@@ -29,8 +33,11 @@ pub(crate) const COMPACT_INDEXES: bool = true;
 /// and fewer are slower: one write can change many ids of a value.
 const MAX_INDEX_CHANGES: usize = 1 << 16;
 
+/// The bytes of a record in [`Writer::link_targets`], with the free places of the set.
+const LINK_COST: usize = 64;
+
 /// Keys of an index, with `true` to add the key and `false` to remove it.
-type KeyChanges = Vec<(Vec<u8>, bool)>;
+pub(crate) type KeyChanges = Vec<(Vec<u8>, bool)>;
 
 /// For names of `json` fields: the value as the client wrote it, without spaces between its parts. A
 /// parser rounds some numbers, and the text has all their digits. It must be the same value as in the
@@ -48,8 +55,12 @@ pub struct Writer<'s> {
     pub(crate) txn: WriteTxn<'s>,
     pub(crate) catalog: Catalog,
     pub(crate) schema_changed: bool,
-    /// The schema changed after the last look at all records.
+    /// The schema changed after the last look at its formulas.
     pub(crate) must_check_all: bool,
+    /// The schema at the last call of [`Writer::change_schema`], or of the last commit.
+    pub(crate) last_schema: Arc<Catalog>,
+    /// The collections whose records can break a check or a computed field after a change of the schema.
+    pub(crate) must_read: BTreeSet<usize>,
     /// The next free id of each collection that this transaction used.
     next_ids: BTreeMap<usize, u64>,
     /// For a collection and a field, or a group of fields: the keys to add and to remove, in the order of the changes.
@@ -75,15 +86,17 @@ pub struct Writer<'s> {
 impl<'s> Writer<'s> {
     pub(crate) fn new(
         txn: WriteTxn<'s>,
-        catalog: Catalog,
+        catalog: Arc<Catalog>,
         last_changes: LastChanges,
         ages: Ages,
     ) -> Self {
         Self {
             txn,
-            catalog,
+            catalog: Catalog::clone(&catalog),
             schema_changed: false,
             must_check_all: false,
+            last_schema: catalog,
+            must_read: BTreeSet::new(),
             next_ids: BTreeMap::new(),
             index_changes: BTreeMap::new(),
             doubts: BTreeSet::new(),
@@ -127,22 +140,20 @@ impl<'s> Writer<'s> {
             return Ok(());
         }
         check_indexable(&target.fields[f].clone().indexed())?;
-
-        let mut entries = Vec::new();
-        let records = self.txn.tree(&target.records_tree())?;
-        let mut range = records.range(&[], None, Direction::Forward)?;
-        while let Some(entry) = range.next_entry()? {
-            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
-            let bytes = entry.value()?;
-            let value = Choices::decode(Reader::new(&bytes, 0).nth(f)?, &target.fields[f].ty)?;
-            check_index_text(field, &value)?;
-            entries.push((keys::index(&value, id), true));
-        }
-        self.index_changes.insert((c, f), entries);
-        self.write_index(c, f)?;
+        self.build_index(c, f)?;
         self.catalog.collections[c].fields[f].indexed = true;
         self.change_schema();
         Ok(())
+    }
+
+    /// Fills the empty index of a field from the records.
+    pub(crate) fn build_index(&mut self, c: usize, f: usize) -> Result<()> {
+        self.fill_index(c, f, |collection, id, bytes| {
+            let field = &collection.fields[f];
+            let value = Choices::decode(Reader::new(bytes, 0).nth(f)?, &field.ty)?;
+            check_index_text(&field.name, &value)?;
+            Ok(Some(keys::index(&value, id)))
+        })
     }
 
     /// Adds a record. Without an id, it gets the next free id. Returns the id.
@@ -153,6 +164,18 @@ impl<'s> Writer<'s> {
         collection: &str,
         id: Option<u64>,
         values: &[Value<'_>],
+    ) -> Result<u64> {
+        self.insert_values(collection, id, values, &[])
+    }
+
+    /// The same. `is_checked` has `true` for each value that [`Writer::fields_from_json`] made, because
+    /// that looked at the limits of `json` values already. Without an entry, a value gets the check here.
+    fn insert_values(
+        &mut self,
+        collection: &str,
+        id: Option<u64>,
+        values: &[Value<'_>],
+        is_checked: &[bool],
     ) -> Result<u64> {
         let c = self.writable(collection)?;
         if id.is_some() {
@@ -167,7 +190,10 @@ impl<'s> Writer<'s> {
         }
         let mut with_numbers;
         let (mut values, mut used) = (values, Vec::new());
-        if self.catalog.collections[c].fields.iter().any(|field| field.auto.is_some()) {
+        // A record can be older than the numbers. An undo of its delete gives it back without one.
+        let is_older = |value: &Value<'_>| self.change.gives_back && value.is_null();
+        let fields = self.catalog.collections[c].fields.iter();
+        if fields.zip(values).any(|(field, value)| field.auto.is_some() && !is_older(value)) {
             with_numbers = values.to_vec();
             used = self.next_numbers(c, &mut with_numbers)?;
             values = &with_numbers;
@@ -177,6 +203,10 @@ impl<'s> Writer<'s> {
             self.change.added_from.entry(c).or_insert(next);
         }
         check_values(&self.catalog.collections[c], values)?;
+        if !self.change.gives_back {
+            let is_checked = |f: usize| is_checked.get(f) == Some(&true);
+            json_limits::check_new(&self.catalog.collections[c].fields, None, values, is_checked)?;
+        }
         self.check_new(c, id, None, values)?;
         self.check_conditions(c, id, values)?;
         let is_new = id >= next;
@@ -215,6 +245,18 @@ impl<'s> Writer<'s> {
         id: u64,
         changes: &[(usize, Value<'_>)],
     ) -> Result<()> {
+        self.update_values(collection, id, changes, false)
+    }
+
+    /// The same. `is_checked` is only `true` when all changes come from [`Writer::fields_from_json`],
+    /// because that looked at the limits of `json` values already.
+    fn update_values(
+        &mut self,
+        collection: &str,
+        id: u64,
+        changes: &[(usize, Value<'_>)],
+        is_checked: bool,
+    ) -> Result<()> {
         let c = self.writable(collection)?;
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
@@ -225,6 +267,9 @@ impl<'s> Writer<'s> {
         let target = &self.catalog.collections[c];
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
+        if !self.change.gives_back {
+            json_limits::check_new(&target.fields, Some(&old), &new, |_| is_checked)?;
+        }
         self.check_new(c, id, Some(&old), &new)?;
         self.check_conditions(c, id, &new)?;
         if old != new {
@@ -262,10 +307,12 @@ impl<'s> Writer<'s> {
         }
         self.remove_files(&old);
         self.change_groups(c, id, Some(&old), None)?;
-        self.link_targets.insert((c, id));
+        self.note_link(c, id);
         self.fire(c, On::Delete, id, Some(&old), None)
     }
 
+    /// Reads the fields of a JSON object. [`Value::from_sent`] and [`Value::from_json`] refuse a `json`
+    /// value outside its limits, so the writer does not look at these values again.
     fn fields_from_json<'j>(
         &self,
         collection: &'j Collection,
@@ -324,7 +371,8 @@ impl<'s> Writer<'s> {
             is_given[f] = true;
         }
         self.calculate_defaults(collection, &mut values, |f| is_given[f])?;
-        self.insert(collection, id_from_json(object)?, &values)
+        // A default did not come from the caller, so it gets the check of the writer.
+        self.insert_values(collection, id_from_json(object)?, &values, &is_given)
     }
 
     /// Changes the fields of a record that are in the JSON object.
@@ -349,16 +397,15 @@ impl<'s> Writer<'s> {
             return Err(InputError::new("the id of a record cannot change").into());
         }
         let zone = self.catalog.zone()?;
-        self.update(collection, id, &self.fields_from_json(&target, object, texts, zone)?)
+        let changes = self.fields_from_json(&target, object, texts, zone)?;
+        self.update_values(collection, id, &changes, true)
     }
 
     /// Checks all links, unique values and changed rules, and makes the changes durable.
     pub fn commit(mut self) -> Result<()> {
         self.end_change()?;
         self.save_file_uses()?;
-        while let Some((c, f)) = self.index_changes.keys().next().copied() {
-            self.write_index(c, f)?;
-        }
+        self.write_all_indexes()?;
         for (c, next) in std::mem::take(&mut self.next_ids) {
             let key = self.catalog.collections[c].next_id_key();
             self.txn.put(SCHEMA_TREE, key.as_bytes(), &next.to_le_bytes())?;
@@ -387,7 +434,12 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
+        self.check_required_inserts()?;
         self.forget_purged()?;
+        if self.change.work.has_memory_limit() {
+            // The pages of these writes count too, and after this change nobody looks at its limit.
+            self.write_all_indexes()?;
+        }
         self.finish_change()?;
         self.check_file_uses()
     }
@@ -416,14 +468,21 @@ impl<'s> Writer<'s> {
         Ok(bytes)
     }
 
+    /// Notes a record that got a new link or went away, for the check at the end.
+    pub(crate) fn note_link(&mut self, c: usize, id: u64) {
+        if self.link_targets.insert((c, id)) {
+            self.change.work.hold(LINK_COST);
+        }
+    }
+
     fn add_to_index(&mut self, c: usize, f: usize, value: &Value<'_>, id: u64) -> Result<()> {
-        let collection = &self.catalog.collections[c];
-        let field = &collection.fields[f];
+        let field = &self.catalog.collections[c].fields[f];
         if !field.indexed {
             return Ok(());
         }
         if let (Type::Link(target), Value::Int(to)) = (&field.ty, value) {
-            self.link_targets.insert((self.catalog.position(target)?, *to as u64));
+            let target = self.catalog.position(target)?;
+            self.note_link(target, *to as u64);
         }
         self.change_index(c, f, keys::index(value, id), true)
     }
@@ -442,9 +501,11 @@ impl<'s> Writer<'s> {
         key: Vec<u8>,
         add: bool,
     ) -> Result<()> {
+        let most = self.change.work.most_keys(MAX_INDEX_CHANGES);
+        self.change.work.hold(key_cost(&key));
         let changes = self.index_changes.entry((c, f)).or_default();
         changes.push((key, add));
-        if changes.len() < MAX_INDEX_CHANGES { Ok(()) } else { self.write_index(c, f) }
+        if changes.len() < most { Ok(()) } else { self.write_index(c, f) }
     }
 
     /// Writes the waiting changes of all indexes of a collection.
@@ -456,7 +517,7 @@ impl<'s> Writer<'s> {
 
     /// Writes the waiting changes of an index into its tree.
     pub(crate) fn write_index(&mut self, c: usize, f: usize) -> Result<()> {
-        let Some(mut changes) = self.index_changes.remove(&(c, f)) else { return Ok(()) };
+        let Some(mut changes) = self.take_keys(c, f) else { return Ok(()) };
         if COMPACT_INDEXES {
             match self.txn.use_feature(Feature::CompactIndexes) {
                 // An old file keeps its format until an upgrade.
@@ -467,7 +528,18 @@ impl<'s> Writer<'s> {
         let tree = self.catalog.collections[c].index_tree(f);
         self.txn.change_ids(&tree, &mut changes)?;
         let unique = self.catalog.collections[c].is_unique(f);
-        if unique { self.note_repeated(c, f, &changes) } else { Ok(()) }
+        if unique {
+            self.note_repeated(c, f, &changes)?;
+        }
+        self.check_memory()
+    }
+
+    /// Writes the waiting changes of all indexes.
+    fn write_all_indexes(&mut self) -> Result<()> {
+        while let Some((c, f)) = self.index_changes.keys().next().copied() {
+            self.write_index(c, f)?;
+        }
+        Ok(())
     }
 }
 
@@ -475,7 +547,7 @@ pub(crate) fn no_record(collection: &str, id: u64) -> InputError {
     InputError::new(format!("{collection} has no record {id}")).code(ErrorCode::RecordNotFound)
 }
 
-fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
+pub(crate) fn check_index_text(field: &str, value: &Value<'_>) -> Result<()> {
     if matches!(value, Value::Str(_)) && keys::index(value, 0).len() > lobster_store::MAX_KEY_LEN {
         return Err(InputError::new(format!("the text in '{field}' is too long for an index"))
             .code(ErrorCode::InvalidValue)

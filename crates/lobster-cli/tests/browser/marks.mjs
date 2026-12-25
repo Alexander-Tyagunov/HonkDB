@@ -9,6 +9,7 @@ import { after, afterEach, before, test } from "node:test";
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
 import { answer, CLOCKS, move, until } from "./parts/covers.mjs";
 import { memoryOf } from "./parts/memory.mjs";
+import { png, put, write } from "./parts/papers.mjs";
 
 // No command to a page that a test looks at can have a complete mark, because Chrome keeps the commands.
 const [FILE, SHEET, PLACE, VALUE] = ["zqfile7", "zqsheet7", "zqplace7", "zqvalue7"];
@@ -41,6 +42,10 @@ before(async () => {
     await call("/api/write", { changes: [{ op: "create_collection", collection, fields }] });
     await call("/api/write", { changes: [{ op: "insert", collection, record: { name } }] });
   }, PLACE, VALUE);
+  const fields = [{ name: "title", type: "string" }, { name: "scan", type: "file" }];
+  await write(page, { op: "create_collection", collection: "papers", fields });
+  const id = await write(page, { op: "insert", collection: "papers", record: { title: VALUE } });
+  await put(page, "papers", id, `${FILE}.png`, png());
   await page.close();
 });
 after(end);
@@ -57,8 +62,28 @@ async function open(app, context) {
   return Object.assign(page, { context });
 }
 
+/** Opens the record with a file. */
+async function openPaper(page) {
+  await page.click('[data-collection="papers"]');
+  await page.wait(`[aria-label="Records of papers"] ${ROW}`);
+  await page.run(() => document.querySelector(".grid-row:not(.waiting) > div").click());
+  await page.wait(".file .tools button");
+}
+
+/** Selects a file, as a person does. */
+async function choose(page, selector, file) {
+  const { root } = await page.send("DOM.getDocument");
+  const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+  await page.send("DOM.setFileInputFiles", { files: [path.join(data.dir, file)], nodeId });
+}
+
 /** What a person does when the session ends. Each one has marks on the page and in the memory. */
 const WORKS = {
+  async preview(page) {
+    await openPaper(page);
+    await press(page, "Preview");
+    await page.wait('.file img[src^="blob:"]');
+  },
   async export(page) {
     let isHeld = false;
     page.paused = () => (isHeld = true);
@@ -74,9 +99,7 @@ const WORKS = {
   async import(page) {
     await page.run(() => [...document.querySelectorAll(".side button")].find((one) => /^Import/.test(one.textContent)).click());
     await page.wait("#file");
-    const { root } = await page.send("DOM.getDocument");
-    const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file" });
-    await page.send("DOM.setFileInputFiles", { files: [path.join(data.dir, `${FILE}.xlsx`)], nodeId });
+    await choose(page, "#file", `${FILE}.xlsx`);
     await page.wait(".sheet-table td");
     await page.send("DOM.disable");
   },
@@ -87,6 +110,8 @@ const WORKS = {
   },
 };
 const LOST = {
+  // Nothing is lost with a preview.
+  preview: "",
   export: "One list of records was not exported. Export it again.",
   import: "One change was not saved.",
   edit: "One change was not saved.",
@@ -173,7 +198,7 @@ const newPassword = (page, old, next) => page.run(async (old, next) => {
 test("a sign-out leaves nothing", async () => {
   for (const { work, page } of await start()) {
     await page.click("#sign-out");
-    if (work !== "export") {
+    if (LOST[work].includes("not saved")) {
       await page.wait("#leave");
       await page.click("#leave footer button");
     }
@@ -257,7 +282,7 @@ for (const [name, finish] of Object.entries(KEEPING)) {
       if (await page.run(() => Boolean(document.querySelector("#again")))) await page.click("#again");
       else await page.signIn("anna");
       await page.wait("#title");
-      const place = work === "import" ? "Import a file" : PLACE;
+      const place = { import: "Import a file", preview: "papers" }[work] ?? PLACE;
       await until(async () => (await page.text("#title")) === place, `the place of the ${work}`);
       await page.close();
     }
@@ -288,6 +313,21 @@ const press = (page, text) => page.run((text) => {
 
 /** Windows and screens that have data without an open change. */
 const WINDOWS = {
+  async "a file before its upload"(page) {
+    await openPaper(page);
+    await choose(page, ".file input", `${FILE}.xlsx`);
+    await page.wait(".file .question button");
+    await page.send("DOM.disable");
+  },
+  async "a file for a new record"(page) {
+    await openPaper(page);
+    await page.click("#add");
+    await page.wait("#field-scan");
+    await choose(page, "#field-scan", `${FILE}.xlsx`);
+    // The page looks into the file, and then writes a note under the input.
+    await page.wait("#field-scan ~ div .note");
+    await page.send("DOM.disable");
+  },
   async "the rules"(page) {
     await page.click("#rules");
     await page.wait("#rules-check");
