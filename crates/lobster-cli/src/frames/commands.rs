@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use lobster_core::Date;
-use lobster_plot::{LinkNames, REFRESH};
+use lobster_plot::REFRESH;
 use zeroize::Zeroizing;
 
 use super::definition::{Access, Definition, Folder, Id, token_text};
 use super::drawn::Finished;
+use super::kept::Kept;
 use super::prepared::{Prepared, Shows};
 use super::reader::{Reader, Rights, Told, Trouble};
 use super::results::is_shorter;
@@ -122,18 +123,18 @@ pub fn tested(folder: &Folder, id: &str) -> Result<Vec<String>> {
     ensure!(frame.is_live(), "the last day of the frame was {}", day(frame.last_day));
     let token = folder.token(&id)?;
     let own = Rights { database_role: frame.database_role.clone(), last_day: frame.last_day };
-    let (told, finished) = read(
+    let (told, finished, kept) = read(
         &frame.socket,
         token,
         &frame.title,
         &frame.shows,
-        Some(&frame.names),
+        Some(&frame.kept),
         frame.is_rounded,
     )?;
     ensure!(told.rights == own, "the role or the last day of the token changed");
     // As in the program, the owner can change or stop the frame while the query runs.
     ensure!(folder.live(&id)?.as_ref() == Some(&frame), "the frame changed during this test");
-    Ok(numbers(&finished))
+    Ok(numbers(&finished, &kept))
 }
 
 pub fn stop(folder: &Folder, id: &str) -> Result<()> {
@@ -192,7 +193,7 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     let text = token_text(&token_file)?;
     let token = ServerToken::new(text.clone()).context("the file has no token")?;
     let Prepared { title, shows, website, refresh_minutes, is_rounded } = &prepared;
-    let (told, finished) = read(&socket, token, title, shows, None, *is_rounded)?;
+    let (told, finished, kept) = read(&socket, token, title, shows, None, *is_rounded)?;
     let Told { rights, is_filtered, .. } = told;
     ensure!(rights.last_day >= Date::today().days(), "the token ended");
 
@@ -204,7 +205,7 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
             line(format_args!("single records of the collection: {collection}"))?;
         }
     }
-    for text in numbers(&finished) {
+    for text in numbers(&finished, &kept) {
         line(format_args!("{text}"))?;
     }
     line(format_args!("role of the token: {}", rights.database_role))?;
@@ -228,16 +229,16 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     ))?;
     let Rights { database_role, last_day } = rights;
     let access = Access { socket, database_role, last_day };
-    Ok((Definition::new(prepared, finished.names(), access), text))
+    Ok((Definition::new(prepared, kept, access), text))
 }
 
-/// The fields and the first rows, one line for each.
-fn numbers(finished: &Finished) -> Vec<String> {
+/// The fields, the formulas and the first rows, one line for each.
+fn numbers(finished: &Finished, kept: &Kept) -> Vec<String> {
     let (rows, count) = finished.sample();
-    let mut lines = vec![
-        format!("fields: {}", finished.fields().join(", ")),
-        format!("the first {} of {count} rows:", rows.len()),
-    ];
+    let mut lines = vec![format!("fields: {}", finished.fields().join(", "))];
+    let formulas = kept.formulas.iter();
+    lines.extend(formulas.map(|(name, text)| format!("computed field: {name} = {text}")));
+    lines.push(format!("the first {} of {count} rows:", rows.len()));
     lines.extend(rows.iter().map(|row| format!("  {row}")));
     lines.iter().map(|text| one_line(text)).collect()
 }
@@ -253,22 +254,24 @@ fn read(
     token: ServerToken,
     title: &str,
     shows: &Shows,
-    names: Option<&LinkNames>,
+    kept: Option<&Kept>,
     is_rounded: bool,
-) -> Result<(Told, Finished)> {
+) -> Result<(Told, Finished, Kept)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let reading = Reading::new(&Arc::new(Builds::new()), &Arc::new(Memory::new(MEMORY)));
     let reader = Reader::new(socket, token, reading, Box::new(|| true))?;
     let work = async {
         let told = reader.rights().await?;
-        let finished =
-            Finished::read(&reader, &told.schema, title, shows, names, is_rounded).await?;
+        let (finished, kept) =
+            Finished::read(&reader, &told, title, shows, kept, is_rounded).await?;
         // The owner learns here that the answers would be too large, and not from an empty frame.
         finished.store()?;
-        Ok((told, finished))
+        Ok((told, finished, kept))
     };
     runtime.block_on(work).map_err(|trouble| match trouble {
         Trouble::Refused(error) => error,
-        Trouble::Later(error) => error.context("cannot reach the database server"),
+        Trouble::Later(error) => {
+            error.context("the database server gave no numbers now. Try again")
+        }
     })
 }

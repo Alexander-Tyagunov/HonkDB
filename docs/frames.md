@@ -163,8 +163,9 @@ reader first. A website at `localhost` with a port does not have this problem.
   the program cannot see a change of this condition.
 - **Numbers end with the right to read them.** When the role loses a collection or a field, the program finds it within a
   minute, deletes its numbers and reads new ones. An open page then asks for them, or clears itself.
-- **A new field of a collection is not in the frame**, because a frame shows only what you published. But a computed field
-  gives its new values when somebody changes its expression.
+- **A new field of a collection is not in the frame**, because a frame shows only what you published. A computed field
+  keeps the expression that it had then: when somebody changes it, the frame shows nothing until the old expression is back,
+  or until you publish the new one with `lobster frames change`. A page that became empty needs a new load.
 - **Small groups are not shown.** At each reading, a group with fewer than 5 records goes into "Other" or is hidden. So
   is a total from which somebody can calculate a hidden group. A plot of points and the 3D view of single records show
   each record. The lowest and the highest value of a group are each from one record. The command warns you of both before
@@ -187,6 +188,9 @@ browser can fail to find the name, and then the frame stays empty.
 The page never says why. Use `lobster frames test` with the name of the frame. The usual reasons:
 
 - The frame or its token ended, or its role changed. A role that can write anything stops the frame at once.
+- Somebody changed the expression of a computed field that the frame uses. The command tells its name.
+- The database server is newer than `lobster frames` and tells something that this program does not know. Your data has no
+  fault: update `lobster frames` and start it again.
 - The chart comes from a query with `has(orders)`, and somebody added a second link from the orders. Then the query must
   name the link: `has(orders.customer)`.
 - `lobster serve` does not run, or has another version than `lobster frames`.
@@ -199,6 +203,7 @@ The page never says why. Use `lobster frames test` with the name of the frame. T
 | Limit | Value |
 | --- | --- |
 | Frames | 100 |
+| Expressions of the computed fields that one frame uses | 16 KiB together. Such a frame cannot use `has()` |
 | Unused passes for one frame | 100 |
 | Open sessions for one frame | 500 |
 | Requests of one session | 1 a second, and 10 at once |

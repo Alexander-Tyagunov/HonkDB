@@ -16,6 +16,7 @@ mod commands;
 mod definition;
 mod door;
 mod drawn;
+mod kept;
 mod page;
 mod passes;
 mod prepared;

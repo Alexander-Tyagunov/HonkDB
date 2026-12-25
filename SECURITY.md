@@ -215,6 +215,12 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - **A frame shows only the fields that it had when it was published.** The definition has their names, also the name of the
   field that names a linked record. A field that somebody adds later is thus not in the frame, also when its name is `name`.
   An answer with another, a missing or an additional column is an error, and the frame then shows nothing.
+- **A changed computed field stops the frame.** A token with the role `write` can change the expression of such a field. So
+  the definition also has the text of each computed field that the frame uses, and the program compares it with the
+  database before the first query, after the last one, and at each check of the token. After a change the program deletes the
+  numbers, and an open page is empty within about a minute. Only the owner's terminal tells the name of the field. The version of
+  the structure is the old one again when somebody undoes a change, so it cannot tell a short one. So the queries have the
+  published text and not the name of the field, and a short change has no effect on the numbers.
 - **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
   are an error, and the frame then shows nothing. The program reads the definition again for each request.
 - **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a
@@ -249,8 +255,7 @@ What it does not protect:
   smallest and the largest value. A plot of points and the 3D view of single records show single records, and a
   lowest or highest value is from one record. The command warns of this before it publishes.
 - While the program is stopped, another program on this computer can take its port and show a false chart.
-- A frame uses a computed field by its name. When somebody changes the expression of this field, the frame shows the new
-  values, also when they come from a field that the frame did not have.
+- A token with the role `write` can change the values in the records, and the frame then shows the new values.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.
 

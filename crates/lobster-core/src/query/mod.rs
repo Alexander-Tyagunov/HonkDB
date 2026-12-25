@@ -36,6 +36,7 @@ pub(crate) use every::{Plan, plan};
 pub use exec::RowSink;
 pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
+pub use lexer::words;
 pub(crate) use lexer::{Token, tokenize};
 pub use params::Params;
 pub(crate) use parser::TOO_DEEP;

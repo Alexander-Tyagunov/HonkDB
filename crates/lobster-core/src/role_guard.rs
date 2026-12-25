@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use crate::error::{ErrorCode, InputError};
-use crate::query::{Token, tokenize};
+use crate::query::words;
 use crate::writer::Writer;
 use crate::{Catalog, Collection, Result};
 
@@ -62,14 +62,6 @@ fn words_of_conditions(catalog: &Catalog) -> Result<BTreeSet<String>> {
         }
     }
     Ok(all)
-}
-
-fn words(text: &str) -> Result<BTreeSet<String>> {
-    let words = tokenize(text)?.into_iter().filter_map(|(token, _)| match token {
-        Token::Word(word) => Some(word),
-        _ => None,
-    });
-    Ok(words.collect())
 }
 
 /// The first field that a condition can use and that is not the same any more. A field with the name

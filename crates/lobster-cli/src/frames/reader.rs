@@ -4,6 +4,7 @@
 //! that sends a write: [`Read`] names the three requests that exist, and no other file of the frames
 //! uses [`Upstream`].
 
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
@@ -12,9 +13,10 @@ use hyper::StatusCode;
 use lobster_core::{Date, QueryResult, Zone};
 use lobster_plot::MAX_ROWS;
 use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value as Json;
 
+use super::kept::Formulas;
 use crate::names;
 use crate::web::builds::{Place, Reading};
 use crate::web::files::Schema;
@@ -63,8 +65,11 @@ pub struct Rights {
 pub struct Told {
     pub rights: Rights,
     pub schema: Schema,
+    /// The computed fields of each collection.
+    pub formulas: HashMap<String, Formulas>,
     /// It changes with the collections, the fields and the rights that the role has. It stays the
-    /// same when only the condition of a rule changes.
+    /// same when only the condition of a rule changes. It comes from the content, so it is the old one
+    /// again when a change is undone.
     pub version: String,
     /// The role reads only some records of a collection.
     pub is_filtered: bool,
@@ -114,6 +119,11 @@ impl Reader {
         let info = self.send(Read::Info, b"").await?;
         let schema = self.send(Read::Schema, b"").await?;
         rights(&info.body, &schema.body).map_err(Trouble::Refused)
+    }
+
+    /// Gives the place of the rows back, see [`Reading::pause`].
+    pub fn pause(&self) {
+        self.reading.pause();
     }
 
     /// The place of the rows, for the work on them.
@@ -254,6 +264,21 @@ struct Computed {
     expression: String,
 }
 
+/// Reads an answer in which each part must be known.
+fn read_known<T: DeserializeOwned>(answer: &[u8]) -> Result<T> {
+    serde_json::from_slice(answer).map_err(|error| {
+        let text = error.to_string();
+        // The rest of the text is a list of all known parts.
+        let Some(part) = text.strip_prefix("unknown field ") else { return error.into() };
+        let part = part.split(',').next().unwrap_or_default();
+        anyhow!(
+            "update the program for frames, lobster frames, and start it again. The data has no \
+             fault: the database server tells the new part {part}, which this program does not know. \
+             It could be a right to write, so the frame shows nothing"
+        )
+    })
+}
+
 /// Decides from two answers of the server if the token can only read.
 ///
 /// `/v1/schema` has each collection that the role can write, with `write` as its access. A client
@@ -262,7 +287,7 @@ struct Computed {
 fn rights(info: &[u8], schema: &[u8]) -> Result<Told> {
     names::check(info)?;
     names::check(schema)?;
-    let Info { name, version, api, token, .. } = serde_json::from_slice(info)?;
+    let Info { name, version, api, token, .. } = read_known(info)?;
     ensure!(name == "lobsterdb" && api == "1", "this is not a server of LobsterDB");
     ensure!(
         version == env!("CARGO_PKG_VERSION"),
@@ -287,7 +312,7 @@ fn rights(info: &[u8], schema: &[u8]) -> Result<Told> {
     let last_day: Date =
         last_day.parse().map_err(|()| anyhow!("the token has an unknown last day"))?;
 
-    let Structure { version, caller, collections, .. } = serde_json::from_slice(schema)?;
+    let Structure { version, caller, collections, .. } = read_known(schema)?;
     ensure!(
         caller.name == token.name
             && caller.role == token.role
@@ -302,9 +327,14 @@ fn rights(info: &[u8], schema: &[u8]) -> Result<Told> {
     }
     let rights = Rights { database_role: role.to_owned(), last_day: last_day.days() };
     let is_filtered = collections.iter().any(|part| part.is_filtered);
+    let formulas = collections.into_iter().map(|part| {
+        let own = part.computed.into_iter().map(|field| (field.name, field.expression));
+        (part.name, own.collect())
+    });
+    let formulas = formulas.collect();
     // The checks above read all fields. A frame that does not use a field needs only its place there.
     let schema = serde_json::from_slice::<Schema>(schema)?.without_unknown_types();
-    Ok(Told { rights, schema, version, is_filtered })
+    Ok(Told { rights, schema, formulas, version, is_filtered })
 }
 
 #[cfg(test)]
@@ -398,11 +428,20 @@ mod tests {
         let told = ask(&info, &schema).unwrap().schema;
         assert_eq!(told.collections[0].fields.len(), 1);
         assert!(told.collections[0].computed.is_empty() && told.catalog().is_ok());
+        // A frame that uses the computed field still finds its text.
+        assert_eq!(ask(&info, &schema).unwrap().formulas["orders"]["c"], "late");
 
         // A field of this type that says more than this program knows is still an error.
         late["writable_by_roles"] = json!(["sales"]);
         schema["collections"][0]["fields"][1] = late;
-        assert!(ask(&info, &schema).is_err());
+        let error = ask(&info, &schema).err().unwrap().to_string();
+        assert!(
+            error.contains("update the program") && error.contains("writable_by_roles"),
+            "{error}"
+        );
+        info["new_part"] = true.into();
+        let error = ask(&info, &schema).err().unwrap().to_string();
+        assert!(error.contains("update the program") && error.contains("new_part"), "{error}");
     }
 
     #[test]

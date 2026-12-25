@@ -13,20 +13,24 @@ use crate::frames::page;
 const LATE: &str = "late_field";
 const VALUE: &str = "late value";
 
-/// Changes an answer of the server. It gets the path of the request.
-type Change = fn(&str, &mut Json);
+/// Changes an answer of the server, before the client gets it. It gets the path of the request.
+type Change = Arc<dyn Fn(&str, &mut Json) + Send + Sync>;
 
 /// The place of the real server for the frames.
 #[derive(Clone)]
-struct Mock {
+pub(super) struct Mock {
     change: Arc<Mutex<Change>>,
     queries: Arc<Mutex<Vec<String>>>,
 }
 
 impl Mock {
     /// Takes the place of the server of these frames.
-    fn start(frames: &mut Frames, change: Change) -> Self {
+    pub(super) fn start(
+        frames: &mut Frames,
+        change: impl Fn(&str, &mut Json) + Send + Sync + 'static,
+    ) -> Self {
         frames.stop_server();
+        let change: Change = Arc::new(change);
         let own = Self { change: Arc::new(Mutex::new(change)), queries: Arc::default() };
         let (listener, to) = (listen(&frames.dir.join("run")), frames.dir.join("server"));
         frames.proxy = frames.tasks.spawn(own.clone().serve(listener, to));
@@ -41,12 +45,12 @@ impl Mock {
         }
     }
 
-    fn set(&self, change: Change) {
-        *self.change.lock().unwrap() = change;
+    pub(super) fn set(&self, change: impl Fn(&str, &mut Json) + Send + Sync + 'static) {
+        *self.change.lock().unwrap() = Arc::new(change);
     }
 
     /// The queries since the last time.
-    fn queries(&self) -> Vec<String> {
+    pub(super) fn queries(&self) -> Vec<String> {
         std::mem::take(&mut *self.queries.lock().unwrap())
     }
 
@@ -61,7 +65,7 @@ impl Mock {
             server.write_all(&[head.as_bytes(), &body].concat()).await.unwrap();
             let (head, body) = message(&mut server).await.unwrap();
             let mut answer: Json = serde_json::from_slice(&body).unwrap();
-            let change = *self.change.lock().unwrap();
+            let change = Arc::clone(&*self.change.lock().unwrap());
             change(&path, &mut answer);
             let body = answer.to_string();
             let is_kept = |line: &&str| !line.to_lowercase().starts_with("content-length:");
@@ -161,7 +165,7 @@ fn wider(path: &str, answer: &mut Json) {
 }
 
 /// Three customers with ten sales each.
-fn fill(db: &Database) {
+pub(super) fn fill(db: &Database) {
     db.change(|writer| {
         let texts = |names: [&str; 2]| names.map(|name| Field::new(name, Type::String)).to_vec();
         writer.create_collection("customers", texts(["city", "name"]))?;
@@ -233,7 +237,7 @@ fn all_kinds() -> Vec<(&'static str, Json)> {
 }
 
 /// The parts of an answer that stay the same when the data stays the same.
-fn shown(answer: &Answer) -> Json {
+pub(super) fn shown(answer: &Answer) -> Json {
     let mut shown = answer.json();
     (shown["result"], shown["next"]) = (Json::Null, Json::Null);
     shown
@@ -258,7 +262,7 @@ async fn a_new_field_is_in_no_frame_and_ends_none() {
         assert_eq!(last.status, 200, "{name}: {}", last.body);
         let first = shown(&last);
         mock.queries();
-        for change in [added as Change, added_type] {
+        for change in [added as fn(&str, &mut Json), added_type] {
             mock.set(change);
             // The open page learns that its numbers are old, and gets new ones with the same session.
             let result = last.json()["result"].clone();
@@ -325,6 +329,8 @@ async fn a_member_that_can_be_a_right_ends_a_frame_until_it_is_gone() {
     let answer = frames.data(&frame.id, &frames.open(&frame).await).await;
     assert_eq!(answer.status, 403);
     check_without_late(name, &answer.body);
+    let reason = format!("{:#}", frames.tested(&frame.id).await.unwrap_err());
+    assert!(reason.contains("update the program for frames"), "{reason}");
     mock.set(added);
     until("the frame does not come back", async || {
         frames.data(&frame.id, &frames.open(&frame).await).await.status == 200

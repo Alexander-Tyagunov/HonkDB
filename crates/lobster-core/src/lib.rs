@@ -82,7 +82,7 @@ pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_paren
 pub use money::Currency;
 pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
-    write_columns,
+    words, write_columns,
 };
 pub use repair::Refused;
 pub use roles::{Access, Role};

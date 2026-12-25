@@ -10,8 +10,9 @@
 //! - A check that started before a refusal and ends after it: the same rule stops it.
 //! - A stop or a change during a query: the definition is read again before the result is stored.
 //! - Two requests without a result: `turn` lets one query run, and the other one finds its result.
-//! - A change of the role during a query: the result has the version of the schema from before the
-//!   query, so the next check finds another version and deletes the result.
+//! - A change of the role or of the schema during a query: the version after the last query is not the
+//!   one from before the first, so there is no result. A change that is undone in between has the old
+//!   version again. It changes no number, see [`super::kept`].
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -223,9 +224,9 @@ impl Results {
     async fn read(&self, id: &Id, definition: &Definition) -> Result<(Told, Drawn), Trouble> {
         let reader = self.reader(id, definition)?;
         let told = check(&reader, definition).await?;
-        let Definition { title, shows, names, is_rounded, .. } = definition;
-        let finished =
-            Finished::read(&reader, &told.schema, title, shows, Some(names), *is_rounded).await?;
+        let Definition { title, shows, kept, is_rounded, .. } = definition;
+        let (finished, _) =
+            Finished::read(&reader, &told, title, shows, Some(kept), *is_rounded).await?;
         // The memory for the work stays taken until it ends.
         let work = move |_held| finished.store();
         let drawn = reader.place().await?.work(work).await;
@@ -343,13 +344,14 @@ fn is_version(folder: &Folder, id: &Id, version: u64) -> bool {
     folder.live(id).is_ok_and(|own| own.is_some_and(|own| own.version == version))
 }
 
-/// The token must still be the one that the owner saw at publishing.
+/// The token and the computed fields must still be the ones that the owner saw at publishing.
 async fn check(reader: &Reader, definition: &Definition) -> Result<Told, Trouble> {
     let told = reader.rights().await?;
     let Rights { database_role, last_day } = &told.rights;
     if *database_role != definition.database_role || *last_day != definition.last_day {
         return Err(Trouble::Refused(anyhow!("the role or the last day of the token changed")));
     }
+    definition.kept.check(&definition.shows, &told).map_err(Trouble::Refused)?;
     Ok(told)
 }
 
