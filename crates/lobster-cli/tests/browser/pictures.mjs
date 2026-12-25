@@ -174,7 +174,7 @@ test("WEB-24: a deletion of a record does not take a newer file with it", async 
   assert.deepEqual(await rows(page, "papers"), []);
 });
 
-test("a record with a computed file can be deleted", async () => {
+test("a computed file has no buttons, and its record can be deleted", async () => {
   const page = await signIn("anna");
   await write(page, { op: "create_collection", collection: "copies",
     fields: [{ name: "title", type: "string" }, { name: "scan", type: "file" }] });
@@ -182,7 +182,14 @@ test("a record with a computed file can be deleted", async () => {
   const id = await write(page, { op: "insert", collection: "copies", record: { title: "one" } });
   await put(page, "copies", id, "a.txt", "one");
   await openFirst(page, "copies");
-  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".file")].map((one) => one.getAttribute("aria-label"))), ["scan", "copy"]);
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".file")].map((one) => one.getAttribute("aria-label"))), ["scan"]);
+  assert.equal(await buttons(page), "Preview,Download,Replace,Remove");
+  const copy = await page.run(() => {
+    const name = [...document.querySelectorAll(".panel dt")].find((one) => one.textContent.trim() === "copy");
+    const value = name.nextElementSibling;
+    return [value.textContent, value.querySelectorAll("button, input").length];
+  });
+  assert.deepEqual(copy, ["a.txt", 0]);
   await page.click("#edit");
   await page.wait("#delete");
   await page.click("#delete");

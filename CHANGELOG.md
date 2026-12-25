@@ -44,6 +44,7 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
   The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
+- A computed field that shows a file has no buttons, because only the stored field can give and change it.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 
