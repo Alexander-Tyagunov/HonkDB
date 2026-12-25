@@ -316,7 +316,8 @@ and refuse it. There are two ways out:
   and the roles.
 
 **When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so
-[delete nothing yet](backup.md#erase-a-record-when-the-file-is-damaged).
+[delete nothing yet](backup.md#erase-a-record-when-the-file-is-damaged). [Erase a record from a damaged file](erase.md)
+has all steps, with the commands.
 
 The new database can lack newer data and attached files, records that you erased earlier can be in it again, and other
 records can hold copies of the value. Check all three before you delete a file. Then do these steps in this order:

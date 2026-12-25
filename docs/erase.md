@@ -334,7 +334,8 @@ The check reads the complete file, but it cannot know what is missing. So look a
    mv -n restored.lobster.before-upgrade restored-1.lobster.before-upgrade
    ```
 
-   When the new name is in use, `mv -n` changes nothing and gives no error. So check that the old name is gone.
+   When the new name is in use, `mv -n` changes nothing and can end without an error. So check that the old name is
+   gone.
 
 6. Do this step again from its start. Step 11 deletes both old files.
 
@@ -368,8 +369,8 @@ Nobody has tried this after step 10 in a trial.
 
 **First give the damaged file another name.** If you give the new database the name `shop.lobster` before this, it can
 replace the damaged file, and step 11 would then delete the new database. The option `-n` never replaces a file.
-When the new name is in use, `mv -n` changes nothing and gives no error. So check after each `mv` that the old name is
-gone:
+When the new name is in use, `mv -n` changes nothing and can end without an error. So check after each `mv` that the old
+name is gone:
 
 ```bash
 mv -n shop.lobster shop-damaged.lobster
@@ -423,8 +424,14 @@ file with the tokens, to send a request with a token, or to start the server for
 ## 11. Delete the old files
 
 **Do this only when all of the steps before are good. Nobody can undo it.** First check again which file is which:
-`lobster check` must find the damage in `shop-damaged.lobster`, and no damage in the database that you use now. If not,
-delete nothing.
+`lobster check` must find the damage in `shop-damaged.lobster`, and no damage in the database that you use now. The new
+backup must have no damage too:
+
+```bash
+lobster check shop-new.lobster
+```
+
+If not, delete nothing.
 
 **If a collection or some records could not be exported, their newer data is only in the damaged file.** Delete it only
 if you accept that loss.

@@ -298,6 +298,9 @@ A purge does not change your backups. Free pages of the file can also have the v
 `lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`. These old
 files still have the data. Do not delete them until somebody has checked the new file and it has a new backup. Other
 records can also have a copy of the value, for example from a trigger.
+[Step 7](erase.md#7-remove-what-came-back-and-copies-of-the-value) of the steps for a damaged file says how to find such
+copies, and [step 9](erase.md#9-write-the-file-again-and-check-it) has the commands for the upgrade, the check and the
+backup.
 
 ## Connect an agent
 
