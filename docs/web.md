@@ -87,7 +87,9 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Choices and currency | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. You see the result before it is saved |
 | Rules and indexes | The switch button above the records shows the rules of a collection: required and unique fields, defaults, checks, fields that are unique together, computed fields and indexes. The server tries a change on all records before you save it. When records break a new rule, nothing changes. When the structure changed after you opened the window, the page saves nothing and tells you. An account that can only read, or that has a role, does not get this |
 | Test a pattern | Explains a pattern for texts part by part, tries it on your own examples, and counts the records whose value fits. Open it below a query, or with the button next to a field in **Rules and indexes**. When all values fit, you can make a rule of the pattern. An account that can only read, or that has a role, can test a pattern but not make a rule. Everybody who can read the structure of a collection can read the patterns in its rules |
-| Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side |
+| Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side. **Open as a plot** opens a chart on the Plot page with the same fields. A chart that no kind of plot can show does not have it |
+| Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
+| Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn. The window lists the fields in the file, and says when it has the values of single records. A name has at most 200 characters in a file, and a file has at most 8 MiB. A plot can also become a [live frame](frames.md) in a website on this computer |
 | Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words. Press Tab to fill in the word with the hint, or select another with the arrow keys. Escape closes the suggestions, and then Tab leaves the editor |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON |
@@ -186,7 +188,8 @@ the page throws the file away and says so. Export it again.
 For a spreadsheet, and always for data from other people, use the Excel format: it marks each text as text. In a CSV file,
 only the start of a text is protected from running as a formula. When you open a CSV file in a spreadsheet, make sure
 that the separator is the comma. With a semicolon or a tab as the separator, a part in the middle of a text can become a cell
-of its own. The quotes around such a text prevent this only in the first column.
+of its own. The quotes around such a text prevent this only in the first column. The same is true for the CSV file of a chart,
+which also waits for your session, as the other files of a chart do.
 
 ## What a session can do
 
@@ -198,6 +201,7 @@ After a session ends, the server answers no request of it. The browser completes
 
 **The page hides its data when you leave the tab.** When you come back, it asks the server, and shows the data again after
 the server confirms your session. Unsaved text stays behind the cover during this time.
+A file of a chart that becomes ready behind the cover is saved after you come back.
 
 | What happened | What the page does |
 | --- | --- |
@@ -218,7 +222,7 @@ then covered, but it can stay in the memory of the browser until the tab runs ag
 page in view, the screen can show the last picture for a moment after it opens.
 
 The page remembers the screen and the collection for 12 hours. It forgets them after each other end of a session, after a new
-password, and when another account signs in. A new account with the name of a removed one is another account. When the page says that
+password, and when another account signs in. After a plot of a query, the screen for queries opens. A new account with the name of a removed one is another account. When the page says that
 another program changed the cookies of the app, the app removed them and ended the session: sign in again.
 
 **When you make the rules inside a role stricter**, each new request follows the new rules. Data that is already on a screen
@@ -255,7 +259,7 @@ only a small part:
 
 | For | Memory |
 | --- | --- |
-| Answers of the database server, imports, and files on their way to it | 256 MiB |
+| Answers of the database server, imports, plots, files of charts, and files on their way to the database server | 256 MiB |
 | Requests, which can need 16 times their size while the program reads them | 16 MiB, so 256 MiB of memory |
 | Previews of pictures | 128 MiB |
 | Downloads of files in records | 128 MiB |
@@ -273,7 +277,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,marks,owners,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

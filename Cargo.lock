@@ -2294,6 +2294,7 @@ dependencies = [
  "jiff",
  "lobster-core",
  "lobster-import",
+ "lobster-plot",
  "rfd",
  "rust_xlsxwriter",
 ]
@@ -2311,6 +2312,7 @@ dependencies = [
  "hyper-util",
  "lobster-core",
  "lobster-import",
+ "lobster-plot",
  "lobster-store",
  "rcgen",
  "rmcp",
@@ -2355,6 +2357,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "lobster-plot"
+version = "0.2.0"
+dependencies = [
+ "lobster-core",
+ "lobster-import",
+ "serde_json",
 ]
 
 [[package]]

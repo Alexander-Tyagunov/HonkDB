@@ -21,11 +21,19 @@ const tip = make("div", { className: "tip", hidden: true });
 
 export function hideTip() {
   tip.hidden = true;
+  // The numbers must not stay on a page without a session.
+  tip.replaceChildren();
 }
+// The person comes back to a page without its pointer at this place.
+addEventListener("lobster-cover", hideTip);
 
 export function showTip(x, y, value, ...lines) {
-  tip.replaceChildren(make("strong", { textContent: value }),
+  putTip(x, y, make("strong", { textContent: value }),
     ...lines.filter(Boolean).map((text) => make("span", { textContent: text })));
+}
+
+export function putTip(x, y, ...content) {
+  tip.replaceChildren(...content);
   if (!tip.isConnected) document.body.append(tip);
   tip.hidden = false;
   const { offsetWidth: width, offsetHeight: height } = tip;

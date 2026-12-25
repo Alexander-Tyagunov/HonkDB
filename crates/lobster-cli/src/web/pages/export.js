@@ -6,14 +6,50 @@ import { STEPS } from "./steps.js";
 
 const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
 
-/** Gives a file to the browser. The browser never opens it as a page. */
-export function download(content, name) {
+/**
+ * Gives a file to the browser. The browser never opens it as a page. A file with a `life` has no
+ * address any more after this signal, or when the page covers its data.
+ */
+export function download(content, name, life) {
+  if (life?.aborted) return;
   const address = URL.createObjectURL(content);
   make("a", { href: address, download: name }).click();
   // The browser reads the address after this function ends. The file must not outlive the data of the page.
   const forget = () => URL.revokeObjectURL(address);
   setTimeout(forget, 60_000);
   addEventListener("lobster-cleared", forget, { once: true });
+  if (!life) return;
+  life.addEventListener("abort", forget, { once: true });
+  addEventListener("lobster-cover", forget, { once: true });
+}
+
+/**
+ * Gives the file from `make()` to the browser after the server confirmed the session again, and then runs `done()` in
+ * the same moment. Until then, the message at the end of a session counts the chart. `signal` ends with the window, and
+ * `life` is for `download`.
+ */
+export async function giveFile(name, { make, done, signal, life }) {
+  const forget = () => openExports.delete(signal);
+  openExports.set(signal, "chart");
+  // The session can be over. The message about its end counts the files before this timer.
+  signal.addEventListener("abort", () => setTimeout(forget), { once: true });
+  let content = null;
+  try {
+    content = await make();
+  } catch (error) {
+    if (!signal.aborted) forget();
+    throw error;
+  }
+  try {
+    await whenConfirmed(() => {
+      download(content, name, life);
+      done();
+    }, signal);
+    forget();
+  } finally {
+    // A window with the message about a dropped file must not hold this file.
+    content = null;
+  }
 }
 
 /** Exports all rows of a query. `name` is a start for the name of the file. */
@@ -57,7 +93,7 @@ export function askExport(query, name) {
     showError(problem, null);
     save.disabled = true;
     forget();
-    const target =`${file.value}.${kind.value}`;
+    const target = `${file.value}.${kind.value}`;
     let isDropped = false;
     try {
       if (!confirm.hidden) {

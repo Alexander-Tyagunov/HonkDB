@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Database, Snapshot};
+use lobster_plot::Source;
 
 use crate::analyze::Analysis;
 use crate::app::Action;
@@ -16,11 +17,13 @@ use crate::grid::with_separators;
 use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
+use crate::plot::PlotView;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
 use crate::records::Records;
 use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
+use crate::share::{self, ShareView};
 use crate::theme::{NIGHT, at_night, palette, title};
 use crate::ui::{Look, button, caption, heading, icon_button, is_narrow, nav, tabs};
 use crate::zones::Zones;
@@ -32,9 +35,11 @@ pub struct Workspace {
     pub view: View,
     pub records: Option<Records>,
     pub analysis: Option<Analysis>,
+    pub plot: Option<PlotView>,
     pub query: QueryView,
     pub import: Import,
     pub export: Option<ExportView>,
+    pub share: Option<ShareView>,
     pub history: HistoryView,
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
@@ -48,6 +53,7 @@ pub struct Workspace {
 pub enum View {
     Records,
     Charts,
+    Plot,
     Query,
     Import,
     History,
@@ -56,7 +62,7 @@ pub enum View {
 impl View {
     /// Returns `true` for the views of one collection.
     fn is_collection(self) -> bool {
-        matches!(self, Self::Records | Self::Charts)
+        matches!(self, Self::Records | Self::Charts | Self::Plot)
     }
 }
 
@@ -73,10 +79,12 @@ impl Workspace {
             view,
             records: first.map(|name| Records::new(name, String::new())),
             analysis: None,
+            plot: None,
             menu: CommandMenu::default(),
             query: QueryView::default(),
             import: Import::default(),
             export: None,
+            share: None,
             history: HistoryView::default(),
             record: None,
             new_collection: None,
@@ -101,6 +109,10 @@ impl Workspace {
             records.reload();
         }
         self.analysis = None;
+        if let Some(plot) = &mut self.plot {
+            plot.reload();
+        }
+        self.query.reload_plot();
     }
 
     /// Goes to the place that a view asked for.
@@ -119,9 +131,18 @@ impl Workspace {
                 self.query.run(ctx, &self.db, text);
                 self.view = View::Query;
             }
+            Action::Plot(plot) => {
+                self.plot = Some(PlotView::with(*plot));
+                self.view = View::Plot;
+            }
             Action::Export(query) => self.export = Some(ExportView::new(query)),
+            Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
             // The app handles these.
-            Action::Changed(_) | Action::Purged(_) | Action::Close | Action::Upgrade => {}
+            Action::Changed(_)
+            | Action::Saved(_)
+            | Action::Purged(_)
+            | Action::Close
+            | Action::Upgrade => {}
         }
     }
 
@@ -143,7 +164,7 @@ impl Workspace {
         self.show_record(ui, &snapshot, &mut actions);
         let frame = Frame::new().inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 20 });
         CentralPanel::default().frame(frame).show(ui, |ui| match self.view {
-            View::Records | View::Charts => {
+            View::Records | View::Charts | View::Plot => {
                 self.show_collection(ui, &snapshot, &mut actions);
             }
             View::Query => actions.extend(self.query.show(ui, &self.db, &snapshot)),
@@ -197,6 +218,16 @@ impl Workspace {
                 Outcome::Done(action) => {
                     actions.push(action);
                     self.export = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.share {
+            match dialog.show(ui) {
+                share::Outcome::Open => {}
+                share::Outcome::Closed => self.share = None,
+                share::Outcome::Saved(message) => {
+                    actions.push(Action::Saved(message));
+                    self.share = None;
                 }
             }
         }
@@ -345,6 +376,7 @@ impl Workspace {
             let views = [
                 (View::Records, icon::TABLE, "Records"),
                 (View::Charts, icon::CHART_LINE_UP, "Charts"),
+                (View::Plot, icon::CHART_PIE_SLICE, "Plot"),
             ];
             tabs(ui, "views", &views, &mut self.view);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -378,6 +410,12 @@ impl Workspace {
                 }
                 let analysis = self.analysis.as_mut();
                 actions.extend(analysis.and_then(|a| a.show(ui, &self.db, snapshot)));
+            }
+            View::Plot => {
+                let source = Source::Collection(collection.clone());
+                let plot = self.plot.take().filter(|plot| plot.is_of(&source));
+                let plot = plot.unwrap_or_else(|| PlotView::of_collection(collection.clone()));
+                actions.extend(self.plot.insert(plot).show(ui, &self.db, snapshot));
             }
             _ => {
                 let selected = self.record.as_ref().filter(|r| r.collection == *collection);

@@ -61,7 +61,7 @@ async fn a_change_without_its_answer_can_be_saved() {
         (answer.status, message)
     };
     // All the memory for answers. The ids of the new records need a part of it.
-    let held = web.app.memory.answer(64 << 20).await.unwrap();
+    let held = web.app.memory.answer(MEMORY / 4).await.unwrap();
     let changes = vec![insert.clone(); RECORDS];
     let answer = web.call(&anna, "/api/write", &json!({ "changes": changes })).await;
     drop(held);
@@ -117,7 +117,7 @@ async fn an_answer_too_many_does_not_go_to_the_next_person() {
     let memory = Memory::new(256 << 20);
     for name in ["lob_anna", "lob_bo"] {
         let token = ServerToken::new(Zeroizing::new(name.into())).unwrap();
-        let answer = upstream.send(Call::Describe, &token, b"", &memory, &|| true).await;
+        let answer = upstream.send(Call::Describe, &token, b"", memory.room(0), &|| true).await;
         assert_eq!(&answer.unwrap().unwrap().body[..], name.as_bytes());
         tokio::time::sleep(Duration::from_millis(150)).await;
     }

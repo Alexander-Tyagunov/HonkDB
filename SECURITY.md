@@ -19,7 +19,8 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
-| A pattern (regular expression) | Endless work, full memory | The search has no way back in the text, so its time grows only with the length of the text and the size of the pattern. A pattern has at most 1000 bytes, 32 levels and 256 KiB when built, and its search keeps at most 1 MiB. A query, the rules of a collection, a role and all scheduled actions have at most 20 each. The rules of one change keep at most 40 in memory: those of a collection go away when another one needs the place, and too many in triggers that start each other are an error. A text of more than 64 KiB is an error and never "does not fit", so `not` cannot let it through, and a role hides such a record. The memory of its patterns is a part of the memory of a query. The time of a query starts before its text is read, and the search looks at it after each 4 KiB of text, also when the texts are short. One text is the longest work between two looks. A pattern must be a text or a parameter directly after `matches`, so no backslash of it can get lost. All rules of a database have at most 500 patterns, because each opening builds them. To read one record outside of a query, the rules have 10 seconds, and to check the backup of a server 30 minutes, without the time to read the records. With a server, the rules of one change have 30 seconds together; a new check reads all records in that time. |
+| A pattern (regular expression) | Endless work, full memory | The search has no way back in the text. Its size, memory and time have limits: see [patterns](#patterns) |
+| An exported chart | Numbers that a person did not want to share, a file that runs code, full memory from long names | The dialog lists the fields that leave the database, and says that the rights of LobsterDB do not protect the file. For a scatter plot, the 3D view of single records and a plot of the lowest or highest values, it says for each type of file that the values of single records are in it. The points of such a file have the order of their shown values, so they do not tell the order of the records. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. A plot of one number shows all its digits, so each of its files has them. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces or invisible signs are before the sign, or when the sign has its wide form. A text with a semicolon or a tab has quotes around it, which help only in the first column, as for records. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id and no hidden axis. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. Each name in a file has at most 200 characters, with `…` in place of its end, and no invisible sign that changes the direction of a text or that no script needs. Two names that look equal, also when they differ only in invisible signs, get a number or the id of their record. A file has at most 8 MiB, and that of single records 64 MiB: the work stops there with a message. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
@@ -33,9 +34,28 @@ The workspace forbids `unsafe` code. The storage engine uses only the Rust stand
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
 export. The app has no web view, does not use the network and never executes the content of a file.
 
+### Patterns
+
+- The search has no way back in the text, so its time grows only with the length of the text and the
+  size of the pattern.
+- A pattern has at most 1000 bytes, 32 levels and 256 KiB when built, and its search keeps at most
+  1 MiB. The memory of its patterns is a part of the memory of a query.
+- A query, the rules of a collection, a role and all scheduled actions have at most 20 each. All rules
+  of a database have at most 500, because each opening builds them.
+- The rules of one change keep at most 40 in memory: those of a collection go away when another one
+  needs the place, and too many in triggers that start each other are an error.
+- A text of more than 64 KiB is an error and never "does not fit", so `not` cannot let it through, and
+  a role hides such a record.
+- A pattern must be a text or a parameter directly after `matches`, so no backslash of it can get lost.
+- The time of a query starts before its text is read, and the search looks at it after each 4 KiB of
+  text, also when the texts are short. One text is the longest work between two looks.
+- To read one record outside of a query, the rules have 10 seconds, and to check the backup of a server
+  30 minutes, without the time to read the records. With a server, the rules of one change have
+  30 seconds together; a new check reads all records in that time.
+
 ## The server
 
-Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/server.md) has all limits.
+Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
@@ -191,6 +211,31 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **A new password also gives a new token of the server.** An old copy of `DB.web-accounts` is then useless. A stop in
   the middle leaves the old or the new password in use, and the next sign-in removes the token that is too much.
 
+### Plots and files of charts in the web app
+
+- **A plot has the same rights and checks as a query.** `/api/plot` takes names and settings, and looks for each name in
+  the schema that this person can see. No text of a setting goes into a query. A hidden collection is the same as a
+  missing one. The queries go to the database server with the token of the person, and at most 10,000 rows come back.
+  A plot cannot use a field with files. The program takes only the name of a file from an answer, and no hash of its content.
+- **The files of a chart are only downloads.** The server makes them from the numbers that the chart shows, and the page
+  never opens one. A plot, a 3D view, the export dialog and a file that is not ready yet go away with the session, and an
+  answer that comes later is not drawn or saved. Each file waits for one more confirmation of the session, as an export of
+  records does. While the page covers its data, it also covers these parts, and the file before it has no address any more.
+  The files need no new password, because the page already has these numbers. For a plot, the server asks the database again, with the same session, rights and limits as for the drawing:
+  at most 5,000 points, or 1,200 groups with 8 series. A person can save parts of the data one after the other, but only
+  of records that `/api/query` shows to the same person.
+- **A plot or a file of a chart has a limit before the work starts.** The answer has at most 8 MiB, with the signs that
+  JSON adds. The server makes at most two of them at one time, on threads of their own, and first takes 64 MiB of its
+  memory for answers for each one. Without this memory, the request gets "busy", and it takes no place from the others
+  while it waits. The rows of a plot get this memory together with the memory for their text, so two requests never wait
+  for each other. The server also opens the rows and makes the
+  numbers of the picture in such a place and on such a thread. While the server
+  waits for the database, a plot has no place, so a slow query does not hold up other people. An answer has each long
+  name one time, and a request makes only the one file that the person saves. One account can have two exports and four
+  plots at one time. The automatic charts do not count, because they are normal queries. When the numbers changed after the window opened, the server makes no file.
+  The page says so, and one click shows the new numbers. Their file comes in the same answer, with the same rights,
+  limits and check of the session, so a person can also save data that changes all the time.
+
 ### What the web app does not protect
 
 - **Do not use `lobster web` without `--tls-cert` on a computer that other people use.** The protection against other
@@ -247,6 +292,80 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 
 [docs/web-design.md](docs/web-design.md) names the published design behind each part, and each difference from it.
 
+### Live frames
+
+`lobster frames` shows published charts in the pages of other websites. It is a program of its own and off until the owner
+starts it. [docs/frames.md](docs/frames.md) shows how to use it.
+
+- **It works only on the same computer.** It listens on `127.0.0.1` and `[::1]` and has no option for another address. It
+  uses the name `frames.localhost`, which no other program of LobsterDB uses, because browsers share cookies between the
+  ports of one name. `Host` must be exactly this name and the port. It does not start on Windows.
+- **Only a command on this computer publishes, changes or stops a frame.** There is no address for administration. The
+  apps only write a file with the settings. The command does not trust this file: it checks each value, refuses a title
+  with hidden characters, shows what other people will see, and asks at a real terminal. The file and the command have no
+  token and no key, and the name of the file has nothing from the database. In the web app, this file waits for one more
+  confirmation of the session, as each other file.
+- **It can only read.** A frame has its own token with a role of the database and a last day. The program asks the server
+  what the token can do before the first query, again within each minute, and after each change. A right that is unknown, a
+  part that is missing, an answer that is cut off and another version of the server count as a right to write, and the
+  frame then loses its numbers at once. The program has only three requests to the server: information, structure
+  and query.
+- **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
+  are an error, and the frame then shows nothing. The program reads the definition again for each request.
+- **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a
+  private file and never on the screen.
+- **A key works only at a private Unix socket**, and the port has no address for it. Another program can take the port while
+  this one does not run, but it cannot get into the folder of the socket. The program checks the folder and asks the system
+  which user is at the other end, with the same code as `lobster serve`. So the server of the website must run as the same
+  user. A key that comes with the headers of a browser is refused.
+- **A pass works one time and for 5 minutes**, for one frame and one version of it. It is after the hash sign of the
+  address, so the browser does not send it with the address, and the page removes it first. A session has at most one hour
+  and cannot get more. It ends earlier when its page asks nothing for 90 seconds, so closed pages do not fill a frame. Passes, sessions and numbers are only in the memory.
+- **One website can show a frame.** The program reads its address and writes it again, and puts only this result into
+  `frame-ancestors`. It must have `https`, or be `localhost` over HTTP with a port. The page permits only scripts, styles and
+  requests of its own address, and has no cookie, no link and no message to other pages. `Origin` must be exact.
+- **A refusal tells nothing.** An unknown, a stopped and an ended frame and a wrong pass get the same answer.
+- **A stop is valid for the next request**, also when it came while the program was off. An open page clears itself after
+  a refusal, or after 60 seconds without an answer. When the program cannot reach the database server for 60 seconds, it
+  removes the numbers and refuses them.
+
+### The numbers of a live frame
+
+- **Numbers do not outlive the right to read them.** The program keeps the version of the structure that the role sees with
+  each result, and compares it at each check of the token. After a change, it deletes the result, and an open page must
+  load new numbers. The version also changes with the condition of a role. As a second limit, the numbers of a role with a
+  condition are at most one hour old. The command says this before it publishes.
+- **A frame shows only the fields that it had when it was published.** The definition has their names, also the name of the
+  field that names a linked record. A field that somebody adds later is thus not in the frame, also when its name is `name`.
+  An answer with another, a missing or an additional column is an error, and the frame then shows nothing.
+- **A frame cannot use a field with files**, also not as the color of a 3D view. The program takes only the name of a file from an
+  answer, so a reader never gets the hash of its content, with which somebody could test a guess about the file.
+- **A changed computed field stops the frame.** A token with the role `write` can change the expression of such a field. So
+  the definition also has the text of each computed field that the frame uses, and the program compares it with the
+  database before the first query, after the last one, and at each check of the token. After a change the program deletes the
+  numbers, and an open page is empty within about a minute. Only the owner's terminal tells the name of the field. The version of
+  the structure is the old one again when somebody undoes a change, so it cannot tell a short one. So the queries have the
+  published text and not the name of the field, and a short change has no effect on the numbers.
+- **Groups with fewer than 5 records are not shown**, also not through a total or through an "Other" of one group. The numbers
+  that leave the program have only the digits that the chart shows. The largest answer of a frame has the same limit as
+  a plot of the web app: 8 MiB, two at one time, and their memory is taken before the program opens the rows. The stored
+  results of all frames have at most 512 MiB together, with their names and numbers.
+
+### What live frames do not protect
+
+- Everybody with a pass can see, copy and share the numbers. The website decides who gets one.
+- A script on the page of the website can take the pass before the frame uses it.
+- Between two checks of a token, its role can get a right to write. The program sends no write in this time, but another
+  program with the same token could.
+- After a change of the condition of a role, a frame can show the earlier numbers until the next check of its token.
+- Who compares two readings of the data can see what a new record added. The steps of a histogram tell something about the
+  smallest and the largest value. A plot of points and the 3D view of single records show single records, and a
+  lowest or highest value is from one record. The command warns of this before it publishes.
+- While the program is stopped, another program on this computer can take its port and show a false chart.
+- A token with the role `write` can change the values in the records, and the frame then shows the new values.
+- The name `frames.localhost` is tested only in Chrome.
+- A program of the same user can read the token of each frame.
+
 ### Roles
 
 A role such as `write orders where owner = me()` limits a client to some collections and records. The
@@ -275,7 +394,9 @@ Only the owner can change a computed field, a list of choices, a currency or the
 records. The dry run of the owner lists these roles. Another client gets an error without the name of the role.
 
 A role permits a collection with all its fields, also the ones that somebody adds later. So a new field needs a clear yes when a
-role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. Put values that a role
+role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. The yes in a request is
+`"roles_can_use": true`. Set it only after the owner of the database agreed. The server cannot check this: it accepts it from each token that
+can change the schema. Put values that a role
 must not see in their own collection. A client without the role `admin` that adds a field does not learn the names of the roles or of a saved
 rule that stops it, only that there is one.
 
@@ -362,7 +483,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **Bytes of a deleted, changed or purged record can stay in the file**, in free pages and also in pages in use, until
   `lobster upgrade` writes a new file. Parts of a value in an index can stay there too, and a backup that you make before the upgrade
   can have them. So run `lobster upgrade`, then make a new backup and check it with `lobster check`, and then delete the older copies, including the
-  `.before-upgrade` file and older backups. But keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it.
+  `.before-upgrade` file and older backups. Do not delete them until somebody has checked the new file. But keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it.
   [Erase data](docs/after-purge.md) has the steps.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
 - **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.

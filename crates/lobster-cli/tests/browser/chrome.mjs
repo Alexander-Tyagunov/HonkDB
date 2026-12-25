@@ -190,6 +190,23 @@ export async function chrome(extra = []) {
   return { ...program, send, open, newContext, product };
 }
 
+/** A chart reads its numbers when it comes near the view, so this goes to each one, and then back. */
+export async function allCharts(page) {
+  for (let i = 0; i < 100; i++) {
+    const left = await page.run(() => {
+      const left = document.querySelectorAll(".waiting-chart");
+      left[0]?.scrollIntoView();
+      return left.length;
+    });
+    if (!left) {
+      await page.wait(".analysis:not([aria-busy])");
+      return page.run(() => void (document.querySelector(".analysis").scrollTop = 0));
+    }
+    await sleep(100);
+  }
+  throw new Error("some charts do not come");
+}
+
 /** Stops all that this module started, and removes its directories. */
 export async function end() {
   for (const socket of sockets) socket.close();

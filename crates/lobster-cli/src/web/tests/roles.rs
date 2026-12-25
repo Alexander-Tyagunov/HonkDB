@@ -232,6 +232,37 @@ async fn an_error_does_not_tell_that_a_record_or_a_name_is_hidden() {
     }
 }
 
+/// WEB-17: the picture, the choices, the refusals and the files of a plot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plot_shows_only_the_records_and_the_names_of_the_role() {
+    let two = Two::start().await;
+    let plot = |x: &str, field: &str| {
+        json!({ "kind": "bars", "x": x, "y": null, "bucket": null, "split": null,
+            "measure": "sum", "field": field, "order": "largest", "limit": null })
+    };
+    let orders = json!({ "collection": "orders" });
+    for (of, settings, status) in [
+        (&orders, Json::Null, 200),
+        (&orders, plot("owner", "total"), 200),
+        (&orders, plot("customer.name", "total"), 200),
+        (&orders, plot("customer.hidden", "total"), 200),
+        (&json!({ "query": "orders | where total > 0" }), Json::Null, 200),
+        // A hidden collection and a missing one.
+        (&json!({ "collection": "hidden_plans" }), Json::Null, 422),
+        (&json!({ "collection": "hidden_plan" }), Json::Null, 422),
+        (&json!({ "query": "hidden_plans" }), Json::Null, 400),
+    ] {
+        let body = json!({ "act": "draw", "of": of, "plot": settings, "size": [800, 400] });
+        let answer = two.ask("/api/plot", &body).await;
+        assert_eq!(answer.status, status, "{body}: {}", answer.body);
+    }
+    for x in ["owner", "customer.name", "customer.region"] {
+        let body = json!({ "act": "files", "of": orders, "plot": plot(x, "total") });
+        let answer = two.ask("/api/plot", &body).await;
+        assert_eq!(answer.status, 200, "{x}: {}", answer.body);
+    }
+}
+
 /// WEB-17, WEB-21: files take the same way as a query, and suggestions come from the schema.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_has_and_changes_only_the_records_of_the_role() {

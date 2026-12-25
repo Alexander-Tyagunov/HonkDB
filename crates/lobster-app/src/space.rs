@@ -3,28 +3,30 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align2, ComboBox, CursorIcon, FontId, Id, Rect, Response, Sense, TextFormat, Ui, UiBuilder,
-    pos2, text::LayoutJob, vec2,
+    Align, Align2, ComboBox, CursorIcon, FontId, Id, Label, Layout as UiLayout, Rect, Response,
+    Rgba, Sense, TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, Date, ID, QueryOptions, Snapshot, Type, Value};
+use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type};
+use lobster_plot::Framed;
+use lobster_plot::cloud::{
+    self, Axis, COLORS, Data, Layout, Shape, View, random, ring_axes, value_text,
+};
+use lobster_plot::short_name;
 
 use crate::app::Action;
 use crate::charts::{categories, or_empty};
-use crate::grid::{self, record_name, with_separators};
-use crate::layout::{self, Axis, Data, Layout, Shape, View, random, ring_axes};
-use crate::scale::exact;
+use crate::files;
+use crate::grid::{self, record_name};
 use crate::scene::{self, Camera, Frame, Model, Vec3};
+use crate::share::{self, Picture};
+use crate::shot;
 use crate::task::{Task, finished};
 use crate::theme::{Palette, is_motion_reduced, note, palette, strong, title};
 use crate::ui::{chip, floating, icon_button, tabs};
 
 /// A cloud of more points than this hides its inside.
 const CLOUD: u64 = 5_000;
-/// Above this number, one point is more than one record.
-const MAX_POINTS: usize = 150_000;
-/// The groups with a color of their own. More colors are not different enough for all eyes.
-const COLORS: usize = 3;
 /// A field with more values than this has no use as a color.
 const MAX_GROUPS: usize = 40;
 const MOVE_SECONDS: f64 = 1.1;
@@ -111,14 +113,25 @@ impl Space {
             area,
             lens: Camera::LENS,
         };
-        let action = self.point_at(ui, &response, &camera, now, snapshot);
+        let mut action = self.point_at(ui, &response, &camera, now, snapshot);
         self.draw(ui, area, camera, now);
-        let (moved, reload) = self.show_controls(ui, area);
+        // A picture has the legend and not the controls.
+        let is_picture = shot::is_of(ui.ctx(), self.picture_id());
+        let (moved, reload) =
+            if is_picture { (false, false) } else { self.show_controls(ui, area, &mut action) };
+        if is_picture {
+            // In the place of the controls.
+            let place =
+                Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(14.0, 14.0));
+            ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+                ui.add(Label::new(title(short_name(&self.title()), 20.0)).truncate());
+            });
+        }
         self.show_legend(ui, area);
         if reload || (self.changed_at.is_none() && self.loading.is_none()) {
-            let (db, query) = (db.clone(), self.query());
-            let dates = [0, 1, 2].map(|i| self.axes[i].is_date);
-            self.loading = Some(Task::start(ui.ctx(), move || load(&db, &query, dates)));
+            let query = cloud::query(&self.collection, &self.axes, self.color.as_deref());
+            let (db, axes) = (db.clone(), self.axes.clone());
+            self.loading = Some(Task::start(ui.ctx(), move || load(&db, &query, &axes)));
         }
         if let Some(data) = finished(&mut self.loading) {
             let before = self.places(now);
@@ -155,6 +168,7 @@ impl Space {
             }
         }
         if self.now != self.goal {
+            shot::wait(ui.ctx());
             ui.ctx().request_repaint();
         }
     }
@@ -172,22 +186,32 @@ impl Space {
     fn start(&mut self, ui: &Ui, before: &[Vec3], now: f64) {
         let p = palette(ui);
         let far = self.far();
-        let shape = layout::build(&self.data, &self.axes, self.layout, far, p);
+        let shape = cloud::build(&self.data, &self.axes, self.layout, far);
         let point = |(i, end): (usize, &Vec3)| {
             // New points come up from the floor.
-            let start = before.get(i).copied().unwrap_or([end[0], -layout::HALF[1], end[2]]);
+            let start = before.get(i).copied().unwrap_or([end[0], -cloud::HALF[1], end[2]]);
             let group = f32::from(self.data.groups[i]);
             [start[0], start[1], start[2], end[0], end[1], end[2], group, random(i)]
         };
         let points = shape.places.iter().enumerate().map(point).collect();
-        self.upload(ui, points, shape.lines.clone());
+        self.upload(ui, points, &shape.lines);
         self.shape = Some(shape);
         self.drawn_for = (far, p.is_dark);
         let is_quick = is_motion_reduced(ui.ctx());
         self.changed_at = Some(if is_quick { now - MOVE_SECONDS } else { now });
     }
 
-    fn upload(&mut self, ui: &Ui, points: Vec<[f32; 8]>, lines: Vec<[f32; 10]>) {
+    fn upload(&mut self, ui: &Ui, points: Vec<[f32; 8]>, lines: &[[f32; 7]]) {
+        let color = Rgba::from(palette(ui).muted);
+        let color = [color.r(), color.g(), color.b()];
+        let line = |line: &[f32; 7]| {
+            let mut out = [0.0; 10];
+            out[..6].copy_from_slice(&line[..6]);
+            out[6..9].copy_from_slice(&color);
+            out[9] = line[6];
+            out
+        };
+        let lines = lines.iter().map(line).collect();
         // The number is new for all views, because they share one place on the chip.
         let id = Id::unique("scene version");
         let version = ui.ctx().data_mut(|d| {
@@ -208,17 +232,18 @@ impl Space {
         let p = palette(ui);
         let progress = self.progress(now);
         if progress < 1.0 {
+            shot::wait(ui.ctx());
             ui.ctx().request_repaint();
         }
         let wanted = (self.far(), p.is_dark);
         if self.shape.is_some() && self.drawn_for != wanted {
             // Only the walls change. The points keep their movement.
-            let shape = layout::build(&self.data, &self.axes, self.layout, wanted.0, p);
+            let shape = cloud::build(&self.data, &self.axes, self.layout, wanted.0);
             let mut points = self.model.points.clone();
             for (point, end) in points.iter_mut().zip(&shape.places) {
                 point[3..6].copy_from_slice(end);
             }
-            self.upload(ui, points, shape.lines.clone());
+            self.upload(ui, points, &shape.lines);
             self.shape = Some(shape);
             self.drawn_for = wanted;
         }
@@ -231,7 +256,7 @@ impl Space {
             camera,
             progress,
             radius: shape.radius,
-            floor: -layout::HALF[1],
+            floor: -cloud::HALF[1],
             floor_light: shape.floor_light,
             group: self.group,
             pointed: self.pointed,
@@ -321,10 +346,42 @@ impl Space {
         response.clicked().then_some(Action::ShowRecord { collection, id })
     }
 
+    /// The name of this view for a picture.
+    pub fn picture_id(&self) -> Id {
+        share::picture_id("records", &self.collection)
+    }
+
+    fn title(&self) -> String {
+        format!("Records of {}", self.collection)
+    }
+
+    fn picture(&self) -> Picture {
+        let axes = self.axes.iter().enumerate();
+        let axes: Vec<_> = axes.filter(|(i, _)| self.layout.has_axis(*i, &self.axes)).collect();
+        let color = self.color.as_deref();
+        let table = files::of_points(&self.data, &axes, color, self.group);
+        let title = self.title();
+        let view = (self.layout, color, self.group);
+        let cloud = cloud::Picture::new(&title, &self.data, &self.axes, view);
+        let shows = Framed::Records {
+            collection: self.collection.clone(),
+            axes: self.axes.clone(),
+            color: self.color.clone(),
+            layout: self.layout,
+        };
+        let data = share::Data::Points { table, cloud };
+        Picture { id: self.picture_id(), title, data, note: None, shows: Some(shows) }
+    }
+
     /// Returns two answers: the layout changed, and the data must load again.
-    fn show_controls(&mut self, ui: &mut Ui, area: Rect) -> (bool, bool) {
+    fn show_controls(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        action: &mut Option<Action>,
+    ) -> (bool, bool) {
         let (mut moved, mut reload) = (false, false);
-        let place = Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(60.0, 14.0));
+        let place = Rect::from_min_max(area.min + vec2(14.0, 14.0), area.max - vec2(100.0, 14.0));
         ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
             floating(ui, |ui| {
                 // Each layout is there only when the collection has enough fields for it.
@@ -348,14 +405,21 @@ impl Space {
             });
         });
         let corner =
-            Rect::from_min_size(pos2(area.right() - 46.0, area.top() + 14.0), vec2(32.0, 32.0));
+            Rect::from_min_size(pos2(area.right() - 86.0, area.top() + 14.0), vec2(72.0, 32.0));
         ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
-            if icon_button(ui, icon::ARROWS_IN, "Back to the first view").clicked() {
-                // The short way round.
-                let turns = std::f32::consts::TAU;
-                self.now[0] = (self.now[0] + turns / 2.0).rem_euclid(turns) - turns / 2.0;
-                self.goal = self.layout.view();
-            }
+            ui.with_layout(UiLayout::right_to_left(Align::Min), |ui| {
+                if icon_button(ui, icon::ARROWS_IN, "Back to the first view").clicked() {
+                    // The short way round.
+                    let turns = std::f32::consts::TAU;
+                    self.now[0] = (self.now[0] + turns / 2.0).rem_euclid(turns) - turns / 2.0;
+                    self.goal = self.layout.view();
+                }
+                if !self.data.ids.is_empty()
+                    && icon_button(ui, icon::EXPORT, "Export this chart").clicked()
+                {
+                    *action = Some(Action::Share(Box::new(self.picture())));
+                }
+            });
         });
         (moved, reload)
     }
@@ -364,16 +428,9 @@ impl Space {
     fn show_pickers(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         let p = palette(ui);
-        // A layout shows only the axes that it uses.
-        let ring = ring_axes(&self.axes);
         for (i, name) in ["Across", "Up", "Deep"].into_iter().enumerate() {
-            let is_used = match self.layout {
-                Layout::Space => true,
-                Layout::Stacks => i == 0,
-                Layout::Flat => i < 2,
-                Layout::Ring => ring.is_some_and(|(date, value)| i == date || i == value),
-            };
-            if !is_used {
+            // A layout shows only the axes that it uses.
+            if !self.layout.has_axis(i, &self.axes) {
                 continue;
             }
             let axis = &mut self.axes[i];
@@ -414,33 +471,14 @@ impl Space {
                         }
                         let color = if i < COLORS { p.series[i] } else { p.muted };
                         let on = self.group.is_none_or(|g| g == i);
-                        if chip(ui, color, or_empty(name), on).clicked() {
+                        if chip(ui, color, &or_empty(name), on).clicked() {
                             self.group = if self.group == Some(i) { None } else { Some(i) };
                         }
                     }
-                    ui.label(note(self.summary(), p));
+                    ui.label(note(self.data.summary(), p));
                 });
             });
         });
-    }
-
-    fn summary(&self) -> String {
-        let count = with_separators(&self.data.ids.len().to_string());
-        let mut text = match self.data.step {
-            0 | 1 => format!("{count} records, one point each"),
-            step => format!("{count} points, one for every {step} records"),
-        };
-        if self.data.skipped > 0 {
-            let skipped = with_separators(&self.data.skipped.to_string());
-            text += &format!(". {skipped} have an empty value and are not here");
-        }
-        text
-    }
-
-    fn query(&self) -> String {
-        let [x, y, z] = [0, 1, 2].map(|i| &self.axes[i].path);
-        let color = self.color.as_ref().map(|c| format!(", c = {c}")).unwrap_or_default();
-        format!("{} | select r = {ID}, x = {x}, y = {y}, z = {z}{color}", self.collection)
     }
 }
 
@@ -452,19 +490,12 @@ fn morph(point: &[f32; 8], progress: f32) -> Vec3 {
 }
 
 /// The text of a picker: what it changes, and its value.
-fn named(name: &str, value: &str, p: &Palette) -> LayoutJob {
+pub fn named(name: &str, value: &str, p: &Palette) -> LayoutJob {
     let font = FontId::proportional(13.5);
     let mut job = LayoutJob::default();
     job.append(name, 0.0, TextFormat::simple(font.clone(), p.muted));
     job.append(value, 8.0, TextFormat::simple(font, p.ink));
     job
-}
-
-fn value_text(axis: &Axis, value: f64) -> String {
-    if axis.is_date {
-        return Date::from_days(value as i64).map(|d| d.to_string()).unwrap_or_default();
-    }
-    exact(value)
 }
 
 fn axis_options(snapshot: &Snapshot, schema: &Collection) -> Vec<Axis> {
@@ -503,50 +534,8 @@ fn first_axes(options: &[Axis]) -> Option<[Axis; 3]> {
     Some([axis(Some(across)), axis(up), axis(deep)])
 }
 
-fn load(db: &Database, query: &str, dates: [bool; 3]) -> Option<Data> {
+fn load(db: &Database, query: &str, axes: &[Axis; 3]) -> Option<Data> {
     let zone = db.read().ok()?.catalog().zone().ok()?;
     let rows = db.query(query, &QueryOptions::default()).ok()?.rows;
-    let number = |i: usize, value: &Value<'_>| match value {
-        Value::Date(date) if dates[i] => Some(f64::from(date.days())),
-        Value::Timestamp(time) if dates[i] => Some(f64::from(zone.date(*time).days())),
-        value => value.as_f64().filter(|v| v.is_finite()),
-    };
-    let mut data = Data { step: rows.len().div_ceil(MAX_POINTS).max(1), ..Data::default() };
-    let mut names: Vec<(String, usize)> = Vec::new();
-    let mut found = Vec::new();
-    for row in rows.iter().step_by(data.step) {
-        let (Some(id), Some(x), Some(y), Some(z)) =
-            (row[0].as_f64(), number(0, &row[1]), number(1, &row[2]), number(2, &row[3]))
-        else {
-            data.skipped += data.step;
-            continue;
-        };
-        data.ids.push(id as u64);
-        data.values.push([x, y, z]);
-        let name = row.get(4).map(|name| grid::text(name, zone)).unwrap_or_default();
-        let at = names.iter().position(|(n, _)| *n == name).unwrap_or_else(|| {
-            names.push((name, 0));
-            names.len() - 1
-        });
-        names[at].1 += 1;
-        found.push(at);
-    }
-    // The largest groups get the colors. The name decides between equal sizes.
-    let mut order: Vec<usize> = (0..names.len()).collect();
-    order.sort_by(|a, b| names[*b].1.cmp(&names[*a].1).then(names[*a].0.cmp(&names[*b].0)));
-    let mut rank = vec![0_u8; names.len()];
-    for (place, i) in order.iter().enumerate() {
-        rank[*i] = place.min(COLORS) as u8;
-    }
-    data.groups = found.into_iter().map(|i| rank[i]).collect();
-    data.names = order.iter().take(COLORS + 1).map(|i| names[*i].0.clone()).collect();
-    if names.len() > COLORS + 1 {
-        data.names[COLORS] = format!("{} others", names.len() - COLORS);
-    }
-    for i in 0..3 {
-        let values = data.values.iter().map(|v| v[i]);
-        let range = values.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
-        data.ranges[i] = if range.0 <= range.1 { range } else { (0.0, 0.0) };
-    }
-    Some(data)
+    Some(Data::read(&rows, axes, zone, |name| grid::text(name, zone)))
 }

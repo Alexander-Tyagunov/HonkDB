@@ -92,6 +92,8 @@ New in the commands:
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
+- `lobster web` lets people use a database of `lobster serve` in a browser on the same computer. `lobster web-account` adds, shows and removes these
+  people. Both commands are new.
 - A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
 - When two people change the file of a record at the same moment, only one change is saved, and the other person gets a message.
   The deletion of a record also stops when one of its files is another one now.
@@ -112,6 +114,22 @@ New for agents, see [pictures](docs/mcp.md#pictures):
 New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.
+
+New in the desktop app and the web app:
+
+- The Plot page makes a plot from the fields that you select, for a collection or for the result of a query: one number, bars, a line, an area, a
+  progression, a pie, points, a histogram or a table of colors. **Open as a plot** opens most of the automatic charts there.
+- **Export this chart** saves a plot or an automatic chart as a PNG or SVG picture, as a web page without a script, or as CSV. The window lists the
+  fields in the file.
+- A 3D view is saved as a PNG picture, as a web page that a reader can turn, or as CSV.
+- A web page of a chart needs nothing from the internet, and the window shows the code that puts it in another page.
+
+New in the `lobster` command:
+
+- `lobster frames` shows a plot or a 3D view in the page of a website, and reads new numbers again and again, see [live frames](docs/frames.md). It
+  works only on this computer, with macOS or Linux, and not on Windows. It is off until you start it. You prepare a frame in the window
+  **Export this chart**, and a command shows what other people will see and asks before it publishes. Everybody with a pass from the website can see
+  and copy the numbers.
 
 Corrected:
 

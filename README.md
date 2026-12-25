@@ -73,6 +73,8 @@ tokens, roles and TLS. See [docs/server.md](docs/server.md).
 change them, ask queries, see charts flat and in 3D, add and preview files, import and export, make collections, and
 take changes back. See [docs/web.md](docs/web.md).
 
+`lobster frames` shows a live chart in the page of a website on the same computer. See [docs/frames.md](docs/frames.md).
+
 ## Keep your data safe
 
 `lobster backup shop.lobster copy.lobster` copies the database and checks all of the copy. `lobster

@@ -19,7 +19,8 @@ const TOKEN: &str = "lob_marker";
 async fn send(server: Server) -> Result<u16, String> {
     let token = ServerToken::new(Zeroizing::new(TOKEN.into())).unwrap();
     let upstream = Upstream::new(server);
-    let answer = upstream.send(Call::Info, &token, b"", &Memory::new(256 << 20), &|| true).await;
+    let memory = Memory::new(256 << 20);
+    let answer = upstream.send(Call::Info, &token, b"", memory.room(0), &|| true).await;
     answer.map(|answer| answer.unwrap().status.as_u16()).map_err(|error| format!("{error:#}"))
 }
 

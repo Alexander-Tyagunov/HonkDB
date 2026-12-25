@@ -1,5 +1,6 @@
 //! Splits query text into tokens.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::ast::{Literal, Span};
@@ -76,6 +77,20 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {
     }
     tokens.push((Token::End, text.len()..text.len()));
     Ok(tokens)
+}
+
+/// All words of a query or an expression: the names in it, and the words of the language. A word in
+/// quotes or in a comment is not one of them.
+///
+/// # Errors
+///
+/// Returns an error when the text has a character or an open quote that no query can have.
+pub fn words(text: &str) -> Result<BTreeSet<String>, InputError> {
+    let words = tokenize(text)?.into_iter().filter_map(|(token, _)| match token {
+        Token::Word(word) => Some(word),
+        _ => None,
+    });
+    Ok(words.collect())
 }
 
 fn number_len(text: &str) -> usize {

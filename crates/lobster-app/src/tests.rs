@@ -1,6 +1,8 @@
 //! Tests that use the app like a person: they click, type and read the screen.
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+mod plots;
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,15 +14,17 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lobster_core::{AFTER_PURGE, Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
+use lobster_plot::cloud::Layout;
 
 use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
 use crate::export::ExportView;
 use crate::indexes::Indexes;
-use crate::layout::Layout;
+use crate::plot::PlotView;
 use crate::records::Records;
 use crate::rules::Rules;
 use crate::scene;
+use crate::share::ShareView;
 use crate::stage;
 use crate::start::EXAMPLE;
 use crate::theme;
@@ -56,9 +60,11 @@ impl Shop {
             let dialog = workspace.indexes.as_ref().is_none_or(Indexes::is_ready)
                 && workspace.rules.as_ref().is_none_or(Rules::is_ready);
             let dialog = dialog && workspace.export.as_ref().is_none_or(ExportView::is_ready);
+            let dialog = dialog && workspace.share.as_ref().is_none_or(ShareView::is_ready);
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
+                View::Plot => workspace.plot.as_ref().is_some_and(PlotView::is_ready),
                 View::Query => workspace.query.is_ready(),
                 View::Import | View::History => workspace.import.is_ready(),
             };

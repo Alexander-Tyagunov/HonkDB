@@ -96,7 +96,7 @@ pub use pattern::{Fit, Part, Pattern};
 pub use pattern_trial::{PatternBreak, PatternTrial};
 pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
-    write_columns,
+    words, write_columns,
 };
 pub use rename::Renamed;
 pub use repair::Refused;

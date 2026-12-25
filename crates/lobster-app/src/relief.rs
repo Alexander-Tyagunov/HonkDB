@@ -2,20 +2,22 @@
 //! draws it flat, and this file also draws it as lit blocks.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use eframe::egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
 use lobster_core::{Collection, Snapshot, Type, Value, Zone};
+use lobster_plot::{Bucket, Kind, Plot, Source};
 
 use crate::app::Action;
-use crate::charts::{Measure, categories, full_months, or_empty, plain, run, sentence};
+use crate::charts::{Measure, agg, categories, fits, full_months, or_empty, plain, run, sentence};
 use crate::grid;
 use crate::scale::{
     Tick, exact, month_name, month_short, month_step, numbers, parse_month, round_step, short,
 };
 use crate::scene::Camera;
+use crate::shot;
 use crate::stage::{self, Scene};
 use crate::theme::{appear, display, glide, note, palette, strong, title};
 
@@ -43,6 +45,10 @@ pub struct Table {
     pub title: String,
     pub what: String,
     pub query: String,
+    /// What the values are.
+    pub measure: String,
+    /// The same table for the Plot page. A plot has no steps of a number with a second group.
+    pub plot: Option<Plot>,
     collection: String,
     row_path: String,
     columns: Columns,
@@ -103,7 +109,7 @@ fn months(
     measure: &Measure,
 ) -> Option<Table> {
     let name = &schema.name;
-    let query = format!("{name} | group t = month({date}), c = {row} | {}", measure.agg());
+    let query = format!("{name} | group t = month({date}), c = {row} | {}", agg(measure));
     let (from, to) = full_months(snapshot, name, date)?;
     let first = from.max(to - MAX_MONTHS + 1);
     if to - first < 3 {
@@ -117,7 +123,17 @@ fn months(
     let columns = Columns::Months { path: date.to_owned(), first };
     let what =
         format!("{} by {} and {}. Whole months only", measure.name(), plain(date), plain(row));
-    build(name, row, columns, (to - first + 1) as usize, cells.collect(), what, query)
+    let count = (to - first + 1) as usize;
+    let table = build(name, row, columns, count, cells.collect(), what, query)?;
+    // The Plot page has all months, and also the ones with a part of their days.
+    let plot = Plot {
+        x: Some(date.to_owned()),
+        bucket: Some(Bucket::Month),
+        split: Some(row.to_owned()),
+        measure: measure.clone(),
+        ..Plot::new(Source::Collection(name.clone()), Kind::Heatmap)
+    };
+    Some(Table { measure: measure.name(), plot: Some(plot), ..table })
 }
 
 fn steps(
@@ -157,7 +173,8 @@ fn steps(
     let columns = Columns::Steps { path: number.to_owned(), start, step };
     let measure = if value.is_empty() { Measure::Count.name() } else { measure.name() };
     let what = format!("{measure} by {number} and {}. The highest 1% is not here", plain(row));
-    build(name, row, columns, count, cells.collect(), what, query)
+    let table = build(name, row, columns, count, cells.collect(), what, query)?;
+    Some(Table { measure, ..table })
 }
 
 fn build(
@@ -184,6 +201,9 @@ fn build(
             return None;
         }
     }
+    if !rows.iter().all(|row| fits(row.1.iter().copied())) {
+        return None;
+    }
     let sum = |row: &(String, Vec<f64>)| row.1.iter().sum::<f64>();
     rows.sort_by(|a, b| sum(b).total_cmp(&sum(a)));
     rows.truncate(MAX_ROWS);
@@ -201,6 +221,8 @@ fn build(
         title: String::new(),
         what,
         query,
+        measure: String::new(),
+        plot: None,
         collection: collection.to_owned(),
         row_path: row_path.to_owned(),
         columns,
@@ -208,7 +230,7 @@ fn build(
         highest,
         values,
     };
-    let top = or_empty(&table.names[0]).to_owned();
+    let top = or_empty(&table.names[0]);
     let (row, column) = highest;
     let peak = or_empty(&table.names[row]);
     let place = match &table.columns {
@@ -225,6 +247,12 @@ fn build(
 }
 
 impl Table {
+    /// The names of the columns and of the rows.
+    pub fn axis_names(&self) -> (String, String) {
+        let (Columns::Months { path, .. } | Columns::Steps { path, .. }) = &self.columns;
+        (plain(path), plain(&self.row_path))
+    }
+
     pub fn column_name(&self, column: usize) -> String {
         match &self.columns {
             Columns::Months { first, .. } => month_name(first + column as i64),
@@ -323,6 +351,10 @@ impl Table {
             block,
             &look.done,
         );
+        if look.done.load(Ordering::Relaxed) < stage::FRAMES {
+            // The light of a picture must be clean.
+            shot::wait(ui.ctx());
+        }
         self.show_scale(ui, &camera, half, max, grow);
         self.show_names(ui, area, &camera, half, pointed, grow);
 

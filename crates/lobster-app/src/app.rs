@@ -2,10 +2,14 @@
 
 use std::path::Path;
 
-use eframe::egui::{Align2, Area, Frame, Id, Order, Ui, Vec2};
+use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, Ui, Vec2};
 use lobster_core::Database;
+use lobster_plot::Plot;
 
+use crate::share::{self, Picture};
+use crate::shot;
 use crate::start::Start;
+use crate::task::{Task, finished};
 use crate::theme::{palette, shadow};
 use crate::workspace::Workspace;
 
@@ -21,6 +25,8 @@ pub struct App {
     screen: Screen,
     /// A short message and the time when it goes away.
     notice: Option<(String, f64)>,
+    /// A picture of a chart on its way to a file.
+    saving: Option<Task<Result<String, String>>>,
 }
 
 enum Screen {
@@ -36,8 +42,14 @@ pub enum Action {
     Browse { collection: String, filter: String },
     /// Puts a query in the editor and runs it.
     Query(String),
+    /// Opens the Plot page of a collection with these settings.
+    Plot(Box<Plot>),
     /// Opens the export of a collection or of a query.
     Export(String),
+    /// Opens the export of a chart.
+    Share(Box<Picture>),
+    /// A file with a chart is there. The data is as before.
+    Saved(String),
     /// The data changed, so all views must read it again.
     Changed(String),
     /// Like `Changed`, but the text has the steps after a purge and stays longer.
@@ -51,7 +63,7 @@ pub enum Action {
 impl App {
     /// Makes the app. It opens the database at `path` when there is one.
     pub fn new(path: Option<&Path>) -> Self {
-        let mut app = Self { screen: Screen::Start(Start::default()), notice: None };
+        let mut app = Self { screen: Screen::Start(Start::default()), notice: None, saving: None };
         if let Some(path) = path {
             app.screen = match Database::open(path) {
                 Ok(db) => {
@@ -97,6 +109,9 @@ impl App {
                             self.notice = Some((message, until));
                             workspace.reload();
                         }
+                        Action::Saved(message) => {
+                            self.notice = Some((message, ui.input(|i| i.time) + NOTICE_TIME));
+                        }
                         Action::Purged(message) => {
                             let until = ui.input(|i| i.time) + WARNING_TIME;
                             self.notice = Some((message, until));
@@ -107,7 +122,25 @@ impl App {
                 }
             }
         }
-        self.show_notice(ui);
+        self.save_picture(ui);
+        // A message could be in the picture of a chart.
+        if !shot::is_on(ui.ctx()) {
+            self.show_notice(ui);
+        }
+    }
+
+    /// Writes the picture of a chart when the window gives it.
+    fn save_picture(&mut self, ui: &Ui) {
+        if let Some(taken) = shot::poll(ui.ctx()) {
+            self.saving = Some(Task::start(ui.ctx(), move || {
+                let taken = taken?;
+                share::write(&taken.path, &taken.png()?)
+            }));
+        }
+        if let Some(result) = finished(&mut self.saving) {
+            let message = result.unwrap_or_else(|error| error);
+            self.notice = Some((message, ui.input(|i| i.time) + NOTICE_TIME));
+        }
     }
 
     fn show_notice(&mut self, ui: &Ui) {
@@ -151,5 +184,9 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.show(ui);
+    }
+
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        shot::hold_input(ctx, input);
     }
 }
