@@ -57,8 +57,8 @@ pub(crate) struct Limits {
     rule: String,
     /// The schema that the client can see.
     pub(crate) catalog: Arc<Catalog>,
-    /// By the name of the collection.
-    grants: BTreeMap<String, Granted>,
+    /// By the number of the collection. Another collection can have its name later.
+    grants: BTreeMap<u32, Granted>,
 }
 
 #[derive(Debug, Default)]
@@ -72,12 +72,12 @@ struct Granted {
 impl Limits {
     /// The condition for the records that the client can read.
     pub(crate) fn condition(&self, collection: &Collection) -> Option<&Formula> {
-        self.grants.get(&collection.name).and_then(|granted| granted.read.as_ref())
+        self.grants.get(&collection.number).and_then(|granted| granted.read.as_ref())
     }
 
     /// Returns `true` when the client can read this record of a collection.
     pub(crate) fn shows(&self, of: &Collection, id: u64, bytes: &[u8]) -> Result<bool> {
-        let Some(granted) = self.grants.get(&of.name) else { return Ok(false) };
+        let Some(granted) = self.grants.get(&of.number) else { return Ok(false) };
         let Some(condition) = &granted.read else { return Ok(true) };
         let mut reader = Reader::new(bytes, 0);
         let values = of.fields.iter().map(|field| Choices::decode(reader.value()?, &field.ty));
@@ -85,8 +85,8 @@ impl Limits {
     }
 
     fn can_write(&self, name: &str) -> std::result::Result<(), InputError> {
-        self.catalog.collection(name)?;
-        if self.grants.get(name).is_some_and(|granted| granted.write.is_some()) {
+        let number = self.catalog.collection(name)?.number;
+        if self.grants.get(&number).is_some_and(|granted| granted.write.is_some()) {
             return Ok(());
         }
         Err(InputError::new(format!("the role '{}' cannot write {name}", self.role))
@@ -94,8 +94,8 @@ impl Limits {
     }
 
     /// Returns `true` when the client can write a record with these values.
-    fn permits(&self, name: &str, id: u64, values: &[Value<'_>]) -> Result<bool> {
-        match self.grants.get(name).and_then(|granted| granted.write.as_ref()) {
+    fn permits(&self, of: &Collection, id: u64, values: &[Value<'_>]) -> Result<bool> {
+        match self.grants.get(&of.number).and_then(|granted| granted.write.as_ref()) {
             None => Ok(false),
             Some(None) => Ok(true),
             Some(Some(condition)) => condition.is_true(id, values),
@@ -154,7 +154,7 @@ impl Catalog {
             InputError::new(format!("the database has no role '{}'", access.role))
                 .code(ErrorCode::NotAllowed)
         })?;
-        let mut found: BTreeMap<String, [Option<Option<Formula>>; 2]> = BTreeMap::new();
+        let mut found: BTreeMap<u32, [Option<Option<Formula>>; 2]> = BTreeMap::new();
         for grant in grants(&role.rule).map_err(|error| role.wrong(error))? {
             for name in &grant.names {
                 let collection = self.collection(&name.text).map_err(|error| role.wrong(error))?;
@@ -164,7 +164,7 @@ impl Catalog {
                     .transpose()
                     .map_err(|error| role.wrong(error))?;
                 let place =
-                    &mut found.entry(name.text.clone()).or_default()[usize::from(grant.can_write)];
+                    &mut found.entry(collection.number).or_default()[usize::from(grant.can_write)];
                 if place.replace(condition).is_some() {
                     let word = if grant.can_write { "write" } else { "read" };
                     let error = format!("it has '{word} {}' two times", name.text);
@@ -175,18 +175,18 @@ impl Catalog {
         }
         let grants: BTreeMap<_, _> = found
             .into_iter()
-            .map(|(name, [read, write])| {
+            .map(|(number, [read, write])| {
                 let read = match (read, &write) {
                     (Some(Some(read)), Some(Some(write))) => Some(read.or(write)),
                     (Some(None), _) | (_, Some(None)) | (None, None) => None,
                     (Some(read), None) => read,
                     (None, Some(Some(write))) => Some(write.clone()),
                 };
-                (name, Granted { read, write })
+                (number, Granted { read, write })
             })
             .collect();
         // Triggers, scheduled actions and roles name other collections and what is in them.
-        let seen = self.collections.iter().filter(|c| grants.contains_key(&c.name));
+        let seen = self.collections.iter().filter(|c| grants.contains_key(&c.number));
         let collections = seen.map(|c| Collection { triggers: Vec::new(), ..c.clone() }).collect();
         let catalog = Catalog {
             collections,
@@ -330,11 +330,12 @@ impl Writer<'_> {
     }
 
     fn check_write(&self, limits: &Limits, c: usize, id: u64, values: &[Value<'_>]) -> Result<()> {
-        let name = &self.catalog.collections[c].name;
-        if limits.permits(name, id, values)? {
+        let collection = &self.catalog.collections[c];
+        if limits.permits(collection, id, values)? {
             return Ok(());
         }
-        let error = format!("the role '{}' cannot write this record of {name}", limits.role);
+        let (role, name) = (&limits.role, &collection.name);
+        let error = format!("the role '{role}' cannot write this record of {name}");
         Err(InputError::new(error)
             .code(ErrorCode::NotAllowed)
             .hint("lobster describe shows the owner its rule")

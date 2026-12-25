@@ -5,9 +5,11 @@
 //! hide. This part does not try to find out if a change shows more or less: each one needs the owner.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use crate::add_fields::SOME_RULE;
 use crate::error::{ErrorCode, InputError};
-use crate::query::{Token, tokenize};
+use crate::query::{Resolved, Token, tokenize};
 use crate::writer::Writer;
 use crate::{Catalog, Collection, Result};
 
@@ -43,11 +45,49 @@ impl Writer<'_> {
             return refuse("the time zone".to_owned());
         }
         for old in &before.collections {
-            let new = now.collection(&old.name)?;
+            // The number, because another collection can have the name now.
+            let Some(new) = now.collections.iter().find(|new| new.number == old.number) else {
+                return refuse(old.name.clone());
+            };
             if let Some(name) = changed(old, new, &words)? {
                 return refuse(format!("'{name}' of {}", old.name));
             }
         }
+        Ok(())
+    }
+
+    /// Refuses a change of the schema after which the same rule of a role means another collection or
+    /// another field, also for the owner. A role with a new rule is what the owner wants.
+    pub(crate) fn check_places_of_roles(&mut self) -> Result<()> {
+        if !self.change.schema {
+            return Ok(());
+        }
+        let (before, now) = (&self.checked_schema, &self.catalog);
+        for role in &now.roles {
+            if !before.roles.contains(role) {
+                continue;
+            }
+            let read = |catalog| {
+                Resolved::role(catalog, &role.rule)
+                    .map_err(|error| error.in_rule(format!("the role '{}'", role.name)))
+            };
+            let is_same = match (read(before), read(now)) {
+                (Ok(old), Ok(new)) => old.is_same(&new),
+                (Err(error), _) | (_, Err(error)) => return Err(self.hide_rule(error.into())),
+            };
+            if !is_same {
+                let what = match self.is_owner() {
+                    true => format!("the role '{}'", role.name),
+                    false => SOME_RULE.to_owned(),
+                };
+                let error = format!("{what} would mean another field or collection");
+                return Err(InputError::new(error)
+                    .code(ErrorCode::NotAllowed)
+                    .hint("the owner can change the rule of the role in the same request")
+                    .into());
+            }
+        }
+        self.checked_schema = Arc::new(self.catalog.clone());
         Ok(())
     }
 }

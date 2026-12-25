@@ -59,6 +59,8 @@ pub struct Writer<'s> {
     pub(crate) must_check_all: bool,
     /// The schema at the last call of [`Writer::change_schema`], or of the last commit.
     pub(crate) last_schema: Arc<Catalog>,
+    /// The schema at the end of the last change, for [`Writer::check_places_of_roles`].
+    pub(crate) checked_schema: Arc<Catalog>,
     /// The collections whose records can break a check or a computed field after a change of the schema.
     pub(crate) must_read: BTreeSet<usize>,
     /// The next free id of each collection that this transaction used.
@@ -95,7 +97,8 @@ impl<'s> Writer<'s> {
             catalog: Catalog::clone(&catalog),
             schema_changed: false,
             must_check_all: false,
-            last_schema: catalog,
+            last_schema: Arc::clone(&catalog),
+            checked_schema: catalog,
             must_read: BTreeSet::new(),
             next_ids: BTreeMap::new(),
             index_changes: BTreeMap::new(),
@@ -434,6 +437,8 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
+        // The rules of all roles are correct here, so only their meaning can be another one.
+        self.check_places_of_roles()?;
         self.check_required_inserts()?;
         self.forget_purged()?;
         if self.change.work.has_memory_limit() {

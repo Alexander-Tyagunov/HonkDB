@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
-use crate::query::Formula;
+use crate::query::{Formula, FormulaKind, Resolved};
 use crate::record::Reader;
 use crate::rules::{SHOWN, broken};
 use crate::triggers::Ready;
 use crate::writer::Writer;
-use crate::{Catalog, Choices, Collection, Column, Field, Result, Value, keys, write_json_text};
+use crate::{
+    Catalog, Choices, Collection, Column, Field, Result, Type, Value, keys, write_json_text,
+};
 
 /// The most checks of a collection. Each write computes all of them.
 const MAX_CHECKS: usize = 100;
@@ -98,24 +100,60 @@ impl Catalog {
 /// part of a collection. A type has the choices, the currency and the target of a link. Formulas that
 /// use another record do not exist, see `own_record` in `query/formula.rs`.
 ///
-/// When in doubt, the answer is `false`. The lists name each member that does not matter, so a new one
-/// does not compile before somebody decides.
-fn has_same_formulas(old: &Collection, new: &Collection) -> bool {
+/// A name does not matter, but what it stands for does: a collection by its number, a field by its
+/// position. When in doubt, the answer is `false`. The lists name each member that does not matter, so a
+/// new one does not compile before somebody decides.
+fn has_same_formulas(
+    (before, old): (&Catalog, &Collection),
+    (after, new): (&Catalog, &Collection),
+) -> bool {
     // The groups and the triggers are only for writes.
-    let Collection { number, name, fields, checks, computed, together: _, triggers: _ } = old;
-    // The position of a field is a part of a formula, so the order counts too. New fields come after the
-    // old ones, and the same formulas cannot use them: an old formula names only old fields.
-    *number == new.number
-        && *name == new.name
-        && *checks == new.checks
-        && *computed == new.computed
+    let Collection { number, name: _, fields, checks, computed, together: _, triggers: _ } = old;
+    let mut pairs = fields.iter().zip(&new.fields);
+    // New fields come after the old ones, and the same formulas cannot use them: an old formula names
+    // only old fields.
+    let has_same_fields = *number == new.number
         && fields.len() <= new.fields.len()
-        && fields.iter().zip(&new.fields).all(|(old, new)| is_same_field(old, new))
+        && pairs.all(|(old, new)| is_same_field((before, old), (after, new)));
+    if !has_same_fields || checks.len() != new.checks.len() || computed.len() != new.computed.len()
+    {
+        return false;
+    }
+    let has_same_names = fields.iter().zip(&new.fields).all(|(old, new)| old.name == new.name);
+    if has_same_names && *checks == new.checks && *computed == new.computed {
+        return true;
+    }
+    let is_same = |kind, a: &str, b: &str| {
+        let a = Resolved::formula(before, old, kind, a);
+        let b = Resolved::formula(after, new, kind, b);
+        matches!((a, b), (Ok(a), Ok(b)) if a.is_same(&b))
+    };
+    // The name of a computed field is not a part of its value.
+    checks.iter().zip(&new.checks).all(|(old, new)| {
+        old.message == new.message && is_same(FormulaKind::Check, &old.condition, &new.condition)
+    }) && computed.iter().zip(&new.computed).all(|(old, new)| {
+        is_same(FormulaKind::Calculation, &old.expression, &new.expression)
+    })
 }
 
-fn is_same_field(old: &Field, new: &Field) -> bool {
+/// Returns `true` when both types have the same values with the same meaning. A link has the number of
+/// its target here, because the name can change.
+fn is_same_type((before, old): (&Catalog, &Type), (after, new): (&Catalog, &Type)) -> bool {
+    let number = |catalog: &Catalog, name: &str| {
+        catalog.collections.iter().find(|c| c.name == name).map(|c| c.number)
+    };
+    match (old, new) {
+        (Type::Link(old), Type::Link(new)) => {
+            let old = number(before, old);
+            old.is_some() && old == number(after, new)
+        }
+        _ => old == new,
+    }
+}
+
+fn is_same_field((before, old): (&Catalog, &Field), (after, new): (&Catalog, &Field)) -> bool {
     let Field {
-        name,
+        name: _,
         ty,
         auto,
         // An index has the same values, and these rules read the records themselves.
@@ -126,7 +164,7 @@ fn is_same_field(old: &Field, new: &Field) -> bool {
         default: _,
         default_expression: _,
     } = old;
-    *name == new.name && *ty == new.ty && *auto == new.auto
+    is_same_type((before, ty), (after, &new.ty)) && *auto == new.auto
 }
 
 /// Finds the first check that a record breaks.
@@ -178,19 +216,19 @@ impl Writer<'_> {
         if has_other_zone {
             last.zone.clone_from(&self.catalog.zone);
         }
+        // All comparisons come before the first change of `last`, because a link names another collection.
+        let before = &*last;
         for (c, new) in self.catalog.collections.iter().enumerate() {
-            let is_same = last.collections.get(c).is_some_and(|old| has_same_formulas(old, new));
-            if is_same && !has_other_zone {
-                continue;
-            }
-            // It stays in the list, also when a later change takes this one back: the records between
-            // them followed other checks.
-            self.must_read.insert(c);
-            match last.collections.get_mut(c) {
-                Some(old) => old.clone_from(new),
-                None => last.collections.push(new.clone()),
+            let old = before.collections.get(c);
+            let is_same =
+                old.is_some_and(|old| has_same_formulas((before, old), (&self.catalog, new)));
+            if !is_same || has_other_zone {
+                // It stays in the list, also when a later change takes this one back: the records
+                // between them followed other checks.
+                self.must_read.insert(c);
             }
         }
+        last.collections.clone_from(&self.catalog.collections);
     }
 
     pub(crate) fn load_formulas(&mut self, c: usize) -> Result<()> {
@@ -319,30 +357,52 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Computed, Type};
+    use crate::Computed;
 
     /// Each difference that a formula could see needs a look at all records, also one that no function
     /// of the writer can make today.
     #[test]
     fn only_the_same_formulas_and_fields_need_no_new_look() {
         let fields = vec![Field::new("a", Type::Decimal), Field::new("b", Type::Decimal)];
-        let old = Collection { fields, ..Collection::empty() };
+        let check = Check { condition: "a > 0".into(), message: None };
+        let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
+        let old = Collection {
+            fields,
+            checks: vec![check.clone()],
+            computed: vec![twice.clone()],
+            ..Collection::empty()
+        };
+        let before = Catalog { collections: vec![old.clone()], ..Catalog::default() };
         let with = |change: &dyn Fn(&mut Collection)| {
             let mut new = old.clone();
             change(&mut new);
-            has_same_formulas(&old, &new)
+            let after = Catalog { collections: vec![new.clone()], ..Catalog::default() };
+            has_same_formulas((&before, &old), (&after, &new))
         };
         assert!(with(&|_| ()));
         // The formulas are the same, so they cannot use a field that came later.
         assert!(with(&|c| c.fields.push(Field::new("c", Type::Decimal))));
         assert!(!with(&|c| c.fields.insert(0, Field::new("c", Type::Decimal))));
-        let check = Check { condition: "a > 0".into(), message: None };
-        let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
+        // Another name for the same place, also in the formulas.
+        assert!(with(&|c| c.name = "other".into()));
+        assert!(with(&|c| c.fields[1].name = "c".into()));
+        assert!(with(&|c| c.computed[0].name = "double".into()));
+        assert!(with(&|c| {
+            c.fields[0].name = "c".into();
+            c.checks[0].condition = "c > 0".into();
+            c.computed[0].expression = "c * 2".into();
+        }));
         type Other<'a> = (&'a str, &'a dyn Fn(&mut Collection));
-        let others: [Other<'_>; 10] = [
+        let others: [Other<'_>; 13] = [
             ("order", &|c| c.fields.reverse()),
             ("one less", &|c| c.fields.truncate(1)),
-            ("other name", &|c| c.fields[1].name = "c".into()),
+            ("the formulas have the old name", &|c| c.fields[0].name = "c".into()),
+            ("the names of two fields", &|c| {
+                c.fields[0].name = "b".into();
+                c.fields[1].name = "a".into();
+            }),
+            ("other field in a check", &|c| c.checks[0].condition = "b > 0".into()),
+            ("other value in a computed field", &|c| c.computed[0].expression = "a * 3".into()),
             ("other type", &|c| c.fields[1].ty = Type::Float),
             ("currency", &|c| c.fields[1].ty = "money EUR".parse().expect("a type")),
             ("choices", &|c| c.fields[1].ty = "choice [x, y]".parse().expect("a type")),

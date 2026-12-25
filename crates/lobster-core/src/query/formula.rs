@@ -3,6 +3,7 @@
 use super::ast::{self, BinaryOp, Name};
 use super::bind::{Binder, Column, Result, Stage, Typed};
 use super::expr::{Expr, Links, Row};
+use super::names::{Place, Use};
 use super::parser;
 use crate::error::InputError;
 use crate::{Catalog, Collection, Computed, Field, Type, Value, Zone};
@@ -165,6 +166,21 @@ pub(super) fn own_record(binder: &Binder<'_>) -> Result<()> {
         .hint("use only the fields of the record itself"))
 }
 
+/// The names in an expression of the schema. `user` is only for the condition of a role.
+pub(super) fn uses(
+    catalog: &Catalog,
+    source: &Collection,
+    expr: &ast::Expr,
+    is_computed: bool,
+    user: Option<String>,
+) -> Result<Vec<Use>> {
+    let mut binder = Binder::new(catalog, source, catalog.zone()?);
+    (binder.is_computed, binder.user) = (is_computed, user);
+    binder.expr(expr)?;
+    own_record(&binder)?;
+    Ok(binder.uses)
+}
+
 /// Gives the expression, its type, and `true` when it uses the clock.
 fn bind_computed(
     catalog: &Catalog,
@@ -194,11 +210,15 @@ impl<'c> Binder<'c> {
         let name = &path[0];
         // After `select` or `agg`, a row is no longer a record.
         let fields = self.source.map_or(&[][..], |source| source.computed.as_slice());
-        let Some(field) = fields.iter().find(|field| field.name == name.text) else {
+        let Some(place) = fields.iter().position(|field| field.name == name.text) else {
             let known = self.scope.iter().map(|c| c.name.as_str());
             let known = known.chain(fields.iter().map(|field| field.name.as_str()));
             return Err(InputError::unknown("field", &name.text, known).at(name.span.clone()));
         };
+        let field = &fields[place];
+        if let Some(source) = self.source {
+            self.note(name, Place::Computed(source.number, place));
+        }
         if self.is_computed {
             return Err(InputError::new(format!("'{}' is a computed field too", field.name))
                 .hint("use its expression in place of its name"));
