@@ -61,7 +61,8 @@ test("WEB-07: a sign-out clears the other tabs at once", async () => {
   await second.type("#field-name", "Lia");
   const before = asked(second);
   await first.click("#sign-out");
-  await isEmpty(second, /signed out in another tab.*Not saved: A new record in customers/);
+  // Somebody else can sit here now, so the message has no name.
+  await isEmpty(second, /^You signed out in another tab\. Some of your changes were not saved\.$/);
   assert.equal(asked(second), before, "the tab needs no request");
   // Without this, the browser would ask before the page loads again.
   assert.equal(await second.run(async () => (await import("/ui.js")).unsaved.size), 0);
@@ -76,6 +77,25 @@ test("WEB-07: a sign-out clears the other tabs at once", async () => {
   for (let i = 0; i < 200 && !/bo/.test(await second.text("#who")); i++) await sleep(25);
   assert.match(await second.text("#who"), /Signed in as bo/);
   await Promise.all([first.close(), second.close()]);
+});
+
+test("WEB-07: after a sign-out in another tab, no message has the name of a file or an edit", async () => {
+  const page = await browser.open(app.found, await browser.newContext());
+  await page.signIn("anna");
+  await seesRows(page);
+  const seen = await page.run(async () => {
+    const { NO_ANSWER, openExports, unsaved } = await import("/ui.js");
+    unsaved.add("The import of secret-1.csv").add(`The import of secret-2.csv (${NO_ANSWER})`);
+    openExports.add("secret-3.xlsx");
+    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite: false } }));
+    const before = document.querySelector("#lost").textContent;
+    dispatchEvent(new CustomEvent("lobster-other-tab", { detail: "left" }));
+    return { before, after: document.documentElement.textContent };
+  });
+  assert.equal(seen.before.match(/secret-\d/g).length, 3);
+  assert.doesNotMatch(seen.after, /secret/);
+  assert.match(seen.after, /were not saved\. A save had no answer yet, so look at the data.* An export did not finish\./);
+  await page.close();
 });
 
 test("WEB-07: a new password clears the other tabs at once", async () => {

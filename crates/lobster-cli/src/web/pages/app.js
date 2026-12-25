@@ -115,7 +115,7 @@ function showLost({ detail }) {
   }
   for (const [id, text, names] of openEdits()) {
     const list = names.map((name) => make("li", { textContent: name }));
-    parts.push(make("p", { textContent: `${text}:` }), make("ul", { id }, ...list));
+    parts.push(make("div", { className: "edits" }, make("p", { textContent: `${text}:` }), make("ul", { id }, ...list)));
   }
   parts.push(make("p", { className: "behind", textContent: "You can still read the page behind this message. "
     + "Its data goes away when you leave this tab, and at the latest after 30 minutes." }));
@@ -179,8 +179,9 @@ addEventListener("lobster-other-tab", ({ detail }) => {
   // After a sign-out, the next person must not see where the last one was.
   if (detail !== "expired") earlier = null;
   if (!workspace) return uncover();
-  const lost = notSaved();
+  const lost = detail === "left" ? notSavedWithoutNames() : notSaved();
   clear();
+  if (detail === "left") document.querySelectorAll("#lost .edits").forEach((part) => part.remove());
   if (detail === "expired") keepPlace();
   if (detail === "started") {
     putEmpty(gate(make("p", { role: "status", textContent: `Another tab signed in.${lost}` })));
@@ -207,6 +208,16 @@ function openEdits() {
 
 function notSaved() {
   return openEdits().map(([, text, names]) => ` ${text}: ${names.join(", ")}.`).join("");
+}
+
+/** After a sign-out, somebody else can sit here, and a name can have the text of a query or of a file. */
+function notSavedWithoutNames() {
+  const texts = {
+    unsaved: "Some of your changes were not saved.",
+    unanswered: "A save had no answer yet, so look at the data before you make the change again.",
+    unexported: "An export did not finish.",
+  };
+  return openEdits().map(([id]) => ` ${texts[id]}`).join("");
 }
 
 function showSignIn(message = "") {

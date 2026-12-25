@@ -158,6 +158,9 @@ the server confirms your session. Unsaved text stays behind the cover during thi
 When a session ends while a change is on its way to the server, the page lists the change under "Perhaps saved". Look at the
 data before you make the change again.
 
+After a sign-out in another tab, the message says only that something was not saved, or was perhaps saved. It has no names of
+files or of changes, because another person can use the browser then.
+
 A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
 then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
 page in view, the screen can show the last picture for a moment after it opens.
