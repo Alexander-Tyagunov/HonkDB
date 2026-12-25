@@ -130,6 +130,10 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   million cells, 60 seconds of processor time and 4 GiB of memory. When the system does not set or follow these limits,
   the process ends before it reads the file. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
+- **The work on a file ends with the person who asked for it.** When the browser closes the connection, at a sign-out, at the end
+  of the session, and when the account or its token is gone, the server stops the process and waits for its end. Then the
+  place is free. A look at the account and the token comes each few seconds. A save whose write went out to the
+  database server goes on.
 - **An uploaded file has no name on the disk.** The program removes the name directly after it makes the file, so nothing
   stays after an error or a stop. Nothing is saved in the database before the person confirms it.
 - **The server does not trust the process that read a file.** It permits only the changes that the import needs, for the

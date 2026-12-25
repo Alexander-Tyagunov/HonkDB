@@ -104,6 +104,10 @@ these two types, there is nothing to compare, and the question before the deleti
 4. Select **Check the import**. The server checks the records and saves nothing.
 5. Save the import.
 
+**Cancel** stops the reading, the preview or the check. The server then ends its work on the file at once. The same happens
+when you change a step, leave the screen, close the page or sign out, and when your session ends. A save that is on its way to
+the database has no **Cancel**, and it goes on to its end.
+
 **Save the recipe** writes your tabs, steps and links to a file. For the file of the next month, open that file first, and
 then select **Use a recipe**. It replaces the steps on the page. A recipe for a file with other tabs changes nothing, and the
 page says so. The desktop app and `lobster import` use the same recipes, see [import.md](import.md).
@@ -124,7 +128,7 @@ collections before you import the file another time.
 ### Export
 
 Select the arrow next to the filter, or **Export** below a query. The formats are Excel, CSV and JSON. Steps can change the
-data in the file, and not your records. When your last password is older than 15 minutes, the page asks for it again.
+data in the file, and not your records. **Cancel** ends the export, also on the server. When your last password is older than 15 minutes, the page asks for it again.
 
 Before the browser gets the file, the page asks the server if your session is still good. When you look at another tab at
 that moment, the file waits until you come back, for at most 5 minutes. After this time, or when the session ends first,

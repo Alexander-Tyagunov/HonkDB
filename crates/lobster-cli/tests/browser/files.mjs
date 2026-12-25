@@ -245,6 +245,111 @@ test("a save without an answer says that the data can be there", async () => {
   assert.match(await page.text("#unanswered"), /The import of customers.csv/);
 });
 
+/** From now on, each request for the import waits for an answer that never comes. The test sees its act,
+ * and if the page closed its connection. */
+const holdImports = (page) => page.run(() => {
+  window.held = [];
+  const { fetch } = window;
+  window.fetch = async (path, options) => {
+    if (path !== "/api/import") return fetch(path, options);
+    const entry = { act: JSON.parse((await options.body.text()).split("\n")[0]).act, isOver: false };
+    window.held.push(entry);
+    return new Promise((_, fail) => {
+      const end = () => {
+        entry.isOver = true;
+        fail(options.signal.reason);
+      };
+      if (options.signal?.aborted) end();
+      else options.signal?.addEventListener("abort", end);
+    });
+  };
+});
+const held = () => window.held.map(({ act, isOver }) => `${act} ${isOver ? "over" : "runs"}`).join();
+const hasCancel = () => document.querySelector("#import-cancel")?.hidden === false;
+
+test("WEB-15: a person can cancel each step before the save, and go on", async () => {
+  const page = await signIn("anna");
+  await press(page, "Import a file");
+  await page.wait(".drop");
+  assert.equal(await page.run(hasCancel), false);
+  await page.run(() => (window.real = window.fetch));
+  await holdImports(page);
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, held, "look runs");
+  await page.click("#import-cancel");
+  await expect(page, held, "look over");
+  await expect(page, hasCancel, false);
+  assert.ok(await page.run(() => Boolean(document.querySelector(".drop"))), "another file can come");
+  assert.equal(await page.run(() => document.querySelector(".import > .problem").hidden), true);
+
+  // The preview after a change. Without it, nobody can check the import.
+  await page.run(() => (window.fetch = window.real));
+  await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+  await expect(page, isReady, true);
+  await holdImports(page);
+  await change(page, "#into", "boxes");
+  await expect(page, held, "look runs");
+  await page.click("#import-cancel");
+  await page.wait("#import-cancelled");
+  assert.equal(await page.run(held), "look over");
+  assert.equal(await page.run(isReady), false);
+  await page.run(() => (window.fetch = window.real));
+  await press(page, "Read the preview again");
+  await expect(page, isReady, true);
+  assert.equal(await page.run(() => document.querySelector("#into").value), "boxes");
+  assert.equal(await page.run(() => document.querySelector("#import-cancelled")), null);
+
+  await holdImports(page);
+  await page.click("#import-check");
+  await expect(page, held, "check runs");
+  await page.click("#import-cancel");
+  await expect(page, isReady, true);
+  assert.equal(await page.run(held), "check over");
+  assert.equal(await page.run(() => document.querySelectorAll("dialog").length), 0);
+});
+
+test("WEB-07, WEB-15: a newer step and the end of the screen stop a preview and a check", async () => {
+  const ways = {
+    "a newer change": [(page) => change(page, "#into", "boxes"), "over,look runs"],
+    "another file": [(page) => press(page, "Another file"), "over"],
+    "another screen": [(page) => press(page, "History"), "over"],
+    "a sign-out": [(page) => press(page, "Sign out"), "over"],
+    "the end of the session": [(page) => page.run(() => new BroadcastChannel("lobster-session").postMessage("ended")), "over"],
+  };
+  for (const [name, [leave, end]] of Object.entries(ways)) {
+    for (const act of ["look", "check"]) {
+      const page = await signIn("anna");
+      await bring(page, "parcels.csv", "code,weight\n0017,3\n");
+      await expect(page, isReady, true);
+      await holdImports(page);
+      if (act === "look") await change(page, "#header", "1");
+      else await page.click("#import-check");
+      await expect(page, held, `${act} runs`);
+      await leave(page);
+      if (await page.run(() => Boolean(document.querySelector("#leave")))) await page.click("#leave footer button");
+      await expect(page, held, `${act} ${end}`);
+      assert.deepEqual(page.console, [], name);
+      await page.close();
+      pages.delete(page);
+    }
+  }
+});
+
+test("WEB-09: a save that went out has no Cancel, and the end of the session does not stop it", async () => {
+  const page = await signIn("anna");
+  await bring(page, "customers.csv", "name,email,country\nLia,lia@import.test,DE\n");
+  await expect(page, isReady, true);
+  await page.click("#import-check");
+  await page.wait("#import-save");
+  await holdImports(page);
+  await page.click("#import-save");
+  await expect(page, held, "save runs");
+  assert.equal(await page.run(hasCancel), false);
+  await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
+  await page.wait("#name");
+  assert.equal(await page.run(held), "save runs");
+});
+
 /** Opens the question before the save, and answers the save in place of the server. Without an answer, it
  * never ends. */
 async function askSave(page, answer) {

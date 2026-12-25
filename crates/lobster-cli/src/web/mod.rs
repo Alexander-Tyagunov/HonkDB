@@ -33,6 +33,7 @@ mod throttle;
 mod transfer;
 mod upload;
 mod upstream;
+mod wanted;
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};

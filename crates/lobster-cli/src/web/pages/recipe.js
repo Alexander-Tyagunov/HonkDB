@@ -4,6 +4,7 @@
 
 import { button, make } from "./ui.js";
 import { download } from "./export.js";
+import { call } from "./session.js";
 
 /** A recipe is a short text. A larger file is something else. */
 const MOST = 2 ** 20;
@@ -53,6 +54,33 @@ export class Sheet {
     this.steps.push(`cast ${column} to ${type}`);
   }
 }
+
+/** The requests of an import. The server works on one file of a person at a time, so a new look or check
+ * stops the one before it. Nothing stops a save: without its answer, nobody knows what it saved. */
+export class Sender {
+  #work = new AbortController();
+
+  /** Sends the file with one of the three acts: look, check or save. */
+  send(file, act, recipe) {
+    const { name } = file;
+    const dot = name.lastIndexOf(".");
+    const job = { act, name: dot > 0 ? name.slice(0, dot) : name, extension: dot > 0 ? name.slice(dot + 1) : "", recipe };
+    const body = new Blob([JSON.stringify(job), "\n", file]);
+    body.isWrite = act === "save";
+    if (body.isWrite) return call("/api/import", body);
+    this.stop();
+    this.#work = new AbortController();
+    return call("/api/import", body, this.#work.signal);
+  }
+
+  /** Closes the connection of a look or a check, and the server then ends its work. */
+  stop() {
+    this.#work.abort();
+  }
+}
+
+/** Somebody stopped this request, so its error is no news. */
+export const isStop = ({ name }) => name === "AbortError";
 
 /** The buttons of the import. `use(file)` gets the selected file, and `text()` returns the recipe. */
 export function recipeButtons(name, { use, text, isGood }) {

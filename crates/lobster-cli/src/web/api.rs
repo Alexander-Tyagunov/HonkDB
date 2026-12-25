@@ -25,6 +25,7 @@ use super::sessions::{Sessions, Signed, session_value};
 use super::throttle::Throttle;
 use super::upload::{Files, receive};
 use super::upstream::{Call, Upstream};
+use super::wanted::{Gone, wait};
 use crate::log;
 use crate::names;
 use crate::serve::held::Held;
@@ -142,7 +143,13 @@ impl App {
         Err(errors::of_server(&answer))
     }
 
-    async fn run(self: Arc<Self>, route: Route, from: From, body: Bytes) -> Step<Reply> {
+    async fn run(
+        self: Arc<Self>,
+        route: Route,
+        from: From,
+        body: Bytes,
+        gone: Gone,
+    ) -> Step<Reply> {
         let From { headers, signed } = &from;
         if !self.is_still_signed(headers, signed) {
             return Err(Reply::signed_out());
@@ -153,7 +160,7 @@ impl App {
             Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Schema => self.call(Call::Schema, &from, b"").await,
-            Route::Export => self.export(&from, &body).await,
+            Route::Export => self.export(&from, &body, gone).await,
             Route::Query => {
                 let mut query = object(&body)?;
                 let rows = query.get("max_rows").and_then(Json::as_u64).unwrap_or(1000);
@@ -355,12 +362,14 @@ async fn check_and_run(
             place.is_signed_in();
             *user = Some(signed.name.clone());
             let turn = app.files.enter(&signed.name).await?;
-            let (job, file) = receive(body).await?;
+            let (_waiting, gone) = wait();
+            let (job, file) = app.while_wanted(&signed, gone, receive(body)).await?;
             let (app, from) = (Arc::clone(app), From { headers: parts.headers, signed });
-            // Nobody may stop a save halfway.
+            // Nobody may stop a save halfway, so it has a task of its own.
+            let (_waiting, gone) = wait();
             let task = tokio::spawn(async move {
                 let _turn = turn;
-                app.import(&from, job, file).await
+                app.import(&from, job, file, gone).await
             });
             task.await.unwrap_or_else(|_| Err(broken("an import stopped")))
         }
@@ -370,10 +379,12 @@ async fn check_and_run(
             place.is_signed_in();
             *user = Some(signed.name.clone());
             let body = read(app, route, body).await?;
+            let (_waiting, gone) = wait();
             let task = tokio::spawn(Arc::clone(app).run(
                 route,
                 From { headers: parts.headers, signed },
                 body,
+                gone,
             ));
             task.await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }
