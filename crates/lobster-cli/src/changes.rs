@@ -986,7 +986,7 @@ impl<'a> Run<'a> {
             }),
             Change::Forget(note) => {
                 saved.touch_note(writer, note.id);
-                writer.forget(note.id, note.version, author.is_owner)
+                writer.forget(note.id, Some(note.version), author.is_owner)
             }
         };
         let result = if is_current { result } else { refuse_old(result) };

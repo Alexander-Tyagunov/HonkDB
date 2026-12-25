@@ -51,7 +51,8 @@ The same `topic`, `about` and `space` are the same note. So the memory has one a
 To send the same note again changes nothing. When a client with more rights sends the text of a note that is there, it needs `replaces`, and the note is then its
 own. A note that replaces another one keeps its pin, and needs all other parts again.
 
-`forget` deletes a note. [The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
+`forget` deletes a note. A program and an agent must send the `version` that they read, and nothing is deleted when the note has another one now.
+[The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
 memories ID` removes a note with all its versions for ever, but it does not change your backups.
 
 ## How a recall chooses

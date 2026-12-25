@@ -178,7 +178,7 @@ async fn an_agent_can_use_the_memory() {
         assert!(schema.contains("1 more notes") && !schema.contains("After 30 days"), "{schema}");
     }
 
-    for (tool, args) in [("remember", first), ("forget", json!({ "id": 1 }))] {
+    for (tool, args) in [("remember", first), ("forget", json!({ "id": 1, "version": 1 }))] {
         let (_, is_error) = call(&server, &reader, tool, &args).await;
         assert!(is_error, "a reader used {tool}");
     }
@@ -191,11 +191,18 @@ async fn an_agent_can_use_the_memory() {
     let (error, _) = call(&server, &writer, "remember", &other).await;
     assert_eq!(error["note"]["text"], "long", "{error}");
     // A client cannot send another operation in the place of a note.
-    let (_, is_error) =
-        call(&server, &writer, "forget", &json!({ "id": 1, "op": "delete", "collection": "x" }))
-            .await;
+    let (_, is_error) = call(
+        &server,
+        &writer,
+        "forget",
+        &json!({ "id": 1, "version": 1, "op": "delete", "collection": "x" }),
+    )
+    .await;
     assert!(is_error);
-    assert!(!call(&server, &writer, "forget", &json!({ "id": "1" })).await.1);
+    // Without the version, an agent could delete a text that it did not read.
+    assert!(call(&server, &writer, "forget", &json!({ "id": "1" })).await.1);
+    let read = json!({ "id": "1", "version": 2 });
+    assert!(!call(&server, &writer, "forget", &read).await.1);
 }
 
 #[tokio::test]
@@ -216,7 +223,7 @@ async fn a_role_sees_and_writes_only_its_part_of_the_memory() {
         ("recall", json!({ "topic": "pay day" })),
         ("recall", json!({ "about": "salaries" })),
         ("remember", json!({ "topic": "pay day", "text": "x", "about": "salaries" })),
-        ("forget", json!({ "id": 2 })),
+        ("forget", json!({ "id": 2, "version": 1 })),
         ("remember", json!({ "topic": "pay day", "text": "my own" })),
     ] {
         let (answer, _) = call(&server, &anna, tool, &args).await;
@@ -251,7 +258,7 @@ async fn a_role_sees_and_writes_only_its_part_of_the_memory() {
     for (tool, args) in [
         ("recall", json!({})),
         ("remember", json!({ "topic": "a", "text": "b" })),
-        ("forget", json!({ "id": 1 })),
+        ("forget", json!({ "id": 1, "version": 1 })),
     ] {
         let (answer, is_error) = call(&server, &anna, tool, &args).await;
         assert!(is_error || answer["notes"] == json!([]), "{tool}: {answer}");

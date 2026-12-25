@@ -621,6 +621,7 @@ which can be in one list with others and in a dry run:
 - `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until` and `replaces` are optional. `until` is a date or a timestamp.
 - `notes` has one item for each `remember`, in their order, and is missing without one. `changed` is `false` when the same note was there. In a dry run, the `id` of a
   new note is `null`.
+- `forget` needs `id` and `version`, the version that the client read. With another one now, the error is `409 record_changed`, so nobody deletes a newer text by accident.
 - `version` and `replaces` are JSON numbers. A topic that has another text gives `409 note_exists` without `replaces`, and `409 record_changed` with another version than the one that is there.
   `replaces` for a topic without a note, and `forget` for a note that is gone or hidden, give `404 record_not_found`.
 - `{"op": "create_memory"}` makes the memory, with `"collection": "notes"` for another name than `memories`. Only a token with the role `admin` can do it, and its first

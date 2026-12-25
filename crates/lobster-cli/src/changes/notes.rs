@@ -51,8 +51,9 @@ impl Sent {
 pub struct Forgotten {
     #[serde(with = "values::id")]
     pub id: u64,
-    /// The version that the client read. When the note has another one now, nothing is saved.
-    pub version: Option<u64>,
+    /// The version that the client read. When the note has another one now, nothing is saved. A client
+    /// must send it, so it cannot delete a newer text that it did not see.
+    pub version: u64,
 }
 
 /// The member of the answer with the saved notes, in the order of the changes. It starts with a comma.

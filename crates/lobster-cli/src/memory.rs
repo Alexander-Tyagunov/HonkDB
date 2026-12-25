@@ -128,7 +128,10 @@ impl Command {
                 term::line(format_args!("{}", saved["notes"][0]))?;
             }
             Self::Forget { db, id } => {
-                send(&open(&db)?, &json!({ "op": "forget", "id": id }))?;
+                open(&db)?.change(move |writer| {
+                    writer.sign(owner::BY, None);
+                    writer.forget(id, None, true)
+                })?;
                 term::line(format_args!("deleted the note {id}"))?;
             }
         }

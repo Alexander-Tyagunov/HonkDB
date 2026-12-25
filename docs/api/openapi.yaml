@@ -860,11 +860,11 @@ components:
             replaces: { type: [integer, "null"], description: The version of the note that this one replaces }
         - type: object
           additionalProperties: false
-          required: [op, id]
+          required: [op, id, version]
           properties:
             op: { const: forget }
             id: { $ref: "#/components/schemas/Id" }
-            version: { type: [integer, "null"], description: "With another version now, nothing is saved" }
+            version: { type: integer, description: "The version that the client read. With another one now, nothing is saved" }
         - type: object
           additionalProperties: false
           required: [op]

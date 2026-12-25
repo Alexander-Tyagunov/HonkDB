@@ -57,7 +57,7 @@ Give an agent the smallest right that is sufficient:
 | `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source` |
 | `recall` | `text`, `topic`, `about`, `space`, `pinned`, `from_others`, `limit`, `max_bytes` | notes of the [memory](#memory) |
 | `remember` | `topic` and `text`; `also`, `about`, `space`, `source`, `pinned`, `until`, `replaces`, `reason` | the id and the version of the note, and notes with a similar topic |
-| `forget` | `id`; `version`, `reason` | the note is deleted. The history keeps it |
+| `forget` | `id` and `version`; `reason` | the note is deleted. The history keeps it |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
 | `history` | `limit`, `before`, or `collection` and `id`, or `change` | who changed what |
 
