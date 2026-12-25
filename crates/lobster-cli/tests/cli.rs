@@ -323,7 +323,26 @@ fn the_owner_changes_the_schema_with_a_file() {
         assert_eq!(lobster(&dir, &["describe", "a.lobster"]), before, "{wrong}");
     }
     fs::write(dir.join("changes.json"), format!(r#"{{"changes": [{index}]}}"#)).unwrap();
-    let answer: Value = serde_json::from_str(&lobster(&dir, &apply)).unwrap();
+
+    // Nothing happens while a server has the file.
+    lobster(&dir, &["token", "add", "a.lobster", "test", "--role", "read"]);
+    let serve = ["serve", "a.lobster", "--listen", "127.0.0.1:0"];
+    let server = common::lobster().current_dir(&dir).args(serve).stderr(Stdio::piped()).spawn();
+    let mut server = common::Server(server.unwrap());
+    let mut log = BufReader::new(server.stderr.take().unwrap());
+    let mut first = String::new();
+    log.read_line(&mut first).unwrap();
+    assert!(first.contains("http://"), "{first}");
+    let error = refused(&dir, &apply);
+    assert!(error.contains("stop it, and try again"), "{error}");
+    assert!(!error.contains("no limits"), "{error}");
+    drop(server);
+    assert_eq!(lobster(&dir, &["describe", "a.lobster"]), before);
+
+    let output = common::lobster().current_dir(&dir).args(apply).output().unwrap();
+    let notice = String::from_utf8(output.stderr).unwrap();
+    assert!(notice.contains("needs about its size in memory"), "{notice}");
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(answer["committed"], true);
     assert_ne!(lobster(&dir, &["describe", "a.lobster"]), before);
 }

@@ -235,7 +235,7 @@ fn run(command: Command) -> Result<ExitCode> {
             command.run(&db)?;
         }
         Command::Undo { db, change } => owner::undo(&open(&db)?, change)?,
-        Command::Purge { db, collection, id } => owner::purge(&open(&db)?, collection, id)?,
+        Command::Purge { db, collection, id } => owner::purge(&open(&db)?, &collection, id)?,
         Command::File(command) => command.run(open)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
         Command::Mcp { db, allow_writes, access } => {
