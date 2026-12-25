@@ -104,7 +104,7 @@ impl App {
         let Answer { body, held, .. } = answer;
         Ok(Reply {
             held: Some(Box::new((held, Some(turn)))),
-            end: Some(signed.end.clone()),
+            end: Some(Box::new(signed.end.clone())),
             is_attachment: true,
             ..Reply::new(StatusCode::OK, kind, body)
         })

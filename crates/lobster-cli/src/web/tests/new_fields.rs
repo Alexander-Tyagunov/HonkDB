@@ -96,6 +96,5 @@ async fn the_page_gets_only_the_names_of_the_new_changes() {
     let answer = web.call(&anna, "/api/schema-changes", &json!({})).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert_eq!(answer.json(), json!({ "schema_changes": ["add_fields"] }));
-    let head = "Sec-Fetch-Site: same-origin\r\n";
-    assert_eq!(web.post("/api/schema-changes", head, "{}").await.status, 401);
+    assert_eq!(web.post("/api/schema-changes", "", "{}").await.status, 401);
 }

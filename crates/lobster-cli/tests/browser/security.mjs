@@ -396,7 +396,8 @@ test("WEB-07: the page says that another program changed the cookies", async () 
     name: `lobster-${port}`, value: "a".repeat(64), domain: hostname, path: "/api",
   });
   await page.signIn("anna");
-  await page.wait("#who");
+  // A request on its way would get the answer before the reload, and the new page would not know the reason.
+  await page.wait('[aria-label="Records of customers"] .grid-row:not(.waiting)');
   await plant();
   await page.reload();
   await page.wait("#name");

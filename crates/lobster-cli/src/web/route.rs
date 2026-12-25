@@ -132,7 +132,7 @@ pub struct Reply {
     pub clears: bool,
     pub held: Option<Hold>,
     /// The body stops at the end of this session.
-    pub end: Option<End>,
+    pub end: Option<Box<End>>,
     /// This goes out in place of the body.
     pub file: Option<Box<Download>>,
     /// A browser never shows it as a page. A `file` always has this protection.

@@ -98,7 +98,8 @@ function access(added) {
 function explain(error, [change]) {
   const say = (message, hint = error.hint) => Object.assign(new Error(message), { status: error.status, code: error.code, hint });
   if (!change) return error;
-  const { message } = error;
+  // The server adds the place of the change and that nothing was saved. Here is only one change.
+  const message = error.message.replace(/^change 1: /, "").replace(/; nothing was saved$/, "");
   if (error.code === "write_too_large" && change.fill) {
     return say("The value for the existing records is too much for one save.",
       "Add the field without this value and without Required. Then give the records their values in parts, for example with an import.");

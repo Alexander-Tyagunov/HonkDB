@@ -38,13 +38,14 @@ async fn a_person_who_can_only_read_takes_no_place() {
         let change = web.put(person, &scan(1), "a.txt", b"a").await;
         [import, change].map(|answer| (answer.status, answer.body))
     };
+    let record = scan(1);
     let (import, change) = tokio::join!(
         web.import(&anna, "look", None, "title\na\n"),
-        web.put(&cleo, &scan(1), "a.txt", b"a")
+        web.put(&cleo, &record, "a.txt", b"a")
     );
     assert_eq!((import.status, change.status), (503, 503));
     let rule = vec![Role { name: "sales".into(), rule: "read papers".into() }];
-    web.database.change(move |writer| writer.set_roles(rule)).unwrap();
+    web.database.change(move |writer| writer.set_roles(rule.clone())).unwrap();
     for person in [&bo, &cleo] {
         for (status, body) in both(person).await {
             assert_eq!(status, 403, "{body}");
@@ -147,7 +148,14 @@ async fn a_smaller_limit_of_the_database_server_counts() {
     assert_eq!(limits().await, json!({ "file_bytes": MAX_FILE }));
     // The open connections end, so the next request needs a new one.
     tokio::time::sleep(Duration::from_millis(700)).await;
-    let info = json!({ "limits": { "file_bytes": 2048 } }).to_string();
+    // One text answers both questions: if the person can write, and the limit.
+    let info = json!({
+        "zone": "UTC",
+        "caller": { "role": "write", "database_role": null },
+        "collections": [],
+        "limits": { "file_bytes": 2048 }
+    });
+    let info = info.to_string();
     let answer = format!(
         "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{info}",
         info.len()
@@ -158,8 +166,8 @@ async fn a_smaller_limit_of_the_database_server_counts() {
     let answer = web.put(&anna, &scan(1), "a.txt", &[0; 2049]).await;
     assert_eq!(answer.status, 413, "{}", answer.body);
     assert!(answer.body.contains("at most 2 KiB"), "{}", answer.body);
-    // It only asked for the limit.
-    assert_eq!(web.false_answer.count.load(Ordering::Relaxed), before + 1);
+    // It asked only these two questions, so it sent no file.
+    assert_eq!(web.false_answer.count.load(Ordering::Relaxed), before + 2);
     *web.false_answer.text.lock().unwrap() = None;
     assert_eq!(web.put(&anna, &scan(1), "a.txt", &[0; 2049]).await.status, 200);
 }
