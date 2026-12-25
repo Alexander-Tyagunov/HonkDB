@@ -268,6 +268,32 @@ test("a person who signs in at another tab during a sign-in has both tabs, and k
   await isAnna(other, "Anna in the other tab");
 });
 
+test("a sign-in without an answer about the session of the browser leaves the key of another person", async () => {
+  for (const status of [429, 502]) {
+    const [page, free] = await entering("hugo");
+    const other = await tab(page.context);
+    await other.wait("#name, #who");
+    await other.run(async (password) => {
+      await (await import("/session.js")).signIn("anna", password);
+    }, PASSWORD);
+    await page.run((status) => {
+      const { fetch } = window;
+      window.fetch = (path, options) => path === "/api/challenge"
+        ? Promise.resolve(new Response("{}", { status })) : fetch(path, options);
+    }, status);
+    await free();
+    await until(async () => (await page.text("#error"))?.trim(), `the message after ${status}`);
+    assert.equal(await dataOf(page), 0);
+    const isAnna = async (one) => /Signed in as anna/.test((await one.text("#who")) ?? "");
+    for (const one of [page, other]) {
+      await one.reload();
+      await until(() => isAnna(one), `Anna after a new start: ${status}`);
+    }
+    await page.close();
+    await other.close();
+  }
+});
+
 test("a tab that starts without a session leaves the key of a sign-in in another tab", async () => {
   const context = await browser.newContext();
   const page = await tab(context);

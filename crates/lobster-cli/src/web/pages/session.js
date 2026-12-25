@@ -589,19 +589,16 @@ async function enter(name, password) {
   return answer.name;
 }
 
-/** Throws when the browser does not have the new session `named` any more. This comes before the page stores
- * its key again, because the place can have the key of another person now. */
+/** Throws unless the server says that the browser still has the new session `named`. This comes before the page
+ * stores its key again, because the place can have the key of another person now. */
 async function checkNew(named, session) {
   inDoubt = false;
   let answer;
   try {
     answer = await readNamed("/api/challenge", {}, "challenge", undefined, session);
   } catch (error) {
-    if (session.aborted) throw error;
-    if (error.status === 401) throw new Failure(401, { error: { message: "Your session ended. Sign in again." } });
-    // Without an answer, the next request of the page decides. It also names the session.
-    if (isLost || error.status === undefined) throw error;
-    return;
+    if (session.aborted || error.status !== 401) throw error;
+    throw new Failure(401, { error: { message: "Your session ended. Sign in again." } });
   }
   if (answer.session === named) return;
   stopSession(true);
