@@ -35,10 +35,10 @@ app.
 
 Leave this part out if you did not use `lobster restore --replace`. First stop all writes, as in step 1.
 
-**Did a person or a program write to the database after the restore,** or did a scheduled action run? Then both files
-can have newer data. The steps below cannot join them: a new record in one file can have the same id as another record
-in the other file, and the import of step 6 would replace it. Do not delete either file, and do not go on. Do the same
-when you are not sure.
+**Did a person or a program write to the database after the restore,** or did a scheduled action run? A purge,
+`lobster history --keep none`, `lobster upgrade` and a backup do not count. Then both files can have newer data. The
+steps below cannot join them: a new record in one file can have the same id as another record in the other file, and
+the import of step 6 would replace it. Do not delete either file, and do not go on. Do the same when you are not sure.
 
 If nothing wrote to it, the restored file is the new database of these steps. Give it that name first:
 
@@ -66,7 +66,8 @@ lobster check restored.lobster
 ```
 
 If not, stop and delete nothing. If yes, do all steps below, but leave out step 3, because you have the new database
-already. Nobody has tried this way in a trial.
+already. If you purged the record before, step 5 can say that there is no such record. Then go on with step 6. Nobody
+has tried this way in a trial.
 
 ## 1. Stop all writes
 
@@ -574,7 +575,7 @@ the end of step 9 again.
 Then delete these in each place where you keep them:
 
 - the damaged file `shop-damaged.lobster` and each copy of it, also copies that you made for this work
-- all old backups that have the record, also `shop-copy.lobster`, the backup that you restored from in step 3
+- all old backups that have the record, also `shop-copy.lobster`, the backup that you restored from
 - each backup of the new database from before its last upgrade, such as `shop-new-1.lobster`
 - the exports, also the ones that you changed, the saved attached files, and the texts from steps 2 and 4
 - the files of the comparison in step 6, `notes.json`, `numbers.json` and `new-ids.csv`
