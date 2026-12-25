@@ -104,7 +104,8 @@ only download all other files, and also:
 - pictures with more than 50,000,000 pixels, or with a side above 16,384 pixels.
 
 The browser reads the picture, so keep your browser up to date. The preview goes away when you close the record, leave the tab
-or sign out.
+or sign out. When a file has arrived, the page first asks the server if your session is still good. If you leave the tab before that,
+start the preview or the download again.
 
 **A photo can contain the place where it was made.** Before an upload, the page looks for a place in the EXIF and XMP data
 of JPEG, PNG and WebP files, and warns you when it finds one. It does not remove the place, and it does not look at other data or
@@ -223,7 +224,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,owners,records,edit,files,pictures,place,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,owners,records,edit,files,pictures,late-files,place,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

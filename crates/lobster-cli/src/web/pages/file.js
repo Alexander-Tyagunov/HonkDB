@@ -3,7 +3,7 @@
 // The page never believes the name or the type of a file. The server finds out from the bytes if it is a
 // picture, and the page shows it only in an image element, with a type from its own list.
 
-import { call } from "./session.js";
+import { call, whenConfirmed } from "./session.js";
 import { download } from "./export.js";
 import { PLACE_TEXTS, placeIn } from "./place.js";
 import { button, isRefused, make, makeProblem, MAYBE_SAVED, Save, separated, showError } from "./ui.js";
@@ -137,8 +137,11 @@ export class FileField {
       // An answer that comes too late makes no address and no picture.
       signal.throwIfAborted();
       this.requests.check();
-      if (form === "picture") this.#show(content);
-      else download(new Blob([content], { type: NEUTRAL }), cleanName(this.value.name));
+      // A cover ends `signal`, so the file never waits behind one.
+      await whenConfirmed(() => {
+        if (form === "picture") this.#show(content);
+        else download(new Blob([content], { type: NEUTRAL }), cleanName(this.value.name));
+      }, signal);
       this.status.textContent = "";
     } catch (error) {
       if (signal.aborted || this.requests.signal.aborted) return;
