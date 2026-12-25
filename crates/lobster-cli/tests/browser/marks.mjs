@@ -342,6 +342,70 @@ test("no window and no screen leaves a name after a sign-out in another tab", as
   }
 });
 
+/** A page with the records of a collection. */
+async function list(collection) {
+  const page = await open(app, await browser.newContext());
+  await page.send("Page.bringToFront");
+  await page.signIn("anna");
+  await page.wait(ROW);
+  await page.click(`[data-collection="${collection}"]`);
+  await page.wait(`[aria-label="Records of ${collection}"] ${ROW}`);
+  return page;
+}
+
+test("a drawing of the table that waits at the end of a session does not run", async () => {
+  // The table reads each time with a pattern.
+  const times = Array.from({ length: 100 }, (_, i) => new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString());
+  const maker = await list("orders");
+  await maker.run(async (times) => {
+    const { call } = await import("/session.js");
+    await call("/api/write", { changes: [{ op: "create_collection", collection: "visits", fields: [{ name: "at", type: "timestamp" }] }] });
+    await call("/api/write", { changes: times.map((at) => ({ op: "insert", collection: "visits", record: { at } })) });
+  }, times);
+  const page = await list("visits");
+  // `RegExp.input` is the last text that a pattern of the page fitted.
+  const [before, after] = await page.run(async () => {
+    const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const grid = document.querySelector(".grid");
+    grid.scrollTop = 1000;
+    await frames();
+    const before = RegExp.input;
+    grid.scrollTop = 2000;
+    grid.dispatchEvent(new Event("scroll"));
+    dispatchEvent(new CustomEvent("lobster-other-tab", { detail: "left" }));
+    await frames();
+    return [before, RegExp.input];
+  });
+  assert.match(before, /^2026-01-01T/);
+  assert.equal(after, "");
+});
+
+test("the input of a link does not look at its text after the end of a session", async () => {
+  const page = await list("orders");
+  await page.click("#add");
+  await page.wait("#field-customer");
+  const look = (isEnd) => page.run(async (isEnd) => {
+    const input = document.querySelector("#field-customer");
+    input.value = "4711";
+    input.dispatchEvent(new Event("input"));
+    if (isEnd) dispatchEvent(new CustomEvent("lobster-other-tab", { detail: "left" }));
+    // Only the steps that need no new task run here.
+    for (let i = 0; i < 50; i++) await null;
+    return RegExp.input;
+  }, isEnd);
+  // The first look can wait for the server.
+  await until(async () => (await look(false)) === "4711", "the text of the link");
+  assert.equal(await look(true), "");
+});
+
+test("the page of the sign-in does not quote an answer that it cannot read", async () => {
+  const page = await open(app, await browser.newContext());
+  await answer(page, "/api/me", 200, `{"name": ${PLACE}`);
+  await page.signIn("anna");
+  await until(async () => (await page.text("#error")) === "This page had an error. Try again.", "the message");
+  await hasNoMark(page, "a broken answer");
+});
+
 test("a text of the database server is not on the page of the sign-in", async () => {
   const page = await open(app, await browser.newContext());
   const body = JSON.stringify({ error: { code: "forbidden", message: `no right to ${PLACE}`, hint: VALUE } });

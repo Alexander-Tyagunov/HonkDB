@@ -297,6 +297,8 @@ export class Records {
     this.shown = null;
     this.#turn++;
     this.#rows?.stop();
+    this.#rows = null;
+    this.grid.stop();
   }
 }
 
