@@ -6,7 +6,8 @@ mod common;
 
 use common::TestDb;
 use lobster_core::{
-    Field, History, QueryOptions, RecordChange, Replace, Result, State, Type, Value, Writer,
+    Error, ErrorCode, Field, History, QueryOptions, RecordChange, Replace, Result, State, Type,
+    Value, Writer,
 };
 use serde_json::{Value as Json, json};
 
@@ -40,9 +41,9 @@ fn bills(name: &str) -> TestDb {
 }
 
 fn undo(test: &TestDb, number: u64) -> std::result::Result<Vec<(String, u64)>, String> {
-    let result = test.db.change(move |w| w.undo(number)).map_err(|error| error.to_string());
+    let result = test.db.change(move |w| w.undo(number));
     test.db.check().unwrap();
-    result
+    result.map(|undone| undone.records).map_err(|error| error.to_string())
 }
 
 fn text(state: &State) -> String {
@@ -139,6 +140,29 @@ fn an_undo_follows_the_rules() {
     let error = undo(&test, 3).unwrap_err();
     assert!(error.contains("have the same 'code'"), "{error}");
     assert_eq!(test.rows("bills | select code"), r#"[["z"],["b"],["a"]]"#);
+}
+
+/// A write that fits can need more memory for its undo, so the error must tell another way.
+#[test]
+fn an_undo_over_the_limit_saves_nothing_and_tells_what_to_do() {
+    let test = bills("undo-limit");
+    let error = test
+        .db
+        .change(|w| {
+            w.limit_memory(4 << 10);
+            w.undo(2)
+        })
+        .unwrap_err();
+    let Error::Input(error) = error else { panic!("{error}") };
+    assert_eq!(error.code, ErrorCode::WriteTooLarge);
+    let hint = error.hint.unwrap();
+    for part in ["fewer changes", "stop the server", "lobster schema apply", "lobster undo DB"] {
+        assert!(hint.contains(part), "{part}: {hint}");
+    }
+    assert_eq!(test.rows("bills | select id"), "[[1],[2]]");
+    // The command of the owner has no limit.
+    assert_eq!(undo(&test, 2).unwrap().len(), 2);
+    assert_eq!(test.rows("bills"), "[]");
 }
 
 #[test]

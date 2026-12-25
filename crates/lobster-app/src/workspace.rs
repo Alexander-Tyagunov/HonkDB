@@ -121,7 +121,7 @@ impl Workspace {
             }
             Action::Export(query) => self.export = Some(ExportView::new(query)),
             // The app handles these.
-            Action::Changed(_) | Action::Close | Action::Upgrade => {}
+            Action::Changed(_) | Action::Purged(_) | Action::Close | Action::Upgrade => {}
         }
     }
 

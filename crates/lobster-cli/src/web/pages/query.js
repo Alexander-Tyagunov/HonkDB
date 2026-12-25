@@ -1,12 +1,13 @@
 // Ask a query: an editor, the result, and how the database found it.
 
 import { call } from "./session.js";
-import { button, make, plural, separated, showError } from "./ui.js";
+import { button, make, plural, separated, shortened, showError } from "./ui.js";
 import { Grid } from "./grid.js";
 import { FixedRows } from "./rows.js";
 import { askExport } from "./export.js";
 import { columnsOf, isNumber, show } from "./schema.js";
 import { Suggestions } from "./suggest.js";
+import { askPattern } from "./pattern.js";
 
 /** A person cannot read more, and each row needs memory in the tab. */
 const MAX_ROWS = 10_000;
@@ -30,8 +31,10 @@ function replaced(text, start, end, word) {
 
 export class Query {
   #request = null;
+  #isStopped = false;
 
-  constructor(schema) {
+  /** `go.changed()` reads the collections again after a new rule. */
+  constructor(schema, go) {
     this.schema = schema;
     this.input = make("textarea", { id: "query", rows: 4, spellcheck: false, autocomplete: "off" });
     this.input.setAttribute("aria-label", "Query");
@@ -55,10 +58,12 @@ export class Query {
       const query = this.input.value.trim();
       if (query) askExport(query, query.match(/^[\p{L}\p{N}_]+/u)?.[0] ?? "result");
     });
+    const pattern = button({ name: "braces", text: "Test a pattern", id: "test-pattern", title: "Explains a pattern for texts and tries it on your records." },
+      () => askPattern(this.schema, { done: () => go.changed() }));
     this.element = make("section", { className: "records" },
       make("p", { className: "note", textContent: "Reads your data and never changes it." }),
       make("div", { className: "editor" }, this.input, this.suggestions.element),
-      make("div", { className: "filter" }, run, save, this.status), this.error, this.examples, this.grid.element);
+      make("div", { className: "filter" }, run, save, pattern, this.status), this.error, this.examples, this.grid.element);
   }
 
   async load() {
@@ -74,6 +79,8 @@ export class Query {
 
   /** Puts a query in the editor and runs it. */
   set(text) {
+    // The examples can come after the end of the screen, and a query for this screen comes after them.
+    if (this.#isStopped) return;
     this.input.value = text;
     return this.run();
   }
@@ -104,9 +111,9 @@ export class Query {
     }
   }
 
-  /** What a person needs to come back to this screen. */
+  /** What a person needs to come back to this screen. The text of the query can have data, so it is not here. */
   get place() {
-    return { screen: "query", text: this.input.value };
+    return { screen: "query" };
   }
 
   /** A token with a role of the database does not get the plan. */
@@ -122,10 +129,15 @@ export class Query {
     const word = error.hint?.match(/^did you mean '(.+)'\?$/)?.[1];
     if (!word || error.start === undefined || error.end === undefined) return;
     const text = replaced(query, error.start, error.end, word);
-    this.error.append(button({ text: `Use ${word}`, look: "quiet" }, () => this.set(text)));
+    this.error.append(button({ text: `Use ${shortened(word)}`, look: "quiet" }, () => this.set(text)));
   }
 
   stop() {
+    this.#isStopped = true;
     this.#request?.abort();
+    this.grid.stop();
+    this.suggestions.stop();
+    // A query can contain a value of a record.
+    this.input.value = "";
   }
 }

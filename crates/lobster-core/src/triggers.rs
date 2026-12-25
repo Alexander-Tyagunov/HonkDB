@@ -108,6 +108,18 @@ impl Triggers {
     pub(crate) fn is_running(&self) -> bool {
         !self.running.is_empty()
     }
+
+    /// Gives a collection its new name in the runs until now.
+    pub(crate) fn rename(&mut self, collection: &str, to: &str) {
+        for run in &mut self.runs {
+            if run.collection.as_deref() == Some(collection) {
+                run.collection = Some(to.to_owned());
+            }
+            if let Some(ids) = run.changed.remove(collection) {
+                run.changed.insert(to.to_owned(), ids);
+            }
+        }
+    }
 }
 
 impl Catalog {

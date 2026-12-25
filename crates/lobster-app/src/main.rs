@@ -11,6 +11,7 @@ mod export;
 mod grid;
 mod history;
 mod import;
+mod import_fields;
 mod import_tab;
 mod indexes;
 mod insights;

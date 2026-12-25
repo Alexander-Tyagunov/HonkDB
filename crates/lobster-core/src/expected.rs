@@ -86,8 +86,7 @@ impl Writer<'_> {
     }
 
     /// Fails when the client cannot write to a collection, or cannot compare these fields. It has the
-    /// errors of a new write, but it does not look for a record: the first try of a write can have
-    /// deleted it.
+    /// errors of a write, but it does not look for a record.
     pub fn check_right(
         &self,
         collection: &str,

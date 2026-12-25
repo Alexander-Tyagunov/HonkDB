@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
 use super::api::{App, From, broken, defect, no_server, not_valid, object};
@@ -31,6 +32,7 @@ use super::route::{Reply, Step};
 use super::sizes::Sizes;
 use super::upload::{unnamed_file, with_hint};
 use super::upstream::{Answer, Call, Opened};
+use super::wanted::Gone;
 use crate::names;
 
 /// A preview has its own limits, and they are smaller.
@@ -77,11 +79,38 @@ struct Ready {
     file: Option<String>,
 }
 
+/// What the file process gave.
+enum Done {
+    /// The answer for the page.
+    Answer(Reply),
+    /// The changes for a save. They hold their place in the memory.
+    Changes(Ready, Sizes, OwnedSemaphorePermit),
+}
+
 /// The fields with files, by the name of the collection.
 type FileFields = HashMap<String, Vec<String>>;
 
 impl App {
-    pub async fn import(&self, from: &From, job: Job, file: File) -> Step<Reply> {
+    /// A look and a check stop when nobody wants the result any more, and so does a save before its first
+    /// write. After that, the save goes on to its end: nobody could say what a half of it saved.
+    pub async fn import(&self, from: &From, job: Job, file: File, gone: Gone) -> Step<Reply> {
+        let is_save = job.act == Act::Save;
+        let work = async {
+            match self.read(from, job, file).await? {
+                Done::Changes(ready, sizes, _held) if !is_save => {
+                    self.save(from, ready, &sizes, true).await.map(Done::Answer)
+                }
+                done => Ok(done),
+            }
+        };
+        match self.while_wanted(&from.signed, gone, work).await? {
+            Done::Answer(reply) => Ok(reply),
+            Done::Changes(ready, sizes, _held) => self.save(from, ready, &sizes, false).await,
+        }
+    }
+
+    /// Lets the file process read an upload.
+    async fn read(&self, from: &From, job: Job, file: File) -> Step<Done> {
         let Job { act, name, extension, recipe } = job;
         let schema: Schema = self.ask(Call::Schema, from, b"").await?;
         let read = |recipe: &str| {
@@ -127,19 +156,20 @@ impl App {
         });
         let file = file.await?;
         // The output can be in the memory two times: as the lines, and as the request.
-        let _held = self.memory.answer(most).await.ok_or_else(Reply::busy)?;
+        let held = self.memory.answer(most).await.ok_or_else(Reply::busy)?;
         let output = self.files.read(file, most).await?;
         let Some(sizes) = sizes else {
             let is_json = serde_json::from_slice::<serde::de::IgnoredAny>(&output).is_ok();
             return if is_json {
-                Ok(Reply::new(StatusCode::OK, "application/json", output))
+                Ok(Done::Answer(Reply::new(StatusCode::OK, "application/json", output)))
             } else {
                 Err(broken("the file process wrote no JSON"))
             };
         };
         let ready = blocking(move || Ok(Ready::read(output, &into, &is_known, &files)));
         let ready = ready.await?.map_err(|error| defect(&error))?;
-        // An empty cell would remove the file, and nobody compares it with the one that is there.
+        // An empty cell would remove the file, and nobody compares it with the one that is there. A check
+        // and a save both get their changes from here, so neither can pass this rule.
         if let Some(field) = &ready.file {
             let message = format!("An import cannot change the files in '{field}' of old records.");
             return Err(with_hint(
@@ -147,7 +177,7 @@ impl App {
                 "Leave this column out, and change the files one by one.",
             ));
         }
-        self.save(from, ready, &sizes, act == Act::Check).await
+        Ok(Done::Changes(ready, sizes, held))
     }
 
     /// Sends the changes. With `is_dry`, the server only checks them.
@@ -158,20 +188,23 @@ impl App {
         // Each change of the schema has fewer values than bytes.
         let (bytes, values) = (lines.len() + schema_text.len(), values + schema_text.len() / 4);
         let changes = lines.iter().filter(|byte| **byte == b'\n').count();
+        let has_index = schema.iter().any(|change| change["op"] == "create_index");
         if sizes.is_one_write(bytes, values, changes) {
             // All of it is one transaction.
             let records = String::from_utf8(lines).map_err(|error| defect(&error.into()))?;
             let records = records.trim_end().replace('\n', ",");
             let comma = if schema_text.is_empty() || records.is_empty() { "" } else { "," };
             let body = write_body(is_dry, &format!("{schema_text}{comma}{records}"));
-            let result = self.ask::<Json>(Call::Write, from, body.as_bytes()).await;
-            let result = result.map_err(divide)?;
+            let result = self.ask::<Json>(Call::Write { is_dry }, from, body.as_bytes()).await;
+            let result = result.map_err(|reply| too_much_work(reply, has_index && changes == 0))?;
             answer["change"] = result["change"].clone();
             return Ok(Reply::json(&answer));
         }
         if !schema.is_empty() {
             let body = write_body(is_dry, &schema_text);
-            self.ask::<Json>(Call::Write, from, body.as_bytes()).await.map_err(divide)?;
+            // This request has no records. A new collection is little work, so the index is the reason.
+            let result = self.ask::<Json>(Call::Write { is_dry }, from, body.as_bytes()).await;
+            result.map_err(|reply| too_much_work(reply, has_index))?;
             if is_dry {
                 // The server cannot check records for a collection that it does not have yet.
                 answer["is_complete"] = false.into();
@@ -182,9 +215,11 @@ impl App {
         body.push(b'\n');
         body.extend_from_slice(&lines);
         drop(lines);
-        let result = self.ask::<Json>(Call::Load, from, &body).await.map_err(divide);
-        let result =
-            result.map_err(|reply| if schema.is_empty() { reply } else { half(&reply) })?;
+        let result = self.ask::<Json>(Call::Load { is_dry }, from, &body).await;
+        let result = result.map_err(|reply| {
+            let reply = too_much_work(reply, false);
+            if schema.is_empty() { reply } else { half(&reply) }
+        })?;
         answer["change"] = result["change"].clone();
         Ok(Reply::json(&answer))
     }
@@ -296,8 +331,12 @@ impl App {
         }
     }
 
-    /// Writes all rows of a query as a file for the browser.
-    pub async fn export(&self, from: &From, body: &[u8]) -> Step<Reply> {
+    /// Writes all rows of a query as a file for the browser, as long as somebody wants it.
+    pub async fn export(&self, from: &From, body: &[u8], gone: Gone) -> Step<Reply> {
+        self.while_wanted(&from.signed, gone, self.write_file(from, body)).await
+    }
+
+    async fn write_file(&self, from: &From, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -336,7 +375,7 @@ impl App {
         let job = WriteJob { kind, name, steps, zone: schema.zone };
         let job = serde_json::to_string(&job).map_err(|error| defect(&error.into()))?;
         let mut running = self.files.start(Work::Write, Stdio::piped(), output.into()).await?;
-        let input = running.child.stdin.take();
+        let input = running.input.take();
         let mut input = input.ok_or_else(|| broken("the file process has no input"))?;
         send(&mut input, format!("{job}\n").as_bytes(), lines).await?;
         // The process sees the end of its input only when nobody has it any more.
@@ -353,7 +392,8 @@ impl App {
         })
         .await?;
         let reply = Reply::new(StatusCode::OK, "application/octet-stream", "");
-        Ok(Reply { file: Some(Box::new(Download { file, size, turn })), ..reply })
+        let end = from.signed.end.clone();
+        Ok(Reply { file: Some(Box::new(Download { file, size, turn, end })), ..reply })
     }
 }
 
@@ -400,11 +440,18 @@ fn write_body(is_dry: bool, changes: &str) -> String {
     format!(r#"{{"dry_run":{is_dry},"reason":"{REASON}","changes":[{changes}]}}"#)
 }
 
-/// The hint of the server for too much work is about requests, and a person has a file.
-fn divide(reply: Reply) -> Reply {
+/// The hint of the server for too much work is about requests, and a person has a file. A smaller file
+/// does not help when only the index is too much work.
+fn too_much_work(reply: Reply, is_index: bool) -> Reply {
     match serde_json::from_slice::<Json>(&reply.body) {
         Ok(mut body) if body["error"]["code"] == "write_too_large" => {
-            body["error"]["hint"] = "Divide the file into smaller ones.".into();
+            let hint = if is_index {
+                "This index is too much work for the running server. Ask the person who runs the \
+                 server to stop it and create the index with the `lobster` command."
+            } else {
+                "Divide the file into smaller ones."
+            };
+            body["error"]["hint"] = hint.into();
             Reply { body: body.to_string().into(), ..reply }
         }
         _ => reply,
@@ -477,6 +524,7 @@ impl Ready {
         for change in &schema {
             let name = change["collection"].as_str().unwrap_or_default();
             let is_good = into.contains(name)
+                && change.get("reuse_names").is_none()
                 && match change["op"].as_str() {
                     Some("create_collection") => !known.contains(name),
                     Some("create_index") => known.contains(name),
@@ -557,6 +605,23 @@ mod tests {
         }
     }
 
+    /// WEB-21
+    #[test]
+    fn the_file_process_cannot_use_an_old_name_again() {
+        let read = |more: &str| {
+            let start = r#""op":"create_collection","collection":"bills","fields":[]"#;
+            let change = format!("{{{start}{more}}}");
+            let end = END.replace("[],\"inserted\":1", &format!("[{change}],\"inserted\":0"));
+            let into = HashSet::from(["bills".to_owned()]);
+            let text = format!("{end}\n").into_bytes();
+            Ready::read(text, &into, &HashSet::new(), &HashMap::new())
+        };
+        assert_eq!(read("").unwrap().summary["new"], json!(["bills"]));
+        for names in [r#"["bills"]"#, "[]", "null"] {
+            assert!(read(&format!(r#","reuse_names":{names}"#)).is_err(), "{names}");
+        }
+    }
+
     /// WEB-24
     #[test]
     fn an_import_finds_the_files_that_it_would_change() {
@@ -609,6 +674,30 @@ mod tests {
             assert!(text.contains(expected), "{status}: {text}");
             assert_eq!(body["error"]["code"], "half_saved");
             assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "the page would send it again");
+        }
+    }
+
+    #[test]
+    fn too_much_work_for_an_index_has_a_hint_of_its_own() {
+        let reply = |code: &str| {
+            let body = json!({ "error": { "code": code, "message": "Too much.", "hint": "Old." } });
+            Reply::new(StatusCode::UNPROCESSABLE_ENTITY, "application/json", body.to_string())
+        };
+        for (code, is_index, expected) in [
+            ("write_too_large", false, "Divide the file into smaller ones."),
+            (
+                "write_too_large",
+                true,
+                "This index is too much work for the running server. Ask the person who runs the \
+                 server to stop it and create the index with the `lobster` command.",
+            ),
+            ("invalid_value", true, "Old."),
+        ] {
+            let answer = too_much_work(reply(code), is_index);
+            assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+            let body: Json = serde_json::from_slice(&answer.body).unwrap();
+            assert_eq!(body["error"]["hint"], expected, "{code} {is_index}");
+            assert_eq!(body["error"]["message"], "Too much.");
         }
     }
 

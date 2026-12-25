@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use lobster_core::{Catalog, Database, ID, InputError, QueryOptions, Type, Value};
+use lobster_core::{Catalog, ID, InputError, QueryOptions, Snapshot, Type, Value};
 use serde_json::Value as Json;
 
 use crate::error::Result;
@@ -15,10 +15,9 @@ use crate::steps::Otherwise;
 pub(crate) struct Keys(HashMap<(String, String), HashMap<u64, String>>);
 
 impl Keys {
-    /// Reads the records that are in the database already. The caller must hold the writer, so
-    /// that no other write comes between.
-    pub fn read(db: &Database, recipe: &Recipe) -> Result<Self> {
-        let snapshot = db.read()?;
+    /// Reads the records that are in the database already. The caller must hold the writer since before
+    /// the snapshot, so that no other write comes between.
+    pub fn read(snapshot: &Snapshot, recipe: &Recipe) -> Result<Self> {
         let mut keys = HashMap::new();
         for (collection, field) in recipe.key_names() {
             let mut texts = HashMap::new();

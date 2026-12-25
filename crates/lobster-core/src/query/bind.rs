@@ -4,6 +4,7 @@ use super::action::Event;
 use super::ast::{self, BinaryOp, ExprKind, Literal, Name, Span};
 use super::expr::{Expr, Hop};
 use super::functions::{self, Step, move_date};
+use super::names::{Place, Use};
 use super::parser::no_pattern;
 use super::past::{self, Moment};
 use super::types::{fold, is_number, is_text, type_of, unify};
@@ -104,6 +105,15 @@ pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query, zone: Zone) -> 
     Ok(Bound { source, linked, reverse, moment, stages, columns })
 }
 
+/// What the type check does with a pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Patterns {
+    Build,
+    /// Only for the names in a rule. The expressions do not work, and each pattern is a part of the
+    /// syntax tree. To build it needs much time, and a rename reads all rules.
+    Skip,
+}
+
 /// An expression and its type. The type of the literal `null` is `None`.
 pub(super) type Typed = (Expr, Option<Type>);
 
@@ -128,6 +138,9 @@ pub(super) struct Binder<'c> {
     pub(super) expanded: usize,
     /// The number of patterns until now, also in computed fields.
     pub(super) patterns: usize,
+    pub(super) for_patterns: Patterns,
+    /// The names of collections and of fields of records, in the order of their check.
+    pub(super) uses: Vec<Use>,
 }
 
 impl<'c> Binder<'c> {
@@ -148,7 +161,13 @@ impl<'c> Binder<'c> {
             event: None,
             expanded: 0,
             patterns: 0,
+            for_patterns: Patterns::Build,
+            uses: Vec::new(),
         }
+    }
+
+    pub(super) fn note(&mut self, name: &Name, place: Place) {
+        self.uses.push(Use { span: name.span.clone(), place });
     }
 
     /// The names in an action. Without a `target`, a name is a field of the event.
@@ -173,6 +192,8 @@ impl<'c> Binder<'c> {
                 event,
                 expanded: 0,
                 patterns: 0,
+                for_patterns: Patterns::Build,
+                uses: Vec::new(),
             },
         }
     }
@@ -385,6 +406,9 @@ impl<'c> Binder<'c> {
         let ExprKind::Literal(literal) = &right.kind else { return Err(no_pattern(at)) };
         let Value::Str(text) = &literal.value else { return Err(no_pattern(at)) };
         self.count_patterns(1).map_err(|error| error.at(at.clone()))?;
+        if self.for_patterns == Patterns::Skip {
+            return Ok((Expr::Const(Value::Null), Some(Type::Bool)));
+        }
         let pattern = literal.pattern(text).map_err(|error| {
             // A place in the pattern is a place in the query when the quotes are the only difference.
             let is_same = at.len() == text.len() + 2;
@@ -399,14 +423,21 @@ impl<'c> Binder<'c> {
 
     /// Resolves a path. A column name can contain dots, so the longest match wins.
     fn path(&mut self, path: &[Name]) -> Result<Typed> {
-        if let Some(event) = &self.event {
+        if let Some(event) = self.event {
             match path {
                 [state, path @ ..]
                     if !path.is_empty() && matches!(state.text.as_str(), "old" | "new") =>
                 {
-                    return event.value(Some(state), path);
+                    let typed = event.value(Some(state), path)?;
+                    self.note(state, Place::State { is_old: state.text == "old" });
+                    self.note(&path[0], Place::of_field(event.source, &path[0].text)?);
+                    return Ok(typed);
                 }
-                _ if self.source.is_none() => return event.value(None, path),
+                _ if self.source.is_none() => {
+                    let typed = event.value(None, path)?;
+                    self.note(&path[0], Place::of_field(event.source, &path[0].text)?);
+                    return Ok(typed);
+                }
                 _ => {}
             }
         }
@@ -417,6 +448,14 @@ impl<'c> Binder<'c> {
         let Some((column, used)) = found else {
             return self.computed(path);
         };
+        if let Some(source) = self.source {
+            // Column 0 is the id. The name of a field has no dot, so it is the first part.
+            let place = match column.checked_sub(1) {
+                None => Place::Id(source.number),
+                Some(f) => Place::Field(source.number, f),
+            };
+            self.note(&path[0], place);
+        }
         let mut ty = self.scope[column].ty.clone();
         let mut hops = Vec::new();
         for (previous, name) in path[used - 1..].iter().zip(&path[used..]) {
@@ -427,12 +466,18 @@ impl<'c> Binder<'c> {
                     .at(name.span.clone()));
             };
             if name.text == ID {
-                // The link value is the id, so no read is necessary.
+                // The link value is the id, so no read is necessary. A client with a role can use it
+                // also when it cannot see the target.
+                let target = self.catalog.collections.iter().find(|c| c.name == *target);
+                if let Some(number) = target.map(|target| target.number) {
+                    self.note(name, Place::Id(number));
+                }
                 ty = Type::Int;
                 continue;
             }
             let target = self.catalog.collection(target)?;
             let field = target.field(&name.text).map_err(|e| e.at(name.span.clone()))?;
+            self.note(name, Place::Field(target.number, field));
             let tree =
                 self.linked.iter().position(|c| c.name == target.name).unwrap_or_else(|| {
                     self.linked.push(target);
@@ -553,6 +598,10 @@ impl<'c> Binder<'c> {
                     .at(span.clone()));
             }
         };
+        self.note(from, Place::LinkFrom(collection.number, field));
+        if let Some(name) = path.get(1) {
+            self.note(name, Place::Field(collection.number, field));
+        }
         let same = |r: &(&Collection, usize)| r.0.number == collection.number && r.1 == field;
         let position = self.reverse.iter().position(same).unwrap_or_else(|| {
             self.reverse.push((collection, field));

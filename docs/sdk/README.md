@@ -3,7 +3,8 @@
 No SDK has a release yet. The languages are Java, Python, JavaScript with TypeScript, Go and Rust.
 
 These documents have one short page for each language. The detailed documents, with all examples, come with each SDK, so
-that they always fit its version. Two short pages are written: [Go](go.md) and [Java](java.md).
+that they always fit its version. The short pages are [Go](go.md), [Java](java.md), [Python](python.md),
+[JavaScript and TypeScript](javascript.md) and [Rust](rust.md).
 
 ## The short page here
 
@@ -37,8 +38,9 @@ The [API contract](../api/README.md) says what an SDK must do, and the SDK rules
 8. **A write.** Insert, update and delete in one call, which saves all of it or nothing. Also show a test run, which
    saves nothing. Put a warning before an example that changes or deletes records.
 9. **A write without an answer.** It can be saved or not. Show how the program finds out before it sends the write
-   again. The SDK does not repeat a write.
-10. **Errors.** Name each kind, and say if a write can be saved after it. Say which part of an error can have data of
+   again. By default, the SDK does not repeat a write.
+10. **Errors.** Name each kind, and say if a write can be saved after it. The code `saved_answer_unavailable` means "saved,
+    answer unavailable", and an SDK never reports it as "not saved". Say which part of an error can have data of
     the server, so that nobody writes it to a log.
 11. **What other tools can see.** Say what a log, an error tool or a monitoring tool can show of the token and the
     data.

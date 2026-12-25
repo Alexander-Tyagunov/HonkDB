@@ -24,6 +24,8 @@ client, write the literal address, such as `127.0.0.1`.
 While the server runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the running
 requests first.
 
+Run the server as an ordinary user that owns only the database folder. As `root`, it starts with a warning.
+
 ### A socket and no port
 
 On Linux and macOS, the server can use a Unix socket:
@@ -110,6 +112,10 @@ Then use the name of the role when you make the token, for example `--role sales
 - Triggers and scheduled actions have the rights of the database, and not those of the client.
 - `lobster query shop.lobster 'orders' --role sales --user anna` shows what anna sees.
 - A changed role is valid for the next request. The app has the roles under Rules.
+- When the rule of a role does not work with the fields of the database, its clients get an error for each request, and the others work.
+  `lobster check` and the log at the start of the server name the role.
+- `lobster token add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
+  there. While a server has the file open, or when the file is encrypted, it cannot look, and says so. The server refuses the token until the role exists and works.
 
 [SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
 
@@ -285,7 +291,11 @@ too. [LobsterQuery](lobsterquery.md#earlier-data) has the rules.
 
 `{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
 Send it with `dry_run` first to see them. An undo follows all rules, and you can undo it too. It fails
-when a later change touched one of the records, or when the change also changed the schema.
+when a later change touched one of the records. The schema always stays as it is, see
+[Change a collection](fields.md#change-a-collection).
+
+An undo can need more memory than the write that it takes back. When the server answers `write_too_large`, nothing was saved. Then
+stop the server and run `lobster undo shop.lobster 1841`, which does not have this limit. [Limits](limits.md#a-large-undo) has an example.
 
 Only a token with the role `admin`, or the owner of the file, can remove a part of the history:
 
@@ -302,8 +312,14 @@ them and keeps the earlier file as `.before-repair`, which only its owner can re
 Then write the removed rules again: until then, no write is tested by a removed check, and a token with
 a removed role does not work.
 
-A purge does not change your backups. Free pages of the file can also have the values until
-`lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
+A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes
+a new one. The upgrade keeps the earlier file as `.before-upgrade`. These old files still have the data. Do not delete
+them until somebody has checked the new file, and it has a new backup without damage. But keep a damaged file, also one
+that is now `.before-restore`, while newer data can be only in it. Other records can also have a copy of the value, for
+example from a trigger. [After a purge or a deleted history](after-purge.md) has all steps in their order. The answer to
+`purge` and `remove_history` names them in `note`.
+[Step 7](erase.md#7-remove-what-came-back-and-copies-of-the-value) of the steps for a damaged file says how to find such
+copies. Begin there at the words "The erased value can also be in other records".
 
 
 ## Try a pattern

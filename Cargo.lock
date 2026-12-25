@@ -2311,6 +2311,7 @@ dependencies = [
  "hyper-util",
  "lobster-core",
  "lobster-import",
+ "lobster-store",
  "rcgen",
  "rmcp",
  "rustix 1.1.7",

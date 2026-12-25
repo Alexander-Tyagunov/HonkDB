@@ -17,8 +17,8 @@ use lobster_import::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
-use super::limits::limit;
-use super::role_limits;
+use super::limits::{Stop, limit};
+use super::{role_limits, user};
 
 /// Smaller than for the own files of a person: several people can use the web server.
 pub const LIMITS: Limits =
@@ -34,6 +34,9 @@ const SHOWN_ROWS: usize = 30;
 const SHOWN_CHARS: usize = 200;
 /// The most bytes of cells in all previews of one answer.
 const SHOWN_BYTES: usize = 2 << 20;
+/// What a person can do about a column without a field.
+const NO_NEW_FIELDS: &str = "The web app cannot add fields. Drop the column, or ask the person who \
+                             runs the server to import the file with the command lobster import.";
 
 /// What the process does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -182,18 +185,21 @@ impl FieldPart {
     }
 }
 
-/// The process ends with this code when it has no limits. The file is not the reason.
-pub const NO_LIMITS: u8 = 70;
-
 /// Runs one job. An error goes to the standard error as one line of JSON.
 pub fn run(work: Work) -> ExitCode {
-    run_with(work, limit)
+    run_with(work, |work| {
+        user::check_process()?;
+        limit(work)
+    })
 }
 
-/// Without its limits, the process ends before it reads anything.
-pub fn run_with(work: Work, limit: impl FnOnce(Work) -> Result<()>) -> ExitCode {
-    if limit(work).is_err() {
-        return ExitCode::from(NO_LIMITS);
+/// With an error of `prepare`, the process ends before it reads anything.
+pub fn run_with(
+    work: Work,
+    prepare: impl FnOnce(Work) -> std::result::Result<(), Stop>,
+) -> ExitCode {
+    if let Err(stop) = prepare(work) {
+        return ExitCode::from(stop.code());
     }
     // The library for old Excel files can panic at a damaged one. The text of a panic is not JSON.
     std::panic::set_hook(Box::new(|_| {}));
@@ -355,8 +361,14 @@ fn preview(
         Some(recipe) => recipe,
         None => {
             let found = suggest(tabs, catalog)?;
-            let notes =
-                found.notes.iter().map(|note| json!({ "tab": note.tab, "text": note.text }));
+            let notes = found.notes.iter().map(|note| {
+                let text = match &note.problem {
+                    // The web app refuses the line that the text of the note gives.
+                    Some(problem) => format!("{problem} {NO_NEW_FIELDS}"),
+                    None => note.text.clone(),
+                };
+                json!({ "tab": note.tab, "text": text })
+            });
             answer["notes"] = notes.collect();
             let offers = found.offers.iter().map(|offer| {
                 json!({ "tab": offer.tab, "column": offer.column, "step": offer.step.to_string() })

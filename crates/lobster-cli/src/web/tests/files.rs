@@ -108,6 +108,15 @@ async fn a_recipe_that_adds_fields_is_refused_and_saves_nothing() {
         let fields: Vec<&str> = collections[0].fields.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(fields, ["name"]);
     }
+    // So the page must not tell the person to write the line.
+    let job = json!({ "act": "look", "name": "items", "extension": "csv", "recipe": null });
+    let look = web.post("/api/import", &anna.head(), &format!("{job}\n{file}")).await;
+    let notes = look.json()["notes"].to_string();
+    assert!(
+        notes.contains("items has no field 'color'. The web app cannot add fields."),
+        "{notes}"
+    );
+    assert!(notes.contains("lobster import") && !notes.contains("new fields"), "{notes}");
     // Without the line, the same file is good.
     let save = web.import(&anna, "save", Some("drop color\ninto items"), file).await;
     assert_eq!(save.status, 200, "{}", save.body);
@@ -459,47 +468,6 @@ fn the_file_process_starts_no_other_process() {
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success() && text.contains("refused"), "{work}: {text}");
     }
-}
-
-/// WEB-21: a process without its limits must not read a file.
-#[test]
-fn a_missing_limit_stops_the_file_process() {
-    use crate::web::files::{NO_LIMITS, Work, run_with};
-    use crate::web::limits::limit_with;
-    use rustix::io::Errno;
-    use rustix::process::Resource;
-
-    // Nothing here sets a real limit, so the other tests in this process continue.
-    let no_memory_limit = |resource, _| match resource {
-        Resource::As => Err(Errno::PERM),
-        _ => Ok(()),
-    };
-    for work in [Work::Read, Work::Write] {
-        assert!(limit_with(work, &no_memory_limit).is_err(), "the system refuses the limit");
-        assert!(limit_with(work, &|_, _| Err(Errno::PERM)).is_err(), "it refuses all limits");
-        let ignored = limit_with(work, &|_, _| Ok(())).unwrap_err().to_string();
-        assert!(ignored.contains("does not follow"), "{ignored}");
-        // The input of a test can stay open, so a process that reads it would not come back.
-        let code = run_with(work, |work| limit_with(work, &no_memory_limit));
-        assert_eq!(format!("{code:?}"), format!("{:?}", std::process::ExitCode::from(NO_LIMITS)));
-    }
-}
-
-/// WEB-21: the person hears that the server has a problem, and not that the file is bad.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_file_process_without_limits_saves_nothing() {
-    let dir = new_dir();
-    let program = dir.join("program");
-    let code = crate::web::files::NO_LIMITS;
-    fs::write(&program, format!("#!/bin/sh\nexit {code}\n")).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    let web = Web::start_with(program).await;
-    let anna = web.sign_in("anna").await;
-    for act in ["look", "check", "save"] {
-        let answer = web.import(&anna, act, Some("into items"), "name\na\n").await;
-        assert_eq!(answer.status, 500, "{act}: {}", answer.body);
-    }
-    assert_eq!(web.rows(&anna, "items").await, json!([]));
 }
 
 /// WEB-17, WEB-26: a file belongs to the person who asked, and the cookie alone gets none.

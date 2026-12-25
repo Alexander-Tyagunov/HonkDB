@@ -94,7 +94,8 @@ enum Command {
     },
     /// Show the rules of another version that this one refuses, or remove them
     ///
-    /// Only for a database that does not open because this version refuses one of its rules.
+    /// For a database that does not open because this version refuses one of its rules, and for roles
+    /// that do not work.
     Repair {
         db: PathBuf,
         /// Remove them. The earlier file is kept as DB.before-repair
@@ -132,9 +133,12 @@ enum Command {
     /// To hide records by a word in a text, use contains. In a pattern, write [\s\S]* and not .*,
     /// which stops at the end of a line.
     Role(owner::RoleArgs),
-    /// Add a field to a collection that exists
+    /// Add a field to a collection that exists, or give a field another name
     #[command(subcommand)]
     Field(field::Command),
+    /// Give a collection another name
+    #[command(subcommand)]
+    Collection(field::CollectionCommand),
     /// Change the schema of a database that is too large for a change through the server
     #[command(subcommand)]
     Schema(owner::SchemaCommand),
@@ -226,7 +230,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Import(args) => import::run(&args)?,
         Command::Export(args) => export::run(&args)?,
         Command::Describe { db } => {
-            write!(term::out(), "{}", describe::text(&open(&db)?.read()?)?)?;
+            write!(term::out(), "{}", describe::text(&open(&db)?.read()?, true)?)?;
         }
         Command::Check { db } => check(&db)?,
         Command::Backup { db, to } => backup::backup(&open(&db)?, &to)?,
@@ -259,6 +263,7 @@ fn run(command: Command) -> Result<ExitCode> {
             command.run(&db)?;
         }
         Command::Field(command) => command.run(open)?,
+        Command::Collection(command) => command.run(open)?,
         Command::Schema(command) => command.run(open)?,
         Command::History(command) => {
             let db = open(&command.db)?;
@@ -320,7 +325,8 @@ fn open_with_cache(path: &Path, cache: usize) -> Result<Database> {
 
 fn check(path: &Path) -> Result<()> {
     let start = Instant::now();
-    let report = open(path)?.check()?;
+    let db = open(path)?;
+    let report = db.check()?;
     term::line(format_args!(
         "no damage: {} records, {} index entries, {} pages in use and {} free, in {:.2} s",
         report.records,
@@ -329,6 +335,15 @@ fn check(path: &Path) -> Result<()> {
         report.free_pages,
         start.elapsed().as_secs_f64()
     ))?;
+    let broken = db.read()?.catalog().broken_roles();
+    for role in &broken {
+        term::line(format_args!("does not work: {}", role.reason))?;
+    }
+    if !broken.is_empty() {
+        term::line(format_args!(
+            "the clients of such a role get nothing. Correct or remove it with lobster role"
+        ))?;
+    }
     Ok(())
 }
 

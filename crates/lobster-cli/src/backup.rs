@@ -83,6 +83,12 @@ pub fn repair(db: &Path, remove: bool) -> Result<()> {
     for one in &refused {
         term::line(format_args!("{one}"))?;
         term::line(format_args!("  refused: {}", one.reason))?;
+        if let Some(why) = &one.lost_name {
+            term::line(format_args!(
+                "  its name does not go into the list of old names: {why}. Do not give the name to \
+                 another field"
+            ))?;
+        }
     }
     match copy {
         _ if refused.is_empty() => term::line(format_args!("there is nothing to repair")),

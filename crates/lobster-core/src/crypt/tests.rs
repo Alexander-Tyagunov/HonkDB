@@ -4,14 +4,18 @@ mod common;
 #[allow(dead_code, reason = "these tests do not need all of it")]
 #[path = "../../../lobster-store/tests/common/disk.rs"]
 mod disk;
+#[path = "../../../test_dir.rs"]
+mod test_dir;
 
 use std::collections::BTreeMap;
 
 use common::Rng;
 use disk::{Disk, Fault, Step, cut, write};
 use lobster_store::{Direction, Feature, Store};
+use test_dir::TestDir;
 
 use super::*;
+use crate::{Database, Field, QueryOptions, Type, Value};
 
 fn bytes(text: &str) -> Vec<u8> {
     let digit = |c: u8| char::from(c).to_digit(16).unwrap() as u8;
@@ -285,6 +289,72 @@ fn a_changed_or_moved_page_is_an_error() {
     }
     assert!(errors > pages, "only {errors} errors in {pages} pages");
     assert!(good.windows(4).all(|text| text != b"key "));
+}
+
+/// Reads all pages of a database that no program has open, without their encryption.
+fn has_text(path: &Path, secret: Option<&Secret>, text: &[u8]) -> bool {
+    let storage = open(Box::new(fs::File::open(path).unwrap()), secret).unwrap();
+    let mut bytes = vec![0; storage.size().unwrap() as usize];
+    storage.read_at(&mut bytes, 0).unwrap();
+    bytes.windows(text.len()).any(|part| part == text)
+}
+
+/// Removes texts in each way that the engine has. A new backup and an upgraded file have none of them.
+#[test]
+fn a_new_backup_has_no_removed_text() {
+    const MARK: &str = "<mark of a test>";
+    let secret = some_key();
+    for secret in [None, Some(&secret)] {
+        let dir = TestDir::new("removed-text");
+        let [path, copy] = ["a.lobster", "b.lobster"].map(|name| dir.join(name));
+        let db = Database::create_with_history_as(&path, secret).unwrap();
+        let ids = db
+            .change_alone(|writer| {
+                let fields = ["name", "note"].map(|name| Field::new(name, Type::String));
+                let [name, note] = fields;
+                writer.create_collection("items", vec![name.indexed(), note])?;
+                for n in 0..300 {
+                    let name = Value::Str(format!("item {n}").into());
+                    writer.insert("items", None, &[name, Value::Str("a note".into())])?;
+                }
+                // The last text needs pages of its own.
+                let texts = [MARK.to_owned(), MARK.to_owned(), MARK.to_owned(), MARK.repeat(600)];
+                let insert = |(n, note): (usize, String)| {
+                    let name = Value::Str(format!("removed {n} {MARK}").into());
+                    writer.insert("items", None, &[name, Value::Str(note.into())])
+                };
+                texts.into_iter().enumerate().map(insert).collect::<Result<Vec<_>>>()
+            })
+            .unwrap();
+        let backup = || {
+            db.backup(&copy).unwrap();
+            let opened = Database::open_as(&copy, secret, 1 << 20).unwrap();
+            opened.check().unwrap();
+            let rows = opened.query("items | agg count()", &QueryOptions::default()).unwrap().rows;
+            drop(opened);
+            let found = has_text(&copy, secret, MARK.as_bytes());
+            fs::remove_file(&copy).unwrap();
+            (rows[0][0].to_string(), found)
+        };
+        assert_eq!(backup(), ("304".into(), true));
+
+        // The first value goes to the history, and the purge takes it from there.
+        let short = [(0, Value::Str("short".into())), (1, Value::Null)];
+        db.change_alone(|writer| writer.update("items", ids[0], &short)).unwrap();
+        db.change_alone(|writer| writer.purge("items", ids[0])).unwrap();
+        db.change_alone(|writer| writer.purge("items", ids[3])).unwrap();
+        // The others stay in the history until it ends.
+        db.change_alone(|writer| writer.update("items", ids[1], &short)).unwrap();
+        db.change_alone(|writer| writer.delete("items", ids[2])).unwrap();
+        assert_eq!(backup(), ("301".into(), true));
+        db.change_alone(|writer| writer.set_history(None)).unwrap();
+        assert_eq!(backup(), ("301".into(), false));
+
+        drop(db);
+        Database::upgrade_as(&path, secret).unwrap();
+        assert!(!has_text(&path, secret, MARK.as_bytes()));
+        Database::open_as(&path, secret, 1 << 20).unwrap().check().unwrap();
+    }
 }
 
 #[test]

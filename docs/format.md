@@ -56,6 +56,7 @@ would lose the last commit.
 | `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
 | `patterns` | `matches` in a rule: a check, a default, a computed field, a trigger, a scheduled action or a role |
+| `changed_schema` | the old names of fields and collections, see [old names](#old-names) |
 
 ## Versions
 
@@ -117,11 +118,14 @@ disk yet.
 
 Each tree is a B+tree. After the header, a tree page has a sorted array of u16 slots.
 Each slot gives the position of a cell. Cells grow from the end of the page.
+The engine writes a page with zeros in all bytes that it does not use, and a backup has zeros there too. A page from an
+earlier version can have other bytes there, and `garbage` counts the ones between the cells. A program must ignore them.
 
 - Leaf cell: key length u16, value length u32, key, value. When the top bit of the
   value length is set, the value is a u64 page number of an overflow chain.
 - Branch cell: key length u16, child page u64, number of keys below the child u48, key. The key
-  is the lower limit of the child. The first key of a branch is not used.
+  is the lower limit of the child. The first key of a branch is not used. A lower limit can be a part of a value that no
+  record has any more, until `lobster upgrade` writes each key into a new file. A backup copies it.
 
 All pages of one tree have the same layout. In layout 0, which version 1 uses, a branch cell does not
 have the number of keys.
@@ -227,7 +231,7 @@ microseconds.
 
 `roles` of the schema is a list with a `name` and a `rule`, such as
 `read products; write orders where owner = me()`. It needs the feature `roles`, because an older program
-would show all records. A file with a rule that is not valid does not open.
+would show all records. A file with a rule that is not valid opens, and the clients of this role can do nothing.
 
 A saved rule or expression can have a number with an exponent, such as `1.5e-7`. It needs the feature
 `query_exponents`, because LobsterDB 0.1.0 cannot read it. The feature stays when the rule is gone.
@@ -239,6 +243,30 @@ another zone does not change the records. A program that does not know the name 
 The type of a choice field has its list: `choice [draft, "a, b", paid#7]`. A name with one of `, " [ ] #`
 is a JSON string. The number after `#` is the number of the choice; without it, the number is the
 position in the list, from 1. A choice keeps its number when its name or its position changes.
+
+### Old names
+
+The first rename of a field or a collection, or the first removal of a computed field, sets the feature `changed_schema`, which stays for good. It is a
+required one, so **an older program cannot open the file afterwards**. From then on, the schema has the list `retired` with the old names of collections, and
+each collection has a list `retired` with the old names of its fields. A list can be empty. An entry has these members:
+
+| Member | |
+|---|---|
+| `name` | the old name. It is only one time in a list |
+| `to` | the name of the same field or collection today. A later rename changes it. It is missing when the field is gone, or when two of them had the old name |
+| `at` | the time when the name went out of use, in microseconds from 1970-01-01 |
+
+A rename back to an old name removes the entry with this name, because the name is in use again. A name without `to` belongs to nothing any more, so
+only the owner can permit it again. A collection has at most 100 entries, and a file 1,000 in total. A missing list in a file with the feature is damage, and so
+is a list in a file without it.
+
+`lobster repair --remove` keeps the lists, and adds the names of the computed fields that it removes. In a file without the feature, the first of these names sets
+it, so an older program cannot open the repaired file. The copy `.before-repair` stays as it was. When a list is full, the repair still removes the
+field. It then tells that the name is not in the list, so that nobody gives the name to another field.
+
+A role whose rule does not fit the schema is not damage: the file opens, and the clients of this role can do nothing.
+
+A rename changes only the schema: the types of links, the unique groups and the texts of the rules. Records, indexes and trees have positions and numbers.
 
 ### Records
 
@@ -266,7 +294,8 @@ The history needs the feature `history`, and the schema has `history` with the n
 change is all that one caller does in one transaction. The numbers of the changes have no gaps, and
 the time never goes back. All numbers in the keys are big-endian u64.
 
-A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `records` and `schema`.
+A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `records`, `schema` and `renamed`, a list of texts
+such as `renamed customers.phone to customers.mobile`. A member without a value is missing.
 `history/<collection>` has one entry for each record that a change touched. The first byte is:
 
 | Byte | Rest |
@@ -294,6 +323,11 @@ The answer is JSON after the first 40 bytes of the value: the new ids, the count
 added values. It has no value of a record. The ids are runs of the number of the collection in the catalog, the first id and the count. A purge
 of a record puts 0 in the place of its id.
 
+In a file with the feature `changed_schema`, the answer also has `collections`: the numbers of the collections whose records the client changed, each one
+time and in their order. So the rights for a repeated answer do not depend on a name. An answer from before the first rename does not have it, and a
+program then finds the collection through the old names. When two collections had the name, it gives no answer to a client with a role. The member in a file
+without the feature is damage.
+
 An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
 one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the
 file. An entry from before the start of the program also ends when it is older than 7 days by the clock of the computer, because a program can always run for less than
@@ -316,12 +350,23 @@ and refuse it. There are two ways out:
 - Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
   and the roles.
 
-**When you must erase data, this is not enough.** The damaged file and its backups still have that data. After you purged in the good copy, or left the record
-out of the new database, also delete:
+**When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so
+[delete nothing yet](backup.md#erase-a-record-when-the-file-is-damaged). [Erase a record from a damaged file](erase.md)
+has all steps, with the commands.
 
-- the damaged file, which `lobster restore --replace` keeps as `.before-restore`
-- the files `.before-upgrade` and `.before-repair` beside it
-- all backups that have the record, in each place where you keep them, also the copy that you restored, and the exported files.
+The new database can lack newer data and attached files, records that you erased earlier can be in it again, and other
+records can hold copies of the value. Check all three before you delete a file. Then follow
+[After a purge or a deleted history](after-purge.md) with the new database, up to the check of the new backup. After a
+later purge, begin again with the upgrade.
+
+Go on only when `lobster check` finds no damage in the new database and in its new backup, and somebody has checked the
+data. Then delete:
+
+- the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
+- the files `.before-upgrade` and `.before-repair` beside the damaged file and beside the new database. A second repair adds a number: `.before-repair-2`
+- files that end in `.partial`, `.upgrade` or `.restore`, which a command leaves when the computer stops during its work
+- all backups that have the record, in each place where you keep them, also the backup that you restored from, and the exported files.
+  Keep the new backup from after the upgrade.
 
 ### Index keys
 

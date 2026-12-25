@@ -2,6 +2,7 @@
 
 use super::ast::{Expr, Name};
 use super::bind::Result;
+use super::names::{is_same_expr, is_same_option};
 use super::parser::{Parser, whole};
 
 const EXAMPLE: &str = "for example: read customers, orders; write orders where owner = me()";
@@ -12,6 +13,16 @@ pub(crate) struct Grant {
     pub(crate) can_write: bool,
     /// Only the records that match. It is for each of the collections.
     pub(crate) condition: Option<Expr>,
+}
+
+impl Grant {
+    /// Compares all but the names, see `query/names.rs`.
+    pub(super) fn has_same_parts(&self, other: &Self) -> bool {
+        let Self { names, can_write, condition } = self;
+        names.len() == other.names.len()
+            && *can_write == other.can_write
+            && is_same_option(condition.as_ref(), other.condition.as_ref(), is_same_expr)
+    }
 }
 
 pub(crate) fn grants(text: &str) -> Result<Vec<Grant>> {

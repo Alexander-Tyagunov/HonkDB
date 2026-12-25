@@ -60,6 +60,8 @@ pub struct Writer<'s> {
     pub(crate) must_check_all: bool,
     /// The schema at the last call of [`Writer::change_schema`], or of the last commit.
     pub(crate) last_schema: Arc<Catalog>,
+    /// The schema at the end of the last change, for [`Writer::check_places_of_roles`].
+    pub(crate) checked_schema: Arc<Catalog>,
     /// The collections whose records can break a check or a computed field after a change of the schema.
     pub(crate) must_read: BTreeSet<usize>,
     /// The next free id of each collection that this transaction used.
@@ -97,7 +99,8 @@ impl<'s> Writer<'s> {
             catalog: Catalog::clone(&catalog),
             schema_changed: false,
             must_check_all: false,
-            last_schema: catalog,
+            last_schema: Arc::clone(&catalog),
+            checked_schema: catalog,
             must_read: BTreeSet::new(),
             next_ids: BTreeMap::new(),
             index_changes: BTreeMap::new(),
@@ -128,6 +131,10 @@ impl<'s> Writer<'s> {
                 let exact = self.check_exact(&field.ty, default);
                 exact.map_err(|error| error.context(format!("field '{}'", cut(&field.name))))?;
             }
+        }
+        // A name that is there now gets the error of `add`.
+        if self.catalog.position(name).is_err() {
+            self.check_not_retired(None, name, None)?;
         }
         // The patterns in the default values need time to build.
         let mut catalog = std::mem::take(&mut self.catalog);
@@ -185,6 +192,7 @@ impl<'s> Writer<'s> {
         is_checked: &[bool],
     ) -> Result<u64> {
         let c = self.writable(collection)?;
+        self.note_touched(c);
         if id.is_some() {
             self.refuse_id()?;
         }
@@ -265,6 +273,7 @@ impl<'s> Writer<'s> {
         is_checked: bool,
     ) -> Result<()> {
         let c = self.writable(collection)?;
+        self.note_touched(c);
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
         let mut new = old.clone();
@@ -304,6 +313,7 @@ impl<'s> Writer<'s> {
     /// Removes a record. The commit fails if another record still links to it.
     pub fn delete(&mut self, collection: &str, id: u64) -> Result<()> {
         let c = self.writable(collection)?;
+        self.note_touched(c);
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
         numbers::check_delete(&self.catalog.collections[c], id, &old)?;
@@ -442,6 +452,7 @@ impl<'s> Writer<'s> {
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;
+        self.check_places_of_roles()?;
         self.check_required_inserts()?;
         self.forget_purged()?;
         if self.change.work.has_memory_limit() {

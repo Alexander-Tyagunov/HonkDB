@@ -243,8 +243,22 @@ impl AggState {
                     *sum = sum.checked_add(*v).ok_or_else(overflow)?;
                     return Ok(());
                 }
+                (Value::Float(sum), Value::Float(v)) => {
+                    let next = *sum + *v;
+                    if !next.is_finite() {
+                        return Err(overflow().into());
+                    }
+                    *sum = next;
+                    return Ok(());
+                }
                 (sum, _) => {
-                    *sum = binary(BinaryOp::Add, sum, value)?;
+                    let next = binary(BinaryOp::Add, sum, value)?;
+                    // Both are numbers, so only a sum with a float that is too large has no value. The
+                    // next record must not start a new sum.
+                    if next.is_null() {
+                        return Err(overflow().into());
+                    }
+                    *sum = next;
                     return Ok(());
                 }
             },

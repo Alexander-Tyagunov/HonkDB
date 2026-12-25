@@ -9,6 +9,7 @@ const WORDS = ["and", "or", "not", "in", "contains", "starts_with", "matches", "
 /** What can come directly after the collection. */
 const EARLIER = ["as of today()", 'as of "', "as of change "];
 const MOST = 9;
+const HINT = "Press Tab to autofill";
 
 /** The last word of a text. A path such as `customer.name` is one word. */
 const lastWord = (text) => text.match(/[\p{L}\p{N}_.]*$/u)[0];
@@ -54,16 +55,22 @@ export function suggest(text, collections) {
 
 /**
  * The list under an editor. The arrow keys select, Enter or a click takes the word, and Escape closes
- * the list. Nothing is selected at first, so Enter still starts a new line.
+ * the list. Nothing is selected at first, so Enter still starts a new line. Tab takes the word that has
+ * the hint. Without a hint, Tab moves the focus, so a person with only a keyboard can leave the editor.
  */
 export class Suggestions {
   #words = [];
   #at = -1;
+  /** The word that Tab takes. */
+  #next;
 
   constructor(input, collections) {
     this.input = input;
     this.collections = collections;
     this.element = make("ul", { id: "suggestions", className: "suggestions", hidden: true });
+    // The editor tells a screen reader the same, together with the word.
+    this.hint = make("span", { className: "note", textContent: HINT });
+    this.hint.setAttribute("aria-hidden", "true");
     this.element.setAttribute("role", "listbox");
     this.element.setAttribute("aria-label", "Suggestions");
     input.setAttribute("aria-autocomplete", "list");
@@ -79,7 +86,28 @@ export class Suggestions {
   close() {
     this.element.hidden = true;
     this.#at = -1;
+    this.#offer(-1);
     this.input.removeAttribute("aria-activedescendant");
+  }
+
+  /** The screen is gone. The browser can keep it in memory for some time, so the names go now. */
+  stop() {
+    this.close();
+    this.#words = [];
+    this.collections = [];
+    this.element.replaceChildren();
+  }
+
+  /** Shows the hint at an entry of the list, or at none. */
+  #offer(i) {
+    this.#next = this.#words[i];
+    if (this.#next === undefined) {
+      this.hint.remove();
+      this.input.removeAttribute("aria-description");
+    } else {
+      this.element.children[i].append(this.hint);
+      this.input.setAttribute("aria-description", `${HINT} ${this.#next}`);
+    }
   }
 
   #open() {
@@ -93,15 +121,23 @@ export class Suggestions {
       entry.addEventListener("click", () => this.#take(word));
       return entry;
     }));
+    // Before the first letter each word is only a guess. In the middle of a word, the rest of it would stay.
+    const isAtEnd = lastWord(value.slice(0, at)) && !/^[\p{L}\p{N}_.]/u.test(value.slice(at));
+    if (isAtEnd) this.#offer(0);
   }
 
   #key(event) {
-    if (this.element.hidden || event.isComposing || event.metaKey || event.ctrlKey) return;
+    if (this.element.hidden || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (step) this.#select(step);
     else if (event.key === "Escape") this.close();
     else if (event.key === "Enter" && this.#at >= 0) this.#take(this.#words[this.#at]);
-    else return;
+    else if (event.key === "Tab" && !event.shiftKey && this.#next !== undefined) this.#take(this.#next);
+    else {
+      // The list is for the earlier place of the cursor.
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) this.close();
+      return;
+    }
     event.preventDefault();
   }
 
@@ -110,6 +146,7 @@ export class Suggestions {
     this.#at = this.#at < 0 && step < 0 ? count - 1 : (this.#at + step + count) % count;
     [...this.element.children].forEach((entry, i) => entry.setAttribute("aria-selected", String(i === this.#at)));
     this.input.setAttribute("aria-activedescendant", `suggestion-${this.#at}`);
+    this.#offer(this.#at);
   }
 
   #take(word) {
