@@ -60,8 +60,9 @@ async function signIn(name = "anna", address = app.found) {
 
 /** Writes down each text of the page from the moment when its data is gone. */
 const listen = (page) => page.run(() => {
+  window.look?.disconnect();
   window.said = [];
-  const look = new MutationObserver(() => window.said.push(document.body.textContent));
+  const look = (window.look = new MutationObserver(() => window.said.push(document.body.textContent)));
   const start = () => look.observe(document.body, { subtree: true, childList: true, characterData: true });
   addEventListener("lobster-cleared", start, { once: true });
 });
@@ -179,6 +180,8 @@ async function goOn(page, texts, about) {
   if (await page.run(() => Boolean(document.querySelector("#again")))) {
     await page.click("#again");
     await page.wait('[aria-label="Records of visits"], .charts');
+    // The data is there again for the same person, so only the texts after the next end count.
+    await listen(page);
   } else {
     if (await page.run(() => Boolean(document.querySelector("#name")))) await page.signIn("cleo");
     await page.wait(ROWS);
