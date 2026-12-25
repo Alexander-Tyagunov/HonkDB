@@ -125,7 +125,12 @@ fn no_stored_definition_needs_much_of_the_stack() {
                 expression: text.to_owned(),
             };
             let both = vec![computed("deep", &deep), computed("other", &text)];
-            count(1, test.db.change(move |w| w.set_computed("rows", both.clone())));
+            let saved_both = test.db.change(move |w| {
+                // The field goes away after each text, and the file keeps its name.
+                w.reuse_names(&["other".to_owned()])?;
+                w.set_computed("rows", both.clone())
+            });
+            count(1, saved_both);
             let one = vec![computed("deep", &deep)];
             test.db.change(move |w| w.set_computed("rows", one.clone())).unwrap();
             let rule = format!("on delete when {text} do update rows where {text} set n = 1");

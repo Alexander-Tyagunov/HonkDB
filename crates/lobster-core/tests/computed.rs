@@ -135,7 +135,8 @@ fn each_record_stays_readable() {
     assert!(error.contains("the computed field 'large'"), "{error}");
     set(&test, &[]).unwrap();
     add(&test, "bills", json!({ "count": i64::MAX })).unwrap();
-    assert!(set(&test, &[("large", "count * 1000")]).unwrap_err().contains("bills 5"));
+    // The file keeps the name of the field that is gone, so this one needs another name.
+    assert!(set(&test, &[("larger", "count * 1000")]).unwrap_err().contains("bills 5"));
     set(&test, &[("half", "count / 2")]).unwrap();
 }
 
