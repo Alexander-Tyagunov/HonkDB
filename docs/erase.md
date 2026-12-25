@@ -9,7 +9,12 @@ backup before step 11.
 **Run `lobster upgrade` after the last purge, and make the backup only after it.** Do the same after
 `lobster history --keep none`, and after you remove or replace an attached file. Step 9 has the commands.
 
-If the file is not damaged, follow [After a purge or a deleted history](after-purge.md) instead.
+`lobster check shop.lobster` says if the file is damaged. If it finds no damage, and you did not restore a backup in
+place of a damaged file, follow [After a purge or a deleted history](after-purge.md) instead.
+
+If you used `lobster restore --replace`, the damaged file is now `shop.lobster.before-restore`, and it can be the only
+place of newer data. Do not delete it. The steps below are for a damaged file that still has its first name.
+[After a restore in place of the damaged file](#after-a-restore-in-place-of-the-damaged-file) says what to do first.
 
 The examples use these names, and the record is number 7 of `customers`:
 
@@ -25,6 +30,43 @@ When a database is encrypted, each command also needs its `--key-file` or `--pas
 Some steps say what a trial covered. This trial ran with an earlier build of 0.2.0. Nobody has tried in a trial to add a
 field, to compare the numbers in `json` fields, to use `lobster schema apply`, or to look at the accounts of the web
 app.
+
+## After a restore in place of the damaged file
+
+Leave this part out if you did not use `lobster restore --replace`. First stop all writes, as in step 1.
+
+**Did a person or a program write to the database after the restore,** or did a scheduled action run? Then both files
+can have newer data. The steps below cannot join them: a new record in one file can have the same id as another record
+in the other file, and the import of step 6 would replace it. Do not delete either file, and do not go on. Do the same
+when you are not sure.
+
+If nothing wrote to it, the restored file is the new database of these steps. Give it that name first:
+
+```bash
+mv -n shop.lobster restored.lobster
+```
+
+When the new name is in use, `mv -n` changes nothing and can end without an error. So check that the old name is gone.
+If the old name is still there: Stop, and choose another new name. Use that name in all steps in place of
+`restored.lobster`. Only when the old name is gone, give the damaged file its first name:
+
+```bash
+mv -n shop.lobster.before-restore shop.lobster
+```
+
+Check again that the old name is gone. If it is still there, stop: another file has the name `shop.lobster`. Then check
+which file is which. The first command must find the damage, and the second one must say `no damage`:
+
+```bash
+lobster check shop.lobster
+```
+
+```bash
+lobster check restored.lobster
+```
+
+If not, stop and delete nothing. If yes, do all steps below, but leave out step 3, because you have the new database
+already. Nobody has tried this way in a trial.
 
 ## 1. Stop all writes
 
@@ -183,8 +225,9 @@ lobster import restored.lobster customers.jsonl --into customers --update-by id
 Each record keeps its id, so links stay correct. For this, the export must have its column `id`.
 
 - An import of these exports cannot write attached files, because an export has only their description. It cannot write
-  computed fields either. With `--update-by`, an empty cell for a record that has a file also stops the import. So leave
-  the file fields and the computed fields out of the export with `--step 'drop NAME'`.
+  computed fields either. The database calculates them again. With `--update-by`, an empty cell for a record that has a
+  file also stops the import. So leave the file fields and the computed fields out of the export with
+  `--step 'drop NAME'`.
 - LobsterDB refuses an import with a link to a record that does not exist, and saves nothing of it. This can be the
   purged record or a lost one. Empty such links in the export first.
 - **If the import asks to add a field, answer `n`.** It then saves nothing. First add the field with its correct type,
@@ -535,6 +578,7 @@ Then delete these in each place where you keep them:
 - each backup of the new database from before its last upgrade, such as `shop-new-1.lobster`
 - the exports, also the ones that you changed, the saved attached files, and the texts from steps 2 and 4
 - the files of the comparison in step 6, `notes.json`, `numbers.json` and `new-ids.csv`
+- the attached files that you took out of the new database in steps 7 and 9
 - the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and the new database, also those
   with a new name from step 9 or 10. The file of the new database is still `restored.lobster.before-upgrade`.
   An upgrade after step 10 makes `shop.lobster.before-upgrade`.
