@@ -101,3 +101,20 @@ fn an_import_adds_no_field_without_a_yes() {
     let rows = good(&dir, &["query", "a.lobster", "people | sort id | select name, phone"]);
     assert!(rows.contains(r#"[["Ann",null],["Bo",null],["Cy","+46 70"]]"#), "{rows}");
 }
+
+/// The names of columns are clean, but the person writes the name of the collection.
+#[test]
+fn an_import_makes_no_collection_with_a_reserved_name() {
+    let dir = shop("field-reserved");
+    let before = good(&dir, &["describe", "a.lobster"]);
+    for name in ["select", "And", "NOT", "Contains"] {
+        let text = refused(&dir, &["import", "a.lobster", "people.csv", "--into", name]);
+        assert!(text.contains("reserved"), "{name}: {text}");
+    }
+    assert_eq!(good(&dir, &["describe", "a.lobster"]), before);
+    // A column with such a name gets another one.
+    fs::write(dir.join("words.csv"), "And,Not,Old\n1,2,3\n").unwrap();
+    good(&dir, &["import", "a.lobster", "words.csv", "--into", "words"]);
+    let rows = good(&dir, &["query", "a.lobster", "words | select f_and, f_not, old"]);
+    assert!(rows.contains("[[1,2,3]]"), "{rows}");
+}

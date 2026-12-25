@@ -12,6 +12,7 @@ use lobster_core::{
     Access, Check, Column, Computed, Database, Error, ErrorCode, Field, Fit, Params, Pattern,
     QueryOptions, Role, RowFormula, Trigger, Type, Value, Zone,
 };
+use serde_json::Map;
 
 /// Slow, but legal: less than 1 MiB in a second.
 const SLOW: &str = r"(.*[a-m].{12,60}){3}\d";
@@ -129,7 +130,7 @@ fn only_a_text_or_a_parameter_can_follow_matches() {
         is_right(writer.set_triggers("people", vec![trigger]).unwrap_err().to_string());
     }
     for (wrong, value) in [("($p)", serde_json::json!("a")), ("$p", serde_json::json!(["a"]))] {
-        let json = serde_json::Map::from_iter([("p".to_owned(), value)]);
+        let json = Map::from_iter([("p".to_owned(), value)]);
         let params = Params::from_json(&json, Zone::UTC).unwrap();
         let options = QueryOptions { params, ..QueryOptions::default() };
         let query = format!("people | where code matches {wrong}");
@@ -555,11 +556,11 @@ fn new_fields_have_the_limits_for_patterns() {
     let test = people("pattern-fields");
     let add = |defaults: usize, pattern: &str, time: Duration| {
         let default = format!("name matches '{pattern}'");
-        let field = |i| Field::new(&format!("f{i}"), Type::Bool).default_expression(&default);
+        let field = |i| Field::new(format!("f{i}"), Type::Bool).default_expression(&default);
         test.db.change_alone(|writer| {
             writer.limit_rules(time);
             let fields = (0..defaults).map(field).collect();
-            writer.add_fields("people", fields, &serde_json::Map::new()).map(drop)
+            writer.add_fields("people", fields, &Map::new()).map(drop)
         })
     };
     let long = Duration::from_secs(60);
@@ -630,6 +631,17 @@ fn a_new_name_is_not_a_word_of_the_language() {
             writer.create_collection(name, vec![Field::new("a", Type::Int)]).is_err(),
             "{name}"
         );
+    }
+    writer.create_collection("later", vec![Field::new("a", Type::Int)]).unwrap();
+    for name in ["True", "NOT", "And", "oR", "In", "Contains", "Starts_With", "Desc", "id"] {
+        let computed = Computed { name: name.into(), expression: "a + 1".into() };
+        let errors = [
+            writer.add_fields("later", vec![Field::new(name, Type::Int)], &Map::new()).unwrap_err(),
+            writer.set_computed("later", vec![computed]).unwrap_err(),
+        ];
+        for error in errors {
+            assert!(error.to_string().contains("reserved"), "{name}: {error}");
+        }
     }
     for name in ["select", "From", "SELECT"] {
         let error = writer.create_collection(name, vec![Field::new("a", Type::Int)]).unwrap_err();
