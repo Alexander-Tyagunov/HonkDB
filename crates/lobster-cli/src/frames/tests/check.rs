@@ -61,7 +61,8 @@ async fn text_from_the_data_cannot_control_the_terminal() {
     let frames = Frames::start_with(&[("\u{1b}]0;x\u{7}\u{202e}north\nsecond", 10)]).await;
     let frame = frames.publish("terminal", &prepared("Orders", &bars())).await;
     let shown = frames.tested(&frame.id).await.unwrap();
-    assert!(shown.contains("\\u001b]0;x\\u0007\\u202enorth"), "{shown}");
+    // The plot leaves out a sign that turns the direction of a text.
+    assert!(shown.contains("\\u001b]0;x\\u0007north"), "{shown}");
     assert!(!shown.contains(|c| is_hidden(c) && c != '\n'), "{shown:?}");
     assert!(!shown.lines().any(|line| line.starts_with("second")), "{shown}");
 }
@@ -89,7 +90,7 @@ async fn a_test_refuses_what_the_page_refuses() {
     let frames = Frames::start().await;
     let frame = frames.publish("refuses", &prepared("Orders", &bars())).await;
     for rule in
-        ["read orders where region != \"secret\"; write orders where total = 1", "write all"]
+        ["read orders where region != \"secret\"; write orders where total = 1", "write orders"]
     {
         frames.set_role(rule);
         frames.check_silent(&frame, &frames.reason(&frame.id).await);

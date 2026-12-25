@@ -71,7 +71,7 @@ impl Amount {
                 let is_up = units - down >= unit - unit / 2;
                 Self(Number::Exact(if is_up { down.saturating_add(unit) } else { down }))
             }
-            Number::Float(v) if v == 0.0 => self,
+            Number::Float(0.0) => self,
             Number::Float(v) => {
                 let last = v.abs().log10().floor() as i32 + 1 - digits as i32;
                 let unit = 10_f64.powi(last).max(step as f64);

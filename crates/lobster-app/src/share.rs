@@ -301,6 +301,8 @@ impl ShareView {
                 save_as(&path, |file| rows(file).map_err(|error| error.to_string()))?;
                 Ok(saved(&path))
             }),
+            // Its form has a button of its own, which writes the file.
+            FileType::Frame => return Outcome::Open,
         });
         Outcome::Open
     }

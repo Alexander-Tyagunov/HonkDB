@@ -105,12 +105,14 @@ fn a_new_version_ends_all_and_a_new_key_ends_only_the_passes() {
     let id = Id::new().unwrap();
     let first = session(&passes, &id, &own, now);
     let pass = passes.issue(&id, &own, now).unwrap().unwrap();
-    let new_key = Definition { key_sha256: "new".into(), ..own.clone() };
+    let mut new_key = own.clone();
+    new_key.key_sha256 = "new".into();
     assert_eq!(passes.swap(&id, &new_key, &pass, now).unwrap(), Swap::Refused);
     assert_eq!(passes.check(&id, &new_key, &first, now), Use::Good);
 
     let pass = passes.issue(&id, &own, now).unwrap().unwrap();
-    let changed = Definition { version: own.version + 1, ..own.clone() };
+    let mut changed = own.clone();
+    changed.version += 1;
     assert_eq!(passes.swap(&id, &changed, &pass, now).unwrap(), Swap::Refused);
     assert_eq!(passes.check(&id, &changed, &first, now), Use::Refused);
 }
@@ -142,7 +144,7 @@ fn a_session_has_a_limit_for_its_requests() {
     let id = Id::new().unwrap();
     let session = session(&passes, &id, &own, now);
     let uses: Vec<Use> = (0..20).map(|_| passes.check(&id, &own, &session, now)).collect();
-    assert!(uses.iter().any(|used| *used == Use::Good));
+    assert!(uses.contains(&Use::Good));
     assert!(matches!(uses.last(), Some(Use::Wait(_))));
 }
 

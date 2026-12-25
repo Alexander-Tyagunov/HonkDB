@@ -173,14 +173,15 @@ async fn many_readers_need_one_query() {
         let (frames, frame) = (Arc::clone(&frames), frame.clone());
         tasks.spawn(async move { frames.numbers(&frame).await });
     }
-    let all: BTreeSet<String> = tasks.join_all().await.into_iter().map(without_time).collect();
+    let all: BTreeSet<String> =
+        tasks.join_all().await.iter().map(|answer| without_time(answer)).collect();
     assert_eq!(all.len(), 1);
     assert_eq!(queries(&frames) - before, 2 * for_one);
 }
 
 /// The answer without the seconds until the next numbers.
-fn without_time(answer: String) -> String {
-    let mut answer: Json = serde_json::from_str(&answer).unwrap();
+fn without_time(answer: &str) -> String {
+    let mut answer: Json = serde_json::from_str(answer).unwrap();
     answer["next"] = Json::Null;
     answer.to_string()
 }

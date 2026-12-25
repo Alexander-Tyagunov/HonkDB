@@ -21,7 +21,7 @@ const OF_VALUES = "Each lowest or highest value is from one record, so readers s
 /** The form. `job` has `of` and `plot`, as for the files of the plot. `signal` and `life` are for `giveFile`. */
 export function frameForm(title, { of, plot }, signal, life) {
   const name = make("input", { type: "text", maxLength: MOST_TITLE, value: title.replace(/\p{Cc}/gu, "").slice(0, MOST_TITLE) });
-  const website = make("input", { type: "url", placeholder: "https://shop.example", autocomplete: "off", spellcheck: false });
+  const website = make("input", { type: "url", autocomplete: "off", spellcheck: false });
   const refresh = make("select", {}, ...REFRESH.map(([value, textContent]) => make("option", { value, textContent })));
   refresh.value = "60";
   const rounded = make("input", { type: "checkbox" });
@@ -75,7 +75,9 @@ export function frameForm(title, { of, plot }, signal, life) {
     make("p", { textContent: "A chart in the page of your website that reads new numbers again and again. This step publishes nothing. "
       + "It downloads a file with these settings, without numbers." }),
     make("p", { className: "note", textContent: "Live frames work only on this computer, with macOS or Linux." }),
-    field("Title that other people see", name), field("The one website that can show it", website), field("New numbers", refresh),
+    field("Title that other people see", name), field("The one website that can show it", website),
+    make("p", { className: "note", textContent: "Write its complete address, with https. A website on this computer is localhost with http and a port." }),
+    field("New numbers", refresh),
     ...(plot.kind === "heatmap" ? [choice("Show the table as blocks in 3D", blocks)] : []),
     choice("Show only two digits of each number", rounded),
     ...(isPoints ? [make("p", { className: "note", textContent: OF_POINTS })] : [

@@ -234,21 +234,6 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   part that is missing, an answer that is cut off and another version of the server count as a right to write, and the
   frame then loses its numbers at once. The program has only three requests to the server: information, structure
   and query.
-- **Numbers do not outlive the right to read them.** The program keeps the version of the structure that the role sees with
-  each result, and compares it at each check of the token. After a change, it deletes the result, and an open page must
-  load new numbers. The version also changes with the condition of a role. As a second limit, the numbers of a role with a
-  condition are at most one hour old. The command says this before it publishes.
-- **A frame shows only the fields that it had when it was published.** The definition has their names, also the name of the
-  field that names a linked record. A field that somebody adds later is thus not in the frame, also when its name is `name`.
-  An answer with another, a missing or an additional column is an error, and the frame then shows nothing.
-- **A frame cannot use a field with files**, also not as the color of a 3D view. The program takes only the name of a file from an
-  answer, so a reader never gets the hash of its content, with which somebody could test a guess about the file.
-- **A changed computed field stops the frame.** A token with the role `write` can change the expression of such a field. So
-  the definition also has the text of each computed field that the frame uses, and the program compares it with the
-  database before the first query, after the last one, and at each check of the token. After a change the program deletes the
-  numbers, and an open page is empty within about a minute. Only the owner's terminal tells the name of the field. The version of
-  the structure is the old one again when somebody undoes a change, so it cannot tell a short one. So the queries have the
-  published text and not the name of the field, and a short change has no effect on the numbers.
 - **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
   are an error, and the frame then shows nothing. The program reads the definition again for each request.
 - **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a
@@ -264,15 +249,33 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   `frame-ancestors`. It must have `https`, or be `localhost` over HTTP with a port. The page permits only scripts, styles and
   requests of its own address, and has no cookie, no link and no message to other pages. `Origin` must be exact.
 - **A refusal tells nothing.** An unknown, a stopped and an ended frame and a wrong pass get the same answer.
-- **Groups with fewer than 5 records are not shown**, also not through a total or through an "Other" of one group. The numbers
-  that leave the program have only the digits that the chart shows. The largest answer of a frame has the same limit as
-  a plot of the web app: 8 MiB, two at one time, and their memory is taken before the program opens the rows. The stored
-  results of all frames have at most 512 MiB together, with their names and numbers.
 - **A stop is valid for the next request**, also when it came while the program was off. An open page clears itself after
   a refusal, or after 60 seconds without an answer. When the program cannot reach the database server for 60 seconds, it
   removes the numbers and refuses them.
 
-What it does not protect:
+### The numbers of a live frame
+
+- **Numbers do not outlive the right to read them.** The program keeps the version of the structure that the role sees with
+  each result, and compares it at each check of the token. After a change, it deletes the result, and an open page must
+  load new numbers. The version also changes with the condition of a role. As a second limit, the numbers of a role with a
+  condition are at most one hour old. The command says this before it publishes.
+- **A frame shows only the fields that it had when it was published.** The definition has their names, also the name of the
+  field that names a linked record. A field that somebody adds later is thus not in the frame, also when its name is `name`.
+  An answer with another, a missing or an additional column is an error, and the frame then shows nothing.
+- **A frame cannot use a field with files**, also not as the color of a 3D view. The program takes only the name of a file from an
+  answer, so a reader never gets the hash of its content, with which somebody could test a guess about the file.
+- **A changed computed field stops the frame.** A token with the role `write` can change the expression of such a field. So
+  the definition also has the text of each computed field that the frame uses, and the program compares it with the
+  database before the first query, after the last one, and at each check of the token. After a change the program deletes the
+  numbers, and an open page is empty within about a minute. Only the owner's terminal tells the name of the field. The version of
+  the structure is the old one again when somebody undoes a change, so it cannot tell a short one. So the queries have the
+  published text and not the name of the field, and a short change has no effect on the numbers.
+- **Groups with fewer than 5 records are not shown**, also not through a total or through an "Other" of one group. The numbers
+  that leave the program have only the digits that the chart shows. The largest answer of a frame has the same limit as
+  a plot of the web app: 8 MiB, two at one time, and their memory is taken before the program opens the rows. The stored
+  results of all frames have at most 512 MiB together, with their names and numbers.
+
+### What live frames do not protect
 
 - Everybody with a pass can see, copy and share the numbers. The website decides who gets one.
 - A script on the page of the website can take the pass before the frame uses it.

@@ -106,7 +106,7 @@ fn a_small_month_is_a_gap_like_a_month_without_records() {
     let shop = shop_of("small-months", &months.map(|(day, count)| (day, "a", count)));
     let line = shop.draw_large(&by_month(Kind::Line, Measure::Count));
     // The first month would tell that there are records before the others.
-    assert_eq!(labels(&line), ["2025-02", "2025-03", "2025-04", "2025-05"]);
+    assert_eq!(labels(&line), ["2025-02", "2025-03", "2025-04", "2025-05 (a part)"]);
     assert_eq!(numbers(&line, 0), ["6", "-", "-", "8"]);
     // A running total with the small months in it would tell their number.
     let running = shop.draw_large(&by_month(Kind::Progression, total()));
