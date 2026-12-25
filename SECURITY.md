@@ -139,10 +139,37 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   it, and the check stops before a change goes to the server.
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
-- **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived. Behind a
-  cover, the file waits for at most 5 minutes, and it goes away earlier with the data of the page.
+- **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived,
+  also before it shows a preview. Behind a cover, the file of an export waits for at most 5 minutes, and it goes away earlier with
+  the data of the page. A cover stops a preview and the download of a file in a record, and the person starts it again.
 - **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
   the database server refuses it when one of them is different now.
+- **A change of a file compares its name, type and size first.** The server refuses it when the page shows other values than the
+  record has now. **Limit:** `/v1/file` cannot compare. So the web server asks directly before the change, and does not notice a
+  new file with the same three values, or a change between its question and the save.
+- **No normal save changes a file.** The web server refuses it for each field with a file, also an empty value and a new record. So
+  nobody can avoid the comparison. An import does not change the files of old records either. An undo in the history can bring an
+  earlier file back: the database server refuses it when a later change touched the record.
+- **A file of a record is only a download**, with a neutral type and without a name in the answer. The page removes paths and hidden
+  signs from the name. The exception is a preview of a PNG, JPEG, GIF or WebP picture. The first bytes decide, and never the name
+  or the stored type. SVG, HTML and PDF have no preview.
+- **The web server reads only the structure of a picture**, and never its pixels. The reader is in safe Rust, compares each length with
+  the bytes that are left, and stops after 200,000 parts. Damaged and moving pictures have no preview, and neither have those with more
+  than 50,000,000 pixels or with a side above 16,384 pixels.
+- **A preview comes only after a click**, in an image element. The policy permits addresses of data in the memory of the page only
+  for images. The picture leaves the page when the record closes, the page is covered or the session ends. A late answer makes no
+  picture.
+- **The database server checks the rights for each preview, download and change.** A preview and a download need the right to read this
+  record, and an upload and a removal the right to write it. A hidden record, a missing one, and one without a
+  file give the same answer. The place of a file is in no address of the browser and in no log of the web server.
+- **Each person has one preview, one download and one upload at a time.** All people together have 4 uploads, imports and exports. A file
+  has at most 25 MiB, also when the browser says another size.
+- **Previews and downloads have their own limits**, each with 3 places for reads from the database server and 128 MiB of memory. A
+  read stops after 30 seconds. Its place is free when the web server has the file, so a slow browser keeps only its memory, and for at
+  most 4 minutes. Full previews stop no download, and neither stops a query. **Limit:** about 8 people with slow
+  browsers and previews of 16 MiB, or 5 with downloads of 25 MiB, can fill one of these memories. The next person then waits and
+  gets "busy".
+- **The page looks for a place in a photo before the upload**, in the EXIF and XMP data of JPEG, PNG and WebP. It only warns.
 - **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
   answer that confirms the end, it says that the person is not signed out yet, and can try again. The sign-out needs
   neither the accounts file nor the database server.
@@ -188,6 +215,18 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   change into another program. This is acceptable only while no other computer can connect.
 - A large import with a new collection makes the collection first. When the records are then refused, or the session ends
   before they go out, the empty collection stays. The page says so and does not send the file again.
+- A preview gives the picture to the decoder of the browser. An error in it could give an attacker the rights of the page. A
+  browser that is up to date, the click and the limits make this less likely.
+- A photo keeps all its data, such as the place, the camera and the time. The page can miss a place, for example in packed data, in the notes
+  of a camera or in a HEIC file. It never says that a file has none.
+- The database server has no way to read only a part of a file. The web server refuses a preview above 16 MiB from the size in the
+  record, and reads a smaller file completely before it knows that it has no preview.
+- The upload of a file continues while the page is covered, and its result shows only after the cover, in the same session. The end of the
+  session stops it, and the page then lists it as perhaps saved.
+- **An upload has two last checks.** The web server looks at the token and its role after it has the complete file, and at the session
+  and the account directly before it sends the first byte to the database server. The database server checks the token again before
+  it reads the file, and the rule of the role in the transaction that saves it. A sign-out, a new password or a removed account after the
+  first byte does not stop the save. A history keeps the earlier file.
 - An exported file has no protection. The browser puts it into its folder for downloads.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.

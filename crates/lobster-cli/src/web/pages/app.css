@@ -237,11 +237,19 @@ button.grid-title:hover { background: none; color: var(--ink); }
 .panel dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 .panel button.link { white-space: pre-wrap; text-align: left; }
 
+/* The file of a record. */
+.file, .file .question, .file .picture { display: grid; gap: 8px; justify-items: start; }
+.file .question:empty, .file .picture:empty, .file .note:empty { display: none; }
+.file .tools, .file footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.file .question { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.file img { max-width: 100%; max-height: 60vh; border-radius: 8px; background: var(--quiet); }
+
 .edit { display: grid; gap: 12px; }
 .edit .field { display: grid; gap: 4px; }
 .edit label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .edit label .icon { width: 14px; height: 14px; }
 .edit textarea { field-sizing: content; max-height: 240px; }
+.edit ::file-selector-button { margin-right: 8px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; font-weight: 550; cursor: pointer; }
 .edit footer { display: flex; justify-content: flex-end; gap: 8px; }
 .edit .note { font-size: 12px; }
 .panel:has(.changed-form) { border-left: 3px solid var(--hot); }
@@ -476,5 +484,6 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
   .charts { grid-template-columns: minmax(0, 1fr); }
   .sheet-split { grid-template-columns: minmax(0, 1fr); }
   .split { position: relative; }
-  .panel { position: absolute; inset: 0; z-index: 2; width: auto; }
+  /* A slide from the side makes the page wider than a phone, and the phone then shows all of it smaller. */
+  .panel { position: absolute; inset: 0; z-index: 2; width: auto; animation-name: appear; }
 }

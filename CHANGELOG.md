@@ -23,6 +23,12 @@ New in the server, see [the API](docs/api/README.md):
   nothing is saved. `write_work_bytes` in `/v1/info` has the number. A load can have more. Send fewer changes in one request.
 - The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 
+New in the web app, see [the guide](docs/web.md#files-and-pictures):
+
+- A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
+- Before an upload, the page warns when it finds a place in a photo.
+- A record of a collection with only `json` and `file` fields can be deleted.
+
 New for agents, see [pictures](docs/mcp.md#pictures):
 
 - `read_file` returns a PNG, JPEG, GIF or WebP with one frame as an image, up to 3,500,000 bytes and 8000 x 8000 pixels. Before, a small one came in
