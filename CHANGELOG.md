@@ -23,6 +23,11 @@ New in the server, see [the API](docs/api/README.md):
   nothing is saved. `write_work_bytes` in `/v1/info` has the number. A load can have more. Send fewer changes in one request.
 - The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 
+New for agents, see [pictures](docs/mcp.md#pictures):
+
+- `read_file` returns a PNG, JPEG, GIF or WebP with one frame as an image, up to 3,500,000 bytes and 8000 x 8000 pixels. Before, a small one came in
+  base64 and a larger one gave an error. A picture with more than one frame gives an error now. All other files come as before.
+
 New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.

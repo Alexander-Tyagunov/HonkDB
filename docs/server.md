@@ -245,8 +245,9 @@ and `%`, needs its `%` code as UTF-8. The ending of the name gives the media typ
 name, so treat a file as you treat one from an e-mail. The answer always is a download of the type
 `application/octet-stream`, also for HTML and SVG.
 
-An agent has the tool `read_file` for files up to 256 KiB. A long file comes in parts, and each part fits into an answer
-of 40,000 bytes, see [the tools of the MCP server](mcp.md#tools). Without a server, use
+An agent has the tool `read_file` for files up to 256 KiB, and for [pictures](mcp.md#pictures) up to 3,500,000 bytes. A
+long file comes in parts, and each part fits into an answer of 40,000 bytes, see
+[the tools of the MCP server](mcp.md#tools). Without a server, use
 `lobster file put DB bills 7 scan invoice.pdf` and `lobster file get DB bills 7 scan copy.pdf`.
 
 ## History and undo

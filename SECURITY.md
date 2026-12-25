@@ -19,7 +19,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
-| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
+| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
 | A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory, and saves nothing when it fails. The log, `/metrics` and the history show each run. |
@@ -251,6 +251,22 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
   write only when you trust the data. [docs/mcp.md](docs/mcp.md#text-in-a-record-can-lie) tells what to do.
+- **A picture can have instructions for an agent.** `read_file` sends a PNG, JPEG, GIF or WebP as an image. The bytes decide
+  what is a picture, and one with more than one frame gets an error. The server writes before each picture that it is data,
+  but a model can still obey a text in it. The picture goes to the company that runs the model, with the place and other
+  data in the file. Give such an agent a role with only the rights that it needs. `lobster serve` reserves the memory
+  for a picture until the client has it. Pictures always leave a part of this memory free, over all and for each token, but other
+  answers can still wait, see the limit. A token has at most two pictures at a time, also one with the role `admin`. **Limit:** clients that
+  read large pictures slowly can still make the pictures of other tokens wait, and these then get an error that says "try again".
+  This takes two clients of two tokens with `--memory` from 256 to 465, three of three with 512, eight of four with 1024, and 17
+  of nine with 2048. We calculated these numbers from the limits, and measured those for 256, 512 and 1024. A large picture that waits
+  also holds back a tiny one of another token, for up to 10 s. With little memory, slow clients
+  and a large waiting answer can delay the small answers of other tokens for up to 10 s. A token with the role `admin` did not wait and still gets its pictures, and nobody gets data of another token. Such a client can keep its answer for up to 4 minutes. Then its memory is
+  free again, but the client can ask again. The server has no least speed for it yet, see S14 in [docs/release-ready.md](docs/release-ready.md#3-server).
+  Large answers to queries use the same memory, and there each token can have a half. A picture that waited goes only to a
+  token that is still valid with the same rights, and the wait ends when the client closes its connection. `lobster mcp` keeps at
+  most four pictures for a client that does not read them. A fifth one waits for up to 10 s and then gets the same error. Other
+  answers have at most 40,000 bytes each, and no such limit.
 - **An old `.xls` file can need much memory.** The library that reads it has no limit for the texts. So the import
   takes at most 32 MiB and 10 million cells. Save a file from somebody you do not know as `.xlsx`.
 - **A deleted record stays in the history** until its days are over. `lobster purge` removes it with its
@@ -272,8 +288,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
-- Eight fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids and
-  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
+- Nine fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids,
+  picture and change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
 
   ```bash
   mkdir -p fuzz/corpus/file && cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/

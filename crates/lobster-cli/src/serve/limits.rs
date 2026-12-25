@@ -42,6 +42,15 @@ const MAX_LOAD: u64 = 256 * MIB;
 const LOAD_PAGES: u64 = 3;
 /// While the server saves or reads a file: the content for the hash and the pages of the commit.
 const FILE_WORK: u64 = 2 * MAX_FILE as u64;
+/// KiB of the memory for answers that pictures leave free, over all and inside the part of each token.
+/// Eight small answers of agents fit there, and four of one token.
+const LEFT_BY_PICTURES: usize = 2 << 10;
+const LEFT_OF_OWN: usize = 1 << 10;
+/// The time between two looks for the memory of a picture.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// The pictures that one token can have at the same time, up to the end of their answers. Without this, a
+/// token with slow clients could keep all of its part of the memory for answers.
+const MOST_PICTURES: usize = 2;
 /// Answers up to this size need no reservation. With all connections, they are 8 MiB.
 pub const SMALL_RESPONSE: usize = 16 << 10;
 /// The requests that one token can send in a second, and the number that it can send at once.
@@ -105,6 +114,8 @@ pub struct Place {
     own: OwnedSemaphorePermit,
     others: Option<OwnedSemaphorePermit>,
     all: OwnedSemaphorePermit,
+    /// Only for a picture: one of the [`MOST_PICTURES`] of its token.
+    _picture: Option<OwnedSemaphorePermit>,
 }
 
 impl Place {
@@ -145,12 +156,20 @@ pub struct Load {
     pages: Option<(Place, OwnedSemaphorePermit)>,
 }
 
+/// The memory for one picture that an agent reads.
+pub struct Picture {
+    _turn: OwnedSemaphorePermit,
+    pub memory: Place,
+}
+
 /// What one token uses now.
 pub struct User {
     is_admin: bool,
     own: [Arc<Semaphore>; KINDS],
-    /// For [`Growing::rest`], one for requests and one for files. The third is for a load.
-    turns: [Arc<Semaphore>; 3],
+    /// For [`Growing::rest`], one for requests and one for files. The third is for a load, and the
+    /// fourth for a [`Picture`].
+    turns: [Arc<Semaphore>; 4],
+    pictures: Arc<Semaphore>,
     bucket: Mutex<Bucket>,
 }
 
@@ -167,6 +186,8 @@ pub struct Limits {
     pub backups: Arc<Semaphore>,
     /// The memory for the new pages of one load.
     load_pages: Arc<Semaphore>,
+    /// The picture that looks for the memory of all tokens now.
+    next_picture: Semaphore,
     /// The most bytes of one request with JSON, and of one line of a load. `/mcp` has its own limit.
     pub request_bytes: usize,
     /// The most values in the JSON of one request or line.
@@ -265,6 +286,7 @@ impl Limits {
             rate: RATE,
             backups: Arc::new(Semaphore::new(1)),
             load_pages: Arc::new(Semaphore::new(1)),
+            next_picture: Semaphore::new(1),
             request_bytes,
             request_values,
             load_bytes: load as usize,
@@ -295,7 +317,9 @@ impl Limits {
         let bucket = Bucket::new(self.burst(), Instant::now());
         let own = std::array::from_fn(|i| Arc::new(Semaphore::new(self.rooms[i].share)));
         let turns = std::array::from_fn(|_| Arc::new(Semaphore::new(1)));
-        let user = Arc::new(User { is_admin, own, turns, bucket: Mutex::new(bucket) });
+        let pictures = Arc::new(Semaphore::new(MOST_PICTURES));
+        let user = User { is_admin, own, turns, pictures, bucket: Mutex::new(bucket) };
+        let user = Arc::new(user);
         users.insert(hash.to_owned(), Arc::clone(&user));
         user
     }
@@ -325,7 +349,7 @@ impl Limits {
                 false => Some(Arc::clone(&room.others).acquire_many_owned(count).await.ok()?),
             };
             let all = Arc::clone(&room.all).acquire_many_owned(count).await.ok()?;
-            Some(Place { own, others, all })
+            Some(Place { own, others, all, _picture: None })
         };
         tokio::time::timeout(WAIT, all).await.ok()?
     }
@@ -337,7 +361,7 @@ impl Limits {
         let take = |places: &Arc<Semaphore>| Arc::clone(places).try_acquire_many_owned(count).ok();
         let own = take(&user.own[kind as usize])?;
         let others = if user.is_admin { None } else { Some(take(&room.others)?) };
-        Some(Place { own, others, all: take(&room.all)? })
+        Some(Place { own, others, all: take(&room.all)?, _picture: None })
     }
 
     /// Makes the memory of a body enough for `bytes`. It can wait. Returns `false` when there is no
@@ -373,6 +397,40 @@ impl Limits {
         let turn = Arc::clone(&user.turns[2]).acquire_owned();
         let turn = tokio::time::timeout(WAIT, turn).await.ok()?.ok()?;
         Some(Load { _turn: turn, kib: 0, body: None, pages: None })
+    }
+
+    /// Takes the memory for a picture from the one for answers. A token can prepare one at a time,
+    /// and have [`MOST_PICTURES`]. This is also so for an admin, whose slow clients use the same memory.
+    ///
+    /// A picture needs much of this memory. In the queue of [`Self::take`], it would stop all small answers
+    /// behind it, so pictures have queues of their own and always leave a part free.
+    pub async fn picture(&self, user: &User, bytes: usize) -> Option<Picture> {
+        let count = bytes.div_ceil(KIB);
+        let room = &self.rooms[Kind::Responses as usize];
+        // Both queues have only calls of this token.
+        let turn = async {
+            let picture = Arc::clone(&user.pictures).acquire_owned().await.ok()?;
+            Some((picture, Arc::clone(&user.turns[3]).acquire_owned().await.ok()?))
+        };
+        let (picture, turn) = tokio::time::timeout(WAIT, turn).await.ok()??;
+        let memory = async {
+            // First the own part, so that a token with a slow client does not stop the pictures of others.
+            let own = &user.own[Kind::Responses as usize];
+            let own = take_and_leave(own, count, LEFT_OF_OWN).await?;
+            // An admin has a part that the others cannot take, so it does not wait behind them.
+            let _next = match user.is_admin {
+                true => None,
+                false => Some(self.next_picture.acquire().await.ok()?),
+            };
+            let others = match user.is_admin {
+                true => None,
+                false => Some(take_and_leave(&room.others, count, LEFT_BY_PICTURES).await?),
+            };
+            let all = take_and_leave(&room.all, count, LEFT_BY_PICTURES).await?;
+            Some(Place { own, others, all, _picture: Some(picture) })
+        };
+        let memory = tokio::time::timeout(WAIT, memory).await.ok()??;
+        Some(Picture { _turn: turn, memory })
     }
 
     /// Makes the memory of a load enough for `bytes` that arrived.
@@ -434,6 +492,22 @@ impl Limits {
     pub fn new_file_bytes(&self) -> usize {
         let free = self.rooms[Kind::Files as usize].all.available_permits();
         (self.file_places - free) * MAX_FILE
+    }
+}
+
+/// Takes places when that many more stay free. It never waits in the queue of the places.
+async fn take_and_leave(
+    places: &Arc<Semaphore>,
+    count: usize,
+    left: usize,
+) -> Option<OwnedSemaphorePermit> {
+    let both = u32::try_from(count + left).ok()?;
+    loop {
+        if let Ok(mut taken) = Arc::clone(places).try_acquire_many_owned(both) {
+            drop(taken.split(left));
+            return Some(taken);
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
     }
 }
 
@@ -587,6 +661,162 @@ mod tests {
                 held.extend(place);
             }
             assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB");
+        }
+    }
+
+    /// The largest picture still leaves a token memory for other answers, and a second one waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_token_prepares_one_picture_at_a_time() {
+        let limits = Limits::new(256 * MIB);
+        let (user, other) = (limits.user("a", false), limits.user("b", false));
+        let most = mcp::picture_memory();
+        let first = limits.picture(&user, most).await.unwrap();
+        for _ in 0..8 {
+            assert!(limits.take_bytes(&user, Kind::Responses, 256 * KIB).await.is_some());
+        }
+        assert!(limits.picture(&user, 1).await.is_none());
+        assert!(limits.picture(&other, most).await.is_some());
+        let Picture { _turn: turn, memory } = first;
+        drop(turn);
+        assert!(limits.picture(&user, 1).await.is_some());
+        drop(memory);
+    }
+
+    /// Slow clients keep the memory of their pictures, and more pictures wait. Small answers never do.
+    #[tokio::test(start_paused = true)]
+    async fn pictures_leave_memory_for_small_answers() {
+        const TOKENS: usize = 48;
+        let most = mcp::picture_memory();
+        for memory in [256, 384, 512, 1024] {
+            for size in [most, most / 5] {
+                let limits = Arc::new(Limits::new(memory * MIB));
+                let mut slow = Vec::new();
+                // At the end, each token waits for a picture. Two of them are admins.
+                for i in 0..TOKENS {
+                    let user = limits.user(&format!("{i}"), i >= TOKENS - 2);
+                    while let Some(picture) = limits.picture(&user, size).await {
+                        slow.push(picture.memory);
+                    }
+                }
+                assert!(slow.len() >= 2, "{memory} MiB");
+                let waiting: Vec<_> = (0..TOKENS)
+                    .map(|i| {
+                        let limits = Arc::clone(&limits);
+                        tokio::spawn(async move {
+                            let user = limits.user(&format!("{i}"), i >= TOKENS - 2);
+                            limits.picture(&user, size).await.is_some()
+                        })
+                    })
+                    .collect();
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let start = tokio::time::Instant::now();
+                for name in ["0", "1", "45", "46", "other"] {
+                    let user = limits.user(name, name == "46");
+                    let small = limits.take_bytes(&user, Kind::Responses, 256 * KIB).await;
+                    assert!(small.is_some(), "{name} with {memory} MiB and {size} bytes");
+                }
+                assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB and {size} bytes");
+                for picture in waiting {
+                    assert!(!picture.await.unwrap(), "{memory} MiB: a picture did not wait");
+                }
+                // The memory comes back complete, so the next one does not wait.
+                drop(slow);
+                let start = tokio::time::Instant::now();
+                assert!(limits.picture(&limits.user("other", false), most).await.is_some());
+                assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB");
+            }
+        }
+    }
+
+    /// SECURITY.md has these numbers: the slow clients, and their tokens, that stop the pictures of others.
+    #[tokio::test(start_paused = true)]
+    async fn more_memory_needs_more_slow_clients() {
+        let most = mcp::picture_memory();
+        for (memory, clients, tokens) in
+            [(256, 2, 2), (465, 2, 2), (466, 3, 3), (512, 3, 3), (1024, 8, 4), (2048, 17, 9)]
+        {
+            let limits = Limits::new(memory * MIB);
+            let user = |i: usize| limits.user(&format!("{i}"), false);
+            let mut slow = Vec::new();
+            for i in 0..clients {
+                assert!(limits.picture(&limits.user("other", false), most).await.is_some());
+                let picture = limits.picture(&user(i * tokens / clients), most).await;
+                slow.push(picture.unwrap().memory);
+            }
+            assert!(limits.picture(&limits.user("other", false), most).await.is_none());
+            assert!(limits.picture(&limits.user("admin", true), most).await.is_some());
+
+            // Fewer tokens are not enough for this number of clients.
+            drop(slow);
+            let mut own = Vec::new();
+            while let Some(picture) = limits.picture(&user(0), most).await {
+                own.push(picture.memory);
+            }
+            assert_eq!(tokens, clients.div_ceil(own.len()), "{memory} MiB");
+        }
+    }
+
+    /// The third one waits in the queue of its token, and stops no small answer and no other token.
+    #[tokio::test(start_paused = true)]
+    async fn a_token_has_two_pictures_at_a_time() {
+        let most = mcp::picture_memory();
+        for is_admin in [false, true] {
+            let limits = Arc::new(Limits::new(1024 * MIB));
+            let (user, other) = (limits.user("a", is_admin), limits.user("b", false));
+            let first = limits.picture(&user, most).await.unwrap().memory;
+            let _second = limits.picture(&user, most).await.unwrap().memory;
+            let third = || {
+                let (limits, user) = (Arc::clone(&limits), Arc::clone(&user));
+                tokio::spawn(async move { limits.picture(&user, 1).await.is_some() })
+            };
+            let waiting = third();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let start = tokio::time::Instant::now();
+            for _ in 0..8 {
+                assert!(limits.take_bytes(&user, Kind::Responses, 256 * KIB).await.is_some());
+            }
+            assert!(limits.picture(&other, most).await.is_some());
+            assert_eq!(start.elapsed(), Duration::ZERO);
+            assert!(!waiting.await.unwrap(), "a third picture");
+            assert!(start.elapsed() >= WAIT - Duration::from_secs(1));
+
+            // A call that ends during its wait leaves nothing in the queue.
+            let cancelled = third();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            cancelled.abort();
+            assert!(cancelled.await.is_err());
+            let next = third();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(!next.is_finished());
+            let start = tokio::time::Instant::now();
+            drop(first);
+            assert!(next.await.unwrap(), "the place did not come back");
+            assert_eq!(start.elapsed(), Duration::ZERO);
+        }
+    }
+
+    /// Here a slow client keeps the answer of a query, so the picture never gets its memory.
+    #[tokio::test(start_paused = true)]
+    async fn a_picture_that_waits_inside_one_token_stops_none_of_its_answers() {
+        for memory in [256, 384, 512] {
+            let limits = Arc::new(Limits::new(memory * MIB));
+            let user = limits.user("a", false);
+            let room = &limits.rooms[Kind::Responses as usize];
+            let used = room.share - LEFT_OF_OWN;
+            let _slow = limits.take(&user, Kind::Responses, used).await.unwrap();
+            let waiting = {
+                let (limits, user) = (Arc::clone(&limits), Arc::clone(&user));
+                tokio::spawn(async move { limits.picture(&user, 2 * MIB as usize).await.is_some() })
+            };
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let start = tokio::time::Instant::now();
+            for _ in 0..8 {
+                assert!(limits.take_bytes(&user, Kind::Responses, 256 * KIB).await.is_some());
+            }
+            // The picture of another token does not wait behind this one.
+            assert!(limits.picture(&limits.user("b", false), 2 * MIB as usize).await.is_some());
+            assert_eq!(start.elapsed(), Duration::ZERO, "{memory} MiB");
+            assert!(!waiting.await.unwrap(), "{memory} MiB");
         }
     }
 
