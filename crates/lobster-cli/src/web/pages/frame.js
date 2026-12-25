@@ -20,7 +20,9 @@ const OF_VALUES = "Each lowest or highest value is from one record, so readers s
 
 /** The form. `job` has `of` and `plot`, as for the files of the plot. `signal` and `life` are for `giveFile`. */
 export function frameForm(title, { of, plot }, signal, life) {
-  const name = make("input", { type: "text", maxLength: MOST_TITLE, value: title.replace(/\p{Cc}/gu, "").slice(0, MOST_TITLE) });
+  const value = title.replace(/\p{Cc}/gu, "").slice(0, MOST_TITLE);
+  // Without this, the browser can keep the title and offer it to the next person.
+  const name = make("input", { type: "text", autocomplete: "off", maxLength: MOST_TITLE, value });
   const website = make("input", { type: "url", autocomplete: "off", spellcheck: false });
   const refresh = make("select", {}, ...REFRESH.map(([value, textContent]) => make("option", { value, textContent })));
   refresh.value = "60";
