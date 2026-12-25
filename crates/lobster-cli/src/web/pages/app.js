@@ -2,7 +2,7 @@ import {
   canSignIn, clocks, cover, elapsed, endAll, forget, isSeen, LONGEST, resume, signIn, signOut, uncover, whoIsIt,
 } from "./session.js";
 import { Scene } from "./scene.js";
-import { make, NO_ANSWER, openExports, unsaved } from "./ui.js";
+import { HALF_SAVED, make, NO_ANSWER, openExports, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
 
 const app = document.querySelector("#app");
@@ -113,10 +113,7 @@ function showLost({ detail }) {
     parts.push(make("p", { textContent: "The last change did not get an answer. Look at the data "
       + "before you make it again: it can be saved." }));
   }
-  for (const [id, text, names] of openEdits()) {
-    const list = names.map((name) => make("li", { textContent: name }));
-    parts.push(make("p", { textContent: `${text}:` }), make("ul", { id }, ...list));
-  }
+  parts.push(...openWork().map(([id, textContent]) => make("p", { id, textContent })));
   parts.push(make("p", { className: "behind", textContent: "You can still read the page behind this message. "
     + "Its data goes away when you leave this tab, and at the latest after 30 minutes." }));
   const close = make("button", { className: "behind", textContent: "Show the page behind" });
@@ -193,20 +190,38 @@ addEventListener("lobster-other-tab", ({ detail }) => {
   else showSignIn(message);
 });
 
-/** The names of the open edits in two groups. Nobody may think that a change is not saved, and make it
- * two times, while its save can still arrive. A third group has the files that the browser did not get. */
-function openEdits() {
-  const isSent = (name) => name.includes(NO_ANSWER);
-  const names = [...unsaved];
-  return [
-    ["unsaved", "Not saved", names.filter((name) => !isSent(name))],
-    ["unanswered", "Perhaps saved", names.filter(isSent)],
-    ["unexported", "Not exported, so export it again", [...openExports]],
-  ].filter(([, , group]) => group.length);
+/** Open work by its state: the text for one, and the text after the number of more. The next person at this
+ * page can read them, so they are fixed and name nothing. Nobody may think that a change is not saved, and
+ * make it two times, while its save can still arrive. */
+const OPEN_WORK = {
+  unsaved: ["One change was not saved.", "changes were not saved."],
+  half: ["One import stopped after its first step: its new collections are saved, and perhaps not its records. "
+    + "Look at them before you import the file again.",
+  "imports stopped after their first step: their new collections are saved, and perhaps not their records. "
+    + "Look at them before you import the files again."],
+  unanswered: ["One change had no answer yet, so all or a part of it can be saved. Look at the data before you make it again.",
+    "changes had no answer yet, so all or a part of them can be saved. Look at the data before you make them again."],
+  chart: ["One chart was not exported. Export it again.", "charts were not exported. Export them again."],
+  records: ["One list of records was not exported. Export it again.", "lists of records were not exported. Export them again."],
+};
+
+/** The state of an edit or an import, from its name in `unsaved`. */
+function stateOf(name) {
+  if (name.includes(HALF_SAVED)) return "half";
+  return name.includes(NO_ANSWER) ? "unanswered" : "unsaved";
+}
+
+/** The states of the open edits and exports, each with its text. */
+function openWork() {
+  const states = [...[...unsaved].map(stateOf), ...openExports.values()];
+  return Object.entries(OPEN_WORK).flatMap(([state, [one, more]]) => {
+    const count = states.filter((other) => other === state).length;
+    return count ? [[state, count === 1 ? one : `${count} ${more}`]] : [];
+  });
 }
 
 function notSaved() {
-  return openEdits().map(([, text, names]) => ` ${text}: ${names.join(", ")}.`).join("");
+  return openWork().map(([, text]) => ` ${text}`).join("");
 }
 
 function showSignIn(message = "") {

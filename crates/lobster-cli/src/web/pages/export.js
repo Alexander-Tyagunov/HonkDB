@@ -25,13 +25,13 @@ export function download(content, name, life) {
 
 /**
  * Gives the file from `make()` to the browser after the server confirmed the session again, and then runs `done()` in
- * the same moment. Until then, the message at the end of a session names the file. `signal` ends with the window, and
+ * the same moment. Until then, the message at the end of a session counts the chart. `signal` ends with the window, and
  * `life` is for `download`.
  */
 export async function giveFile(name, { make, done, signal, life }) {
-  const forget = () => openExports.delete(name);
-  openExports.add(name);
-  // The session can be over. The message about its end reads the names before this timer.
+  const forget = () => openExports.delete(signal);
+  openExports.set(signal, "chart");
+  // The session can be over. The message about its end counts the files before this timer.
   signal.addEventListener("abort", () => setTimeout(forget), { once: true });
   let content = null;
   try {
@@ -81,9 +81,9 @@ export function askExport(query, name) {
       + "Everybody who gets the file can read it." }),
     make("pre", { className: "code", textContent: query }), form);
   dialog.setAttribute("aria-labelledby", "export-title");
-  let target = "";
+  const forget = () => openExports.delete(request.signal);
   dialog.addEventListener("close", () => {
-    openExports.delete(target);
+    forget();
     request.abort();
     password.value = "";
     dialog.remove();
@@ -92,8 +92,8 @@ export function askExport(query, name) {
     event.preventDefault();
     showError(problem, null);
     save.disabled = true;
-    openExports.delete(target);
-    target = `${file.value}.${kind.value}`;
+    forget();
+    const target = `${file.value}.${kind.value}`;
     let isDropped = false;
     try {
       if (!confirm.hidden) {
@@ -106,7 +106,7 @@ export function askExport(query, name) {
       status.textContent = "Writing the file";
       const lines = steps.value.split("\n").map((line) => line.trim()).filter(Boolean);
       const job = { query, kind: kind.value, name: file.value, steps: lines };
-      openExports.add(target);
+      openExports.set(request.signal, "records");
       const content = await call("/api/export", job, request.signal, "blob");
       status.textContent = "The file is ready. The page asks if your session is still good";
       isDropped = true;
@@ -123,8 +123,8 @@ export function askExport(query, name) {
         password.focus();
       }
     } finally {
-      // The name of a dropped file stays as long as its window, so the message at an end can still name it.
-      if (!isDropped || !dialog.open) openExports.delete(target);
+      // A dropped file counts as long as its window is open, so the message at an end can still tell about it.
+      if (!isDropped || !dialog.open) forget();
       status.textContent = "";
       save.disabled = false;
     }

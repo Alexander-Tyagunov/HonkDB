@@ -129,8 +129,8 @@ test("the cover hides the charts, the numbers at the pointer and the window for 
   }
 });
 
-/** The names of the files that wait for the browser. */
-const waiting = async () => [...(await import("/ui.js")).openExports];
+/** The kinds of the exports that wait for the browser. */
+const waiting = async () => [...(await import("/ui.js")).openExports.values()];
 
 /** Starts to save a file, and holds it just before the window gets it. Returns what lets it go. */
 async function holdFile(page, kind) {
@@ -181,7 +181,7 @@ test("a file that is ready behind the cover waits for the person", async () => {
         await expect(page, () => window.files.length, 1);
         await expect(page, () => document.querySelectorAll("dialog").length, 0);
       } else {
-        await lose(page, new RegExp(`did not confirm your session.* Not exported, so export it again: .*\\.${kind}\\.$`));
+        await lose(page, /did not confirm your session.* One chart was not exported\. Export it again\.$/);
         await sleep(300);
         assert.deepEqual(await page.run(remains), nothing, kind);
         assert.deepEqual(await page.run(waiting), [], kind);
@@ -206,7 +206,7 @@ test("a chart file goes out after a yes that is newer than the file", async () =
   await until(() => held.length, "a question about the session");
   await sleep(300);
   assert.deepEqual(await page.run(() => [window.files.length, window.addresses.size]), [0, 0]);
-  assert.match((await page.run(waiting)).join(), /\.csv$/);
+  assert.deepEqual(await page.run(waiting), ["chart"]);
   // The other kinds are there to look at, and do not change the file.
   await page.click('.share [data-name="svg"]');
   await page.send("Fetch.continueRequest", { requestId: held[0] });
@@ -244,7 +244,7 @@ test("the file for a live frame waits behind the cover, and its command comes wi
       assert.equal(`${command}.json`, `lobster frames publish ${name}`);
       assert.deepEqual(await page.run(waiting), []);
     } else {
-      await lose(page, /Not exported, so export it again: lobster-frame-\d+\.json\.$/);
+      await lose(page, /did not confirm your session.* One chart was not exported\. Export it again\.$/);
       await sleep(300);
       assert.deepEqual(await page.run(remains), nothing);
     }

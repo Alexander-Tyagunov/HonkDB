@@ -232,7 +232,7 @@ test("WEB-27: a page without its server says so, and asks for no password", asyn
   assert.match(text, /has stopped/);
   assert.match(text, /address that it prints/);
   assert.match(text, /can be saved/);
-  assert.equal(await page.text("#unsaved"), "orders 7: note");
+  assert.equal(await page.text("#unsaved"), "One change was not saved.");
   assert.equal(await page.run(() => document.querySelectorAll("#name, [type=password]").length), 0);
   // Another program takes the port, and gets no request.
   const seen = [];

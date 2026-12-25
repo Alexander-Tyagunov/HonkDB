@@ -129,11 +129,12 @@ token, and gives the same answer for each reason. The question does not count as
   sleep, the page thus asks one time before it removes an edit.
 - When 30 minutes without a use or 12 hours are over, the data leaves the page without a question. `/api/me` gives the age
   of the session, so a page that loaded again also knows the 12 hours.
-- The message at an end names the open edits in two groups. "Not saved" is for an edit that never went out, or that the
-  server refused. "Perhaps saved" is for a change without a clear answer, because the answer does not reach the page any more.
+- The message at an end has fixed texts and numbers, and no name of a record, a chart or a file. It counts the edits that
+  never went out, or that the server refused, as not saved. It counts the changes without a clear answer separately, because
+  the answer does not reach the page any more, and it tells about an import that stopped after its first step.
 - When the file of an export has arrived, the page asks one more time, and gives the file to the browser only after a yes to
   this question and without a cover. Until then, the file has no address. It waits for at most 5 minutes, also when the server
-  says yes in this time. When the data leaves the page first, the file goes too, and the message names it under "Not exported".
+  says yes in this time. When the data leaves the page first, the file goes too, and the message counts it as not exported.
 
 After the end by time, the page keeps the place of the person for the next sign-in: the name of the screen and the
 collection, and the text of the filter or query. No page shows it. It is for one account, and not for one name. `/api/me` gives
@@ -156,7 +157,7 @@ server ends it, because its browser cannot use it any more. The answer has the c
 ## When the server is gone
 
 After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
-says that LobsterDB stopped, names the edits that are not saved, and never asks for a password. The data leaves the page when
+says that LobsterDB stopped, counts the edits that are not saved, and never asks for a password. The data leaves the page when
 the person leaves the tab or the time of the session is over. It leaves at once when another program answers, or when the
 connection breaks after more than one second. A browser does not tell a page why a connection failed, so the page takes a
 failure within one second as a port without a program.

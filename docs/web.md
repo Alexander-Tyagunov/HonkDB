@@ -147,10 +147,10 @@ A file of a chart that becomes ready behind the cover is saved after you come ba
 | The time of the session is over | The data leaves the page at once, also before an answer of the server |
 | The server gives an error or no answer to this question | The data stays covered, and the page asks again. When the last confirmation is more than 5 minutes old, the data and unsaved text leave the page |
 | `lobster web` stopped, and the computer refuses the connection | A page that you look at can stay readable for up to 30 minutes after your last request, as long as nobody leaves the tab. The 12 hours of the session also end it. A covered page loses its data at once |
-| The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page names what was not saved |
+| The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page says how many changes were not saved |
 
-When a session ends while a change is on its way to the server, the page lists the change under "Perhaps saved". Look at the
-data before you make the change again.
+When a session ends while a change is on its way to the server, the page says that a change had no answer yet. Look at the
+data before you make the change again. The message has only numbers, and does not name the change or the file of an export.
 
 A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
 then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
@@ -197,7 +197,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,owners,covered,plots,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,owners,covered,plots,records,edit,files,collection,helpers}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

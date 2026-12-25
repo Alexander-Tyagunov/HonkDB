@@ -21,7 +21,7 @@ const FILES = `
   const tick = window.setInterval;
   window.setInterval = (work, time) => tick(() => window.isStill || work(), time);
   AbortSignal.timeout = (time) => limit(time);`;
-const ENDED = /^Your session ended\. Sign in again\. Not exported, so export it again: x\.xlsx\.$/;
+const ENDED = /^Your session ended\. Sign in again\. One list of records was not exported\. Export it again\.$/;
 
 let data;
 let app;
@@ -186,7 +186,7 @@ test("a covered page without a yes drops the file and says so", async () => {
   await hasNoFile(page);
   assert.ok(await page.run(() => Boolean(document.querySelector(".workspace"))), "the file still waits");
   await move(page, { day: 6 * 60 * 1000 });
-  await isEmpty(page, /did not confirm your session.* Not exported, so export it again: x\.xlsx\.$/);
+  await isEmpty(page, /did not confirm your session.* One list of records was not exported\. Export it again\.$/);
   await hasNoFile(page);
 });
 
@@ -205,7 +205,7 @@ test("a server that stops before its yes, or a person who cancels, gets no file 
   await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/export", requestStage: "Response" }, { urlPattern: "*/api/challenge" }] });
   await second.file();
   await page.wait("#lost[open]");
-  assert.match(await page.text("#lost"), /Not exported, so export it again:x\.xlsx/);
+  assert.equal(await page.text("#records"), "One list of records was not exported. Export it again.");
   await hasNoFile(page);
 });
 
@@ -291,8 +291,8 @@ test("WEB-07: a covered page gives no file to the browser after a sleep of 6 min
   }
 });
 
-test("only the name of a dropped file stays, and it goes with the window, a sign-out or a new export", async () => {
-  const names = (page) => page.run(async () => [...(await import("/ui.js")).openExports]);
+test("only the note about a dropped file stays, and it goes with the window, a sign-out or a new export", async () => {
+  const notes = (page) => page.run(async () => [...(await import("/ui.js")).openExports.values()]);
   const press = (page, text) => page.run((text) => {
     [...document.querySelectorAll("dialog.ask button")].find((one) => one.textContent === text).click();
   }, text);
@@ -301,7 +301,7 @@ test("only the name of a dropped file stays, and it goes with the window, a sign
     async "sign-out"(page) {
       await page.click("#sign-out");
       await page.wait("#name");
-      assert.deepEqual(await names(page), []);
+      assert.deepEqual(await notes(page), []);
       await page.signIn("cleo");
       await page.wait(".workspace");
     },
@@ -324,9 +324,9 @@ test("only the name of a dropped file stays, and it goes with the window, a sign
     await (await next("/api/challenge"))();
     await page.run(() => void (window.isStill = false));
     await until(async () => /more than 5 minutes/.test(await page.text("dialog.ask")), `the message before: ${name}`);
-    assert.deepEqual(await names(page), ["x.xlsx"]);
+    assert.deepEqual(await notes(page), ["records"]);
     await hasNoFiles(page, `before: ${name}`);
     await leave(page);
-    await until(async () => (await names(page)).length === 0, `no name after: ${name}`);
+    await until(async () => (await notes(page)).length === 0, `no note after: ${name}`);
   }
 });
