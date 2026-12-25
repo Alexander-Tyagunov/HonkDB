@@ -111,11 +111,12 @@ impl Limits {
 
 impl Catalog {
     /// Checks the names and the types in the roles.
-    pub(crate) fn check_roles(&self) -> std::result::Result<(), InputError> {
+    pub(crate) fn check_roles(&self, end: Deadline) -> std::result::Result<(), InputError> {
         if self.roles.len() > MAX_ROLES {
             return Err(InputError::new(format!("a database can have at most {MAX_ROLES} roles")));
         }
         for (i, role) in self.roles.iter().enumerate() {
+            end.look()?;
             validate_name(&role.name)?;
             if RESERVED.contains(&role.name.as_str()) {
                 let error = format!("'{}' is a role for the complete database", role.name);
@@ -221,7 +222,7 @@ impl Writer<'_> {
     pub fn set_roles(&mut self, roles: Vec<Role>) -> Result<()> {
         let new = Catalog { roles, ..self.catalog.clone() };
         new.check_patterns()?;
-        new.check_roles()?;
+        self.in_time(|end| Ok(new.check_roles(end)?))?;
         if new.roles == self.catalog.roles {
             return Ok(());
         }

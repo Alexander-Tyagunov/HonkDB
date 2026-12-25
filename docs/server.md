@@ -285,8 +285,8 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 | `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
 | `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all of it |
 
-When a database of an earlier version has a rule with too many levels, the program refuses it and names
-the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
+When a database of another version has a rule with too many levels, or too many patterns, the program
+refuses it and names the reason. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
 the earlier file as `.before-repair`, which only its owner can read. No record changes.
 
 A purge does not change your backups. Free pages of the file can also have the values until
@@ -463,6 +463,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 | Exports at the same time | two, or one with less than 512 MiB of memory or 4 processors. A token can have one. An export ends after 10 minutes, or after 30 s without progress |
+| A backup | one at the same time. The rules of the copy must be checked in 30 minutes. Only slow patterns on many records need so much |
 | Loads at the same time | one. A token can also send only one. Others wait for 10 s |
 
 While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.

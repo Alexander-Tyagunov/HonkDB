@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Instant;
 
 use anyhow::Result;
 use lobster_core::{Fit, InputError, Pattern, QueryOptions, Snapshot};
@@ -62,6 +63,7 @@ impl Request {
         view: impl FnOnce() -> lobster_core::Result<Snapshot>,
         options: &QueryOptions,
     ) -> lobster_core::Result<Json> {
+        let start = Instant::now();
         let bytes = self.values.iter().map(String::len).fold(0, usize::saturating_add);
         if self.values.len() > MAX_VALUES || bytes > MAX_BYTES {
             let error =
@@ -77,8 +79,11 @@ impl Request {
         let values = self.values.iter().map(|value| Ok(fit(pattern.test(value)?)));
         answer["values"] = values.collect::<lobster_core::Result<Vec<_>>>()?.into();
         let Some(Column { collection, field }) = &self.column else { return Ok(answer) };
+        // All of the work before is a part of the limit too.
         let view = view()?;
-        let trial = view.try_pattern(collection, field, &pattern, MAX_EXAMPLES, options)?;
+        let timeout = options.timeout.map(|limit| limit.saturating_sub(start.elapsed()));
+        let options = QueryOptions { timeout, ..options.clone() };
+        let trial = view.try_pattern(collection, field, &pattern, MAX_EXAMPLES, &options)?;
         let examples = trial.examples.into_iter().map(|example| {
             let mut json = fit(example.fit);
             json["id"] = example.id.to_string().into();

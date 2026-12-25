@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use std::{fs, io};
 
 use lobster_store::{
@@ -15,12 +16,12 @@ use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
 use crate::query::{self, Deadline, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
-use crate::repair::is_too_deep;
+use crate::repair::is_over_limit;
 use crate::roles::{Access, Limits};
 use crate::seen::LastChanges;
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
-use crate::{Catalog, Choices, Collection, Result, Value, keys};
+use crate::{Catalog, Choices, Collection, Error, Result, Value, keys};
 
 /// The tree for the schema and the id counters.
 pub(crate) const SCHEMA_TREE: &str = "schema";
@@ -148,7 +149,7 @@ impl Database {
     /// Reads the complete file and checks pages, records, indexes and links. Writers can work
     /// while it runs.
     pub fn check(&self) -> Result<CheckReport> {
-        check::run(&self.store.check()?, &self.read()?)
+        check::run(&self.store.check()?, &self.read()?, Deadline::NONE)
     }
 
     /// Copies the last commit to a new file, and checks all of the copy. Writers can work while it
@@ -157,14 +158,24 @@ impl Database {
     /// The copy has the name `path` with `.partial` until the check is complete. Thus a file with
     /// the name `path` is always a good backup.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<CheckReport> {
-        self.copy_to(path.as_ref(), |to| self.store.backup(to))
+        self.backup_within(path, None)
+    }
+
+    /// The same, but fails when the rules of the copy cannot be checked in this time, which starts
+    /// after the copy. Only slow patterns need so much. A server needs such a limit.
+    pub fn backup_within(
+        &self,
+        path: impl AsRef<Path>,
+        rules: Option<Duration>,
+    ) -> Result<CheckReport> {
+        self.copy_to(path.as_ref(), rules, |to| self.store.backup(to))
     }
 
     /// Writes the last commit to a new file as [`Self::backup`] does, but in the newest format and
     /// without free pages.
     pub(crate) fn rebuild(&self, path: &Path, protect: Protect<'_>) -> Result<CheckReport> {
         let has_ids = |tree: &str| COMPACT_INDEXES && tree.starts_with(INDEX_PREFIX);
-        self.copy_to(path, |to| match protect {
+        self.copy_to(path, None, |to| match protect {
             Protect::Same => self.store.rebuild(to, has_ids),
             Protect::New(secret) => {
                 self.store.rebuild_with(to, has_ids, |file| crypt::create(file, secret))
@@ -175,6 +186,7 @@ impl Database {
     fn copy_to(
         &self,
         path: &Path,
+        rules: Option<Duration>,
         copy: impl FnOnce(&Path) -> lobster_store::Result<Store>,
     ) -> Result<CheckReport> {
         if path.try_exists().map_err(StoreError::from)? {
@@ -183,7 +195,11 @@ impl Database {
         let mut partial = path.as_os_str().to_owned();
         partial.push(".partial");
         let copy = Self::new(copy(partial.as_ref())?);
-        let report = copy.check();
+        let report = copy
+            .store
+            .check()
+            .map_err(Error::from)
+            .and_then(|pages| check::run(&pages, &copy.read()?, Deadline::within(rules)));
         drop(copy);
         let report = report.and_then(|report| {
             fs::rename(&partial, path)
@@ -221,11 +237,11 @@ impl Database {
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
         let valid = catalog.validate();
         if let Err(error) = &valid
-            && is_too_deep(error)
+            && is_over_limit(error)
         {
-            // An earlier version had a higher limit. The file is good.
-            let hint =
-                "this version permits fewer levels. To see and remove it: lobster repair FILE";
+            // Another version had a higher limit. The file is good.
+            let hint = "another version saved it, and this one has a lower limit. To see and remove \
+                        what is too much: lobster repair FILE";
             return Err(InputError::new(&error.message).hint(hint).into());
         }
         if valid.is_err() || catalog.version != version {
@@ -242,7 +258,7 @@ pub(crate) fn decode_u64(bytes: &[u8]) -> Result<u64> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-pub(crate) fn damaged_schema() -> crate::Error {
+pub(crate) fn damaged_schema() -> Error {
     lobster_store::Error::Corrupt("the schema is not valid".into()).into()
 }
 

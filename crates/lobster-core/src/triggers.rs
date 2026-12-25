@@ -148,7 +148,7 @@ impl Writer<'_> {
         let c = self.catalog.position(collection)?;
         let new = Collection { triggers, ..self.catalog.collections[c].clone() };
         new.check_patterns()?;
-        self.catalog.triggers(&new)?;
+        self.in_time(|_| Ok(self.catalog.triggers(&new)?))?;
         if new == self.catalog.collections[c] {
             return Ok(());
         }

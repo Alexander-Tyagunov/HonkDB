@@ -212,7 +212,7 @@ impl Writer<'_> {
         let mut target = self.catalog.collections[c].clone();
         target.fields[f] = new.clone();
         target.check_patterns()?;
-        self.catalog.default_formulas(&target)?;
+        self.in_time(|_| Ok(self.catalog.default_formulas(&target)?))?;
         let (adds_required, adds_unique) = (required && !old.required, unique && !old.unique);
         if adds_required {
             self.find_empty(c, f)?;

@@ -19,7 +19,7 @@ memory.
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
-| Patterns with `matches` | 1000 bytes, 32 levels and 256 KiB when built. 20 for each query, 20 in all rules of a collection or a role, and 20 in all scheduled actions. The rules of one change use at most 40 at once, also in triggers that start each other | `patterns.rs` |
+| Patterns with `matches` | 1000 bytes, 32 levels and 256 KiB when built. 20 for each query, 20 in all rules of a collection or a role, 20 in all scheduled actions, and 500 in all rules of a database. The rules of one change use at most 40 at once, also in triggers that start each other. That is at most 80 MiB, and each search of a trigger can use 64 MiB more | `patterns.rs` |
 | Text for a pattern | 64 KiB. A longer one gives an error. A search cannot stop in the middle of a text, so a query with a slow pattern can end 1 to 2 seconds after its time limit | `patterns.rs` |
 | Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |
 | A file to import | 256 MiB and 50 million cells. An `.xls` file: 32 MiB. Divide a larger one | `limits.rs` of the import |

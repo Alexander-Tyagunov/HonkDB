@@ -129,7 +129,7 @@ impl Writer<'_> {
         let c = self.catalog.position(collection)?;
         let new = Collection { checks, ..self.catalog.collections[c].clone() };
         new.check_patterns()?;
-        self.catalog.conditions(&new)?;
+        self.in_time(|_| Ok(self.catalog.conditions(&new)?))?;
         if new == self.catalog.collections[c] {
             return Ok(());
         }
@@ -225,8 +225,12 @@ impl Writer<'_> {
         if !std::mem::take(&mut self.must_check_all) {
             return Ok(());
         }
-        self.catalog.plans()?;
-        self.catalog.check_roles()?;
+        // First, because each pattern needs time to build.
+        self.catalog.check_patterns()?;
+        self.in_time(|end| {
+            self.catalog.plans()?;
+            Ok(self.catalog.check_roles(end)?)
+        })?;
         for c in 0..self.catalog.collections.len() {
             // A field can have another type now.
             self.in_time(|_| {

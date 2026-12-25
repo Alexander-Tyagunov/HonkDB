@@ -61,7 +61,7 @@ pub(super) struct Budget {
     memory: usize,
     max_memory: usize,
     pub(super) deadline: Deadline,
-    cancel: Option<Arc<AtomicBool>>,
+    pub(super) cancel: Option<Arc<AtomicBool>>,
     steps: u32,
     /// The bytes that patterns can still read before the next look at the clock.
     unwatched: usize,

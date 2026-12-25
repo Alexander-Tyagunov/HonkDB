@@ -26,11 +26,16 @@ pub struct CheckReport {
     pub free_pages: u64,
 }
 
-pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Result<CheckReport> {
+/// Only the patterns in the checks look at `end`.
+pub(crate) fn run(
+    store: &lobster_store::CheckReport,
+    snapshot: &Snapshot,
+    end: Deadline,
+) -> Result<CheckReport> {
     let mut report =
         CheckReport { live_pages: store.live, free_pages: store.free, ..CheckReport::default() };
     for collection in &snapshot.catalog().collections {
-        let records = check_collection(snapshot, collection)?;
+        let records = check_collection(snapshot, collection, end)?;
         let indexes = collection.fields.iter().filter(|field| field.indexed).count() as u64;
         for group in &collection.together {
             report.index_entries += snapshot.tree(&collection.index_tree(group.slot()))?.len();
@@ -45,7 +50,7 @@ pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Re
     Ok(report)
 }
 
-fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64> {
+fn check_collection(snapshot: &Snapshot, collection: &Collection, end: Deadline) -> Result<u64> {
     let name = &collection.name;
     let next_id = snapshot.tree(SCHEMA_TREE)?.get(collection.next_id_key().as_bytes())?;
     let next_id = next_id.map_or(Ok(1), |bytes| decode_u64(&bytes))?;
@@ -96,7 +101,7 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         if !check_numbers(snapshot, collection, &values, &mut numbers)? {
             return Err(wrong("its number is above the last one".into()));
         }
-        if let Some(check) = broken_check(collection, &conditions, id, &values, Deadline::NONE)? {
+        if let Some(check) = broken_check(collection, &conditions, id, &values, end)? {
             return Err(wrong(format!("it breaks the check '{}'", check.condition)));
         }
         if reader.position() != bytes.len() {

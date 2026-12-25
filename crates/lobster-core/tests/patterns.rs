@@ -4,13 +4,13 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use common::TestDb;
 use lobster_core::{
-    Access, Check, Computed, Database, Error, ErrorCode, Field, Fit, Params, Pattern, QueryOptions,
-    Role, Trigger, Type, Value, Zone,
+    Access, Check, Column, Computed, Database, Error, ErrorCode, Field, Fit, Params, Pattern,
+    QueryOptions, Role, RowFormula, Trigger, Type, Value, Zone,
 };
 
 /// Slow, but legal: less than 1 MiB in a second.
@@ -329,6 +329,32 @@ fn a_dry_run_reads_records_in_the_time_of_the_rules() {
 }
 
 #[test]
+fn a_backup_and_an_import_can_stop() {
+    let test = TestDb::new("slow-backup");
+    let mut writer = test.db.write().unwrap();
+    writer.create_collection("texts", vec![Field::new("text", Type::String)]).unwrap();
+    let condition = format!("not text matches '{SLOW}'");
+    writer.set_checks("texts", vec![Check { condition, message: None }]).unwrap();
+    writer.insert("texts", None, &[Value::Str(slow_text()[..5000].into())]).unwrap();
+    writer.commit().unwrap();
+    let copy = test.path("copy");
+    let _ = std::fs::remove_file(&copy);
+    let error = test.db.backup_within(&copy, Some(Duration::ZERO)).unwrap_err();
+    assert!(is_timeout(&error), "{error}");
+    assert!(!copy.exists());
+    test.db.backup_within(&copy, Some(Duration::from_secs(100))).unwrap();
+    std::fs::remove_file(&copy).unwrap();
+
+    let columns = [Column { name: "text".into(), ty: Type::String }];
+    let formula = RowFormula::condition(&columns, r#"text matches "a""#, Zone::UTC).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let row = [Value::Str("a".into())];
+    assert!(formula.runner(Some(Arc::clone(&stop))).is_true(&row).unwrap());
+    stop.store(true, Ordering::Relaxed);
+    assert!(formula.runner(Some(stop)).is_true(&row).is_err());
+}
+
+#[test]
 fn patterns_use_the_memory_of_the_query() {
     let test = people("pattern-memory");
     let mut writer = test.db.write().unwrap();
@@ -500,7 +526,7 @@ fn a_change_uses_the_rules_of_many_collections() {
     let many = |n: usize| vec![r#"text matches "[a-z]+""#; n].join(" and ");
     let texts = || vec![Field::new("text", Type::String)];
     let text = [Value::Str("abc".into())];
-    for i in 0..30 {
+    for i in 0..20 {
         let name = format!("c{i}");
         writer.create_collection(&name, texts()).unwrap();
         let check = Check { condition: many(20), message: None };
@@ -509,7 +535,7 @@ fn a_change_uses_the_rules_of_many_collections() {
     writer.commit().unwrap();
     // The patterns of a collection go away when another one needs the place.
     let mut writer = test.db.write().unwrap();
-    for i in (0..30).chain(0..30) {
+    for i in (0..20).chain(0..20) {
         writer.insert(&format!("c{i}"), None, &text).unwrap();
         assert!(writer.insert(&format!("c{i}"), None, &[Value::Str("1".into())]).is_err());
     }

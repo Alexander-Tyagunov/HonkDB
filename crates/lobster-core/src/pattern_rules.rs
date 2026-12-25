@@ -13,6 +13,10 @@ use crate::{Catalog, Collection, Result};
 /// The most patterns in all rules of a collection, in a role, and in all scheduled actions. A change
 /// builds them again.
 const MAX_PATTERNS: usize = 20;
+/// The most patterns in all rules of a database. Each opening and each new schema builds all of them.
+const MAX_IN_FILE: usize = 500;
+/// The end of the errors for too many patterns, also of the one for a single rule.
+const TOO_MANY: &str = " patterns";
 /// The most patterns that the rules of a change keep in memory. Each one can use 2 MiB. A role and a
 /// collection always have space.
 const MAX_IN_USE: usize = 2 * MAX_PATTERNS;
@@ -47,12 +51,17 @@ impl PatternsInUse {
     }
 }
 
-fn within(count: usize, name: &str) -> std::result::Result<(), InputError> {
-    if count <= MAX_PATTERNS {
+fn within(count: usize, name: &str, most: usize) -> std::result::Result<(), InputError> {
+    if count <= most {
         return Ok(());
     }
-    Err(InputError::new(format!("the rules of {name} can have at most {MAX_PATTERNS} patterns"))
+    Err(InputError::new(format!("the rules of {name} can have at most {most}{TOO_MANY}"))
         .hint("join patterns with |, as in \"DE.*|FR.*\""))
+}
+
+/// Returns `true` when a rule or a database has more patterns than this version permits.
+pub(crate) fn has_too_many(error: &InputError) -> bool {
+    error.message.ends_with(TOO_MANY)
 }
 
 impl Collection {
@@ -74,18 +83,24 @@ impl Collection {
 
     /// Fails when the rules of the collection have too many patterns.
     pub(crate) fn check_patterns(&self) -> std::result::Result<(), InputError> {
-        within(self.patterns(), &self.name)
+        within(self.patterns(), &self.name, MAX_PATTERNS)
     }
 }
 
 impl Catalog {
-    /// Fails when a collection, a role or the scheduled actions have too many patterns.
+    /// Fails when a collection, a role, the scheduled actions or all of them together have too many
+    /// patterns.
     pub(crate) fn check_patterns(&self) -> std::result::Result<(), InputError> {
         self.collections.iter().try_for_each(Collection::check_patterns)?;
-        let schedules = self.schedules.iter().map(|schedule| count_patterns(&schedule.rule));
-        within(schedules.sum(), "the scheduled actions")?;
-        let mut roles = self.roles.iter();
-        roles.try_for_each(|role| within(count_patterns(&role.rule), &role.name))
+        let schedules = self.schedules.iter().map(|schedule| count_patterns(&schedule.rule)).sum();
+        within(schedules, "the scheduled actions", MAX_PATTERNS)?;
+        let mut all = self.collections.iter().map(Collection::patterns).sum::<usize>() + schedules;
+        for role in &self.roles {
+            let count = count_patterns(&role.rule);
+            within(count, &role.name, MAX_PATTERNS)?;
+            all += count;
+        }
+        within(all, "the database", MAX_IN_FILE)
     }
 
     fn has_patterns(&self) -> bool {

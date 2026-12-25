@@ -164,7 +164,7 @@ impl Writer<'_> {
     pub fn set_schedules(&mut self, schedules: Vec<Schedule>) -> Result<()> {
         let new = Catalog { schedules, ..self.catalog.clone() };
         new.check_patterns()?;
-        new.plans()?;
+        self.in_time(|_| Ok(new.plans()?))?;
         if new.schedules == self.catalog.schedules {
             return Ok(());
         }

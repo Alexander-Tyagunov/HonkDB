@@ -8,7 +8,7 @@ use serde_json::Value as Json;
 use crate::computed::MAX_COMPUTED;
 use crate::error::InputError;
 use crate::history::History;
-use crate::query::{Token, tokenize};
+use crate::query::{Deadline, Token, tokenize};
 use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
@@ -235,7 +235,7 @@ impl Catalog {
             }
         }
         self.plans()?;
-        self.check_roles()?;
+        self.check_roles(Deadline::NONE)?;
         Ok(())
     }
 

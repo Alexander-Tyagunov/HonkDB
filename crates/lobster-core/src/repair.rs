@@ -1,5 +1,6 @@
-//! Removes definitions that an earlier version accepted and that this one refuses, because their
-//! expressions have too many levels. Without this, the database would not open any more.
+//! Removes definitions that another version accepted and that this one refuses, because their
+//! expressions have too many levels or there are too many patterns. Without this, the database would
+//! not open any more.
 
 use std::path::PathBuf;
 use std::{fmt, fs, io, path::Path};
@@ -8,6 +9,7 @@ use lobster_store::Error as StoreError;
 
 use crate::database::{CATALOG_KEY, DEFAULT_CACHE, SCHEMA_TREE, VERSION_KEY, damaged_schema};
 use crate::error::InputError;
+use crate::pattern_rules::has_too_many;
 use crate::query::TOO_DEEP;
 use crate::upgrade::with_suffix;
 use crate::{Catalog, Database, Result, Secret, schedules};
@@ -30,8 +32,9 @@ impl fmt::Display for Refused {
 }
 
 impl Database {
-    /// Finds the definitions with too many levels, and those that use them. With `remove`, it copies
-    /// the database to a new file, `path` with `.before-repair`, and removes them. No record changes.
+    /// Finds the definitions with too many levels or patterns, and those that use them. With
+    /// `remove`, it copies the database to a new file, `path` with `.before-repair`, and removes
+    /// them. No record changes.
     ///
     /// Returns them, and the path of the copy.
     pub fn repair(
@@ -48,7 +51,7 @@ impl Database {
         let old: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
         match old.validate() {
             Ok(()) => return Ok((Vec::new(), None)),
-            Err(error) if is_too_deep(&error) => {}
+            Err(error) if is_over_limit(&error) => {}
             Err(_) => return Err(damaged_schema()),
         }
         let (mut new, refused) = without_refused(&old)?;
@@ -86,8 +89,9 @@ fn copy_beside(db: &Database, path: &Path) -> Result<PathBuf> {
     }
 }
 
-pub(crate) fn is_too_deep(error: &InputError) -> bool {
-    error.message.ends_with(TOO_DEEP)
+/// Returns `true` when the file is good, but has more than this version permits.
+pub(crate) fn is_over_limit(error: &InputError) -> bool {
+    error.message.ends_with(TOO_DEEP) || has_too_many(error)
 }
 
 /// Starts without a definition and adds one after the other. Thus it also finds a check that uses a
@@ -168,6 +172,58 @@ mod tests {
     /// The names of the refused definitions, by the start of their places.
     fn places(refused: &[Refused]) -> Vec<&str> {
         refused.iter().map(|one| one.place.as_str()).collect()
+    }
+
+    #[test]
+    fn a_file_with_too_many_patterns_is_not_damaged() {
+        let dir = std::env::temp_dir().join(format!("lobster-patterns-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.lobster");
+        let db = Database::create(&path).unwrap();
+        db.change(|w| w.create_collection("a", vec![Field::new("s", Type::String)])).unwrap();
+        fn condition(n: usize) -> String {
+            vec![r#"s matches "a""#; n].join(" or ")
+        }
+        fn roles(n: usize) -> Vec<Role> {
+            let rule = format!("read a where {}", condition(20));
+            (0..n).map(|i| Role { name: format!("r{i}"), rule: rule.clone() }).collect()
+        }
+        let schedule = |name: &str, n: usize| Schedule {
+            name: name.into(),
+            rule: format!("every day at 09:00 do delete a where {}", condition(n)),
+        };
+        // The rules of a file have a limit together, and a change cannot go over it.
+        let error = db.change(|w| w.set_roles(roles(26))).unwrap_err();
+        assert!(error.to_string().contains("the database can have at most 500 patterns"));
+        db.change(|w| w.set_roles(roles(25))).unwrap();
+        let error = db
+            .change(|w| {
+                let check = Check { condition: condition(1), message: None };
+                w.set_checks("a", vec![check])
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("the database can have at most 500 patterns"));
+
+        // What a version with other limits could save.
+        let mut catalog = db.read().unwrap().catalog().clone();
+        catalog.roles.truncate(1);
+        catalog.schedules = vec![schedule("one", 15), schedule("two", 15)];
+        catalog.version += 1;
+        let mut txn = db.store.write().unwrap();
+        txn.put(SCHEMA_TREE, CATALOG_KEY, &serde_json::to_vec(&catalog).unwrap()).unwrap();
+        txn.put(SCHEMA_TREE, VERSION_KEY, &catalog.version.to_le_bytes()).unwrap();
+        txn.commit().unwrap();
+        drop(db);
+        let error = Database::open(&path).unwrap().read().err().unwrap().to_string();
+        assert!(error.contains("the scheduled actions can have at most 20 patterns"), "{error}");
+        assert!(error.contains("lobster repair"), "{error}");
+        let (refused, _) = Database::repair(&path, None, true).unwrap();
+        assert_eq!(places(&refused), ["the scheduled action 'two'"]);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.read().unwrap().catalog().schedules.len(), 1);
+        drop(db);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

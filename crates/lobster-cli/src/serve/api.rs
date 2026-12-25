@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use aws_lc_rs::hmac;
 use aws_lc_rs::rand::SystemRandom;
@@ -40,6 +40,8 @@ use crate::values::Form;
 use crate::{describe, log, mcp, owner, pattern};
 
 const DEFAULT_ROWS: usize = 1000;
+/// The most time for the rules of a backup. Only slow patterns on many records need so much.
+const BACKUP_RULES: Duration = Duration::from_secs(30 * 60);
 pub(super) const MAX_ROWS: usize = 100_000;
 const TOOL_ERROR: &[u8] = b"\"isError\":true";
 
@@ -401,6 +403,8 @@ impl App {
         let zone = args.zone.map(|name| Zone::find(&name)).transpose();
         let zone = zone.map_err(|error| self.failed(error.into()))?;
         let access = client.author.access.as_ref();
+        // The patterns of a role need time to build, and this time is a part of the limit.
+        let start = Instant::now();
         let view = self.db.read_as(access).map_err(|error| self.failed(error))?;
         let params = mcp::params(&args.params, zone, &view);
         let options = QueryOptions {
@@ -409,7 +413,7 @@ impl App {
             cancel: Some(Arc::clone(&client.cancel)),
             max_rows: args.max_rows.or(rows).unwrap_or(usize::MAX).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
-            timeout: Some(self.limits.query_time),
+            timeout: Some(self.limits.query_time.saturating_sub(start.elapsed())),
             can_read_history: client.role >= Role::Write,
         };
         Ok((view, args.query, options))
@@ -474,7 +478,8 @@ impl App {
         let time = Timestamp::now().to_string();
         let time: String = time.chars().filter(char::is_ascii_alphanumeric).collect();
         let name = format!("{}-{time}.lobster", stem(&self.path));
-        let report = self.db.backup(dir.join(&name)).map_err(|error| self.failed(error))?;
+        let report = self.db.backup_within(dir.join(&name), Some(BACKUP_RULES));
+        let report = report.map_err(|error| self.failed(error))?;
         self.metrics.backup_done(SystemTime::now());
         let answer = serde_json::json!({ "file": name, "records": report.records });
         Ok(Reply::json(answer.to_string()))

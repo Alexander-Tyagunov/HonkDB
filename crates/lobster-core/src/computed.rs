@@ -61,14 +61,14 @@ impl Snapshot {
         if formulas.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(bytes) = self.stored(collection, id)? else {
+        let end = Deadline::for_one_record();
+        let Some(bytes) = self.stored_until(collection, id, end)? else {
             return Ok(Vec::new());
         };
         let mut reader = Reader::new(&bytes, 0);
         let fields = collection.fields.iter();
         let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
         let values = values.collect::<Result<Vec<_>>>()?;
-        let end = Deadline::for_one_record();
         formulas.iter().map(|(formula, _)| formula.value(id, &values, end)).collect()
     }
 }
@@ -85,7 +85,7 @@ impl Writer<'_> {
             validate_new_name(&field.name)?;
         }
         new.check_patterns()?;
-        self.catalog.computed(&new)?;
+        self.in_time(|_| Ok(self.catalog.computed(&new)?))?;
         if new == self.catalog.collections[c] {
             return Ok(());
         }
