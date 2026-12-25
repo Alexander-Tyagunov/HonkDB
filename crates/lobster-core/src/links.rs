@@ -23,6 +23,7 @@ impl Writer<'_> {
     /// Checks the links that changed since the last call.
     pub(crate) fn check_links(&mut self) -> Result<()> {
         for (t, id) in std::mem::take(&mut self.link_targets) {
+            self.change.work.tick()?;
             if self.exists(t, id)? {
                 continue;
             }

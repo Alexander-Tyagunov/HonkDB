@@ -7,6 +7,7 @@ import { Rows } from "./rows.js";
 import { changesOf } from "./history.js";
 import { askExport } from "./export.js";
 import { Editor } from "./edit.js";
+import { FileField } from "./file.js";
 import { canMake } from "./collection.js";
 import { askFields, changeable } from "./fields.js";
 import { linkedFrom } from "./links.js";
@@ -192,26 +193,39 @@ export class Records {
     if (!requests) return;
     this.shown = id;
     const open = (collection, other) => this.go.record(collection, other);
-    const close = button({ name: "close", title: "Close" }, () => this.close());
+    const close = button({ name: "close", title: "Close" }, async () => {
+      // The upload of a file can still wait for its answer.
+      if (await mayLeave()) this.close();
+    });
     const title = make("h2", { textContent: `${this.collection} ${id}` });
+    const canWrite = this.schema.canWrite(this.collection);
+    const file = (name, value) => new FileField({ collection: this.collection, id: String(id), field: name }, value,
+      canWrite, requests, () => this.#again(id, name)).element;
     const head = make("header", {}, title, close);
     let content;
+    const files = {};
     try {
       const { columns, select } = await plan(this.schema, this.collection, open, requests);
       const query = `${this.collection} | where id = $id | select ${select}`;
       const answer = await requests.call("/api/query", { query, params: { id: idOf(id) } });
       const [row] = answer.rows;
       const types = columnsOf(answer);
+      const stored = this.schema.fields(this.collection).map(({ name }) => name);
+      // The server cannot compare a computed field. Its file comes from a stored one.
+      columns.forEach(({ name }, i) => {
+        if (row && types[i].type === "file" && stored.includes(name)) files[name] = row[i];
+      });
       content = row
-        ? make("dl", {}, ...columns.flatMap((column, i) => field(column, types[i].type, row)))
+        ? make("dl", {}, ...columns.flatMap((column, i) => (types[i].type === "file"
+          ? [nameOf(column, "file"), make("dd", {}, file(column.name, row[i]))] : field(column, types[i].type, row))))
         : make("p", { textContent: "This record does not exist, or your role does not show it." });
     } catch (error) {
       content = make("p", { className: "problem" });
       showError(content, error);
     }
     if (requests.signal.aborted) return;
-    if (content.matches("dl") && this.schema.canWrite(this.collection)) {
-      title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id)));
+    if (content.matches("dl") && canWrite) {
+      title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id, files)));
     }
     this.panel.replaceChildren(head, content);
     this.panel.hidden = false;
@@ -232,7 +246,17 @@ export class Records {
     await this.go.changed();
     if (this.#requests.signal.aborted) return;
     if (this.#editor) this.#editor.grow(this.schema);
-    else if (shown && shown !== "new" && this.shown === shown) await this.open(shown);
+    // With a form on its way, `shown` is no id.
+    else if (typeof shown !== "object" && this.shown === shown) await this.open(shown);
+  }
+
+  /** Loads the list and the open record after a change of the file in the field `name`. */
+  async #again(id, name) {
+    await this.go.changed();
+    if (this.shown !== id) return;
+    await this.open(id);
+    // The button that had the focus is gone.
+    if (this.shown === id) this.panel.querySelector(`.file[aria-label="${CSS.escape(name)}"] button`)?.focus();
   }
 
   /** Ends what the panel shows or waits for. Returns nothing when the whole screen is gone. */
@@ -244,11 +268,12 @@ export class Records {
     return (this.#panel = new Requests());
   }
 
-  /** Shows the form for a record, or for a new one without an `id`. */
-  async #edit(id) {
+  /** Shows the form for a record with these files, or for a new one without an `id`. */
+  async #edit(id, files) {
     const requests = this.#newPanel();
     if (!requests) return;
-    const mark = (this.shown = id ?? "new");
+    // Not the id: a late answer for the open record, such as the one of an upload, must not close the form.
+    const mark = (this.shown = {});
     const done = async (next, isSaved) => {
       this.#editor = null;
       if (isSaved) await this.go.changed();
@@ -259,7 +284,7 @@ export class Records {
     const title = make("h2", { textContent: id === null ? `New in ${this.collection}` : `${this.collection} ${id}` });
     let content;
     try {
-      const editor = await Editor.open(this.schema, this.collection, id, done, requests);
+      const editor = await Editor.open(this.schema, this.collection, id, done, requests, files);
       // The person opened another record while this one came.
       if (requests.signal.aborted) return;
       this.#editor = editor;
@@ -293,10 +318,12 @@ export class Records {
   }
 }
 
+const nameOf = (column, type) => make("dt", { title: type }, icon(typeIcon(type)), column.name);
+
 /** The name and the value of one field in the panel. */
 function field(column, type, row) {
   const text = column.text(row);
-  const name = make("dt", { title: type }, icon(typeIcon(type)), column.name);
+  const name = nameOf(column, type);
   if (!text) return [name, make("dd", { className: "note", textContent: "empty" })];
   if (!column.onLink) return [name, make("dd", { textContent: text })];
   const link = make("button", { type: "button", className: "link", textContent: text });

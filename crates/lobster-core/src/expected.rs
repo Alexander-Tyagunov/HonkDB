@@ -4,10 +4,29 @@
 use serde_json::{Map, Value as Json};
 
 use crate::writer::no_record;
-use crate::{ErrorCode, ID, InputError, Result, Type, Value, Writer};
+use crate::{ErrorCode, File, ID, InputError, Result, Type, Value, Writer};
 
 fn wrong(message: String) -> InputError {
     InputError::new(message).code(ErrorCode::InvalidValue)
+}
+
+/// Returns `true` when a file field has the content with this SHA-256, or no file for a null. The name
+/// and the media type do not count, because a client can calculate only the hash from its copy.
+fn has_content(now: &Value<'_>, name: &str, expected: &Json) -> Result<bool> {
+    let hash = match expected {
+        Json::Null => None,
+        Json::String(text) if File::is_sha256_text(text) => Some(text),
+        // The value is not in the error, because it can be a complete file.
+        _ => {
+            return Err(wrong(format!("expected '{name}': this is not the SHA-256 of a file"))
+                .hint("use the sha256 that you read, 64 of the characters 0-9 and a-f, or null")
+                .into());
+        }
+    };
+    Ok(match now {
+        Value::File(file) => hash.is_some_and(|hash| file.sha256_text() == *hash),
+        _ => hash.is_none(),
+    })
 }
 
 impl Writer<'_> {
@@ -41,8 +60,12 @@ impl Writer<'_> {
                 return Err(wrong(format!("expected cannot have '{name}'")).hint(hint).into());
             };
             let ty = &source.fields[f].ty;
-            if matches!(ty, Type::File | Type::Json) {
+            if *ty == Type::Json {
                 return Err(wrong(format!("expected cannot have '{name}', which is a {ty}")).into());
+            }
+            if *ty == Type::File {
+                is_same &= has_content(&record[f], name, json)?;
+                continue;
             }
             // Elsewhere, an empty text can mean null. Here it is not the same.
             if *ty != Type::String && json.as_str() == Some("") {

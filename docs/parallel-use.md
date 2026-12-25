@@ -60,6 +60,9 @@ read the record again and decide. `expected` works in `/v1/write` and in the too
 [an agent](mcp.md#change-a-record-only-when-it-is-still-the-same), and not in `/v1/load`.
 [The contract](api/README.md#a-change-only-when-the-record-is-still-the-same) has all rules.
 
+A file in a record has the same protection. `PUT /v1/file` compares the SHA-256 of the old file when the request asks for it: see
+[Replace only the file that you read](api/README.md#replace-only-the-file-that-you-read).
+
 This request is an example of the form. The demo shop has no collection `bills`, and no test runs this exact text. Tests
 send similar requests to the server, one after the other.
 

@@ -131,11 +131,10 @@ test("a record without a field to compare can be deleted, and the question says 
   const page = await signIn("anna");
   const id = await page.run(async () => {
     const { call } = await import("/session.js");
-    const fields = [{ name: "data", type: "json" }, { name: "scan", type: "file" }];
-    const answer = await call("/api/write", { changes: [
-      { op: "create_collection", collection: "papers", fields },
-      { op: "insert", collection: "papers", record: { data: { page: 1 } } },
-    ] });
+    const fields = [{ name: "data", type: "json" }];
+    // A value that can be a file needs a collection that the server knows already.
+    await call("/api/write", { changes: [{ op: "create_collection", collection: "papers", fields }] });
+    const answer = await call("/api/write", { changes: [{ op: "insert", collection: "papers", record: { data: { page: 1 } } }] });
     return answer.inserted_ids[0];
   });
   await page.reload();

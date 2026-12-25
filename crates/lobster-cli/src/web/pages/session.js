@@ -40,6 +40,8 @@ let current = new AbortController();
 const replaced = new WeakSet();
 /** The sign-in of this page that is under way: true when it succeeds. */
 let entering = null;
+/** Another tab reported a sign-in or an end during the sign-in of this page. */
+let inDoubt = false;
 /** When the page sent the last request that confirmed this session, or null without data on the page. */
 let known = null;
 /** The same for the last request that the server counts as a use. */
@@ -55,6 +57,8 @@ let touched = null;
 /** All tabs of this address. They share one session, so its end must reach each of them. */
 const tabs = new BroadcastChannel("lobster-session");
 let isLost = false;
+/** The number of writes without an answer. Another request can be the first to find out that the server is gone. */
+let writes = 0;
 let isLeaving = false;
 addEventListener("pagehide", () => (isLeaving = true));
 addEventListener("pageshow", () => (isLeaving = false));
@@ -99,7 +103,7 @@ function hide() {
  * The server is gone. The page sends nothing more: another program can have the port now. The data
  * stays readable only after a refused connection. After all else, something can be there that answers.
  */
-function lose(wasWrite, isRefused) {
+function lose(isRefused) {
   if (!isLost && !isLeaving) {
     // Behind a cover, nobody reads the data any more, and nothing can confirm the session now.
     const isOut = !isRefused || isCovered;
@@ -107,7 +111,7 @@ function lose(wasWrite, isRefused) {
     isLost = true;
     proof = "";
     kept = null;
-    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite } }));
+    dispatchEvent(new CustomEvent("lobster-lost", { detail: { wasWrite: writes > 0 } }));
     if (isOut) drop();
     waiting.forEach((one) => one.fail(new Failure(0)));
   }
@@ -117,8 +121,17 @@ function lose(wasWrite, isRefused) {
 /** Sends a request. A `Blob` goes out as it is, and `isWrite` marks one that can save something. */
 async function send(path, body, signal, session) {
   if (isLost) throw new Failure(0);
+  if (path !== "/api/write" && !body.isWrite) return exchange(path, body, signal, session, false);
+  writes++;
+  try {
+    return await exchange(path, body, signal, session, true);
+  } finally {
+    writes--;
+  }
+}
+
+async function exchange(path, body, signal, session, isWrite) {
   const isFile = body instanceof Blob;
-  const isWrite = path === "/api/write" || Boolean(body.isWrite);
   const asked = clocks();
   let answer;
   try {
@@ -141,10 +154,10 @@ async function send(path, body, signal, session) {
     // The page stopped this request, for example because a newer one replaces it.
     if (signal?.aborted || session.aborted) throw error;
     // The browser gives no reason. A refusal comes at once, and a connection that breaks usually later.
-    throw lose(isWrite, elapsed(asked) < REFUSED);
+    throw lose(elapsed(asked) < REFUSED);
   }
   // This address belongs to an earlier start of the program, or another program answers.
-  if (answer.status === 421 || answer.type === "opaqueredirect") throw lose(isWrite, false);
+  if (answer.status === 421 || answer.type === "opaqueredirect") throw lose(false);
   if (!answer.ok) {
     throw new Failure(answer.status, await answer.json().catch(() => null));
   }
@@ -188,7 +201,7 @@ async function readNamed(path, body, name, signal, session = current.signal) {
   } catch {
     // It is no JSON, so it has no value.
   }
-  if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false, false);
+  if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false);
   return answer;
 }
 
@@ -297,9 +310,15 @@ tabs.onmessage = ({ data }) => {
 function makeWay(kind) {
   // During a sign-out, the page has no data, and still needs its key and the name of its session.
   if (isEnding) return;
-  hide();
-  stopSession(kind === "started");
-  proof = own = "";
+  // The message can be about the session before this sign-in. The page has no data yet, and asks the
+  // server before it goes on.
+  if (entering) {
+    inDoubt = true;
+  } else {
+    hide();
+    stopSession(kind === "started");
+    proof = own = "";
+  }
   dispatchEvent(new CustomEvent("lobster-other-tab", { detail: kind }));
 }
 
@@ -498,7 +517,7 @@ async function renew() {
     const asked = clocks();
     const answer = await readNamed("/api/resume", { challenge, signature: hex(signature) }, "proof", undefined, session);
     // A challenge is good for one session only.
-    if (answer.session !== named) throw lose(false, false);
+    if (answer.session !== named) throw lose(false);
     proof = answer.proof;
     own = named;
     proofStart = asked;
@@ -548,14 +567,18 @@ export function signIn(name, password) {
 async function enter(name, password) {
   stopSession(true);
   own = "";
+  inDoubt = false;
   const session = current.signal;
   const pair = await crypto.subtle.generateKey(ALGORITHM, false, ["sign"]);
   await store(pair.privateKey);
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const asked = clocks();
   const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof", undefined, session);
-  // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.
-  await store(pair.privateKey);
+  do {
+    if (inDoubt) await checkNew(answer.session, session);
+    // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.
+    await store(pair.privateKey);
+  } while (inDoubt);
   checkOpen(session);
   kept = pair.privateKey;
   proof = answer.proof;
@@ -564,6 +587,25 @@ async function enter(name, password) {
   // The cookie of another person can be new now, so no tab may go on with the data of the last one.
   tabs.postMessage("started");
   return answer.name;
+}
+
+/** Throws when the browser does not have the new session `named` any more. This comes before the page stores
+ * its key again, because the place can have the key of another person now. */
+async function checkNew(named, session) {
+  inDoubt = false;
+  let answer;
+  try {
+    answer = await readNamed("/api/challenge", {}, "challenge", undefined, session);
+  } catch (error) {
+    if (session.aborted) throw error;
+    if (error.status === 401) throw new Failure(401, { error: { message: "Your session ended. Sign in again." } });
+    // Without an answer, the next request of the page decides. It also names the session.
+    if (isLost || error.status === undefined) throw error;
+    return;
+  }
+  if (answer.session === named) return;
+  stopSession(true);
+  checkOpen(session);
 }
 
 /**

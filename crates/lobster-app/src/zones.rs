@@ -78,7 +78,7 @@ impl Zones {
             }
         });
         if let Some(zone) = chosen {
-            let saved = db.change(move |writer| {
+            let saved = db.change_alone(|writer| {
                 writer.sign(BY, None);
                 writer.set_zone(zone)
             });

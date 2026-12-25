@@ -3,6 +3,7 @@
 //! The server uses HTTP/1.1 only. It is simple, and attacks on the streams of HTTP/2 cannot occur.
 
 mod api;
+mod clock;
 mod errors;
 mod export;
 mod guard;
@@ -14,6 +15,7 @@ pub mod limits;
 mod listen;
 mod load;
 mod metrics;
+pub mod pictures;
 pub mod place;
 mod planned;
 mod repeat;
@@ -303,6 +305,8 @@ async fn serve(
     drop(listeners);
     watch.abort();
     planned.abort();
+    // A change of many records would need more time than the stop has. Nothing of it is saved.
+    app.is_stopping.store(true, Ordering::Relaxed);
     let all = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(STOP_TIME, all).await;
     let last = *app.state.borrow();

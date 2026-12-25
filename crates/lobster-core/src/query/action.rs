@@ -217,6 +217,13 @@ struct BoundAction<'c> {
 }
 
 impl Action {
+    /// Returns `true` when this adds a record to the collection and gives no value to the field.
+    pub(crate) fn inserts_without(&self, collection: &str, field: &str) -> bool {
+        self.kind == Kind::Insert
+            && self.target.text == collection
+            && self.values.iter().all(|(name, _)| name.text != field)
+    }
+
     fn bind<'c>(
         &self,
         catalog: &'c Catalog,

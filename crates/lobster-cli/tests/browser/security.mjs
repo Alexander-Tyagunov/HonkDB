@@ -219,7 +219,8 @@ test("WEB-27: a page without its server says so, and asks for no password", asyn
   const port = Number(new URL(app.found).port);
   const page = await browser.open(app.found);
   await page.signIn("anna");
-  await page.wait("#who");
+  // A request that is still on its way would find out first that the server is gone, and then no write goes out.
+  await page.wait('[aria-label="Records of customers"] .grid-row:not(.waiting)');
   await page.run(async () => {
     (await import("/app.js")).unsaved.add("orders 7: note");
   });
@@ -232,7 +233,8 @@ test("WEB-27: a page without its server says so, and asks for no password", asyn
   assert.match(text, /has stopped/);
   assert.match(text, /address that it prints/);
   assert.match(text, /can be saved/);
-  assert.equal(await page.text("#unsaved"), "One change was not saved.");  assert.equal(await page.run(() => document.querySelectorAll("#name, [type=password]").length), 0);
+  assert.equal(await page.text("#unsaved"), "One change was not saved.");
+  assert.equal(await page.run(() => document.querySelectorAll("#name, [type=password]").length), 0);
   // Another program takes the port, and gets no request.
   const seen = [];
   const server = http.createServer((request, answer) => {
@@ -255,6 +257,29 @@ test("WEB-27: a page without its server says so, and asks for no password", asyn
   assert.equal(await form.run(() => document.querySelectorAll("input").length), 0);
   await form.close();
   await third.stop();
+});
+
+test("WEB-27: the page names a write without an answer, also when another request finds no server", async () => {
+  for (const isAnswered of [false, true]) {
+    const app = await web(data);
+    const page = await browser.open(app.found);
+    await page.signIn("anna");
+    await page.wait('[aria-label="Records of customers"] .grid-row:not(.waiting)');
+    await page.run(async (isAnswered) => {
+      const { fetch } = window;
+      window.fetch = (path, options) => {
+        if (path !== "/api/write") return fetch(path, options);
+        return isAnswered ? Promise.resolve(new Response("{}")) : new Promise(() => {});
+      };
+      const sent = (await import("/session.js")).call("/api/write", { changes: [] });
+      if (isAnswered) await sent;
+    }, isAnswered);
+    await app.stop();
+    await page.run(async () => (await import("/session.js")).call("/api/schema").catch(() => {}));
+    await page.wait("#lost[open]");
+    assert.equal(/can be saved/.test(await page.text("#lost")), !isAnswered);
+    await page.close();
+  }
 });
 
 test("WEB-26: no sign-in without WebCrypto", async () => {

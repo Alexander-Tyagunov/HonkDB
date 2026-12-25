@@ -89,7 +89,7 @@ fn values_are_compared_exactly() {
         json!({ "double": "14" }),
         json!({ "id": "1" }),
         json!({ "extra": { "a": 1 } }),
-        json!({ "scan": null }),
+        json!({ "extra": null }),
         // A different value does not hide an error in the next one.
         json!({ "owner": "bob", "count": "x" }),
     ];
@@ -100,6 +100,58 @@ fn values_are_compared_exactly() {
     // An unknown name comes before each problem with a value.
     let unknown = json!({ "count": "x", "nothing": 1 });
     assert_eq!(is_same(&writer, 1, &unknown), Err(ErrorCode::UnknownName));
+}
+
+/// The SHA-256 of `abc`, an example of FIPS 180-4.
+const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+/// The SHA-256 of `xyz`.
+const XYZ: &str = "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282";
+
+#[test]
+fn a_file_is_compared_by_its_content() {
+    let test = shop("expected-file");
+    let mut writer = test.db.write().unwrap();
+    assert_eq!(is_same(&writer, 1, &json!({ "scan": null })), Ok(true));
+    assert_eq!(is_same(&writer, 1, &json!({ "scan": ABC })), Ok(false));
+    for (name, text) in [("a.txt", "abc"), ("b.pdf", "abc"), ("a.txt", "xyz")] {
+        let record = json!({ "scan": { "name": name, "text": text } });
+        writer.update_json("bills", 1, record.as_object().unwrap()).unwrap();
+        for (hash, content) in [(ABC, "abc"), (XYZ, "xyz")] {
+            // The name and the media type do not count.
+            let expected = json!({ "scan": hash });
+            assert_eq!(is_same(&writer, 1, &expected), Ok(content == text), "{name} {text}");
+        }
+        assert_eq!(is_same(&writer, 1, &json!({ "scan": null })), Ok(false));
+    }
+    // One wrong value is enough, in each order.
+    assert_eq!(is_same(&writer, 1, &json!({ "scan": XYZ, "count": "8" })), Ok(false));
+    assert_eq!(is_same(&writer, 1, &json!({ "count": "7", "scan": ABC })), Ok(false));
+    assert_eq!(is_same(&writer, 1, &json!({ "count": "7", "scan": XYZ })), Ok(true));
+    let secret = "secret";
+    for wrong in [
+        json!(""),
+        json!(secret),
+        json!(XYZ.to_uppercase()),
+        json!(XYZ[1..]),
+        json!(format!("{XYZ}0")),
+        json!(format!("{} ", &XYZ[1..])),
+        json!(format!("sha256:{XYZ}")),
+        // Two bytes in place of two digits.
+        json!(format!("ä{}", &XYZ[2..])),
+        json!(0),
+        json!(false),
+        json!([XYZ]),
+        json!({ "sha256": XYZ }),
+        json!({ "name": "a.txt", "text": secret }),
+    ] {
+        let expected = json!({ "scan": wrong });
+        let error = writer.is_same("bills", 1, expected.as_object().unwrap()).unwrap_err();
+        let Error::Input(error) = error else { panic!("{expected}") };
+        assert_eq!(error.code, ErrorCode::InvalidValue, "{expected}");
+        assert!(!format!("{error}{:?}", error.hint).contains(secret), "{error}");
+    }
+    writer.update_json("bills", 1, json!({ "scan": null }).as_object().unwrap()).unwrap();
+    assert_eq!(is_same(&writer, 1, &json!({ "scan": null })), Ok(true));
 }
 
 #[test]
@@ -113,6 +165,9 @@ fn a_hidden_record_is_like_a_missing_one() {
         json!({ "count": "8" }),
         json!({ "count": "x" }),
         json!({ "nothing": 1 }),
+        json!({ "scan": null }),
+        json!({ "scan": ABC }),
+        json!({ "scan": "x" }),
         json!({}),
     ];
     for expected in requests {

@@ -140,7 +140,11 @@ fn a_file_goes_in_a_record_and_comes_back() {
     assert!(!output.status.success());
     put(&["März.pdf", "--name", "other", "--type", "text/html"]);
     let shown = lobster(&dir, &["query", "a.lobster", "bills | select scan"]);
-    assert!(shown.contains(r#"{"name":"other","type":"text/html","size":3}"#), "{shown}");
+    let wanted = concat!(
+        r#"{"name":"other","type":"text/html","size":3,"#,
+        r#""sha256":"26a66b061e8f48f39927c312f25293959729eee95978e2892d49d3512a5cc092"}"#
+    );
+    assert!(shown.contains(wanted), "{shown}");
 }
 
 #[test]
@@ -298,6 +302,53 @@ fn the_owner_sets_changes_and_removes_a_trigger() {
     let remove = ["trigger", "a.lobster", "notes", "one", "--remove"];
     assert_eq!(lobster(&dir, &remove), "");
     assert!(refused(&dir, &remove).contains("has no trigger 'one'"));
+}
+
+#[test]
+fn the_owner_changes_the_schema_with_a_file() {
+    let dir = directory("schema");
+    fs::write(dir.join("notes.csv"), "text,size\na,1\nb,2\n").unwrap();
+    lobster(&dir, &["new", "a.lobster"]);
+    lobster(&dir, &["import", "a.lobster", "notes.csv", "--into", "notes"]);
+    let apply = ["schema", "apply", "a.lobster", "--file", "changes.json"];
+    assert!(refused(&dir, &apply).contains("cannot read changes.json"));
+    let index = r#"{"op": "create_index", "collection": "notes", "field": "text"}"#;
+    let before = lobster(&dir, &["describe", "a.lobster"]);
+    for (wrong, expected) in [
+        ("{".to_owned(), "has no correct changes"),
+        (r#"{"changes": [], "changes": []}"#.to_owned(), "has no correct changes"),
+        (r#"{"changes": [{"op": "none"}]}"#.to_owned(), "has no correct changes"),
+        // The first change is correct, but nothing of the file is saved.
+        (format!(r#"{{"changes": [{index}, {}]}}"#, index.replace("text", "none")), "none"),
+    ] {
+        fs::write(dir.join("changes.json"), &wrong).unwrap();
+        let error = refused(&dir, &apply);
+        assert!(error.contains(expected), "{wrong}: {error}");
+        assert_eq!(lobster(&dir, &["describe", "a.lobster"]), before, "{wrong}");
+    }
+    fs::write(dir.join("changes.json"), format!(r#"{{"changes": [{index}]}}"#)).unwrap();
+
+    // Nothing happens while a server has the file.
+    lobster(&dir, &["token", "add", "a.lobster", "test", "--role", "read"]);
+    let serve = ["serve", "a.lobster", "--listen", "127.0.0.1:0"];
+    let server = common::lobster().current_dir(&dir).args(serve).stderr(Stdio::piped()).spawn();
+    let mut server = common::Server(server.unwrap());
+    let mut log = BufReader::new(server.stderr.take().unwrap());
+    let mut first = String::new();
+    log.read_line(&mut first).unwrap();
+    assert!(first.contains("http://"), "{first}");
+    let error = refused(&dir, &apply);
+    assert!(error.contains("stop it, and try again"), "{error}");
+    assert!(!error.contains("no limits"), "{error}");
+    drop(server);
+    assert_eq!(lobster(&dir, &["describe", "a.lobster"]), before);
+
+    let output = common::lobster().current_dir(&dir).args(apply).output().unwrap();
+    let notice = String::from_utf8(output.stderr).unwrap();
+    assert!(notice.contains("needs about its size in memory"), "{notice}");
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["committed"], true);
+    assert_ne!(lobster(&dir, &["describe", "a.lobster"]), before);
 }
 
 #[test]

@@ -74,6 +74,46 @@ async fn a_file_is_saved_only_after_the_last_step() {
     assert_eq!(rows, json!([["0017"], ["0018"]]));
 }
 
+/// WEB-21: the web app does not add fields, and must say so also when the line would change nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recipe_that_adds_fields_is_refused_and_saves_nothing() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let file = "name,color\na,red\n";
+    for (recipe, field) in [
+        ("new fields color\ninto items", "color"),
+        // The collection has this field already.
+        ("drop color\nnew fields name\ninto items", "name"),
+        // A new collection gets all fields without the line.
+        ("new fields color\ninto bills", "color"),
+        // Only the second tab has the line.
+        ("tab \"bills\"\ninto items\ntab \"b\"\nnew fields color\ninto items", "color"),
+    ] {
+        for act in ["look", "check", "save"] {
+            let answer = web.import(&anna, act, Some(recipe), file).await;
+            assert_eq!(answer.status, 422, "{act}, {recipe}: {}", answer.body);
+            let error = answer.json()["error"].clone();
+            assert_eq!(error["code"], "file_refused");
+            let message = error["message"].as_str().unwrap();
+            let line = format!("'new fields' with '{field}'");
+            assert!(message.contains(&line), "{act}, {recipe}: {message}");
+            assert!(error["hint"].as_str().unwrap().contains("lobster import"), "{error}");
+        }
+    }
+    assert_eq!(web.rows(&anna, "items").await, json!([]));
+    {
+        let view = web.database.read().unwrap();
+        let collections = &view.catalog().collections;
+        assert_eq!(collections.len(), 1, "no new collection");
+        let fields: Vec<&str> = collections[0].fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(fields, ["name"]);
+    }
+    // Without the line, the same file is good.
+    let save = web.import(&anna, "save", Some("drop color\ninto items"), file).await;
+    assert_eq!(save.status, 200, "{}", save.body);
+    assert_eq!(web.rows(&anna, "items | select name").await, json!([["a"]]));
+}
+
 /// WEB-09, WEB-21: a large import saves its new collections first. The session ends during this step,
 /// so the records never go out. The answer must say so, and must not look like a request that did
 /// nothing: the page sends such a request again.

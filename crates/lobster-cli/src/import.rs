@@ -5,10 +5,12 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use lobster_core::Database;
-use lobster_import::{Link, Otherwise, Recipe, Step, TabRecipe, column_name, read_tabs, suggest};
+use lobster_core::{Catalog, Database};
+use lobster_import::{
+    Link, Otherwise, Recipe, Source, Step, TabRecipe, column_name, read_tabs, suggest,
+};
 
-use crate::term;
+use crate::{field, term};
 
 /// Import an Excel, CSV or JSON file as one transaction
 ///
@@ -45,9 +47,17 @@ pub struct Args {
     /// Add an index to a column
     #[arg(long, requires = "into", value_name = "COLUMN")]
     index: Vec<String>,
-    /// Change the records that have the same value in this column, and add the others
+    /// Change the records that have the same value in this column, and add the others. An empty cell
+    /// makes the field empty, but never removes a file
     #[arg(long, requires = "into", value_name = "COLUMN")]
     update_by: Option<String>,
+    /// Add a field for each column that the collection does not have, without a question. It is for
+    /// scripts
+    #[arg(long)]
+    add_fields: bool,
+    /// Do not ask when a role can use the new fields. It is for scripts
+    #[arg(long)]
+    roles_can_use: bool,
 }
 
 fn parse_link(text: &str) -> Result<Link, String> {
@@ -88,7 +98,42 @@ pub fn run(args: &Args) -> Result<()> {
         }
         suggestion.recipe
     };
-    import(&db, &recipe, &tabs, &mut out)
+    import(&db, recipe, &tabs, args, &mut out)
+}
+
+/// The most characters of an example.
+const MAX_EXAMPLE: usize = 40;
+
+impl Args {
+    /// Asks for each column without a field if the import can add one, and keeps the yes in the recipe.
+    fn ask_for_fields(
+        &self,
+        catalog: &Catalog,
+        recipe: &mut TabRecipe,
+        table: &Source,
+    ) -> Result<()> {
+        let missing = recipe.missing_fields(table, catalog);
+        let mut added = Vec::new();
+        for field in missing.iter().filter(|field| !recipe.new_fields.contains(&field.name)) {
+            let (name, into) = (&field.name, &recipe.into);
+            let mut text =
+                format!("{into} has no field '{name}'. It would be: {name}: {}", field.ty);
+            if let Some(example) = &field.example {
+                let example: String = example.chars().take(MAX_EXAMPLE).collect();
+                text.push_str(&format!(", for example '{example}'"));
+            }
+            if !self.add_fields && !field::ask(&text, "Add it?", "--add-fields")? {
+                bail!("the column '{name}' has no field, so nothing was imported");
+            }
+            added.push(name.clone());
+        }
+        let has_new = !missing.is_empty();
+        if has_new && !self.roles_can_use && !field::agree(catalog, &recipe.into)? {
+            bail!("nothing was imported");
+        }
+        recipe.new_fields.extend(added);
+        Ok(())
+    }
 }
 
 impl Args {
@@ -109,6 +154,7 @@ impl Args {
             steps,
             links: self.link.clone(),
             indexes: self.index.iter().map(|column| column_name(column)).collect(),
+            new_fields: Vec::new(),
             update_by: self.update_by.as_deref().map(column_name),
             into: into.to_owned(),
         };
@@ -118,15 +164,23 @@ impl Args {
 
 fn import(
     db: &Database,
-    recipe: &Recipe,
+    mut recipe: Recipe,
     tabs: &[lobster_import::Tab],
+    args: &Args,
     out: &mut impl Write,
 ) -> Result<()> {
     let before = db.read()?;
     let tables = recipe.tables(tabs, before.catalog().zone()?)?;
-    let has_text_ids = |table: &lobster_import::Source| {
-        table.column("id").is_ok_and(|column| !table.has_valid_ids(column))
-    };
+    for (tab, table) in recipe.tabs.iter_mut().zip(&tables) {
+        let known = tab.new_fields.len();
+        args.ask_for_fields(before.catalog(), tab, table)?;
+        if tab.new_fields.len() > known {
+            let fields = tab.new_fields.join(", ");
+            writeln!(out, "note: a recipe keeps this choice with the line: new fields {fields}")?;
+        }
+    }
+    let has_text_ids =
+        |table: &Source| table.column("id").is_ok_and(|column| !table.has_valid_ids(column));
     let mut hints = Vec::new();
     for (tab, table) in recipe.tabs.iter().zip(&tables) {
         if has_text_ids(table) {
