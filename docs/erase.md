@@ -401,7 +401,7 @@ The check reads the complete file, but it cannot know what is missing. So look a
    ```
 
    When the new name is in use, `mv -n` changes nothing and can end without an error. So check that the old name is
-   gone.
+   gone. If the old name is still there: Stop, and choose another new name.
 
 6. Do this step again from its start. Step 11 deletes both old files.
 
@@ -423,7 +423,7 @@ and make a new backup only after it:
    mv -n shop-new.lobster shop-new-1.lobster
    ```
 
-   Check that the old name is gone.
+   Check that the old name is gone. If the old name is still there: Stop, and choose another new name.
 
 3. Do the six points above, with the name that the database has now. If it has no file `.before-upgrade`, leave out
    point 5. The last point also makes the new backup `shop-new.lobster`.
@@ -436,7 +436,7 @@ Nobody has tried this after step 10 in a trial.
 **First give the damaged file another name.** If you give the new database the name `shop.lobster` before this, it can
 replace the damaged file, and step 11 would then delete the new database. The option `-n` never replaces a file.
 When the new name is in use, `mv -n` changes nothing and can end without an error. So check after each `mv` that the old
-name is gone:
+name is gone. If the old name is still there: Stop, and choose another new name.
 
 ```bash
 mv -n shop.lobster shop-damaged.lobster
@@ -530,6 +530,7 @@ Then delete these in each place where you keep them:
 - all old backups that have the record, also `shop-copy.lobster`, the backup that you restored from in step 3
 - each backup of the new database from before its last upgrade, such as `shop-new-1.lobster`
 - the exports, also the ones that you changed, the saved attached files, and the texts from steps 2 and 4
+- the files of the comparison in step 6, `notes.json`, `numbers.json` and `new-ids.csv`
 - the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and the new database, also those
   with a new name from step 9 or 10. The file of the new database is still `restored.lobster.before-upgrade`.
   An upgrade after step 10 makes `shop.lobster.before-upgrade`.
