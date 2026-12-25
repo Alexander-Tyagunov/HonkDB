@@ -243,9 +243,16 @@ a file, a dry run or an error text, and the client cannot read the history, the 
 the triggers. The answer to its write has no number of the change and does not name a trigger.
 
 A role whose rule does not work with the schema permits nothing. It never counts as no role, or as a role without a condition. Each request of its
-clients gets the same error before the server reads a name or a record, and `lobster token add` makes no token for it when it can open the file. The
-other clients work. The owner sees the role and the reason in the log, in `lobster check` and in `lobster describe`, and can correct or remove it. A change by
-another client that would make the role work again is refused.
+clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `lobster token add` makes no token for a
+role that does not work when it can open the file. When it cannot, or when the role is not there, it says so. The other clients work. The owner sees the
+role and the reason in the log, in `lobster check` and in `lobster describe`, and can correct or remove it.
+
+Until then, only the owner can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another client gets one error for
+all names, so it cannot make the role work again and cannot find out which name the rule needs. When a change by the owner makes the role work
+again, the dry run names the role.
+
+Only the owner sees the roles and their rules in `describe`, over HTTP and in the MCP server. A client without a role of the database sees the
+triggers and the scheduled actions there. A client with one does not.
 
 Only the owner can change a computed field, a list of choices, a currency or the time zone when a role uses it in a condition, because the role can then show other
 records. The dry run of the owner lists these roles. Another client gets an error without the name of the role.
@@ -260,7 +267,8 @@ the change, with collections by their number and fields by their place, and save
 collection with the old name of another one does not belong to the roles of the old one. Only the owner can do a rename that changes the text of a role, a trigger
 or a scheduled action, and only the owner can permit a second use of an old name. The web app never permits one. The name of a computed field that somebody
 removed is an old name too. Others learn only that a name was used before, and not when or for what: only the owner sees the renames in the history. A file
-keeps 1,000 old names, and the last 100 are for the owner, so another client cannot use up all of them. Old names stay in the file and in its history for good, so do not use the name of a person as a name of a field.
+keeps 1,000 old names, and 100 for the fields of one collection. The last 100 of the file and the last 10 of a collection are for the owner, so another
+client cannot use up all of them. Old names stay in the file and in its history for good, so do not use the name of a person as a name of a field.
 
 A client with a role can still learn this:
 

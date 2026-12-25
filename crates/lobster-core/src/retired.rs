@@ -17,8 +17,10 @@ use crate::{Catalog, Collection, Result, Timestamp, Writer};
 const MAX_IN_COLLECTION: usize = 100;
 /// The most old names in a file, of fields and of collections together.
 const MAX_IN_FILE: usize = 1000;
-/// The last ones that only the owner can add, so that no other client can take the last name.
-const FOR_OWNER: usize = 100;
+/// The last ones of a collection and of a file that only the owner can add, so that no other client can
+/// take the last place.
+const FOR_OWNER_IN_COLLECTION: usize = 10;
+const FOR_OWNER_IN_FILE: usize = 100;
 
 /// An old name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +59,11 @@ impl Catalog {
     /// The old names of the collections. Only the owner may see them.
     pub fn old_names(&self) -> &[Retired] {
         self.retired.as_deref().unwrap_or_default()
+    }
+
+    /// Returns `true` when the lists of old names are there, also when they are empty.
+    pub(crate) fn has_old_names(&self) -> bool {
+        self.retired.is_some()
     }
 
     /// Fails when the lists of old names are missing in a file with [`Feature::ChangedSchema`], or are
@@ -105,7 +112,7 @@ impl Catalog {
         to: Option<&str>,
         is_owner: bool,
     ) -> std::result::Result<bool, InputError> {
-        let is_first = self.retired.is_none();
+        let (is_first, is_removed) = (self.retired.is_none(), to.is_none());
         self.retired.get_or_insert_default();
         for collection in &mut self.collections {
             collection.retired.get_or_insert_default();
@@ -126,20 +133,27 @@ impl Catalog {
             *one = Retired { to: None, ..new };
             return Ok(is_first);
         }
-        let most = if is_owner { MAX_IN_FILE } else { MAX_IN_FILE - FOR_OWNER };
+        let most = |all: usize, for_owner: usize| if is_owner { all } else { all - for_owner };
+        let in_collection = most(MAX_IN_COLLECTION, FOR_OWNER_IN_COLLECTION);
+        let in_file = most(MAX_IN_FILE, FOR_OWNER_IN_FILE);
         let full = if collection.is_some() && list.len() >= MAX_IN_COLLECTION {
             format!("a collection keeps at most {MAX_IN_COLLECTION} old names of fields")
         } else if count >= MAX_IN_FILE {
             format!("a database keeps at most {MAX_IN_FILE} old names")
-        } else if count >= most {
-            format!("only the owner can add more than {most} old names to a database")
+        } else if collection.is_some() && list.len() >= in_collection {
+            format!("only the owner can add more than {in_collection} old names to a collection")
+        } else if count >= in_file {
+            format!("only the owner can add more than {in_file} old names to a database")
         } else {
             list.push(new);
             return Ok(is_first);
         };
-        Err(InputError::new(full)
-            .code(ErrorCode::TooManyRenames)
-            .hint("a rename back to an old name of the same field or collection still works"))
+        Err(InputError::new(full).code(ErrorCode::TooManyRenames).hint(if is_removed {
+            "a computed field that goes away needs a place for its old name. Keep the field: it can \
+             get another expression"
+        } else {
+            "a rename back to an old name of the same field or collection still works"
+        }))
     }
 }
 
@@ -266,10 +280,13 @@ mod tests {
             assert_eq!(error.code, ErrorCode::TooManyRenames);
         };
         refuse(&mut catalog, Some(0), "n", true);
+        // A computed field that goes away has no name to go back to.
+        let error = catalog.clone().retire(Some(0), "more", None, true).unwrap_err();
+        assert!(error.hint.unwrap().contains("Keep the field"));
         // Back to an old name, and forward again.
         catalog.retire(Some(0), "n", Some("n5"), true).unwrap();
         catalog.retire(Some(0), "n5", Some("n"), true).unwrap();
-        for i in MAX_IN_COLLECTION..MAX_IN_FILE - FOR_OWNER {
+        for i in MAX_IN_COLLECTION..MAX_IN_FILE - FOR_OWNER_IN_FILE {
             catalog.retire(None, &format!("c{i}"), Some("a"), false).unwrap();
         }
         // The last ones are for the owner. A rename back needs no new place.
@@ -277,11 +294,34 @@ mod tests {
         refuse(&mut catalog, Some(1), "n", false);
         catalog.retire(None, "a", Some("c200"), false).unwrap();
         catalog.retire(None, "c200", Some("a"), false).unwrap();
-        for i in MAX_IN_FILE - FOR_OWNER..MAX_IN_FILE {
+        for i in MAX_IN_FILE - FOR_OWNER_IN_FILE..MAX_IN_FILE {
             catalog.retire(None, &format!("c{i}"), Some("a"), true).unwrap();
         }
         refuse(&mut catalog, None, "a", true);
         refuse(&mut catalog, Some(1), "n", true);
+        catalog.validate_retired().unwrap();
+    }
+
+    #[test]
+    fn the_last_places_of_a_collection_are_for_the_owner() {
+        let mut catalog = catalog();
+        let most = MAX_IN_COLLECTION - FOR_OWNER_IN_COLLECTION;
+        for i in 0..most {
+            catalog.retire(Some(0), &format!("n{i}"), Some("n"), false).unwrap();
+        }
+        for to in [Some("n"), None] {
+            let error = catalog.clone().retire(Some(0), "more", to, false).unwrap_err();
+            assert_eq!(error.code, ErrorCode::TooManyRenames);
+            assert!(error.message.contains("only the owner"), "{error}");
+        }
+        // The other collection has its own places, and a rename back needs none.
+        catalog.retire(Some(1), "more", Some("n"), false).unwrap();
+        catalog.retire(Some(0), "n", Some("n5"), false).unwrap();
+        catalog.retire(Some(0), "n5", Some("n"), false).unwrap();
+        for i in most..MAX_IN_COLLECTION {
+            catalog.retire(Some(0), &format!("n{i}"), Some("n"), true).unwrap();
+        }
+        assert!(catalog.clone().retire(Some(0), "more", Some("n"), true).is_err());
         catalog.validate_retired().unwrap();
     }
 

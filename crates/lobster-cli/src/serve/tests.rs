@@ -843,7 +843,8 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     let none = json!({ "changes": [{ "op": "set_roles", "roles": [] }] }).to_string();
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &none).await.0, 200);
     let (status, body) = send("POST", "/v1/query", count).await;
-    assert!(status == 403 && body.contains("has no role 'sales'"), "{body}");
+    assert!(status == 403 && body.contains("the role of this client does not work"), "{body}");
+    assert!(!body.contains("sales"), "{body}");
     assert_eq!(write(insert("anna")).await.0, 403);
     server.stop().await;
 }

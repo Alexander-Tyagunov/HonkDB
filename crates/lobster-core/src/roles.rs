@@ -266,23 +266,20 @@ impl Catalog {
         &self,
         access: &Access,
     ) -> std::result::Result<(&Role, BTreeMap<u32, Granted>), InputError> {
+        // A role that is gone and one that does not work give the same answer. The reason has names that
+        // the client must not see, and which of the two it is tells what the owner did.
         let role = self.roles.iter().find(|role| role.name == access.role);
-        let role = role.ok_or_else(|| {
-            // The other names are not for this client.
-            InputError::new(format!("the database has no role '{}'", access.role))
-                .code(ErrorCode::NotAllowed)
-        })?;
-        // The reason has names that the client must not see, so the answer is always the same.
-        let grants = self.granted(role, &access.user).map_err(|_| broken_role())?;
+        let role = role.ok_or_else(no_rights)?;
+        let grants = self.granted(role, &access.user).map_err(|_| no_rights())?;
         Ok((role, grants))
     }
 }
 
-/// The only answer to a client whose role does not work.
-fn broken_role() -> InputError {
+/// The only answer to a client whose role is gone or does not work.
+fn no_rights() -> InputError {
     InputError::new("the role of this client does not work")
         .code(ErrorCode::NotAllowed)
-        .hint("the owner of the database can see why with lobster check")
+        .hint("the owner of the database can see why with lobster check and lobster role")
 }
 
 impl Role {

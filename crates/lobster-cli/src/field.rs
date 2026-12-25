@@ -129,6 +129,19 @@ impl RenameOptions {
             let rule = rule.as_str().unwrap_or_default();
             term::line(format_args!("gets the new name: {}", term::one_line(rule)))?;
         }
+        for role in renamed["roles_not_changed"].as_array().into_iter().flatten() {
+            let role = term::one_line(role.as_str().unwrap_or_default());
+            term::line(format_args!(
+                "not changed: the role '{role}'. Its rule does not work, so correct it with \
+                 lobster role"
+            ))?;
+        }
+        for role in tried["roles_changed"].as_array().into_iter().flatten() {
+            let role = term::one_line(role.as_str().unwrap_or_default());
+            term::line(format_args!(
+                "works again with the new name: the role '{role}'. Its clients get their rights back"
+            ))?;
+        }
         let links = renamed["links_changed"].as_u64().unwrap_or_default();
         if links > 0 {
             term::line(format_args!("link fields that get the new name: {links}"))?;

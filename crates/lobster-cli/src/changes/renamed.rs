@@ -29,6 +29,9 @@ fn line(one: &Renamed, is_owner: bool) -> Json {
     });
     if is_owner {
         line["rules"] = json!(one.rules);
+        if !one.roles_not_changed.is_empty() {
+            line["roles_not_changed"] = json!(one.roles_not_changed);
+        }
     }
     line
 }
@@ -117,6 +120,7 @@ mod tests {
             to: to.into(),
             rules: vec!["the role 'sales'".into()],
             rule_count: 1,
+            roles_not_changed: Vec::new(),
             links: 0,
             is_first: true,
         }
@@ -132,6 +136,16 @@ mod tests {
         assert!(!other.contains("sales") && other.contains(r#""rules_changed":1"#), "{other}");
         assert!(!renames.members(false, true).contains("outside"));
         assert_eq!(Renames::default().members(true, true), "");
+        assert!(!owner.contains("roles_not_changed"), "{owner}");
+
+        let broken = vec!["clerk".to_owned()];
+        let all = vec![Renamed { roles_not_changed: broken, ..renamed("orders", None, "sales") }];
+        let renames = Renames { all, ..Renames::default() };
+        for is_dry in [true, false] {
+            let owner = renames.members(is_dry, true);
+            assert!(owner.contains(r#""roles_not_changed":["clerk"]"#), "{owner}");
+            assert!(!renames.members(is_dry, false).contains("clerk"));
+        }
     }
 
     #[test]

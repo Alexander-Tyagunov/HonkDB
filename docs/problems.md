@@ -103,9 +103,10 @@ When a connection breaks before the answer to a write, the server can have saved
 A [rename](fields.md#rename-a-field-or-a-collection) can also give `400 same_name`, when the name is the same already, `403 owner_only`, when only the owner can do
 this rename, and `422 too_many_renames`, when the list of old names is full or the request has more than 100 renames.
 
-`403` with `the role of this client does not work` means that the rule of the role does not fit the collections and fields. All clients of this role get
-it, and the other clients work. `lobster check` and the log of the server show the owner the role and the reason. Write the rule again with
-[`lobster role`](server.md#tokens), or with `set_roles` while the server runs.
+`403` with `the role of this client does not work` means that the role is gone, or that its rule does not fit the collections and fields. All clients of
+this role get it, and the other clients work. `lobster check` and the log of the server show the owner a rule that does not fit, and the reason. `lobster describe`
+shows which roles there are. Write the rule again with [`lobster role`](server.md#tokens), or with `set_roles` while the server runs. Until then, only the owner can
+add or rename fields and collections, and others get `403 owner_only`.
 
 | Code with status 409 | What to do |
 | --- | --- |

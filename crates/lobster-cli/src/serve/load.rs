@@ -89,6 +89,8 @@ struct Found {
     labels: Labels,
     /// The member `refs` of the answer.
     refs: String,
+    /// The roles that show something else with the new collection, for a dry run of the owner.
+    roles_changed: Vec<String>,
     /// The engine has its own errors, so an answer about a line waits here.
     refused: RefCell<Option<Reply>>,
 }
@@ -266,7 +268,7 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
             Ok(saved)
         })
     };
-    let Found { labels, refs, refused } = found;
+    let Found { labels, refs, roles_changed, refused } = found;
     if let Some(reply) = refused.into_inner() {
         return Err(reply);
     }
@@ -281,6 +283,10 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
         );
         if head.dry_run {
             start.push_str(r#","dry_run":true"#);
+            if !roles_changed.is_empty() {
+                let roles = serde_json::json!(roles_changed);
+                start.push_str(&format!(r#","roles_changed":{roles}"#));
+            }
         } else if let Some(change) = saved.change.filter(|_| author.access.is_none()) {
             start.push_str(&format!(r#","change":{change}"#));
         }
@@ -319,7 +325,7 @@ fn run_all(
     writer: &mut Writer<'_>,
     found: &mut Found,
 ) -> lobster_core::Result<Once<SavedAnswer>> {
-    let Found { labels, refs, refused } = found;
+    let Found { labels, refs, roles_changed, refused } = found;
     let refuse = |reply: Reply, i: usize| -> lobster_core::Error {
         refused.replace(Some(reply.at(i + 1)));
         // Nobody sees this one.
@@ -391,7 +397,9 @@ fn run_all(
             }
         }
     }
-    let answer = run.end(writer)?.answer;
+    let saved = run.end(writer)?;
+    *roles_changed = saved.changed_roles;
+    let answer = saved.answer;
     if let Some(key) = key {
         writer.keep_answer(key, now, answer.clone())?;
     }

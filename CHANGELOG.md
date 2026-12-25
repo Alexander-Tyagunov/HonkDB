@@ -36,7 +36,11 @@ New in the server, see [the API](docs/api/README.md):
 - The dry run of an `admin` has `roles_changed`: the roles that can show other records after a change of a computed field, a list of choices, a currency or
   the time zone.
 - A database opens when the rule of a role does not work. The clients of this role get an error for each request, and all others work. `lobster check`, the
-  log of the server and `describe` for the owner name the role. Before, nobody could open the file.
+  log of the server and `describe` for the owner name the role. Before, nobody could open the file. Until the owner corrects the role, only the owner can
+  add or rename fields and collections.
+- A client whose role is gone gets the error `the role of this client does not work`. Before, the error had the name of the role.
+- `/v1/describe` and the MCP tool `describe` show the roles and their rules only to the owner. Before, each client without a role of the database saw them.
+- The dry run of a load with `create` has `roles_changed` for an `admin`, as `/v1/write` does.
 - A repeated write whose client lost its right or its role gets `409 saved_answer_unavailable`: the write is saved, and its answer can't be shown. Before, the
   client got the error of a new write.
 - An undo of a change that also changed the schema has `schema_kept` in its dry run and in its answer: the records have their earlier values, and a new
@@ -55,6 +59,8 @@ New in the commands:
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.
 - `lobster field rename` and `lobster collection rename` give another name. They show what changes, and ask first.
+- `lobster token add` tells when the database does not have the role, or when it cannot look.
+- `lobster repair --remove` keeps the names of the computed fields that it removes, and tells when the list of old names is full.
 - `lobster serve` shows a warning when it runs as `root`.
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):

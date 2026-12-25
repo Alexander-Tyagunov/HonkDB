@@ -4,7 +4,7 @@
 use super::*;
 use crate::repair::tests::save_catalog;
 use crate::test_dir::TestDir;
-use crate::{Computed, Database, Error, Field, QueryOptions};
+use crate::{Check, Computed, Database, Error, Field, QueryOptions, Zone};
 
 const GONE: &str = "read orders where secret_field = 1";
 
@@ -52,6 +52,7 @@ fn count(db: &Database, role: &str) -> usize {
 
 #[test]
 fn a_broken_role_closes_only_its_own_clients() {
+    let deep = format!("read orders where total{} > 0", " + 1".repeat(900));
     let rules = [
         GONE,
         "read nothing",
@@ -59,7 +60,7 @@ fn a_broken_role_closes_only_its_own_clients() {
         "this is no rule",
         "read orders where total = \"x\"",
         "read orders, orders",
-        &format!("read orders where total{} > 0", " + 1".repeat(900)),
+        &deep,
     ];
     let mut errors = Vec::new();
     for (i, rule) in rules.into_iter().enumerate() {
@@ -78,6 +79,11 @@ fn a_broken_role_closes_only_its_own_clients() {
         errors.push(input(db.read_as(Some(&broken))));
         errors.push(input(db.change(|w| w.limit_to(&access("broken")))));
         errors.push(input(db.dry_run_as(Some(&broken), |_, _| Ok(()))));
+        // A client of a role that is not there gets it too, so it does not learn which of both it is.
+        let missing = access("missing");
+        errors.push(input(db.read_as(Some(&missing))));
+        errors.push(input(db.change(|w| w.limit_to(&access("missing")))));
+        errors.push(input(db.dry_run_as(Some(&missing), |_, _| Ok(()))));
 
         // The owner sees the name and the reason, and a client with a role sees neither.
         let snapshot = db.read().unwrap();
@@ -97,19 +103,23 @@ fn a_broken_role_closes_only_its_own_clients() {
 fn the_other_work_goes_on_beside_a_broken_role() {
     let dir = TestDir::new("broken-role-work");
     let db = shop(&dir, GONE);
-    for is_owner in [true, false] {
-        let end = if is_owner { "a" } else { "b" };
-        db.change_alone(|w| {
-            if !is_owner {
-                w.keep_roles();
-            }
-            w.create_collection(&format!("log_{end}"), vec![Field::new("n", Type::Int)])?;
-            let more = vec![Field::new(&format!("more_{end}"), Type::Int)];
-            w.add_fields("orders", more, &serde_json::Map::new())?;
-            w.rename_field("orders", &format!("more_{end}"), &format!("other_{end}")).map(drop)
-        })
-        .unwrap();
-    }
+    let renamed = db.change_alone(|w| {
+        w.create_collection("log", vec![Field::new("n", Type::Int)])?;
+        w.add_fields("orders", vec![Field::new("more", Type::Int)], &serde_json::Map::new())?;
+        w.rename_field("orders", "more", "other")
+    });
+    // The owner learns that the text of this role is still the old one.
+    assert_eq!(renamed.unwrap().roles_not_changed, ["broken"]);
+    // What no rule of a role can use is not only for the owner.
+    db.change_alone(|w| {
+        w.keep_roles();
+        w.create_index("orders", "total")?;
+        let check = Check { condition: "total > 0".into(), message: None };
+        w.set_checks("orders", vec![check])?;
+        w.check_broken_roles()?;
+        w.insert("log", None, &[Value::Int(1)]).map(drop)
+    })
+    .unwrap();
     let snapshot = db.read().unwrap();
     assert_eq!(snapshot.catalog().roles[0].rule, GONE);
     assert_eq!(names(&snapshot.catalog().broken_roles()), ["broken"]);
@@ -127,33 +137,55 @@ fn the_other_work_goes_on_beside_a_broken_role() {
 fn only_the_owner_makes_a_broken_role_work() {
     let dir = TestDir::new("broken-role-correct");
     let db = shop(&dir, GONE);
-    type Change<'a> = &'a dyn Fn(&mut Writer<'_>) -> Result<()>;
+    type Change<'a> = &'a dyn Fn(&mut Writer<'_>, &str) -> Result<()>;
     let changes: [Change<'_>; 3] = [
-        &|w| {
-            let fields = vec![Field::new("secret_field", Type::Int)];
+        &|w, name| {
+            let fields = vec![Field::new(name, Type::Int)];
             w.add_fields("orders", fields, &serde_json::Map::new()).map(drop)
         },
-        &|w| w.rename_field("orders", "total", "secret_field").map(drop),
-        &|w| {
-            let one = Computed { name: "secret_field".into(), expression: "total".into() };
+        &|w, name| w.rename_field("orders", "total", name).map(drop),
+        &|w, name| {
+            let one = Computed { name: name.into(), expression: "total".into() };
             w.set_computed("orders", vec![one])
         },
     ];
+    let mut errors = Vec::new();
     for (i, change) in changes.into_iter().enumerate() {
-        let error = input(db.dry_run(|_, w| {
-            w.keep_roles();
-            change(w)
-        }));
-        assert_eq!(error.code, ErrorCode::OwnerOnly, "{i}");
-        let text = error.to_string();
-        assert!(text.contains("a saved rule") && !text.contains("broken"), "{i}: {text}");
+        // A client that tries names gets the same error for the right one and for each other one, also
+        // when it asks before the end.
+        for name in ["secret_field", "another_name"] {
+            for asks_early in [true, false] {
+                errors.push(input(db.dry_run(|_, w| {
+                    w.keep_roles();
+                    change(w, name)?;
+                    if asks_early { w.check_broken_roles() } else { Ok(()) }
+                })));
+            }
+        }
         // The owner can do it, and the dry run tells it.
-        let roles = db.dry_run(|_, w| {
-            change(w)?;
-            w.changed_roles()
-        });
-        assert_eq!(roles.unwrap(), ["broken"], "{i}");
+        for (name, expected) in [("secret_field", &["broken"][..]), ("another_name", &[][..])] {
+            let roles = db.dry_run(|_, w| {
+                change(w, name)?;
+                w.changed_roles()
+            });
+            assert_eq!(roles.unwrap(), expected, "{i}");
+        }
     }
+    errors.push(input(db.change_alone(|w| {
+        w.keep_roles();
+        w.create_collection("nothing", vec![Field::new("n", Type::Int)])
+    })));
+    errors.push(input(db.change_alone(|w| {
+        w.keep_roles();
+        w.set_zone(Zone::find("Europe/Berlin")?)
+    })));
+    assert!(errors.iter().all(|error| *error == errors[0]), "{errors:?}");
+    assert_eq!(errors[0].code, ErrorCode::OwnerOnly);
+    let text = errors[0].to_string();
+    assert!(text.contains("a saved rule") && !text.contains("broken"), "{text}");
+    // A rename that makes the role work changes its meaning, so it is not one of the others.
+    let renamed = db.dry_run(|_, w| w.rename_field("orders", "total", "secret_field"));
+    assert!(renamed.unwrap().roles_not_changed.is_empty());
 
     // One of the roles can change while the other one stays broken.
     let good = role("good", "read orders");
@@ -170,7 +202,7 @@ fn only_the_owner_makes_a_broken_role_work() {
     assert_eq!(count(&db, "broken"), 1);
     assert!(db.read().unwrap().catalog().broken_roles().is_empty());
     db.change_alone(|w| w.set_roles(vec![good.clone()])).unwrap();
-    assert!(input(db.read_as(Some(&access("broken")))).message.contains("no role"));
+    assert_eq!(input(db.read_as(Some(&access("broken")))), no_rights());
 }
 
 #[test]

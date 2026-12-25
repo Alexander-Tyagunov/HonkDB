@@ -217,7 +217,7 @@ impl Server {
         let view = || self.db.read_as(access.as_ref());
         let turn = client.schema_turn;
         let is_owner = client.author.is_owner;
-        let author =(client.role >= Role::Write).then_some(client.author);
+        let author = (client.role >= Role::Write).then_some(client.author);
         match name {
             "describe" => {
                 let args: DescribeArgs = parse(args)?;

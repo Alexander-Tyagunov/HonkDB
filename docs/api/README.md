@@ -130,6 +130,10 @@ a database with the first file format. The answer to the repeated write then cou
 - A role can stop working, for example in a damaged file. Each request with a token of this role then gets the same `403 not_allowed`, on each route
   and also for a repeated write. The server reads no name and no record for it. Its log, `lobster check` and `/v1/describe` for an `admin` name the
   role and the reason. An `admin` corrects or removes it with `set_roles`. The clients of the other roles work as before.
+- While a role does not work, only an `admin` can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another
+  token gets the same `403 owner_only` for each name, also in a dry run. It can still write records, and add an index or a check. A change by an `admin`
+  can make the role work again. `roles_changed` in the dry run then names it. (Draft)
+- `/v1/describe` and the tool `describe` show the roles and their rules only to an `admin`.
 
 ## What a client cannot see
 
@@ -140,6 +144,8 @@ These rules are for tokens with a role of the database, on each route, in MCP an
 - A collection or a field that the role hides gives the same answer as a name that does not exist:
   `400 unknown_name`. The hint names only what the role shows. This is also so for the type `link NAME` of a parameter.
 - A `403` names only what the role shows, or nothing.
+- A role that is gone and a role that does not work give the same `403 not_allowed`. The one difference is a repeated write whose key the server knows:
+  after the role is gone, the answer is [`409 saved_answer_unavailable`](#the-key-for-a-safe-write).
 - The answer to a query has no `plan`, no `scanned`, no `elapsed_us` and no `state`. They depend on hidden records and on the
   use of indexes. The members are missing, not empty. `rows` and `truncated` stay, because they
   describe the answer. This makes a measurement of time less exact. It does not prevent one, because a
@@ -563,6 +569,8 @@ operations work in `/v1/write` and in the tool `write` of the MCP server. `/v1/l
 - No record changes. The server writes the new name into links, unique groups and saved rules. When a rule would then mean something else or be too
   long, the request is an error and nothing is saved.
 - `rules_changed` counts the rules and unique groups with a new text, and `links_changed` the link fields. Only an `admin` gets `rules` with their names.
+- A role that does not work keeps its text, because nobody knows what it means. The rename of an `admin` goes through, and `roles_not_changed` in its line
+  has the names of these roles, in the dry run and in the answer. It is missing when there are none.
 - A request can have at most 100 renames. More are `422 too_many_renames`.
 - These texts are only in a dry run. `outside` says what keeps the old name. `older_versions` is there when this is the first rename in the file, or the
   first removal of a computed field: older versions of LobsterDB cannot open the file afterwards. An `admin` who sends `reuse_names` also gets `reuse_risk`. An SDK MUST NOT compare the texts.
@@ -578,8 +586,9 @@ does not exist.
 
 - All these operations take `"reuse_names": ["phone"]`, which permits these names. Only an `admin` can send it, and others get `403 owner_only`. A
   program that still uses the old name would read and write other data. So an SDK MUST NOT add it on its own.
-- A collection keeps 100 old names of its fields, and a file 1,000 in total. The last 100 of the file are for an `admin`, so another token can fill 900. After
-  that, a rename to another name and the removal of a computed field are `422 too_many_renames`.
+- A collection keeps 100 old names of its fields, and a file 1,000 in total. The last 10 of a collection and the last 100 of the file are for an
+  `admin`, so another token can fill 90 and 900. After that, a rename to another name and the removal of a computed field are `422 too_many_renames`.
+- `set_computed` can give a name that is in use another expression. The name then has a new meaning, and the file keeps no old name for it.
 
 **After a rename**, a request with the old name is `400 unknown_name`, also a query with `as of`. There is no undo of a rename: send a second one.
 

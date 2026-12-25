@@ -287,7 +287,8 @@ async fn a_repeat_after_the_role_is_gone_tells_that_the_write_is_saved() {
         assert!(old.status == 409 && !old.is_replay, "{path}: {}", old.body);
         assert!(old.body.contains("saved_answer_unavailable"), "{path}: {}", old.body);
         let fresh = write(&server, &secret, "bmV3LWtleS1mb3ItYS10ZXN0", path, body).await;
-        assert!(fresh.status == 403 && fresh.body.contains("has no role"), "{}", fresh.body);
+        let text = "the role of this client does not work";
+        assert!(fresh.status == 403 && fresh.body.contains(text), "{}", fresh.body);
     }
     server.stop().await;
 }

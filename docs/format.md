@@ -230,7 +230,7 @@ microseconds.
 
 `roles` of the schema is a list with a `name` and a `rule`, such as
 `read products; write orders where owner = me()`. It needs the feature `roles`, because an older program
-would show all records. A file with a rule that is not valid does not open.
+would show all records. A file with a rule that is not valid opens, and the clients of this role can do nothing.
 
 A saved rule or expression can have a number with an exponent, such as `1.5e-7`. It needs the feature
 `query_exponents`, because LobsterDB 0.1.0 cannot read it. The feature stays when the rule is gone.
@@ -257,7 +257,11 @@ each collection has a list `retired` with the old names of its fields. A list ca
 
 A rename back to an old name removes the entry with this name, because the name is in use again. A name without `to` belongs to nothing any more, so
 only the owner can permit it again. A collection has at most 100 entries, and a file 1,000 in total. A missing list in a file with the feature is damage, and so
-is a list in a file without it. A repair keeps the lists, and adds the names of the computed fields that it removes.
+is a list in a file without it.
+
+`lobster repair --remove` keeps the lists, and adds the names of the computed fields that it removes. In a file without the feature, the first of these names sets
+it, so an older program cannot open the repaired file. The copy `.before-repair` stays as it was. When a list is full, the repair still removes the
+field. It then tells that the name is not in the list, so that nobody gives the name to another field.
 
 A role whose rule does not fit the schema is not damage: the file opens, and the clients of this role can do nothing.
 

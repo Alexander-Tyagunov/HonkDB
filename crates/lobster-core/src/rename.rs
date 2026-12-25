@@ -33,6 +33,9 @@ pub struct Renamed {
     pub rules: Vec<String>,
     /// How many of them there are.
     pub rule_count: usize,
+    /// The roles that do not work and keep their text, so a name in it can be the old one. It is empty
+    /// for a client that is not the owner.
+    pub roles_not_changed: Vec<String>,
     /// How many link fields have the new name of their collection.
     pub links: usize,
     /// It is the first rename in the file, so older programs cannot open the file any more.
@@ -254,9 +257,14 @@ impl Writer<'_> {
         }
         for (i, one) in before.roles.iter().enumerate() {
             if !before.role_works(one) {
-                // Its names mean nothing, so its text stays, and its clients still get nothing. The
-                // owner must write this rule again.
-                self.check_broken(one, &after)?;
+                // Its names mean nothing, so its text stays. The owner must write this rule again, and
+                // learns it here. With a name that the rule needs, it works again: then it is in
+                // `changed_roles`.
+                self.check_broken(&after)?;
+                if self.is_owner() && !after.role_works(one) {
+                    self.hold(one.name.len() + size_of::<String>())?;
+                    changed.roles_not_changed.push(one.name.clone());
+                }
                 continue;
             }
             let what = format!("the role '{}'", one.name);
@@ -321,6 +329,7 @@ impl Renamed {
             to: to.to_owned(),
             rules: Vec::new(),
             rule_count: 0,
+            roles_not_changed: Vec::new(),
             links: 0,
             is_first: false,
         }

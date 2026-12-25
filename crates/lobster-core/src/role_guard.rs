@@ -13,7 +13,7 @@ use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::{FormulaKind, Place, Resolved};
 use crate::writer::Writer;
-use crate::{Catalog, Error, Field, Result, Role};
+use crate::{Catalog, Collection, Error, Field, Result, Role};
 
 impl Writer<'_> {
     /// Refuses each change of the schema that can change what a role shows, until the end of this
@@ -28,6 +28,7 @@ impl Writer<'_> {
         if !self.change.schema {
             return Ok(());
         }
+        self.check_broken_roles()?;
         let refuse = |what: String| {
             Err(InputError::new(format!("only the owner can change {what}"))
                 .code(ErrorCode::NotAllowed)
@@ -38,7 +39,7 @@ impl Writer<'_> {
         if before.roles != now.roles {
             return refuse("the roles".to_owned());
         }
-        // A role that does not work shows nothing. Only the owner can make it work, see `check_broken`.
+        // A role that does not work shows nothing. While there is one, `check_broken` is stricter.
         let rules = before.roles.iter().filter(|role| before.role_works(role));
         let rules = rules.map(|role| Resolved::role(before, &role.rule));
         let mut rules = rules.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -69,7 +70,8 @@ impl Writer<'_> {
         for role in &now.roles {
             let is_old = before.roles.contains(role);
             if is_old && !before.role_works(role) {
-                self.check_broken(role, now)?;
+                // For another client than the owner.
+                self.check_broken(now)?;
                 continue;
             }
             now.check_role(role).map_err(|error| self.hide_role(error))?;
@@ -101,14 +103,34 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Refuses a change of the schema by another client than the owner after which a role works that did
-    /// not work before: its clients would see records without a decision of the owner.
-    pub(crate) fn check_broken(&self, role: &Role, now: &Catalog) -> Result<()> {
-        if self.is_owner() || !now.role_works(role) {
+    /// Refuses the change so far when a role does not work and the client is not the owner, see
+    /// [`Writer::check_places_of_roles`]. That one runs at the end. Call this before an answer or
+    /// another error that depends on the roles.
+    pub fn check_broken_roles(&self) -> Result<()> {
+        // Most writes change only records, and need no look at the rules.
+        if self.is_owner() || !self.change.schema {
             return Ok(());
         }
-        let error = format!("only the owner can do this change, because {SOME_RULE} would work again");
-        Err(InputError::new(error).code(ErrorCode::OwnerOnly).into())
+        let before = &self.checked_schema;
+        if before.roles.iter().all(|role| before.role_works(role)) {
+            return Ok(());
+        }
+        self.check_broken(&self.catalog)
+    }
+
+    /// While a role does not work, only the owner can change what a rule of a role can use. A new name
+    /// can be the one that this role needs, and then its clients would see records without a decision
+    /// of the owner. An error only for the right name would tell a client what the rule says, so all
+    /// names get this one.
+    pub(crate) fn check_broken(&self, now: &Catalog) -> Result<()> {
+        if self.is_owner() || is_same_for_roles(&self.checked_schema, now) {
+            return Ok(());
+        }
+        let error = format!("only the owner can do this change while {SOME_RULE} does not work");
+        Err(InputError::new(error)
+            .code(ErrorCode::OwnerOnly)
+            .hint("the owner can correct or remove the rule first: lobster check shows it")
+            .into())
     }
 
     /// The error for a role that does not work after this change. Only the owner sees the names in it.
@@ -154,6 +176,23 @@ impl Writer<'_> {
         }
         Ok(names)
     }
+}
+
+/// Returns `true` when both schemas are the same in all that the rule of a role can use: the names, the
+/// types with their choices, the computed fields and the time zone. An index or a check is not in it.
+fn is_same_for_roles(before: &Catalog, now: &Catalog) -> bool {
+    let is_same = |old: &Collection, new: &Collection| {
+        let mut fields = old.fields.iter().zip(&new.fields);
+        old.number == new.number
+            && old.name == new.name
+            && old.computed == new.computed
+            && old.fields.len() == new.fields.len()
+            && fields.all(|(old, new)| old.name == new.name && old.ty == new.ty)
+    };
+    let mut collections = before.collections.iter().zip(&now.collections);
+    before.zone == now.zone
+        && before.collections.len() == now.collections.len()
+        && collections.all(|(old, new)| is_same(old, new))
 }
 
 /// Returns `true` when the condition of a role uses something that is not the same any more.

@@ -3,9 +3,11 @@
 
 use lobster_store::Store;
 
+use super::contract::whole;
 use super::*;
 
 const KEY: &str = "Zm9yIGEgcm9sZSB0aGF0IGlzIGJyb2tlbg";
+const QUERY: &str = r#"{"query": "items"}"#;
 /// The field `name` is in the first rule only, so the tests can break this one alone.
 const ROLES: [(&str, &str); 2] =
     [("clerk", "write items where name = \"secret_word\""), ("helper", "write items")];
@@ -53,6 +55,33 @@ async fn send(
     exchange(server.connect().await, request(method, path, &head, body)).await
 }
 
+/// The call of a tool.
+fn tool(name: &str, arguments: &Json) -> String {
+    rpc("tools/call", &json!({ "name": name, "arguments": arguments }))
+}
+
+/// One request for each address, and the ones that could name something of the schema.
+fn requests() -> [(&'static str, &'static str, String); 16] {
+    [
+        ("GET", "/v1/info", String::new()),
+        ("GET", "/v1/describe", String::new()),
+        ("GET", "/v1/schema", String::new()),
+        ("POST", "/v1/query", QUERY.into()),
+        ("POST", "/v1/query", r#"{"query": "no_such_thing"}"#.into()),
+        ("POST", "/v1/export", QUERY.into()),
+        ("POST", "/v1/write", insert("secret_word").to_string()),
+        ("POST", "/v1/write", r#"{"changes": []}"#.into()),
+        ("POST", "/v1/load", format!("{{}}\n{}\n", insert("a")["changes"][0])),
+        ("POST", "/v1/history", "{}".into()),
+        ("GET", "/v1/file?collection=items&id=1&field=name", String::new()),
+        ("PUT", "/v1/file?collection=items&id=1&field=name", "x".into()),
+        ("POST", "/mcp", rpc("tools/list", &json!({}))),
+        ("POST", "/mcp", tool("describe", &json!({}))),
+        ("POST", "/mcp", tool("query", &json!({ "query": "items" }))),
+        ("POST", "/mcp", tool("write", &json!({ "changes": [] }))),
+    ]
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_role_that_does_not_work_stops_only_its_own_clients() {
     let (server, [anna, bert]) = start().await;
@@ -73,31 +102,7 @@ async fn a_role_that_does_not_work_stops_only_its_own_clients() {
     for word in ["items", "name", "gone", "secret", "clerk", "helper"] {
         assert!(!refused.1.contains(word), "{word}: {}", refused.1);
     }
-    let query = r#"{"query": "items"}"#;
-    let load = format!("{{}}\n{}\n", insert("a")["changes"][0]);
-    let empty = r#"{"changes": []}"#;
-    let tool = |name: &str, arguments: Json| {
-        rpc("tools/call", &json!({ "name": name, "arguments": arguments }))
-    };
-    let requests = [
-        ("GET", "/v1/info", String::new()),
-        ("GET", "/v1/describe", String::new()),
-        ("GET", "/v1/schema", String::new()),
-        ("POST", "/v1/query", query.into()),
-        ("POST", "/v1/query", r#"{"query": "no_such_thing"}"#.into()),
-        ("POST", "/v1/export", query.into()),
-        ("POST", "/v1/write", body.clone()),
-        ("POST", "/v1/write", empty.into()),
-        ("POST", "/v1/load", load),
-        ("POST", "/v1/history", "{}".into()),
-        ("GET", "/v1/file?collection=items&id=1&field=name", String::new()),
-        ("PUT", "/v1/file?collection=items&id=1&field=name", "x".into()),
-        ("POST", "/mcp", rpc("tools/list", &json!({}))),
-        ("POST", "/mcp", tool("describe", json!({}))),
-        ("POST", "/mcp", tool("query", json!({ "query": "items" }))),
-        ("POST", "/mcp", tool("write", json!({ "changes": [] }))),
-    ];
-    for (method, path, body) in &requests {
+    for (method, path, body) in &requests() {
         // Always the same answer, also for a name that is not there.
         let answer = send(&server, &anna, method, path, body).await;
         assert_eq!(answer, refused, "{method} {path} {body}");
@@ -106,19 +111,22 @@ async fn a_role_that_does_not_work_stops_only_its_own_clients() {
     assert_eq!(server.count(), "1");
 
     // The other role and the clients without a role see no difference.
-    let seen = send(&server, &bert, "POST", "/v1/query", query).await;
+    let seen = send(&server, &bert, "POST", "/v1/query", QUERY).await;
     assert!(seen.0 == 200 && seen.1.contains("secret_word"), "{}", seen.1);
     let saved = send(&server, &bert, "POST", "/v1/write", &insert("b").to_string()).await;
     assert_eq!(saved.0, 200, "{}", saved.1);
     assert_eq!(server.insert(Role::Write, "c").await.0, 200);
 
-    // Only the owner learns which role it is, and why.
-    let describe = tool("describe", json!({}));
+    // Only the owner sees the roles and their rules, which one does not work, and why.
+    let describe = tool("describe", &json!({}));
     for role in [Role::Read, Role::Write, Role::Admin] {
         let http = server.send(role, "GET", "/v1/describe", "").await.1;
         let agent = server.send(role, "POST", "/mcp", &describe).await.1;
         for text in [http, agent] {
-            assert_eq!(text.contains("does not work"), role == Role::Admin, "{role:?}: {text}");
+            assert!(text.contains("items"), "{role:?}: {text}");
+            for word in ["does not work", "clerk", "helper", "secret_word"] {
+                assert_eq!(text.contains(word), role == Role::Admin, "{role:?}, {word}: {text}");
+            }
         }
     }
 
@@ -140,8 +148,107 @@ async fn the_owner_can_remove_a_role_that_does_not_work() {
     let removed = server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
     assert_eq!(removed.0, 200, "{}", removed.1);
     let gone = send(&server, &anna, "GET", "/v1/describe", "").await;
-    assert!(gone.0 == 403 && gone.1.contains("has no role"), "{}", gone.1);
+    assert!(gone.0 == 403 && gone.1.contains("does not work"), "{}", gone.1);
     assert_eq!(send(&server, &bert, "GET", "/v1/describe", "").await.0, 200);
+    server.stop().await;
+}
+
+/// The lines of the head without the ones that differ for each request, and the body.
+async fn compared(server: &Server, secret: &str, of: &(&str, &str, String)) -> (String, String) {
+    let (method, path, body) = of;
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let (head, body) = whole(server, request(method, path, &head, body)).await;
+    let own = ["date:", "lobster-request-id:"];
+    let lines = head.lines().filter(|line| !own.iter().any(|name| line.starts_with(name)));
+    (lines.collect::<Vec<_>>().join("\n"), body)
+}
+
+/// Which of the two it is would tell a client what the owner did.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_role_and_one_that_does_not_work_give_the_same_answer() {
+    let (server, [anna, _]) = start().await;
+    let server = server.restart_after(break_clerk).await;
+    let path = server.dir.join("shop.lobster");
+    let carl = token::add(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
+    for request in &requests() {
+        let broken = compared(&server, &anna, request).await;
+        assert!(broken.0.starts_with("http/1.1 403"), "{request:?}: {broken:?}");
+        assert_eq!(broken, compared(&server, &carl, request).await, "{request:?}");
+    }
+    server.stop().await;
+}
+
+/// Without the owner, a client must not give a role its rights back, and must not learn which name the
+/// rule needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_can_make_a_role_work_again() {
+    let (server, [anna, _]) = start().await;
+    let server = server.restart_after(break_clerk).await;
+    let add = |name: &str, is_dry: bool| {
+        let fields = json!([{ "name": name, "type": "string" }]);
+        let change = json!({ "op": "add_fields", "collection": "items", "fields": fields,
+            "roles_can_use": true });
+        json!({ "changes": [change], "dry_run": is_dry }).to_string()
+    };
+    let refused = server.send(Role::Write, "POST", "/v1/write", &add("other", true)).await;
+    assert!(refused.0 == 403 && refused.1.contains("owner_only"), "{}", refused.1);
+    for word in ["other", "gone", "clerk", "secret_word"] {
+        assert!(!refused.1.contains(word), "{word}: {}", refused.1);
+    }
+    // The rule needs the field `gone`.
+    for (name, is_dry) in [("gone", true), ("gone", false), ("other", false)] {
+        let answer = server.send(Role::Write, "POST", "/v1/write", &add(name, is_dry)).await;
+        assert_eq!(answer, refused, "{name} {is_dry}");
+    }
+    let describe = async || send(&server, &anna, "GET", "/v1/describe", "").await;
+    assert_eq!(describe().await.0, 403);
+    assert_eq!(server.insert(Role::Write, "a").await.0, 200);
+
+    // A rename by the owner goes through, and tells that this role stays as it is.
+    for is_dry in [true, false] {
+        let change = json!({ "op": "rename_field", "collection": "items", "field": "name",
+            "to": "title" });
+        let body = json!({ "changes": [change], "dry_run": is_dry }).to_string();
+        let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{body}");
+        let answer: Json = serde_json::from_str(&body).unwrap();
+        assert_eq!(answer["renamed"][0]["roles_not_changed"], json!(["clerk"]), "{body}");
+        assert!(answer["roles_changed"].is_null(), "{body}");
+    }
+    assert_eq!(describe().await.0, 403);
+
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &add("gone", true)).await;
+    assert!(status == 200 && body.contains(r#""roles_changed":["clerk"]"#), "{body}");
+    assert_eq!(describe().await.0, 403);
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &add("gone", false)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(describe().await.0, 200);
+    server.stop().await;
+}
+
+/// A load can create the collection that a rule needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dry_run_of_a_load_tells_which_role_works_again() {
+    let (server, [anna, _]) = start().await;
+    let other = |file: &Path| replace(file, "write items where", "write goods where");
+    let server = server.restart_after(other).await;
+    let load = |is_dry: bool| {
+        let fields = json!([{ "name": "name", "type": "string" }]);
+        let create = json!({ "collection": "goods", "fields": fields });
+        let line = json!({ "op": "insert", "collection": "goods", "record": { "name": "a" } });
+        format!("{}\n{line}\n", json!({ "dry_run": is_dry, "create": create }))
+    };
+    for is_dry in [true, false] {
+        let (status, body) = server.send(Role::Write, "POST", "/v1/load", &load(is_dry)).await;
+        assert!(status == 403 && body.contains("owner_only"), "{body}");
+        assert!(!body.contains("clerk"), "{body}");
+    }
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/load", &load(true)).await;
+    assert!(status == 200 && body.contains(r#""roles_changed":["clerk"]"#), "{body}");
+    assert_eq!(send(&server, &anna, "GET", "/v1/describe", "").await.0, 403);
+    let (status, body) = server.send(Role::Admin, "POST", "/v1/load", &load(false)).await;
+    assert!(status == 200 && !body.contains("roles_changed"), "{body}");
+    assert_eq!(send(&server, &anna, "GET", "/v1/describe", "").await.0, 200);
     server.stop().await;
 }
 

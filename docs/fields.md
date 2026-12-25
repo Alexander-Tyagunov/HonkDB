@@ -87,6 +87,9 @@ A query with the old name gets the error `unknown_name`. This is also so for a q
 **Rights.** A client needs the role `write`. When the rename changes a role, a trigger or a scheduled action, only the owner can do it, with the command
 or a token with the role `admin`. Others get `owner_only`. A client with a role of the database cannot rename.
 
+**A role that does not work** keeps its text in a rename, and `roles_not_changed` names it for the owner. While there is such a role, only the owner can
+add or rename fields and collections. [Correct the role](problems.md#the-server-refuses-a-request) first.
+
 **Undo.** There is no undo of a rename. Rename it back, which always works for its own old name. An undo of an older change of a record still works.
 
 ### Names that were used before
@@ -102,8 +105,8 @@ The owner can permit an old name with `reuse_names`, for example when no program
 
 - `create_collection`, `add_fields`, `set_computed` and both renames take `reuse_names`.
 - To exchange two names in one request, use a third name for a moment. The renames then need `reuse_names` for both names.
-- A collection keeps at most 100 old names of its fields, and a file 1,000 in total. Only the owner can add the last 100 of the file. After that, a rename
-  to another name gets `too_many_renames`. One request can have at most 100 renames.
+- A collection keeps at most 100 old names of its fields, and a file 1,000 in total. Only the owner can add the last 10 of a collection and the last 100
+  of the file. After that, a rename to another name and the removal of a computed field get `too_many_renames`. One request can have at most 100 renames.
 - Old names stay in the file and in its history for good. So do not use the name of a person as the name of a field.
 - Only the owner sees the renames in the history. Others see that the schema changed.
 
@@ -195,6 +198,9 @@ record. `set_computed` replaces all of them:
 A computed field that is not in the new list is gone, and the file keeps [its name](#names-that-were-used-before). **Make a backup before the first removal**:
 older versions of LobsterDB cannot open the file afterwards. The dry run says so. To give the field another name, use `rename_field`.
 
+**A new expression can give a name another meaning.** When the new list has the same name with another expression, the name stays in use, so the file keeps no old
+name and nothing refuses it. Programs that use the name get the new values without an error. When the meaning changes, use a new name.
+
 ## Time zone
 
 The time zone of the database decides when a day starts, for `today()`, for the months of a report and for the year in
@@ -229,4 +235,4 @@ Only a token with the role `admin` can save these three. Each operation replaces
 ```
 
 A role can use a computed field, a list of choices or the time zone in its condition. When one of them changes, the role can show other records. Only the
-owner can make such a change, and the dry run lists these roles in `roles_changed`.
+owner can make such a change, and the dry run lists these roles in `roles_changed`. It also lists a role that did not work before and works after the change.

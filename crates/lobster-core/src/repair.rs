@@ -10,7 +10,7 @@ use crate::database::{CATALOG_KEY, DEFAULT_CACHE, SCHEMA_TREE, VERSION_KEY, dama
 use crate::error::InputError;
 use crate::query::TOO_DEEP;
 use crate::upgrade::with_suffix;
-use crate::{Catalog, Database, Result, Secret, schedules};
+use crate::{Catalog, Computed, Database, Result, Secret, schedules};
 
 /// A definition that this version refuses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +21,9 @@ pub struct Refused {
     pub text: String,
     /// Why this version refuses it.
     pub reason: String,
+    /// Why the file cannot keep the name of a computed field that goes away. Then nothing refuses
+    /// another field with this name, and a program that still uses it gets other data.
+    pub lost_name: Option<String>,
 }
 
 impl fmt::Display for Refused {
@@ -32,7 +35,8 @@ impl fmt::Display for Refused {
 impl Database {
     /// Finds the definitions with too many levels, those that use them, and the roles whose rule does
     /// not work. With `remove`, it copies the database to a new file, `path` with `.before-repair`, and
-    /// removes them. No record changes.
+    /// removes them. No record changes. The names of computed fields that go away stay in the list of
+    /// old names, as after [`crate::Writer::set_computed`], so older programs cannot open the file.
     ///
     /// Returns them, and the path of the copy.
     pub fn repair(
@@ -60,6 +64,10 @@ impl Database {
         }
         let copy = copy_beside(&db, &path)?;
         let mut txn = db.store.write()?;
+        if new.has_old_names() {
+            // It can be the first old name in the file.
+            txn.use_feature(Feature::ChangedSchema)?;
+        }
         new.version = old.version.checked_add(1).ok_or_else(damaged_schema)?;
         let bytes = serde_json::to_vec(&new).map_err(|_| damaged_schema())?;
         txn.put(SCHEMA_TREE, CATALOG_KEY, &bytes)?;
@@ -114,20 +122,17 @@ fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
         match next.validate().and_then(|()| next.check_roles()) {
             Ok(()) => new = next,
             Err(error) => {
-                refused.push(Refused { place, text: text.to_owned(), reason: error.message });
+                let (text, reason) = (text.to_owned(), error.message);
+                refused.push(Refused { place, text, reason, lost_name: None });
             }
         }
     };
     for (c, from) in old.collections.iter().enumerate() {
         let of = &from.name;
         for one in &from.computed {
-            attempt(
-                format!("the computed field '{}' of {of}", one.name),
-                &one.expression,
-                &|new| {
-                    new.collections[c].computed.push(one.clone());
-                },
-            );
+            attempt(place_of(one, of), &one.expression, &|new| {
+                new.collections[c].computed.push(one.clone());
+            });
         }
         for (f, field) in from.fields.iter().enumerate() {
             let Some(text) = &field.default_expression else { continue };
@@ -159,13 +164,18 @@ fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
             new.roles.push(one.clone());
         });
     }
-    if new.retired.is_some() {
-        // Programs can still use the name of a computed field that is gone.
-        for (c, from) in old.collections.iter().enumerate() {
-            for one in &from.computed {
-                if !new.collections[c].computed.contains(one) {
-                    // A full list must not stop the repair.
-                    let _ = new.retire(Some(c), &one.name, None, true);
+    // Programs can still use the name of a computed field that is gone.
+    for (c, from) in old.collections.iter().enumerate() {
+        for one in &from.computed {
+            if new.collections[c].computed.contains(one) {
+                continue;
+            }
+            // A full list must not stop the repair, but the owner must know it.
+            if let Err(error) = new.retire(Some(c), &one.name, None, true) {
+                let place = place_of(one, &from.name);
+                let found = refused.iter_mut().find(|refused| refused.place == place);
+                if let Some(refused) = found {
+                    refused.lost_name = Some(error.message);
                 }
             }
         }
@@ -173,11 +183,15 @@ fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
     Ok((new, refused))
 }
 
+fn place_of(computed: &Computed, collection: &str) -> String {
+    format!("the computed field '{}' of {collection}", computed.name)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::test_dir::TestDir;
-    use crate::{Check, Computed, Field, QueryOptions, Role, Schedule, Trigger, Type, Value};
+    use crate::{Check, Field, QueryOptions, Role, Schedule, Trigger, Type, Value};
 
     /// The names of the refused definitions, by the start of their places.
     fn places(refused: &[Refused]) -> Vec<&str> {
@@ -211,6 +225,49 @@ pub(crate) mod tests {
         Database::repair(&path, None, true).unwrap();
         let roles = Database::open(&path).unwrap().read().unwrap().catalog().roles.clone();
         assert_eq!(roles.iter().map(|role| role.name.as_str()).collect::<Vec<_>>(), ["good"]);
+    }
+
+    /// The list of old names does not exist before, or it is full.
+    #[test]
+    fn a_repair_keeps_the_name_of_a_computed_field_or_tells_that_it_cannot() {
+        for renames in [0, 100] {
+            let dir = TestDir::new(&format!("repair-names-{renames}"));
+            let path = dir.join("a.lobster");
+            let db = Database::create(&path).unwrap();
+            db.change_alone(|w| {
+                w.create_collection("a", vec![Field::new("n0", Type::Int)])?;
+                (0..renames).try_for_each(|i| {
+                    w.rename_field("a", &format!("n{i}"), &format!("n{}", i + 1)).map(drop)
+                })?;
+                // The file has the feature for computed fields.
+                let one = Computed { name: "good".into(), expression: "id + 1".into() };
+                w.set_computed("a", vec![one])
+            })
+            .unwrap();
+            let mut catalog = db.read().unwrap().catalog().clone();
+            let expression = format!("id{}", " + 1".repeat(240));
+            catalog.collections[0].computed.push(Computed { name: "deep".into(), expression });
+            save_catalog(&db, &mut catalog);
+            drop(db);
+
+            let is_full = renames > 0;
+            for remove in [false, true] {
+                let (refused, _) = Database::repair(&path, None, remove).unwrap();
+                assert_eq!(places(&refused), ["the computed field 'deep' of a"]);
+                let lost = refused[0].lost_name.as_deref();
+                assert_eq!(lost.is_some_and(|text| text.contains("at most 100")), is_full);
+                let store = lobster_store::Store::open(&path).unwrap();
+                // Without a change, an older program can still open the first file.
+                assert_eq!(store.opened_with(Feature::ChangedSchema), remove || is_full);
+            }
+            let db = Database::open(&path).unwrap();
+            db.check().unwrap();
+            let add = db.change_alone(|w| {
+                let fields = vec![Field::new("deep", Type::Int)];
+                w.add_fields("a", fields, &serde_json::Map::new()).map(drop)
+            });
+            assert_eq!(add.is_ok(), is_full);
+        }
     }
 
     #[test]

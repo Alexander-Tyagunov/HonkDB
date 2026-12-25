@@ -130,6 +130,19 @@ fn an_old_recipe_names_the_column_of_a_renamed_field() {
     good(&dir, &import);
     let rows = good(&dir, &["query", "a.lobster", "people | agg count()"]);
     assert!(rows.contains("[[4]]"), "{rows}");
+
+    // After a second field had the name, it belongs to none of the two.
+    good(&dir, &add(&["people", "nick", "string"]));
+    let rename = ["field", "rename", "a.lobster", "people"];
+    good(&dir, &[&rename[..], &["nick", "name", "--reuse-name", "--yes"]].concat());
+    good(&dir, &[&rename[..], &["name", "alias", "--yes"]].concat());
+    fs::write(dir.join("a.recipe"), "into people\n").unwrap();
+    for args in [&import[..], &with_yes] {
+        let text = refused(&dir, args);
+        assert!(text.contains("'name'") && text.contains("belongs to no field"), "{text}");
+    }
+    let rows = good(&dir, &["query", "a.lobster", "people | agg count()"]);
+    assert!(rows.contains("[[4]]"), "{rows}");
 }
 
 #[test]

@@ -776,6 +776,12 @@ components:
           description: Only for an admin. The names of these rules and groups.
           type: array
           items: { type: string }
+        roles_not_changed:
+          description: >-
+            Only for an admin. The names of the roles that keep their text, because their rule does not work. Missing when
+            there are none.
+          type: array
+          items: { type: string }
     AddedField:
       x-state: draft
       type: object
@@ -883,7 +889,8 @@ components:
         roles_changed:
           description: >-
             Only for an admin. The names of the roles that can show something else after this change, because it changes a
-            computed field, a list of choices, a currency or the time zone that they use. Missing when there are none.
+            computed field, a list of choices, a currency or the time zone that they use, or because a role that did not
+            work works again. Missing when there are none.
           x-state: draft
           type: array
           items: { type: string }
@@ -992,6 +999,11 @@ components:
         inserted: { $ref: "#/components/schemas/Count" }
         updated: { $ref: "#/components/schemas/Count" }
         deleted: { $ref: "#/components/schemas/Count" }
+        roles_changed:
+          description: Only in a dry run with create, for an admin. As in DryRun.
+          x-state: draft
+          type: array
+          items: { type: string }
         refs:
           description: The id of each label. Never in a dry run.
           x-state: draft

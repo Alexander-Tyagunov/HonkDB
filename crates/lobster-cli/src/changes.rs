@@ -276,7 +276,7 @@ pub struct Saved {
     renames: Renames,
     /// For a dry run of the owner: the roles that can show something else, see
     /// [`Writer::changed_roles`].
-    changed_roles: Vec<String>,
+    pub changed_roles: Vec<String>,
     /// The answer can have the names of rules.
     is_for_owner: bool,
     /// An undo took back only the records of a change that also changed the schema.
@@ -945,6 +945,11 @@ impl<'a> Run<'a> {
             }
         };
         let result = if is_current { result } else { refuse_old(result) };
+        // Before the next change, whose answer or error could tell a name in a rule.
+        let result = result.and_then(|()| match change.is_for_records() {
+            true => Ok(()),
+            false => writer.check_broken_roles(),
+        });
         result.map_err(|error| at(error, i))?;
         Ok(new)
     }

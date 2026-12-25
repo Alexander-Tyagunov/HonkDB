@@ -43,6 +43,7 @@ Give an agent the smallest right that is sufficient:
   `-32602`.
 - An agent is never the owner. It can try a trigger or a scheduled action with `dry_run`, but not save it. It cannot save
   a role, make a token or a backup, or remove history.
+- `describe` shows the roles and their rules only with a token that has the role `admin`.
 - The `id` of a new record can show about how many records a collection has, also the ones that the role hides.
 - The history has the name of the token for each change, or `agent` for a local one.
 

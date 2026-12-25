@@ -91,9 +91,10 @@ pub fn run(command: Command) -> Result<()> {
             let secret = match Role::from_str(&role, false) {
                 Ok(role) => add(&db, &name, role, None, days)?,
                 Err(_) => {
-                    // A server can have the file open, so this command cannot look into it.
-                    eprintln!("The token works only while the database has the role '{role}'.");
-                    add(&db, &name, Role::Write, Some(&role), days)?
+                    let found = look_for(&db, &role)?;
+                    let secret = add(&db, &name, Role::Write, Some(&role), days)?;
+                    eprintln!("{}", found.note(&role));
+                    secret
                 }
             };
             eprintln!("This is the only time that you see this token:");
@@ -136,7 +137,7 @@ pub fn add(
         bail!("there is no database {}", db.display());
     }
     if let Some(role) = only {
-        check_role(db, role)?;
+        look_for(db, role)?;
     }
     let secret = new_secret()?;
     let token = Token {
@@ -156,15 +157,45 @@ pub fn add(
     Ok(secret)
 }
 
-/// Refuses a role whose rule does not work. A server can have the file open, or the file can be
-/// encrypted. Then this cannot look into it, but the server refuses each client of such a role.
-fn check_role(db: &Path, role: &str) -> Result<()> {
-    let Ok(view) = Database::open(db).and_then(|db| db.read()) else { return Ok(()) };
-    let broken = view.catalog().broken_roles();
-    if let Some(broken) = broken.iter().find(|broken| broken.name == role) {
+/// What a look into the database tells about a role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Works,
+    Missing,
+    /// A server can have the file open, or the file can be encrypted.
+    Unknown,
+}
+
+impl Found {
+    /// What the person who makes a token for this role must know.
+    fn note(self, role: &str) -> String {
+        match self {
+            Self::Works => {
+                format!("The token works only while the database has the role '{role}'.")
+            }
+            Self::Missing => format!(
+                "The database has no role '{role}'. The server refuses this token until the role \
+                 exists: make it with lobster role."
+            ),
+            Self::Unknown => format!(
+                "The role '{role}' was not checked, because this command cannot read the database now: \
+                 another program has it open, or it is encrypted. The server refuses this token until \
+                 the role exists and works."
+            ),
+        }
+    }
+}
+
+/// Looks for a role, and refuses one whose rule does not work. Without a look, the server still refuses
+/// each client of such a role.
+fn look_for(db: &Path, role: &str) -> Result<Found> {
+    let Ok(view) = Database::open(db).and_then(|db| db.read()) else { return Ok(Found::Unknown) };
+    let catalog = view.catalog();
+    if let Some(broken) = catalog.broken_roles().iter().find(|broken| broken.name == role) {
         bail!("does not work: {}. Correct it first: lobster role", broken.reason);
     }
-    Ok(())
+    let is_there = catalog.roles.iter().any(|one| one.name == role);
+    Ok(if is_there { Found::Works } else { Found::Missing })
 }
 
 pub fn new_secret() -> Result<String> {
@@ -455,6 +486,31 @@ mod tests {
         assert!(tokens.find(&secret).unwrap().is_none());
         fs::write(path(&db), "{").unwrap();
         assert!(tokens.find(&secret).is_err());
+    }
+
+    #[test]
+    fn a_new_token_tells_what_is_known_about_its_role() {
+        let dir = crate::test_dir::TestDir::new("token-role");
+        let path = dir.join("a.lobster");
+        let db = Database::create(&path).unwrap();
+        db.change(|writer| {
+            let name = lobster_core::Field::new("name", lobster_core::Type::String);
+            writer.create_collection("items", vec![name])?;
+            let (name, rule) = ("clerk".into(), "read items".into());
+            writer.set_roles(vec![lobster_core::Role { name, rule }])
+        })
+        .unwrap();
+        let look = |role: &str| look_for(&path, role).unwrap();
+        assert_eq!((look("clerk"), look("other")), (Found::Unknown, Found::Unknown));
+        drop(db);
+        assert_eq!((look("clerk"), look("other")), (Found::Works, Found::Missing));
+
+        assert!(Found::Missing.note("other").contains("has no role 'other'"));
+        assert!(Found::Unknown.note("other").contains("was not checked"));
+        for found in [Found::Missing, Found::Unknown] {
+            let note = found.note("other");
+            assert!(note.contains("The server refuses this token until the role exists"), "{note}");
+        }
     }
 
     #[cfg(unix)]

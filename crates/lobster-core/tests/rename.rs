@@ -640,12 +640,15 @@ fn many_renames_need_little_memory() {
     assert!(renamed.iter().all(|one| (one.rules.len(), one.rule_count) == (100, 100)));
     // The texts count, so a small budget stops the request early.
     assert_eq!(input(rename(100, 4 << 20, true)).0, ErrorCode::WriteTooLarge);
-    let renamed = rename(100, 4 << 20, false).unwrap();
+    // The last 10 old names of a collection are for the owner.
+    let renamed = rename(90, 4 << 20, false).unwrap();
     assert!(renamed.iter().all(|one| (one.rules.len(), one.rule_count) == (0, 100)));
-    for is_owner in [true, false] {
-        let (code, message) = input(rename(101, 32 << 20, is_owner));
+    for (is_owner, count, text) in
+        [(true, 101, "at most 100 renames"), (false, 91, "only the owner can add more than 90")]
+    {
+        let (code, message) = input(rename(count, 32 << 20, is_owner));
         assert_eq!(code, ErrorCode::TooManyRenames);
-        assert!(message.contains("at most 100 renames"), "{message}");
+        assert!(message.contains(text), "{message}");
     }
 }
 
