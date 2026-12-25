@@ -311,9 +311,9 @@ and refuse it. There are two ways out:
 - Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
   and the roles.
 
-**When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so first
-do steps 1 to 10 of [Erase a record from a damaged file](erase.md). Go on only when `lobster check` finds no damage
-in the new database, you looked at its data, and you have a new backup. Then delete:
+**When you must erase data, this is not enough.** The damaged file and its backups still have that data. They can also be the only place of newer data, so
+[delete nothing yet](backup.md#erase-a-record-when-the-file-is-damaged). Go on only when `lobster check` finds no damage
+in the new database, somebody has checked its data, and it has a new backup. Then delete:
 
 - the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
 - the files `.before-upgrade` and `.before-repair` beside the damaged file and beside the new database. A second repair adds a number: `.before-repair-2`

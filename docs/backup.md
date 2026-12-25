@@ -82,11 +82,8 @@ for each collection: a collection without damage can still be read.
 
 ### Erase a record when the file is damaged
 
-A damaged file can refuse `lobster purge`. Then nothing was purged, and the newest data can be only in this file. So do
-not delete it yet.
+A damaged file can refuse `lobster purge`. Then nothing was purged. **Delete nothing yet**, because newer data can be
+only in the damaged file.
 
-**If you can, keep the damaged file until somebody has checked the new database for some days.** Keep it locked away, on
-an encrypted disk.
-
-Whoever must erase the data at once follows the complete list: [Erase a record from a damaged file](erase.md). It saves
-the newer data first, and the deleting is its last step.
+- Restore the last good copy under a new name, and erase the record there.
+- Keep the damaged file until somebody has checked the new database for some days. Keep it encrypted and locked away.
