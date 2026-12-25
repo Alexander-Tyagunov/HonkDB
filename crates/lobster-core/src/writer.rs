@@ -14,6 +14,7 @@ use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
 use crate::fill::key_cost;
 use crate::history::OpenChange;
+use crate::memory::Notes;
 use crate::numbers::{self, Numbers};
 use crate::pattern_rules::PatternsInUse;
 use crate::query::On;
@@ -85,6 +86,11 @@ pub struct Writer<'s> {
     needs_exact: bool,
     last_changes: LastChanges,
     pub(crate) ages: Ages,
+    kept: Arc<Notes>,
+    /// The notes of the memory that this transaction wrote or deleted.
+    pub(crate) changed_notes: BTreeSet<u64>,
+    /// It removes records for ever, so no copy of them can stay in memory.
+    pub(crate) is_purge: bool,
 }
 
 impl<'s> Writer<'s> {
@@ -93,6 +99,7 @@ impl<'s> Writer<'s> {
         catalog: Arc<Catalog>,
         last_changes: LastChanges,
         ages: Ages,
+        kept: Arc<Notes>,
     ) -> Self {
         Self {
             txn,
@@ -115,6 +122,9 @@ impl<'s> Writer<'s> {
             needs_exact: false,
             last_changes,
             ages,
+            kept,
+            changed_notes: BTreeSet::new(),
+            is_purge: false,
         }
     }
 
@@ -445,7 +455,15 @@ impl<'s> Writer<'s> {
         let changed = self.catalog.collections.iter();
         let changed = changed.filter(|c| self.txn.has_changed(&c.records_tree()));
         self.last_changes.add(changed.map(|c| c.number), self.txn.next_txid());
-        Ok(self.txn.commit()?)
+        if self.catalog.memory().is_some_and(|c| self.txn.has_changed(&c.records_tree())) {
+            let notes = if self.is_purge { BTreeSet::new() } else { self.changed_notes };
+            self.kept.add(self.txn.next_txid(), notes);
+        }
+        self.txn.commit()?;
+        if self.is_purge {
+            self.kept.clear();
+        }
+        Ok(())
     }
 
     /// Checks all rules that wait for the end of a change, and writes its line in the history.

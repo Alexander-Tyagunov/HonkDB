@@ -14,13 +14,14 @@
 //! A pulled score is never higher than the score of the note that pulled it. So the notes can be taken
 //! with the best one first, as in the algorithm of Dijkstra, and a taken note never changes. The best
 //! `k` notes come from at most `k` steps that start at the `k` best notes of the words: a note that is
-//! reached only from another start is not better than these `k`.
+//! reached only from another start is not better than these `k`. So a recall looks at the links of at
+//! most `k` notes.
 
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashSet};
 
-use crate::Result;
 use crate::database::damaged_schema;
+use crate::{Result, Timestamp};
 
 /// The most links of a note.
 pub(super) const MAX_LINKS: usize = 8;
@@ -39,63 +40,77 @@ pub(super) fn from_text(text: Option<&str>) -> Result<Vec<u64>> {
     ids.map(|id| id.parse().map_err(|_| damaged_schema())).collect()
 }
 
-/// A note on the way: its score, and its place among equal ones.
-#[derive(PartialEq)]
-struct Reached {
-    score: f32,
-    order: Reverse<(usize, u64)>,
+/// The place of a note among equal ones: a pinned one first, then the newest.
+pub(super) type Newest = (bool, Timestamp, Reverse<u64>);
+
+/// A note with its score for the question. The largest one is the best.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fitting {
+    pub(super) score: f32,
+    pub(super) place: Newest,
 }
 
-impl Eq for Reached {}
+impl Fitting {
+    pub(super) fn id(&self) -> u64 {
+        self.place.2.0
+    }
+}
 
-impl PartialOrd for Reached {
+impl PartialEq for Fitting {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Fitting {}
+
+impl PartialOrd for Fitting {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for Reached {
+impl Ord for Fitting {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.score.total_cmp(&other.score).then_with(|| self.order.cmp(&other.order))
+        self.score.total_cmp(&other.score).then_with(|| self.place.cmp(&other.place))
     }
 }
 
-/// Sorts the notes that fit, together with the ones that their links reach.
+/// Finds the best `most` notes, also the ones that links reach, with the best one first.
 ///
-/// `ranked` has the notes with a word of the question, the best one first. In `pulls`, the first note of
-/// a pair pulls the second one. It has only notes that the client can get, so that no hidden note
-/// changes the result. The first `most` notes are exact, and
-/// the others that fit follow in the order of their words.
-pub(super) fn follow(ranked: &[(f32, u64)], pulls: &[(u64, u64)], most: usize) -> Vec<u64> {
-    let best = ranked.first().map_or(0.0, |(score, _)| *score);
-    if pulls.is_empty() || best <= 0.0 {
-        return ranked.iter().map(|(_, id)| *id).collect();
+/// `best` has the best `most` notes for the question, in order. `pulled_by` gives the notes that a note
+/// pulls, with their own score. It must have only notes that the client can get, so that no hidden note
+/// changes the result.
+pub(super) fn follow(
+    best: &[Fitting],
+    pulled_by: impl Fn(u64) -> Vec<Fitting>,
+    most: usize,
+) -> Vec<u64> {
+    let largest = best.first().map_or(0.0, |note| note.score);
+    if largest <= 0.0 {
+        return best.iter().map(Fitting::id).collect();
     }
-    let mut pulled: HashMap<u64, Vec<u64>> = HashMap::new();
-    for (from, to) in pulls {
-        pulled.entry(*from).or_default().push(*to);
-    }
-    // The place and the score of the words. A note without a word comes after all others.
-    let words: HashMap<u64, (usize, f32)> =
-        ranked.iter().enumerate().map(|(i, (score, id))| (*id, (i, score / best))).collect();
-    let of = |id: u64| words.get(&id).copied().unwrap_or((ranked.len(), 0.0));
-    let reached = |id: u64, score: f32| Reached { score, order: Reverse((of(id).0, id)) };
-    let mut open: BinaryHeap<Reached> =
-        ranked.iter().take(most).map(|(_, id)| reached(*id, of(*id).1)).collect();
+    // The score of a note on the way. Among equal ones, the one with the better words is first.
+    let mut open: BinaryHeap<(Fitting, Fitting)> = best.iter().map(|note| (*note, *note)).collect();
     let (mut taken, mut found) = (HashSet::new(), Vec::new());
     while found.len() < most
-        && let Some(Reached { score, order: Reverse((_, id)) }) = open.pop()
+        && let Some((now, own)) = open.pop()
     {
-        if !taken.insert(id) {
+        if !taken.insert(own.id()) {
             continue;
         }
-        found.push(id);
-        for next in pulled.get(&id).into_iter().flatten().filter(|next| !taken.contains(next)) {
-            let own = of(*next).1;
-            open.push(reached(*next, own + PULL * (score - own).max(0.0)));
+        found.push(own.id());
+        // A vector that is far away gives a score below 0. Such a note is no reason to show another.
+        if now.score <= 0.0 {
+            continue;
+        }
+        for next in pulled_by(own.id()) {
+            if !taken.contains(&next.id()) {
+                let score = next.score + PULL * (now.score - next.score).max(0.0);
+                open.push((Fitting { score, ..next }, next));
+            }
         }
     }
-    found.extend(ranked.iter().map(|(_, id)| *id).filter(|id| !taken.contains(id)));
     found
 }
 
@@ -130,21 +145,28 @@ mod tests {
             let mut scores: Vec<f32> = (0..count).map(|_| random(8) as f32 / 7.0).collect();
             scores[random(count) as usize] = 1.0;
             let pulls: Vec<_> = (0..random(80)).map(|_| (random(count), random(count))).collect();
-            let mut ranked: Vec<_> =
-                (0..count).map(|id| (scores[id as usize], id)).filter(|(s, _)| *s > 0.0).collect();
-            ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let fitting = |id: u64| {
+                let place = (false, Timestamp::from_micros(0).unwrap(), Reverse(id));
+                Fitting { score: scores[id as usize], place }
+            };
+            let mut ranked: Vec<_> = (0..count).map(fitting).filter(|n| n.score > 0.0).collect();
+            ranked.sort_by(|a, b| b.cmp(a));
             let exact = slow(&scores, &pulls);
             let most = 1 + random(6) as usize;
-            let found = follow(&ranked, &pulls, most);
+            ranked.truncate(most);
+            let pulled_by = |id| {
+                let of_note = pulls.iter().filter(|(from, _)| *from == id);
+                of_note.map(|(_, to)| fitting(*to)).collect()
+            };
+            let found = follow(&ranked, pulled_by, most);
             let mut best: Vec<f32> = exact.iter().copied().filter(|score| *score > 0.0).collect();
             best.sort_by(|a, b| b.total_cmp(a));
-            for (id, best) in found.iter().zip(&best).take(most) {
+            assert_eq!(found.len(), most.min(best.len()), "round {round}");
+            for (id, best) in found.iter().zip(&best) {
                 assert!((exact[*id as usize] - best).abs() < 1e-5, "round {round}");
             }
             let different: HashSet<_> = found.iter().collect();
             assert_eq!(different.len(), found.len());
-            assert!(ranked.iter().all(|(_, id)| different.contains(id)));
-            assert!(pulls.is_empty() || found[0] == ranked[0].1 || exact[found[0] as usize] >= 1.0);
         }
     }
 

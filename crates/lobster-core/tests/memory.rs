@@ -517,7 +517,7 @@ fn a_link_shows_no_hidden_note() {
     let way = NewNote { links: vec![hidden], ..note("menu", "Soup.") };
     OWNER.remember(db, way).unwrap();
     assert_eq!(SHOP.topics(db, ask("soup")), ["menu"]);
-    assert_eq!(OWNER.topics(db, ask("soup")), ["menu", "pay", "bonus", "office"]);
+    assert_eq!(OWNER.topics(db, ask("soup")), ["menu", "pay", "office", "bonus"]);
     // A link to a hidden note is the same error as one to a missing note.
     let error = |id| {
         let new = NewNote { links: vec![id], ..note("mine", "Text.") };

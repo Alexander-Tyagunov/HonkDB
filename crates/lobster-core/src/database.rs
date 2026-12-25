@@ -16,6 +16,7 @@ use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
+use crate::memory::Notes;
 use crate::query::{self, Deadline, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
 use crate::roles::{Access, Limits};
@@ -32,6 +33,9 @@ pub(crate) const VERSION_KEY: &[u8] = b"version";
 
 /// The page cache of [`Database::open`] in bytes.
 pub const DEFAULT_CACHE: usize = 1024 * PAGE_SIZE;
+
+/// The least memory for the copy of the notes. It has a place for 10,000 short ones without vectors.
+const LEAST_FOR_NOTES: usize = 8 << 20;
 
 /// The encryption of a copy.
 #[derive(Clone, Copy)]
@@ -51,6 +55,7 @@ pub struct Database {
     pub(crate) queue: Arc<Queue>,
     last_changes: LastChanges,
     pub(crate) ages: Ages,
+    pub(crate) notes: Arc<Notes>,
 }
 
 impl Database {
@@ -74,12 +79,19 @@ impl Database {
         Self::open_as(path, None, bytes)
     }
 
+    /// The most bytes for a copy of the notes, beside a page cache of `cache` bytes. A recall uses the
+    /// copy. When the notes need more, it reads them from the file, which is slower.
+    pub fn memory_for_notes(cache: usize) -> usize {
+        (cache / 2).max(LEAST_FOR_NOTES)
+    }
+
     /// Opens an existing database with a page cache of `cache` bytes. An encrypted one needs its
     /// secret. With a secret, a database without encryption is an error, because somebody can have
     /// put it in the place of the encrypted one.
     pub fn open_as(path: impl AsRef<Path>, secret: Option<&Secret>, cache: usize) -> Result<Self> {
         let wrap = |file| crypt::open(file, secret);
-        Ok(Self::new(Store::open_with(path, cache / PAGE_SIZE, wrap)?))
+        let notes = Arc::new(Notes::new(Self::memory_for_notes(cache)));
+        Ok(Self { notes, ..Self::new(Store::open_with(path, cache / PAGE_SIZE, wrap)?) })
     }
 
     /// Replaces the password or the key file of an encrypted database. The data does not change, so
@@ -111,6 +123,7 @@ impl Database {
             queue: Arc::default(),
             last_changes: LastChanges::default(),
             ages: Ages::default(),
+            notes: Arc::new(Notes::new(LEAST_FOR_NOTES)),
         }
     }
 
@@ -123,7 +136,8 @@ impl Database {
             catalog.check_retired(true)?;
         }
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
-        Ok(Snapshot { txn, catalog, limits: None, last_changes, ages })
+        let kept = Arc::clone(&self.notes);
+        Ok(Snapshot { txn, catalog, limits: None, last_changes, ages, kept })
     }
 
     /// Takes a snapshot that shows only what the role of the client permits.
@@ -143,7 +157,7 @@ impl Database {
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
         catalog.check_retired(txn.has_feature(Feature::ChangedSchema))?;
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
-        Ok(Writer::new(txn, catalog, last_changes, ages))
+        Ok(Writer::new(txn, catalog, last_changes, ages, Arc::clone(&self.notes)))
     }
 
     /// Runs one query on a new snapshot.
@@ -289,6 +303,7 @@ pub struct Snapshot {
     pub(crate) limits: Option<Limits>,
     last_changes: LastChanges,
     pub(crate) ages: Ages,
+    pub(crate) kept: Arc<Notes>,
 }
 
 /// The trees that a query reads: a snapshot, or a transaction with its changes until now.
@@ -315,6 +330,11 @@ impl Snapshot {
     /// The schema at this commit.
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
+    }
+
+    /// The number of this commit.
+    pub(crate) fn commit(&self) -> u64 {
+        self.txn.txid()
     }
 
     /// For the schema and for each collection: a number that changes when it changes.

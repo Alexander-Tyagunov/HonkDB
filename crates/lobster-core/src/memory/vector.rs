@@ -2,7 +2,7 @@
 //!
 //! A record keeps one character for each number, from `-16` to `16`. The characters are the 33 of ASCII
 //! that are no letter and no digit: a client chooses the numbers, and must not be able to write a
-//! text or a key there that a reader of the record understands. The comparison reads them without a copy. The length does not matter for the angle
+//! text or a key there that a reader of the record understands. The length does not matter for the angle
 //! between two vectors, so nothing else is there. In our measurement the right notes were the same as
 //! with 32-bit numbers, see `docs/memory.md`.
 
@@ -53,38 +53,70 @@ impl Vector {
 }
 
 /// The number of a character of [`SIGNS`]. The signs have three gaps, for the digits and the letters.
-fn number(sign: u8) -> i16 {
-    let after = |first: u8, gap: i16| if sign >= first { gap } else { 0 };
-    i16::from(sign) - 32 - after(b':', 10) - after(b'[', 26) - after(b'{', 26) - i16::from(LARGEST)
+fn number(sign: u8) -> i8 {
+    let after = |first: u8, gap: u8| if sign >= first { gap } else { 0 };
+    let gaps = after(b':', 10) + after(b'[', 26) + after(b'{', 26);
+    (sign.wrapping_sub(b' ' + gaps) as i8).wrapping_sub(LARGEST)
 }
 
-/// Returns the cosine of the angle between two stored vectors, from -1 to 1. They have the same length.
-pub(super) fn cosine(a: &str, b: &str) -> Result<f32> {
-    let (mut dot, mut of_a, mut of_b) = (0_i32, 0_i32, 0_i32);
-    // Without an early end, this is faster.
-    let is_valid = |text: &str| {
-        text.bytes().fold(true, |all, byte| all & (byte == b' ' || byte.is_ascii_punctuation()))
-    };
-    if a.len() != b.len() || a.len() > MAX_NUMBERS || !is_valid(a) || !is_valid(b) {
-        return Err(damaged_schema());
-    }
-    // Small numbers and blocks of one size let the compiler use the vector unit of the processor.
-    let (a, rest_a) = a.as_bytes().as_chunks::<32>();
-    let (b, rest_b) = b.as_bytes().as_chunks::<32>();
-    let mut add = |a: &[u8], b: &[u8]| {
-        for (a, b) in a.iter().zip(b) {
-            let (a, b) = (number(*a), number(*b));
-            dot += i32::from(a * b);
-            of_a += i32::from(a * a);
-            of_b += i32::from(b * b);
+/// The numbers of a stored vector, ready for a comparison.
+#[derive(Clone)]
+pub(super) struct Numbers {
+    values: Box<[i8]>,
+    /// The sum of their squares.
+    square: i32,
+}
+
+impl Numbers {
+    /// Reads what [`Vector::to_text`] made.
+    pub(super) fn read(text: &str) -> Result<Self> {
+        // Without an early end, this is faster.
+        let is_sign = |byte: u8| byte == b' ' || byte.is_ascii_punctuation();
+        let is_valid = text.bytes().fold(true, |all, byte| all & is_sign(byte));
+        if !is_valid || text.len() > MAX_NUMBERS {
+            return Err(damaged_schema());
         }
-    };
-    a.iter().zip(b).for_each(|(a, b)| add(a, b));
-    add(rest_a, rest_b);
-    if of_a == 0 || of_b == 0 {
-        return Err(damaged_schema());
+        let values: Box<[i8]> = text.bytes().map(number).collect();
+        let square = dot(&values, &values);
+        if square == 0 {
+            return Err(damaged_schema());
+        }
+        Ok(Self { values, square })
     }
-    Ok(dot as f32 / (of_a as f32 * of_b as f32).sqrt())
+
+    /// The cosine of the angle between two vectors, from -1 to 1, or `None` when one has more numbers.
+    pub(super) fn cosine(&self, other: &Self) -> Option<f32> {
+        (self.values.len() == other.values.len()).then(|| {
+            let length = (self.square as f32 * other.square as f32).sqrt();
+            dot(&self.values, &other.values) as f32 / length
+        })
+    }
+
+    /// The bytes in memory.
+    pub(super) fn size(&self) -> usize {
+        size_of::<Self>() + self.values.len()
+    }
+}
+
+/// The sum of the products.
+fn dot(a: &[i8], b: &[i8]) -> i32 {
+    /// A sum of so many products has a place in 16 bits, as each one is at most 16 * 16.
+    const FIT: usize = 127;
+    let (a, rest_a) = a.as_chunks::<16>();
+    let (b, rest_b) = b.as_chunks::<16>();
+    let mut all = 0;
+    // 16 sums side by side let the compiler use the vector unit of the processor.
+    for (a, b) in a.chunks(FIT).zip(b.chunks(FIT)) {
+        let mut sums = [0_i16; 16];
+        for (a, b) in a.iter().zip(b) {
+            for i in 0..16 {
+                sums[i] += i16::from(a[i]) * i16::from(b[i]);
+            }
+        }
+        all += sums.iter().map(|sum| i32::from(*sum)).sum::<i32>();
+    }
+    let rest = rest_a.iter().zip(rest_b).map(|(a, b)| i32::from(*a) * i32::from(*b));
+    all + rest.sum::<i32>()
 }
 
 #[cfg(test)]
@@ -93,6 +125,10 @@ mod tests {
 
     fn text(values: &[f32]) -> String {
         Vector { model: "m".into(), values: values.to_vec() }.to_text().unwrap()
+    }
+
+    fn cosine(a: &str, b: &str) -> Option<f32> {
+        Numbers::read(a).ok()?.cosine(&Numbers::read(b).ok()?)
     }
 
     #[test]
@@ -116,7 +152,7 @@ mod tests {
         assert_eq!(signs.as_bytes(), SIGNS);
         assert!(signs.bytes().map(number).eq(-16..=16));
         assert!(!signs.contains(char::is_alphanumeric));
-        assert!(cosine("a", "~").is_err() && cosine("7", "~").is_err());
+        assert!(cosine("a", "~").is_none() && cosine("7", "~").is_none());
     }
 
     #[test]
@@ -132,7 +168,7 @@ mod tests {
         ] {
             assert!(wrong.to_text().is_err());
         }
-        assert!(cosine("~", "\u{1f}").is_err() && cosine(":", "~").is_err());
-        assert!(cosine("~~", "~").is_err() && cosine("é", "~~").is_err());
+        assert!(cosine("~", "\u{1f}").is_none() && cosine(":", "~").is_none());
+        assert!(cosine("~~", "~").is_none() && cosine("é", "~~").is_none());
     }
 }

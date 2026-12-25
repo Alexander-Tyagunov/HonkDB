@@ -503,7 +503,8 @@ there without an error. Use a local disk or a block volume of the cloud.
 While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries, for exports and for loads, an eighth for answers, and one sixteenth for files. One file
+for the rows and groups of queries, for exports and for loads, an eighth for answers, and one sixteenth for files. The queries also give 1/32, and at least 8 MiB, for
+[the copy of the notes](memory.md#limits). One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. The answers have at least 48 MiB, which the queries also
 give. With 256 MiB, one query then has about 6 MiB for its rows and groups. A query that needs more gets an error, and the others continue.
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory

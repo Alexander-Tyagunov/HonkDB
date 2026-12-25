@@ -1,20 +1,21 @@
 //! Reads notes: the ones that fit a question, or the newest ones.
 
-use std::borrow::Cow;
 use std::cmp::{Ordering, Reverse};
+use std::sync::Arc;
 use std::time::Duration;
 
 use lobster_store::Direction;
 
-use super::links::{follow, from_text as links_of};
-use super::rank::{Rank, question};
-use super::vector::{Vector, cosine};
+use super::head::{Content, Head};
+use super::kept::Copy;
+use super::links::{Fitting, Newest, follow};
+use super::rank::{Question, Rank};
+use super::vector::{Numbers, Vector};
 use super::{MAX_SPACE, Note, OWNER, WRITER, can_see, check_text, compare, rank, topic_of};
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::Deadline;
-use crate::record::Reader;
-use crate::{Collection, Result, Snapshot, Timestamp, Value, keys};
+use crate::{Collection, Result, Snapshot, Timestamp, keys};
 
 /// How many notes a client gets when it gives no number. Studies of agents found that more texts
 /// make an answer worse, and that they give an attacker more places.
@@ -25,10 +26,6 @@ const DEFAULT_BYTES: usize = 8_000;
 const MAX_BYTES: usize = 32_000;
 /// The most bytes of a question.
 const MAX_QUESTION: usize = 4_000;
-
-/// How much a word counts in the parts of a note.
-const IN_TOPIC: f32 = 2.0;
-const IN_TEXT: f32 = 1.0;
 
 /// Which notes a client wants.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -71,9 +68,6 @@ pub struct Recalled {
     pub from_others: usize,
 }
 
-/// The place of a note in an order without a question.
-type Newest = (bool, Timestamp, Reverse<u64>);
-
 impl Snapshot {
     /// The memory, when the client can read it.
     pub fn memory(&self) -> Option<&Collection> {
@@ -105,10 +99,10 @@ impl Snapshot {
         }
         let about =
             wanted.about.as_ref().map(|name| self.catalog().collection(name)).transpose()?;
-        let words = wanted.text.as_deref().map(question).unwrap_or_default();
-        let asked = wanted.vector.as_ref();
-        let asked =
-            asked.map(|asked| Ok::<_, InputError>((asked.model.as_str(), asked.to_text()?)));
+        let question = Question::new(wanted.text.as_deref().unwrap_or_default());
+        let asked = wanted.vector.as_ref().map(|asked| {
+            Ok::<_, crate::Error>((asked.model.clone(), Numbers::read(&asked.to_text()?)?))
+        });
         let asked = asked.transpose()?;
         let has_question =
             asked.is_some() || wanted.text.as_ref().is_some_and(|text| !text.trim().is_empty());
@@ -118,12 +112,13 @@ impl Snapshot {
         let end = Deadline::within(wanted.timeout);
         space.map(|space| check_text("space", space, MAX_SPACE)).transpose()?;
         let now = Timestamp::now();
-        let (mut can_follow, mut links) = (Vec::new(), Vec::new());
-        let mut own = Rank::new(words.clone());
-        let mut others = Rank::new(words);
+        let copy = self.copy_of_notes(memory)?;
+        let model = asked.as_ref().map(|(model, _)| model.as_str());
+        let fits = copy.as_ref().map(|copy| copy.fits(&question, model));
+        let mut graph = Graph::default();
+        let (mut own, mut others) = (Rank::new(&question), Rank::new(&question));
         let (mut listed, mut listed_others, mut not_shown) = (Vec::new(), 0, 0);
-        self.each_note(memory, end, |id, bytes| {
-            let head = Head::read(bytes)?;
+        self.each_note(memory, end, copy.as_deref(), |id, head| {
             let is_wanted = topic.as_ref().is_none_or(|topic| *topic == head.topic)
                 && about.is_none_or(|about| Some(about.number) == head.about)
                 && (head.pinned || !wanted.pinned)
@@ -144,25 +139,20 @@ impl Snapshot {
             }
             let place = (head.pinned, head.updated, Reverse(id));
             if has_question {
-                let parts = [
-                    (head.topic, IN_TOPIC),
-                    (head.text, IN_TEXT),
-                    (head.also.unwrap_or_default(), IN_TEXT),
-                ];
+                let (counted, near) = match (&head.content, &fits) {
+                    (Content::Kept(row), Some(fits)) => {
+                        (row.count(fits), row.near(fits, asked.as_ref()))
+                    }
+                    (Content::Record(texts), _) => {
+                        (question.count(&texts.parts()), texts.near(asked.as_ref())?)
+                    }
+                    (Content::Kept(_), None) => return Err(damaged_schema()),
+                };
                 if is_trusted {
-                    can_follow.push((id, head.role.to_owned()));
-                    links.extend(links_of(head.links)?.into_iter().map(|other| (id, other)));
+                    graph.add(place, &head);
                 }
                 let to = if is_trusted { &mut own } else { &mut others };
-                let near = match (&asked, head.vector) {
-                    (Some((model, asked)), Some((of, vector)))
-                        if *model == of && asked.len() == vector.len() =>
-                    {
-                        Some(cosine(asked, vector)?)
-                    }
-                    _ => None,
-                };
-                to.add(&parts, near, || (place, id));
+                to.add(&counted, near, place);
             } else if is_trusted {
                 listed.push((place, id));
             } else {
@@ -170,16 +160,17 @@ impl Snapshot {
             }
             Ok(())
         })?;
-        let (found, from_others) = if has_question {
-            let ranked = own.sorted(|(place, _): &(Newest, u64)| *place);
-            let ranked: Vec<_> = ranked.into_iter().map(|(score, (_, id))| (score, id)).collect();
-            (
-                follow(&ranked, &pulls(&can_follow, &links), MAX_NOTES),
-                others.sorted(|(place, _)| *place).len(),
-            )
+        let (found, fitting, from_others) = if has_question {
+            let fitting: Vec<_> =
+                own.scores().into_iter().map(|(score, place)| Fitting { score, place }).collect();
+            let found = follow(&best(&fitting), |id| graph.pulled_by(id, &fitting), MAX_NOTES);
+            // The notes that only a link found.
+            let more = found.iter().filter(|id| of_id(&fitting, **id).is_none()).count();
+            (found, fitting.len() + more, others.len())
         } else {
             listed.sort_unstable_by(|a, b| b.cmp(a));
-            (listed.into_iter().map(|(_, id)| id).collect(), listed_others)
+            let ids: Vec<u64> = listed.iter().take(MAX_NOTES).map(|(_, id)| *id).collect();
+            (ids, listed.len(), listed_others)
         };
         let most = wanted.limit.unwrap_or(DEFAULT_NOTES).clamp(1, MAX_NOTES);
         let mut free = wanted.max_bytes.unwrap_or(DEFAULT_BYTES).clamp(1, MAX_BYTES);
@@ -204,7 +195,7 @@ impl Snapshot {
             free = free.saturating_sub(size);
             notes.push(note);
         }
-        Ok(Recalled { more: found.len() - notes.len() + not_shown, notes, from_others })
+        Ok(Recalled { more: fitting - notes.len() + not_shown, notes, from_others })
     }
 
     /// The links of a note to the notes that the client can get.
@@ -236,13 +227,27 @@ impl Snapshot {
         Ok(links)
     }
 
-    /// Reads each note that the role of the client shows.
+    /// The copy of the notes in memory, when it can answer for this client. A rule that selects notes
+    /// needs the complete record.
+    fn copy_of_notes(&self, memory: &Collection) -> Result<Option<Arc<Copy>>> {
+        if self.limits.as_ref().is_some_and(|limits| !limits.shows_all(memory)) {
+            return Ok(None);
+        }
+        self.kept.at(memory.number, self.commit(), &self.records(memory)?)
+    }
+
+    /// Reads each note that the role of the client shows, in the order of the ids.
     fn each_note(
         &self,
         memory: &Collection,
         end: Deadline,
-        mut read: impl FnMut(u64, &[u8]) -> Result<()>,
+        copy: Option<&Copy>,
+        mut read: impl FnMut(u64, Head<'_>) -> Result<()>,
     ) -> Result<()> {
+        end.look()?;
+        if let Some(copy) = copy {
+            return copy.rows().try_for_each(|(id, head)| read(id, head));
+        }
         let tree = self.records(memory)?;
         let mut range = tree.range(&[], None, Direction::Forward)?;
         for i in 0_u64.. {
@@ -264,90 +269,71 @@ impl Snapshot {
             {
                 continue;
             }
-            read(id, bytes)?;
+            read(id, Head::read(bytes)?)?;
         }
         Ok(())
     }
 }
 
-/// Which note pulls which one. `notes` has the role of the writer of each note that the client can get,
-/// in the order of the ids, and `links` the links of these notes.
-fn pulls(notes: &[(u64, String)], links: &[(u64, u64)]) -> Vec<(u64, u64)> {
-    let role = |id| notes.binary_search_by_key(&id, |(id, _)| *id).map(|i| notes[i].1.as_str());
-    let mut pulls = Vec::new();
-    for (id, other) in links {
-        let (Ok(writer), Ok(other_writer)) = (role(*id), role(*other)) else { continue };
-        pulls.push((*id, *other));
-        if compare(writer, other_writer).is_some_and(Ordering::is_ge) {
-            pulls.push((*other, *id));
-        }
+/// The best notes in order, as many as an answer can have.
+fn best(fitting: &[Fitting]) -> Vec<Fitting> {
+    let mut best = fitting.to_vec();
+    if best.len() > MAX_NOTES {
+        best.select_nth_unstable_by(MAX_NOTES, |a, b| b.cmp(a));
+        best.truncate(MAX_NOTES);
     }
-    pulls
+    best.sort_unstable_by(|a, b| b.cmp(a));
+    best
 }
 
-/// The parts of a stored note that a recall looks at. It borrows them, so a scan copies nothing.
-struct Head<'a> {
-    topic: &'a str,
-    text: &'a str,
-    also: Option<&'a str>,
-    about: Option<u32>,
-    space: Option<&'a str>,
-    pinned: bool,
-    until: Option<Timestamp>,
-    role: &'a str,
-    updated: Timestamp,
-    links: Option<&'a str>,
-    vector: Option<(&'a str, &'a str)>,
+/// Finds a note in a list in the order of the ids.
+fn of_id(notes: &[Fitting], id: u64) -> Option<&Fitting> {
+    notes.binary_search_by_key(&id, Fitting::id).ok().map(|i| &notes[i])
 }
 
-impl<'a> Head<'a> {
-    fn read(bytes: &'a [u8]) -> Result<Self> {
-        let mut reader = Reader::new(bytes, 0);
-        let topic = text(&mut reader)?.ok_or_else(damaged_schema)?;
-        let content = text(&mut reader)?.ok_or_else(damaged_schema)?;
-        let also = text(&mut reader)?;
-        let about = match reader.value()? {
-            Value::Null => None,
-            Value::Int(number) => Some(u32::try_from(number).map_err(|_| damaged_schema())?),
-            _ => return Err(damaged_schema()),
+/// The notes that the client can get, and the links between them.
+#[derive(Default)]
+struct Graph {
+    /// The place of each note and the position of its role, in the order of the ids.
+    notes: Vec<(Newest, usize)>,
+    /// The few different roles.
+    roles: Vec<String>,
+    /// A note, and another one to which it has a link.
+    links: Vec<(u64, u64)>,
+}
+
+impl Graph {
+    fn add(&mut self, place: Newest, head: &Head<'_>) {
+        let role = self.roles.iter().position(|role| role == head.role).unwrap_or_else(|| {
+            self.roles.push(head.role.to_owned());
+            self.roles.len() - 1
+        });
+        self.notes.push((place, role));
+        self.links.extend(head.links.iter().map(|other| (place.2.0, *other)));
+    }
+
+    fn note(&self, id: u64) -> Option<&(Newest, usize)> {
+        self.notes.binary_search_by_key(&id, |(place, _)| place.2.0).ok().map(|i| &self.notes[i])
+    }
+
+    /// The notes that a note pulls: the ones that it has a link to, and the ones with a link to it from
+    /// a writer with the same rights or more.
+    fn pulled_by(&self, id: u64, fitting: &[Fitting]) -> Vec<Fitting> {
+        let Some((_, role)) = self.note(id) else { return Vec::new() };
+        // An answer has few notes, so this is faster than an index of all links.
+        let linked = self.links.iter().filter_map(|(from, to)| {
+            if *from == id {
+                return self.note(*to);
+            }
+            let other = (*to == id).then(|| self.note(*from)).flatten()?;
+            let rights = compare(&self.roles[other.1], &self.roles[*role]);
+            rights.is_some_and(Ordering::is_ge).then_some(other)
+        });
+        // A note without a word of the question has no score of its own.
+        let with_score = |place: Newest| {
+            let own = of_id(fitting, place.2.0).copied();
+            own.unwrap_or(Fitting { score: 0.0, place })
         };
-        let [space, _source] = [text(&mut reader)?, text(&mut reader)?];
-        let pinned = matches!(reader.value()?, Value::Bool(true));
-        let until = time(&mut reader)?;
-        let _by = reader.value()?;
-        let role = text(&mut reader)?.ok_or_else(damaged_schema)?;
-        let (_version, _created) = (reader.value()?, reader.value()?);
-        let updated = time(&mut reader)?.ok_or_else(damaged_schema)?;
-        let links = text(&mut reader)?;
-        let vector = text(&mut reader)?.zip(text(&mut reader)?);
-        Ok(Self {
-            topic,
-            text: content,
-            also,
-            about,
-            space,
-            pinned,
-            until,
-            role,
-            updated,
-            links,
-            vector,
-        })
-    }
-}
-
-fn text<'a>(reader: &mut Reader<'a>) -> Result<Option<&'a str>> {
-    match reader.value()? {
-        Value::Str(Cow::Borrowed(text)) => Ok(Some(text)),
-        Value::Null => Ok(None),
-        _ => Err(damaged_schema()),
-    }
-}
-
-fn time(reader: &mut Reader<'_>) -> Result<Option<Timestamp>> {
-    match reader.value()? {
-        Value::Timestamp(time) => Ok(Some(time)),
-        Value::Null => Ok(None),
-        _ => Err(damaged_schema()),
+        linked.map(|(place, _)| with_score(*place)).collect()
     }
 }

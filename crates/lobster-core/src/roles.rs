@@ -94,6 +94,11 @@ impl Limits {
         self.grants.get(&collection.number).and_then(|granted| granted.read.as_ref())
     }
 
+    /// Returns `true` when the client can read all records of a collection.
+    pub(crate) fn shows_all(&self, of: &Collection) -> bool {
+        self.grants.get(&of.number).is_some_and(|granted| granted.read.is_none())
+    }
+
     /// Returns `true` when the client can read this record of a collection.
     pub(crate) fn shows(
         &self,

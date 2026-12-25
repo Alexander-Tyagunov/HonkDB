@@ -7,6 +7,8 @@
 //!
 //! A note belongs to a collection (`about`), to a space such as `user:42`, to both or to none.
 
+mod head;
+mod kept;
 mod links;
 mod note;
 mod rank;
@@ -24,6 +26,7 @@ use crate::error::{ErrorCode, InputError, cut};
 use crate::invisible::is_invisible;
 use crate::{Catalog, Collection, Result, Timestamp, Value, Writer, keys};
 
+pub(crate) use kept::Notes;
 use links::MAX_LINKS;
 pub use note::{NewNote, Note, SavedNote};
 use note::{Place, fields};

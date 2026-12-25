@@ -271,6 +271,7 @@ impl Writer<'_> {
     pub fn purge(&mut self, collection: &str, id: u64) -> Result<()> {
         self.refuse_role("remove a record for ever")?;
         let c = self.catalog.position(collection)?;
+        self.is_purge = true;
         let exists = self.exists(c, id)?;
         if exists {
             // A trigger could copy the record that must go away.

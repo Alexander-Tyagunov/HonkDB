@@ -400,6 +400,9 @@ impl Writer<'_> {
         before: Option<&[Value<'_>]>,
         is_new: bool,
     ) -> Result<()> {
+        if self.catalog.collections[c].memory {
+            self.changed_notes.insert(id);
+        }
         if self.catalog.history.is_none() {
             return Ok(());
         }

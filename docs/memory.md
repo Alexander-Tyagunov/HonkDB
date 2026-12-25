@@ -125,10 +125,26 @@ conversation. LobsterDB marks each note as data and shows who wrote it, but the 
 | Notes in one answer | 50, with 32,000 bytes |
 | Notes in `describe` | those of the owner: the pinned ones with 4,000 bytes, and for one collection all about it with 8,000 bytes |
 
-A recall reads all notes, so its time grows with them. On a virtual machine with a 2.1 GHz Xeon processor, half of the recalls took less than 2 ms with 1,000
-notes of 240 bytes, 21 ms with 10,000 of them, and 0.3 s with 10,000 notes of 3,000 bytes. Words with letters such as `ö` or `д` take up to three times as long. With vectors
-of 1,536 numbers, it was 5 ms for 1,000 notes and 90 ms for 10,000. For more text than this, use a normal collection
-and [a query](lobsterquery.md).
+A recall looks at all notes, so its time grows with them. The first recall of a program reads them from the file. The second one also makes a copy in memory, and the next
+ones use it. After a change, a recall reads only the changed notes again. We measured this on a virtual machine with a 2.1 GHz Xeon processor. Half of the recalls took
+less than this:
+
+| Notes | From the file | With the copy |
+| --- | --- | --- |
+| 1,000 of 240 bytes | 1.6 ms | 0.1 ms |
+| 10,000 of 240 bytes | 16 ms | 0.9 ms |
+| the same, with vectors of 384 numbers | 27 ms | 2.3 ms |
+| the same, with vectors of 1,536 numbers | 56 ms | 4.5 ms |
+| 10,000 of 3,000 bytes | 186 ms | 2.7 ms |
+
+These times had a page cache of 128 MiB. With a smaller one, a recall from the file takes longer. The copy itself took 0.1 s for the notes of 240 bytes, and 1.2 s for the ones of 3,000 bytes. A save does not
+wait for it. A recall directly after a save took at most 0.3 ms more for short notes.
+
+10,000 notes of 240 bytes need about 8 MiB, and 24 MiB with vectors of 1,536 numbers. A server keeps the copy when it fits into 1/32 of `--memory`, or into 8 MiB with
+less than 256 MiB. A program that opens the file itself has half of its page cache, and at least 8 MiB. When the notes need more, each recall reads the file. It
+also does this for a role with a rule that selects notes, such as `read memories where by = me()`. The answers are the same in both ways.
+
+For more text than this, use a normal collection and [a query](lobsterquery.md).
 
 ## Why it works this way
 
