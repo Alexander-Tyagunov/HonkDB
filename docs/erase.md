@@ -148,7 +148,8 @@ lobster describe restored.lobster
 - **A field is missing.** LobsterDB cannot add a field to a collection, so this is a computed field, or the backup is
   of another database. Add a computed field under **Rules**. In the other case, stop and look for the correct backup.
 
-Nobody has run this comparison in a trial.
+In a trial, this comparison found a missing collection, and the tool `write` made it. Nobody has tried a field with
+another type or a missing computed field in a trial.
 
 Then import one collection at a time. Begin with the collections that others link to:
 
@@ -208,7 +209,9 @@ must be erased, there are two ways:
   saved ones. LobsterDB refuses the purge while another record links to it. Nobody has tried this way in a trial.
 
 The content goes only when no record and no history uses it, so also look for the same file in other records. The free
-pages can have it until step 9. Nobody has run this part about files in a trial.
+pages can have it until step 9. A trial erased a removed file in two ways: it removed the complete history, and it
+purged a record that had no other file. Nobody has tried it with the old version of a replaced file, or with the same
+file in two records.
 
 **The erased value can also be in other records**, for example when a trigger copied it. Look for it in each text field
 of each collection:
@@ -245,8 +248,9 @@ complete history, and nobody can undo an earlier change after it. Do this as the
 lobster history restored.lobster --keep none
 ```
 
-`lobster history restored.lobster --keep 90` starts a new history. Nobody has run the parts about reasons, file names
-and rules in a trial.
+`lobster history restored.lobster --keep 90` starts a new history. In a trial, `--keep none` and the upgrade of
+step 9 erased a value from the reason of a change and from the name of a removed file. Nobody has tried a file that is
+saved again with another name, or a value in a rule.
 
 ## 8. Start the rules again
 
@@ -322,9 +326,11 @@ The check reads the complete file, but it cannot know what is missing. So look a
    mv -n restored.lobster.before-upgrade restored-1.lobster.before-upgrade
    ```
 
+   When the new name is in use, `mv -n` changes nothing and gives no error. So check that the old name is gone.
+
 6. Do this step again from its start. Step 11 deletes both old files.
 
-Nobody has run this second upgrade in a trial.
+A trial ran this second upgrade for a value in a bill with an automatic number, and in a copy that a trigger made.
 
 When all is good, make a new backup:
 
@@ -335,7 +341,9 @@ lobster backup restored.lobster shop-new.lobster
 ## 10. Give people access again
 
 **First give the damaged file another name.** If you give the new database the name `shop.lobster` before this, it can
-replace the damaged file, and step 11 would then delete the new database. The option `-n` never replaces a file:
+replace the damaged file, and step 11 would then delete the new database. The option `-n` never replaces a file.
+When the new name is in use, `mv -n` changes nothing and gives no error. So check after each `mv` that the old name is
+gone:
 
 ```bash
 mv -n shop.lobster shop-damaged.lobster
@@ -381,7 +389,8 @@ lobster token list shop.lobster
 lobster token remove shop.lobster website
 ```
 
-Nobody has run the new names, the tokens or the first start of the server in a trial.
+A trial ran the new names and the checks after them, and listed and removed an old token. Nobody has tried to delete the
+file with the tokens, to send a request with a token, or to start the server for the first time in a trial.
 
 ## 11. Delete the old files
 
