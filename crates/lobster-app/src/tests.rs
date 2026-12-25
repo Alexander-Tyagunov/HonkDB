@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lobster_core::{Computed, Database, Field, File, QueryOptions, Type, Value};
+use lobster_core::{AFTER_PURGE, Computed, Database, Field, File, QueryOptions, Type, Value};
 use lobster_import::demo;
 
 use crate::analyze::{Analysis, Mode};
@@ -359,6 +359,27 @@ fn a_change_and_a_delete_can_be_taken_back() {
 }
 
 #[test]
+fn delete_for_ever_tells_the_next_steps() {
+    let mut shop = Shop::new("purge");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let customers = db.read().unwrap().catalog().collection("customers").unwrap().clone();
+    let mut values = vec![Value::Null; customers.fields.len()];
+    values[customers.field("name").unwrap()] = Value::Str("Ada".into());
+    // No order links to these two customers.
+    let ids = [(); 2].map(|()| {
+        let values = values.clone();
+        db.change(move |w| w.insert("customers", None, &values)).unwrap()
+    });
+    for (id, label) in ids.into_iter().zip(["Delete record", "Delete for ever"]) {
+        shop.show("customers", id);
+        shop.click("Delete");
+        shop.click(label);
+        assert!(shop.has(&format!("Deleted record {id} from customers")));
+        assert_eq!(shop.has(AFTER_PURGE), label == "Delete for ever");
+    }
+}
+
+#[test]
 fn an_existing_field_gets_an_index() {
     let mut shop = Shop::new("index");
     let query = "orders | where note = \"gift wrap\" | agg count()";
@@ -617,6 +638,123 @@ fn a_column_of_a_file_becomes_a_choice() {
     let catalog = db.read().unwrap().catalog().clone();
     let bills = catalog.collection("bills").unwrap();
     assert_eq!(bills.fields[0].ty.to_string(), "choice [sent, draft]");
+}
+
+#[test]
+fn a_recipe_adds_a_field_only_after_a_yes() {
+    let mut shop = Shop::new("import-fields");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        writer.create_collection("notes", vec![Field::new("title", Type::String)])?;
+        let role =
+            |name: &str, rule: &str| lobster_core::Role { name: name.into(), rule: rule.into() };
+        writer.set_roles(vec![role("staff", "read notes"), role("boss", "write notes")])
+    })
+    .unwrap();
+    let file = shop.dir.join("notes.csv");
+    std::fs::write(&file, "title,phone\nCall,12 34\n").unwrap();
+    let recipe = shop.dir.join("notes.recipe");
+    std::fs::write(&recipe, "new fields phone\ninto notes\n").unwrap();
+    shop.import(file);
+    shop.import(recipe);
+    let fields = || db.read().unwrap().catalog().collection("notes").unwrap().fields.len();
+
+    assert!(shop.has("adds fields to notes: phone"));
+    assert!(shop.has("Can read them: staff, boss. Can write them: boss."));
+    assert!(shop.has("Will be added: "));
+    assert!(!shop.has("has no field"));
+    shop.click("Import 1 records");
+    assert_eq!((fields(), shop.has("Imported 1 records")), (1, false));
+    shop.click(crate::import_fields::YES);
+    shop.click("Import 1 records");
+    assert!(shop.has("Imported 1 records"));
+    assert_eq!(fields(), 2);
+}
+
+/// The preview reads the first 5,000 rows, and the last row changes the type of the field.
+#[test]
+fn an_import_asks_again_when_all_rows_give_another_type() {
+    let mut shop = Shop::new("import-types");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        writer.create_collection("notes", vec![Field::new("title", Type::String)]).map(drop)
+    })
+    .unwrap();
+    let file = shop.dir.join("notes.csv");
+    let rows = "Call,12\n".repeat(5_000);
+    std::fs::write(&file, format!("title,phone\n{rows}Call,ask Ann\n")).unwrap();
+    let recipe = shop.dir.join("notes.recipe");
+    std::fs::write(&recipe, "new fields phone\ninto notes\n").unwrap();
+    shop.import(file);
+    shop.import(recipe);
+    let import = |shop: &mut Shop| {
+        shop.ui.get_by_label_contains("Import about").click();
+        shop.settle();
+    };
+    let fields = || db.read().unwrap().catalog().collection("notes").unwrap().fields.len();
+
+    assert!(shop.has("adds fields to notes: phone") && !shop.has("phone: Text"));
+    shop.click(crate::import_fields::YES);
+    import(&mut shop);
+    assert!(shop.has("Nothing was saved") && shop.has("phone: Text"));
+    assert_eq!((fields(), shop.value("notes | agg count()")), (1, "0".into()));
+    // The earlier yes was for another type.
+    import(&mut shop);
+    assert_eq!(fields(), 1);
+    shop.click(crate::import_fields::YES);
+    import(&mut shop);
+    assert!(shop.has("Imported 5,001 records"));
+    assert_eq!((fields(), shop.value("notes | agg count()")), (2, "5001".into()));
+}
+
+#[test]
+fn an_empty_cell_in_an_import_removes_no_file() {
+    let mut shop = Shop::new("import-files");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|w| {
+        let texts = ["code", "note"].map(|name| Field::new(name, Type::String));
+        let fields = texts.into_iter().chain([Field::new("scan", Type::File)]).collect();
+        w.create_collection("papers", fields)?;
+        let file = File::new("a.txt", None, b"one".to_vec())?;
+        let text = |text: &'static str| Value::Str(text.into());
+        w.insert("papers", None, &[text("a"), text("old"), Value::File(Box::new(file))])?;
+        w.insert("papers", None, &[text("b"), text("old"), Value::Null])
+    })
+    .unwrap();
+    shop.go(Action::Browse { collection: "papers".into(), filter: String::new() });
+    // The note and the content of the file of each paper.
+    let papers = || {
+        let view = db.read().unwrap();
+        let mut papers = Vec::new();
+        while let Some(paper) = view.get("papers", papers.len() as u64 + 1).unwrap() {
+            let file = view.file("papers", papers.len() as u64 + 1, "scan").ok();
+            let content = file.map(|file| view.content(&file).unwrap());
+            papers.push((paper.value("note").unwrap().to_string(), content));
+        }
+        papers
+    };
+    let before = papers();
+    let file = shop.dir.join("papers.json");
+    let rows = r#"[{"code":"c","note":"new","scan":null},{"code":"b","note":"new","scan":null},
+        {"code":"a","note":"new","scan":null}]"#;
+    std::fs::write(&file, rows).unwrap();
+    shop.import(file.clone());
+    shop.ui.get_all_by_label("Key").next().unwrap().click();
+    shop.settle();
+    shop.click("Import 3 records");
+    assert!(shop.has("record 3 of the file: column 'scan': the empty cell would remove the file"));
+    assert_eq!(papers(), before);
+
+    // A new record, a record without a file, and a cell that replaces a file.
+    let filled = r#""code":"a","note":"new","scan":{"name":"b.txt","text":"two"}"#;
+    std::fs::write(&file, rows.replace(r#""code":"a","note":"new","scan":null"#, filled)).unwrap();
+    shop.import(file);
+    shop.ui.get_all_by_label("Key").next().unwrap().click();
+    shop.settle();
+    shop.click("Import 3 records");
+    assert!(shop.has("Imported 3 records"));
+    let new = |content: Option<&str>| ("new".to_owned(), content.map(|c| c.as_bytes().to_vec()));
+    assert_eq!(papers(), [new(Some("two")), new(None), new(None)]);
 }
 
 /// A workbook as a small shop has it: a title above the orders, prices as text, and customers by

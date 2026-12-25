@@ -28,6 +28,12 @@ New in the server, see [the API](docs/api/README.md):
 - The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 - `add_fields` adds fields to a collection that exists, in `/v1/write` and the tool `write`, with a value for the records that are there in `fill`. When a
   role can use the collection, the request needs `roles_can_use`. This is a draft. A program that keeps the fields of a collection must read them again.
+- An undo of a change that also changed the schema has `schema_kept` in its dry run and in its answer: the records have their earlier values, and a new
+  field stays. An undo that fails because of a new required field says that the schema changed.
+- The hint of `write_too_large` also names `lobster undo`, for an undo that needs more memory than the server has for it.
+- The answer to `purge` and `remove_history` has `note`. `lobster purge`, `lobster history --keep none` and "Delete for ever" in the app say the same: run
+  `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also the file `.before-upgrade`. The new page
+  [After a purge or a deleted history](docs/after-purge.md) has the steps.
 - A new field, computed field or collection cannot have the name `True`, `NULL` or `Not` in any letter case, and a new link cannot have the name `old` or
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.
 - `set_rules` refuses to make a field required when a trigger or a scheduled action adds records to the collection without a value for it.
@@ -35,11 +41,15 @@ New in the server, see [the API](docs/api/README.md):
 New in the commands:
 
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
-  the line `new fields`.
+  the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
+  and saves nothing, when all rows of a large file give another type than the first 5,000.
+- `lobster serve` shows a warning when it runs as `root`.
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
 - A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
+- When two people change the file of a record at the same moment, only one change is saved, and the other person gets a message.
+  The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
 
@@ -47,6 +57,7 @@ New for agents, see [pictures](docs/mcp.md#pictures):
 
 - `read_file` returns a PNG, JPEG, GIF or WebP with one frame as an image, up to 3,500,000 bytes and 8000 x 8000 pixels. Before, a small one came in
   base64 and a larger one gave an error. A picture with more than one frame gives an error now. All other files come as before.
+  The answer with an image has no `sha256`.
 
 New in LobsterQuery:
 
@@ -54,6 +65,8 @@ New in LobsterQuery:
 
 Corrected:
 
+- An import with `update by` in the command and the app refuses an empty cell that would remove the file of a record. Before, it removed the file without
+  a warning. A cell with a file still replaces the earlier one.
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
   could refuse an unchanged value, and the server refused the largest float in the form of its own answers.
 - A number in a `json` field keeps all its digits and its form, in `/v1/write`, `/v1/load`, `/mcp` and `lobster mcp`. Before, a number with a fraction,
@@ -64,6 +77,7 @@ Corrected:
   change. An undo gives back a deeper value too, but a trigger cannot copy one.
 - A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
   neighbour of it, and find nothing.
+- `sum` and `avg` of a `float` give an error when the sum is too large. Before, the sum started again at the next record, or was 0.
 - The negative zero of a `float` is `-0.0` in an answer and an export. Before, it was `-0`, and a JSON parser such as the one of Python read that as the
   integer 0.
 - The `version` of `/v1/schema` for a token with a role of the database also changes when the rule of this role changes. It is another one after each

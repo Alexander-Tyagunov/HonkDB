@@ -787,6 +787,18 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AddedField" }
         second_links: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SecondLink" } }
+        schema_kept:
+          description: >-
+            Only for an undo of a change that also changed the schema, and never in a repeated answer. The records have their earlier
+            values, and the schema stays, for example a new field.
+          x-state: draft
+          const: true
+        note:
+          description: >-
+            Only after purge or remove_history, also in a repeated answer. A text for a person with the next steps: run
+            lobster upgrade, make a new backup and check it, then delete all older copies.
+          x-state: draft
+          type: string
         triggers: { type: array, items: { type: object } }
     DryRun:
       type: object
@@ -799,6 +811,7 @@ components:
         more: { $ref: "#/components/schemas/Count" }
         added_fields: { type: array, x-state: draft, items: { $ref: "#/components/schemas/AddedField" } }
         second_links: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SecondLink" } }
+        schema_kept: { const: true, x-state: draft, description: "Only for an undo, as in Written" }
         triggers: { type: array, items: { type: object } }
     Difference:
       type: object

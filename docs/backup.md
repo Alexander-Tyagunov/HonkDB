@@ -85,8 +85,9 @@ for each collection: a collection without damage can still be read.
 A damaged file can refuse `lobster purge`. Then nothing was purged. **Delete nothing yet**, because newer data can be
 only in the damaged file.
 
-- Restore the last good copy under a new name, and erase the record there. Run `lobster upgrade` after the last purge,
-  and make the backup only after it.
+- Restore the last good copy under a new name, and purge the record there. Then follow
+  [After a purge or a deleted history](after-purge.md) up to the check of the new backup. Do not do its last step yet,
+  which deletes the older copies.
 - Keep the damaged file until somebody has checked the new database for some days. Keep it encrypted and locked away.
 
 The damaged file and older backups still have the record. [Saved answers](format.md#saved-answers) says when you can

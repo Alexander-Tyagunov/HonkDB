@@ -116,11 +116,14 @@ disk yet.
 
 Each tree is a B+tree. After the header, a tree page has a sorted array of u16 slots.
 Each slot gives the position of a cell. Cells grow from the end of the page.
+The engine writes a page with zeros in all bytes that it does not use, and a backup has zeros there too. A page from an
+earlier version can have other bytes there, and `garbage` counts the ones between the cells. A program must ignore them.
 
 - Leaf cell: key length u16, value length u32, key, value. When the top bit of the
   value length is set, the value is a u64 page number of an overflow chain.
 - Branch cell: key length u16, child page u64, number of keys below the child u48, key. The key
-  is the lower limit of the child. The first key of a branch is not used.
+  is the lower limit of the child. The first key of a branch is not used. A lower limit can be a part of a value that no
+  record has any more, until `lobster upgrade` writes each key into a new file. A backup copies it.
 
 All pages of one tree have the same layout. In layout 0, which version 1 uses, a branch cell does not
 have the number of keys.
@@ -311,7 +314,7 @@ A page with a wrong checksum is another case: each read of it fails, and no writ
 While an answer is damaged, queries, `lobster export` and writes without a key work. `lobster backup` and `lobster upgrade` do not: they check the new copy
 and refuse it. There are two ways out:
 
-- Restore a good copy, and purge in it. Then run `lobster upgrade` on it.
+- Restore a good copy, and purge in it.
 - Export each collection, and import it into a new database. An export does not have the history, the bytes of files, the rules, the triggers, the schedules
   and the roles.
 
@@ -320,13 +323,12 @@ and refuse it. There are two ways out:
 has all steps, with the commands.
 
 The new database can lack newer data and attached files, records that you erased earlier can be in it again, and other
-records can hold copies of the value. Check all three before you delete a file. Then do these steps in this order:
+records can hold copies of the value. Check all three before you delete a file. Then follow
+[After a purge or a deleted history](after-purge.md) with the new database, up to the check of the new backup. After a
+later purge, begin again with the upgrade.
 
-1. Run `lobster upgrade` on the new database after the last purge, because its free pages can still have the value.
-2. Go on only when `lobster check` finds no damage in it, and somebody has checked its data.
-3. Make the new backup only now. After a later purge, begin again with the upgrade.
-
-Then delete:
+Go on only when `lobster check` finds no damage in the new database and in its new backup, and somebody has checked the
+data. Then delete:
 
 - the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
 - the files `.before-upgrade` and `.before-repair` beside the damaged file and beside the new database. A second repair adds a number: `.before-repair-2`

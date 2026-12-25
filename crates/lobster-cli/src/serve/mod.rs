@@ -126,8 +126,22 @@ enum State {
     Failed,
 }
 
+/// The warning for a server whose user is `root`. An error in it could then reach the complete
+/// computer.
+#[cfg(unix)]
+fn root_warning(user: u32) -> Option<&'static str> {
+    (user == 0).then_some(
+        "lobster serve is running as root. Run it as an ordinary user that owns only the database \
+         folder.",
+    )
+}
+
 /// `open` gets the path of the database and the bytes for the page cache.
 pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(warning) = root_warning(rustix::process::geteuid().as_raw()) {
+        eprintln!("{warning}");
+    }
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
         _ => None,

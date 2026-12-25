@@ -17,9 +17,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use lobster_core::{
-    Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
-    InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State, Trigger,
-    TriggerRun, Type, Writer, Zone,
+    AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
+    History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State,
+    Trigger, TriggerRun, Type, Writer, Zone,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -248,7 +248,12 @@ pub struct Saved {
     triggers: Vec<TriggerRun>,
     /// The new fields of collections that were there before.
     added: Vec<Added>,
+    /// An undo took back only the records of a change that also changed the schema.
+    keeps_schema: bool,
 }
+
+/// The member of the answer to an undo when new fields and other changes of the schema stay.
+const SCHEMA_KEPT: &str = r#""schema_kept":true"#;
 
 fn insert(
     writer: &mut Writer<'_>,
@@ -366,6 +371,10 @@ impl Saved {
         if let Some(added) = added.strip_suffix(',') {
             json.push(',');
             json.push_str(added);
+        }
+        if self.keeps_schema {
+            json.push(',');
+            json.push_str(SCHEMA_KEPT);
         }
         json.push('}');
         json
@@ -552,11 +561,22 @@ impl Changes {
         let is_alone = self.needs_turn();
         let save = move |writer: &mut Writer<'_>| {
             let mut saved = self.count_time(|| self.apply(writer, &author, form))?;
-            let defaults = saved.defaults_json(writer.catalog(), form)?;
+            let defaults = saved.defaults_json(writer.catalog(), form)? + &self.note();
             Ok((saved, defaults))
         };
         let (saved, defaults) = commit(db, is_alone, save)?;
         Ok(saved.json(&defaults, form, has_role))
+    }
+
+    /// The member of a saved answer that tells the steps after a purge, or nothing.
+    fn note(&self) -> String {
+        let purges =
+            |change: &Change| matches!(change, Change::Purge { .. } | Change::RemoveHistory);
+        if self.changes.iter().any(purges) {
+            format!(r#","note":"{AFTER_PURGE}""#)
+        } else {
+            String::new()
+        }
     }
 
     /// Adds the time of one run. The changes of others in the same commit can make this one run again,
@@ -629,7 +649,11 @@ impl Changes {
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             let types = encoder.types();
-            let added = added::members(&saved.added, true, author.is_owner);
+            let mut added = added::members(&saved.added, true, author.is_owner);
+            if saved.keeps_schema {
+                added.push_str(SCHEMA_KEPT);
+                added.push(',');
+            }
             Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{added}{records}"#))
         })
     }
@@ -822,9 +846,10 @@ impl<'a> Run<'a> {
                 saved.answer.deleted += 1;
                 writer.delete(collection, *id)
             }
-            Change::Undo { change } => {
-                writer.undo(*change).map(|records| saved.records.extend(records))
-            }
+            Change::Undo { change } => writer.undo(*change).map(|undone| {
+                saved.records.extend(undone.records);
+                saved.keeps_schema |= undone.keeps_schema;
+            }),
             Change::Purge { collection, id } => {
                 saved.records.push((collection.clone(), *id));
                 writer.purge(collection, *id)
