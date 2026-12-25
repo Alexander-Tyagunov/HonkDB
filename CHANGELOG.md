@@ -92,6 +92,9 @@ Corrected:
 - One token can use at most half of the memory for complete requests too. A server with less than 512 MiB of memory therefore takes requests of
   1 MiB with 120,000 values, in place of 4 MiB with 200,000. `request_bytes` in `/v1/info` has the number of the server. With 512 to 682 MiB, a query has less
   memory: with 512 MiB, about 24 MiB in place of 30 MiB.
+- When the disk fails at the end of a commit, the answer to a write is always `500 internal`, and the tool `write` says that the outcome is unknown.
+  `lobster mcp` then stops after this answer, as `lobster serve` does. Start LobsterDB again, and look at the data before you send the write again.
+  `507 disk_full` is only for a disk that is full before the commit, and then nothing is saved.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.
