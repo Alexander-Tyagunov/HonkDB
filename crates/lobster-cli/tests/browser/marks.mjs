@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+import { show as showRecords } from "./parts/charts.mjs";
 import { answer, CLOCKS, move, until } from "./parts/covers.mjs";
 import { memoryOf } from "./parts/memory.mjs";
 
@@ -38,6 +39,10 @@ before(async () => {
   await page.run(async (collection, name) => {
     const { call } = await import("/session.js");
     const fields = [{ name: "name", type: "string" }];
+    // A chart needs two groups of different size.
+    await call("/api/write", { changes: [{ op: "create_collection", collection: "tasks", fields }] });
+    const tasks = [name, name, name, "other"].map((name) => ({ op: "insert", collection: "tasks", record: { name } }));
+    await call("/api/write", { changes: tasks });
     await call("/api/write", { changes: [{ op: "create_collection", collection, fields }] });
     await call("/api/write", { changes: [{ op: "insert", collection, record: { name } }] });
   }, PLACE, VALUE);
@@ -284,6 +289,17 @@ const press = (page, text) => page.run((text) => {
   [...document.querySelectorAll("button")].find((one) => one.textContent.startsWith(text)).click();
 }, text);
 
+/** Waits until a part of the page shows a mark. The list of collections beside it always has one. */
+const showsMark = (page, part) => until(() => page.run((part) => (
+  /zq/i.test(document.querySelector(part)?.textContent ?? "")), part), `a mark in ${part}`);
+
+/** Opens an automatic chart whose largest group has a mark as its name. */
+async function showChart(page) {
+  await showRecords(page, "tasks");
+  await page.click(".stage > header .tabs button:nth-of-type(2)");
+  await showsMark(page, ".charts article");
+}
+
 /** Windows and screens that have data without an open change. */
 const WINDOWS = {
   async "the rules"(page) {
@@ -320,6 +336,23 @@ const WINDOWS = {
   async "the list of collections"(page) {
     await press(page, "Go to");
     await page.wait("dialog.find li");
+  },
+  async "an automatic chart"(page) {
+    await showChart(page);
+    await page.run(() => (document.querySelector(".charts details").open = true));
+    await showsMark(page, ".charts details table");
+  },
+  async "the export of an automatic chart"(page) {
+    await showChart(page);
+    await page.click('.charts article [title="Export this chart"]');
+    await page.wait(".share footer .main:not([disabled])");
+    await showsMark(page, ".share .preview");
+  },
+  async "a plot"(page) {
+    await showChart(page);
+    await page.click('.charts article [title="Open as a plot"]');
+    await page.wait(".plotting:not([aria-busy]) .plot");
+    await showsMark(page, ".plotting .plot");
   },
 };
 
