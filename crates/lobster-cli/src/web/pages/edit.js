@@ -164,15 +164,15 @@ export class Editor {
   #isStopped = false;
 
   /** Makes a form. Without an `id`, it is for a new record. `done(id)` follows a save, a deletion and Cancel.
-   * `requests` belong to the screen, and stop with it. */
-  static async open(schema, collection, id, done, requests) {
+   * `requests` belong to the screen, and stop with it. `seen` has the value of each stored file that the person saw. */
+  static async open(schema, collection, id, done, requests, seen = {}) {
     const known = schema.fields(collection).filter(({ type }) => id === null ? type !== "file" : !FIXED.includes(type));
     const record = id === null ? {} : await read(collection, id, known.map(({ name }) => name), requests);
-    return record && new Editor(schema, collection, id, known, record, done, requests);
+    return record && new Editor(schema, collection, id, known, record, done, requests, seen);
   }
 
-  constructor(schema, collection, id, known, record, done, requests) {
-    Object.assign(this, { collection, id, done, requests });
+  constructor(schema, collection, id, known, record, done, requests, seen) {
+    Object.assign(this, { collection, id, done, requests, seen });
     this.name = id === null ? `A new record in ${collection}` : `${collection} ${id}`;
     this.problem = makeProblem();
     this.fields = known.map((field) => (
@@ -185,6 +185,7 @@ export class Editor {
       make("label", { htmlFor: `field-${name}`, title: type }, icon(typeIcon(type)), name), () => this.#update()));
     const parts = [...this.fields, ...this.files].map(({ element }) => element);
     const rest = schema.fields(collection).filter(({ name, type }) => type !== "file" && !known.some((field) => field.name === name));
+    this.hasJson = rest.length > 0;
     const say = (text) => parts.push(make("p", { className: "note", textContent: text }));
     if (rest.length) say(`This form cannot change ${rest.map(({ name }) => name).join(", ")}.`);
     if (files.length && id !== null) say(`Close this form to change the file in ${files.map(({ name }) => name).join(", ")}.`);
@@ -221,6 +222,12 @@ export class Editor {
   get #expected() {
     if (!this.fields.length) return undefined;
     return Object.fromEntries(this.fields.map(({ name, value }) => [name, value]));
+  }
+
+  /** A deletion takes the files with it, so the server compares them too. */
+  get #expectedAll() {
+    const files = Object.entries(this.seen).map(([name, file]) => [name, file?.sha256 ?? null]);
+    return files.length ? { ...this.#expected, ...Object.fromEntries(files) } : this.#expected;
   }
 
   async #save() {
@@ -302,8 +309,9 @@ export class Editor {
   /** Reads the record again after another person changed it. */
   async #meet(place) {
     let now;
+    const files = Object.keys(this.seen);
     try {
-      now = await read(this.collection, this.id, this.fields.map(({ name }) => name), this.requests);
+      now = await read(this.collection, this.id, [...this.fields.map(({ name }) => name), ...files], this.requests);
     } catch (error) {
       showError(place, error);
       return;
@@ -314,7 +322,10 @@ export class Editor {
       return;
     }
     for (const field of this.fields) field.meet(now[field.name], () => this.#update());
-    showError(place, { message: "Another person changed this record. Nothing was saved.", hint: "Look at the marked fields, and save again." });
+    const others = files.filter((name) => now[name]?.sha256 !== this.seen[name]?.sha256);
+    for (const name of others) this.seen[name] = now[name];
+    showError(place, { message: "Another person changed this record. Nothing was saved.",
+      hint: others.length ? `Close this form to look at the file in ${others.join(", ")}.` : "Look at the marked fields, and save again." });
   }
 
   #askDelete() {
@@ -322,7 +333,7 @@ export class Editor {
     const cancel = button({ text: "Cancel", look: "quiet" }, () => dialog.close());
     const confirm = button({ text: "Delete", look: "main" }, async () => {
       confirm.disabled = true;
-      const change = { op: "delete", collection: this.collection, id: this.id, expected: this.#expected };
+      const change = { op: "delete", collection: this.collection, id: this.id, expected: this.#expectedAll };
       const answer = await this.#write(change, problem);
       if (!answer) return;
       dialog.close();
@@ -330,8 +341,8 @@ export class Editor {
     });
     const dialog = make("dialog", { className: "ask" }, make("h2", { id: "ask-title", textContent: `Delete ${this.name}?` }),
       make("p", { className: "note", textContent: "History keeps it when your database has one, and there you can take the deletion back." }),
-      ...(this.fields.length ? [] : [make("p", { className: "note",
-        textContent: "This record can have changed since you opened it. The app cannot check that for this collection." })]),
+      ...(this.hasJson ? [make("p", { className: "note",
+        textContent: "The JSON in this record can have changed since you opened it. The app cannot check that." })] : []),
       problem, make("footer", {}, cancel, confirm));
     dialog.setAttribute("aria-labelledby", "ask-title");
     dialog.addEventListener("close", () => dialog.remove());

@@ -89,6 +89,13 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
 can set a `json` field only in a new record.
 
+**A deletion also compares the files of the record.** When somebody added, replaced or removed a file since you opened the record, the
+page deletes nothing and says so. It compares only the content of a file, so it does not notice a new name or type. It cannot compare
+a `json` field, and tells you that before you delete the record.
+
+**A field that the owner adds while your page is open** is not compared, in a change or in a deletion, until the page reads the fields
+again. It does that after your next save, and when you load it again.
+
 ### Files and pictures
 
 Open a record to see its files. **Preview** shows a picture, and **Download** saves the file on your computer. With an account
