@@ -112,7 +112,7 @@ fn split(snapshot: &Snapshot, query: &str, last: i64) -> Option<Split> {
 /// The first group in words. `bars` starts with the largest change in the direction of `net`.
 fn cause(bars: &[(String, f64)], net: f64, month: &str) -> String {
     let Some((name, change)) = bars.first() else { return String::new() };
-    let name = sentence(or_empty(name));
+    let name = sentence(&or_empty(name));
     let word = if net > 0.0 { "rise" } else { "fall" };
     let part = change / net;
     if part <= 1.0 {

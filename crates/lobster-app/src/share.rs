@@ -12,7 +12,8 @@ use egui_phosphor::regular as icon;
 use lobster_core::{InputError, Value};
 use lobster_plot::{
     MAX_FILE, MAX_RECORDS_FILE, NOT_PROTECTED, Numbers, Shape, Table, cloud, cloud_embed_code,
-    cloud_page, embed_code, file_name, page, scale, solid_embed_code, solid_page, sort_rows, svg,
+    cloud_page, embed_code, file_name, page, scale, short_name, solid_embed_code, solid_page,
+    sort_rows, svg,
 };
 
 use crate::export::save_as;
@@ -176,7 +177,7 @@ impl ShareView {
     fn show_content(&mut self, ui: &mut Ui) -> Outcome {
         let p = palette(ui);
         ui.label(title("Export a chart", 22.0));
-        ui.label(note(&self.picture.title, p));
+        ui.label(note(short_name(&self.picture.title), p));
         ui.add_space(6.0);
         let mut files = vec![(FileType::Png, icon::FILE_PNG, "Picture")];
         if let Data::Flat(_) = self.picture.data {

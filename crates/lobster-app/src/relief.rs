@@ -227,7 +227,7 @@ fn build(
         highest,
         values,
     };
-    let top = or_empty(&table.names[0]).to_owned();
+    let top = or_empty(&table.names[0]);
     let (row, column) = highest;
     let peak = or_empty(&table.names[row]);
     let place = match &table.columns {

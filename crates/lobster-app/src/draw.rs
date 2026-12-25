@@ -200,7 +200,7 @@ fn draw_bars(
         } else {
             String::new()
         };
-        tip(response, or_empty(name), &exact(*value), &more);
+        tip(response, &or_empty(name), &exact(*value), &more);
     }
 }
 
@@ -250,7 +250,7 @@ fn draw_changes(
     ui.painter().vline(x(0.0), area.top()..=bottom, zero);
     if let Some((name, value)) = pointed.and_then(|i| bars.get(i)) {
         let more = format!("The change of all is {}", signed_number(net));
-        tip(response, or_empty(name), &signed_number(*value), &more);
+        tip(response, &or_empty(name), &signed_number(*value), &more);
     }
 }
 

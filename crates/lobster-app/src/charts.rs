@@ -3,7 +3,7 @@
 use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
 pub use lobster_plot::Measure;
 use lobster_plot::{
-    Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source,
+    Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source, short_name,
 };
 
 use crate::grid::{self, record_name, with_separators, zone};
@@ -188,9 +188,9 @@ pub fn categories(snapshot: &Snapshot, schema: &Collection) -> Vec<String> {
     paths
 }
 
-/// The name of a group. A null has no text.
-pub fn or_empty(name: &str) -> &str {
-    if name.is_empty() { "Empty" } else { name }
+/// The name of a group as a plot shows it. A null has no text.
+pub fn or_empty(name: &str) -> String {
+    if name.is_empty() { "Empty".to_owned() } else { short_name(name) }
 }
 
 pub fn run(snapshot: &Snapshot, query: &str) -> Option<QueryResult> {
@@ -242,11 +242,11 @@ fn lead(bars: &[(String, f64)], total: f64) -> String {
     if total > 0.0 && *value > 0.0 && bars.iter().all(|(_, v)| *v >= 0.0) {
         return format!(
             "{} is first, with {} of the total",
-            sentence(name),
+            sentence(&name),
             percent(value / total)
         );
     }
-    format!("{} is first, with {}", sentence(name), short(*value))
+    format!("{} is first, with {}", sentence(&name), short(*value))
 }
 
 /// Starts with a capital letter, also when it starts with a value.
@@ -456,6 +456,14 @@ mod tests {
     fn the_median_is_the_middle() {
         assert_eq!(median(&[1.0, 2.0, 9.0]), 2.0);
         assert_eq!(median(&[1.0, 2.0, 4.0, 9.0]), 3.0);
+    }
+
+    #[test]
+    fn a_name_has_no_signs_that_turn_a_text() {
+        let bars = [("pa\u{202e}id".to_owned(), 30.0), ("open".to_owned(), 10.0)];
+        assert_eq!(lead(&bars, 40.0), "Paid is first, with 75% of the total");
+        assert_eq!(or_empty("\u{200f}"), "Empty text");
+        assert_eq!(or_empty(""), "Empty");
     }
 
     #[test]

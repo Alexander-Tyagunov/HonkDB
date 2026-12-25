@@ -25,7 +25,20 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 const NOT_ADDITIVE = ["price", "rate", "age", "year", "percent", "score", "lat", "lon", "zip"];
 
 export const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-export const orEmpty = (name) => name || "Empty";
+/** The most characters of a name, as in the names that the server makes for a plot. */
+const MAX_NAME = 200;
+/** Signs that nobody sees and that no name needs. Some of them change the direction of a text. */
+const DROPPED = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** A name as a plot shows it, see `short_name` in `lobster-plot`. */
+export function shortName(name) {
+  const signs = [...name.replace(DROPPED, "")];
+  if (name && !signs.length) return "Empty text";
+  return signs.length > MAX_NAME ? `${signs.slice(0, MAX_NAME - 1).join("")}…` : signs.join("");
+}
+
+/** The name of a group in a chart. A null has no text. */
+export const orEmpty = (name) => shortName(name) || "Empty";
 /** The path of a linked field in words: `order placed`. */
 export const plain = (path) => path.replace(/[._]/g, " ");
 

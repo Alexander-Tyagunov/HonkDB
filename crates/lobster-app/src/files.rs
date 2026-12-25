@@ -19,7 +19,7 @@ pub fn of_chart(chart: &Chart) -> Shape {
         Kind::Bars { bars: list, .. }
         | Kind::Changes { bars: list, .. }
         | Kind::Columns { bars: list, .. } => {
-            (bars, list.iter().map(|(name, value)| (or_empty(name).to_owned(), *value)).collect())
+            (bars, list.iter().map(|(name, value)| (or_empty(name), *value)).collect())
         }
         Kind::Time(time) => {
             let month = |(i, value): (usize, &f64)| (month_name(time.first + i as i64), *value);
@@ -57,7 +57,7 @@ pub fn of_chart(chart: &Chart) -> Shape {
 pub fn of_table(table: &relief::Table) -> Shape {
     let columns = (0..table.values[0].len()).map(|column| table.column_name(column)).collect();
     let rows = table.names.iter().zip(&table.values);
-    let series = rows.map(|(name, values)| (Some(or_empty(name).to_owned()), values.clone()));
+    let series = rows.map(|(name, values)| (Some(or_empty(name)), values.clone()));
     let (across, down) = table.axis_names();
     let mut shape = Shape::of_numbers(
         PlotKind::Heatmap,
@@ -98,7 +98,7 @@ pub fn of_points(
         };
         let mut row: Vec<Value<'static>> = axes.iter().map(value).collect();
         if color.is_some() {
-            row.push(Value::Str(or_empty(&data.names[own]).to_owned().into()));
+            row.push(Value::Str(or_empty(&data.names[own]).into()));
         }
         row
     };

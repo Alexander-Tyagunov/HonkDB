@@ -464,7 +464,7 @@ impl Space {
                         }
                         let color = if i < COLORS { p.series[i] } else { p.muted };
                         let on = self.group.is_none_or(|g| g == i);
-                        if chip(ui, color, or_empty(name), on).clicked() {
+                        if chip(ui, color, &or_empty(name), on).clicked() {
                             self.group = if self.group == Some(i) { None } else { Some(i) };
                         }
                     }
