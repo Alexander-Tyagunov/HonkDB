@@ -136,7 +136,7 @@ impl Database {
         let txn = self.store.write()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
-        Ok(Writer::new(txn, Arc::unwrap_or_clone(catalog), last_changes, ages))
+        Ok(Writer::new(txn, catalog, last_changes, ages))
     }
 
     /// Runs one query on a new snapshot.

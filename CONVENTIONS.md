@@ -50,8 +50,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
   a length that comes from a file.
 - Damaged data gives `Error::Corrupt`. It must never cause a panic.
 - Values from a database are data. Do not put them into instructions for an agent.
-- When you change the file format, the parser or an import, run its fuzz target for 10 minutes:
-  `cargo +nightly fuzz run file -- -max_total_time=600`, `query` or `import`. Then run
+- When you change the file format, the parser, an import or the reader of pictures, run its fuzz target for 10
+  minutes: `cargo +nightly fuzz run file -- -max_total_time=600`, `query`, `import` or `image`. Then run
   `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage. `file` needs real files to
   start with, or it tests nothing: copy `crates/lobster-core/tests/files/*.lobster` to `fuzz/corpus/file/` first.
 - Run `cargo deny check` when you change a dependency.

@@ -134,6 +134,16 @@ impl Database {
         }
     }
 
+    /// Makes one change in a commit of its own, and returns when it is durable. It is for a change
+    /// that can be slow, such as one of the schema or an undo: it runs exactly one time, because no
+    /// other change can fail in its commit.
+    pub fn change_alone<T>(&self, change: impl FnOnce(&mut Writer<'_>) -> Result<T>) -> Result<T> {
+        let mut writer = self.write()?;
+        let value = change(&mut writer)?;
+        writer.commit()?;
+        Ok(value)
+    }
+
     fn commit_all(&self, mut changes: Vec<Box<dyn Change>>) {
         // A change that fails halfway leaves its first part in the transaction. The others then
         // run again in a new one, without it. After some time, only those before it do that, and

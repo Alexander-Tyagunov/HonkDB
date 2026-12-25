@@ -63,6 +63,48 @@ async fn a_write_that_arrives_many_times_at_once_runs_once() {
     server.stop().await;
 }
 
+/// The clock of the computer jumps, and no time passes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_of_the_clock_ends_a_key_only_after_a_new_start() {
+    const DAY: u64 = 24 * 60 * 60;
+    let mut server = Server::start().await;
+    let secret = server.tokens[1].clone();
+    let body = insert("a").to_string();
+    let load = format!("{{}}\n{}\n", insert("a")["changes"][0]);
+    // A key belongs to one address.
+    let keys = [KEY, "Zm9yIGEgdGVzdCBvbmx5X2w"];
+    let both = async |server: &Server| {
+        let one = write(server, &secret, keys[0], "/v1/write", &body).await;
+        let two = write(server, &secret, keys[1], "/v1/load", &load).await;
+        assert_eq!((one.status, two.status), (200, 200), "{} {}", one.body, two.body);
+        assert_eq!(one.is_replay, two.is_replay);
+        one.is_replay
+    };
+    assert!(!both(&server).await);
+    let mut count = 2;
+    for (i, seconds) in [10 * 60, 6 * DAY, 8 * DAY].into_iter().enumerate() {
+        server.clock.set_ahead(Duration::from_secs(seconds));
+        // A new key removes the old ones of the same client.
+        let new = format!("bmV3LWtleS1mb3ItYS10ZXN0{i}");
+        assert!(!write(&server, &secret, &new, "/v1/write", &body).await.is_replay);
+        count += 1;
+        assert!(both(&server).await, "{seconds} s");
+        assert_eq!(server.count(), count.to_string());
+    }
+
+    // The new server cannot know how long ago a write was, so 7 days by the clock end its key.
+    server.clock.set_ahead(Duration::ZERO);
+    server = server.restart().await;
+    server.clock.set_ahead(Duration::from_secs(6 * DAY));
+    assert!(both(&server).await);
+    server.clock.set_ahead(Duration::from_secs(8 * DAY));
+    assert!(!both(&server).await);
+    assert_eq!(server.count(), (count + 2).to_string());
+    // From now on, the keys are new ones.
+    assert!(both(&server).await);
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_belongs_to_a_token_and_a_request() {
     let server = Server::start().await;

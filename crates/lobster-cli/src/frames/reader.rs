@@ -21,11 +21,11 @@ use crate::names;
 use crate::web::builds::{Place, Reading};
 use crate::web::files::Schema;
 use crate::web::identity::Server;
-use crate::web::memory::Room;
+use crate::web::memory::{Full, Room};
 use crate::web::plot_data::{self, Ask, Rows};
 use crate::web::route::Reply;
 use crate::web::secret::ServerToken;
-use crate::web::upstream::{Answer, Busy, Call, Upstream};
+use crate::web::upstream::{Answer, Call, Upstream};
 
 /// The requests of the frames.
 #[derive(Clone, Copy)]
@@ -97,7 +97,7 @@ impl Reader {
         let answer = match sent {
             Ok(Some(answer)) => answer,
             Ok(None) => return Err(Trouble::Refused(anyhow!("the frame changed or stopped"))),
-            Err(error) if error.is::<Busy>() || is_silence(&error) => {
+            Err(error) if error.is::<Full>() || is_silence(&error) => {
                 return Err(Trouble::Later(error));
             }
             Err(error) => return Err(Trouble::Refused(error)),

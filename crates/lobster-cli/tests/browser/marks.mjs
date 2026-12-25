@@ -1,0 +1,378 @@
+// WEB-07, WEB-09: after each end of a session, nothing of the data is on the page, in its title, its address or
+// its memory. A file, a sheet, a collection and a record have names that are easy to find. See ends.mjs.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { after, afterEach, before, test } from "node:test";
+
+import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+import { answer, CLOCKS, move, until } from "./parts/covers.mjs";
+import { memoryOf } from "./parts/memory.mjs";
+
+// No command to a page that a test looks at can have a complete mark, because Chrome keeps the commands.
+const [FILE, SHEET, PLACE, VALUE] = ["zqfile7", "zqsheet7", "zqplace7", "zqvalue7"];
+const MARK = new RegExp([FILE, SHEET, PLACE, VALUE].join("|"), "gi");
+const MINUTE = 60_000;
+const ROW = ".grid-row:not(.waiting)";
+
+let data;
+let app;
+let browser;
+const pages = new Set();
+
+before(async () => {
+  data = await shop();
+  for (const name of ["dora", "emil", "fred"]) {
+    data.run(["web-account", "add", "shop.lobster", name, "--role", "write", "--from", "-"], PASSWORD);
+  }
+  // A sheet has the name of its collection.
+  data.run(["new", "small.lobster"]);
+  fs.writeFileSync(path.join(data.dir, "rows.csv"), `name\n${VALUE}\n`);
+  data.run(["import", "small.lobster", "rows.csv", "--into", SHEET]);
+  data.run(["export", "small.lobster", SHEET, "-o", `${FILE}.xlsx`]);
+  [app, browser] = await Promise.all([web(data), chrome()]);
+  const page = await open(app, await browser.newContext());
+  await page.signIn("anna");
+  await page.wait(ROW);
+  await page.run(async (collection, name) => {
+    const { call } = await import("/session.js");
+    const fields = [{ name: "name", type: "string" }];
+    await call("/api/write", { changes: [{ op: "create_collection", collection, fields }] });
+    await call("/api/write", { changes: [{ op: "insert", collection, record: { name } }] });
+  }, PLACE, VALUE);
+  await page.close();
+});
+after(end);
+afterEach(async () => {
+  for (const page of pages) await page.close().catch(() => {});
+  pages.clear();
+});
+
+async function open(app, context) {
+  const page = await browser.open("about:blank", context);
+  pages.add(page);
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: CLOCKS });
+  await page.goto(app.found);
+  return Object.assign(page, { context });
+}
+
+/** What a person does when the session ends. Each one has marks on the page and in the memory. */
+const WORKS = {
+  async export(page) {
+    let isHeld = false;
+    page.paused = () => (isHeld = true);
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/export", requestStage: "Response" }] });
+    await page.click('[title="Export these records as a file"]');
+    await page.wait("#export-name");
+    await page.run((...parts) => {
+      document.querySelector("#export-name").value = parts.join("");
+      document.querySelector("dialog.ask .main").click();
+    }, FILE.slice(0, 2), FILE.slice(2));
+    await until(() => isHeld, "the file of the export");
+  },
+  async import(page) {
+    await page.run(() => [...document.querySelectorAll(".side button")].find((one) => /^Import/.test(one.textContent)).click());
+    await page.wait("#file");
+    const { root } = await page.send("DOM.getDocument");
+    const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file" });
+    await page.send("DOM.setFileInputFiles", { files: [path.join(data.dir, `${FILE}.xlsx`)], nodeId });
+    await page.wait(".sheet-table td");
+    await page.send("DOM.disable");
+  },
+  async edit(page) {
+    await page.click("#add");
+    await page.wait("#field-name");
+    await page.type("#field-name", VALUE);
+  },
+};
+const LOST = {
+  export: "One list of records was not exported. Export it again.",
+  import: "One change was not saved.",
+  edit: "One change was not saved.",
+};
+
+/** One page for each kind of work, in the middle of it. The list of records has a filter with a value. */
+async function start(name = "anna", server = app) {
+  const all = [];
+  for (const [work, begin] of Object.entries(WORKS)) {
+    const page = await open(server, await browser.newContext());
+    await page.send("Page.bringToFront");
+    await page.signIn(name);
+    await page.wait(ROW);
+    await page.click('[data-collection^="zq"]');
+    await until(() => page.run(() => /^zq/.test(document.querySelector("#title").textContent)
+      && document.querySelector(".grid-row:not(.waiting)")?.textContent.includes("zq")), "the records with a mark");
+    await page.run(() => {
+      const [text] = document.querySelector(".grid-row:not(.waiting)").textContent.match(/zq\w+/);
+      const input = document.querySelector("#filter");
+      input.value = `name = "${text}"`;
+      input.form.requestSubmit();
+    });
+    await page.wait(ROW);
+    await begin(page);
+    // Without this, the search could look for something that it never finds.
+    assert.ok(marksIn(await all_(page)).length, `the page has marks during the ${work}`);
+    assert.ok(marksIn(await memoryOf(page)).length, `the memory has marks during the ${work}`);
+    all.push({ work, page });
+  }
+  return all;
+}
+
+const marksIn = (text) => [...new Set(text.match(MARK))];
+
+/** All that somebody can read, hear or find in this tab, also in hidden parts. */
+async function all_(page) {
+  const seen = await page.run(() => [document.documentElement.outerHTML, document.title, location.href,
+    JSON.stringify(history.state), ...[...document.querySelectorAll("input, textarea, select")].map(({ value }) => value),
+    ...Object.entries(localStorage).flat(), ...Object.entries(sessionStorage).flat()].join("\n"));
+  const { nodes } = await page.send("Accessibility.getFullAXTree");
+  const { entries } = await page.send("Page.getNavigationHistory");
+  return [seen, JSON.stringify(nodes), JSON.stringify(entries), ...page.console].join("\n");
+}
+
+async function hasNoMark(page, what) {
+  assert.deepEqual(marksIn(await all_(page)), [], `on the page: ${what}`);
+}
+
+async function forgets(page, what) {
+  // Chrome can need a moment for the last picture of the page before.
+  let found;
+  for (let i = 0; i < 20; i++) {
+    found = marksIn(await memoryOf(page));
+    if (!found.length) return;
+    await sleep(100);
+  }
+  assert.deepEqual(found, [], `in the memory: ${what}`);
+}
+
+/** The page has no data, and says only how much was lost. */
+async function isEmpty({ page, work }, selector = "#name, #again") {
+  await page.wait(selector);
+  await until(() => page.run(() => !document.querySelector(".workspace, #who, dialog:not(#lost)")), "a page without data");
+  await hasNoMark(page, work);
+  const text = await page.run(() => document.body.textContent);
+  assert.ok(text.includes(LOST[work]), `${work}: ${text}`);
+}
+
+/** Another person, who cannot see the collection with the mark, signs in at this browser. */
+async function signInElsewhere(page) {
+  const other = await open(app, page.context);
+  await other.run(async (password) => {
+    await (await import("/session.js")).signIn("cleo", password);
+  }, PASSWORD);
+  return other;
+}
+
+const newPassword = (page, old, next) => page.run(async (old, next) => {
+  await (await import("/session.js")).call("/api/password", { old, new: next });
+}, old, next);
+
+test("a sign-out leaves nothing", async () => {
+  for (const { work, page } of await start()) {
+    await page.click("#sign-out");
+    if (work !== "export") {
+      await page.wait("#leave");
+      await page.click("#leave footer button");
+    }
+    await page.wait("#name");
+    await hasNoMark(page, work);
+    await forgets(page, work);
+  }
+});
+
+test("a sign-out in another tab leaves only a number", async () => {
+  for (const one of await start()) {
+    const other = await open(app, one.page.context);
+    await other.wait("#who");
+    await other.click("#sign-out");
+    await isEmpty(one);
+    await forgets(one.page, one.work);
+  }
+});
+
+test("another person who signs in at another tab finds nothing", async () => {
+  for (const { work, page } of await start()) {
+    await signInElsewhere(page);
+    await until(async () => /cleo/.test((await page.text("#who")) ?? ""), "the page of Cleo");
+    await page.wait(ROW);
+    await hasNoMark(page, work);
+    await forgets(page, work);
+  }
+});
+
+test("a removed account, a new password and another role leave only a number", async () => {
+  const tokens = path.join(data.dir, "shop.lobster.tokens");
+  const ways = {
+    dora: () => data.run(["web-account", "remove", "shop.lobster", "dora"]),
+    async emil() {
+      const other = await open(app, await browser.newContext());
+      await other.signIn("emil");
+      await other.wait("#who");
+      await newPassword(other, PASSWORD, `${PASSWORD} and more`);
+    },
+    fred() {
+      const text = fs.readFileSync(tokens, "utf8");
+      const next = text.replace(/("name":\s*"fred",\s*"role":\s*)"write"/, '$1"read"');
+      assert.notEqual(next, text);
+      fs.writeFileSync(`${tokens}.next`, next, { mode: 0o600 });
+      fs.renameSync(`${tokens}.next`, tokens);
+    },
+  };
+  for (const [name, change] of Object.entries(ways)) {
+    const all = await start(name);
+    await change();
+    // The server looks at the account and its token at most every five seconds.
+    await sleep(5100);
+    for (const one of all) {
+      await move(one.page, { day: 61_000 });
+      await isEmpty(one);
+      await forgets(one.page, `${name}, ${one.work}`);
+    }
+  }
+});
+
+/** Ends that keep the place of the person in the memory, for the same account only. */
+const KEEPING = {
+  "the end by time": async (page) => {
+    await page.run(async (time) => {
+      await (await import("/session.js")).call("/api/sign-out");
+      window.moved.day += time;
+    }, 31 * MINUTE);
+  },
+  "five minutes without a yes": async (page) => {
+    await answer(page, "/api/challenge", 503, "{}");
+    await move(page, { day: 6 * MINUTE });
+  },
+};
+for (const [name, finish] of Object.entries(KEEPING)) {
+  test(`after ${name}, only the same account comes back to its place`, async () => {
+    for (const one of await start()) {
+      const { page, work } = one;
+      await finish(page);
+      await isEmpty(one);
+      await page.send("Fetch.disable");
+      if (await page.run(() => Boolean(document.querySelector("#again")))) await page.click("#again");
+      else await page.signIn("anna");
+      await page.wait("#title");
+      const place = work === "import" ? "Import a file" : PLACE;
+      await until(async () => (await page.text("#title")) === place, `the place of the ${work}`);
+      await page.close();
+    }
+    for (const one of await start()) {
+      const { page, work } = one;
+      await finish(page);
+      await isEmpty(one);
+      await page.send("Fetch.disable");
+      if (await page.run(() => Boolean(document.querySelector("#again")))) {
+        await signInElsewhere(page);
+        await page.click("#again");
+      } else {
+        await page.signIn("cleo");
+      }
+      await page.wait("#who");
+      await page.wait(ROW);
+      assert.match(await page.text("#who"), /cleo/);
+      await hasNoMark(page, work);
+      await forgets(page, work);
+    }
+  });
+}
+
+/** Presses the button that starts with a text. */
+const press = (page, text) => page.run((text) => {
+  [...document.querySelectorAll("button")].find((one) => one.textContent.startsWith(text)).click();
+}, text);
+
+/** Windows and screens that have data without an open change. */
+const WINDOWS = {
+  async "the rules"(page) {
+    await page.click("#rules");
+    await page.wait("#rules-check");
+  },
+  async "a new collection"(page) {
+    await page.click("#new-collection");
+    await page.wait("#collection-name");
+    await page.type("#collection-name", PLACE);
+  },
+  async "the test of a pattern"(page) {
+    await press(page, "Ask a query");
+    await page.wait("#test-pattern");
+    await page.type("#query", PLACE);
+    await page.click("#test-pattern");
+    await page.wait("#pattern-window[open]");
+    await page.type("#pattern-values", VALUE);
+  },
+  async "a deletion"(page) {
+    await page.run(() => document.querySelector(".grid-row:not(.waiting) > div").click());
+    await page.wait("#edit");
+    await page.click("#edit");
+    await page.wait("#delete");
+    await page.click("#delete");
+    await page.wait("dialog.ask");
+  },
+  async "an undo"(page) {
+    await press(page, "History");
+    await page.wait(".changes li[data-change]");
+    await press(page, "Take back");
+    await page.wait("dialog.ask");
+  },
+  async "the list of collections"(page) {
+    await press(page, "Go to");
+    await page.wait("dialog.find li");
+  },
+};
+
+test("no window and no screen leaves a name after a sign-out in another tab", async () => {
+  for (const [name, show] of Object.entries(WINDOWS)) {
+    const page = await open(app, await browser.newContext());
+    await page.send("Page.bringToFront");
+    await page.signIn("anna");
+    await page.wait(ROW);
+    await page.click('[data-collection^="zq"]');
+    await until(() => page.run(() => document.querySelector(".grid-row:not(.waiting)")?.textContent.includes("zq")), "the record");
+    await show(page);
+    assert.ok(marksIn(await all_(page)).length, name);
+    const other = await open(app, page.context);
+    await other.wait("#who");
+    await other.click("#sign-out");
+    await page.wait("#name");
+    await hasNoMark(page, name);
+    await forgets(page, name);
+  }
+});
+
+test("a text of the database server is not on the page of the sign-in", async () => {
+  const page = await open(app, await browser.newContext());
+  const body = JSON.stringify({ error: { code: "forbidden", message: `no right to ${PLACE}`, hint: VALUE } });
+  for (const status of [400, 403, 404, 409, 422]) {
+    await answer(page, "/api/me", status, body);
+    await page.signIn("anna");
+    await until(async () => (await page.text("#error")) === "The server refused the request.", `the message for ${status}`);
+    await hasNoMark(page, String(status));
+  }
+});
+
+test("a stopped server and an answer that is not a yes leave only a number", async () => {
+  const own = await web(data);
+  const all = await start("anna", own);
+  await own.stop();
+  for (const { work, page } of all) {
+    await page.send("Fetch.disable");
+    await move(page, { day: 61_000 });
+    await page.wait("#lost[open]");
+    // The page behind this window is still there for a person who copies an edit.
+    const text = await page.text("#lost");
+    assert.ok(text.includes(LOST[work]), text);
+    assert.deepEqual(marksIn(text), []);
+    await move(page, { day: 31 * MINUTE });
+    await isEmpty({ work, page }, "#lost");
+    await forgets(page, work);
+  }
+  for (const one of await start()) {
+    await answer(one.page, "/api/challenge", 200, "{}");
+    await move(one.page, { day: 61_000 });
+    await isEmpty(one, "#lost[open]");
+    await forgets(one.page, one.work);
+  }
+});

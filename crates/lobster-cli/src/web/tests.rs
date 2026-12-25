@@ -27,7 +27,7 @@ use super::identity::{SOCKET, Server};
 use super::memory::Memory;
 use super::ports::Ports;
 use super::proofs::Browser;
-use super::upload::Files;
+use super::upload::{Files, Turn};
 use super::upstream::Upstream;
 use super::{MEMORY, serve};
 use crate::token::{self, hex};
@@ -36,15 +36,20 @@ mod answers;
 #[path = "../../tests/common/dir.rs"]
 pub mod dir;
 mod ends;
+mod file_limits;
+mod file_races;
 mod files;
 mod identity;
+mod limits;
 mod plots;
 mod plots_of_files;
+mod record_files;
 mod requests;
 mod review;
 mod roles;
 mod second_review;
 mod sign_in;
+mod stops;
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -52,6 +57,7 @@ const LABEL: &str = "0123456789abcdef0123456789abcdef";
 
 struct Web {
     port: u16,
+    app: Arc<App>,
     dir: Dir,
     db: PathBuf,
     app_accounts: Accounts,
@@ -62,6 +68,7 @@ struct Web {
     /// The database server answers a new connection after this number of milliseconds.
     delay: Arc<AtomicU32>,
     false_answer: Arc<FalseAnswer>,
+    before_write: BeforeWrite,
     /// The servers stop with it.
     _tasks: JoinSet<()>,
 }
@@ -148,8 +155,10 @@ impl Web {
         let socket = dir.join("run");
         let delay = Arc::new(AtomicU32::new(0));
         let false_answer = Arc::new(FalseAnswer::default());
+        let before_write = BeforeWrite::default();
         let (wait, other) = (Arc::clone(&delay), Arc::clone(&false_answer));
-        tasks.spawn(bridge(listen(&socket), behind.join(SOCKET), wait, other));
+        let first = Arc::clone(&before_write);
+        tasks.spawn(bridge(listen(&socket), behind.join(SOCKET), wait, other, first));
 
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
@@ -157,12 +166,15 @@ impl Web {
         let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(MEMORY));
         let (files, hands) = (Files::new(program), Hands::running());
         let app = App::new(site, Accounts::of(&path), upstream, memory, files, hands.clock());
+        let app = Arc::new(app);
+        let shared = Arc::clone(&app);
         tasks.spawn(async move {
-            serve(ports, None, app, std::future::pending()).await.unwrap();
+            serve(ports, None, shared, std::future::pending()).await.unwrap();
         });
         let app_accounts = Accounts::of(&path);
         Self {
             port,
+            app,
             app_accounts,
             database,
             hands,
@@ -170,6 +182,7 @@ impl Web {
             db: path,
             delay,
             false_answer,
+            before_write,
             _tasks: tasks,
         }
     }
@@ -230,7 +243,8 @@ impl Web {
 }
 
 pub fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> String {
-    let kind = if path == "/api/import" { "octet-stream" } else { "json" };
+    let is_file = ["/api/import", "/api/file-change"].contains(&path);
+    let kind = if is_file { "octet-stream" } else { "json" };
     format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
          Content-Type: application/{kind}\r\nContent-Length: {}\r\n{head}\r\n{body}",
@@ -273,13 +287,17 @@ pub fn listen(dir: &Path) -> UnixListener {
     UnixListener::bind(dir.join(SOCKET)).unwrap()
 }
 
-/// Passes each connection on to the socket of the server, so that a test can slow it down or give it
-/// a false answer.
+/// Runs one time, after the web server sent a write and before the database server gets it.
+type BeforeWrite = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// Passes each connection on to the socket of the server, so that a test can slow it down, give it a
+/// false answer, or change something before a write.
 async fn bridge(
     listener: UnixListener,
     to: PathBuf,
     delay: Arc<AtomicU32>,
     false_answer: Arc<FalseAnswer>,
+    before_write: BeforeWrite,
 ) {
     loop {
         let (mut from, _) = listener.accept().await.unwrap();
@@ -294,10 +312,23 @@ async fn bridge(
             tokio::spawn(async move { from.read_to_end(&mut Vec::new()).await });
             continue;
         }
-        let to = to.clone();
+        let (to, before_write) = (to.clone(), Arc::clone(&before_write));
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             let mut to = UnixStream::connect(to).await.unwrap();
+            if before_write.lock().unwrap().is_some() {
+                let mut bytes = [0; 4096];
+                let size = from.read(&mut bytes).await.unwrap();
+                // Each write has a new connection, so its head comes first.
+                let is_write = ["PUT /v1/file?", "POST /v1/write "]
+                    .iter()
+                    .any(|start| bytes.starts_with(start.as_bytes()));
+                let work = if is_write { before_write.lock().unwrap().take() } else { None };
+                if let Some(work) = work {
+                    work();
+                }
+                to.write_all(&bytes[..size]).await.unwrap();
+            }
             let _ = copy_bidirectional(&mut from, &mut to).await;
         });
     }

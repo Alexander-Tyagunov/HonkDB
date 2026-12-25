@@ -11,8 +11,8 @@ let workspace = null;
 let account = "";
 /** The picture of a page without data. */
 let scene = null;
-/** Who was here and where, when the time of a session was over. The text of a query can have data, so
- * no page shows it. Only the same account comes back to this place, and each other end deletes it. */
+/** Who was here, and on which screen and collection, when the time of a session was over. It has no text
+ * that a person typed. Only the same account comes back to this place, and each other end deletes it. */
 let earlier = null;
 const isOld = () => elapsed(earlier.time) >= LONGEST;
 setInterval(() => earlier && isOld() && (earlier = null), 60_000);
@@ -54,6 +54,8 @@ function put(element) {
   // A screen that failed to stop can leave the name of its edit here.
   unsaved.clear();
   openExports.clear();
+  // The browser keeps the last text that a pattern fits, for example a query. Now this is an empty one.
+  /^/.test("");
   dispatchEvent(new CustomEvent("lobster-cleared"));
   app.replaceChildren(element);
 }
@@ -256,7 +258,7 @@ function showSignIn(message = "") {
       await signIn(name.value, password.value);
       await showHome();
     } catch (failure) {
-      error.textContent = failure.message;
+      error.textContent = reason(failure);
       button.disabled = false;
     } finally {
       password.value = "";
@@ -300,7 +302,7 @@ async function leave() {
     again.addEventListener("click", leave);
     putEmpty(gate(
       make("h1", { textContent: "You are not signed out yet" }),
-      make("p", { id: "error", role: "alert", textContent: failure.message }),
+      make("p", { id: "error", role: "alert", textContent: reason(failure) }),
       make("p", { textContent: "The server did not confirm the sign-out. Keep this page open and try "
         + "again. Without this, the session ends after 30 minutes without a request." }),
       again,
@@ -308,6 +310,11 @@ async function leave() {
     again.focus();
   }
 }
+
+/** The reason of an error on a page without data. The web server writes the texts of these answers. In
+ * another one, a text of the database server can repeat a name or a value. */
+const reason = ({ status, message }) => ([undefined, 0, 401, 429, 500, 502, 503].includes(status)
+  ? message : "The server refused the request.");
 
 /** Goes on with the session of this browser, or asks for a sign-in. `ended` is the message after a
  * session whose time is over. Only then, the same account can come back to its place. */
@@ -327,9 +334,9 @@ async function start(ended = "") {
     }
   } catch (failure) {
     // The session can still be good when only the database server does not answer.
-    if (failure.status >= 429) return askAgain(`${ended} ${failure.message}`.trim());
+    if (failure.status >= 429) return askAgain(`${ended} ${reason(failure)}`.trim());
     earlier = null;
-    showSignIn(ended || failure.message);
+    showSignIn(ended || reason(failure));
   }
 }
 

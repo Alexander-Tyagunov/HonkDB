@@ -349,7 +349,10 @@ impl App {
             return Err(refused());
         }
         self.results.allows(id, &definition, found.number).map_err(nothing)?;
-        Ok(Reply { held: Some(built.held), ..Reply::new(StatusCode::OK, JSON, built.body) })
+        Ok(Reply {
+            held: Some(Box::new((built.held, None))),
+            ..Reply::new(StatusCode::OK, JSON, built.body)
+        })
     }
 }
 

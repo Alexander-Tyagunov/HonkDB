@@ -456,6 +456,8 @@ fn write_table(
             values.push(match column.ty {
                 // A file is only its description here, and JSON cannot become a file again.
                 Type::File => Value::Json(cell.to_string().into()),
+                // An old record can have more levels than a new one, and it must come out too.
+                Type::Json if !cell.is_null() => Value::Json(cell.to_string().into()),
                 _ => Value::from_json(cell, &column.ty, zone)?,
             });
         }

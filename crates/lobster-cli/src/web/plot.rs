@@ -112,7 +112,7 @@ impl Ask for Asker<'_> {
             return Err(broken("an answer has no place in the memory"));
         };
         let rows = move || open::<Rows>(&body)?.result(zone).map_err(|error| defect(&error));
-        self.reading.open(held, rows).await?
+        self.reading.open(held.0, rows).await?
     }
 
     async fn work<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Step<T> {
@@ -173,7 +173,10 @@ impl Asker<'_> {
         if !self.app.is_still_signed(&self.from.headers, &self.from.signed) {
             return Err(Reply::signed_out());
         }
-        Ok(Reply { held: Some(built.held), ..Reply::new(StatusCode::OK, JSON, built.body) })
+        Ok(Reply {
+            held: Some(Box::new((built.held, None))),
+            ..Reply::new(StatusCode::OK, JSON, built.body)
+        })
     }
 
     async fn draw(&self, job: Draw) -> Step<Drawing> {

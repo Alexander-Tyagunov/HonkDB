@@ -70,6 +70,45 @@ test("a new collection is there only after the person saw it and said yes", asyn
   assert.deepEqual(page.console, []);
 });
 
+test("each field of the form has its button on the same line", async () => {
+  const page = await signIn("anna");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await page.click("#new-collection");
+  await page.wait("#collection-name");
+  await fill(page, 1, "customer", "link customers");
+  const middles = await page.run(() => [...document.querySelectorAll(".fields > li")].map((line) =>
+    [...line.querySelectorAll(":scope > input, :scope > select, :scope > button")].map((part) => {
+      const { top, height } = part.getBoundingClientRect();
+      return Math.round(top + height / 2);
+    })));
+  assert.equal(middles.length, 2);
+  for (const [first, ...others] of middles) assert.ok(others.every((one) => Math.abs(one - first) <= 1), String(middles));
+});
+
+test("WEB-17: a database without collections offers a new one only to a person who can make it", async () => {
+  for (const [name, expected] of [["anna", ["Import a file", "New collection"]], ["cleo", ["Import a file"]]]) {
+    const page = await browser.open(app.found, await browser.newContext());
+    await page.send("Page.bringToFront");
+    await page.wait("#name");
+    // The real answer about the person, without the collections.
+    await page.run(() => {
+      const real = window.fetch;
+      window.fetch = async (path, options) => {
+        const answer = await real(path, options);
+        if (path !== "/api/schema") return answer;
+        return new Response(JSON.stringify({ ...await answer.json(), collections: [] }), { status: answer.status });
+      };
+    });
+    await page.signIn(name);
+    await page.wait(".empty .tools");
+    const offered = await page.run(() => [...document.querySelectorAll(".empty button")].map(({ textContent }) => textContent));
+    assert.deepEqual(offered, expected);
+    if (name !== "anna") continue;
+    await page.run(() => document.querySelector(".empty button:last-child").click());
+    await page.wait("#collection-name");
+  }
+});
+
 test("WEB-17: a person who can only read gets no button and no collection", async () => {
   const page = await signIn("bo");
   assert.ok(await page.run(() => document.querySelector("#new-collection").hidden));

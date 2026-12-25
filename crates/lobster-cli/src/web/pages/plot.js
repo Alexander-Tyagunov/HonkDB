@@ -31,7 +31,7 @@ export class PlotScreen {
   #size = [0, 0];
   #timer = 0;
 
-  /** `of` is `{collection}` or `{query}`, and `settings` come from an earlier visit. */
+  /** `of` is `{collection}` or `{query}`, and `settings` come from an automatic chart. */
   constructor(of, go, settings = null) {
     Object.assign(this, { of, go, settings, collection: of.collection });
     this.controls = make("div", { className: "filter controls" });
@@ -150,9 +150,10 @@ export class PlotScreen {
     }
   }
 
-  /** What a person needs to come back to this screen. */
+  /** What a person needs to come back to this screen. The query and the settings can have data, so they are
+   * not here. After a plot of a query, the screen for queries opens. */
   get place() {
-    return { screen: "plot", of: this.of, settings: this.settings, collection: this.collection };
+    return this.collection ? { screen: "plot", collection: this.collection } : { screen: "query" };
   }
 
   stop() {

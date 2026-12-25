@@ -27,7 +27,7 @@ macro_rules! page {
     };
 }
 
-pub static PAGES: [Page; 38] = [
+pub static PAGES: [Page; 44] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
@@ -42,9 +42,15 @@ pub static PAGES: [Page; 38] = [
     page!("/import.js", "text/javascript; charset=utf-8", "import.js"),
     page!("/export.js", "text/javascript; charset=utf-8", "export.js"),
     page!("/edit.js", "text/javascript; charset=utf-8", "edit.js"),
+    page!("/file.js", "text/javascript; charset=utf-8", "file.js"),
+    page!("/place.js", "text/javascript; charset=utf-8", "place.js"),
     page!("/steps.js", "text/javascript; charset=utf-8", "steps.js"),
     page!("/collection.js", "text/javascript; charset=utf-8", "collection.js"),
+    page!("/confirm.js", "text/javascript; charset=utf-8", "confirm.js"),
     page!("/fields.js", "text/javascript; charset=utf-8", "fields.js"),
+    page!("/rules.js", "text/javascript; charset=utf-8", "rules.js"),
+    page!("/pattern.js", "text/javascript; charset=utf-8", "pattern.js"),
+    page!("/recipe.js", "text/javascript; charset=utf-8", "recipe.js"),
     page!("/links.js", "text/javascript; charset=utf-8", "links.js"),
     page!("/suggest.js", "text/javascript; charset=utf-8", "suggest.js"),
     page!("/password.js", "text/javascript; charset=utf-8", "password.js"),

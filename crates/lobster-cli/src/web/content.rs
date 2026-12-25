@@ -9,6 +9,7 @@ use hyper::body::{Body, Bytes, Frame, SizeHint};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::mpsc::{Receiver, channel};
 
+use super::sessions::End;
 use super::upload::Turn;
 use crate::serve::held::Held;
 
@@ -19,10 +20,16 @@ pub struct Download {
     pub file: File,
     pub size: u64,
     pub turn: Turn,
+    /// The rest of the file does not go out after the end of the session.
+    pub end: End,
 }
 
+/// What an answer keeps until the browser has all of it: its memory, and for a file of a record the
+/// turn of the person, without the place that other people wait for. The box keeps each reply small.
+pub type Hold = Box<(OwnedSemaphorePermit, Option<Turn>)>;
+
 pub enum Content {
-    Held(Held<OwnedSemaphorePermit>),
+    Held(Held<Hold>),
     File { parts: Receiver<io::Result<Bytes>>, left: u64 },
 }
 
@@ -31,13 +38,15 @@ impl Content {
     /// connection ends because the browser takes nothing.
     pub fn file(download: Download) -> Self {
         let (sender, parts) = channel(2);
-        let Download { mut file, size, turn } = download;
+        let Download { mut file, size, turn, end } = download;
         tokio::task::spawn_blocking(move || {
             let _turn = turn;
             loop {
                 let mut part = vec![0; PART];
                 let read = file.read(&mut part);
                 let part = match read {
+                    // The error ends the connection, so nobody takes a part for the whole file.
+                    Ok(1..) if end.is_over() => Err(io::Error::other("the session is over")),
                     Ok(0) => return,
                     Ok(size) => {
                         part.truncate(size);

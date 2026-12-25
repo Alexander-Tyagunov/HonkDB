@@ -16,7 +16,8 @@ const NO_PLOT = "No kind of plot can show this chart, so you cannot open it as a
 function numbers(chart) {
   const box = make("details", { className: "numbers" }, make("summary", { textContent: "Show the numbers" }));
   box.addEventListener("toggle", () => {
-    if (!box.open || box.children.length > 1) return;
+    // The event is a task of its own, so it can come after the chart left the page. Then nobody reads the numbers.
+    if (!box.isConnected || !box.open || box.children.length > 1) return;
     const { head, rows } = numbersOf(chart);
     box.append(tableOf({ columns: head, rows }));
   }, { once: false });

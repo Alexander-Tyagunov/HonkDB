@@ -118,6 +118,52 @@ test("a query result can become a plot", async () => {
   assert.equal(await page.text("#title"), "Plot of a query");
 });
 
+test("after the time of a session, a plot opens again without its query and its settings", async () => {
+  const endSession = (page) => page.run(async () => {
+    const { call } = await import("/session.js");
+    // The server forgets the session, as after 30 minutes.
+    await call("/api/sign-out");
+    const now = Date.now;
+    Date.now = () => now() + 31 * 60_000;
+    await call("/api/me").catch(() => {});
+  });
+  const first = () => [...document.querySelectorAll(".controls select")].map(({ value }) => value).join();
+  const page = await plot("orders");
+  const usual = await page.run(first);
+  await page.run(() => {
+    const kind = document.querySelector(".controls select");
+    kind.value = [...kind.options].find(({ value }) => value !== kind.value).value;
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.wait(".plotting:not([aria-busy])");
+  assert.notEqual(await page.run(first), usual);
+  await endSession(page);
+  await page.signIn("anna");
+  await page.wait(".plotting:not([aria-busy]) .plot");
+  assert.equal(await page.run(first), usual);
+
+  await page.click(".side button:nth-of-type(2)");
+  await page.type("#query", "orders | where total > 100 | select status, total");
+  await page.click('[title="Makes a plot from the result of this query."]');
+  await page.wait(".plotting:not([aria-busy]) .plot");
+  await endSession(page);
+  await page.signIn("anna");
+  await page.wait("#query");
+  assert.equal(await page.run(() => document.querySelector("#query").value), "");
+});
+
+test("a table of numbers that opens while the data leaves the page stays empty", async () => {
+  const page = await charts("orders");
+  await page.run(() => {
+    window.box = document.querySelector("details.numbers");
+    window.box.open = true;
+    dispatchEvent(new CustomEvent("lobster-signed-out", { detail: { error: {} } }));
+  });
+  await page.wait("#name");
+  await sleep(100);
+  assert.equal(await page.run(() => window.box.children.length), 0);
+});
+
 /** The page of a 3D view works alone, and loads nothing. */
 async function worksAlone(html) {
   const page = await browser.open();

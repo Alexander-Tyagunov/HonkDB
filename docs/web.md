@@ -5,6 +5,9 @@ records and change them, ask queries, see charts, import and export files, and t
 
 ## Start it
 
+Use a normal user for all commands here. `lobster web` and `lobster web-account` refuse to run as root.
+On Linux, start `lobster web` without capabilities, because the import and the export of files refuse to run with them.
+
 Make a database with example data:
 
 ```bash
@@ -40,6 +43,9 @@ select another port with `--listen 127.0.0.1:PORT`. With port 0, `lobster web` f
 
 Google Chrome is the only supported browser. The tests ran in Chrome 159. Safari and Firefox are not tested. A browser
 without WebCrypto gets no form for the sign-in.
+
+An older version of LobsterDB can fail to open a database file after a newer one has used it. Before you change the
+version, make a [backup](backup.md) and read the [changelog](../CHANGELOG.md).
 
 ### Use a port and a certificate for the server
 
@@ -79,6 +85,8 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | --- | --- |
 | Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it. **Linked from** counts the records that link to it |
 | Choices and currency | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. You see the result before it is saved |
+| Rules and indexes | The switch button above the records shows the rules of a collection: required and unique fields, defaults, checks, fields that are unique together, computed fields and indexes. The server tries a change on all records before you save it. When records break a new rule, nothing changes. When the structure changed after you opened the window, the page saves nothing and tells you. An account that can only read, or that has a role, does not get this |
+| Test a pattern | Explains a pattern for texts part by part, tries it on your own examples, and counts the records whose value fits. Open it below a query, or with the button next to a field in **Rules and indexes**. When all values fit, you can make a rule of the pattern. An account that can only read, or that has a role, can test a pattern but not make a rule. Everybody who can read the structure of a collection can read the patterns in its rules |
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side. **Open as a plot** opens a chart on the Plot page with the same fields. A chart that no kind of plot can show does not have it |
 | Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
 | Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn. The window lists the fields in the file, and says when it has the values of single records. A name has at most 200 characters in a file, and a file has at most 8 MiB. A plot can also become a [live frame](frames.md) in a website on this computer |
@@ -89,7 +97,47 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
-can set a `json` field only in a new record.
+can set a `json` field only in a new record. A deletion makes the same comparison.
+
+**A deletion also compares the files of the record.** When somebody added, replaced or removed a file since you opened the record, the
+page deletes nothing and says so. It compares only the content of a file, so it does not notice a new name or type. It cannot compare
+a `json` field, and tells you that before you delete the record.
+
+**A field that the owner adds while your page is open** is not compared, in a change or in a deletion, until the page reads the fields
+again. It does that after your next save, and when you load it again.
+
+### Files and pictures
+
+Open a record to see its files. **Preview** shows a picture, and **Download** saves the file on your computer. With an account
+that can write, you can also add, replace and remove a file. A file can have 25 MiB, or less when the database
+server permits less. The page shows the number. For a new record, select the files
+in the form: the page saves the record first, and then uploads the files. When a file is not saved, the page says so, and the
+record stays.
+
+**A preview needs your click**, and works for PNG, JPEG, GIF and WebP. The server looks at the content, and not at the name. You can
+only download all other files, and also:
+
+- pictures that move, and damaged pictures,
+- files with more than 16 MiB,
+- pictures with more than 50,000,000 pixels, or with a side above 16,384 pixels.
+
+The browser reads the picture, so keep your browser up to date. The preview goes away when you close the record, leave the tab
+or sign out. When a file has arrived, the page first asks the server if your session is still good. If you leave the tab before that,
+start the preview or the download again.
+
+**A photo can contain the place where it was made.** Before an upload, the page looks for a place in the EXIF and XMP data
+of JPEG, PNG and WebP files, and warns you when it finds one. When it finds none but did not read all parts of the file, it says that
+the file may contain a place. You will see this for many photos of a phone, because they have a second picture or more data
+behind the first one. You will also see it for damaged files, and for all other kinds of files, such as HEIC, TIFF, GIF and PDF. The page does not remove
+the place, and it does not look at other data. So a file in which the page finds no place can still have one. Everybody who can read the
+record can download the complete file.
+
+**Two people can change the same file.** Directly before a change, the server compares the name, type, size and SHA-256 of the file
+with those that your page got. When one of them is different, it saves nothing. The save itself compares the SHA-256 once more. So when
+somebody saves another file at the same moment as you, only one of the two is saved, and the other person gets a message. The same
+holds when you add the first file, and when you remove one.
+
+When your database has a history, it keeps the earlier file. An import that changes records cannot change their files.
 
 ### Import a file
 
@@ -100,8 +148,21 @@ can set a `json` field only in a new record.
 4. Select **Check the import**. The server checks the records and saves nothing.
 5. Save the import.
 
+**Cancel** stops the reading, the preview or the check. The server then ends its work on the file at once. The same happens
+when you change a step, leave the screen, close the page or sign out, and when your session ends. A save that is on its way to
+the database has no **Cancel**, and it goes on to its end.
+
+When it takes too long to read a file, the page says so. Use a smaller file, or a file with fewer columns.
+
+**Save the recipe** writes your tabs, steps and links to a file. For the file of the next month, open that file first, and
+then select **Use a recipe**. It replaces the steps on the page. A recipe for a file with other tabs changes nothing, and the
+page says so. The desktop app and `lobster import` use the same recipes, see [import.md](import.md).
+
 A column with numbers as text stays text until you select **Change to a number**. Codes with a zero at the start, such as
 `0017`, always stay text unless you change the type yourself.
+
+The import cannot add a field to a collection that exists. It refuses a recipe with the line `new fields`. Use the
+command [`lobster import`](import.md#the-lines-of-a-recipe) for it.
 
 **An account with a role of the database can do less.** The server gives the ids of its new records. So a new record of
 the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
@@ -116,7 +177,7 @@ collections before you import the file another time.
 ### Export
 
 Select the arrow next to the filter, or **Export** below a query. The formats are Excel, CSV and JSON. Steps can change the
-data in the file, and not your records. When your last password is older than 15 minutes, the page asks for it again.
+data in the file, and not your records. **Cancel** ends the export, also on the server. When your last password is older than 15 minutes, the page asks for it again.
 
 Before the browser gets the file, the page asks the server if your session is still good. When you look at another tab at
 that moment, the file waits until you come back, for at most 5 minutes. After this time, or when the session ends first,
@@ -151,14 +212,14 @@ A file of a chart that becomes ready behind the cover is saved after you come ba
 
 When a session ends while a change is on its way to the server, the page says that a change had no answer yet. Look at the
 data before you make the change again. The message has only numbers, and does not name the change or the file of an export.
+When the time of the session was over and you sign in again, the same screen and collection open, without your filter or query.
 
 A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
 then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
 page in view, the screen can show the last picture for a moment after it opens.
 
-When the time of a session is over and you sign in again on this page within 12 hours, it opens the same collection with the
-same filter, or the same query text. The page forgets them after each other end of a session, after a new password, and
-when another account signs in. A new account with the name of a removed one is another account. When the page says that
+The page keeps this place for 12 hours. It forgets the place after each other end of a session, after a new password, and
+when another account signs in. After a plot of a query, the screen for queries opens. A new account with the name of a removed one is another account. When the page says that
 another program changed the cookies of the app, the app removed them and ended the session: sign in again.
 
 **When you make the rules inside a role stricter**, each new request follows the new rules. Data that is already on a screen
@@ -188,6 +249,22 @@ It cannot reach the address of the next start. Close the tabs of `lobster web` w
 Use `--tls-cert` and `--tls-key` with a certificate that the browser trusts. `lobster web` refuses each address that is
 not on this computer, also with TLS. [SECURITY.md](../SECURITY.md#the-web-app) has all protections and their limits.
 
+## Memory
+
+`lobster web` has no setting for its memory. These are the most bytes that it reserves at one time, and most of the time it uses
+only a small part:
+
+| For | Memory |
+| --- | --- |
+| Answers of the database server, imports, plots, files of charts, and files on their way to the database server | 256 MiB |
+| Requests, which can need 16 times their size while the program reads them | 16 MiB, so 256 MiB of memory |
+| Previews of pictures | 128 MiB |
+| Downloads of files in records | 128 MiB |
+| Checks of passwords, at most 4 at one time | 64 MiB for each |
+
+Smaller lists, such as the values that an import looks up, are not in this table. The process that reads an imported file or writes an export is a program of its own and needs more memory. When a part is full, a
+request waits for up to 10 seconds, and then the page says that the server is busy.
+
 ## Test it in Chrome
 
 With Node 24 and Google Chrome:
@@ -197,7 +274,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,owners,covered,plots,records,edit,files,collection,helpers}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

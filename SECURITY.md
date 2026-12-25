@@ -20,7 +20,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | An exported chart | Numbers that a person did not want to share, a file that runs code, full memory from long names | The dialog lists the fields that leave the database, and says that the rights of LobsterDB do not protect the file. For a scatter plot, the 3D view of single records and a plot of the lowest or highest values, it says for each type of file that the values of single records are in it. The points of such a file have the order of their shown values, so they do not tell the order of the records. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. A plot of one number shows all its digits, so each of its files has them. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces or invisible signs are before the sign, or when the sign has its wide form. A text with a semicolon or a tab has quotes around it, which help only in the first column, as for records. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id and no hidden axis. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. Each name in a file has at most 200 characters, with `…` in place of its end, and no invisible sign that changes the direction of a text or that no script needs. Two names that look equal, also when they differ only in invisible signs, get a number or the id of their record. A file has at most 8 MiB, and that of single records 64 MiB: the work stops there with a message. |
-| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer, 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
+| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
 | A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory, and saves nothing when it fails. The log, `/metrics` and the history show each run. |
@@ -93,6 +93,10 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   the browser at once. A page that somebody sees asks the server each minute about its session, account, role and token,
   which does not make the session longer. An answer that arrives after the end, such as a preview or an export, goes to no
   screen and no file.
+- **A message that can stay after a session has nothing from the data.** It says what happened and how many changes or
+  exports were not saved. It has no name of a file, a sheet, a collection or a record, no value and no query. This is the same
+  for each end of a session, because another person can use the browser then. When the time of a session is over, or the server does
+  not confirm it, the page keeps the name of the screen and the collection in its memory. It shows them only to the same account.
 - **A page works only for the session that its data comes from.** Each request names this session, and the server refuses it
   when the cookie belongs to another one. So after another person signs in at the same browser, an old tab reads and
   saves nothing in the name of this person.
@@ -128,9 +132,14 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
 
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
   after the file. It cannot write a file, and it cannot make a copy of itself. A file has at most 64 MiB, 512 MiB after it is unpacked, 5
-  million cells, 60 seconds of processor time and 4 GiB of memory. When the system does not set or follow these limits,
-  the process ends before it reads the file. The server counts the unpacked data while it reads.
+  million cells, 60 seconds of processor time and 4 GiB of memory. The process reads each limit back.
+  It ends before it reads the file when a limit is missing or different, when it is root or can become root, and on Linux
+  also when it has any capability. The server counts the unpacked data while it reads.
   Two of these processes can run at one time, and each person has one.
+- **The work on a file ends with the person who asked for it.** When the browser closes the connection, at a sign-out, at the end
+  of the session, and when the account or its token is gone, the server stops the process and waits for its end. Then the
+  place is free. A look at the account and the token comes each few seconds. A save whose write went out to the
+  database server goes on.
 - **An uploaded file has no name on the disk.** The program removes the name directly after it makes the file, so nothing
   stays after an error or a stop. Nothing is saved in the database before the person confirms it.
 - **The server does not trust the process that read a file.** It permits only the changes that the import needs, for the
@@ -140,8 +149,50 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   it, and the check stops before a change goes to the server.
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
-- **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived. Behind a
-  cover, the file waits for at most 5 minutes, and it goes away earlier with the data of the page.
+- **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived,
+  also before it shows a preview. Behind a cover, the file of an export waits for at most 5 minutes, and it goes away earlier with
+  the data of the page. A cover stops a preview and the download of a file in a record, and the person starts it again.
+- **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
+  the database server refuses it when one of them is different now. A deletion does the same. **Limit:** the server cannot
+  compare `json` fields. In a collection with only such fields, a deletion compares nothing. The question before it says so.
+- **A change of a file compares its name, type, size and SHA-256 first.** The server refuses it when the page has other values than
+  the record has now. The web server asks directly before the change, and the database server compares the SHA-256 once more in the
+  transaction of the save, also when there must be no file and when a file goes away. **Limit:** when only the name or the type changes
+  between the two, and the content stays the same, the change still goes on. The deletion of a record compares only the SHA-256 of
+  its files, one time, in its transaction. So it does not notice a new name or type of the same content.
+- **No normal save changes a file.** The web server refuses it for each field with a file, also an empty value and a new record. So
+  nobody can avoid the comparison. An import does not change the files of old records either. An undo in the history can bring an
+  earlier file back: the database server refuses it when a later change touched the record.
+- **A file of a record is only a download**, with a neutral type and without a name in the answer. The page removes paths and hidden
+  signs from the name. The exception is a preview of a PNG, JPEG, GIF or WebP picture. The first bytes decide, and never the name
+  or the stored type. SVG, HTML and PDF have no preview.
+- **The web server reads only the structure of a picture**, and never its pixels. The reader is in safe Rust, compares each length with
+  the bytes that are left, and stops after 200,000 parts. Damaged and moving pictures have no preview, and neither have those with more
+  than 50,000,000 pixels or with a side above 16,384 pixels.
+- **A preview comes only after a click**, in an image element. The policy permits addresses of data in the memory of the page only
+  for images. The picture leaves the page when the record closes, the page is covered or the session ends. A late answer makes no
+  picture.
+- **The database server checks the rights for each preview, download and change.** A preview and a download need the right to read this
+  record, and an upload and a removal the right to write it. A hidden record, a missing one, and one without a
+  file give the same answer. The place of a file is in no address of the browser and in no log of the web server.
+- **Each person has one preview, one download and one upload at a time.** All people together have 4 uploads, imports and exports. A file
+  has at most 25 MiB, also when the browser says another size.
+- **Previews and downloads have their own limits**, each with 3 places for reads from the database server and 128 MiB of memory. A
+  read stops after 30 seconds. Its place is free when the web server has the file, so a slow browser keeps only its memory, and for at
+  most 4 minutes. Full previews stop no download, and neither stops a query. **Limit:** about 8 people with slow
+  browsers and previews of 16 MiB, or 5 with downloads of 25 MiB, can fill one of these memories. The next person then waits and
+  gets "busy".
+- **The page looks for a place in a photo before the upload**, in the EXIF and XMP data of JPEG, PNG and WebP. It only warns.
+- **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
+  answer that confirms the end, it says that the person is not signed out yet, and can try again. The sign-out needs
+  neither the accounts file nor the database server.
+- **A second cookie with the same name ends the session.** Only another program on this computer can set one. The browser
+  gets an order to remove all copies, and the page says why the person must sign in again.
+- **A new password also gives a new token of the server.** An old copy of `DB.web-accounts` is then useless. A stop in
+  the middle leaves the old or the new password in use, and the next sign-in removes the token that is too much.
+
+### Plots and files of charts in the web app
+
 - **A plot has the same rights and checks as a query.** `/api/plot` takes names and settings, and looks for each name in
   the schema that this person can see. No text of a setting goes into a query. A hidden collection is the same as a
   missing one. The queries go to the database server with the token of the person, and at most 10,000 rows come back.
@@ -164,15 +215,6 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   plots at one time. The automatic charts do not count, because they are normal queries. When the numbers changed after the window opened, the server makes no file.
   The page says so, and one click shows the new numbers. Their file comes in the same answer, with the same rights,
   limits and check of the session, so a person can also save data that changes all the time.
-- **A save never replaces the change of another person without a question.** It sends the values that the person saw, and
-  the database server refuses it when one of them is different now.
-- **A sign-out is over only when the server confirms it.** The page removes its key from the browser at once. Without an
-  answer that confirms the end, it says that the person is not signed out yet, and can try again. The sign-out needs
-  neither the accounts file nor the database server.
-- **A second cookie with the same name ends the session.** Only another program on this computer can set one. The browser
-  gets an order to remove all copies, and the page says why the person must sign in again.
-- **A new password also gives a new token of the server.** An old copy of `DB.web-accounts` is then useless. A stop in
-  the middle leaves the old or the new password in use, and the next sign-in removes the token that is too much.
 
 ### What the web app does not protect
 
@@ -211,6 +253,18 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   change into another program. This is acceptable only while no other computer can connect.
 - A large import with a new collection makes the collection first. When the records are then refused, or the session ends
   before they go out, the empty collection stays. The page says so and does not send the file again.
+- A preview gives the picture to the decoder of the browser. An error in it could give an attacker the rights of the page. A
+  browser that is up to date, the click and the limits make this less likely.
+- A photo keeps all its data, such as the place, the camera and the time. The page can miss a place, for example in packed data, in the notes
+  of a camera or in a HEIC file. It never says that a file has none.
+- The database server has no way to read only a part of a file. The web server refuses a preview above 16 MiB from the size in the
+  record, and reads a smaller file completely before it knows that it has no preview.
+- The upload of a file continues while the page is covered, and its result shows only after the cover, in the same session. The end of the
+  session stops it, and the page then lists it as perhaps saved.
+- **An upload has two last checks.** The web server looks at the token and its role after it has the complete file, and at the session
+  and the account directly before it sends the first byte to the database server. The database server checks the token again before
+  it reads the file, and the rule of the role in the transaction that saves it. A sign-out, a new password or a removed account after the
+  first byte does not stop the save. A history keeps the earlier file.
 - An exported file has no protection. The browser puts it into its folder for downloads.
 - Before the password changes, an old copy of `DB.web-accounts` opens with the password of its time.
 - The memory of the token is empty after the session, but copies in buffers of the network libraries can stay for a time.
@@ -300,6 +354,11 @@ that does not exist can do nothing. Hidden records do not come into a result, a 
 a file, a dry run or an error text, and the client cannot read the history, the plan of a query or
 the triggers. The answer to its write has no number of the change and does not name a trigger.
 
+A role permits a collection with all its fields, also the ones that somebody adds later. So a new field needs a clear yes when a
+role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. Put values that a role
+must not see in their own collection. A client without the role `admin` that adds a field does not learn the names of the roles or of a saved
+rule that stops it, only that there is one.
+
 A client with a role can still learn this:
 
 - The names of all fields in its collections, and the names of the collections that they link to.
@@ -344,10 +403,29 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   for its clients, and not for a person who has the file.
 - **A file from another person can have triggers and scheduled actions.** They can change or delete
   records of this file when you write to it or serve it. `lobster describe FILE` shows them.
+- **The hash of a file tells which file it is.** Queries, exports and the history have the SHA-256 of each file that the client can see. It does not
+  give the content, but who has a copy of some file can find out that the database has the same one. Keep an export with hashes as private as
+  the files.
 - **Nobody looks for viruses in a file.** The name and the media type are only what the writer said.
   Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
   write only when you trust the data. [docs/mcp.md](docs/mcp.md#text-in-a-record-can-lie) tells what to do.
+- **A picture can have instructions for an agent.** `read_file` sends a PNG, JPEG, GIF or WebP as an image. The bytes decide
+  what is a picture, and one with more than one frame gets an error. The server writes before each picture that it is data,
+  but a model can still obey a text in it. The picture goes to the company that runs the model, with the place and other
+  data in the file. Give such an agent a role with only the rights that it needs. `lobster serve` reserves the memory
+  for a picture until the client has it. Pictures always leave a part of this memory free, over all and for each token, but other
+  answers can still wait, see the limit. A token has at most two pictures at a time, also one with the role `admin`. **Limit:** clients that
+  read large pictures slowly can still make the pictures of other tokens wait, and these then get an error that says "try again".
+  This takes two clients of two tokens with `--memory` from 256 to 465, three of three with 512, eight of four with 1024, and 17
+  of nine with 2048. We calculated these numbers from the limits, and measured those for 256, 512 and 1024. A large picture that waits
+  also holds back a tiny one of another token, for up to 10 s. With little memory, slow clients
+  and a large waiting answer can delay the small answers of other tokens for up to 10 s. A token with the role `admin` did not wait and still gets its pictures, and nobody gets data of another token. Such a client can keep its answer for up to 4 minutes. Then its memory is
+  free again, but the client can ask again. The server has no least speed for it yet, see S14 in [docs/release-ready.md](docs/release-ready.md#3-server).
+  Large answers to queries use the same memory, and there each token can have a half. A picture that waited goes only to a
+  token that is still valid with the same rights, and the wait ends when the client closes its connection. `lobster mcp` keeps at
+  most four pictures for a client that does not read them. A fifth one waits for up to 10 s and then gets the same error. Other
+  answers have at most 40,000 bytes each, and no such limit.
 - **An old `.xls` file can need much memory.** The library that reads it has no limit for the texts. So the import
   takes at most 32 MiB and 10 million cells. Save a file from somebody you do not know as `.xlsx`.
 - **A deleted record stays in the history** until its days are over. `lobster purge` removes it with its
@@ -369,8 +447,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
-- Eight fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids and
-  change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
+- Nine fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids,
+  picture and change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
 
   ```bash
   mkdir -p fuzz/corpus/file && cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/

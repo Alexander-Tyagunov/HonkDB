@@ -17,8 +17,8 @@ use lobster_import::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
-use super::limits::limit;
-use super::role_limits;
+use super::limits::{Stop, limit};
+use super::{role_limits, user};
 
 /// Smaller than for the own files of a person: several people can use the web server.
 pub const LIMITS: Limits =
@@ -136,7 +136,7 @@ pub struct ComputedPart {
 pub struct FieldPart {
     pub name: String,
     #[serde(rename = "type")]
-    ty: String,
+    pub ty: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choices: Option<Vec<String>>,
     #[serde(default)]
@@ -151,6 +151,13 @@ pub struct FieldPart {
     default_expression: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     auto: Option<String>,
+}
+
+impl Part {
+    /// The names of the fields that have files.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.fields.iter().filter(|field| field.ty == "file").map(|field| field.name.as_str())
+    }
 }
 
 impl Schema {
@@ -197,18 +204,21 @@ impl FieldPart {
     }
 }
 
-/// The process ends with this code when it has no limits. The file is not the reason.
-pub const NO_LIMITS: u8 = 70;
-
 /// Runs one job. An error goes to the standard error as one line of JSON.
 pub fn run(work: Work) -> ExitCode {
-    run_with(work, limit)
+    run_with(work, |work| {
+        user::check_process()?;
+        limit(work)
+    })
 }
 
-/// Without its limits, the process ends before it reads anything.
-pub fn run_with(work: Work, limit: impl FnOnce(Work) -> Result<()>) -> ExitCode {
-    if limit(work).is_err() {
-        return ExitCode::from(NO_LIMITS);
+/// With an error of `prepare`, the process ends before it reads anything.
+pub fn run_with(
+    work: Work,
+    prepare: impl FnOnce(Work) -> std::result::Result<(), Stop>,
+) -> ExitCode {
+    if let Err(stop) = prepare(work) {
+        return ExitCode::from(stop.code());
     }
     // The library for old Excel files can panic at a damaged one. The text of a panic is not JSON.
     std::panic::set_hook(Box::new(|_| {}));

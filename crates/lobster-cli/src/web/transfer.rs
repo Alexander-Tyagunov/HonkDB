@@ -6,7 +6,7 @@
 //! The file process reads what anybody could have made, so this module does not trust its answer. The
 //! process can only name the collections of the recipe, and only four kinds of changes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::process::Stdio;
@@ -19,9 +19,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, defect, no_server, not_valid, object};
+use super::api::{App, From, broken, defect, no_answer, no_server, not_valid, object};
 use super::chunks::Chunks;
 use super::content::Download;
 use super::errors;
@@ -31,6 +32,7 @@ use super::route::{Reply, Step};
 use super::sizes::Sizes;
 use super::upload::{unnamed_file, with_hint};
 use super::upstream::{Answer, Call, Opened};
+use super::wanted::Gone;
 use crate::names;
 
 /// A preview has its own limits, and they are smaller.
@@ -73,10 +75,42 @@ struct Ready {
     /// The values in the lines.
     values: usize,
     summary: Json,
+    /// The field of a file that the import would replace or remove.
+    file: Option<String>,
+}
+
+/// The fields with files, by the name of the collection.
+type FileFields = HashMap<String, Vec<String>>;
+
+/// What the file process gave.
+enum Done {
+    /// The answer for the page.
+    Answer(Reply),
+    /// The changes for a save. They hold their place in the memory.
+    Changes(Ready, Sizes, OwnedSemaphorePermit),
 }
 
 impl App {
-    pub async fn import(&self, from: &From, job: Job, file: File) -> Step<Reply> {
+    /// A look and a check stop when nobody wants the result any more, and so does a save before its first
+    /// write. After that, the save goes on to its end: nobody could say what a half of it saved.
+    pub async fn import(&self, from: &From, job: Job, file: File, gone: Gone) -> Step<Reply> {
+        let is_save = job.act == Act::Save;
+        let work = async {
+            match self.read(from, job, file).await? {
+                Done::Changes(ready, sizes, _held) if !is_save => {
+                    self.save(from, ready, &sizes, true).await.map(Done::Answer)
+                }
+                done => Ok(done),
+            }
+        };
+        match self.while_wanted(&from.signed, gone, work).await? {
+            Done::Answer(reply) => Ok(reply),
+            Done::Changes(ready, sizes, _held) => self.save(from, ready, &sizes, false).await,
+        }
+    }
+
+    /// Lets the file process read an upload.
+    async fn read(&self, from: &From, job: Job, file: File) -> Step<Done> {
         let Job { act, name, extension, recipe } = job;
         let schema: Schema = self.ask(Call::Schema, from, b"").await?;
         let read = |recipe: &str| {
@@ -87,6 +121,16 @@ impl App {
             })
         };
         let known = recipe.as_deref().map(read).transpose()?;
+        let mut tabs = known.iter().flat_map(|recipe| &recipe.tabs);
+        if let Some(field) = tabs.find_map(|tab| tab.new_fields.first()) {
+            // The page has no question for this, and without one the line would do nothing.
+            let field: String = field.chars().take(100).collect();
+            let message = format!(
+                "The recipe has the line 'new fields' with '{field}'. The web app cannot add fields."
+            );
+            let hint = "Use the command lobster import for this recipe, or remove the line.";
+            return Err(with_hint(&message, hint));
+        }
         let (existing, sizes) = match (&known, act) {
             (_, Act::Look) => (None, None),
             (None, _) => return Err(not_valid()),
@@ -100,6 +144,10 @@ impl App {
         let into: HashSet<String> =
             known.iter().flat_map(|recipe| &recipe.tabs).map(|tab| tab.into.clone()).collect();
         let is_known = schema.collections.iter().map(|part| part.name.clone()).collect();
+        let files = schema.collections.iter();
+        let files: FileFields = files
+            .map(|part| (part.name.clone(), part.files().map(str::to_owned).collect()))
+            .collect();
         let job = ReadJob { name, extension, schema, recipe, existing };
         let file = blocking(move || {
             let mut file = file;
@@ -108,24 +156,32 @@ impl App {
         });
         let file = file.await?;
         // The output can be in the memory two times: as the lines, and as the request.
-        let _held = self.memory.answer(most).await.ok_or_else(Reply::busy)?;
+        let held = self.memory.answer(most).await.ok_or_else(Reply::busy)?;
         let output = self.files.read(file, most).await?;
         let Some(sizes) = sizes else {
             let is_json = serde_json::from_slice::<serde::de::IgnoredAny>(&output).is_ok();
             return if is_json {
-                Ok(Reply::new(StatusCode::OK, "application/json", output))
+                Ok(Done::Answer(Reply::new(StatusCode::OK, "application/json", output)))
             } else {
                 Err(broken("the file process wrote no JSON"))
             };
         };
-        let ready = blocking(move || Ok(Ready::read(output, &into, &is_known)));
+        let ready = blocking(move || Ok(Ready::read(output, &into, &is_known, &files)));
         let ready = ready.await?.map_err(|error| defect(&error))?;
-        self.save(from, ready, &sizes, act == Act::Check).await
+        // An empty cell would remove the file, and nobody compares it with the one that is there.
+        if let Some(field) = &ready.file {
+            let message = format!("An import cannot change the files in '{field}' of old records.");
+            return Err(with_hint(
+                &message,
+                "Leave this column out, and change the files one by one.",
+            ));
+        }
+        Ok(Done::Changes(ready, sizes, held))
     }
 
     /// Sends the changes. With `is_dry`, the server only checks them.
     async fn save(&self, from: &From, ready: Ready, sizes: &Sizes, is_dry: bool) -> Step<Reply> {
-        let Ready { schema, lines, values, summary } = ready;
+        let Ready { schema, lines, values, summary, .. } = ready;
         let mut answer = json!({ "summary": summary, "saved": !is_dry, "is_complete": true });
         let schema_text = schema.iter().map(Json::to_string).collect::<Vec<_>>().join(",");
         // Each change of the schema has fewer values than bytes.
@@ -163,18 +219,19 @@ impl App {
     }
 
     /// Sends a request and reads its answer. An answer that is not good ends the request.
-    async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
+    pub async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
         let answer =
             self.upstream.send(call, &signed.token, body, self.memory.room(0), &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer =
+            answer.map_err(|error| no_answer(call, &error))?.ok_or_else(Reply::signed_out)?;
         let answer = self.good(from, answer)?;
         serde_json::from_slice(&answer.body)
             .map_err(|_| broken("the database server answered in another form"))
     }
 
-    fn good(&self, from: &From, answer: Answer) -> Step<Answer> {
+    pub fn good(&self, from: &From, answer: Answer) -> Step<Answer> {
         if answer.status == StatusCode::OK {
             return Ok(answer);
         }
@@ -261,7 +318,8 @@ impl App {
         let body = query.to_string();
         let opened =
             self.upstream.open(&signed.token, body.as_bytes(), &self.memory, &may_go).await;
-        match opened.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)? {
+        let opened = opened.map_err(|error| no_answer(Call::Export, &error))?;
+        match opened.ok_or_else(Reply::signed_out)? {
             Opened::Lines(lines) => Ok(lines),
             Opened::Refused(answer) => {
                 self.good(from, answer)?;
@@ -270,8 +328,12 @@ impl App {
         }
     }
 
-    /// Writes all rows of a query as a file for the browser.
-    pub async fn export(&self, from: &From, body: &[u8]) -> Step<Reply> {
+    /// Writes all rows of a query as a file for the browser, as long as somebody wants it.
+    pub async fn export(&self, from: &From, body: &[u8], gone: Gone) -> Step<Reply> {
+        self.while_wanted(&from.signed, gone, self.write_file(from, body)).await
+    }
+
+    async fn write_file(&self, from: &From, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
@@ -310,7 +372,7 @@ impl App {
         let job = WriteJob { kind, name, steps, zone: schema.zone };
         let job = serde_json::to_string(&job).map_err(|error| defect(&error.into()))?;
         let mut running = self.files.start(Work::Write, Stdio::piped(), output.into()).await?;
-        let input = running.child.stdin.take();
+        let input = running.input.take();
         let mut input = input.ok_or_else(|| broken("the file process has no input"))?;
         send(&mut input, format!("{job}\n").as_bytes(), lines).await?;
         // The process sees the end of its input only when nobody has it any more.
@@ -327,7 +389,8 @@ impl App {
         })
         .await?;
         let reply = Reply::new(StatusCode::OK, "application/octet-stream", "");
-        Ok(Reply { file: Some(Box::new(Download { file, size, turn })), ..reply })
+        let end = from.signed.end.clone();
+        Ok(Reply { file: Some(Box::new(Download { file, size, turn, end })), ..reply })
     }
 }
 
@@ -362,7 +425,7 @@ async fn next(lines: &mut Chunks<Stream>) -> Step<Option<hyper::body::Bytes>> {
 }
 
 /// Runs work with files in a thread that can wait.
-async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> Step<T> {
     let done = tokio::task::spawn_blocking(work).await;
@@ -417,6 +480,7 @@ impl Ready {
         mut output: Vec<u8>,
         into: &HashSet<String>,
         known: &HashSet<String>,
+        files: &FileFields,
     ) -> anyhow::Result<Self> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -427,6 +491,10 @@ impl Ready {
             id: Option<String>,
             #[serde(rename = "record")]
             _record: serde::de::IgnoredAny,
+        }
+        #[derive(Deserialize)]
+        struct Names {
+            record: HashMap<String, serde::de::IgnoredAny>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -453,7 +521,7 @@ impl Ready {
                 };
             anyhow::ensure!(is_good, "the file process wrote a change that is not permitted");
         }
-        let (mut values, mut counts) = (0, [0_u64; 2]);
+        let (mut values, mut counts, mut file) = (0, [0_u64; 2], None);
         for line in output.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             values += names::check(line)?;
             let Line { op, collection, id, .. } = serde_json::from_slice(line)?;
@@ -464,6 +532,12 @@ impl Ready {
             };
             counts[kind] += 1;
             anyhow::ensure!(into.contains(&collection), "a change is for another collection");
+            if let Some(fields) = files.get(&collection).filter(|all| kind == 1 && !all.is_empty())
+            {
+                let Names { record } = serde_json::from_slice(line)?;
+                file =
+                    file.or_else(|| fields.iter().find(|name| record.contains_key(*name)).cloned());
+            }
         }
         // An update that only sets a link to a later row comes in addition.
         anyhow::ensure!(
@@ -476,7 +550,7 @@ impl Ready {
             .filter_map(|change| change["collection"].as_str())
             .collect();
         let summary = json!({ "inserted": inserted, "updated": updated, "tabs": tabs, "new": new });
-        Ok(Self { schema, lines: output, values, summary })
+        Ok(Self { schema, lines: output, values, summary, file })
     }
 }
 
@@ -488,7 +562,8 @@ mod tests {
 
     fn read(text: &str) -> anyhow::Result<Ready> {
         let set = |name: &str| HashSet::from([name.to_owned()]);
-        Ready::read(text.as_bytes().to_vec(), &set("bills"), &set("bills"))
+        let files = HashMap::from([("bills".to_owned(), vec!["scan".to_owned()])]);
+        Ready::read(text.as_bytes().to_vec(), &set("bills"), &set("bills"), &files)
     }
 
     const END: &str = r#"{"end":true,"schema":[],"inserted":1,"updated":0,"tabs":[]}"#;
@@ -517,6 +592,25 @@ mod tests {
             let end = END.replace("[],\"inserted\"", &format!("[{schema}],\"inserted\""));
             assert!(read(&format!("{good}\n{end}\n")).is_err(), "{schema}");
         }
+    }
+
+    /// WEB-24
+    #[test]
+    fn an_import_finds_the_files_that_it_would_change() {
+        let end = END.replace("\"inserted\":1,\"updated\":0", "\"inserted\":0,\"updated\":1");
+        for (record, file) in [
+            (r#"{"total":"1"}"#, None),
+            (r#"{"total":"1","scan":null}"#, Some("scan")),
+            (r#"{"sc\u0061n":{"name":"a.txt","text":"a"}}"#, Some("scan")),
+        ] {
+            let update =
+                format!(r#"{{"op":"update","collection":"bills","id":"1","record":{record}}}"#);
+            let ready = read(&format!("{update}\n{end}\n")).unwrap();
+            assert_eq!(ready.file.as_deref(), file, "{record}");
+        }
+        // A new record has no file that somebody could lose.
+        let insert = r#"{"op":"insert","collection":"bills","record":{"scan":null}}"#;
+        assert_eq!(read(&format!("{insert}\n{END}\n")).unwrap().file, None);
     }
 
     /// After no answer or a defect, nobody knows if the server saved the records.

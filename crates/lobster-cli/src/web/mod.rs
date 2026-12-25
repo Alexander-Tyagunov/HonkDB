@@ -29,6 +29,7 @@ pub(crate) mod plot_form;
 pub(crate) mod ports;
 mod prompt;
 mod proofs;
+mod record_files;
 mod role_limits;
 pub(crate) mod route;
 pub(crate) mod secret;
@@ -40,6 +41,8 @@ mod throttle;
 mod transfer;
 mod upload;
 pub(crate) mod upstream;
+mod user;
+mod wanted;
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -65,7 +68,8 @@ use upstream::Upstream;
 
 /// The time between two looks at the certificate files and at old sessions.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
-/// For requests and answers that are in the memory at one time.
+/// For requests and answers that are in the memory at one time. The files of records have a part of the
+/// half that is left, see [`upload::Reads`].
 const MEMORY: usize = 1 << 30;
 
 #[derive(clap::Args)]
@@ -94,6 +98,12 @@ pub struct Args {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    run_after(user::check_start, args)
+}
+
+/// The look at the user comes before all others, so root opens no file and no port.
+fn run_after(check_user: impl FnOnce() -> Result<()>, args: Args) -> Result<()> {
+    check_user()?;
     check_listen(args.listen)?;
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
@@ -121,7 +131,7 @@ pub fn run(args: Args) -> Result<()> {
         let files = Files::new(std::env::current_exe()?);
         let (upstream, memory) = (Upstream::new(server), Memory::new(MEMORY));
         let app = App::new(site, accounts, upstream, memory, files, Clock::default());
-        serve(ports, tls, app, stop_signal()).await
+        serve(ports, tls, Arc::new(app), stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();
@@ -153,10 +163,10 @@ fn check_listen(listen: SocketAddr) -> Result<()> {
 async fn serve(
     ports: Ports,
     tls: Option<Tls>,
-    app: App,
+    app: Arc<App>,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
-    let (app, tls) = (Arc::new(app), tls.map(Arc::new));
+    let tls = tls.map(Arc::new);
     let look = tokio::spawn(look(Arc::clone(&app), tls.clone()));
     let result = listen::run(ports, tls, &app, stop).await;
     look.abort();
