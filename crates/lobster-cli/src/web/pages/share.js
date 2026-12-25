@@ -223,6 +223,15 @@ export async function askChart(title, job, life, view, note = "") {
     }
   };
 
+  /**
+   * Closes the window and stops its work in the same call. The event of a closed window comes with the
+   * next picture of the browser, and a page out of sight has none. Until then, a file could still go out.
+   */
+  const close = () => {
+    dialog.close();
+    requests.stop();
+  };
+
   const write = async () => {
     showError(problem, null);
     save.disabled = true;
@@ -243,10 +252,9 @@ export async function askChart(title, job, life, view, note = "") {
       }
       // No file leaves the page before the server confirms the session again.
       await uncovered(requests.signal);
+      requests.check();
       download(content, files.names[kind], life);
-      dialog.close();
-      // The event of a closed window needs a frame, and a hidden page gets none.
-      requests.stop();
+      close();
     } catch (error) {
       if (requests.signal.aborted) return;
       // The person must see the new numbers before they are in a file.
@@ -261,7 +269,7 @@ export async function askChart(title, job, life, view, note = "") {
     make("h2", { id: "share-title", textContent: "Export a chart" }),
     make("p", { className: "note", textContent: title }), tabs.element, about, preview, extra,
     make("p", { className: "note", textContent: note, hidden: !note }), leaving, problem,
-    make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
+    make("footer", {}, button({ text: "Cancel", look: "quiet" }, close), save));
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
     // The browser can hold a closed window until the next frame, and with it all that this function knows.
@@ -274,6 +282,8 @@ export async function askChart(title, job, life, view, note = "") {
   };
   // The window ends when somebody closes it, with its screen or with the session.
   requests.signal.addEventListener("abort", end, { once: true });
+  // The Escape key. The browser sends this event before it closes the window.
+  dialog.addEventListener("cancel", close);
   dialog.addEventListener("close", () => requests.stop());
   life.addEventListener("abort", () => requests.stop(), { once: true, signal: requests.signal });
   draw();
