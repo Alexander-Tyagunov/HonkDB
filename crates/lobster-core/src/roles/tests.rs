@@ -28,6 +28,9 @@ fn input<T>(result: Result<T>) -> InputError {
     }
 }
 
+/// A pattern that this version refuses. The library of another version can accept its syntax.
+const REFUSED: &str = r#"read orders where owner matches "(?x)a""#;
+
 /// Two orders, and the role `broken` with this rule beside the role `good`.
 fn shop(dir: &TestDir, rule: &str) -> Database {
     let db = Database::create(dir.join("a.lobster")).unwrap();
@@ -60,6 +63,7 @@ fn a_broken_role_closes_only_its_own_clients() {
         "this is no rule",
         "read orders where total = \"x\"",
         "read orders, orders",
+        REFUSED,
         &deep,
     ];
     let mut errors = Vec::new();
@@ -203,6 +207,44 @@ fn only_the_owner_makes_a_broken_role_work() {
     assert!(db.read().unwrap().catalog().broken_roles().is_empty());
     db.change_alone(|w| w.set_roles(vec![good.clone()])).unwrap();
     assert_eq!(input(db.read_as(Some(&access("broken")))), no_rights());
+}
+
+/// Such a role can never work again without a new rule, but its names can be of any field.
+#[test]
+fn a_role_with_a_refused_pattern_is_like_any_other_broken_role() {
+    let dir = TestDir::new("broken-role-pattern");
+    let db = shop(&dir, REFUSED);
+    let add = |w: &mut Writer<'_>| {
+        w.add_fields("orders", vec![Field::new("more", Type::Int)], &serde_json::Map::new())
+    };
+    let rename = |w: &mut Writer<'_>| w.rename_field("orders", "total", "sum");
+    let computed = |w: &mut Writer<'_>| {
+        w.set_computed("orders", vec![Computed { name: "c".into(), expression: "total".into() }])
+    };
+    let create = |w: &mut Writer<'_>| w.create_collection("b", vec![Field::new("n", Type::Int)]);
+    type Change<'a> = &'a dyn Fn(&mut Writer<'_>) -> Result<()>;
+    let changes: [Change<'_>; 4] =
+        [&|w| add(w).map(drop), &|w| rename(w).map(drop), &computed, &create];
+    for (i, change) in changes.into_iter().enumerate() {
+        let error = input(db.change_alone(|w| {
+            w.keep_roles();
+            change(w)
+        }));
+        assert_eq!(error.code, ErrorCode::OwnerOnly, "{i}: {error}");
+        assert!(!error.to_string().contains("broken"), "{i}: {error}");
+        // The owner can, and the role stays broken.
+        let changed = db.dry_run(|_, w| {
+            change(w)?;
+            w.changed_roles()
+        });
+        assert!(changed.unwrap().is_empty(), "{i}");
+    }
+    // A write of a record is not a change of the schema.
+    db.change_alone(|w| {
+        w.keep_roles();
+        w.insert("orders", None, &[Value::Str("anna".into()), Value::Int(3)]).map(drop)
+    })
+    .unwrap();
 }
 
 /// Before a change and in it, the owner gets the same list, with what the role can then use.
