@@ -39,7 +39,7 @@ use crate::lines::Unread;
 use crate::pool::Pool;
 use crate::serve::limits::Turn;
 use crate::serve::pictures::Room;
-use crate::serve::place::{Disk, full_disk};
+use crate::serve::place::{Disk, full_disk, is_unknown};
 use crate::token::{Role, Token};
 use crate::{describe, error_json, history, lines, log, values, visible};
 
@@ -56,6 +56,8 @@ const MAX_CALLS: usize = 4;
 /// queries are a smaller limit.
 pub const MAX_WAITING: usize = 32;
 const CANCELLED: &str = "the client cancelled this call";
+const UNKNOWN: &str = "the disk failed, so the outcome of this write is unknown. Look at the data \
+                       before you try again";
 
 #[derive(Clone)]
 pub struct Server {
@@ -261,7 +263,8 @@ impl Server {
                         true => Some(turn.wait().ok_or_else(|| Failure::tool(is_busy))?),
                         false => None,
                     };
-                    Ok(answer::saved(changes.save_as(&self.db, author, FORM)?))
+                    let saved = changes.save_as(&self.db, author, FORM);
+                    Ok(answer::saved(saved.map_err(|error| Failure::of_write(error, &self.db))?))
                 }
                 None => Err(Failure::UnknownTool),
             },
@@ -353,6 +356,17 @@ impl Failure {
     fn tool(message: &str) -> Self {
         let text = serde_json::json!({ "error": { "message": message } }).to_string();
         Self::Tool(visible::json(text))
+    }
+
+    /// The error of a write. Only the store knows if the write can be there after a new start.
+    fn of_write(error: Error, db: &Database) -> Self {
+        match error {
+            Error::Store(error) if is_unknown(db) => {
+                log::error(&error.to_string());
+                Self::tool(UNKNOWN)
+            }
+            error => error.into(),
+        }
     }
 }
 
