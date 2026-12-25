@@ -225,6 +225,9 @@ struct Caller {
     name: String,
     role: String,
     database_role: Json,
+    /// The token can save and remove notes. `collections` does not show this for a role.
+    #[serde(default)]
+    can_remember: bool,
 }
 
 #[derive(Deserialize)]
@@ -335,7 +338,11 @@ fn rights(info: &[u8], schema: &[u8]) -> Result<Told> {
             part.name
         );
     }
-    // The access of the notes is always `read`, also for a role that can write them.
+    ensure!(
+        !caller.can_remember,
+        "the role {role} can save notes. A frame needs a role that can only read"
+    );
+    // The access of the notes is always `read`, also for a token that can write them.
     if let Some(part) = collections.iter().find(|part| part.memory) {
         bail!(
             "the role {role} can use the notes in {}. A frame needs a role without them",
@@ -486,10 +493,14 @@ mod tests {
         let mut info = info();
         info["memory"] = true.into();
         assert!(ask(&info, &schema()).is_ok());
-        let mut schema = schema();
-        schema["collections"][0]["memory"] = true.into();
-        let error = ask(&info, &schema).err().unwrap().to_string();
-        assert!(error.contains("a role without them"), "{error}");
+        let mut shown = schema();
+        shown["collections"][0]["memory"] = true.into();
+        let mut can_save = schema();
+        can_save["caller"]["can_remember"] = true.into();
+        for (schema, text) in [(shown, "a role without them"), (can_save, "can save notes")] {
+            let error = ask(&info, &schema).err().unwrap().to_string();
+            assert!(error.contains(text), "{error}");
+        }
     }
 
     #[test]
