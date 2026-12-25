@@ -134,13 +134,20 @@ fn fill_patterns(db: &Database) {
         w.create_collection("log", fields(json!([{ "name": "text", "type": "string" }])))?;
         let condition = r#"code matches "[A-Z]{2}-\d+""#.into();
         w.set_checks("parts", vec![Check { condition, message: Some("such as DE-1".into()) }])?;
-        w.set_computed("parts", serde_json::from_value(
-            json!([{ "name": "short", "expression": r#"code matches ".{4}""# }]),
-        ).unwrap())?;
-        w.set_triggers("parts", vec![Trigger {
-            name: "note".into(),
-            rule: r#"on insert when code matches "FR-.*" do insert log { text: code }"#.into(),
-        }])?;
+        w.set_computed(
+            "parts",
+            serde_json::from_value(
+                json!([{ "name": "short", "expression": r#"code matches ".{4}""# }]),
+            )
+            .unwrap(),
+        )?;
+        w.set_triggers(
+            "parts",
+            vec![Trigger {
+                name: "note".into(),
+                rule: r#"on insert when code matches "FR-.*" do insert log { text: code }"#.into(),
+            }],
+        )?;
         w.set_schedules(vec![Schedule {
             name: "clean".into(),
             rule: r#"every day at 09:00 do delete log where text matches "old.*""#.into(),
