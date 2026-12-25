@@ -1,6 +1,8 @@
 //! Writes one table to a collection.
 
-use lobster_core::{Catalog, Collection, Database, Field, ID, InputError, Type, Value, Writer};
+use lobster_core::{
+    Catalog, Collection, Database, Field, ID, InputError, Snapshot, Type, Value, Writer,
+};
 
 use crate::detect;
 use crate::error::{Error, Result};
@@ -76,12 +78,13 @@ impl Plan {
 
     /// Adds the records to a transaction, and returns the id for each row.
     ///
-    /// With `update`, a row that has the key of a record in this field changes the record.
+    /// With `update`, a row that has the key of a record in this field changes the record. The snapshot
+    /// has the records from before the import.
     pub(crate) fn fill(
         &self,
         writer: &mut Writer<'_>,
         source: &Source,
-        mut update: Option<(String, Known)>,
+        mut update: Option<(String, Known, &Snapshot)>,
         progress: &mut dyn FnMut(usize) -> bool,
     ) -> Result<Vec<u64>> {
         if writer.catalog().collection(&self.into).is_err() {
@@ -90,8 +93,10 @@ impl Plan {
         let collection = writer.catalog().collection(&self.into)?.clone();
         let columns = self.columns(&collection)?;
         let mut update = match &mut update {
-            Some((name, known)) if name != ID => Some((Some(collection.field(name)?), known)),
-            Some((_, known)) => Some((None, known)),
+            Some((name, known, before)) => {
+                let field = if name == ID { None } else { Some(collection.field(name)?) };
+                Some((field, known, *before))
+            }
             None => None,
         };
         let mut has_column = vec![false; collection.fields.len()];
@@ -125,13 +130,17 @@ impl Plan {
                     Some(f) => values[f].clone(),
                     None => id.map_or(Value::Null, |id| Value::Int(id.cast_signed())),
                 };
-                let old = match &update {
-                    Some((field, known)) => known.find(&key(*field))?,
-                    None => None,
-                };
-                if let Some(id) = old {
-                    let given = columns.iter().filter_map(|(_, field)| *field);
-                    let changes: Vec<_> = given.map(|f| (f, values[f].clone())).collect();
+                if let Some((field, known, before)) = &update
+                    && let Some(id) = known.find(&key(*field))?
+                {
+                    let given = columns.iter().filter_map(|(i, field)| Some((*i, (*field)?)));
+                    let mut changes = Vec::with_capacity(columns.len());
+                    for (i, f) in given {
+                        if values[f].is_null() {
+                            check_file(before, &collection, id, f, &source.names[i])?;
+                        }
+                        changes.push((f, values[f].clone()));
+                    }
                     writer.update(&self.into, id, &changes)?;
                     return Ok(id);
                 }
@@ -139,7 +148,7 @@ impl Plan {
                 let mut record = values.clone();
                 writer.calculate_defaults(&self.into, &mut record, |f| has_column[f])?;
                 let new = writer.insert(&self.into, id, &record)?;
-                if let Some((field, known)) = &mut update {
+                if let Some((field, known, _)) = &mut update {
                     let key = field.map_or(Value::Int(new.cast_signed()), |f| values[f].clone());
                     known.insert(&key, new);
                 }
@@ -177,6 +186,34 @@ impl Plan {
             _ => Err(InputError::new(format!("'{column}' is the record id")).into()),
         }
     }
+}
+
+/// Refuses an empty cell when the record had a file before the import. Nobody sees which files an import
+/// would remove, and without a history they are lost.
+fn check_file(
+    before: &Snapshot,
+    collection: &Collection,
+    id: u64,
+    f: usize,
+    column: &str,
+) -> lobster_core::Result<()> {
+    let Field { name, ty, .. } = &collection.fields[f];
+    // An import cannot create a field for files, so the snapshot has the collection.
+    if *ty != Type::File {
+        return Ok(());
+    }
+    let has_file = match before.get(&collection.name, id)? {
+        Some(record) => !record.value(name)?.is_null(),
+        None => false,
+    };
+    if has_file {
+        let error =
+            format!("column '{column}': the empty cell would remove the file of record {id}");
+        return Err(InputError::new(error)
+            .hint(format!("leave the column out with 'drop {column}', or fill the cell"))
+            .into());
+    }
+    Ok(())
 }
 
 /// Finds the collection that a column such as `customer_id` probably links to.
