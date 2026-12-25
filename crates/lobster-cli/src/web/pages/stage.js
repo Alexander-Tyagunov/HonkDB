@@ -265,6 +265,7 @@ export class Stage {
     this.measured = width;
     for (const name of this.names) name.style.maxWidth = `${Math.max(60, width * 0.2)}px`;
     this.side = Math.max(48, ...this.names.map(({ offsetWidth }) => offsetWidth)) + 28;
+    this.line = Math.max(0, ...this.names.map(({ offsetHeight }) => offsetHeight));
     for (const { element } of this.marks) element.remove();
     this.marks = this.table.marks(Math.floor((width - 2 * this.side) / 80)).map(([column, text]) => {
       const element = make("span", { textContent: text });
@@ -297,9 +298,13 @@ export class Stage {
     // All texts are at the side near the eye. At the other side, blocks can stand in front of them.
     const side = this.#shown.turn + START.turn >= 0 ? 1 : -1;
     const shift = side < 0 ? -100 : 0;
+    // In a small window the rows are closer together than two lines of text.
+    let lowest = -Infinity;
     this.names.forEach((name, r) => {
       const [, , z] = this.#at(r + 0.5, 0, 0);
-      put(name, this.#beside(side, camera.project([side * half[0], 0, z])), shift);
+      const [x, y] = this.#beside(side, camera.project([side * half[0], 0, z]));
+      lowest = Math.max(y, lowest + this.line);
+      put(name, [x, lowest], shift);
       name.classList.toggle("on", this.#pointed?.[0] === r);
     });
     // Seen from above, the heights are close together, and a text must not cover another one.
