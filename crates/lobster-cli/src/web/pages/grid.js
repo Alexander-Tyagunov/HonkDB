@@ -56,7 +56,20 @@ export class Grid {
       const values = this.#source.get(this.#current);
       if (values) (column?.onLink ?? this.onOpen)(values, this.#current);
     });
-    new ResizeObserver(() => this.#resize()).observe(this.element);
+    this.watch = new ResizeObserver(() => this.#resize());
+    this.watch.observe(this.element);
+  }
+
+  /** Drops the rows, and the drawing that waits for the next frame. The table shows nothing after this. */
+  stop() {
+    cancelAnimationFrame(this.#frame);
+    clearTimeout(this.#timer);
+    this.watch.disconnect();
+    this.#source?.stop();
+    this.#source = null;
+    this.#columns = [];
+    this.#rows = [];
+    this.body.replaceChildren();
   }
 
   /**
@@ -178,6 +191,8 @@ export class Grid {
   }
 
   #scrolled() {
+    // The event of a scroll can come after the end.
+    if (!this.#source) return;
     const at = this.element.scrollTop;
     const move = at - this.#lastScroll;
     this.#lastScroll = at;
@@ -209,6 +224,7 @@ export class Grid {
   }
 
   #ask() {
+    if (!this.#source) return;
     this.#frame ||= requestAnimationFrame(() => {
       this.#frame = 0;
       this.#draw();

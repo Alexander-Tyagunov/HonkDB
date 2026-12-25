@@ -226,3 +226,35 @@ fn a_record_that_changed_after_the_question_is_not_deleted() {
         assert_eq!(shop.value("items | where id = 1 | agg n = count()"), "0");
     }
 }
+
+/// Another program can have changed the names, and then another collection can have the old one.
+#[test]
+fn a_form_stays_at_its_record_when_the_names_change() {
+    let mut shop = Shop::new("renamed");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let name = shop.value("customers | where id = 1 | select name");
+    shop.show("customers", 1);
+    shop.click("Edit");
+    shop.ui.get_by_label_contains("name  (").focus();
+    shop.settle();
+    shop.ui.key_press(Key::End);
+    shop.ui.get_by_label_contains("name  (").type_text("X");
+    shop.settle();
+    db.change_alone(|w| {
+        w.rename_field("customers", "name", "title")?;
+        w.rename_collection("customers", "clients")?;
+        w.reuse_names(&["customers".to_owned()])?;
+        w.create_collection("customers", vec![Field::new("name", Type::String)])?;
+        w.insert("customers", Some(1), &[Value::Str("other".into())])
+    })
+    .unwrap();
+    shop.settle();
+    assert!(shop.has("title  (") && shop.has("Record 1 in clients"));
+    shop.click("Save changes");
+    assert!(shop.has("Saved record 1 in clients"));
+    assert_eq!(shop.value("clients | where id = 1 | select title"), format!("{name}X"));
+    assert_eq!(shop.value("customers | where id = 1 | select name"), "other");
+    // The table shows the collection that has the name now.
+    shop.go(Action::Browse { collection: "clients".into(), filter: String::new() });
+    assert!(shop.has("title"));
+}

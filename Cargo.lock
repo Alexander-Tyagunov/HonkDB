@@ -2285,6 +2285,7 @@ dependencies = [
  "jiff",
  "lobster-core",
  "lobster-import",
+ "lobster-store",
  "rfd",
  "rust_xlsxwriter",
 ]
@@ -2302,6 +2303,7 @@ dependencies = [
  "hyper-util",
  "lobster-core",
  "lobster-import",
+ "lobster-store",
  "rcgen",
  "rmcp",
  "rustix 1.1.7",

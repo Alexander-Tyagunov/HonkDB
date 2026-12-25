@@ -22,6 +22,7 @@ use super::limits::{self, Growing, Kind, Load, MAX_REQUEST, Place, SMALL_RESPONS
 use super::load::{self, Lines};
 use super::pictures::Gone;
 use super::repeat::Key;
+use super::role_check;
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
@@ -280,6 +281,9 @@ async fn check_and_run(
     let token = client.as_ref().and_then(|client| client.token.as_deref());
     let key = Key::read(&parts.headers, route, token, app.db.answer_life().is_some())?;
     let has_key = key.is_some();
+    let access = client.as_ref().and_then(|client| client.author.access.clone());
+    let checked = role_check::check(app, route, access, key.as_ref(), body).await;
+    checked.map_err(|reply| can_be_saved(reply, route, has_key))?;
     let user = seen.user.clone();
     let mut ready = Ready {
         parts,
@@ -310,17 +314,20 @@ async fn check_and_run(
         app.run(route, ready).await
     });
     let reply = task.await.unwrap_or_else(|_| Err(Reply::crashed()));
-    reply.map_err(|reply| {
-        let is_write = matches!(route, Route::Write | Route::Load | Route::PutFile | Route::Mcp);
-        if is_write && reply.status == StatusCode::INTERNAL_SERVER_ERROR {
-            return reply.hint(if has_key {
-                "a write can be saved or not: send it again with the same Idempotency-Key"
-            } else {
-                "a write can be saved or not: look at the data before you repeat it"
-            });
-        }
-        reply
-    })
+    reply.map_err(|reply| can_be_saved(reply, route, has_key))
+}
+
+/// Tells the client of a write what to do after an error of the server.
+fn can_be_saved(reply: Reply, route: Route, has_key: bool) -> Reply {
+    let is_write = matches!(route, Route::Write | Route::Load | Route::PutFile | Route::Mcp);
+    if is_write && reply.status == StatusCode::INTERNAL_SERVER_ERROR {
+        return reply.hint(if has_key {
+            "a write can be saved or not: send it again with the same Idempotency-Key"
+        } else {
+            "a write can be saved or not: look at the data before you repeat it"
+        });
+    }
+    reply
 }
 
 /// Finds the token of a request. Many wrong ones from one network must wait.

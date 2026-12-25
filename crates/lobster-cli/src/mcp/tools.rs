@@ -134,7 +134,8 @@ pub fn history() -> Tool {
 fn change_fields() -> Json {
     serde_json::json!({
         "op": { "enum": [
-            "insert", "update", "delete", "create_collection", "add_fields", "create_index",
+            "insert", "update", "delete", "create_collection", "add_fields", "rename_field",
+            "rename_collection", "create_index",
             "set_rules", "set_choices", "set_numbers",
             "set_currency", "set_checks", "set_computed",
             "set_unique_together", "set_time_zone", "set_triggers", "set_schedules", "set_roles", "undo"
@@ -159,7 +160,15 @@ fn change_fields() -> Json {
             "description": "For update and delete: values of the record that you read before. For a file, only its sha256, or null for no file. If one is different now, nothing is saved, and the error is record_changed. Then read the record again"
         },
         "field": {
-            "type": "string", "description": "For create_index and all set_ operations"
+            "type": "string", "description": "For create_index, rename_field and all set_ operations"
+        },
+        "to": {
+            "type": "string",
+            "description": "For rename_field and rename_collection: the new name. Records and saved rules keep their meaning. Programs, import recipes and frames outside the database keep the old name and can break. Do a dry run, tell the person this, and ask before you save"
+        },
+        "reuse_names": {
+            "type": "array", "items": { "type": "string" },
+            "description": "Permits names that were used before a rename, after the error name_retired. Only the owner can send it. A program that still uses the old name would then get other data, so ask the person first. Another name is better"
         },
         "required": {
             "type": "boolean",

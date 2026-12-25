@@ -38,8 +38,20 @@ mod on_unix {
         file: (u64, u64),
         /// The user of the server. Nobody else gets an answer.
         pub user: u32,
-        /// It is free only when the server is gone, also after a crash.
-        _lock: File,
+        /// It is free only when the server is gone, also after a crash. It is the last field, so the
+        /// listener ends before it.
+        _lock: Lock,
+    }
+
+    /// A program that the process starts at this moment has a copy of the open file for a short time.
+    /// So the end gives the lock back, and does not only close the file.
+    struct Lock(File);
+
+    impl Drop for Lock {
+        fn drop(&mut self) {
+            // After an error, the close gives the lock back.
+            let _ = self.0.unlock();
+        }
     }
 
     impl Socket {
@@ -76,6 +88,12 @@ mod on_unix {
 
         pub fn path(&self) -> &Path {
             &self.path
+        }
+
+        /// What a program has that the process starts at this moment.
+        #[cfg(test)]
+        pub fn copy_of_lock(&self) -> io::Result<File> {
+            self._lock.0.try_clone()
         }
 
         pub fn poll_accept(&self, context: &mut Context<'_>) -> Poll<io::Result<Stream>> {
@@ -124,7 +142,7 @@ mod on_unix {
 
     /// Two servers that start at the same time would both remove an old socket, and one of them
     /// would remove the new one of the other.
-    fn lock(dir: &Path) -> Result<File> {
+    fn lock(dir: &Path) -> Result<Lock> {
         let path = dir.join("lobster.lock");
         let file = OpenOptions::new()
             .create(true)
@@ -135,7 +153,7 @@ mod on_unix {
             .open(&path)
             .with_context(|| format!("cannot open {}", path.display()))?;
         match file.try_lock() {
-            Ok(()) => Ok(file),
+            Ok(()) => Ok(Lock(file)),
             Err(TryLockError::WouldBlock) => bail!("another server uses {}", dir.display()),
             Err(TryLockError::Error(error)) => {
                 Err(error).with_context(|| format!("cannot lock {}", path.display()))

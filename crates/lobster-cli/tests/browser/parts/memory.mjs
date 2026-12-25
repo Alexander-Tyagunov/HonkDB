@@ -17,7 +17,10 @@ export async function filesIn(page) {
 export const hasNoFiles = (page, what) => until(async () => (await filesIn(page)) === 0, `a page without the file ${what}`);
 
 /** Whether a text is in the memory of the page. The text must never be in a command of the test to this page. */
-export async function remembers(page, text) {
+export const remembers = async (page, text) => (await memoryOf(page)).includes(text);
+
+/** All that is in the memory of the page, as one text. */
+export async function memoryOf(page) {
   const { event } = page;
   let all = "";
   page.event = (method, params) => {
@@ -30,5 +33,5 @@ export async function remembers(page, text) {
   } finally {
     page.event = event;
   }
-  return all.includes(text);
+  return all;
 }

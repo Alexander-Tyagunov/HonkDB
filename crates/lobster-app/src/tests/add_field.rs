@@ -1,8 +1,10 @@
 //! Tests of the dialog that adds a field.
 
 use lobster_core::Role as DatabaseRole;
+use lobster_store::Store;
 
 use super::*;
+use crate::import_fields::YES_ROLES;
 
 const YES: &str = "These roles can use the new field";
 
@@ -168,4 +170,46 @@ fn a_field_can_be_added_while_a_record_has_unsaved_edits() {
     shop.click("Save changes");
     let saved = "customers | where name = \"Dan JonesX\" and tier = \"basic\" | agg n = count()";
     assert_eq!(shop.value(saved), "1");
+}
+
+#[test]
+fn a_role_works_again_only_after_a_yes() {
+    let mut shop = Shop::new("field-broken");
+    shop.set_roles(&[("staff", "read customers where country = \"DE\"")]);
+    // No version of the program saves a rule that does not work, so this changes the file. For that,
+    // the app must close it.
+    shop.ui = harness(App::new(None), Theme::Light);
+    let path = shop.dir.join("shop.lobster");
+    let store = Store::open(&path).unwrap();
+    let bytes = store.read().unwrap().tree("schema").unwrap().get(b"catalog").unwrap().unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains("where country"), "{text}");
+    let text = text.replace("where country", "where tier");
+    let mut txn = store.write().unwrap();
+    txn.put("schema", b"catalog", text.as_bytes()).unwrap();
+    txn.commit().unwrap();
+    drop(store);
+    shop.ui = harness(App::new(Some(&path)), Theme::Light);
+    shop.settle();
+
+    shop.new_field("tier");
+    shop.click("Continue");
+    assert!(shop.has("With this field, the role 'staff' works again. It can read: customers."));
+    shop.click(YES);
+    shop.click("Add field");
+    assert!(!shop.has_field("tier"));
+    shop.click(YES_ROLES);
+    shop.click("Add field");
+    assert!(shop.has_field("tier"));
+}
+
+#[test]
+fn an_old_name_is_refused_with_words_of_the_app() {
+    let mut shop = Shop::new("field-retired");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change_alone(|w| w.rename_field("customers", "country", "land")).unwrap();
+    shop.new_field("country");
+    shop.click("Continue");
+    assert!(shop.has("'country' is not free: this name was used before"));
+    assert!(shop.has("Pick another name.") && !shop.has("reuse_names"));
 }

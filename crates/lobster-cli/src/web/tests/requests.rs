@@ -253,6 +253,15 @@ async fn a_person_can_do_only_what_the_account_permits() {
         let list = json!({ "changes": [insert, { "op": op, "collection": "items", "id": 1 }] });
         assert_eq!(web.call(&anna, "/api/write", &list).await.status, 403, "{op}");
     }
+    // Only the owner can use an old name again, and only with the command.
+    let mut create = json!({ "op": "create_collection", "collection": "bills",
+        "fields": [{ "name": "total", "type": "decimal" }] });
+    for names in [json!(["bills"]), json!([]), Json::Null] {
+        create["reuse_names"] = names;
+        let answer = web.call(&anna, "/api/write", &json!({ "changes": [create] })).await;
+        assert_eq!(answer.status, 403, "{}", answer.body);
+        assert!(answer.body.contains("Use the lobster command"), "{}", answer.body);
+    }
     // The server must see the same operation that this program checked.
     let two = r#"{"changes": [{"op": "purge", "op": "delete", "collection": "items", "id": 1}]}"#;
     let answer = web.post("/api/write", &anna.head(), two).await;

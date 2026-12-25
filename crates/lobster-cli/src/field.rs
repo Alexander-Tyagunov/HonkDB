@@ -1,10 +1,10 @@
-//! The `field` command, and the questions before a new field.
+//! The commands `field` and `collection`, and the questions before a new field or a new name.
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use lobster_core::{Catalog, Database, Type};
+use lobster_core::{Catalog, Database, Field, RoleChange, Type};
 use serde_json::{Value as Json, json};
 
 use crate::changes::Changes;
@@ -19,6 +19,52 @@ pub enum Command {
     /// The records that are there get null, or the value of --fill. A default is only for new
     /// records. Nobody can choose the place of the field: it is the last one.
     Add(Add),
+    /// Give a field another name
+    ///
+    /// The records and the saved rules keep their meaning. Programs, import recipes and frames
+    /// outside the database keep the old name.
+    Rename(RenameField),
+}
+
+/// The commands of `lobster collection`.
+#[derive(clap::Subcommand)]
+pub enum CollectionCommand {
+    /// Give a collection another name
+    ///
+    /// The links and the saved rules keep their meaning. Programs, import recipes and frames
+    /// outside the database keep the old name.
+    Rename(RenameCollection),
+}
+
+#[derive(clap::Args)]
+pub struct RenameField {
+    db: PathBuf,
+    collection: String,
+    field: String,
+    /// The new name
+    to: String,
+    #[command(flatten)]
+    options: RenameOptions,
+}
+
+#[derive(clap::Args)]
+pub struct RenameCollection {
+    db: PathBuf,
+    collection: String,
+    /// The new name
+    to: String,
+    #[command(flatten)]
+    options: RenameOptions,
+}
+
+#[derive(clap::Args)]
+struct RenameOptions {
+    /// Permit a new name that was used before. A program with the old name can get wrong data
+    #[arg(long)]
+    reuse_name: bool,
+    /// Do not ask. It is for scripts
+    #[arg(long)]
+    yes: bool,
 }
 
 #[derive(clap::Args)]
@@ -44,21 +90,94 @@ pub struct Add {
     /// Add an index
     #[arg(long)]
     indexed: bool,
-    /// Do not ask when a role can use the collection. It is for scripts
+    /// Do not ask when a role can use the collection, or works again with the new field. It is for
+    /// scripts
     #[arg(long)]
     roles_can_use: bool,
 }
 
 impl Command {
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
-        let Self::Add(add) = self;
-        add.run(&open(&add.db)?)
+        match self {
+            Self::Add(add) => add.run(&open(&add.db)?),
+            Self::Rename(RenameField { db, collection, field, to, options }) => {
+                let change = json!({
+                    "op": "rename_field", "collection": collection, "field": field, "to": to,
+                });
+                options.run(&open(&db)?, change, &to)
+            }
+        }
     }
+}
+
+impl CollectionCommand {
+    pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
+        let Self::Rename(RenameCollection { db, collection, to, options }) = self;
+        let change = json!({ "op": "rename_collection", "collection": collection, "to": to });
+        options.run(&open(&db)?, change, &to)
+    }
+}
+
+impl RenameOptions {
+    /// Tries the rename, shows what it means, and asks before it is saved.
+    fn run(&self, db: &Database, mut change: Json, to: &str) -> Result<()> {
+        if self.reuse_name {
+            change["reuse_names"] = json!([to]);
+        }
+        let tried = send(db, &change, true)?;
+        let renamed = &tried["renamed"][0];
+        for rule in renamed["rules"].as_array().into_iter().flatten() {
+            let rule = rule.as_str().unwrap_or_default();
+            term::line(format_args!("gets the new name: {}", term::one_line(rule)))?;
+        }
+        for role in renamed["roles_not_changed"].as_array().into_iter().flatten() {
+            let role = term::one_line(role.as_str().unwrap_or_default());
+            term::line(format_args!(
+                "not changed: the role '{role}'. Its rule does not work, so correct it with \
+                 lobster role"
+            ))?;
+        }
+        for role in tried["roles_changed"].as_array().into_iter().flatten() {
+            let role = term::one_line(role.as_str().unwrap_or_default());
+            term::line(format_args!(
+                "works again with the new name: the role '{role}'. Its clients get their rights back"
+            ))?;
+        }
+        let links = renamed["links_changed"].as_u64().unwrap_or_default();
+        if links > 0 {
+            term::line(format_args!("link fields that get the new name: {links}"))?;
+        }
+        let notes = ["outside", "older_versions", "reuse_risk"];
+        let notes = notes.iter().filter_map(|name| tried[*name].as_str());
+        let notes: Vec<_> = notes.map(|note| format!("note: {note}")).collect();
+        if !agree_to_lines(&notes, self.yes, "Rename?", "--yes")? {
+            bail!("nothing was changed");
+        }
+        send(db, &change, false)?;
+        term::line(format_args!("the new name is {to}"))?;
+        Ok(())
+    }
+}
+
+/// Sends an operation as a client does, and returns the answer.
+fn send(db: &Database, change: &Json, is_dry: bool) -> Result<Json> {
+    let changes: Changes =
+        serde_json::from_value(json!({ "changes": [change], "dry_run": is_dry }))?;
+    // The file is open only here, so no other writer waits.
+    let answer = changes.without_limits().save_as(db, owner::author(), Form::EXACT)?;
+    Ok(serde_json::from_str(&answer)?)
 }
 
 impl Add {
     fn run(&self, db: &Database) -> Result<()> {
-        let is_agreed = self.roles_can_use || agree(db.read()?.catalog(), &self.collection)?;
+        let before = db.read()?;
+        let catalog = before.catalog();
+        // A wrong name is an error before the first question.
+        catalog.collection(&self.collection)?;
+        let field = Field::new(self.name.as_str(), self.ty.clone());
+        let after = catalog.with_fields(&self.collection, &[field]);
+        let is_agreed = agree_to_roles(&catalog.roles_changed(&after), self.roles_can_use)?
+            && (self.roles_can_use || agree(catalog, &self.collection)?);
         if !is_agreed {
             bail!("nothing was changed");
         }
@@ -82,7 +201,6 @@ impl Add {
         Ok(())
     }
 
-    /// Sends the operation as a client does, and returns the answer.
     fn send(&self, db: &Database, is_dry: bool) -> Result<Json> {
         let mut field = json!({
             "name": self.name, "type": self.ty.to_string(), "required": self.required,
@@ -98,11 +216,7 @@ impl Add {
         if let Some(fill) = &self.fill {
             change["fill"] = json!({ self.name.as_str(): self.value(fill)? });
         }
-        let changes = json!({ "changes": [change], "dry_run": is_dry });
-        let changes: Changes = serde_json::from_value(changes)?;
-        // The file is open only here, so no other writer waits.
-        let answer = changes.without_limits().save_as(db, owner::author(), Form::EXACT)?;
-        Ok(serde_json::from_str(&answer)?)
+        send(db, &change, is_dry)
     }
 
     /// Reads a value of the command line. Only a number and a bool are not a text in JSON.
@@ -128,6 +242,30 @@ pub fn agree(catalog: &Catalog, collection: &str) -> Result<bool> {
         readers.join(", ")
     );
     ask(&text, "Continue?", "--roles-can-use")
+}
+
+/// Names the roles that work again with the new names, and asks if their clients can have their rights
+/// back. A script says yes with an option, and then the names are still in the output. Returns `true`
+/// when there is no such role.
+pub fn agree_to_roles(changed: &[RoleChange], has_yes: bool) -> Result<bool> {
+    // The database refuses a change after which a role stops working.
+    let lines = changed.iter().filter(|role| role.works);
+    let lines: Vec<_> = lines.map(|role| format!("with this change, {role}")).collect();
+    agree_to_lines(&lines, has_yes, "Continue?", "--roles-can-use")
+}
+
+/// Prints each text on a line of its own, and then asks. There is no question without a text, or when
+/// the person said yes with the option.
+fn agree_to_lines(lines: &[String], has_yes: bool, question: &str, option: &str) -> Result<bool> {
+    let Some((last, others)) = lines.split_last() else { return Ok(true) };
+    for line in others {
+        term::line(format_args!("{line}"))?;
+    }
+    if has_yes {
+        term::line(format_args!("{last}"))?;
+        return Ok(true);
+    }
+    ask(last, question, option)
 }
 
 /// Asks a question. The answer is no without a clear yes. A script cannot answer, so it needs the

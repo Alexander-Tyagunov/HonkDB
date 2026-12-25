@@ -92,6 +92,86 @@ test("the editor suggests the words that fit, and the keyboard takes one", async
   assert.equal(await page.run(() => document.querySelector("#suggestions").hidden), true);
 });
 
+test("Tab takes the word with the hint, and moves the focus without a hint", async () => {
+  const page = await signIn("anna");
+  await page.run(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "Ask a query").click());
+  await page.wait("#query");
+  // The browser moves the focus only for a real key.
+  const press = async (key, modifiers = 0) => {
+    const code = { Tab: 9, Escape: 27, ArrowDown: 40, ArrowLeft: 37 }[key];
+    const event = { key, code: key, windowsVirtualKeyCode: code, modifiers };
+    await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  };
+  const state = () => page.run(() => {
+    const input = document.querySelector("#query");
+    const hint = document.querySelector("#suggestions:not([hidden]) .note");
+    return { text: input.value, hint: hint?.parentElement.firstChild.data ?? null, focus: document.activeElement === input,
+      said: input.getAttribute("aria-description") };
+  });
+  const type = async (text) => {
+    await page.run(() => {
+      const input = document.querySelector("#query");
+      input.value = "";
+      input.focus();
+    });
+    await page.send("Input.insertText", { text });
+  };
+  const none = { hint: null, said: null };
+
+  await type("custo");
+  assert.deepEqual(await state(), { text: "custo", hint: "customers", focus: true, said: "Press Tab to autofill customers" });
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "customers", focus: true, ...none });
+  await press("Tab");
+  assert.equal((await state()).focus, false);
+
+  await type("orders | s");
+  assert.equal((await state()).hint, "select");
+  await press("ArrowDown");
+  await press("ArrowDown");
+  assert.equal((await state()).hint, "sort");
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "orders | sort", focus: true, ...none });
+
+  await type("custo");
+  await press("Tab", 8);
+  assert.deepEqual(await state(), { text: "custo", focus: false, ...none });
+
+  await type("custo");
+  await press("Escape");
+  assert.deepEqual(await state(), { text: "custo", focus: true, ...none });
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "custo", focus: false, ...none });
+
+  await type("custo");
+  await press("ArrowLeft");
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "custo", focus: false, ...none });
+
+  await type("orders | ");
+  assert.deepEqual(await state(), { text: "orders | ", focus: true, ...none });
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "orders | ", focus: false, ...none });
+});
+
+test("a query and its suggestions do not stay in memory after the screen", async () => {
+  const page = await signIn("anna");
+  await page.run(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "Ask a query").click());
+  await page.wait("#query");
+  await page.type("#query", "custo");
+  await page.wait("#suggestions:not([hidden]) .note");
+  await page.run(() => {
+    window.left = [document.querySelector("#query"), document.querySelector("#suggestions")];
+    document.querySelector('[data-collection="orders"]').click();
+  });
+  await page.wait('[aria-label="Records of orders"]');
+  assert.deepEqual(await page.run(() => {
+    const [input, list] = window.left;
+    return [input.isConnected, input.value, input.getAttribute("aria-description"), list.childElementCount];
+  }), [false, "", null, 0]);
+});
+
 test("a removed choice needs a new one, and nothing changes before the yes", async () => {
   const page = await signIn("anna");
   const made = await write(page, [
@@ -142,6 +222,55 @@ test("a removed choice needs a new one, and nothing changes before the yes", asy
     return (await call("/api/schema")).collections.find(({ name }) => name === "bills").fields[1].type;
   });
   assert.equal(type, "money EUR");
+});
+
+test("a change of the choices never replaces a newer one of another person", async () => {
+  const page = await signIn("anna");
+  const list = (choices) => ({ op: "set_choices", collection: "seats", field: "kind", choices });
+  assert.equal(await write(page, [{ op: "create_collection", collection: "seats", fields: [{ name: "kind", type: "choice [a, b]" }] }]), "saved");
+  await page.goto(app.found);
+  await page.wait('[data-collection="seats"]');
+  await page.click('[data-collection="seats"]');
+  await page.wait('[aria-label="Records of seats"]');
+  await page.click("#fields");
+  await page.wait("#field-text");
+  const type = (text) => page.run((text) => {
+    const input = document.querySelector("#field-text");
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  }, text);
+  await type("a\nb\nmine");
+  await page.click("#field-check");
+  await page.wait("#field-save");
+  // The other person saves between the check and the save.
+  assert.equal(await write(page, [list(["a", "b", "theirs"])]), "saved");
+  await page.click("#field-save");
+  await page.wait("dialog .problem:not([hidden])");
+  assert.match(await page.text("dialog .problem"), /changed in the meantime\. Nothing was saved/);
+  const choices = await page.run(async () => {
+    const { call } = await import("/session.js");
+    return (await call("/api/schema")).collections.find(({ name }) => name === "seats").fields[0].choices;
+  });
+  assert.deepEqual(choices, ["a", "b", "theirs"]);
+});
+
+test("a very long name in an error leaves the reason readable", async () => {
+  const page = await signIn("anna");
+  const show = (message, hint) => page.run(async (message, hint) => {
+    const { makeProblem, showError } = await import("/ui.js");
+    const place = makeProblem();
+    showError(place, { message, hint });
+    return [...place.children].map((one) => one.textContent);
+  }, message, hint);
+  const usual = "there is no field 'naem' in customers";
+  assert.deepEqual(await show(usual, "did you mean 'name'?"), [usual, "did you mean 'name'?"]);
+  // Each emoji has two parts in JavaScript, and a cut between them makes a broken character.
+  const [message, hint] = await show(`there is no field '${"🦞".repeat(5000)}' in customers`, "x".repeat(5000));
+  assert.match(message, /^there is no field '🦞{39}…🦞{9}' in customers$/u);
+  assert.equal(hint.length, 51);
+  const [spaces] = await show(`the tab '${"a b ".repeat(5000)}' is there twice`);
+  assert.equal(spaces.length, 601);
+  assert.match(spaces, /^the tab 'a b .*…[ab ]*' is there twice$/);
 });
 
 test("WEB-17: a person who can only read cannot change a field", async () => {

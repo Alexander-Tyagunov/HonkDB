@@ -106,6 +106,7 @@ impl Writer<'_> {
                 let error = format!("{} has a {kind} '{}' already", new.name, cut(name));
                 return Err(InputError::new(error).into());
             }
+            self.check_not_retired(Some(c), name, None)?;
             if let Some(default) = &field.default {
                 let exact = self.check_exact(&field.ty, default);
                 exact.map_err(|error| error.context(format!("field '{}'", cut(name))))?;
@@ -314,7 +315,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn is_owner(&self) -> bool {
+    pub(crate) fn is_owner(&self) -> bool {
         self.change.guarded.is_none()
     }
 
@@ -329,7 +330,7 @@ impl Writer<'_> {
 }
 
 /// Stands for the name of a rule in an error for a client that is not the owner.
-const SOME_RULE: &str = "a saved rule";
+pub(crate) const SOME_RULE: &str = "a saved rule";
 
 impl Catalog {
     /// Finds a trigger or a scheduled action that adds records to a collection and gives no value to a

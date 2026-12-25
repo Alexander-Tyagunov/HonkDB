@@ -124,7 +124,7 @@ impl Workspace {
             }
             Action::Export(query) => self.export = Some(ExportView::new(query)),
             // The app handles these.
-            Action::Changed(_) | Action::Close | Action::Upgrade => {}
+            Action::Changed(_) | Action::Purged(_) | Action::Close | Action::Upgrade => {}
         }
     }
 
@@ -370,7 +370,7 @@ impl Workspace {
                         button(ui, icon::PLUS, "Add a record", Look::Main)
                     };
                     if add.clicked() {
-                        self.record = Some(RecordPanel::add(schema, crate::grid::zone(snapshot)));
+                        self.record = Some(RecordPanel::add(schema, snapshot));
                     }
                 });
                 if icon_button(ui, icon::LIGHTNING, "Faster searches").clicked() {

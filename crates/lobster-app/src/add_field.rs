@@ -7,13 +7,14 @@
 use eframe::egui::{Key, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
-    AddedFields, Catalog, Database, Error, ErrorCode, Field, InputError, Result, Role, Rules,
+    AddedFields, Catalog, Database, Error, ErrorCode, Field, InputError, Result, RoleChange, Rules,
     Snapshot, Writer,
 };
 
 use crate::app::Action;
 use crate::grid::with_separators;
 use crate::history::BY;
+use crate::import_fields::YES_ROLES;
 use crate::schema::{Answer, NewField, type_name};
 use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
@@ -32,6 +33,8 @@ pub struct AddField {
     shown: Option<Summary>,
     /// The person said yes to the roles on the second page.
     is_agreed: bool,
+    /// The person said yes to the roles that work again.
+    gives_back: bool,
     running: Option<Task<std::result::Result<Outcome, String>>>,
     error: Option<String>,
 }
@@ -54,8 +57,11 @@ struct Summary {
     /// The names of the roles that can read and write the collection.
     readers: Vec<String>,
     writers: Vec<String>,
-    /// The same roles with their rules. Another rule needs another yes, also when no name changes.
-    roles: Vec<Role>,
+    /// The roles that work again with the new field.
+    changed: Vec<RoleChange>,
+    /// The schema before the change. A role with another rule needs another yes, also when no name
+    /// changes, and so does another collection that has the same name now.
+    before: Catalog,
 }
 
 enum Outcome {
@@ -75,10 +81,8 @@ impl Plan {
         let fill = value.into_iter().collect();
         let added = writer.add_fields(&self.collection, vec![self.field.clone()], &fill)?;
         let (readers, writers) = writer.catalog().roles_of(&self.collection)?;
-        // Who can write a record can also read it, so the readers are all of them.
-        let mut roles = writer.catalog().roles.clone();
-        roles.retain(|role| readers.contains(&role.name));
-        Ok(Summary { plan: self.clone(), records, added, readers, writers, roles })
+        let (changed, before) = (writer.roles_changed(), before.catalog().clone());
+        Ok(Summary { plan: self.clone(), records, added, readers, writers, changed, before })
     }
 
     fn try_it(&self, db: &Database) -> Result<Summary> {
@@ -112,6 +116,7 @@ impl AddField {
             fill: String::new(),
             shown: None,
             is_agreed: false,
+            gives_back: false,
             running: None,
             error: None,
         }
@@ -250,6 +255,13 @@ impl AddField {
                  gets an error from now on. Go back to give it a default.",
             );
         }
+        if !shown.changed.is_empty() {
+            ui.add_space(6.0);
+            for role in &shown.changed {
+                problem(ui, &format!("With this field, {role}."));
+            }
+            ui.checkbox(&mut self.gives_back, YES_ROLES);
+        }
         ui.add_space(8.0);
         if shown.readers.is_empty() {
             ui.label("No role can use this collection, so no role can see the new field.");
@@ -283,11 +295,20 @@ impl AddField {
             }
             return;
         };
-        let can_save = self.is_agreed || shown.readers.is_empty();
+        let missing = if !shown.changed.is_empty() && !self.gives_back {
+            Some(YES_ROLES)
+        } else if !shown.readers.is_empty() && !self.is_agreed {
+            Some(YES)
+        } else {
+            None
+        };
         let shown = shown.clone();
-        let add =
-            ui.add_enabled_ui(can_save, |ui| button(ui, icon::CHECK, "Add field", Look::Main));
-        let add = add.inner.on_disabled_hover_text(format!("First select: {YES}"));
+        let add = ui.add_enabled_ui(missing.is_none(), |ui| {
+            button(ui, icon::CHECK, "Add field", Look::Main)
+        });
+        let add = add
+            .inner
+            .on_disabled_hover_text(format!("First select: {}", missing.unwrap_or_default()));
         if add.clicked() {
             self.start(ui, db, move |db| shown.save(db));
         }
@@ -335,7 +356,7 @@ impl AddField {
         match finished(&mut self.running)? {
             Ok(Outcome::Look { now, is_other }) => {
                 // A yes is only for what the person saw.
-                self.is_agreed = false;
+                (self.is_agreed, self.gives_back) = (false, false);
                 self.shown = Some(*now);
                 self.error = is_other.then(|| {
                     "The database changed in the meantime, so nothing is saved. This is what the \
@@ -354,11 +375,14 @@ impl AddField {
     }
 }
 
-/// The hint of the engine for a required field names operations that this dialog does not have.
+/// The hints of the engine for these errors name operations that this dialog does not have.
 fn explain(error: Error) -> String {
     match error {
         Error::Input(error) if error.code == ErrorCode::Required => {
             format!("{}. Write a value for them, or add the field without Required.", error.message)
+        }
+        Error::Input(error) if error.code == ErrorCode::NameRetired => {
+            format!("{}. Programs can still use the old name. Pick another name.", error.message)
         }
         other => other.to_string(),
     }

@@ -121,8 +121,9 @@ impl ChangeWork {
 }
 
 fn too_large(error: String) -> crate::Error {
-    let hint = "send fewer changes in one request. The owner can make a large change of the schema \
-                with: lobster schema apply";
+    let hint = "send fewer changes in one request. For a large change of the schema or a large \
+                undo, the owner can stop the server and run: lobster schema apply DB --file FILE, \
+                or lobster undo DB CHANGE";
     InputError::new(error).code(ErrorCode::WriteTooLarge).hint(hint).into()
 }
 

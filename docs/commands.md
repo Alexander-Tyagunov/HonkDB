@@ -32,10 +32,13 @@ An import is one change: it saves all records or none. These options work with `
 | `--link COLUMN=COLLECTION` | makes the column a link. With `COLLECTION.FIELD`, it has the values of that field and not ids |
 | `--choice COLUMN` | makes the column a choice of the texts in the file |
 | `--index COLUMN` | adds an index |
-| `--update-by COLUMN` | changes the records with the same value in this column, and adds the others |
+| `--update-by COLUMN` | changes the records with the same value in this column, and adds the others. An empty cell makes the field empty, but [never removes a file](import.md#a-column-with-files) |
 
 When the file has a column that the collection does not have, the command shows it and asks if it can add a field. For a script, `--add-fields` says
 yes to each new field, and `--roles-can-use` says yes when a role can use the collection. Both also work with `--yes` and `--recipe`.
+
+A new field or collection can also have the name that a role needs whose rule does not work. The command names this role and what it can read and write
+afterwards, and asks first. `--roles-can-use` says yes to this too.
 
 An export goes to the standard output, or to a new file with `--output FILE`. The end of the file name selects the
 format, or `--format` with `xlsx`, `csv`, `json` or `jsonl`. `--step` changes the data in the file, and not in the
@@ -86,10 +89,29 @@ server](server.md#tokens) those of roles.
 | `--fill VALUE` | gives this value to the records that are there. The command tries it first, and shows their number |
 | `--default VALUE` | is the value of a new record without this field |
 | `--required`, `--unique`, `--indexed` | set the rules of the field |
-| `--roles-can-use` | does not ask when a role can use the collection. It is for scripts |
+| `--roles-can-use` | does not ask when a role can use the collection, or works again with the new field. It is for scripts |
 
 ```bash
 lobster field add shop.lobster customers country string --fill DE --default DE --required
+```
+
+## Rename a field or a collection
+
+| Command | Effect |
+| --- | --- |
+| `lobster field rename DB COLLECTION FIELD TO` | gives a field [another name](fields.md#rename-a-field-or-a-collection) |
+| `lobster collection rename DB COLLECTION TO` | gives a collection another name |
+
+The command tries the rename first. It shows the rules that change and what keeps the old name, and then asks. After the first rename in a file, older
+versions cannot open it, so make a backup before it.
+
+| Option | Effect |
+| --- | --- |
+| `--yes` | does not ask. It is for scripts |
+| `--reuse-name` | permits a new name that something else had before. A program that still uses this name then gets the wrong data |
+
+```text
+lobster field rename shop.lobster customers email mail
 ```
 
 ## Large changes of the schema
@@ -115,10 +137,15 @@ first, because no other program can use the database until the command ends.
 | `lobster history DB COLLECTION ID` | shows the changes of one record |
 | `lobster history DB --change N` | shows the records of one change |
 | `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
-| `lobster undo DB CHANGE` | takes one change back, as a new change |
+| `lobster undo DB CHANGE` | takes one change back, as a new change. It never removes a field, and says so when the change also changed the schema |
 | `lobster purge DB COLLECTION ID` | deletes a record and all its earlier states |
 
-Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either.
+`lobster undo` also takes back a change that is [too large for the server](limits.md#a-large-undo). Stop the server first.
+
+Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either. After each
+of them, parts of removed values can remain in the file until you run `lobster upgrade`. Then make a new backup and check it with
+`lobster check`, and then delete the older copies, including the `.before-upgrade` file and older backups. But keep a
+damaged file, also one that is now `.before-restore`, while newer data can be only in it: see [Erase data for ever](after-purge.md).
 
 ## Files in records
 

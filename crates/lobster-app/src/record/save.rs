@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::{fs, io};
 
-use lobster_core::{Collection, Database, File, Type, Value, write_copy};
+use lobster_core::{
+    Catalog, Collection, Database, File, InputError, Type, Value, Writer, write_copy,
+};
 
 use crate::history;
 
@@ -37,8 +39,11 @@ pub(super) fn is_edited(
 /// The comparison with `start` is in the write transaction, so nobody can change the record between
 /// the comparison and the commit. The collection can have more fields by then. The user did not see
 /// them, so an update leaves them out, and a new record gets their defaults.
+///
+/// `seen` is the schema that the form knows. The collection can have another name by then.
 pub(super) fn save(
     db: &Database,
+    seen: &Catalog,
     schema: &Collection,
     id: Option<u64>,
     draft: &[String],
@@ -63,9 +68,10 @@ pub(super) fn save(
     }
     let mut writer = db.write()?;
     writer.sign(history::BY, None);
+    let name = &name_now(&writer, seen, &schema.name)?;
     let id = match id {
         Some(id) => {
-            let Some(record) = writer.full_record(&schema.name, id)? else {
+            let Some(record) = writer.full_record(name, id)? else {
                 return Ok(Saved::Gone);
             };
             // New fields and the computed ones come after the fields of the form.
@@ -74,33 +80,42 @@ pub(super) fn save(
             if !now.iter().eq(start.iter().map(|(_, value)| value)) {
                 return Ok(Saved::Changed(now));
             }
-            writer.update(&schema.name, id, &changes)?;
+            writer.update(name, id, &changes)?;
             id
         }
         None => {
             let mut values: Vec<_> = changes.into_iter().map(|(_, value)| value).collect();
-            let fields = writer.catalog().collection(&schema.name)?.fields.clone();
+            let fields = writer.catalog().collection(name)?.fields.clone();
             for field in fields.iter().skip(values.len()) {
                 values.push(field.default_now(zone)?.into_owned());
             }
             let is_given = |f: usize| draft.get(f).is_some_and(|text| !text.is_empty());
-            writer.calculate_defaults(&schema.name, &mut values, is_given)?;
-            writer.insert(&schema.name, None, &values)?
+            writer.calculate_defaults(name, &mut values, is_given)?;
+            writer.insert(name, None, &values)?
         }
     };
     writer.commit()?;
     Ok(Saved::Done(id))
 }
 
+/// Finds the name that a collection of the schema `seen` has now. Another one can have its old name.
+fn name_now(writer: &Writer<'_>, seen: &Catalog, name: &str) -> lobster_core::Result<String> {
+    let now = writer.catalog().same_collection(seen, name);
+    let now = now.ok_or_else(|| InputError::new(format!("the collection {name} is gone")))?;
+    Ok(now.name.clone())
+}
+
 /// Deletes the record when it still has the values that the user saw. Returns `false` when it has others.
 pub(super) fn delete(
     db: &Database,
+    catalog: &Catalog,
     collection: &str,
     id: u64,
     seen: &[Value<'static>],
     is_purge: bool,
 ) -> lobster_core::Result<bool> {
     let mut writer = db.write()?;
+    let collection = &name_now(&writer, catalog, collection)?;
     if let Some(record) = writer.full_record(collection, id)? {
         let now = record.iter().take(seen.len()).map(|(_, value)| value);
         if !now.eq(seen) {
@@ -135,7 +150,7 @@ pub(super) fn replace_with(path: &Path, content: &[u8]) -> io::Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure must stop the test")]
 
-    use lobster_core::{Field, Zone};
+    use lobster_core::Field;
 
     use super::super::RecordPanel;
     use super::*;
@@ -149,7 +164,7 @@ mod tests {
         let values: Vec<_> =
             schema.fields.iter().map(|field| record.value(&field.name).unwrap()).collect();
         let mut panel = RecordPanel::new(collection.into(), id);
-        panel.edit(&values, Zone::UTC);
+        panel.edit(&values, &snapshot);
         panel
     }
 
@@ -172,11 +187,21 @@ mod tests {
         let shown = one.to_string();
         let draft = |name: &str| [name.to_owned(), shown.clone()];
         let new = HashMap::from([(1, Some(one.clone()))]);
-        let saved = save(&db, &schema, None, &draft("a"), &Start::new(), &new).unwrap();
+        let saved = save(
+            &db,
+            db.read().unwrap().catalog(),
+            &schema,
+            None,
+            &draft("a"),
+            &Start::new(),
+            &new,
+        )
+        .unwrap();
         let Saved::Done(id) = saved else { panic!("{saved:?}") };
         let change = |name: &str, files: &HashMap<usize, Option<File>>| {
             let start = open(&db, "bills", id).start;
-            save(&db, &schema, Some(id), &draft(name), &start, files).unwrap()
+            save(&db, db.read().unwrap().catalog(), &schema, Some(id), &draft(name), &start, files)
+                .unwrap()
         };
         assert_eq!(change("b", &HashMap::new()), Saved::Done(id));
         assert_eq!(scan(id), Some(("a.pdf (3 bytes)".into(), b"one".to_vec())));
@@ -216,8 +241,26 @@ mod tests {
         })
         .unwrap();
         let none = HashMap::new();
-        let old = save(&db, &schema, Some(1), &["b".to_owned()], &start, &none).unwrap();
-        let new = save(&db, &schema, None, &["c".to_owned()], &Start::new(), &none).unwrap();
+        let old = save(
+            &db,
+            db.read().unwrap().catalog(),
+            &schema,
+            Some(1),
+            &["b".to_owned()],
+            &start,
+            &none,
+        )
+        .unwrap();
+        let new = save(
+            &db,
+            db.read().unwrap().catalog(),
+            &schema,
+            None,
+            &["c".to_owned()],
+            &Start::new(),
+            &none,
+        )
+        .unwrap();
         assert_eq!((old, new), (Saved::Done(1), Saved::Done(2)));
         let snapshot = db.read().unwrap();
         for (id, values) in [(1, ["b", "gold"]), (2, ["c", "new"])] {

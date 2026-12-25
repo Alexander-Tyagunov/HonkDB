@@ -45,6 +45,14 @@ pub(crate) const RUN: u8 = 3;
 /// The most characters of a name or a reason in the log.
 const MAX_LOG_TEXT: usize = 500;
 
+/// The steps after a purge or after the history is removed, in their order. All programs show this
+/// text. A backup from before the upgrade is one of the older copies. A damaged file can be the only
+/// place of newer data.
+pub const AFTER_PURGE: &str = "Older bytes can remain in the file and in copies. Run lobster \
+    upgrade, make a new backup and check it with lobster check, then delete all older copies, also \
+    .before-upgrade. But keep a damaged file, also one that is now .before-restore, while newer \
+    data can be only in it.";
+
 /// The setting of a database that keeps its history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +85,9 @@ pub struct ChangeInfo {
     /// It changed collections, fields or rules.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub schema: bool,
+    /// The renames in their order, for example `renamed customers.phone to customers.mobile`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamed: Vec<String>,
 }
 
 /// A record before or after a change.
@@ -130,6 +141,11 @@ pub(crate) struct OpenChange {
     pub(crate) limits: Option<Arc<Limits>>,
     /// The schema before the change of a client that must not change what a role shows.
     pub(crate) guarded: Option<Box<Catalog>>,
+    /// The first part of [`Writer::changed_roles`], until the last call of
+    /// [`Writer::check_places_of_roles`].
+    pub(crate) changed_roles: BTreeSet<String>,
+    /// The same for [`Writer::roles_changed`].
+    pub(crate) working_roles: BTreeSet<String>,
     pub(crate) links: Vec<WrittenLink>,
     /// The fields of the record that the client writes now whose links can go to its new records.
     pub(crate) own_links: Vec<usize>,
@@ -142,6 +158,14 @@ pub(crate) struct OpenChange {
     /// The collection and the field that each new record must have a value for since this change.
     pub(crate) now_required: BTreeSet<(usize, usize)>,
     pub(crate) schema: bool,
+    /// The lines of [`ChangeInfo::renamed`].
+    pub(crate) renamed: Vec<String>,
+    /// See [`Writer::is_first_old_name`].
+    pub(crate) is_first_old_name: bool,
+    /// See [`Writer::reuse_names`].
+    pub(crate) reused_names: Vec<String>,
+    /// The numbers of the collections whose records the client changed, see `answers.rs`.
+    pub(crate) touched: BTreeSet<u32>,
     records: u64,
     pub(crate) log: Option<Log>,
     /// For a collection: the first id and the number of ids of the run that still grows.
@@ -149,18 +173,18 @@ pub(crate) struct OpenChange {
 }
 
 /// A time in the file is a number.
-mod micros {
+pub(crate) mod micros {
     use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use crate::Timestamp;
 
     #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
-    pub(super) fn serialize<S: Serializer>(at: &Timestamp, to: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(at: &Timestamp, to: S) -> Result<S::Ok, S::Error> {
         at.micros().serialize(to)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Timestamp, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Timestamp, D::Error> {
         Timestamp::from_micros(i64::deserialize(from)?).ok_or_else(|| D::Error::custom("no time"))
     }
 }
@@ -443,6 +467,7 @@ impl Writer<'_> {
             undoes: change.undoes,
             records: change.records,
             schema: change.schema,
+            renamed: change.renamed,
         };
         let line = serde_json::to_vec(&info).map_err(|_| damaged_schema())?;
         self.txn.put(CHANGES_TREE, &log.last.to_be_bytes(), &line)?;

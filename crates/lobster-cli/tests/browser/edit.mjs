@@ -114,6 +114,7 @@ test("a deletion asks first, and also sees the change of another person", async 
   await page.click("#delete");
   await page.wait("dialog.ask");
   assert.equal(await read(page, id), "Ben|ben@edit.test|PT");
+  assert.doesNotMatch(await page.text("dialog"), /can have changed/);
   await press(page, "dialog", "Delete");
   await page.wait("dialog .problem:not([hidden])");
   assert.equal(await read(page, id), "Ben|ben@edit.test|PT");
@@ -126,9 +127,52 @@ test("a deletion asks first, and also sees the change of another person", async 
   assert.equal(await read(page, id), null);
 });
 
+test("a record without a field to compare can be deleted, and the question says what is not checked", async () => {
+  const page = await signIn("anna");
+  const id = await page.run(async () => {
+    const { call } = await import("/session.js");
+    const fields = [{ name: "data", type: "json" }];
+    // A value that can be a file needs a collection that the server knows already.
+    await call("/api/write", { changes: [{ op: "create_collection", collection: "papers", fields }] });
+    const answer = await call("/api/write", { changes: [{ op: "insert", collection: "papers", record: { data: { page: 1 } } }] });
+    return answer.inserted_ids[0];
+  });
+  await page.reload();
+  await page.wait('[data-collection="papers"]');
+  await page.click('[data-collection="papers"]');
+  await page.wait('[aria-label="Records of papers"] .grid-row:not(.waiting)');
+  await page.run(() => document.querySelector(".grid-row > div").click());
+  await page.wait("#edit");
+  await page.click("#edit");
+  await page.wait("#delete");
+  await page.run(() => {
+    const { fetch } = window;
+    window.writes = [];
+    window.fetch = (path, options) => {
+      if (path === "/api/write") window.writes.push(JSON.parse(options.body).changes[0]);
+      return fetch(path, options);
+    };
+  });
+  // There is nothing to save, also not with the Enter key.
+  assert.equal(await page.run(() => document.querySelector("#save").disabled), true);
+  await page.run(() => document.querySelector(".edit").dispatchEvent(new Event("submit", { cancelable: true })));
+  await page.click("#delete");
+  await page.wait("dialog.ask");
+  assert.match(await page.text("dialog"), /can have changed since you opened it/);
+  await press(page, "dialog", "Delete");
+  await expect(page, () => document.querySelector("dialog .problem:not([hidden])")?.textContent
+    ?? document.querySelector(".panel").hidden, true);
+  assert.deepEqual(await page.run(() => window.writes), [{ op: "delete", collection: "papers", id }]);
+  const rows = await page.run(async () => {
+    const { call } = await import("/session.js");
+    return (await call("/api/query", { query: "papers | select id" })).rows.length;
+  });
+  assert.equal(rows, 0);
+});
+
 test("an edit does not get lost without a question", async () => {
   const page = await signIn("anna");
-  const id = await openNew(page, { name: "Cleo", email: "cleo@edit.test", country: "DE" });
+  await openNew(page, { name: "Cleo", email: "cleo@edit.test", country: "DE" });
   await page.type("#field-name", "Cleo Marsh");
   await page.click('[data-collection="orders"]');
   await page.wait("#leave");
@@ -144,7 +188,7 @@ test("an edit does not get lost without a question", async () => {
     await call("/api/me").catch(() => {});
   });
   await page.wait("#name");
-  assert.match(await page.text("#error"), new RegExp(`Not saved: customers ${id}\\.`));
+  assert.match(await page.text("#error"), /One change was not saved\.$/);
   assert.equal(await page.run(async () => (await import("/ui.js")).unsaved.size), 0);
 });
 
@@ -201,11 +245,10 @@ test("WEB-09: the end of a session during a save says that the change can be sav
       await page.run(() => new BroadcastChannel("lobster-session").postMessage("ended"));
       await page.wait("#name");
       const text = await page.text("#error");
-      const label = `Perhaps saved: ${name} (its save had no answer yet, so it can be saved).`;
-      assert.equal(text.includes(label), kind !== "refused", `${name}, ${kind}: ${text}`);
+      assert.equal(text.includes("One change had no answer yet, so all or a part of it can be saved."), kind !== "refused", `${name}, ${kind}: ${text}`);
       // An edit that the server refused is not saved. A deletion and an undo have no edit.
       const isEdit = /^(A new record|customers)/.test(name);
-      assert.equal(text.includes(`Not saved: ${name}.`), kind === "refused" && isEdit, `${name}, ${kind}: ${text}`);
+      assert.equal(text.includes("One change was not saved."), kind === "refused" && isEdit, `${name}, ${kind}: ${text}`);
       // The late answer changes nothing on the next page.
       await page.run(() => window.release?.());
       await sleep(100);
@@ -225,7 +268,7 @@ test("a server that stops during a save leaves the change in the list of perhaps
   });
   await page.click("#save");
   await page.wait("#lost[open]");
-  assert.match(await page.text("#unanswered"), /customers \d+ \(its save had no answer yet/);
+  assert.match(await page.text("#unanswered"), /^One change had no answer yet/);
   assert.equal(await page.run(() => document.querySelector("#unsaved")), null);
 });
 

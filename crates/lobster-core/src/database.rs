@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::{fs, io};
 
 use lobster_store::{
-    Bytes, Error as StoreError, PAGE_SIZE, ReadTxn, Storage, Store, Tree, Usage, sync_parent,
+    Bytes, Error as StoreError, Feature, PAGE_SIZE, ReadTxn, Storage, Store, Tree, Usage,
+    sync_parent,
 };
 
 use crate::ages::Ages;
@@ -116,6 +117,10 @@ impl Database {
     pub fn read(&self) -> Result<Snapshot> {
         let txn = self.store.read()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
+        // A commit after the open can add the feature, and only the writer can see that without a wait.
+        if self.store.opened_with(Feature::ChangedSchema) {
+            catalog.check_retired(true)?;
+        }
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
         Ok(Snapshot { txn, catalog, limits: None, last_changes, ages })
     }
@@ -135,6 +140,7 @@ impl Database {
     pub fn write(&self) -> Result<Writer<'_>> {
         let txn = self.store.write()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
+        catalog.check_retired(txn.has_feature(Feature::ChangedSchema))?;
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
         Ok(Writer::new(txn, catalog, last_changes, ages))
     }
@@ -153,7 +159,15 @@ impl Database {
     /// Reads the complete file and checks pages, records, indexes and links. Writers can work
     /// while it runs.
     pub fn check(&self) -> Result<CheckReport> {
-        check::run(&self.store.check()?, &self.read()?)
+        let report = self.store.check()?;
+        let has_feature = || self.store.features().contains(&Feature::ChangedSchema);
+        let had_feature = has_feature();
+        let snapshot = self.read()?;
+        // Another writer can add the feature at this moment.
+        if had_feature == has_feature() {
+            snapshot.catalog.check_retired(had_feature)?;
+        }
+        check::run(&report, &snapshot)
     }
 
     /// Copies the last commit to a new file, and checks all of the copy. Writers can work while it

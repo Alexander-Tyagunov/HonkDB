@@ -1,7 +1,7 @@
 # Problems
 
 Look for the message that you see. The text before it can name the file. In the table, `...` stands for a name or a
-number. No step here deletes data.
+number. No step on this page deletes data.
 
 ## The file does not open
 
@@ -11,6 +11,7 @@ number. No step here deletes data.
 | `No such file or directory` | there is no file with this name | look at the path. `lobster new` makes a new one |
 | `failed to fill whole buffer`, or `the file is damaged or is not a database` | the file is not a database, is not complete, or is damaged | see [A damaged file](#a-damaged-file) |
 | `file format version ... is not supported`, or `the file uses '...'` | a newer version wrote the file | install that version, or use the backup from before, see [Before you use a newer version](backup.md#before-you-use-a-newer-version) |
+| `the file uses 'changed_schema'` | somebody renamed a field or a collection, or removed a computed field, with a newer version | install that version. The old one cannot read this file any more |
 | `the file has an old format without '...'` | an older version wrote the file | `lobster upgrade` writes it again, and keeps the old one |
 | `the database is encrypted, give its password or key` | the command has no key | add `--key-file` or `--password-file`, see [Encryption](encryption.md) |
 | `this is not the password or the key of the database, or somebody changed the file` | the key is wrong, or the file is not as LobsterDB wrote it | look for the correct key. Then try the last copy |
@@ -46,7 +47,7 @@ number. No step here deletes data.
 | `... exists already`, or `File exists` | no command replaces a file that you did not name for it | choose another name. `lobster restore` has `--replace`, which keeps the old file |
 | `an Excel file needs a name` | an Excel file cannot go to the screen | add `--output FILE.xlsx` |
 | `the history has no change ...` | the number is wrong, or the change is older than the history | see the numbers with `lobster history` |
-| `nothing was changed or purged: ...` | the file is damaged, so the record is still there | see [When a file is damaged](backup.md#when-a-file-is-damaged) |
+| `nothing was changed or purged: ...` | the file is damaged, so the record is still there | do not delete the file, see [Erase a record when the file is damaged](backup.md#erase-a-record-when-the-file-is-damaged). All steps are in [Erase a record from a damaged file](erase.md) |
 | `there is a token '...' already` | each name can have one token | remove the old one, or choose another name |
 
 ## An import stops
@@ -57,8 +58,10 @@ An import saves everything or nothing, so correct the reason and start it again.
 | --- | --- | --- |
 | `the file has several tabs` | `--into` takes one tab | add `--tab`, or import without `--into` to get a recipe for all tabs |
 | `the column '...' has no field`, or `unknown field in ...` | the file has a column that the collection does not have | correct the name of the column, remove it with the step `drop`, or add it with the line `new fields` in the recipe |
-| `nobody can answer the question here` | a script cannot say yes to a new field | read the text above the message, then use the option that it names |
+| `the field was renamed to '...'` | the recipe has a name from before a rename | change the recipe, or add the step that the message shows |
+| `nobody can answer the question here` | a script cannot say yes to a new field or a rename | read the text above the message, then use the option that it names |
 | `... is not a valid decimal`, or another type | a cell does not fit | correct the cell, or add `or empty` to the step, as the message says |
+| `the empty cell would remove the file of record ...` | the record has a file, and the file that you import has no value for it | leave the column out with the step `drop`, or [put the file into the cell](import.md#a-column-with-files) |
 | `--choice works only for a new collection` | the collection exists | leave out `--choice` |
 
 [Import and export](import.md) has all steps.
@@ -98,8 +101,18 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 When a connection breaks before the answer to a write, the server can have saved it. See
 [A write without an answer](parallel-use.md#a-write-without-an-answer).
 
+A [rename](fields.md#rename-a-field-or-a-collection) can also give `400 same_name`, when the name is the same already, `403 owner_only`, when only the owner can do
+this rename, and `422 too_many_renames`, when the list of old names is full or the request has more than 100 renames.
+
+`403` with `the role of this client does not work` means that the role is gone, or that its rule does not fit the collections and fields. All clients of
+this role get it, and the other clients work. `lobster check` and the log of the server show the owner a rule that does not fit, and the reason. `lobster describe`
+shows which roles there are. Write the rule again with [`lobster role`](server.md#tokens), or with `set_roles` while the server runs. Until then, only the owner can
+add or rename fields and collections, and others get `403 owner_only`.
+
 | Code with status 409 | What to do |
 | --- | --- |
+| `name_retired` | a field or a collection had this name before a rename or a removal. Use another name, or see [Names that were used before](fields.md#names-that-were-used-before) |
+| `saved_answer_unavailable` | the first try of this write is saved, but the token has no right to its answer any more. Do not send the write again with a new key |
 | `record_changed` | another client changed the record after you read it. Read it again and decide |
-| `roles_can_use` | a role can use the collection, and so also its new field. Look at a dry run, then see [Change a collection](fields.md#change-a-collection) |
+| `roles_can_use` | a role can use the collection, and so also its new field. The owner of the database looks at a dry run and decides, see [Change a collection](fields.md#change-a-collection) |
 | `key_reused` | the same `Idempotency-Key` came with another request, and this one was not saved. Make a new random key for each write |

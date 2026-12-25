@@ -20,6 +20,7 @@ pub mod place;
 mod planned;
 mod repeat;
 mod request;
+mod role_check;
 mod route;
 mod schema;
 pub mod socket;
@@ -126,8 +127,22 @@ enum State {
     Failed,
 }
 
+/// The warning for a server whose user is `root`. An error in it could then reach the complete
+/// computer.
+#[cfg(unix)]
+fn root_warning(user: u32) -> Option<&'static str> {
+    (user == 0).then_some(
+        "lobster serve is running as root. Run it as an ordinary user that owns only the database \
+         folder.",
+    )
+}
+
 /// `open` gets the path of the database and the bytes for the page cache.
 pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(warning) = root_warning(rustix::process::geteuid().as_raw()) {
+        eprintln!("{warning}");
+    }
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(cert, key)?),
         _ => None,
@@ -217,6 +232,12 @@ async fn serve(
     log::line(&serde_json::json!({
         "event": "start", "address": shown.first(), "also": shown.get(1..)
     }));
+    // The clients of such a role get only an error, which does not tell them why.
+    for role in app.db.read()?.catalog().broken_roles() {
+        log::line(&serde_json::json!({
+            "event": "broken role", "role": role.name, "reason": role.reason
+        }));
+    }
     if listeners.is_without_ipv6 {
         log::line(&serde_json::json!({
             "event": "no IPv6", "text": "this computer has no IPv6, so the server uses only IPv4"

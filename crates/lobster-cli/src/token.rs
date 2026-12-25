@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use clap::{Subcommand, ValueEnum};
-use lobster_core::{Access, Date, sync_parent};
+use lobster_core::{Access, Database, Date, StoreError, sync_parent};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -91,9 +91,10 @@ pub fn run(command: Command) -> Result<()> {
             let secret = match Role::from_str(&role, false) {
                 Ok(role) => add(&db, &name, role, None, days)?,
                 Err(_) => {
-                    // A server can have the file open, so this command cannot look into it.
-                    eprintln!("The token works only while the database has the role '{role}'.");
-                    add(&db, &name, Role::Write, Some(&role), days)?
+                    let found = look_for(&db, &role)?;
+                    let secret = add(&db, &name, Role::Write, Some(&role), days)?;
+                    eprintln!("{}", found.note(&role));
+                    secret
                 }
             };
             eprintln!("This is the only time that you see this token:");
@@ -135,6 +136,9 @@ pub fn add(
     if !db.try_exists()? {
         bail!("there is no database {}", db.display());
     }
+    if let Some(role) = only {
+        look_for(db, role)?;
+    }
     let secret = new_secret()?;
     let token = Token {
         name: name.into(),
@@ -151,6 +155,61 @@ pub fn add(
         Ok(())
     })?;
     Ok(secret)
+}
+
+/// What a look into the database tells about a role.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Found {
+    Works,
+    Missing,
+    /// This command cannot read the database, with the reason. A damaged file has another reason than
+    /// one that a server has open.
+    Unknown(String),
+}
+
+impl Found {
+    /// What the person who makes a token for this role must know.
+    fn note(&self, role: &str) -> String {
+        match self {
+            Self::Works => {
+                format!("The token works only while the database has the role '{role}'.")
+            }
+            Self::Missing => format!(
+                "The database has no role '{role}'. The server refuses this token until the role \
+                 exists: make it with lobster role."
+            ),
+            Self::Unknown(reason) => format!(
+                "The role '{role}' was not checked, because {reason}. The server refuses this token \
+                 until the role exists and works."
+            ),
+        }
+    }
+}
+
+/// Looks for a role, and refuses one whose rule does not work. Without a look, the server still refuses
+/// each client of such a role.
+fn look_for(db: &Path, role: &str) -> Result<Found> {
+    let view = match Database::open(db).and_then(|db| db.read()) {
+        Ok(view) => view,
+        Err(error) => return Ok(Found::Unknown(why_unread(&error))),
+    };
+    let catalog = view.catalog();
+    if let Some(broken) = catalog.broken_roles().iter().find(|broken| broken.name == role) {
+        bail!("does not work: {}. Correct it first: lobster role", broken.reason);
+    }
+    let is_there = catalog.roles.iter().any(|one| one.name == role);
+    Ok(if is_there { Found::Works } else { Found::Missing })
+}
+
+/// Why this command cannot read the database.
+fn why_unread(error: &lobster_core::Error) -> String {
+    match error {
+        lobster_core::Error::Store(StoreError::Locked) => {
+            "another program has the database open".to_owned()
+        }
+        lobster_core::Error::Store(StoreError::Encrypted) => "the database is encrypted".to_owned(),
+        error => format!("the database cannot be read: {error}. Look at it with lobster check"),
+    }
 }
 
 pub fn new_secret() -> Result<String> {
@@ -285,8 +344,7 @@ fn private() -> OpenOptions {
 /// The empty file `.lock` stays: without it, two programs could lock two different files.
 pub fn lock(path: &Path) -> Result<fs::File> {
     let place = with_suffix(path, ".lock");
-    let file = private().create(true).truncate(false).open(&place);
-    let file = file.with_context(|| format!("cannot open {}", place.display()))?;
+    let file = open_lock(&place)?;
     let end = Instant::now() + LOCK_TIME;
     loop {
         match file.try_lock() {
@@ -301,6 +359,29 @@ pub fn lock(path: &Path) -> Result<fs::File> {
                 return Err(error).with_context(|| format!("cannot lock {}", place.display()));
             }
         }
+    }
+}
+
+/// Opens the lock file, or makes it. It must be a usual file. The look is at the open file, so nobody
+/// can exchange it after the look.
+fn open_lock(place: &Path) -> Result<fs::File> {
+    let mut options = private();
+    options.create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        // A link is an error, and a pipe must not make this wait.
+        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags.bits().cast_signed());
+    }
+    match options.open(place) {
+        Ok(file) if file.metadata()?.is_file() => Ok(file),
+        // The error of the system for a link or a pipe does not tell the reason. This look at the
+        // name is only for the text.
+        Err(error) if fs::symlink_metadata(place).map_or(true, |data| data.is_file()) => {
+            Err(error).with_context(|| format!("cannot open {}", place.display()))
+        }
+        _ => bail!("{} is not a usual file", place.display()),
     }
 }
 
@@ -419,6 +500,95 @@ mod tests {
         assert!(tokens.find(&secret).unwrap().is_none());
         fs::write(path(&db), "{").unwrap();
         assert!(tokens.find(&secret).is_err());
+    }
+
+    #[test]
+    fn a_new_token_tells_what_is_known_about_its_role() {
+        let dir = crate::test_dir::TestDir::new("token-role");
+        let path = dir.join("a.lobster");
+        let db = Database::create(&path).unwrap();
+        db.change(|writer| {
+            let name = lobster_core::Field::new("name", lobster_core::Type::String);
+            writer.create_collection("items", vec![name])?;
+            let (name, rule) = ("clerk".into(), "read items".into());
+            writer.set_roles(vec![lobster_core::Role { name, rule }])
+        })
+        .unwrap();
+        let look = |role: &str| look_for(&path, role).unwrap();
+        let open = look("clerk");
+        assert!(matches!(open, Found::Unknown(_)));
+        assert_eq!(open, look("other"));
+        drop(db);
+        assert_eq!((look("clerk"), look("other")), (Found::Works, Found::Missing));
+        fs::write(&path, "this is no database").unwrap();
+        let damaged = look("clerk");
+
+        assert!(Found::Missing.note("other").contains("has no role 'other'"));
+        let reasons = [(&open, "another program has"), (&damaged, "lobster check")];
+        for (found, reason) in reasons {
+            let note = found.note("other");
+            assert!(note.contains("was not checked, because"), "{note}");
+            assert!(note.contains(reason), "{note}");
+            assert_eq!(note.contains("another program"), *found == open, "{note}");
+            assert!(!note.contains("encrypted"), "{note}");
+        }
+        for found in [Found::Missing, open, damaged] {
+            let note = found.note("other");
+            assert!(note.contains("The server refuses this token until the role exists"), "{note}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_usual_file_can_be_the_lock_file() {
+        use std::os::unix::fs::symlink;
+
+        let dir = crate::test_dir::TestDir::new("lock");
+        let db = dir.join("a.lobster");
+        fs::write(&db, "").unwrap();
+        let place = with_suffix(&path(&db), ".lock");
+        let refused = |kind: &str| {
+            let start = Instant::now();
+            let error = add(&db, "site", Role::Read, None, None).unwrap_err().to_string();
+            assert!(error.contains(".tokens.lock is not a usual file"), "{kind}: {error}");
+            // It does not wait for the other end of a pipe, and not for the lock.
+            assert!(start.elapsed() < LOCK_TIME / 2, "{kind}");
+            assert!(!path(&db).exists(), "{kind}");
+        };
+
+        let other = dir.join("other");
+        fs::write(&other, "text").unwrap();
+        symlink(&other, &place).unwrap();
+        refused("a link to a file");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "text");
+        fs::remove_file(&place).unwrap();
+
+        let missing = dir.join("missing");
+        symlink(&missing, &place).unwrap();
+        refused("a link to nothing");
+        assert!(!missing.exists());
+        fs::remove_file(&place).unwrap();
+
+        let made = std::process::Command::new("mkfifo").arg(&place).status().unwrap();
+        assert!(made.success());
+        refused("a pipe");
+        // With a reader, the system opens the pipe, and the look at the open file refuses it.
+        let reader = rustix::fs::open(
+            &place,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        )
+        .unwrap();
+        refused("a pipe with a reader");
+        drop(reader);
+        fs::remove_file(&place).unwrap();
+
+        fs::create_dir(&place).unwrap();
+        refused("a folder");
+        fs::remove_dir(&place).unwrap();
+
+        add(&db, "site", Role::Read, None, None).unwrap();
+        assert!(fs::symlink_metadata(&place).unwrap().is_file());
     }
 
     #[test]

@@ -46,7 +46,9 @@ mod money;
 mod numbers;
 mod query;
 mod record;
+mod rename;
 mod repair;
+mod retired;
 mod role_guard;
 mod roles;
 mod rules;
@@ -82,7 +84,7 @@ pub use decimal::Decimal;
 pub use dry_run::FullRecord;
 pub use error::{Error, ErrorCode, InputError, Result, cut};
 pub use file::{File, MAX_FILE, write_copy};
-pub use history::{ChangeInfo, History, RecordChange, State};
+pub use history::{AFTER_PURGE, ChangeInfo, History, RecordChange, State};
 pub use links::BrokenLink;
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
 pub use money::Currency;
@@ -90,13 +92,16 @@ pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
     write_columns,
 };
+pub use rename::Renamed;
 pub use repair::Refused;
-pub use roles::{Access, Role};
+pub use retired::Retired;
+pub use roles::{Access, BrokenRole, Role, RoleChange};
 pub use rules::Rules;
 pub use schedules::{Schedule, ScheduleRun, ScheduleState};
 pub use time::{Date, Timestamp};
 pub use together::Together;
 pub use triggers::{Trigger, TriggerRun};
+pub use undo::Undone;
 pub use upgrade::{Upgrade, replace_file};
 pub use value::{Type, Value, write_json_text};
 pub use writer::{JsonTexts, Writer, id_from_text};

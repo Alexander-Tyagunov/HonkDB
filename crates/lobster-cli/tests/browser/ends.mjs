@@ -137,7 +137,7 @@ test("a sleep during the last question means no answer, on each clock", async ()
     assert.equal(held.length, 1);
     await hidesAll(page);
     await move(page, { [clock]: 6 * 60 * 1000 + 6000 });
-    await isEmpty(page, /did not confirm your session.*Not saved: A new record in customers/);
+    await isEmpty(page, /did not confirm your session.*One change was not saved\./);
     await release(page, held[0]);
     await sleep(300);
     await isEmpty(page, /did not confirm your session/);
@@ -169,7 +169,7 @@ test("a covered page stays covered when the connection is refused", async () => 
     leaks: window.leaks,
   }));
   assert.deepEqual([seen.data, seen.leaks], [0, 0]);
-  assert.match(seen.text, /Not saved: A new record in customers/);
+  assert.match(seen.text, /One change was not saved\./);
   assert.ok(!seen.text.includes("Lia"));
 });
 
@@ -189,7 +189,7 @@ test("without an answer, the data stays hidden and then leaves the page", async 
   await move(page, { day: 4 * 60 * 1000 });
   await until(() => again.length > 2, "more questions");
   await move(page, { day: 10 * 60 * 1000 });
-  await isEmpty(page, /did not confirm your session.*Not saved: A new record in customers/);
+  await isEmpty(page, /did not confirm your session.*One change was not saved\./);
   await page.send("Fetch.disable");
   await page.click("#again");
   await page.wait(ROWS);
@@ -266,7 +266,7 @@ test("without a refused connection, a stopped server leaves no data on the page"
       text: document.body.textContent,
     }));
     assert.equal(seen.data, 0, name);
-    assert.match(seen.text, /Not saved: A new record in customers/, name);
+    assert.match(seen.text, /One change was not saved\./, name);
     assert.ok(!seen.text.includes("Lia"), name);
     await page.close();
   }
@@ -349,7 +349,7 @@ test("a page without its server shows the data only until somebody leaves it, or
     else await move(page, { day: 31 * 60 * 1000 });
     await until(() => page.run(() => !document.querySelector(".workspace")), "a page without data");
     const left = await page.run(() => ({ all: document.body.textContent, isCovered: Boolean(document.querySelector("#cover")) }));
-    assert.match(left.all, /Not saved: A new record in customers/);
+    assert.match(left.all, /One change was not saved\./);
     assert.ok(!left.all.includes("Lia") && !left.isCovered);
   }
 });

@@ -9,6 +9,7 @@ use crate::computed::MAX_COMPUTED;
 use crate::error::{InputError, cut};
 use crate::history::History;
 use crate::query::{Token, tokenize};
+use crate::retired::Retired;
 use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
@@ -84,15 +85,20 @@ impl Field {
 
     /// Checks the name of a new field, and sets what follows from its other parts.
     pub(crate) fn make_new(&mut self) -> Result<(), InputError> {
-        validate_new_name(&self.name)?;
-        let is_link = matches!(self.ty, Type::Link(_));
-        if is_link && is_one_of(&self.name, &RESERVED_FOR_LINKS) {
-            let error = format!("'{}' is a reserved name for a link", self.name);
+        self.check_new_name(&self.name)?;
+        self.unique |= self.auto.is_some();
+        self.indexed |= self.unique || matches!(self.ty, Type::Link(_));
+        Ok(())
+    }
+
+    /// Checks a new name for this field.
+    pub(crate) fn check_new_name(&self, name: &str) -> Result<(), InputError> {
+        validate_new_name(name)?;
+        if matches!(self.ty, Type::Link(_)) && is_one_of(name, &RESERVED_FOR_LINKS) {
+            let error = format!("'{name}' is a reserved name for a link");
             return Err(InputError::new(error)
                 .hint("in a trigger it means the record before or after the write"));
         }
-        self.unique |= self.auto.is_some();
-        self.indexed |= self.unique || is_link;
         Ok(())
     }
 }
@@ -120,6 +126,9 @@ pub struct Collection {
     /// The writes after a write, see [`crate::Writer::set_triggers`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<Trigger>,
+    /// The old names of its fields. It is there in each collection after the first rename in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) retired: Option<Vec<Retired>>,
 }
 
 impl Collection {
@@ -133,6 +142,7 @@ impl Collection {
             computed: Vec::new(),
             together: Vec::new(),
             triggers: Vec::new(),
+            retired: None,
         }
     }
 
@@ -220,12 +230,25 @@ pub struct Catalog {
     /// What some clients can read and write, see [`crate::Writer::set_roles`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<Role>,
+    /// The old names of the collections. It is there after the first rename in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) retired: Option<Vec<Retired>>,
 }
 
 impl Catalog {
     /// Finds a collection by name.
     pub fn collection(&self, name: &str) -> Result<&Collection, InputError> {
         self.position(name).map(|i| &self.collections[i])
+    }
+
+    /// Finds a collection by the number that it keeps for good.
+    pub(crate) fn numbered(&self, number: u32) -> Option<&Collection> {
+        self.collections.iter().find(|collection| collection.number == number)
+    }
+
+    /// Finds the collection that has this name in the schema `other`. It can have another name here.
+    pub fn same_collection(&self, other: &Self, name: &str) -> Option<&Collection> {
+        self.numbered(other.collection(name).ok()?.number)
     }
 
     /// Checks a catalog that comes from a file. The names go into queries and into the context
@@ -238,6 +261,7 @@ impl Catalog {
             return Err(InputError::new("two collections are the same"));
         }
         self.zone()?;
+        self.validate_retired()?;
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;
@@ -253,8 +277,8 @@ impl Catalog {
             }
         }
         self.plans()?;
-        self.check_roles()?;
-        Ok(())
+        // Only the clients of a role need its rule, so one that does not work never closes the file.
+        self.check_role_names()
     }
 
     /// Whether a saved rule or expression has a number with an exponent.
@@ -297,6 +321,7 @@ impl Catalog {
             computed: Vec::new(),
             together: Vec::new(),
             triggers: Vec::new(),
+            retired: self.retired.as_ref().map(|_| Vec::new()),
         };
         collection.validate()?;
         self.default_formulas(&collection)?;

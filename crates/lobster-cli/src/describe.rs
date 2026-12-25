@@ -13,8 +13,9 @@ fn add(out: &mut String, text: Arguments<'_>) {
     out.push('\n');
 }
 
-/// Writes one line for each collection and one line for each field.
-pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
+/// Writes one line for each collection and one line for each field. Only the owner sees the roles with
+/// their rules, and why one of them does not work.
+pub fn text(snapshot: &Snapshot, is_owner: bool) -> lobster_core::Result<String> {
     let mut out = String::new();
     for collection in &snapshot.catalog().collections {
         add_collection(&mut out, snapshot, collection)?;
@@ -29,8 +30,14 @@ pub fn text(snapshot: &Snapshot) -> lobster_core::Result<String> {
             add(&mut out, format_args!("  next run: {next}, only while lobster serve runs"));
         }
     }
-    for role in &snapshot.catalog().roles {
-        add(&mut out, format_args!("{role}"));
+    if is_owner {
+        let broken = snapshot.catalog().broken_roles();
+        for role in &snapshot.catalog().roles {
+            add(&mut out, format_args!("{role}"));
+            if let Some(broken) = broken.iter().find(|broken| broken.name == role.name) {
+                add(&mut out, format_args!("  does not work: {}", broken.reason));
+            }
+        }
     }
     if out.is_empty() {
         out.push_str("the database has no collections\n");

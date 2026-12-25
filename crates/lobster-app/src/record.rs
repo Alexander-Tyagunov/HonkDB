@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use eframe::egui::{Align, ComboBox, Label, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
-    Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type, Value, Zone,
+    AFTER_PURGE, Catalog, Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type,
+    Value, Zone,
 };
 
 use crate::app::Action;
@@ -30,6 +31,8 @@ pub struct RecordPanel {
     draft: Option<Vec<String>>,
     /// The record as the form knows it. A new record has nothing here.
     start: Start,
+    /// The schema that the form knows.
+    seen: Option<Catalog>,
     /// The positions of the fields that somebody else changed before the last save, which was refused.
     /// The form marks them.
     changed: Vec<usize>,
@@ -59,6 +62,7 @@ impl RecordPanel {
             trail: Vec::new(),
             draft: None,
             start: Start::new(),
+            seen: None,
             changed: Vec::new(),
             files: HashMap::new(),
             wanted: None,
@@ -69,8 +73,10 @@ impl RecordPanel {
     }
 
     /// Starts a new record. Its fields have their default values.
-    pub fn add(collection: &Collection, zone: Zone) -> Self {
+    pub fn add(collection: &Collection, snapshot: &Snapshot) -> Self {
+        let zone = grid::zone(snapshot);
         let mut panel = Self::new(collection.name.clone(), 0);
+        panel.seen = Some(snapshot.catalog().clone());
         panel.id = None;
         panel.draft = Some(collection.fields.iter().map(|f| default_text(f, zone)).collect());
         panel
@@ -95,13 +101,26 @@ impl RecordPanel {
     }
 
     /// Starts an edit with the values that the user sees.
-    fn edit(&mut self, values: &[Value<'_>], zone: Zone) {
+    fn edit(&mut self, values: &[Value<'_>], snapshot: &Snapshot) {
+        let zone = grid::zone(snapshot);
+        self.seen = Some(snapshot.catalog().clone());
         let field = |value: &Value<'_>| (grid::text(value, zone), value.clone().into_owned());
         self.start = values.iter().map(field).collect();
         self.draft = Some(self.start.iter().map(|(text, _)| text.clone()).collect());
         self.changed.clear();
         self.files.clear();
         self.error = None;
+    }
+
+    /// Keeps the form at its collection when that one gets another name.
+    fn follow_new_name(&mut self, snapshot: &Snapshot) {
+        let Some(seen) = &mut self.seen else { return };
+        if let Some(now) = snapshot.catalog().same_collection(seen, &self.collection)
+            && now.name != self.collection
+        {
+            self.collection.clone_from(&now.name);
+            seen.clone_from(snapshot.catalog());
+        }
     }
 
     /// Adds the fields to the form that the collection got after the form was opened. In a saved record
@@ -148,6 +167,7 @@ impl RecordPanel {
 
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> PanelAnswer {
         let mut answer = PanelAnswer::default();
+        self.follow_new_name(snapshot);
         let Ok(schema) = snapshot.catalog().collection(&self.collection) else {
             answer.close = true;
             return answer;
@@ -329,7 +349,7 @@ impl RecordPanel {
                 });
             } else {
                 if button(ui, icon::PENCIL_SIMPLE, "Edit", Look::Quiet).clicked() {
-                    self.edit(values, grid::zone(snapshot));
+                    self.edit(values, snapshot);
                 }
                 if button(ui, icon::TRASH, "Delete", Look::Ghost).clicked() {
                     self.asks_delete =
@@ -340,17 +360,20 @@ impl RecordPanel {
         if let Some(seen) = self.asks_delete.take() {
             ui.horizontal(|ui| {
                 let is_delete = button(ui, icon::TRASH, "Delete record", Look::Danger).clicked();
+                let hint =
+                    format!("Also removes its history. No one can take this back. {AFTER_PURGE}");
                 let is_purge = has_history
-                    && button(ui, "", "Delete for ever", Look::Ghost)
-                        .on_hover_text("Also removes its history. No one can take this back.")
-                        .clicked();
+                    && button(ui, "", "Delete for ever", Look::Ghost).on_hover_text(hint).clicked();
                 let is_kept = button(ui, "", "Keep it", Look::Quiet).clicked();
                 if is_delete || is_purge {
-                    match delete(db, &self.collection, id, &seen, is_purge) {
+                    match delete(db, snapshot.catalog(), &self.collection, id, &seen, is_purge) {
                         Ok(true) => {
                             answer.close = true;
                             let message = format!("Deleted record {id} from {}", self.collection);
-                            answer.actions.push(Action::Changed(message));
+                            answer.actions.push(match is_purge {
+                                true => Action::Purged(format!("{message}. {AFTER_PURGE}")),
+                                false => Action::Changed(message),
+                            });
                         }
                         Ok(false) => self.error = Some(NOT_DELETED.into()),
                         Err(error) => self.error = Some(error.to_string()),
@@ -441,7 +464,8 @@ impl RecordPanel {
             // Red: these changes are not saved yet.
             let text = if self.id.is_some() { "Save changes" } else { "Add record" };
             if button(ui, icon::CHECK, text, Look::Danger).clicked() {
-                match save(db, schema, self.id, &draft, &self.start, &self.files) {
+                let seen = self.seen.as_ref().unwrap_or(snapshot.catalog());
+                match save(db, seen, schema, self.id, &draft, &self.start, &self.files) {
                     Ok(Saved::Done(id)) => {
                         let message = format!("Saved record {id} in {}", schema.name);
                         answer.actions.push(Action::Changed(message));
