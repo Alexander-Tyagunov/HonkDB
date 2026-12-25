@@ -7,7 +7,7 @@ use std::time::Duration;
 use lobster_store::Direction;
 
 use super::rank::{Rank, question};
-use super::{Note, OWNER, WRITER, can_see, rank, topic_of};
+use super::{MAX_SPACE, Note, OWNER, WRITER, can_see, check_text, rank, topic_of};
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::Deadline;
@@ -105,6 +105,7 @@ impl Snapshot {
         // A note has its space without the blanks around it.
         let space = wanted.space.as_deref().map(str::trim);
         let end = Deadline::within(wanted.timeout);
+        space.map(|space| check_text("space", space, MAX_SPACE)).transpose()?;
         let now = Timestamp::now();
         let mut own = Rank::new(words.clone());
         let mut others = Rank::new(words);

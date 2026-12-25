@@ -39,6 +39,8 @@ An agent has the tools `remember`, `recall` and `forget` of [the MCP server](mcp
 | `by`, `role` | the name of the token and its role. The engine writes them, and nobody can choose them |
 | `version`, `created`, `updated` | the engine writes these too |
 
+Leave out a part that a note does not have. An empty one is an error, because a program that lost the name of its user must not save a note for everybody.
+
 ## Replace a note
 
 The same `topic`, `about` and `space` are the same note. So the memory has one answer to one question, and not five that contradict each other.

@@ -619,6 +619,7 @@ which can be in one list with others and in a dry run:
 ```
 
 - `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until` and `replaces` are optional. `until` is a date or a timestamp.
+  An empty or blank text in one of them is `400 invalid_value`. Leave it out, or send `null`.
 - `notes` has one item for each `remember`, in their order, and is missing without one. `changed` is `false` when the same note was there. In a dry run, the `id` of a
   new note is `null`.
 - `forget` needs `id` and `version`, the version that the client read. With another one now, the error is `409 record_changed`, so nobody deletes a newer text by accident.
@@ -648,7 +649,7 @@ which can be in one list with others and in a dry run:
 ```
 
 - `text` is the question, up to 4,000 bytes. `topic` finds only the note with this topic, `about` only notes about this collection, and `"pinned": true` only pinned ones. `space` adds the notes of
-  this space to those without one.
+  this space to those without one, and an empty one is `400 invalid_value`.
 - `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
 - `also`, `about`, `space`, `source`, `pinned` and `until` are missing in a note that does not have them.
 - `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with a role of the database, and `"from_others": true` in the request adds

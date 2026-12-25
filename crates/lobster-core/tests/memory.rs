@@ -347,6 +347,18 @@ fn an_answer_has_limits() {
     for bad in [note("", "x"), note("x", " "), note("x", &"y".repeat(4001)), note("x", "a\u{7}")] {
         assert_eq!(code(AGENT.remember(db, bad)), ErrorCode::InvalidValue);
     }
+    // A program that lost the name of its user must not save a note for everybody.
+    for empty in ["", " "].map(|text| Some(text.to_owned())) {
+        for bad in [
+            NewNote { space: empty.clone(), ..note("x", "y") },
+            NewNote { also: empty.clone(), ..note("x", "y") },
+            NewNote { source: empty.clone(), ..note("x", "y") },
+        ] {
+            assert_eq!(code(AGENT.remember(db, bad)), ErrorCode::InvalidValue);
+        }
+        let bad = Recall { space: empty, ..ask("tea") };
+        assert_eq!(code(db.read().unwrap().recall(&bad)), ErrorCode::InvalidValue);
+    }
     let secret = format!("the token is lob_{}", "a1".repeat(20));
     assert_eq!(code(AGENT.remember(db, note("token", &secret))), ErrorCode::InvalidValue);
 }

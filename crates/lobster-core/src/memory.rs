@@ -499,7 +499,8 @@ impl Writer<'_> {
         check_visible("space", new.space.as_deref().unwrap_or_default())?;
         check_text("text", &new.text, MAX_TEXT)?;
         let optional = |name, text: &Option<String>, max| -> Result<Option<String>> {
-            let text = text.as_deref().map(str::trim).filter(|text| !text.is_empty());
+            // An empty one is a mistake of the client. Without its space, a note is for everybody.
+            let text = text.as_deref().map(str::trim);
             text.map(|text| check_text(name, text, max)).transpose()?;
             Ok(text.map(str::to_owned))
         };
