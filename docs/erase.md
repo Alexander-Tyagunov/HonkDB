@@ -21,7 +21,8 @@ The examples use these names, and the record is number 7 of `customers`:
 When a database is encrypted, each command also needs its `--key-file` or `--password-file`.
 
 Some steps say what a trial covered. This trial ran with an earlier build of 0.2.0. Nobody has tried in a trial to add a
-field, to use `lobster schema apply`, or to look at the accounts of the web app.
+field, to compare the numbers in `json` fields, to use `lobster schema apply`, or to look at the accounts of the web
+app.
 
 ## 1. Stop all writes
 
@@ -189,6 +190,41 @@ Each record keeps its id, so links stay correct. For this, the export must have 
   Export the collection again to another file without this record, for example with `where id != 7 and id != 12`. Write
   down its id. The newer data of this record is then only in the damaged file and in the first export, and step 11
   deletes both.
+
+**Compare the numbers in `json` fields.** An import can round a number with many digits in such a field, and gives no
+message. An export with `--step` can do this too. So keep the exports, and after the import, export each `json` field
+from both databases without `--step`. In both commands, leave out the erased record and the parts that the first one
+cannot read, as in step 2:
+
+```bash
+lobster export shop.lobster 'notes | select id, data | sort id' --output notes-old.jsonl
+```
+
+```bash
+lobster export restored.lobster 'notes | select id, data | sort id' --output notes-new.jsonl
+```
+
+```bash
+diff notes-old.jsonl notes-new.jsonl
+```
+
+`1.50` and `1.5` are the same value. If another number is different, write the complete value of the field again, with
+the digits from `notes-old.jsonl`. Save the change in a file, for example `notes.json`:
+
+```json
+{"changes": [{"op": "update", "collection": "notes", "id": "12", "record": {"data": {"size": 0.12345678901234567890}}}]}
+```
+
+```bash
+lobster schema apply restored.lobster --file notes.json
+```
+
+This command keeps all digits. The tool `write` does too, but an agent can make a mistake when it copies a number. Both
+refuse a number with more than 1,000 digits, or with an exponent outside -400 to 400. The import rounds such a number
+too. To keep its digits, write it as a text, in quotes.
+
+Export the new database again to another file, and compare again. **Do not delete the damaged file while a number is
+different,** unless you accept this. In step 11, also delete the files of this comparison and `notes.json`.
 
 Then put each saved file back, before the triggers run again. The database uses the name on the disk. Add `--name` when
 the file had another one:
