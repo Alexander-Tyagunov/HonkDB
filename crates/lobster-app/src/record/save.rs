@@ -92,20 +92,29 @@ pub(super) fn save(
     Ok(Saved::Done(id))
 }
 
+/// Deletes the record when it still has the values that the user saw. Returns `false` when it has others.
 pub(super) fn delete(
     db: &Database,
     collection: &str,
     id: u64,
+    seen: &[Value<'static>],
     is_purge: bool,
-) -> lobster_core::Result<()> {
+) -> lobster_core::Result<bool> {
     let mut writer = db.write()?;
+    if let Some(record) = writer.full_record(collection, id)? {
+        let now = record.iter().take(seen.len()).map(|(_, value)| value);
+        if !now.eq(seen) {
+            return Ok(false);
+        }
+    }
     writer.sign(history::BY, None);
     if is_purge {
         writer.purge(collection, id)?;
     } else {
         writer.delete(collection, id)?;
     }
-    writer.commit()
+    writer.commit()?;
+    Ok(true)
 }
 
 /// The dialog asked before it gave the name of a file that exists. That file stays until all of the

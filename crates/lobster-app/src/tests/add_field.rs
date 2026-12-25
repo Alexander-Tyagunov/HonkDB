@@ -94,6 +94,12 @@ fn a_role_that_is_new_since_the_summary_needs_another_yes() {
     // The yes was for other roles.
     shop.click("Add field");
     assert!(!shop.has_field("tier"));
+    // The same names with a wider rule are other roles too.
+    shop.click(YES);
+    shop.set_roles(&[("support", "read customers"), ("partner", "read customers, orders")]);
+    shop.click("Add field");
+    assert!(shop.has("nothing is saved"));
+    assert!(!shop.has_field("tier"));
     shop.click(YES);
     shop.click("Add field");
     assert!(shop.has_field("tier"));

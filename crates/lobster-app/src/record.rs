@@ -37,7 +37,8 @@ pub struct RecordPanel {
     files: HashMap<usize, Option<File>>,
     /// The file that the user wants to save on the disk.
     wanted: Option<File>,
-    asks_delete: bool,
+    /// The values that the user saw at the click on "Delete", until the answer.
+    asks_delete: Option<Vec<Value<'static>>>,
     error: Option<String>,
     /// The change that could not be taken back, and why.
     undo_error: Option<(u64, String)>,
@@ -61,7 +62,7 @@ impl RecordPanel {
             changed: Vec::new(),
             files: HashMap::new(),
             wanted: None,
-            asks_delete: false,
+            asks_delete: None,
             error: None,
             undo_error: None,
         }
@@ -320,7 +321,7 @@ impl RecordPanel {
         let has_history = snapshot.catalog().history.is_some();
         ui.add_space(18.0);
         ui.horizontal(|ui| {
-            if self.asks_delete {
+            if self.asks_delete.is_some() {
                 ui.label(if has_history {
                     "Delete this record? You can take it back in the history."
                 } else {
@@ -330,29 +331,33 @@ impl RecordPanel {
                 if button(ui, icon::PENCIL_SIMPLE, "Edit", Look::Quiet).clicked() {
                     self.edit(values, grid::zone(snapshot));
                 }
-                self.asks_delete = button(ui, icon::TRASH, "Delete", Look::Ghost).clicked();
+                if button(ui, icon::TRASH, "Delete", Look::Ghost).clicked() {
+                    self.asks_delete =
+                        Some(values.iter().cloned().map(Value::into_owned).collect());
+                }
             }
         });
-        if self.asks_delete {
+        if let Some(seen) = self.asks_delete.take() {
             ui.horizontal(|ui| {
                 let is_delete = button(ui, icon::TRASH, "Delete record", Look::Danger).clicked();
                 let is_purge = has_history
                     && button(ui, "", "Delete for ever", Look::Ghost)
                         .on_hover_text("Also removes its history. No one can take this back.")
                         .clicked();
+                let is_kept = button(ui, "", "Keep it", Look::Quiet).clicked();
                 if is_delete || is_purge {
-                    self.asks_delete = false;
-                    match delete(db, &self.collection, id, is_purge) {
-                        Ok(()) => {
+                    match delete(db, &self.collection, id, &seen, is_purge) {
+                        Ok(true) => {
                             answer.close = true;
                             let message = format!("Deleted record {id} from {}", self.collection);
                             answer.actions.push(Action::Changed(message));
                         }
+                        Ok(false) => self.error = Some(NOT_DELETED.into()),
                         Err(error) => self.error = Some(error.to_string()),
                     }
                 }
-                if button(ui, "", "Keep it", Look::Quiet).clicked() {
-                    self.asks_delete = false;
+                if !(is_delete || is_purge || is_kept) {
+                    self.asks_delete = Some(seen);
                 }
             });
         }
@@ -518,3 +523,5 @@ const CHANGED: &str = "Nothing was saved: this record changed while you edited i
     each field that changed. Save again to replace it with your edits, or discard them.";
 const NEW_VALUE: &str = "Changed while you edited. This is the new value.";
 const GONE: &str = "Nothing was saved: this record was deleted while you edited it.";
+const NOT_DELETED: &str = "Nothing was deleted: this record changed after you selected Delete. Look at \
+    the new values first.";

@@ -203,3 +203,26 @@ fn a_field_that_is_added_during_an_edit_comes_into_the_form() {
         "bills | where name = \"Bo\" and level = \"new\" and state = \"open\" | agg count()";
     assert_eq!(shop.value(query), "1");
 }
+
+#[test]
+fn a_record_that_changed_after_the_question_is_not_deleted() {
+    for button in ["Delete record", "Delete for ever"] {
+        let mut shop = Shop::new("delete-changed");
+        let db = shop.ui.state_mut().workspace().database().clone();
+        // Nothing links to an item.
+        shop.show("items", 1);
+        shop.click("Delete");
+        db.change_alone(|w| {
+            let items = w.catalog().collection("items")?;
+            let quantity = items.field("quantity").unwrap();
+            w.update("items", 1, &[(quantity, Value::Int(77))])
+        })
+        .unwrap();
+        shop.click(button);
+        assert!(shop.has("Nothing was deleted: this record changed"));
+        assert_eq!(shop.value("items | where id = 1 | select quantity"), "77");
+        shop.click("Delete");
+        shop.click(button);
+        assert_eq!(shop.value("items | where id = 1 | agg n = count()"), "0");
+    }
+}

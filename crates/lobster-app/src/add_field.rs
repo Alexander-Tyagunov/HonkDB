@@ -7,8 +7,8 @@
 use eframe::egui::{Key, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
-    AddedFields, Catalog, Database, Error, ErrorCode, Field, InputError, Result, Rules, Snapshot,
-    Writer,
+    AddedFields, Catalog, Database, Error, ErrorCode, Field, InputError, Result, Role, Rules,
+    Snapshot, Writer,
 };
 
 use crate::app::Action;
@@ -54,6 +54,8 @@ struct Summary {
     /// The names of the roles that can read and write the collection.
     readers: Vec<String>,
     writers: Vec<String>,
+    /// The same roles with their rules. Another rule needs another yes, also when no name changes.
+    roles: Vec<Role>,
 }
 
 enum Outcome {
@@ -73,7 +75,10 @@ impl Plan {
         let fill = value.into_iter().collect();
         let added = writer.add_fields(&self.collection, vec![self.field.clone()], &fill)?;
         let (readers, writers) = writer.catalog().roles_of(&self.collection)?;
-        Ok(Summary { plan: self.clone(), records, added, readers, writers })
+        // Who can write a record can also read it, so the readers are all of them.
+        let mut roles = writer.catalog().roles.clone();
+        roles.retain(|role| readers.contains(&role.name));
+        Ok(Summary { plan: self.clone(), records, added, readers, writers, roles })
     }
 
     fn try_it(&self, db: &Database) -> Result<Summary> {
