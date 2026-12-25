@@ -103,7 +103,11 @@ impl<'s> Writer<'s> {
                 exact.map_err(|error| error.context(format!("field '{}'", field.name)))?;
             }
         }
-        self.catalog.add(name, fields)?;
+        // The patterns in the default values need time to build.
+        let mut catalog = std::mem::take(&mut self.catalog);
+        let added = self.in_time(|_| Ok(catalog.add(name, fields)?));
+        self.catalog = catalog;
+        added?;
         self.change_schema();
         self.use_rules(self.catalog.collections.len() - 1)
     }

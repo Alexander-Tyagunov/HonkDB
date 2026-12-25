@@ -431,6 +431,22 @@ fn a_role_hides_a_record_that_nobody_can_test() {
     }
 }
 
+/// The patterns in the default values of new collections count too.
+#[test]
+fn new_collections_have_a_time_for_their_patterns() {
+    let test = TestDb::new("slow-defaults");
+    let mut writer = test.db.write().unwrap();
+    writer.limit_rules(Duration::from_millis(1));
+    let default = format!("text matches '{SLOW}'");
+    let result = (0..500).try_for_each(|i| {
+        let fits = Field::new("fits", Type::Bool).default_expression(&default);
+        writer.create_collection(&format!("c{i}"), vec![Field::new("text", Type::String), fits])
+    });
+    assert!(is_timeout(&result.unwrap_err()));
+    drop(writer);
+    assert!(test.db.read().unwrap().catalog().collections.is_empty());
+}
+
 fn is_timeout(error: &Error) -> bool {
     matches!(error, Error::Input(error) if error.code == ErrorCode::QueryTimeout)
 }
