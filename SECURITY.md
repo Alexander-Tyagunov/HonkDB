@@ -64,8 +64,8 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - An error has the values of a request or a record only when the client asks for them with a header.
   It never has file names. The name of an uploaded file is not in an address, where a proxy logs it. The log has no token, query or value.
 - A write with an `Idempotency-Key` runs once. The key belongs to one token, and nothing tells another token that it exists. Before the
-  server repeats an answer, it checks the token and its right to each collection again, and a client with a role gets no id of a
-  record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
+  server repeats an answer, it checks the token and its right to each collection again, by the number of the collection and not by its
+  name. Without the right, or without its role, the client learns only that the write is saved. A client with a role gets no id of a record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
   HMAC-SHA256 of the request with the key as its secret. This holds only for a random key: somebody with the file can test guesses of a key such as a number.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
 
@@ -254,10 +254,37 @@ that does not exist can do nothing. Hidden records do not come into a result, a 
 a file, a dry run or an error text, and the client cannot read the history, the plan of a query or
 the triggers. The answer to its write has no number of the change and does not name a trigger.
 
+A role whose rule does not work with the schema permits nothing. It never counts as no role, or as a role without a condition. Each request of its
+clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `lobster token add` makes no token for a
+role that does not work when it can open the file. When it cannot, or when the role is not there, it says so. The other clients work. The owner sees the
+role and the reason in the log, in `lobster check` and in `lobster describe`, and can correct or remove it.
+
+Until then, only the owner can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another client gets one error for
+all names, so it cannot make the role work again and cannot find out which name the rule needs. When a change by the owner makes the role work
+again, the dry run names the role. A new field that does this needs a clear yes of the owner in `/v1/write`, in the commands and in the app. The question names the role
+and what it can read and write. **Limit:** only a new field, an import, and the commands that rename a field or a collection ask. Each other change by the owner, such as a new collection, a computed field, or a rename over the API, doesn't ask. Its dry run in `/v1/write` names the role. The desktop app doesn't name it.
+
+The server looks at the role before it reads the body of a request. For a write with an `Idempotency-Key`, it reads the body only for its hash, so
+that a client can learn that its write is saved. It does so for a role that is gone and for one that does not work.
+
+Only the owner sees the roles and their rules in `describe`, over HTTP and in the MCP server. A client without a role of the database sees the
+triggers and the scheduled actions there. A client with one does not.
+
+Only the owner can change a computed field, a list of choices, a currency or the time zone when a role uses it in a condition, because the role can then show other
+records. The dry run of the owner lists these roles. Another client gets an error without the name of the role.
+
 A role permits a collection with all its fields, also the ones that somebody adds later. So a new field needs a clear yes when a
 role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. Put values that a role
 must not see in their own collection. A client without the role `admin` that adds a field does not learn the names of the roles or of a saved
 rule that stops it, only that there is one.
+
+A [rename](docs/fields.md#rename-a-field-or-a-collection) gives no role another right. The server compares what each role means before and after
+the change, with collections by their number and fields by their place, and saves nothing when something is different. A new
+collection with the old name of another one does not belong to the roles of the old one. Only the owner can do a rename that changes the text of a role, a trigger
+or a scheduled action, and only the owner can permit a second use of an old name. The web app never permits one. The name of a computed field that somebody
+removed is an old name too. Others learn only that a name was used before, and not when or for what: only the owner sees the renames in the history. A file
+keeps 1,000 old names, and 100 for the fields of one collection. The last 100 of the file and the last 10 of a collection are for the owner, so another
+client cannot use up all of them. Old names stay in the file and in its history for good, so do not use the name of a person as a name of a field.
 
 A client with a role can still learn this:
 

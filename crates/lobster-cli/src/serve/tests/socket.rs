@@ -162,3 +162,23 @@ async fn only_an_old_socket_is_replaced() {
     assert!(refused(&run).await.contains("cannot open"));
     assert_eq!(fs::read_to_string(dir.join("target")).unwrap(), "mine");
 }
+
+/// The copy is what a program has that the process starts at this moment. It must not keep the lock
+/// when the socket is gone. The socket itself is the only owner of the lock, and must keep it.
+#[tokio::test]
+async fn only_the_socket_keeps_the_lock_of_the_folder() {
+    let dir = new_dir();
+    let run = dir.join("run");
+    let first = Socket::new(&run).await.unwrap();
+    let copy = first.copy_of_lock().unwrap();
+    drop(first);
+    let second = Socket::new(&run).await.unwrap();
+    // The end of the old copy does not take the lock from the new server.
+    drop(copy);
+    assert!(refused(&run).await.contains("another server uses"));
+    // The end of a copy does not take it either.
+    drop(second.copy_of_lock().unwrap());
+    assert!(refused(&run).await.contains("another server uses"));
+    drop(second);
+    drop(Socket::new(&run).await.unwrap());
+}

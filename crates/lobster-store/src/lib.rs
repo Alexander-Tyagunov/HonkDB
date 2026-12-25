@@ -47,6 +47,9 @@ mod range;
 mod rebuild;
 mod snapshot;
 mod store;
+#[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
 mod txn;
 
 pub use check::CheckReport;

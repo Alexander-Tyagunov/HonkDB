@@ -7,7 +7,7 @@ use eframe::egui::{
     TextEdit, Ui, UiBuilder,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Collection, ID, Type};
+use lobster_core::{Catalog, Collection, Field, ID, Type};
 use lobster_import::{
     DateOrder, Link, NewField, Otherwise, Plan, Source, Step, Tab, TabRecipe, Target, cell_text,
     column_name,
@@ -72,6 +72,8 @@ struct Preview {
     types: Vec<Type>,
     /// The fields that the import adds to a collection that exists.
     new_fields: Vec<NewField>,
+    /// The same fields, or all fields of a collection that the import creates.
+    adds: Vec<Field>,
     /// The table has all rows of the file.
     is_complete: bool,
 }
@@ -126,6 +128,12 @@ impl TabView {
     /// The yes of the person to the new fields.
     pub fn consent(&self) -> Consent {
         self.consent.clone()
+    }
+
+    /// This schema with the fields that the first rows of this tab add.
+    pub fn after(&self, catalog: &Catalog) -> Catalog {
+        let adds = self.preview.as_ref().map_or(&[][..], |preview| &preview.adds);
+        catalog.with_fields(&self.recipe.into, adds)
     }
 
     /// Asks about the fields that all rows give. The preview knows only the first rows.
@@ -348,7 +356,8 @@ impl Preview {
         };
         let types = plan.targets.iter().zip(&table.names).map(ty).collect();
         let new_fields = recipe.fields_to_add(&table, catalog);
-        Ok(Self { table, plan, types, new_fields, is_complete })
+        let adds = recipe.adds(&table, catalog);
+        Ok(Self { table, plan, types, new_fields, adds, is_complete })
     }
 
     /// The first values of a column.

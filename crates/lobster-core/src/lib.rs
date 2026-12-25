@@ -46,7 +46,9 @@ mod money;
 mod numbers;
 mod query;
 mod record;
+mod rename;
 mod repair;
+mod retired;
 mod role_guard;
 mod roles;
 mod rules;
@@ -90,8 +92,10 @@ pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
     write_columns,
 };
+pub use rename::Renamed;
 pub use repair::Refused;
-pub use roles::{Access, Role};
+pub use retired::Retired;
+pub use roles::{Access, BrokenRole, Role, RoleChange};
 pub use rules::Rules;
 pub use schedules::{Schedule, ScheduleRun, ScheduleState};
 pub use time::{Date, Timestamp};

@@ -207,8 +207,12 @@ pub struct From {
 fn allowed(body: &[u8]) -> Step<Json> {
     let changes = object(body)?;
     let list = changes.get("changes").and_then(Json::as_array).ok_or_else(not_valid)?;
-    let op = |change: &Json| change.get("op").and_then(Json::as_str).map(str::to_owned);
-    if !list.iter().all(|change| op(change).is_some_and(|op| CHANGES.contains(&op.as_str()))) {
+    let is_allowed = |change: &Json| {
+        let op = change.get("op").and_then(Json::as_str);
+        // Only the owner can use an old name again, and only with the command or the API.
+        op.is_some_and(|op| CHANGES.contains(&op)) && change.get("reuse_names").is_none()
+    };
+    if !list.iter().all(is_allowed) {
         let message = "The web app cannot make this change. Use the lobster command.";
         return Err(Reply::error(StatusCode::FORBIDDEN, message));
     }

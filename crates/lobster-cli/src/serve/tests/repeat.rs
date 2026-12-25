@@ -169,15 +169,16 @@ async fn a_client_with_fewer_rights_gets_no_old_answer() {
     for rule in ["read orders", "read items"] {
         let roles = orders(rule);
         assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &roles).await.0, 200);
+        // The client learns that its write is saved, but gets nothing of the answer.
         let old = write(&server, &secret, KEY, "/v1/write", &body).await;
-        assert!(old.status >= 400 && !old.is_replay, "{rule}: {}", old.body);
-        // It is the error of a new write, so it does not tell that the key exists. That is also
-        // true for another request with the same key.
+        assert!(old.status == 409 && !old.is_replay, "{rule}: {}", old.body);
+        assert!(old.body.contains("saved_answer_unavailable"), "{rule}: {}", old.body);
+        assert!(!old.body.contains("orders") && !old.body.contains("inserted"), "{}", old.body);
+        let other = write(&server, &secret, KEY, "/v1/write", &body.replace("anna", "bob")).await;
+        assert!(other.status == 409 && other.body.contains("key_reused"), "{}", other.body);
+        // A new write has the usual error.
         let fresh = write(&server, &secret, new, "/v1/write", &body).await;
-        assert_eq!((old.status, &old.body), (fresh.status, &fresh.body), "{rule}");
-        let changed = body.replace("anna", "bob");
-        let other = write(&server, &secret, KEY, "/v1/write", &changed).await;
-        assert_eq!((other.status, &other.body), (fresh.status, &fresh.body), "{rule}");
+        assert!(fresh.status >= 400 && !fresh.body.contains("saved_answer"), "{}", fresh.body);
     }
     // A client that cannot read the record any more does not get its id. It is the same when the
     // record is gone.
@@ -218,6 +219,77 @@ async fn a_repeated_comparison_does_not_look_at_the_record() {
     let delete = json!({ "changes": [{ "op": "delete", "collection": "items", "id": "1" }] });
     assert_eq!(server.send(Role::Write, "POST", "/v1/write", &delete.to_string()).await.0, 200);
     assert!(write(&server, secret, KEY, "/v1/write", &body).await.is_replay);
+    server.stop().await;
+}
+
+/// A repeated write has the old names. The answer belongs to the collection and not to its name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeat_after_a_rename_gets_its_answer() {
+    let server = Server::start().await;
+    let secret = add_orders(&server).await;
+    let insert = json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } });
+    let body = json!({ "changes": [insert] }).to_string();
+    let load = format!("{{}}\n{insert}\n");
+    let keys = [KEY, "Zm9yIGEgdGVzdCBvbmx5X2w"];
+    assert_eq!(write(&server, &secret, keys[0], "/v1/write", &body).await.status, 200);
+    assert_eq!(write(&server, &secret, keys[1], "/v1/load", &load).await.status, 200);
+    let both = async || {
+        let one = write(&server, &secret, keys[0], "/v1/write", &body).await;
+        (one, write(&server, &secret, keys[1], "/v1/load", &load).await)
+    };
+    let admin = async |changes: Json| {
+        let body = json!({ "changes": changes }).to_string();
+        let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+        assert_eq!(status, 200, "{body}");
+    };
+    admin(json!([
+        { "op": "rename_collection", "collection": "orders", "to": "bills" },
+        { "op": "rename_field", "collection": "bills", "field": "owner", "to": "person" },
+    ]))
+    .await;
+    let (one, two) = both().await;
+    assert!(one.is_replay && one.body.contains(r#""inserted_ids":["1"]"#), "{}", one.body);
+    assert!(two.is_replay && two.body.contains(r#""inserted":1"#), "{}", two.body);
+
+    // Another collection with the old name changes nothing.
+    admin(json!([{ "op": "create_collection", "collection": "orders",
+        "fields": [{ "name": "a", "type": "int" }], "reuse_names": ["orders"] }]))
+    .await;
+    let (one, two) = both().await;
+    assert!(one.is_replay && two.is_replay, "{} {}", one.body, two.body);
+    let rule = "write orders; read bills";
+    admin(json!([{ "op": "set_roles", "roles": [{ "name": "own", "rule": rule }] }])).await;
+    let (one, two) = both().await;
+    for answer in [one, two] {
+        assert_eq!(answer.status, 409, "{}", answer.body);
+        assert!(answer.body.contains("saved_answer_unavailable"), "{}", answer.body);
+    }
+    server.stop().await;
+}
+
+/// The client learns that its write is saved, or it would send the write again with another key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeat_after_the_role_is_gone_tells_that_the_write_is_saved() {
+    let server = Server::start().await;
+    let secret = add_orders(&server).await;
+    let insert = json!({ "op": "insert", "collection": "orders", "record": { "owner": "anna" } });
+    let requests = [
+        (KEY, "/v1/write", json!({ "changes": [insert] }).to_string()),
+        ("Zm9yIGEgdGVzdCBvbmx5X2w", "/v1/load", format!("{{}}\n{insert}\n")),
+    ];
+    for (key, path, body) in &requests {
+        assert_eq!(write(&server, &secret, key, path, body).await.status, 200);
+    }
+    let none = json!({ "changes": [{ "op": "set_roles", "roles": [] }] }).to_string();
+    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &none).await.0, 200);
+    for (key, path, body) in &requests {
+        let old = write(&server, &secret, key, path, body).await;
+        assert!(old.status == 409 && !old.is_replay, "{path}: {}", old.body);
+        assert!(old.body.contains("saved_answer_unavailable"), "{path}: {}", old.body);
+        let fresh = write(&server, &secret, "bmV3LWtleS1mb3ItYS10ZXN0", path, body).await;
+        let text = "the role of this client does not work";
+        assert!(fresh.status == 403 && fresh.body.contains(text), "{}", fresh.body);
+    }
     server.stop().await;
 }
 

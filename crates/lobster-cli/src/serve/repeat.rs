@@ -65,15 +65,38 @@ impl Key {
 
     /// Adds the request to the key. No other header changes what a write does.
     pub fn of(self, route: Route, body: &[u8]) -> RequestKey {
-        let Self { client, key, secret } = self;
-        let mut context = hmac::Context::with_key(&secret);
+        let mut hashing = self.start(route);
+        hashing.add(body);
+        hashing.end()
+    }
+
+    /// The same as [`Key::of`] for a body that arrives in parts.
+    pub fn start(&self, route: Route) -> Hashing {
+        let mut context = hmac::Context::with_key(&self.secret);
         // An address has no zero byte.
-        for part in [route.rules().0.as_bytes(), &[0], body] {
+        for part in [route.rules().0.as_bytes(), &[0]] {
             context.update(part);
         }
+        Hashing { client: self.client, key: self.key, context }
+    }
+}
+
+/// A key while the body of its request arrives.
+pub struct Hashing {
+    client: [u8; 16],
+    key: [u8; 16],
+    context: hmac::Context,
+}
+
+impl Hashing {
+    pub fn add(&mut self, part: &[u8]) {
+        self.context.update(part);
+    }
+
+    pub fn end(self) -> RequestKey {
         let mut request = [0; 32];
-        request.copy_from_slice(context.sign().as_ref());
-        RequestKey { client, key, request }
+        request.copy_from_slice(self.context.sign().as_ref());
+        RequestKey { client: self.client, key: self.key, request }
     }
 }
 
@@ -177,6 +200,13 @@ mod tests {
         assert!(one.client != two.client && one.key == two.key);
         assert_ne!(one.request, of(&text, "12", Route::Write, b"{} ").request);
         assert_ne!(one.request, of(&text, "12", Route::Load, b"{}").request);
+        // The parts of a body give the same key as the whole body.
+        for parts in [&[&b"{"[..], b"}"][..], &[b"", b"{}", b""]] {
+            let mut hashing =
+                read(&[&text], Route::Write, &token("12")).unwrap().unwrap().start(Route::Write);
+            parts.iter().for_each(|part| hashing.add(part));
+            assert_eq!(one, hashing.end());
+        }
         // Without the key, nobody can compute the hash of a request that they guess.
         let other = of(&"b".repeat(22), "12", Route::Write, b"{}");
         assert!(one.key != other.key && one.request != other.request);

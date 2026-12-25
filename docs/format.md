@@ -55,6 +55,7 @@ would lose the last commit.
 | `roles` | which records a client can read and write |
 | `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
+| `changed_schema` | the old names of fields and collections, see [old names](#old-names) |
 
 ## Versions
 
@@ -229,7 +230,7 @@ microseconds.
 
 `roles` of the schema is a list with a `name` and a `rule`, such as
 `read products; write orders where owner = me()`. It needs the feature `roles`, because an older program
-would show all records. A file with a rule that is not valid does not open.
+would show all records. A file with a rule that is not valid opens, and the clients of this role can do nothing.
 
 A saved rule or expression can have a number with an exponent, such as `1.5e-7`. It needs the feature
 `query_exponents`, because LobsterDB 0.1.0 cannot read it. The feature stays when the rule is gone.
@@ -241,6 +242,30 @@ another zone does not change the records. A program that does not know the name 
 The type of a choice field has its list: `choice [draft, "a, b", paid#7]`. A name with one of `, " [ ] #`
 is a JSON string. The number after `#` is the number of the choice; without it, the number is the
 position in the list, from 1. A choice keeps its number when its name or its position changes.
+
+### Old names
+
+The first rename of a field or a collection, or the first removal of a computed field, sets the feature `changed_schema`, which stays for good. It is a
+required one, so **an older program cannot open the file afterwards**. From then on, the schema has the list `retired` with the old names of collections, and
+each collection has a list `retired` with the old names of its fields. A list can be empty. An entry has these members:
+
+| Member | |
+|---|---|
+| `name` | the old name. It is only one time in a list |
+| `to` | the name of the same field or collection today. A later rename changes it. It is missing when the field is gone, or when two of them had the old name |
+| `at` | the time when the name went out of use, in microseconds from 1970-01-01 |
+
+A rename back to an old name removes the entry with this name, because the name is in use again. A name without `to` belongs to nothing any more, so
+only the owner can permit it again. A collection has at most 100 entries, and a file 1,000 in total. A missing list in a file with the feature is damage, and so
+is a list in a file without it.
+
+`lobster repair --remove` keeps the lists, and adds the names of the computed fields that it removes. In a file without the feature, the first of these names sets
+it, so an older program cannot open the repaired file. The copy `.before-repair` stays as it was. When a list is full, the repair still removes the
+field. It then tells that the name is not in the list, so that nobody gives the name to another field.
+
+A role whose rule does not fit the schema is not damage: the file opens, and the clients of this role can do nothing.
+
+A rename changes only the schema: the types of links, the unique groups and the texts of the rules. Records, indexes and trees have positions and numbers.
 
 ### Records
 
@@ -268,7 +293,8 @@ The history needs the feature `history`, and the schema has `history` with the n
 change is all that one caller does in one transaction. The numbers of the changes have no gaps, and
 the time never goes back. All numbers in the keys are big-endian u64.
 
-A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `records` and `schema`.
+A log line has `at` (microseconds from 1970-01-01), `by`, `reason`, `undoes`, `records`, `schema` and `renamed`, a list of texts
+such as `renamed customers.phone to customers.mobile`. A member without a value is missing.
 `history/<collection>` has one entry for each record that a change touched. The first byte is:
 
 | Byte | Rest |
@@ -295,6 +321,11 @@ and no key. The time is a big-endian u64, in microseconds from 1970-01-01.
 The answer is JSON after the first 40 bytes of the value: the new ids, the counts, the number of the change, and if the server
 added values. It has no value of a record. The ids are runs of the number of the collection in the catalog, the first id and the count. A purge
 of a record puts 0 in the place of its id.
+
+In a file with the feature `changed_schema`, the answer also has `collections`: the numbers of the collections whose records the client changed, each one
+time and in their order. So the rights for a repeated answer do not depend on a name. An answer from before the first rename does not have it, and a
+program then finds the collection through the old names. When two collections had the name, it gives no answer to a client with a role. The member in a file
+without the feature is damage.
 
 An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
 one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the

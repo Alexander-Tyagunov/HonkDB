@@ -8,12 +8,8 @@ use std::path::Path;
 use super::*;
 use crate::freelist::Freelist;
 use crate::meta::FIRST_DATA_PAGE;
+use crate::test_dir::TestDir;
 use crate::{Direction, Feature, Store, WriteTxn};
-
-#[path = "../../../test_dir.rs"]
-mod test_dir;
-
-use test_dir::TestDir;
 
 /// It is in each value and key that a test removes, and in nothing else.
 const MARK: &[u8] = b"<mark of a test>";
