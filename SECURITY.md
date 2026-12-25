@@ -333,6 +333,8 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - **A frame that cannot read asks the database less and less.** After a failure it pauses for 5 seconds, and after each
   further one two times as long, up to 5 minutes. Only a result or a new publishing makes the pause short again. A reader
   who loads the page again and again, or leaves during a reading, changes nothing.
+- **At most two frames read the database at one time.** The others wait in a row, each with one place, also when it has many
+  readers. A reader who leaves gives up the place. The short checks of the tokens do not wait.
 
 ### What live frames do not protect
 

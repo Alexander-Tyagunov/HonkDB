@@ -221,6 +221,7 @@ a new start of the program.
 | Records in the 3D view of single records | 100,000 |
 | The numbers and names of one chart | 8 MiB |
 | The stored results of all frames together | 512 MiB |
+| Frames that read the database at one time | 2. The others wait in a row |
 | The pause of a frame after a failed reading | 5 seconds, then longer each time, up to 5 minutes |
 
 The log has a line when a frame is published, changed or stopped, when its key changes, and the number of new passes. It

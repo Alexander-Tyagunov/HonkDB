@@ -66,3 +66,40 @@ async fn a_reading_goes_on_without_its_reader() {
     // The first result has the number 1.
     until("the reading stopped", async || results.allows(&frame.id, &definition, 1).is_ok()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_frames_read_at_one_time_and_the_others_wait_in_a_row() {
+    let frames = Frames::start().await;
+    let mut list = Vec::new();
+    for name in ["stored", "first", "leaves", "last"] {
+        let frame = frames.publish(name, &prepared("Orders", &bars())).await;
+        let definition = frames.folder.live(&frame.id).unwrap().unwrap();
+        list.push((frame, definition));
+    }
+    frames.numbers(&list[0].0).await;
+    let results = &frames.app.results;
+    let ask = |i: usize| {
+        let (frame, definition) = &list[i];
+        Box::pin(results.get(&frame.id, definition))
+    };
+
+    // The test takes the places of two frames that read.
+    until("a place is not free", async || results.places.available_permits() == 2).await;
+    let mut held = Arc::clone(&results.places).acquire_many_owned(2).await.unwrap();
+    let (mut first, mut leaves, mut last) = (ask(1), ask(2), ask(3));
+    for request in [&mut first, &mut leaves, &mut last] {
+        assert!(waits(request).await);
+    }
+    // A stored result needs no place.
+    assert!(ask(0).await.is_ok());
+
+    drop(leaves);
+    // The free place is for the request that waits longest.
+    drop(held.split(1));
+    assert!(waits(&mut last).await);
+    assert!(first.await.is_ok());
+    // The other place is still taken, so the place of the first one goes to the last one.
+    assert!(last.await.is_ok());
+    drop(held);
+    assert!(ask(2).await.is_ok(), "a frame whose reader left can read later");
+}

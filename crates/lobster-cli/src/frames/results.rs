@@ -13,6 +13,7 @@
 //! - A change of the role or of the schema during a query: the version after the last query is not the
 //!   one from before the first, so there is no result. A change that is undone in between has the old
 //!   version again. It changes no number, see [`super::kept`].
+//! - Many frames without a result: two of them read at one time, and the others wait in a row.
 //! - A reader who leaves during a query: the query goes on. Its result is for the next reader, and its
 //!   failure starts a [`super::pause`] as each other one.
 
@@ -23,6 +24,7 @@ use std::time::Duration;
 
 use anyhow::anyhow;
 use serde_json::json;
+use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 
 use super::clock::{Clock, Moment};
 use super::definition::{Definition, Folder, Id};
@@ -37,7 +39,9 @@ use crate::web::memory::Memory;
 const CHECK: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 30_000 });
 /// Without a good check for this time, a result goes away.
 const LOST: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 60_000 });
-/// A request waits for the query of another one. After this time, it gets "busy".
+/// The frames that read at one time. Each reading can need much work of the database server.
+const READINGS: usize = 2;
+/// A request waits for the query of another one and for a place. After this time, it gets "busy".
 const TURN: Duration = Duration::from_secs(10);
 /// A result of a role that reads only some records does not get older than this. The version of the
 /// schema also changes with the condition of the role, and this limit does not depend on it.
@@ -143,6 +147,11 @@ pub enum Nothing {
     Old,
 }
 
+/// The numbers for a page, or why there are none.
+type Answer = Result<Found, Nothing>;
+/// The turn of a frame, and its place among all frames.
+type Turn = (OwnedMutexGuard<()>, OwnedSemaphorePermit);
+
 pub struct Results {
     folder: Folder,
     memory: Arc<Memory>,
@@ -150,13 +159,16 @@ pub struct Results {
     slots: Mutex<HashMap<Id, Arc<Slot>>>,
     /// The number of the last result.
     last: AtomicU64,
+    /// The places for readings. Who waits longest gets the next one.
+    pub(super) places: Arc<Semaphore>,
     pub(super) clock: Clock,
 }
 
 impl Results {
     pub fn new(folder: Folder, memory: Arc<Memory>, builds: Arc<Builds>) -> Self {
         let (slots, last, clock) = (Mutex::default(), AtomicU64::new(0), Clock::default());
-        Self { folder, memory, builds, slots, last, clock }
+        let places = Arc::new(Semaphore::new(READINGS));
+        Self { folder, memory, builds, slots, last, places, clock }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Id, Arc<Slot>>> {
@@ -168,17 +180,16 @@ impl Results {
     }
 
     /// The numbers of a frame.
-    pub async fn get(self: &Arc<Self>, id: &Id, definition: &Definition) -> Result<Found, Nothing> {
+    pub async fn get(self: &Arc<Self>, id: &Id, definition: &Definition) -> Answer {
         let slot = self.slot(id);
         if let Some(found) = self.now(&slot, definition) {
             return found;
         }
-        let turn = tokio::time::timeout(TURN, Arc::clone(&slot.turn).lock_owned()).await;
-        let turn = turn.map_err(|_| Nothing::Later)?;
-        // The request before this one can have done the work.
-        if let Some(found) = self.now(&slot, definition) {
-            return found;
-        }
+        let turn = tokio::time::timeout(TURN, self.wait(&slot, definition)).await;
+        let turn = match turn.map_err(|_| Nothing::Later)? {
+            Ok(turn) => turn,
+            Err(found) => return found,
+        };
         let (own, id, definition) = (Arc::clone(self), id.clone(), definition.clone());
         // The request ends when its reader leaves. The reading must go on, or nobody sees its failure.
         let reading = tokio::spawn(async move {
@@ -188,8 +199,29 @@ impl Results {
         reading.await.unwrap_or(Err(Nothing::Later))
     }
 
-    /// Reads new numbers and stores them. The caller has the turn of the frame.
-    async fn renew(&self, slot: &Slot, id: &Id, definition: &Definition) -> Result<Found, Nothing> {
+    /// Waits until this frame can read. Returns the answer without a query when there is one before.
+    ///
+    /// Only one request of each frame waits for a place, so a frame with many readers does not get more
+    /// places. A request that ends gives up its turn and its place in the row.
+    async fn wait(&self, slot: &Slot, definition: &Definition) -> Result<Turn, Answer> {
+        let turn = Arc::clone(&slot.turn).lock_owned().await;
+        // The request before this one can have done the work.
+        if let Some(found) = self.now(slot, definition) {
+            return Err(found);
+        }
+        let Ok(place) = Arc::clone(&self.places).acquire_owned().await else {
+            return Err(Err(Nothing::Later));
+        };
+        // A check of the token can end during the wait. Then the stored result is good again, or the
+        // frame has a pause.
+        match self.now(slot, definition) {
+            Some(found) => Err(found),
+            None => Ok((turn, place)),
+        }
+    }
+
+    /// Reads new numbers and stores them. The caller has the turn of the frame and a place.
+    async fn renew(&self, slot: &Slot, id: &Id, definition: &Definition) -> Answer {
         let (epoch, start) = (slot.lock().epoch, self.clock.now());
         let read = self.read(id, definition).await;
         let is_current = self.is_current(id, definition);
@@ -230,7 +262,7 @@ impl Results {
     }
 
     /// The answer without a query, or `None` when only a query can give one.
-    fn now(&self, slot: &Slot, definition: &Definition) -> Option<Result<Found, Nothing>> {
+    fn now(&self, slot: &Slot, definition: &Definition) -> Option<Answer> {
         let (state, now, version) = (slot.lock(), self.clock.now(), definition.version);
         let found = state.young(version, now).filter(|_| state.is_checked(version, now));
         found.map(Ok).or_else(|| state.pause.now(version, now).map(Err))
