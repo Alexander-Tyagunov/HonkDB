@@ -31,9 +31,10 @@ const DRAWINGS: usize = 4;
 const WAIT: Duration = Duration::from_secs(10);
 /// The most bytes of an answer with a plot or a file, with the signs that JSON adds.
 pub const MOST: usize = lobster_plot::MAX_FILE;
-/// The memory of a build for each byte of its answer: the parts, the open JSON, and the text, which can
-/// have two times its size while it grows.
-const FOR_EACH: usize = 4;
+/// The memory of a build for each byte that its answer can have: the open rows, the parts, the open JSON,
+/// and the text. The largest plot, with 9,600 numbers, long names, its picture and a file, needs 53 MiB
+/// in a release build.
+const FOR_EACH: usize = 8;
 
 /// The places for builds.
 pub struct Builds {
@@ -168,7 +169,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_a_few_builds_run_at_one_time() {
-        let (builds, memory) = (Arc::new(Builds::new()), Arc::new(Memory::new(256 << 20)));
+        let (builds, memory) = (Arc::new(Builds::new()), Arc::new(Memory::new(1 << 30)));
         let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let mut all = tokio::task::JoinSet::new();
         for _ in 0..20 {

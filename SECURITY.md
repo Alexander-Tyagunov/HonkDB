@@ -154,7 +154,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
   at most 5,000 points, or 1,200 groups with 8 series. A person can save parts of the data one after the other, but only
   of records that `/api/query` shows to the same person.
 - **A plot or a file of a chart has a limit before the work starts.** The answer has at most 8 MiB, with the signs that
-  JSON adds. The server makes at most two of them at one time, on threads of their own, and first takes 32 MiB of its
+  JSON adds. The server makes at most two of them at one time, on threads of their own, and first takes 64 MiB of its
   memory for answers for each one. Without this memory, the request gets "busy". It does not wait when the server never
   has so much. The rows of a plot need this place and this memory too before the server opens them. While the server
   waits for the database, a plot has no place, so a slow query does not hold up other people. An answer has each long
