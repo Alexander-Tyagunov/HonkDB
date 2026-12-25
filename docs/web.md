@@ -90,18 +90,18 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side. **Open as a plot** opens a chart on the Plot page with the same fields. A chart that no kind of plot can show does not have it |
 | Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
 | Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn. The window lists the fields in the file, and says when it has the values of single records. A name has at most 200 characters in a file, and a file has at most 8 MiB |
-| Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words: select one with the arrow keys and Enter, or press Escape |
+| Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words. Press Tab to fill in the word with the hint, or select another with the arrow keys. Escape closes the suggestions, and then Tab leaves the editor |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON |
 | New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
-can set a `json` field only in a new record. A deletion makes the same comparison.
+can set a `json` field only in a new record.
 
-**A deletion also compares the files of the record.** When somebody added, replaced or removed a file since you opened the record, the
-page deletes nothing and says so. It compares only the content of a file, so it does not notice a new name or type. It cannot compare
-a `json` field, and tells you that before you delete the record.
+**A deletion makes the same comparison, also for the files of the record.** When somebody changed a value, or added, replaced or
+removed a file since you opened the record, the page deletes nothing and says so. It compares only the content of a file, so it does
+not notice a new name or type. It cannot compare a `json` field, and tells you that before you delete the record.
 
 **A field that the owner adds while your page is open** is not compared, in a change or in a deletion, until the page reads the fields
 again. It does that after your next save, and when you load it again.
@@ -162,7 +162,9 @@ A column with numbers as text stays text until you select **Change to a number**
 `0017`, always stay text unless you change the type yourself.
 
 The import cannot add a field to a collection that exists. It refuses a recipe with the line `new fields`. Use the
-command [`lobster import`](import.md#the-lines-of-a-recipe) for it.
+command [`lobster import`](import.md#the-lines-of-a-recipe) for it. An index on a large collection can be too much work for
+the running server. The page then says so: stop the server, and create the index with
+[`lobster schema apply`](commands.md#large-changes-of-the-schema).
 
 **An account with a role of the database can do less.** The server gives the ids of its new records. So a new record of
 the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
@@ -211,15 +213,16 @@ A file of a chart that becomes ready behind the cover is saved after you come ba
 | The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page says how many changes were not saved |
 
 When a session ends while a change is on its way to the server, the page says that a change had no answer yet. Look at the
-data before you make the change again. The message has only numbers, and does not name the change or the file of an export.
+data before you make the change again. The page says the same when the web server got no answer from the database server, or had no
+memory for it: "The answer did not arrive, so the change can be saved." The message at the end of a session has only numbers, and does not name the change or the file of an export.
 When the time of the session was over and you sign in again, the same screen and collection open, without your filter or query.
 
 A browser can stop the clock of a tab that you do not see, and the clock of all tabs while the computer sleeps. The data is
 then covered, but it can stay in the memory of the browser until the tab runs again. When you close the computer with the
 page in view, the screen can show the last picture for a moment after it opens.
 
-The page keeps this place for 12 hours. It forgets the place after each other end of a session, after a new password, and
-when another account signs in. After a plot of a query, the screen for queries opens. A new account with the name of a removed one is another account. When the page says that
+The page remembers the screen and the collection for 12 hours. It forgets them after each other end of a session, after a new
+password, and when another account signs in. After a plot of a query, the screen for queries opens. A new account with the name of a removed one is another account. When the page says that
 another program changed the cookies of the app, the app removed them and ended the session: sign in again.
 
 **When you make the rules inside a role stricter**, each new request follows the new rules. Data that is already on a screen

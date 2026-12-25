@@ -127,14 +127,14 @@ test("a deletion asks first, and also sees the change of another person", async 
   assert.equal(await read(page, id), null);
 });
 
-test("a record with only a file to compare can be deleted, and the question says what is not checked", async () => {
+test("a record without a field to compare can be deleted, and the question says what is not checked", async () => {
   const page = await signIn("anna");
   const id = await page.run(async () => {
     const { call } = await import("/session.js");
-    const fields = [{ name: "data", type: "json" }, { name: "scan", type: "file" }];
+    const fields = [{ name: "data", type: "json" }];
+    // A value that can be a file needs a collection that the server knows already.
     await call("/api/write", { changes: [{ op: "create_collection", collection: "papers", fields }] });
-    const insert = { op: "insert", collection: "papers", record: { data: { page: 1 } } };
-    const answer = await call("/api/write", { changes: [insert] });
+    const answer = await call("/api/write", { changes: [{ op: "insert", collection: "papers", record: { data: { page: 1 } } }] });
     return answer.inserted_ids[0];
   });
   await page.reload();
@@ -162,7 +162,7 @@ test("a record with only a file to compare can be deleted, and the question says
   await press(page, "dialog", "Delete");
   await expect(page, () => document.querySelector("dialog .problem:not([hidden])")?.textContent
     ?? document.querySelector(".panel").hidden, true);
-  assert.deepEqual(await page.run(() => window.writes), [{ op: "delete", collection: "papers", id, expected: { scan: null } }]);
+  assert.deepEqual(await page.run(() => window.writes), [{ op: "delete", collection: "papers", id }]);
   const rows = await page.run(async () => {
     const { call } = await import("/session.js");
     return (await call("/api/query", { query: "papers | select id" })).rows.length;

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use clap::{Args, Subcommand};
 use lobster_core::{
-    Access, Database, Error, History, InputError, Role, Schedule, StoreError, Timestamp, Trigger,
-    Zone,
+    AFTER_PURGE, Access, Database, Error, History, InputError, Role, Schedule, StoreError,
+    Timestamp, Trigger, Zone,
 };
 
 use crate::changes::{Author, Changes};
@@ -51,6 +51,9 @@ impl HistoryArgs {
                 writer.set_history(history)
             })?;
             term::line(format_args!("{}", setting(history)))?;
+            if history.is_none() {
+                term::line(format_args!("{AFTER_PURGE}"))?;
+            }
             return Ok(());
         }
         let request = Request {
@@ -293,11 +296,14 @@ pub fn zone(db: &Database, name: Option<&str>) -> Result<()> {
 }
 
 pub fn undo(db: &Database, change: u64) -> Result<()> {
-    let records = db.change_alone(|writer| {
+    let undone = db.change_alone(|writer| {
         writer.sign(BY, None);
         writer.undo(change)
     })?;
-    term::line(format_args!("took back change {change}: {} records", records.len()))?;
+    term::line(format_args!("took back change {change}: {} records", undone.records.len()))?;
+    if undone.keeps_schema {
+        term::line(format_args!("what it changed in the schema stays, for example a new field"))?;
+    }
     Ok(())
 }
 
@@ -322,8 +328,7 @@ pub fn purge(db: &Database, name: &str, id: u64) -> Result<()> {
     })?;
     writeln!(
         term::out(),
-        "removed {name} {id} and its history. Backups and free space in the file can still have \
-         its data: lobster upgrade writes a file without free space."
+        "removed {name} {id} and its history. {AFTER_PURGE} See docs/after-purge.md"
     )?;
     Ok(())
 }

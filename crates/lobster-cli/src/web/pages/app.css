@@ -511,7 +511,8 @@ dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; 
   background: var(--overlay);
   font: 14px/1.5 var(--mono);
 }
-.suggestions li { padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.suggestions li { display: flex; justify-content: space-between; gap: 24px; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.suggestions .note { align-self: center; font-family: "Inter", system-ui, sans-serif; font-size: 12px; white-space: nowrap; }
 .suggestions li:is([aria-selected="true"], :hover) { background: var(--lit); }
 .linked { padding-top: 16px; }
 .linked h3 { font-size: 13px; }

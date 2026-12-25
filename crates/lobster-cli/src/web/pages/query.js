@@ -31,6 +31,7 @@ function replaced(text, start, end, word) {
 
 export class Query {
   #request = null;
+  #isStopped = false;
 
   /** `go.plot(of)` makes a plot of the result, and `go.changed()` reads the collections again after a new rule. */
   constructor(schema, go) {
@@ -83,6 +84,8 @@ export class Query {
 
   /** Puts a query in the editor and runs it. */
   set(text) {
+    // The examples can come after the end of the screen, and a query for this screen comes after them.
+    if (this.#isStopped) return;
     this.input.value = text;
     return this.run();
   }
@@ -135,6 +138,11 @@ export class Query {
   }
 
   stop() {
+    this.#isStopped = true;
     this.#request?.abort();
+    this.grid.stop();
+    this.suggestions.stop();
+    // A query can contain a value of a record.
+    this.input.value = "";
   }
 }

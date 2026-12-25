@@ -103,6 +103,27 @@ fn an_import_adds_no_field_without_a_yes() {
     assert!(rows.contains(r#"[["Ann",null],["Bo",null],["Cy","+46 70"]]"#), "{rows}");
 }
 
+#[test]
+fn a_kept_yes_is_only_for_its_fields_and_never_for_a_role() {
+    let dir = shop("field-recipe");
+    fs::write(dir.join("a.recipe"), "new fields phone\ninto people\n").unwrap();
+    fs::write(dir.join("more.csv"), "name,phone,salary\nCy,+46 70,100\n").unwrap();
+    fs::write(dir.join("next.csv"), "name,phone\nCy,+46 70\n").unwrap();
+    let import = |file| ["import", "a.lobster", file, "--recipe", "a.recipe"];
+
+    let text = refused(&dir, &import("more.csv"));
+    assert!(text.contains("salary: int") && !text.contains("phone:"), "{text}");
+    good(&dir, &["role", "a.lobster", "staff", "read people"]);
+    let text = refused(&dir, &import("next.csv"));
+    assert!(text.contains("staff") && text.contains("--roles-can-use"), "{text}");
+    let schema = good(&dir, &["describe", "a.lobster"]);
+    assert!(!schema.contains("phone") && !schema.contains("salary"), "{schema}");
+
+    good(&dir, &[&import("next.csv")[..], &["--roles-can-use"]].concat());
+    let schema = good(&dir, &["describe", "a.lobster"]);
+    assert!(schema.contains("phone") && !schema.contains("salary"), "{schema}");
+}
+
 /// The code, the note and the content of the file of each bill.
 fn bills(dir: &Path) -> Vec<(String, String, Option<Vec<u8>>)> {
     let db = Database::open(dir.join("a.lobster")).unwrap();

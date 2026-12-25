@@ -45,6 +45,14 @@ pub(crate) const RUN: u8 = 3;
 /// The most characters of a name or a reason in the log.
 const MAX_LOG_TEXT: usize = 500;
 
+/// The steps after a purge or after the history is removed, in their order. All programs show this
+/// text. A backup from before the upgrade is one of the older copies. A damaged file can be the only
+/// place of newer data.
+pub const AFTER_PURGE: &str = "Older bytes can remain in the file and in copies. Run lobster \
+    upgrade, make a new backup and check it with lobster check, then delete all older copies, also \
+    .before-upgrade. But keep a damaged file, also one that is now .before-restore, while newer \
+    data can be only in it.";
+
 /// The setting of a database that keeps its history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

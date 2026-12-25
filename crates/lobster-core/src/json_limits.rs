@@ -207,6 +207,65 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The writer does not look twice at a value that came from JSON. That must not count for another
+    /// value at the same position: of a trigger, of a default, or of the next record.
+    #[test]
+    fn a_checked_value_says_nothing_about_another_one() {
+        let dir = std::env::temp_dir().join(format!("lobster-checked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::create(dir.join("a.lobster")).unwrap();
+        db.change(|w| {
+            for name in ["notes", "copies"] {
+                let fields = vec![Field::new("data", Type::Json), Field::new("n", Type::Int)];
+                w.create_collection(name, fields)?;
+            }
+            w.insert("notes", None, &[lists(1), Value::Null])?;
+            put_old(w, 1, &[lists(100), Value::Null])
+        })
+        .unwrap();
+        let refuse = |result: crate::Result<()>| {
+            let Err(Error::Input(error)) = result else { panic!("{result:?}") };
+            assert!(error.message.contains("more than 64 lists or objects"), "{}", error.message);
+        };
+        type Object = serde_json::Map<String, serde_json::Value>;
+        let good = || serde_json::from_str::<Object>(r#"{ "data": [1], "n": 1 }"#).unwrap();
+        let without = || serde_json::from_str::<Object>(r#"{ "n": 1 }"#).unwrap();
+
+        // The trigger writes to the same position of another collection.
+        let set = |rule: &str| {
+            let trigger = Trigger { name: "copy".into(), rule: rule.to_owned() };
+            db.change(move |w| w.set_triggers("notes", vec![trigger.clone()])).unwrap();
+        };
+        set("on update do insert copies { data: old.data }");
+        refuse(db.change(move |w| w.update_json("notes", 1, &good())));
+        // This one writes to a record of the same collection.
+        set("on insert do update notes where id = 1 set n = 2; insert copies { data: new.data }");
+        db.change(move |w| w.insert_json("notes", &good()).map(drop)).unwrap();
+        db.change(|w| w.set_triggers("notes", Vec::new())).unwrap();
+
+        // The next record of the same change.
+        refuse(db.change(move |w| {
+            w.insert_json("notes", &good())?;
+            w.insert("notes", None, &[lists(100), Value::Null]).map(drop)
+        }));
+        refuse(db.change(move |w| {
+            w.update_json("notes", 1, &good())?;
+            w.update("notes", 1, &[(0, lists(100))])
+        }));
+
+        // A default of an earlier version, for a record after one that has its own value.
+        refuse(db.change(move |w| {
+            w.insert_json("notes", &good())?;
+            let Value::Json(text) = lists(100) else { panic!("no json") };
+            w.catalog.collections[0].fields[0].default = serde_json::from_str(&text).ok();
+            w.insert_json("notes", &without()).map(drop)
+        }));
+        let count = db.query("notes | agg count()", &crate::QueryOptions::default()).unwrap();
+        assert_eq!(count.rows[0][0].to_string(), "2");
+        db.check().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_number_has_limits() {
         let zeros = |n: usize| "0".repeat(n);

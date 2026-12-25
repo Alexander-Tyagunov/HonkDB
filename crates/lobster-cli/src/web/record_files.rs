@@ -136,7 +136,8 @@ impl App {
                 "expected": expected, "record": record,
             });
             let body = json!({ "changes": [change] }).to_string();
-            let saved = self.ask::<Json>(Call::Write, from, body.as_bytes()).await;
+            let write = Call::Write { is_dry: false };
+            let saved = self.ask::<Json>(write, from, body.as_bytes()).await;
             saved.map_err(changed)?;
             return Ok(Reply::json(&json!({ "saved": true })));
         };

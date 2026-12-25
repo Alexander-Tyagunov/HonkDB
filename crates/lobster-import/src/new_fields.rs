@@ -42,6 +42,16 @@ impl TabRecipe {
         missing.collect()
     }
 
+    /// The missing fields that the recipe permits, so that the import adds them.
+    pub fn fields_to_add(&self, table: &Source, catalog: &Catalog) -> Vec<NewField> {
+        if self.new_fields.is_empty() {
+            return Vec::new();
+        }
+        let mut fields = self.missing_fields(table, catalog);
+        fields.retain(|field| self.new_fields.contains(&field.name));
+        fields
+    }
+
     /// Adds the fields that the recipe permits and that the collection does not have. The records that
     /// are there get null.
     pub(crate) fn add_fields(&self, writer: &mut Writer<'_>, plan: &Plan) -> Result<()> {

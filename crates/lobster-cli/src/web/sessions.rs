@@ -434,10 +434,13 @@ mod tests {
         assert!(sessions.find(&other.cookie, &other.proof).is_some());
     }
 
+    /// Ends the session with this ID.
+    type End = fn(&Sessions, &str);
+
     /// WEB-07: the work for a request can see the end, whatever the reason is.
     #[test]
     fn each_end_of_a_session_is_seen_at_once() {
-        let ends: [(&str, fn(&Sessions, &str)); 4] = [
+        let ends: [(&str, End); 4] = [
             ("sign-out", |sessions, id| sessions.end(id)),
             ("new password", |sessions, _| sessions.end_all("anna")),
             ("lost port", |sessions, _| sessions.clear()),
