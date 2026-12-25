@@ -76,7 +76,7 @@ server](server.md#tokens) those of roles.
 
 | Command | Effect |
 | --- | --- |
-| `lobster history DB` | shows the last 50 changes. `--limit N` shows more |
+| `lobster history DB` | shows the last 50 changes. `--limit N` shows another number, at most 1000 |
 | `lobster history DB COLLECTION ID` | shows the changes of one record |
 | `lobster history DB --change N` | shows the records of one change |
 | `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
@@ -105,8 +105,13 @@ The record must exist and have a field of the type `file`. The demo has none, so
 | `lobster check DB` | reads the complete file and reports damage |
 | `lobster backup DB TO` | copies the database to a new file, and checks the copy |
 | `lobster restore BACKUP DB` | checks a backup and makes a database from it. `--replace` keeps the old one as `DB.before-restore` |
-| `lobster upgrade DB` | writes the file again in the newest format. The old one stays as `DB.before-upgrade` |
+| `lobster upgrade DB` | writes the file again in the newest format, and as small as possible. The old one stays as `DB.before-upgrade`. `lobster compact DB` is the same command |
+| `lobster repair DB` | shows the rules of an earlier version that this one refuses, and changes nothing |
+| `lobster repair DB --remove` | removes these rules, and changes no record. The old file stays as `DB.before-repair` |
 | `lobster key new`, `lobster key set`, `lobster key remove` | see [Encryption](encryption.md), which is experimental |
+
+Use `repair` only when a database does not open because an expression has too many levels. The error then names the
+command. `repair` prints the complete text of each rule, so you can write it again in a simpler form.
 
 For an encrypted database, each command takes `--key-file FILE` or `--password-file FILE`. The variable
 `LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read

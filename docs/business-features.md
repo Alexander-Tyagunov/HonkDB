@@ -14,8 +14,8 @@ Status: `now`, `planned`. Milestones: **F** (stored types, before the first rele
 2. **Nothing hidden.** A default, a trigger or a computed field that changed a record is in the result
    of the write.
 3. **An error tells the correction**: the field, the value, the rule and the accepted values.
-4. **A program that does not know a feature must refuse the file.** Today an older program ignores an
-   unknown word in the schema, so it would write a record that breaks a `unique` rule. See
+4. **A program that does not know a feature must refuse the file.** Without this, an older program would
+   write a record that breaks a `unique` rule. The file has a list of its features for this, see
    [File format](#file-format).
 
 ```
@@ -46,13 +46,13 @@ collection invoices
 | Files | `file`, stored in the database, at most 25 MB each | search in the content; a preview in the app | F |
 | Trash and restore | an undo of the delete, for 90 days | | |
 | History and audit | who, when, why, before and after; undo; `purge`; `as of` | - | M3 |
-| Triggers | no | `on insert`, `on update`, `on delete` in the same transaction | S |
-| Scheduled actions | no | `every day at 09:00` with a time zone | S |
+| Triggers | `on insert`, `on update`, `on delete` in the same transaction | | S |
+| Scheduled actions | `every day at 09:00` with a time zone, run by `lobster serve` | | S |
 | Webhooks | no | signed, repeated, safe against SSRF | S |
-| Roles and row rules | yes | read, write, admin, and a `where` for each role | S |
+| Roles and row rules | read, write, admin, and roles of the database with a `where` | | S |
 | Repeating dates | no | `repeat` rules, a part of RFC 5545 | S |
 | Full-text search | `contains`, `starts_with` | `search` with an index | M4 |
-| Reports and exports | charts, CSV and JSON | saved queries, export that is safe for spreadsheets | M4 |
+| Reports and exports | charts; Excel, CSV and JSON; a CSV text that starts like a formula gets a `'` before it | saved queries | M4 |
 
 ## Dates and time zones (F)
 
@@ -84,8 +84,9 @@ subscriptions | select id, next = add_months(started, 1)
 - **Clock changes.** A local time that occurs two times means the first one. A local time that does not
   exist uses the offset from before the gap ([RFC 5545, 3.3.5](https://www.rfc-editor.org/rfc/rfc5545)).
 - **Holidays** are data: a normal collection with a date field. The time zone database has none, and we
-  found no official list. `workdays(d, n, holidays)` takes it, as `WORKDAY` in
-  [Airtable](https://support.airtable.com/docs/formula-field-reference) does.
+  found no official list. The plan is `workdays(d, n, holidays)`, as `WORKDAY` in
+  [Airtable](https://support.airtable.com/docs/formula-field-reference). Now, `workdays(d, n)` leaves out
+  only Saturday and Sunday.
 - **Time zone data changes** a few times each year, sometimes with little notice
   ([IANA](https://data.iana.org/time-zones/tz-link.html)). The program contains the data, and shows its
   version in `describe` and in the metrics. An `appointment` stores the local time and the zone, and
@@ -117,18 +118,23 @@ orders | group status | agg count()      # in the order of the list
 
 ```
 total: money EUR          # one currency for the field
-paid:  money              # a currency for each value: "12.50 USD"
-
-payments | group currency(paid) | agg sum(paid)
 ```
 
 - The value is an exact decimal, never a float.
 - The number of digits comes from ISO 4217: 2 for EUR, 0 for JPY. A fixed factor of 100 is wrong
   ([Stripe](https://docs.stripe.com/currencies)). A write with too many digits fails.
-- `sum` over two currencies is an error with the hint to group by currency. A silent sum is the worst
-  answer that a money column can give.
-- **No automatic exchange rates.** Store the rate in the record on the day of the sale (**our choice**):
-  `total_eur: money EUR := round(amount(paid) * rate, 2)`.
+- **No automatic exchange rates.** Store the rate in the record on the day of the sale (**our choice**).
+
+**Planned: a currency for each value.** A field with only `money` would keep values such as `12.50 USD`:
+
+```
+paid: money
+
+payments | group currency(paid) | agg sum(paid)
+```
+
+`sum` over two currencies would be an error with the hint to group by currency. A silent sum is the worst
+answer that a money column can give.
 
 ## Required, unique, checks, defaults, computed fields (F)
 
@@ -140,8 +146,8 @@ payments | group currency(paid) | agg sum(paid)
 - `unique (customer, month)` for more than one field.
 - A new rule on existing data first reads all records. If some break the rule, nothing changes, and the
   error gives the number and the first ten ids.
-- A computed field uses only its own record. It is computed on read and takes no space. One that does
-  not use `today()` or `now()` can have an index. PostgreSQL has the same limits
+- A computed field uses only its own record. It is computed on read and takes no space. The plan is an
+  index for one that does not use `today()` or `now()`. PostgreSQL has the same limits
   ([documentation](https://www.postgresql.org/docs/current/ddl-generated-columns.html)).
 
 ## Automatic numbers (F)
@@ -232,6 +238,8 @@ do update invoices where status = "sent" and due < today() set reminder = today(
 
 ## Webhooks (S)
 
+Planned. The program does not have them.
+
 - A trigger or a schedule puts a message into an outbox in the same commit. The server sends it after
   the commit. A failed write thus sends nothing, and a crash loses nothing.
 - The format is [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md):
@@ -255,41 +263,45 @@ Done, see [server.md](server.md#tokens): `read customers, orders; write orders w
 
 ## Repeating dates (S)
 
+Planned. The program does not have them.
+
 `repeat: "every month on 31"` uses the rules of RFC 5545. A month without this day is skipped, and
 "last day" is a separate word. We support day, week, month and year, a step, weekdays, an end date and
 a count. We do not support the complete RRULE language.
 
 ## Search, reports and exports (M4)
 
-- `notes | search "late delivery" | take 10` uses an index and sorts the best result first, with BM25 as
-  in [SQLite FTS5](https://www.sqlite.org/fts5.html). Punctuation in the text is never an operator.
-- A saved query has a name, and an agent can run it as a tool.
-- An export to CSV puts `'` before a cell that a spreadsheet can run as a formula
-  ([OWASP](https://community.owasp.org/attacks/CSV_Injection)). `--raw` turns this off for programs.
+- An export writes Excel, CSV or JSON. In CSV, it puts `'` before a text that starts like a formula, because a
+  spreadsheet could run it ([OWASP](https://community.owasp.org/attacks/CSV_Injection)). A number and a phone
+  number stay as they are.
+- **Planned:** `notes | search "late delivery" | take 10` uses an index and sorts the best result first, with BM25
+  as in [SQLite FTS5](https://www.sqlite.org/fts5.html). Punctuation in the text is never an operator.
+- **Planned:** a saved query has a name, and an agent can run it as a tool.
 
 ## File format
 
-These features need the following changes. **The owner must approve them before any code**, because the
-file format version changes.
+[The file format](format.md) describes what the file has now. **The owner must approve each planned change
+before any code.**
 
-| Change | For |
-|---|---|
-| A list of features in the meta page: a program that does not know one refuses to write, or to open | each later change |
-| Record tag 10, money with a currency: 3 letters and a decimal | `money` |
-| Record tag 11, local time and zone | `appointment` |
-| Record tag 12, reference to file content | `file` |
-| Words in the schema JSON: choices, rules, defaults, computed fields, triggers | F, S |
-| Trees for the counters, the trash, the history, the outbox and the runs | F, M3, S |
+| Change | For | State |
+|---|---|---|
+| A list of features in the meta page: a program that does not know one refuses to write, or to open | each later change | now |
+| Record tag 10, money with a currency: 3 letters and a decimal | `money` with a currency for each value | planned |
+| Record tag 11, local time and zone | `appointment` | now |
+| Record tag 12, reference to file content | `file` | now |
+| Words in the schema JSON: choices, rules, defaults, computed fields, triggers | F, S | now |
+| A tree for the outbox | webhooks | planned |
 
 A choice is an `int` in the record and `money EUR` is a `decimal`, so they need no new tag. A new program
 opens a version 1 file and changes it only when you use a new feature. Before that it makes a copy.
 
 ## Order
 
-1. The feature list in the meta page, then choices, rules, defaults and automatic numbers.
-2. Time zones and date functions, money, computed fields, files.
-3. With the server: roles, triggers, schedules, webhooks, repeating dates.
-4. Trash, history, undo and dry run. Then search and reports.
+1. The feature list in the meta page, then choices, rules, defaults and automatic numbers: done.
+2. Time zones and date functions, money, computed fields, files: done. Holidays and a currency for each
+   value are planned.
+3. With the server: roles, triggers and schedules are done. Webhooks and repeating dates are planned.
+4. History, undo, dry run and export: done. Search and saved queries are planned.
 
 ## Not verified
 

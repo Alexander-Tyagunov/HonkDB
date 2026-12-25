@@ -5,17 +5,17 @@ the web app, the MCP server and your own programs. If the server does something 
 defect.
 
 **State of this text.** The project is before its first release. *Fixed* means that the rule does not
-change any more. *Draft* means that the shape can still change. The [conformance tests](../../tests/conformance/README.md) show what a
-server does now.
+change any more. *Draft* means that the shape can still change. *Not built* means that this is only a plan, and
+that no server has it. The [conformance tests](../../tests/conformance/README.md) show what a server does now.
 
 | Section | State |
 | --- | --- |
 | [Connection and host](#connection-and-host) | fixed |
-| [Tokens](#tokens) | fixed, `--can` is a draft |
+| [Tokens](#tokens) | fixed, `--can` is not built |
 | [What a client cannot see](#what-a-client-cannot-see) | fixed |
 | [Errors](#errors) | fixed |
 | [Values](#values) | fixed |
-| [Queries](#queries) | fixed, pages and `state` are drafts |
+| [Queries](#queries) | fixed, pages and `state` are not built |
 | [Files](#files) | fixed |
 | [Writes](#writes) | fixed, [`expected`](#a-change-only-when-the-record-is-still-the-same) is a draft |
 | [When to send a request again](#when-to-send-a-request-again) | fixed, also the [key](#the-key-for-a-safe-write) |
@@ -108,9 +108,10 @@ connection. For a write, it reports that the result is unknown.
 - A token with a **role of the database** sees and changes only some collections and records. It uses the
   routes of `write`, and the engine refuses what the role does not permit. It cannot read the history or
   change the schema.
-- `lobster token add DB NAME --role write --can insert,update` permits only these operations. The names are
+- **Not built:** `lobster token add` refuses the option `--can`. For fewer rights than `write`, use a role of the database.
+  The plan is that `lobster token add DB NAME --role write --can insert,update` permits only these operations. The names are
   `insert`, `update`, `delete` and `schema`. Without `--can`, the role permits all of its operations.
-  `PUT /v1/file` is an `update`. (Draft)
+  `PUT /v1/file` is an `update`.
   - `schema` is for collections, indexes, rules, checks, computed fields, choices, numbers, currencies and the time zone. `set_choices` with `replace` changes
     records, so it also needs `update`.
   - `undo` can insert, change and delete records, so it needs all three: `insert`, `update` and `delete`.
@@ -139,7 +140,7 @@ These rules are for tokens with a role of the database, on each route, in MCP an
 - A new record has no id for the client until the write is saved. A change, a comparison or a link in the same request that uses
   this id gives the same error as for a record that does not exist. An error calls it "a new record", without its id.
   [SECURITY.md](../../SECURITY.md#roles) lists what a role cannot hide.
-- A cursor works only with the token that got it, and it has no information in it.
+- A cursor works only with the token that got it, and it has no information in it. (Not built)
 - The `version` of `/v1/schema` does not change when only hidden parts of the schema change.
 
 ## Errors
@@ -171,7 +172,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired`; `key_reused`; `record_changed` (draft) |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not built); `key_reused`; `record_changed` (draft) |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large` |
@@ -284,7 +285,8 @@ code there is `400 invalid_value`.
 database](#what-a-client-cannot-see) do not get `plan`, `scanned` and `elapsed_us`. When the client closes the connection, the query
 stops.
 
-**Pages (draft).** With `"pages": true`, an answer that is not complete has `"next": "..."`. Send
+**Pages (not built).** Now, `pages` and `cursor` are unknown members and get `400`. For all rows of a large result, use
+[`/v1/export`](#schema-load-and-export). The plan: with `"pages": true`, an answer that is not complete has `"next": "..."`. Send
 `{"cursor": "..."}` alone to `/v1/query` for the next page. All pages show the database at the time of the first one.
 
 - A cursor is 256 random bits. The server keeps the place in the result, so a client cannot read or change it. The cursor works only with the token that got it.
@@ -293,8 +295,8 @@ stops.
   open results, and the server has at most 16, fewer with little memory. More of them get `503 busy`.
 - A cursor that ended, a wrong one and one of another token all get the same `409 cursor_expired`.
 
-**A sign of a change (draft).** An answer of `/v1/query` can have `"state": "..."`. A program that shows a result can ask again and
-compare the two texts: when they are different, a commit changed a collection that the query reads.
+**A sign of a change (not built).** Now, no answer has `state`. The plan: an answer of `/v1/query` can have `"state": "..."`.
+A program that shows a result can ask again and compare the two texts: when they are different, a commit changed a collection that the query reads.
 
 - Only a token that can read everything gets `state`. It is missing for a token with a [role of the database](#what-a-client-cannot-see), because it would
   show that somebody changed a hidden record. A token with `--can` does not get it either.
@@ -539,8 +541,9 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 ```
 
 - The server makes the collection in the transaction of the load. When the load fails, or in a dry run, there is no new collection.
-- It needs the same right as `create_collection` in `/v1/write`: the role `write` or `admin`, and with `--can` the operation `schema`. The inserts need `insert` too.
-- A token with a role of the database, and one whose `--can` does not have `schema`, get `403 not_allowed`. The server looks at this right
+- It needs the same right as `create_collection` in `/v1/write`: the role `write` or `admin`. With `--can`, which is not
+  built, it needs the operation `schema`, and the inserts need `insert` too.
+- A token with a role of the database, and later one whose `--can` does not have `schema`, get `403 not_allowed`. The server looks at this right
   before it looks at the name or the definition, so the answer does not tell if a collection with this name exists.
 - An unknown member of `create` is `400`. The check that a change of the schema shows a role nothing new is the same as in `/v1/write`.
 - A load can create one collection. The first line has at most 1 MiB, and its bytes and values count for the limits of the load.
@@ -603,6 +606,8 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 
 `request_check`, `load_bytes` and `mcp_request_bytes` are missing in a version that does not have them. A client MUST NOT guess them.
 
+`can` is for [`--can`](#tokens), which is not built. Until then, it is always `null`.
+
 ## Agents: `/mcp`
 
 `POST /mcp` speaks the Model Context Protocol. The tools have the same rights and checks as `/v1`.
@@ -625,7 +630,7 @@ The [formats of values](#values) are the same.
 | --- | --- | --- |
 | A body | 4 MiB; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
-| An answer | 16 MiB; use pages or an export for more | 422 `result_too_large` |
+| An answer | 16 MiB. Ask for fewer rows or fields, or use [`/v1/export`](#schema-load-and-export) | 422 `result_too_large` |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |
 | Requests of one token | 1000 in a second, and 2000 at once. `--rate N` changes it | 429 |
