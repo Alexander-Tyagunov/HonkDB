@@ -183,9 +183,14 @@ impl Import {
 fn summary(imported: &[Imported]) -> String {
     let records: usize = imported.iter().map(|tab| tab.records).sum();
     let records = with_separators(&records.to_string());
-    match imported {
+    let text = match imported {
         [_] => format!("Imported {records} records"),
         _ => format!("Imported {records} records from {} tabs", imported.len()),
+    };
+    match imported.iter().map(|tab| tab.replaced_files).sum::<usize>() {
+        0 => text,
+        1 => format!("{text}, and replaced 1 file"),
+        files => format!("{text}, and replaced {} files", with_separators(&files.to_string())),
     }
 }
 

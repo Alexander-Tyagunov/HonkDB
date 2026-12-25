@@ -89,6 +89,7 @@ With `update by`, an empty cell makes the field of the record empty. But it neve
 in this column is empty, the command and the app refuse the whole import and save nothing. The message has the column, the row and the
 record. Leave the column out with `drop scan`, and all files stay as they are. Or put the file into the cell, and it replaces
 the earlier one. Only a JSON file can have files in its cells: `"scan": {"name": "a.pdf", "content": "<base64>"}`.
+After the import, the command and the app say how many files they replaced.
 
 The [web app](web.md#files-and-pictures) is more strict: there, an import that changes records cannot have such a column.
 

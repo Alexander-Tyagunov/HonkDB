@@ -1,5 +1,7 @@
 //! Writes one table to a collection.
 
+use std::collections::HashSet;
+
 use lobster_core::{
     Catalog, Collection, Database, Field, ID, InputError, Snapshot, Type, Value, Writer,
 };
@@ -76,7 +78,8 @@ impl Plan {
         Ok(source.rows.len())
     }
 
-    /// Adds the records to a transaction, and returns the id for each row.
+    /// Adds the records to a transaction. Returns the id for each row, and the number of files that
+    /// another one replaced.
     ///
     /// With `update`, a row that has the key of a record in this field changes the record. The snapshot
     /// has the records from before the import.
@@ -86,7 +89,7 @@ impl Plan {
         source: &Source,
         mut update: Option<(String, Known, &Snapshot)>,
         progress: &mut dyn FnMut(usize) -> bool,
-    ) -> Result<Vec<u64>> {
+    ) -> Result<(Vec<u64>, usize)> {
         if writer.catalog().collection(&self.into).is_err() {
             writer.create_collection(&self.into, self.fields().cloned().collect())?;
         }
@@ -107,6 +110,8 @@ impl Plan {
         let zone = writer.catalog().zone()?;
         let mut values = collection.defaults(zone)?;
         let mut ids = Vec::with_capacity(source.rows.len());
+        // Two rows can change the same record, and the file from before the import counts one time.
+        let mut replaced = HashSet::new();
         for (n, row) in source.rows.iter().enumerate() {
             if n % PROGRESS_STEP == 0 && !progress(n) {
                 return Err(Error::Stopped);
@@ -136,8 +141,9 @@ impl Plan {
                     let given = columns.iter().filter_map(|(i, field)| Some((*i, (*field)?)));
                     let mut changes = Vec::with_capacity(columns.len());
                     for (i, f) in given {
-                        if values[f].is_null() {
-                            check_file(before, &collection, id, f, &source.names[i])?;
+                        let column = &source.names[i];
+                        if replaces_file(before, &collection, id, f, &values[f], column)? {
+                            replaced.insert((id, f));
                         }
                         changes.push((f, values[f].clone()));
                     }
@@ -159,7 +165,7 @@ impl Plan {
         for field in self.fields().filter(|field| field.indexed) {
             writer.create_index(&self.into, &field.name)?;
         }
-        Ok(ids)
+        Ok((ids, replaced.len()))
     }
 
     /// The columns that the import uses, with the position of the field. `None` is the id.
@@ -188,32 +194,34 @@ impl Plan {
     }
 }
 
-/// Refuses an empty cell when the record had a file before the import. Nobody sees which files an import
-/// would remove, and without a history they are lost.
-fn check_file(
+/// Returns `true` when the record had another file before the import. Refuses an empty cell for it:
+/// nobody sees which files an import would remove, and without a history they are lost.
+fn replaces_file(
     before: &Snapshot,
     collection: &Collection,
     id: u64,
     f: usize,
+    new: &Value<'_>,
     column: &str,
-) -> lobster_core::Result<()> {
+) -> lobster_core::Result<bool> {
     let Field { name, ty, .. } = &collection.fields[f];
     // An import cannot create a field for files, so the snapshot has the collection.
     if *ty != Type::File {
-        return Ok(());
+        return Ok(false);
     }
-    let has_file = match before.get(&collection.name, id)? {
-        Some(record) => !record.value(name)?.is_null(),
-        None => false,
-    };
-    if has_file {
+    let Some(record) = before.get(&collection.name, id)? else { return Ok(false) };
+    let old = record.value(name)?;
+    if old.is_null() {
+        return Ok(false);
+    }
+    if new.is_null() {
         let error =
             format!("column '{column}': the empty cell would remove the file of record {id}");
         return Err(InputError::new(error)
             .hint(format!("leave the column out with 'drop {column}', or fill the cell"))
             .into());
     }
-    Ok(())
+    Ok(old != *new)
 }
 
 /// Finds the collection that a column such as `customer_id` probably links to.
