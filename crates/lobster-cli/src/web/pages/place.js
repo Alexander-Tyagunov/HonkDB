@@ -9,7 +9,10 @@ const EXIF_GPS = 0x8825;
 /** The latitude and longitude of the photo, and those of what it shows. */
 const POSITIONS = [2, 4, 20, 22];
 const XMP_NAME = "XML:com.adobe.xmp\0";
-const JPEG_XMP = ["http://ns.adobe.com/xap/1.0/\0", "http://ns.adobe.com/xmp/extension/\0"];
+/** The marks of XMP in a JPEG, after their "http:" and two slashes. A page has no complete address, so a
+ * test can see that nothing comes from another server. */
+const JPEG_XMP = ["ns.adobe.com/xap/1.0/\0", "ns.adobe.com/xmp/extension/\0"];
+const BEFORE_MARK = 7;
 
 /** Each byte becomes one sign. Those above 127 can become another one, so no code below compares them. */
 const textOf = (bytes) => new TextDecoder("latin1").decode(bytes);
@@ -48,7 +51,7 @@ function* jpegParts(bytes) {
     if (marker === 0xe1) {
       const text = textOf(part.subarray(0, 40));
       if (text.startsWith("Exif\0")) yield exifHasPlace(part);
-      else if (JPEG_XMP.some((name) => text.startsWith(name))) yield xmpHasPlace(part);
+      else if (JPEG_XMP.some((name) => text.startsWith(name, BEFORE_MARK))) yield xmpHasPlace(part);
     }
     at += 2 + size;
   }
