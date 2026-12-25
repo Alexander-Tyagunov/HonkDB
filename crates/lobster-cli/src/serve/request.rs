@@ -12,6 +12,7 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
 use lobster_core::{MAX_FILE, Timestamp};
+use tokio::sync::watch;
 
 use super::api::{self, App};
 use super::errors::{self, Code, wants_values};
@@ -19,6 +20,7 @@ use super::guard;
 use super::held::Held;
 use super::limits::{self, Growing, Kind, Load, MAX_REQUEST, Place, SMALL_RESPONSE, User, network};
 use super::load::{self, Lines};
+use super::pictures::Gone;
 use super::repeat::Key;
 use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
@@ -66,6 +68,7 @@ pub struct Ready {
     pub client: Option<Client>,
     /// The key of a write.
     pub key: Option<Key>,
+    pub gone: Gone,
 }
 
 /// What the log and the answer need, also after an error.
@@ -230,6 +233,7 @@ async fn check_and_run(
     // The library drops this function when the client goes away.
     let cancel = Arc::<AtomicBool>::default();
     let _stop = StopOnDrop(Arc::clone(&cancel));
+    let (_here, gone) = watch::channel(());
     let mut client = None;
     let mut request_place = None;
     if let Some(needed) = role {
@@ -277,8 +281,17 @@ async fn check_and_run(
     let key = Key::read(&parts.headers, route, token, app.db.answer_life().is_some())?;
     let has_key = key.is_some();
     let user = seen.user.clone();
-    let mut ready =
-        Ready { parts, body: Bytes::new(), held: None, file: None, load: None, user, client, key };
+    let mut ready = Ready {
+        parts,
+        body: Bytes::new(),
+        held: None,
+        file: None,
+        load: None,
+        user,
+        client,
+        key,
+        gone,
+    };
     if let (Route::Load, Some(user), Some(arriving)) = (route, &ready.user, body.as_mut()) {
         let (lines, place) =
             load::read(app, user, arriving).await.map_err(Reply::without_values)?;

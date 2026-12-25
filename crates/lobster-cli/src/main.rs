@@ -9,6 +9,7 @@ mod export;
 mod field;
 mod files;
 mod history;
+mod image;
 mod import;
 mod key;
 mod lines;

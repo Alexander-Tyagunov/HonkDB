@@ -15,8 +15,9 @@ use serde_json::{Map, Value as Json};
 use crate::changes::{Author, TRIGGER_TIME, refuse_old};
 use crate::{owner, term, values, visible};
 
-/// The largest file that an agent can read. A larger one fills its context and helps nobody.
-const MAX_FOR_AGENT: u64 = 256 << 10;
+/// The largest file that an agent can read as text or base64. A larger one fills its context and
+/// helps nobody.
+pub const MAX_FOR_AGENT: u64 = 256 << 10;
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -92,51 +93,43 @@ impl Place {
         let content = snapshot.content(&file)?;
         Ok((file, content))
     }
+}
 
-    /// Returns a part of the file as JSON for an agent: `text`, or `content` in base64 when it is
-    /// not text. The part starts at the byte `from`, and the JSON has at most `max` bytes.
-    pub fn read_json(
-        &self,
-        snapshot: &Snapshot,
-        from: usize,
-        max: usize,
-    ) -> lobster_core::Result<String> {
-        let file = snapshot.file(&self.collection, self.id, &self.field)?;
-        if file.size() > MAX_FOR_AGENT {
-            let kib = MAX_FOR_AGENT >> 10;
-            let error = InputError::new(format!("{file} is larger than {kib} KiB"));
-            return Err(error.hint("a person can save it: lobster file get, or the app").into());
+/// Returns a part of a file as JSON for an agent: `text`, or `content` in base64 when it is not text.
+/// The part starts at the byte `from`, and the JSON has at most `max` bytes.
+pub fn part_json(
+    file: &File,
+    content: &[u8],
+    from: usize,
+    max: usize,
+) -> std::result::Result<String, InputError> {
+    let mut answer = serde_json::json!({
+        "name": file.name(), "type": file.media_type(), "size": file.size(),
+        "sha256": file.sha256_text(),
+    });
+    if from > content.len() {
+        let error = InputError::new(format!("the file has only {} bytes", content.len()));
+        return Err(error.hint("use the number of next as from"));
+    }
+    // JSON needs six bytes for a control character, so such a file is shown as base64.
+    let is_text = |text: &&str| !text.contains(|c: char| c.is_control() && !"\n\r\t".contains(c));
+    let text = str::from_utf8(content).ok().filter(is_text);
+    let mut size = max;
+    loop {
+        let mut end = from.saturating_add(size).min(content.len());
+        if let Some(text) = text {
+            end = text.floor_char_boundary(end);
+            answer["text"] = text[text.floor_char_boundary(from)..end].into();
+        } else {
+            answer["content"] = encode_base64(&content[from..end]).into();
         }
-        let content = snapshot.content(&file)?;
-        let mut answer = serde_json::json!({
-            "name": file.name(), "type": file.media_type(), "size": file.size(),
-            "sha256": file.sha256_text(),
-        });
-        if from > content.len() {
-            let error = InputError::new(format!("the file has only {} bytes", content.len()));
-            return Err(error.hint("use the number of next as from").into());
+        answer["next"] = if end < content.len() { end.into() } else { serde_json::Value::Null };
+        let json = visible::json(answer.to_string());
+        if json.len() <= max || size < 64 {
+            return Ok(json);
         }
-        // JSON needs six bytes for a control character, so such a file is shown as base64.
-        let is_text =
-            |text: &&str| !text.contains(|c: char| c.is_control() && !"\n\r\t".contains(c));
-        let text = str::from_utf8(&content).ok().filter(is_text);
-        let mut size = max;
-        loop {
-            let mut end = from.saturating_add(size).min(content.len());
-            if let Some(text) = text {
-                end = text.floor_char_boundary(end);
-                answer["text"] = text[text.floor_char_boundary(from)..end].into();
-            } else {
-                answer["content"] = encode_base64(&content[from..end]).into();
-            }
-            answer["next"] = if end < content.len() { end.into() } else { serde_json::Value::Null };
-            let json = visible::json(answer.to_string());
-            if json.len() <= max || size < 64 {
-                return Ok(json);
-            }
-            // The marks of JSON and base64 need more place than the content.
-            size = size / 4 * 3;
-        }
+        // The marks of JSON and base64 need more place than the content.
+        size = size / 4 * 3;
     }
 }
 
@@ -167,6 +160,12 @@ fn parts_of<const N: usize>(
 }
 
 impl Place {
+    /// The address that [`Place::parse`] reads.
+    pub fn address(&self) -> String {
+        let (collection, field) = (encode(&self.collection), encode(&self.field));
+        format!("/v1/file?collection={collection}&id={}&field={field}", self.id)
+    }
+
     /// Reads the parameters of an address: `/v1/file?collection=bills&id=7&field=scan`.
     pub fn parse(query: &str) -> std::result::Result<Self, InputError> {
         Self::from_parts(parts_of(query, ["collection", "id", "field"])?)
@@ -318,8 +317,13 @@ fn decode(text: &str, is_form: bool) -> Option<String> {
 
 /// The header that makes a browser save the file and never show it (RFC 6266 and RFC 8187).
 pub fn disposition(name: &str) -> String {
-    let mut out = String::from("attachment; filename*=UTF-8''");
-    for byte in name.bytes() {
+    format!("attachment; filename*=UTF-8''{}", encode(name))
+}
+
+/// Writes a text with `%` codes, so that it cannot end its place in an address or a header.
+pub fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
             out.push(byte.into());
         } else {
@@ -341,6 +345,13 @@ mod tests {
     fn an_address_names_one_place() {
         let place = Place { collection: "a b".into(), id: 7, field: "ä&".into() };
         assert_eq!(Place::parse("collection=a+b&id=7&field=%C3%A4%26"), Ok(place));
+        for text in ["scan", "a b&id=8", "x\r\nHost: y", "ä#?/%2F+"] {
+            let place = Place { collection: text.into(), id: 7, field: text.into() };
+            let address = place.address();
+            assert!(address.bytes().all(|byte| byte.is_ascii_graphic()), "{address}");
+            let (path, query) = address.split_once('?').unwrap();
+            assert_eq!((path, Place::parse(query)), ("/v1/file", Ok(place)));
+        }
         for wrong in [
             "",
             "collection=a&id=1",

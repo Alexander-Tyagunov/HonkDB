@@ -7,7 +7,7 @@ import { STEPS } from "./steps.js";
 const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
 
 /** Gives a file to the browser. The browser never opens it as a page. */
-function download(content, name) {
+export function download(content, name) {
   const address = URL.createObjectURL(content);
   make("a", { href: address, download: name }).click();
   // The browser reads the address after this function ends. The file must not outlive the data of the page.

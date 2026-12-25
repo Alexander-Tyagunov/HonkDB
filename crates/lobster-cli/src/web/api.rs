@@ -16,6 +16,7 @@ use super::accounts::Accounts;
 use super::clock::Clock;
 use super::content::Content;
 use super::errors;
+use super::files::LIMITS;
 use super::guard::{Site, is_from, proof};
 use super::lane::Lane;
 use super::memory::Memory;
@@ -134,7 +135,7 @@ impl App {
         if answer.status == StatusCode::OK {
             let kind = if call == Call::Describe { "text/plain; charset=utf-8" } else { JSON };
             let reply = Reply::new(answer.status, kind, answer.body);
-            return Ok(Reply { held: Some(answer.held), ..reply });
+            return Ok(Reply { held: Some(Box::new((answer.held, None))), ..reply });
         }
         if answer.status == StatusCode::UNAUTHORIZED {
             self.sessions.end(&signed.id);
@@ -154,6 +155,9 @@ impl App {
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Schema => self.call(Call::Schema, &from, b"").await,
             Route::Export => self.export(&from, &body).await,
+            Route::Limits => {
+                Ok(Reply::json(&json!({ "file_bytes": self.file_bytes(&from).await? })))
+            }
             Route::Query => {
                 let mut query = object(&body)?;
                 let rows = query.get("max_rows").and_then(Json::as_u64).unwrap_or(1000);
@@ -165,6 +169,7 @@ impl App {
             }
             Route::Write => {
                 let changes = allowed(&body)?;
+                self.refuse_files(&from, &changes).await?;
                 self.call(Call::Write, &from, changes.to_string().as_bytes()).await
             }
             // They do not use the account, or have another form, so they never come here.
@@ -173,7 +178,9 @@ impl App {
             | Route::Challenge
             | Route::Resume
             | Route::SignOut
-            | Route::Import => Err(nothing()),
+            | Route::Import
+            | Route::File
+            | Route::FileChange => Err(nothing()),
         }
     }
 }
@@ -263,7 +270,7 @@ pub async fn answer(
         "account": user,
         "bytes": reply.file.as_ref().map_or(reply.body.len() as u64, |file| file.size),
     }));
-    let is_file = reply.file.is_some();
+    let is_attachment = reply.is_attachment || reply.file.is_some();
     let content = match reply.file {
         Some(file) => Content::file(*file),
         None => Content::Held(Held::new(reply.body, reply.held)),
@@ -273,7 +280,7 @@ pub async fn answer(
     let headers = response.headers_mut();
     app.site.protect(headers);
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(reply.kind));
-    if is_file {
+    if is_attachment {
         // WEB-22: a browser never shows it as a page. The app gives the file its name.
         let value = HeaderValue::from_static("attachment");
         headers.insert(header::CONTENT_DISPOSITION, value);
@@ -352,7 +359,7 @@ async fn check_and_run(
             place.is_signed_in();
             *user = Some(signed.name.clone());
             let turn = app.files.enter(&signed.name).await?;
-            let (job, file) = receive(body).await?;
+            let (job, file) = receive(body, LIMITS.file).await?;
             let (app, from) = (Arc::clone(app), From { headers: parts.headers, signed });
             // Nobody may stop a save halfway.
             let task = tokio::spawn(async move {
@@ -360,6 +367,31 @@ async fn check_and_run(
                 app.import(&from, job, file).await
             });
             task.await.unwrap_or_else(|_| Err(broken("an import stopped")))
+        }
+        Route::File => {
+            let signed = app.signed(&parts.headers).await?;
+            place.is_signed_in();
+            *user = Some(signed.name.clone());
+            let body = read(app, route, body).await?;
+            // It changes nothing, so it ends when the browser goes away.
+            app.file(&From { headers: parts.headers, signed }, &body).await
+        }
+        Route::FileChange => {
+            let signed = app.signed(&parts.headers).await?;
+            place.is_signed_in();
+            *user = Some(signed.name.clone());
+            let turn = app.files.enter(&signed.name).await?;
+            let from = From { headers: parts.headers, signed };
+            // The database server would refuse a larger file only after all of it arrived here.
+            let most = app.file_bytes(&from).await?;
+            let (change, file) = receive(body, most as u64).await?;
+            let app = Arc::clone(app);
+            // Nobody may stop a save halfway.
+            let task = tokio::spawn(async move {
+                let _turn = turn;
+                app.change_file(&from, change, file).await
+            });
+            task.await.unwrap_or_else(|_| Err(broken("a change of a file stopped")))
         }
         _ => {
             // Only a person who is signed in can make the server read more than a sign-in.
