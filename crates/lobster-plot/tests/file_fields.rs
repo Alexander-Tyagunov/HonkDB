@@ -41,10 +41,8 @@ fn plots_of_a_file() -> Vec<Plot> {
     ];
     let mut all = Vec::new();
     for kind in kinds {
-        let is_split = matches!(
-            kind,
-            Kind::Bars(Bars::Grouped | Bars::Stacked | Bars::Share) | Kind::Heatmap
-        );
+        let is_split =
+            matches!(kind, Kind::Bars(Bars::Grouped | Bars::Stacked | Bars::Share) | Kind::Heatmap);
         let split = is_split.then_some("region");
         all.push(plot(kind.clone(), Some("photo"), split, Measure::Count));
         if is_split {
