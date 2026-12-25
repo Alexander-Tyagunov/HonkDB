@@ -122,6 +122,8 @@ pub(crate) struct OpenChange {
     by: Option<String>,
     reason: Option<String>,
     pub(crate) undoes: Option<u64>,
+    /// An undo gives a record a state of the history now, so its values are not new.
+    pub(crate) gives_back: bool,
     pub(crate) triggers: Triggers,
     pub(crate) work: ChangeWork,
     /// The role of the client, and the links that it wrote.

@@ -137,7 +137,11 @@ impl Writer<'_> {
                     if !changed.is_empty() {
                         self.change.work.step(LIST_COST)?;
                     }
-                    self.take_back(c, id, &before)?;
+                    // Only for this write, also when it fails. No trigger runs in it.
+                    self.change.gives_back = true;
+                    let result = self.take_back(c, id, &before);
+                    self.change.gives_back = false;
+                    result?;
                     self.hold(LIST_COST + name.len())?;
                     changed.push((name.clone(), id));
                 }

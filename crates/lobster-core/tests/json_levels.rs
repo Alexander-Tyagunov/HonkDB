@@ -5,9 +5,7 @@
 mod common;
 
 use common::TestDb;
-use lobster_core::{
-    Error, ErrorCode, Field, History, Result, Rules, Trigger, Type, Value, Writer, Zone,
-};
+use lobster_core::{Error, ErrorCode, Field, History, Result, Rules, Type, Value, Writer, Zone};
 use serde_json::{Value as Json, json};
 
 const MOST: usize = 64;
@@ -63,33 +61,17 @@ fn records_texts_and_defaults_have_the_limit() {
     assert_eq!(test.rows("notes | where n = 1 | select data"), format!("[[{}]]", deep(MOST)));
 }
 
-/// A program that uses the library can write such a value itself, as an earlier version did.
 #[test]
-fn an_old_value_stays_but_no_trigger_copies_it() {
-    let test = notes("old-levels");
-    let old = deep(100);
-    let data = old.clone();
-    let id = test
-        .db
-        .change(move |w| w.insert("notes", None, &[Value::Json(data.as_str().into()), Value::Null]))
-        .unwrap();
-    let rule = "on update do insert copies { data: data }".to_owned();
-    let trigger = Trigger { name: "copy".into(), rule };
-    test.db.change(move |w| w.set_triggers("notes", vec![trigger.clone()])).unwrap();
-    let set = |n: i64| {
-        let change = json!({ "n": n });
-        test.db.change(move |w| w.update_json("notes", id, change.as_object().unwrap()))
+fn a_program_that_writes_the_values_itself_has_the_limit() {
+    let test = notes("levels-of-values");
+    let insert = |levels: usize| {
+        let data = deep(levels);
+        test.db.change(move |w| w.insert("notes", None, &[Value::Json((&*data).into()), Value::Null]))
     };
-    let error = set(1).unwrap_err().to_string();
-    assert!(error.contains("more than 64 lists or objects"), "{error}");
-    assert_eq!(test.rows("copies"), "[]");
-
-    // Without the trigger, all else goes on: a change, a delete and an undo of it.
-    test.db.change(|w| w.set_triggers("notes", Vec::new())).unwrap();
-    set(2).unwrap();
-    test.db.change(move |w| w.delete("notes", id)).unwrap();
-    let number = test.db.read().unwrap().changes(None, 1).unwrap()[0].number;
-    test.db.change(move |w| w.undo(number)).unwrap();
-    assert_eq!(test.rows("notes | select data, n"), format!("[[{old},2]]"));
-    test.db.check().unwrap();
+    assert_too_deep(insert(MOST + 1).unwrap_err());
+    let id = insert(MOST).unwrap();
+    let data = deep(MOST + 1);
+    let update = test.db.change(move |w| w.update("notes", id, &[(0, Value::Json((&*data).into()))]));
+    assert_too_deep(update.unwrap_err());
+    assert_eq!(test.rows("notes | select data"), format!("[[{}]]", deep(MOST)));
 }

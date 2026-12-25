@@ -5,6 +5,7 @@
 //! also stop at some number of lists in each other.
 
 use crate::error::{ErrorCode, InputError};
+use crate::{Field, Value};
 
 /// The most lists and objects in each other. An answer has a few more around the value.
 pub(crate) const MAX_LEVELS: usize = 64;
@@ -12,6 +13,26 @@ pub(crate) const MAX_LEVELS: usize = 64;
 const MAX_EXPONENT: u32 = 400;
 /// All digits of a number, also the ones of its exponent.
 const MAX_DIGITS: usize = 1000;
+
+/// Checks the `json` values that a write gives to a record. Each write goes through here, also the one
+/// of a trigger. Only an undo does not, because it gives back exactly what was there before.
+///
+/// A value that stays the same is not checked: an earlier version could save it, and it must not stop a
+/// change of another field.
+pub(crate) fn check_new(
+    fields: &[Field],
+    old: Option<&[Value<'_>]>,
+    new: &[Value<'_>],
+) -> Result<(), InputError> {
+    for (f, (field, value)) in fields.iter().zip(new).enumerate() {
+        if let Value::Json(text) = value
+            && old.is_none_or(|old| old.get(f) != Some(value))
+        {
+            check(text).map_err(|error| error.context(format!("field '{}'", field.name)))?;
+        }
+    }
+    Ok(())
+}
 
 /// Refuses JSON with too many levels, or with a number outside the limits. The text must be correct
 /// JSON.
@@ -96,6 +117,84 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
     use super::*;
+    use crate::{Database, Error, History, Trigger, Type, Writer, keys, record};
+
+    fn lists(levels: usize) -> Value<'static> {
+        Value::Json(format!("{}1{}", "[".repeat(levels), "]".repeat(levels)).into())
+    }
+
+    /// Changes a record without a check, as an earlier version did.
+    fn put_old(w: &mut Writer<'_>, id: u64, values: &[Value<'_>]) -> crate::Result<()> {
+        let notes = w.catalog.collections[0].clone();
+        let bytes = record::encode(&notes.fields, values);
+        Ok(w.txn.put(&notes.records_tree(), &keys::record(id), &bytes)?)
+    }
+
+    #[test]
+    fn only_a_new_value_of_a_record_has_the_limit() {
+        let dir = std::env::temp_dir().join(format!("lobster-levels-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::create(dir.join("a.lobster")).unwrap();
+        db.change(|w| {
+            w.set_history(Some(History { days: None }))?;
+            for name in ["notes", "copies"] {
+                let fields = vec![Field::new("data", Type::Json), Field::new("n", Type::Int)];
+                w.create_collection(name, fields)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let refuse = |result: crate::Result<()>| {
+            let Err(Error::Input(error)) = result else { panic!("{result:?}") };
+            assert_eq!(error.code, ErrorCode::InvalidValue);
+            assert!(error.message.contains("more than 64 lists or objects"), "{}", error.message);
+        };
+        let last = || db.read().unwrap().changes(None, 1).unwrap()[0].number;
+        let undo = |number: u64| db.change(move |w| w.undo(number).map(drop));
+        let data = || {
+            let snapshot = db.read().unwrap();
+            let record = snapshot.get("notes", 1).unwrap().unwrap();
+            record.value("data").unwrap().into_owned()
+        };
+
+        // A program that uses the library writes the values itself.
+        let insert = |levels: usize| {
+            db.change(move |w| w.insert("notes", None, &[lists(levels), Value::Null]).map(drop))
+        };
+        refuse(insert(MAX_LEVELS + 1));
+        insert(MAX_LEVELS).unwrap();
+        let update = |f: usize, value: Value<'static>| {
+            db.change(move |w| w.update("notes", 1, &[(f, value.clone())]))
+        };
+        refuse(update(0, lists(MAX_LEVELS + 1)));
+        assert_eq!(data(), lists(MAX_LEVELS));
+
+        // An old value stays, and no trigger copies it.
+        db.change(|w| put_old(w, 1, &[lists(100), Value::Null])).unwrap();
+        let rule = "on update do insert copies { data: data }".to_owned();
+        let trigger = Trigger { name: "copy".into(), rule };
+        db.change(move |w| w.set_triggers("notes", vec![trigger.clone()])).unwrap();
+        refuse(update(1, Value::Int(1)));
+        db.change(|w| w.set_triggers("notes", Vec::new())).unwrap();
+        update(1, Value::Int(2)).unwrap();
+        undo(last()).unwrap();
+        assert_eq!(data(), lists(100));
+        update(0, lists(1)).unwrap();
+        undo(last()).unwrap();
+        assert_eq!(data(), lists(100));
+        db.change(|w| w.delete("notes", 1)).unwrap();
+        // The same transaction has the check again after the undo.
+        let number = last();
+        refuse(db.change(move |w| {
+            w.undo(number)?;
+            w.insert("notes", None, &[lists(100), Value::Null]).map(drop)
+        }));
+        undo(number).unwrap();
+        assert_eq!(data(), lists(100));
+        refuse(insert(100));
+        db.check().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_number_has_limits() {

@@ -19,7 +19,9 @@ use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
 use crate::seen::LastChanges;
-use crate::{Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, keys};
+use crate::{
+    Catalog, Choices, Collection, Field, ID, Result, Type, Value, Zone, json_limits, keys,
+};
 
 /// Ids are positive and fit in an [`i64`], also after an increment.
 const MAX_ID: u64 = i64::MAX as u64 - 1;
@@ -186,6 +188,9 @@ impl<'s> Writer<'s> {
             self.change.added_from.entry(c).or_insert(next);
         }
         check_values(&self.catalog.collections[c], values)?;
+        if !self.change.gives_back {
+            json_limits::check_new(&self.catalog.collections[c].fields, None, values)?;
+        }
         self.check_new(c, id, None, values)?;
         self.check_conditions(c, id, values)?;
         let is_new = id >= next;
@@ -234,6 +239,9 @@ impl<'s> Writer<'s> {
         let target = &self.catalog.collections[c];
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
+        if !self.change.gives_back {
+            json_limits::check_new(&target.fields, Some(&old), &new)?;
+        }
         self.check_new(c, id, Some(&old), &new)?;
         self.check_conditions(c, id, &new)?;
         if old != new {
