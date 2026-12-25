@@ -35,6 +35,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [Back up and restore](backup.md): make a copy, check it, and use it again.
 - [After a purge or a deleted history](after-purge.md): write the file again, make and check a new backup, and delete the older copies.
+- [Erase a record from a damaged file](erase.md): save the newer data, purge the record in a new database, and delete the old files last.
 - [Problems](problems.md): the messages of the program, their reasons and what to do.
 - [Encryption](encryption.md): encrypt the file, which is experimental, and what this does not protect.
 - [Security](../SECURITY.md): what the program protects, against what, and what stays your task.

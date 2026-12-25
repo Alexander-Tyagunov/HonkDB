@@ -91,4 +91,5 @@ only in the damaged file.
 - Keep the damaged file until somebody has checked the new database for some days. Keep it encrypted and locked away.
 
 The damaged file and older backups still have the record. [Saved answers](format.md#saved-answers) says when you can
-delete them, and which other files have it.
+delete them, and which other files have it. [Erase a record from a damaged file](erase.md) has all steps in their order,
+with the commands.

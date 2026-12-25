@@ -305,6 +305,8 @@ a new one. The upgrade keeps the earlier file as `.before-upgrade`. These old fi
 them until somebody has checked the new file, and it has a new backup without damage. Other records can also have a copy
 of the value, for example from a trigger. [After a purge or a deleted history](after-purge.md) has all steps in their
 order. The answer to `purge` and `remove_history` names them in `note`.
+[Step 7](erase.md#7-remove-what-came-back-and-copies-of-the-value) of the steps for a damaged file says how to find such
+copies. Begin there at the words "The erased value can also be in other records".
 
 ## Connect an agent
 
