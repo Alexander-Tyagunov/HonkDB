@@ -88,6 +88,7 @@ New in the commands:
 
 - `lobster memory` saves, finds and deletes notes.
 - A note can have `links` to other notes, and a recall that finds one of them also finds the others.
+- A program can send a `vector` with a note and with a question, from its own model. A recall then compares meanings too.
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.

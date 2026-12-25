@@ -9,7 +9,7 @@ mod notes;
 use common::TestDb;
 use lobster_core::{
     Access, Database, ErrorCode, Field, NewNote, Recall, Recalled, Result, Role, Schedule,
-    Timestamp, Trigger, Type,
+    Timestamp, Trigger, Type, Vector,
 };
 use notes::*;
 use serde_json::json;
@@ -521,4 +521,59 @@ fn a_link_shows_no_hidden_note() {
     let own = NewNote { links: vec![far], ..note("mine", "Text.") };
     SHOP.remember(db, own).unwrap();
     assert!(!AGENT.topics(db, ask("june")).contains(&"mine".to_owned()));
+}
+
+#[test]
+fn a_recall_compares_the_vectors_of_one_model() {
+    let test = shop("vectors");
+    let db = &test.db;
+    let vector =
+        |model: &str, values: &[f32]| Some(Vector { model: model.into(), values: values.to_vec() });
+    let with = |topic: &str, text: &str, vector| NewNote { vector, ..note(topic, text) };
+    let refund = with("refund rule", "14 days.", vector("m", &[0.9, 0.1, 0.0]));
+    OWNER.remember(db, refund.clone()).unwrap();
+    OWNER.remember(db, with("greeting", "Say hello.", vector("m", &[0.0, 0.1, 0.9]))).unwrap();
+    OWNER.remember(db, with("other model", "Hm.", vector("n", &[0.9, 0.1, 0.0]))).unwrap();
+    OWNER.remember(db, note("cash desk", "It has no money after nine.")).unwrap();
+    let ask = |text: Option<&str>, vector| Recall {
+        text: text.map(str::to_owned),
+        vector,
+        ..Recall::default()
+    };
+    // The question has no word of the note.
+    let near = vector("m", &[1.0, 0.0, 0.1]);
+    assert_eq!(AGENT.topics(db, ask(None, near.clone())), ["refund rule", "greeting"]);
+    // A note without a vector is found by its words.
+    let both = AGENT.topics(db, ask(Some("money back"), near.clone()));
+    assert_eq!(both, ["cash desk", "refund rule", "greeting"]);
+    assert!(AGENT.topics(db, ask(None, vector("m", &[1.0, 0.0]))).is_empty());
+    // The same note again changes nothing, and one with another vector is another note.
+    assert!(!OWNER.remember(db, refund.clone()).unwrap().is_changed);
+    let other = NewNote { vector: vector("m", &[0.0, 1.0, 0.0]), ..refund };
+    assert_eq!(code(OWNER.remember(db, other)), ErrorCode::NoteExists);
+    let wrong = with("a", "b", vector("m", &[0.0]));
+    assert_eq!(code(OWNER.remember(db, wrong)), ErrorCode::InvalidValue);
+    let view = db.read().unwrap();
+    assert_eq!(code(view.recall(&ask(None, vector("m", &[f32::NAN])))), ErrorCode::InvalidValue);
+}
+
+#[test]
+fn a_hidden_vector_changes_no_answer() {
+    let place = |has_hidden: bool| {
+        let test = shop(if has_hidden { "vector hidden" } else { "vector plain" });
+        let vector = |values: [f32; 2]| Some(Vector { model: "m".into(), values: values.into() });
+        for (topic, values) in [("one", [1.0, 0.2]), ("two", [0.5, 1.0]), ("three", [0.1, 1.0])] {
+            let new = NewNote { vector: vector(values), ..note(topic, "Text of a note.") };
+            OWNER.remember(&test.db, new).unwrap();
+        }
+        OWNER.remember(&test.db, note("four", "A note with words.")).unwrap();
+        for i in 0..if has_hidden { 20 } else { 0 } {
+            let new = about("salaries", &format!("pay {i}"), "Words of a note.");
+            OWNER.remember(&test.db, NewNote { vector: vector([1.0, 0.0]), ..new }).unwrap();
+        }
+        let wanted = Recall { vector: vector([1.0, 0.1]), ..ask("words of the note") };
+        let found = SHOP.recall(&test.db, wanted);
+        (found.notes.into_iter().map(|note| note.topic).collect::<Vec<_>>(), found.more)
+    };
+    assert_eq!(place(true), place(false));
 }

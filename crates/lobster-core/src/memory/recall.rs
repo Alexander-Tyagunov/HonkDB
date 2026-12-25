@@ -8,6 +8,7 @@ use lobster_store::Direction;
 
 use super::links::{follow, from_text as links_of};
 use super::rank::{Rank, question};
+use super::vector::{Vector, cosine};
 use super::{MAX_SPACE, Note, OWNER, WRITER, can_see, check_text, rank, topic_of};
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
@@ -30,10 +31,13 @@ const IN_TOPIC: f32 = 2.0;
 const IN_TEXT: f32 = 1.0;
 
 /// Which notes a client wants.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recall {
     /// The words to look for. Without them, the pinned notes come first, and then the newest ones.
     pub text: Option<String>,
+    /// The meaning of the question. It is compared with the notes that have a vector of the same model,
+    /// and each of them fits.
+    pub vector: Option<Vector>,
     /// Only the note with this topic.
     pub topic: Option<String>,
     /// Only notes about this collection.
@@ -102,7 +106,12 @@ impl Snapshot {
         let about =
             wanted.about.as_ref().map(|name| self.catalog().collection(name)).transpose()?;
         let words = wanted.text.as_deref().map(question).unwrap_or_default();
-        let has_question = wanted.text.as_ref().is_some_and(|text| !text.trim().is_empty());
+        let asked = wanted.vector.as_ref();
+        let asked =
+            asked.map(|asked| Ok::<_, InputError>((asked.model.as_str(), asked.to_text()?)));
+        let asked = asked.transpose()?;
+        let has_question =
+            asked.is_some() || wanted.text.as_ref().is_some_and(|text| !text.trim().is_empty());
         let topic = wanted.topic.as_deref().map(topic_of);
         // A note has its space without the blanks around it.
         let space = wanted.space.as_deref().map(str::trim);
@@ -145,7 +154,15 @@ impl Snapshot {
                     links.extend(links_of(head.links)?.into_iter().map(|other| (id, other)));
                 }
                 let to = if is_trusted { &mut own } else { &mut others };
-                to.add(&parts, || (place, id));
+                let near = match (&asked, head.vector) {
+                    (Some((model, asked)), Some((of, vector)))
+                        if *model == of && asked.len() == vector.len() =>
+                    {
+                        Some(cosine(asked, vector)?)
+                    }
+                    _ => None,
+                };
+                to.add(&parts, near, || (place, id));
             } else if is_trusted {
                 listed.push((place, id));
             } else {
@@ -264,6 +281,7 @@ struct Head<'a> {
     role: &'a str,
     updated: Timestamp,
     links: Option<&'a str>,
+    vector: Option<(&'a str, &'a str)>,
 }
 
 impl<'a> Head<'a> {
@@ -285,7 +303,20 @@ impl<'a> Head<'a> {
         let (_version, _created) = (reader.value()?, reader.value()?);
         let updated = time(&mut reader)?.ok_or_else(damaged_schema)?;
         let links = text(&mut reader)?;
-        Ok(Self { topic, text: content, also, about, space, pinned, until, role, updated, links })
+        let vector = text(&mut reader)?.zip(text(&mut reader)?);
+        Ok(Self {
+            topic,
+            text: content,
+            also,
+            about,
+            space,
+            pinned,
+            until,
+            role,
+            updated,
+            links,
+            vector,
+        })
     }
 }
 

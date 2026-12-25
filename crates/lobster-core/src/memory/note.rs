@@ -1,6 +1,6 @@
 //! A note, and how it becomes a record.
 
-use super::links;
+use super::{Vector, links};
 use crate::database::damaged_schema;
 use crate::record::Reader;
 use crate::{Field, Result, Timestamp, Type, Value};
@@ -22,6 +22,8 @@ pub(super) enum Place {
     Created,
     Updated,
     Links,
+    Model,
+    Vector,
 }
 
 /// The fields of the memory, in the order of [`Place`].
@@ -45,14 +47,14 @@ pub(super) fn fields() -> Vec<Field> {
         must(Field::new("updated", Type::Timestamp)),
         // The numbers of other notes, with a space between them.
         text("links"),
-        // For the next change, so that it opens the same files.
+        // The model of the vector, and its numbers as one character each.
         text("model"),
         text("vector"),
     ]
 }
 
 /// What a client sends for a note.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewNote {
     /// The short name, such as `refund rule`. A later note with the same topic, collection and space
     /// takes the place of this one.
@@ -75,6 +77,8 @@ pub struct NewNote {
     /// The ids of other notes that belong to this one. A recall that finds one of them also finds the
     /// others.
     pub links: Vec<u64>,
+    /// The meaning of the note, from a model of the client.
+    pub vector: Option<Vector>,
     /// The version of the note that this one replaces. Without it, a note with other content is an
     /// error, because the client did not see it.
     pub replaces: Option<u64>,
@@ -124,6 +128,8 @@ pub struct Note {
     pub updated: Timestamp,
     /// The ids of the linked notes. A recall has only the ones that the client can get.
     pub links: Vec<u64>,
+    /// The model of the vector, and the vector as the record keeps it.
+    pub(super) vector: Option<(String, String)>,
     /// The number of the collection in `about`.
     pub(super) number: Option<u32>,
 }
@@ -132,8 +138,8 @@ impl Note {
     /// Reads a note, without the name of its collection.
     pub(super) fn read(id: u64, bytes: &[u8]) -> Result<Self> {
         let mut reader = Reader::new(bytes, 0);
-        let mut values = Vec::with_capacity(14);
-        for _ in 0..14 {
+        let mut values = Vec::with_capacity(16);
+        for _ in 0..16 {
             values.push(reader.value()?);
         }
         Self::of(id, &values)
@@ -169,6 +175,7 @@ impl Note {
             created: time(Place::Created).ok_or_else(damaged_schema)?,
             updated: time(Place::Updated).ok_or_else(damaged_schema)?,
             links: links::from_text(text(Place::Links).as_deref())?,
+            vector: text(Place::Model).zip(text(Place::Vector)),
             number: match at(Place::About) {
                 Value::Null => None,
                 Value::Int(number) => Some(u32::try_from(*number).map_err(|_| damaged_schema())?),
@@ -180,6 +187,7 @@ impl Note {
     pub(super) fn values(&self) -> Vec<Value<'_>> {
         let text = |text: &'_ str| Value::Str(text.to_owned().into());
         let optional = |value: &Option<String>| value.as_deref().map_or(Value::Null, text);
+        let vector = self.vector.as_ref();
         vec![
             text(&self.topic),
             text(&self.text),
@@ -195,8 +203,8 @@ impl Note {
             Value::Timestamp(self.created),
             Value::Timestamp(self.updated),
             optional(&links::to_text(&self.links)),
-            Value::Null,
-            Value::Null,
+            vector.map_or(Value::Null, |(model, _)| text(model)),
+            vector.map_or(Value::Null, |(_, numbers)| text(numbers)),
         ]
     }
 
@@ -206,8 +214,8 @@ impl Note {
 
     pub(super) fn has_content_of(&self, other: &Self) -> bool {
         let content = |note: &Self| {
-            let Self { text, also, source, pinned, until, links, .. } = note.clone();
-            (text, also, source, pinned, until, links)
+            let Self { text, also, source, pinned, until, links, vector, .. } = note.clone();
+            (text, also, source, pinned, until, links, vector)
         };
         content(self) == content(other)
     }

@@ -16,6 +16,8 @@ const K1: f32 = 0.9;
 const B: f32 = 0.4;
 /// How much a word counts that has only the same start.
 const SAME_START: f32 = 0.8;
+/// How much the vectors count, and the words the rest. `docs/memory.md` has the measurement.
+const MEANING: f32 = 0.4;
 /// The shortest start that two different words can share.
 const MIN_START: usize = 4;
 
@@ -151,6 +153,34 @@ struct Seen<T> {
     /// How often it has each word of the question.
     counts: Vec<f32>,
     length: f32,
+    /// How near its vector is to the one of the question.
+    near: Option<f32>,
+}
+
+/// Combines the scores of the words with the vectors. Both get a scale where the best note has 1, so no
+/// model needs its own setting.
+///
+/// A note without a vector is in the same place as its words. If it counted as far away, it would
+/// always be behind all notes that have one.
+fn combine(scores: &mut [f32], near: &[Option<f32>]) {
+    let known = || near.iter().copied().flatten();
+    let count = known().count();
+    if count == 0 {
+        return;
+    }
+    let middle = known().sum::<f32>() / count as f32;
+    let distance = known().fold(f32::MIN, f32::max) - middle;
+    let best = scores.iter().copied().fold(0.0, f32::max);
+    for (score, near) in scores.iter_mut().zip(near) {
+        let words = if best > 0.0 { *score / best } else { 0.0 };
+        let meaning = match near {
+            Some(near) if distance > f32::EPSILON => (near - middle) / distance,
+            // All vectors are as near as the best one.
+            Some(_) => 1.0,
+            None => words,
+        };
+        *score = MEANING * meaning + (1.0 - MEANING) * words;
+    }
 }
 
 /// Collects notes, and then sorts the ones that fit.
@@ -173,7 +203,12 @@ impl<T> Rank<T> {
     }
 
     /// Adds a note. Each part of its text has a weight.
-    pub(super) fn add(&mut self, parts: &[(&str, f32)], note: impl FnOnce() -> T) {
+    pub(super) fn add(
+        &mut self,
+        parts: &[(&str, f32)],
+        near: Option<f32>,
+        note: impl FnOnce() -> T,
+    ) {
         let mut counts = [0.0; MAX_WORDS];
         let mut length = 0.0;
         for (text, weight) in parts {
@@ -187,13 +222,13 @@ impl<T> Rank<T> {
         }
         self.notes += 1;
         self.length += f64::from(length);
-        if counts.iter().any(|count| *count > 0.0) {
+        if near.is_some() || counts.iter().any(|count| *count > 0.0) {
             let counts = counts[..self.question.len()].to_vec();
-            self.seen.push(Seen { note: note(), counts, length });
+            self.seen.push(Seen { note: note(), counts, length, near });
         }
     }
 
-    /// The notes that have a word of the question with their scores, the best one first. `tie` sorts two equal ones.
+    /// The notes that have a word of the question, or a vector to compare, with their scores, the best one first. `tie` sorts two equal ones.
     pub(super) fn sorted<K: Ord>(self, tie: impl Fn(&T) -> K) -> Vec<(f32, T)> {
         let notes = self.notes as f32;
         let average = (self.length / self.notes.max(1) as f64).max(1.0) as f32;
@@ -207,8 +242,11 @@ impl<T> Rank<T> {
             let limit = K1 * (1.0 - B + B * seen.length / average);
             seen.counts.iter().zip(&weights).map(|(n, weight)| weight * n / (n + limit)).sum()
         };
+        let mut scored: Vec<_> = self.seen.iter().map(score).collect();
+        let near: Vec<_> = self.seen.iter().map(|seen| seen.near).collect();
+        combine(&mut scored, &near);
         let mut scored: Vec<_> =
-            self.seen.into_iter().map(|seen| (score(&seen), seen.note)).collect();
+            scored.into_iter().zip(self.seen.into_iter().map(|seen| seen.note)).collect();
         scored.sort_by(|(a, first), (b, second)| {
             b.total_cmp(a).then_with(|| tie(second).cmp(&tie(first)))
         });
@@ -261,8 +299,23 @@ mod tests {
         for i in 0..20 {
             let text =
                 if i == 7 { "the iban is on file" } else { "customer customer prefers mail" };
-            rank.add(&[(text, 1.0)], || i);
+            rank.add(&[(text, 1.0)], None, || i);
         }
         assert_eq!(rank.sorted(|i| *i)[0].1, 7);
+    }
+
+    #[test]
+    fn a_note_without_a_vector_keeps_its_chance() {
+        let mut scores = [4.0, 2.0, 0.0, 0.0];
+        combine(&mut scores, &[None, Some(0.8), Some(0.9), Some(0.7)]);
+        assert_eq!(scores[0], 1.0);
+        assert!(scores[1] > 0.0 && scores[2] > scores[3], "{scores:?}");
+        // The same numbers with another start and scale, as from another model.
+        let mut other = [4.0, 2.0, 0.0, 0.0];
+        combine(&mut other, &[None, Some(0.1), Some(0.5), Some(-0.3)]);
+        assert!(scores.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-4));
+        let mut one = [0.0];
+        combine(&mut one, &[Some(0.2)]);
+        assert!(one[0] > 0.0);
     }
 }

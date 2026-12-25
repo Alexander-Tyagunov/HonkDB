@@ -857,6 +857,7 @@ components:
             source: { type: [string, "null"], description: "Where the writer has it from, at most 400 bytes" }
             pinned: { type: [boolean, "null"], description: "Without it, a note that replaces another one keeps its pin" }
             until: { type: [string, "null"], description: A date or a timestamp }
+            vector: { oneOf: [{ $ref: "#/components/schemas/Vector" }, { type: "null" }] }
             links: { type: array, maxItems: 8, items: { $ref: "#/components/schemas/Id" }, description: The ids of other notes that belong to this one }
             replaces: { type: [integer, "null"], description: The version of the note that this one replaces }
         - type: object
@@ -872,6 +873,15 @@ components:
           properties:
             op: { const: create_memory }
             collection: { type: [string, "null"], description: "The name, or memories without one" }
+    Vector:
+      description: The meaning of a text, from a model of the client. Only vectors with the same model and as many numbers are compared.
+      x-state: draft
+      type: object
+      additionalProperties: false
+      required: [model, values]
+      properties:
+        model: { type: string, description: At most 100 bytes }
+        values: { type: array, minItems: 1, maxItems: 4096, items: { type: number } }
     SavedNote:
       x-state: draft
       type: object
@@ -888,6 +898,7 @@ components:
       additionalProperties: false
       properties:
         text: { type: [string, "null"], description: "The question, at most 4000 bytes. Without it, the pinned and then the newest notes" }
+        vector: { oneOf: [{ $ref: "#/components/schemas/Vector" }, { type: "null" }] }
         topic: { type: [string, "null"] }
         about: { type: [string, "null"], description: The name of a collection }
         space: { type: [string, "null"], description: Also the notes of this space }

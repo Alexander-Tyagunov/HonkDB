@@ -12,6 +12,7 @@ mod note;
 mod rank;
 mod recall;
 mod secrets;
+mod vector;
 
 use std::cmp::Ordering;
 
@@ -27,6 +28,7 @@ use links::MAX_LINKS;
 pub use note::{NewNote, Note, SavedNote};
 use note::{Place, fields};
 pub use recall::{Recall, Recalled};
+pub use vector::Vector;
 
 /// The name of a memory that a first note makes.
 const NAME: &str = "memories";
@@ -311,6 +313,9 @@ impl Writer<'_> {
             let error = InputError::new("until is not in the future");
             return Err(error.code(ErrorCode::InvalidValue).into());
         }
+        let vector = new.vector.as_ref();
+        let vector =
+            vector.map(|vector| Ok::<_, InputError>((vector.model.clone(), vector.to_text()?)));
         Ok(Note {
             id: 0,
             topic,
@@ -326,6 +331,7 @@ impl Writer<'_> {
             created: now,
             updated: now,
             links: self.links_of(new, &role)?,
+            vector: vector.transpose()?,
             role,
             number: about.map(|collection| collection.number),
         })

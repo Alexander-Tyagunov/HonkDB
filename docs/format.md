@@ -314,10 +314,10 @@ first one in `schema` can still have states, which no program shows.
 
 `"memory": true` in the schema marks the collection with the notes, see [Memory](memory.md). There is at most one, and it needs the feature `memory`, because an older
 program would let each client write who wrote a note. Its fields are always these, in this order: `topic`, `text`, `also`, `about`, `space`,
-`source`, `pinned`, `until`, `by`, `role`, `version`, `created`, `updated`, `links`, `model` and `vector`. The last two are for search by meaning, and have no value yet. A file with other fields, with checks, triggers or computed fields there, or with a link to it, does not open.
+`source`, `pinned`, `until`, `by`, `role`, `version`, `created`, `updated`, `links`, `model` and `vector`. A file with other fields, with checks, triggers or computed fields there, or with a link to it, does not open.
 
 `about` is the number of a collection, as in the names of the trees, and not its name. A note with a number that no collection has is not in
-an answer. `links` has the ids of other notes, with one space between two of them. An id without a note does not count. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.
+an answer. `links` has the ids of other notes, with one space between two of them. An id without a note does not count. `vector` has one character for each number: the numbers are divided by the largest one, multiplied by 47 and rounded, and the characters from the blank to `~` stand for -47 to 47. `model` is the name of its model. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.
 
 ### Saved answers
 

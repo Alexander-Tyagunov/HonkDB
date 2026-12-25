@@ -1,10 +1,10 @@
 //! Notes of the memory in the list of changes.
 
-use lobster_core::{InputError, NewNote, Result, SavedNote, Timestamp, Writer};
+use lobster_core::{InputError, NewNote, Result, SavedNote, Timestamp, Vector, Writer};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use super::values::{self, Form};
+use super::values::{self, Form, SentVector};
 
 /// A note as the client sends it, see [`NewNote`].
 #[derive(Deserialize)]
@@ -22,6 +22,8 @@ pub struct Sent {
     /// The ids of other notes.
     #[serde(default, deserialize_with = "values::id::list")]
     links: Vec<u64>,
+    /// The meaning of the note, from a model of the client.
+    vector: Option<SentVector>,
     replaces: Option<u64>,
 }
 
@@ -43,6 +45,7 @@ impl Sent {
             pinned: self.pinned,
             until: self.until.as_ref().map(read).transpose()?,
             links: self.links.clone(),
+            vector: self.vector.clone().map(Vector::from),
             replaces: self.replaces,
         };
         writer.remember(&new, is_owner)

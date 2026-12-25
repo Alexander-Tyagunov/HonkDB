@@ -97,6 +97,7 @@ impl Command {
                 let max_bytes = Some(usize::MAX);
                 let request = notes::Request {
                     text,
+                    vector: None,
                     topic,
                     about,
                     space,

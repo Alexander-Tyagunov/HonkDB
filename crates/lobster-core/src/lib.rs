@@ -94,7 +94,7 @@ pub use history::{AFTER_PURGE, ChangeInfo, History, RecordChange, State};
 pub use invisible::is_invisible;
 pub use links::BrokenLink;
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
-pub use memory::{NewNote, Note, Recall, Recalled, SavedNote};
+pub use memory::{NewNote, Note, Recall, Recalled, SavedNote, Vector};
 pub use money::Currency;
 pub use pattern::{Fit, Part, Pattern};
 pub use pattern_trial::{PatternBreak, PatternTrial};

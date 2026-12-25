@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use lobster_core::{Catalog, FullRecord, Result, Type, Value, write_json_text};
+use lobster_core::{Catalog, FullRecord, Result, Type, Value, Vector, write_json_text};
+use serde::Deserialize;
 use serde_json::Value as Json;
 
 /// How an answer shows records.
@@ -32,6 +33,20 @@ impl Form {
 
     pub fn ids(self, ids: &[u64]) -> Json {
         ids.iter().map(|id| self.id(*id)).collect()
+    }
+}
+
+/// A vector as the client sends it, see [`Vector`].
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SentVector {
+    model: String,
+    values: Vec<f32>,
+}
+
+impl From<SentVector> for Vector {
+    fn from(SentVector { model, values }: SentVector) -> Self {
+        Self { model, values }
     }
 }
 

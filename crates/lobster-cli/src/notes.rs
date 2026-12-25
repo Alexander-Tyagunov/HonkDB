@@ -1,11 +1,11 @@
 //! Reads the memory for `/v1/recall`, for an agent and for the description of the schema.
 
-use lobster_core::{Note, Recall, Recalled, Result, Snapshot};
+use lobster_core::{Note, Recall, Recalled, Result, Snapshot, Vector};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
 use crate::mcp::TIMEOUT;
-use crate::values::Form;
+use crate::values::{Form, SentVector};
 
 /// The most bytes of the notes in the description of the complete schema, and of one collection. An
 /// agent reads them before it knows if it needs them.
@@ -19,6 +19,7 @@ const MAX_DESCRIBED: usize = 50;
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub text: Option<String>,
+    pub vector: Option<SentVector>,
     pub topic: Option<String>,
     pub about: Option<String>,
     pub space: Option<String>,
@@ -32,10 +33,12 @@ pub struct Request {
 
 impl Request {
     pub fn find(self, view: &Snapshot) -> Result<Recalled> {
-        let Self { text, topic, about, space, pinned, from_others, limit, max_bytes } = self;
         let timeout = Some(TIMEOUT);
+        let Self { text, vector, topic, about, space, pinned, from_others, limit, max_bytes } =
+            self;
         view.recall(&Recall {
             text,
+            vector: vector.map(Vector::from),
             topic,
             about,
             space,
