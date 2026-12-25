@@ -204,7 +204,7 @@ impl Upstream {
         if let Some(stream) = old {
             let result = self.exchange(stream, head, body, room, may_go).await;
             // The server did its work, so the same request again would only wait a second time.
-            if result.as_ref().err().is_none_or(|error| error.is::<Full>()) {
+            if result.as_ref().err().is_none_or(anyhow::Error::is::<Full>) {
                 return result;
             }
         }
