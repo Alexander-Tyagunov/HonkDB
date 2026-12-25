@@ -152,6 +152,18 @@ test("after the time of a session, a plot opens again without its query and its 
   assert.equal(await page.run(() => document.querySelector("#query").value), "");
 });
 
+test("a table of numbers that opens while the data leaves the page stays empty", async () => {
+  const page = await charts("orders");
+  await page.run(() => {
+    window.box = document.querySelector("details.numbers");
+    window.box.open = true;
+    dispatchEvent(new CustomEvent("lobster-signed-out", { detail: { error: {} } }));
+  });
+  await page.wait("#name");
+  await sleep(100);
+  assert.equal(await page.run(() => window.box.children.length), 0);
+});
+
 /** The page of a 3D view works alone, and loads nothing. */
 async function worksAlone(html) {
   const page = await browser.open();
