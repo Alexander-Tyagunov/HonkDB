@@ -31,7 +31,7 @@ pub use self::quota::Quota;
 use self::split::{Arguments, Sent, unpack};
 pub use self::split::{Held, MAX_MESSAGE, MAX_REST, pack, split};
 
-use crate::changes::{Author, Changes};
+use crate::changes::{self, Author, Changes};
 use crate::files::Place;
 use crate::pool::Pool;
 use crate::serve::limits::Turn;
@@ -58,7 +58,10 @@ pub struct Server {
     /// For a client without a token, on the standard input.
     pub allow_writes: bool,
     pub access: Option<Access>,
+    /// For one query.
     pub max_memory: usize,
+    /// For one change of the schema, an undo or a purge.
+    pub schema_memory: u64,
     pub max_time: Duration,
     pub disk: Disk,
     pub pool: Pool,
@@ -140,6 +143,7 @@ pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Acces
             allow_writes,
             access,
             max_memory: MAX_MEMORY,
+            schema_memory: changes::MAX_MEMORY,
             max_time: TIMEOUT,
             disk: Disk::new(path),
             pool: Pool::new(MAX_CALLS),
@@ -228,6 +232,7 @@ impl Server {
             "write" => match author {
                 Some(author) => {
                     let changes = parse::<Changes>(args)?.with_text(text);
+                    let changes = changes.with_memory(self.schema_memory);
                     if !changes.only_remove()
                         && let Some(reason) = self.disk.refusal(&self.db, 0)
                     {

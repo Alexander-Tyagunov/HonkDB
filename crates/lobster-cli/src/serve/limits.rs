@@ -11,6 +11,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::guard::Bucket;
+use crate::changes::MAX_MEMORY;
 use crate::mcp;
 use crate::names::{MAX_AGENT_VALUES, MAX_VALUES};
 use crate::pool::Pool;
@@ -198,6 +199,8 @@ pub struct Limits {
     file_places: usize,
     /// The memory for the rows and groups of one query.
     pub query_memory: usize,
+    /// The memory for one change of the schema, an undo or a purge.
+    pub schema_memory: u64,
     pub query_time: Duration,
     /// The free bytes that the server keeps for deletes, when it is not the usual number.
     pub disk_reserve: Option<u64>,
@@ -211,7 +214,8 @@ impl Limits {
     /// size when it is open. When a part is too small for two of the largest requests, for one file, or
     /// for three of the largest answers, the queries have less.
     /// They also give the memory for loads: five bodies, and [`LOAD_PAGES`] bodies for the new pages
-    /// of the one that runs. That one takes the place of a file too, so its memory counts.
+    /// of the one that runs. That one takes the place of a file too, so its memory counts. A change of
+    /// the schema has a sixteenth, at most [`MAX_MEMORY`]. It never runs together with a load.
     pub fn new(memory: u64) -> Self {
         let processors = available_parallelism().map_or(2, usize::from).clamp(2, 16);
         let for_queries = memory / 2;
@@ -226,7 +230,10 @@ impl Limits {
         // The smallest server needs its memory for large results, so it takes only small loads.
         let load = memory.saturating_sub(128 * MIB) / 64;
         let load = load.clamp(2 * MIB, MAX_LOAD) / MIB * MIB;
-        let missing = missing + 5 * load + (LOAD_PAGES * load).saturating_sub(FILE_WORK);
+        // Only one writer runs at a time: a load, or a change of the schema.
+        let schema_memory = (memory / 16).min(MAX_MEMORY);
+        let for_writer = (LOAD_PAGES * load).saturating_sub(FILE_WORK).max(schema_memory);
+        let missing = missing + 5 * load + for_writer;
         // Two tokens and an admin can each have the largest answer at the same time.
         let responses = (memory / 8).max(3 * MAX_RESPONSE as u64);
         let missing = missing + (responses - memory / 8);
@@ -292,6 +299,7 @@ impl Limits {
             load_bytes: load as usize,
             file_places: file_places as usize,
             query_memory,
+            schema_memory,
             query_time: mcp::TIMEOUT,
             disk_reserve: None,
             cache: (memory / 16).min(1024 * MIB) as usize,
@@ -652,6 +660,19 @@ mod tests {
             assert!(limits.grow(&limits.user("other", false), &mut growing, most).await);
         }
         assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    /// A change of the schema has its share, and a large server does not give it more than the usual.
+    #[test]
+    fn a_change_of_the_schema_has_a_part_of_the_memory() {
+        for (memory, expected) in [(256, 16), (512, 32), (1024, 64), (2048, 128), (16 << 10, 128)] {
+            let limits = Limits::new(memory * MIB);
+            assert_eq!(limits.schema_memory, expected * MIB, "{memory} MiB");
+            // The memory for the queries is what the others leave.
+            let places = limits.rooms[Kind::Queries as usize].all.available_permits();
+            let queries = (limits.query_memory * places) as u64;
+            assert!(queries + limits.schema_memory <= memory / 2 * MIB, "{memory} MiB");
+        }
     }
 
     #[test]

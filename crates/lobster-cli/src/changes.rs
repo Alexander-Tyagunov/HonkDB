@@ -4,12 +4,15 @@
 pub mod exact;
 #[path = "changes/repeat.rs"]
 mod repeat;
+#[cfg(test)]
+#[path = "changes/tests.rs"]
+mod tests;
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lobster_core::{
     Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
@@ -37,6 +40,8 @@ pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
 pub const MAX_WORK: u64 = 128 << 20;
 /// No new change of a request starts after this time, and a change of many records stops.
 const MAX_TIME: Duration = Duration::from_secs(30);
+/// The memory for a change of the schema, an undo or a purge: its lists and the changed pages.
+pub const MAX_MEMORY: u64 = 128 << 20;
 /// The error about `"expected": null`.
 pub const NULL_EXPECTED: &str =
     "leave expected out, or give it the values that you read, but not null";
@@ -67,6 +72,12 @@ pub struct Changes {
     text: Option<Box<dyn AsRef<[u8]> + Send>>,
     #[serde(skip)]
     has_no_limits: bool,
+    /// See [`Changes::with_memory`].
+    #[serde(skip)]
+    max_memory: Option<u64>,
+    /// The time of the runs until now.
+    #[serde(skip)]
+    spent: Cell<Duration>,
 }
 
 #[derive(Deserialize)]
@@ -271,6 +282,16 @@ fn is_refusal(error: &Error) -> bool {
     }
 }
 
+/// Saves changes. The ones that can be slow do not share their commit, so a neighbour that fails does
+/// not make them run again.
+fn commit<T: Send + 'static>(
+    db: &Database,
+    is_alone: bool,
+    save: impl FnMut(&mut Writer<'_>) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    if is_alone { db.change_alone(save) } else { db.change(save) }
+}
+
 fn runs_json(runs: &[TriggerRun], form: Form) -> String {
     let one = |run: &TriggerRun| {
         let changed = run.changed.iter().map(|(name, ids)| (name.clone(), form.ids(ids)));
@@ -441,9 +462,16 @@ impl Changes {
         self
     }
 
-    /// Returns `true` when one of the changes can read or write all records of a collection. A client
-    /// can run only one such request at a time.
+    /// Sets the most memory for a change of the schema, an undo or a purge. Without it, this is
+    /// [`MAX_MEMORY`].
     #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn with_memory(mut self, bytes: u64) -> Self {
+        self.max_memory = Some(bytes);
+        self
+    }
+
+    /// Returns `true` when one of the changes can read or write all records of a collection. A client
+    /// can run only one such request at a time, and it has a commit of its own.
     pub fn needs_turn(&self) -> bool {
         self.changes.iter().any(|change| !change.is_for_records())
     }
@@ -482,12 +510,43 @@ impl Changes {
             return self.show(db, &author, form);
         }
         let has_role = author.access.is_some();
-        let (saved, defaults) = db.change(move |writer| {
-            let mut saved = self.apply(writer, &author, form)?;
+        let is_alone = self.needs_turn();
+        let save = move |writer: &mut Writer<'_>| {
+            let mut saved = self.count_time(|| self.apply(writer, &author, form))?;
             let defaults = saved.defaults_json(writer.catalog(), form)?;
             Ok((saved, defaults))
-        })?;
+        };
+        let (saved, defaults) = commit(db, is_alone, save)?;
         Ok(saved.json(&defaults, form, has_role))
+    }
+
+    /// Adds the time of one run. The changes of others in the same commit can make this one run again,
+    /// and all its runs together have one limit. The time of the others does not count here.
+    fn count_time<T>(&self, run: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let result = run();
+        self.spent.set(self.spent.get().saturating_add(start.elapsed()));
+        result
+    }
+
+    /// Starts a run with the limits of these changes.
+    fn start<'a>(
+        &self,
+        writer: &mut Writer<'_>,
+        author: &'a Author,
+        form: Form,
+    ) -> Result<Run<'a>> {
+        let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
+        run.is_dry = self.dry_run;
+        if self.has_no_limits {
+            writer.limit_work(u64::MAX, None);
+            return Ok(run);
+        }
+        writer.limit_time(self.spent.get(), MAX_TIME);
+        if self.needs_turn() {
+            writer.limit_memory(self.max_memory.unwrap_or(MAX_MEMORY));
+        }
+        Ok(run)
     }
 
     /// Returns each record before and after the changes, and saves nothing.
@@ -536,11 +595,7 @@ impl Changes {
     }
 
     fn apply(&self, writer: &mut Writer<'_>, author: &Author, form: Form) -> Result<Saved> {
-        let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
-        run.is_dry = self.dry_run;
-        if self.has_no_limits {
-            writer.limit_work(u64::MAX, None);
-        }
+        let run = self.start(writer, author, form)?;
         self.run_all(run, writer)
     }
 

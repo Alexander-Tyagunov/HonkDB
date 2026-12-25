@@ -177,6 +177,7 @@ async fn a_change_of_all_records_stops_at_the_limit() {
 async fn start_with_items() -> Server {
     let server = Server::start().await;
     let add = |writer: &mut lobster_core::Writer<'_>| {
+        writer.set_history(Some(History { days: None }))?;
         (0..1000).try_for_each(|n| {
             let item = json!({ "name": format!("item {n}") });
             writer.insert_json("items", item.as_object().unwrap()).map(drop)
@@ -184,6 +185,11 @@ async fn start_with_items() -> Server {
     };
     server.db.change(add).unwrap();
     server
+}
+
+/// The number of the last change that is saved.
+fn last_change(db: &Database) -> u64 {
+    db.read().unwrap().changes(None, 1).unwrap()[0].number
 }
 
 fn has_index(db: &Database) -> bool {
@@ -232,10 +238,17 @@ async fn a_long_change_ends_when_its_client_goes_away() {
     sleep(Duration::from_millis(500)).await;
     drop(stream);
     sleep(Duration::from_millis(500)).await;
+    let changes = last_change(&server.db);
     drop(long);
-    // This write comes after the index, so the index had its turn.
+    // Nothing of the index is saved, and the next writes do not wait for it. The second one has the
+    // same token, whose turn is free again.
+    let start = Instant::now();
     assert_eq!(server.insert(Role::Admin, "other").await.0, 200);
     assert!(!has_index(&server.db));
+    assert_eq!(last_change(&server.db), changes + 1);
+    let (status, answer) = server.send(Role::Write, "POST", "/v1/write", INDEX).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     server.stop().await;
 }
 
@@ -243,6 +256,7 @@ async fn a_long_change_ends_when_its_client_goes_away() {
 async fn a_long_change_ends_when_the_server_stops() {
     let server = start_with_items().await;
     let long = server.db.write().unwrap();
+    let changes = last_change(&server.db);
     let stop = async {
         sleep(Duration::from_millis(500)).await;
         server.signal_stop();
@@ -253,6 +267,13 @@ async fn a_long_change_ends_when_the_server_stops() {
         tokio::join!(server.send(Role::Write, "POST", "/v1/write", INDEX), stop);
     assert!(status == 503 && answer.contains("busy"), "{status} {answer}");
     assert!(!has_index(&server.db));
+    assert_eq!(last_change(&server.db), changes);
+    // The server takes no more requests, but the program can write at once.
+    let start = Instant::now();
+    let item = json!({ "name": "other" });
+    server.db.change_alone(|w| w.insert_json("items", item.as_object().unwrap())).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    server.db.check().unwrap();
     server.stop().await;
 }
 
