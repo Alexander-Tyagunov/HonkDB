@@ -39,6 +39,7 @@ mod ends;
 mod files;
 mod identity;
 mod plots;
+mod plots_of_files;
 mod requests;
 mod review;
 mod roles;

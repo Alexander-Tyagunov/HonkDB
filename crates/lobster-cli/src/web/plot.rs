@@ -311,13 +311,53 @@ impl Rows {
         let types: Vec<Type> = self.types.iter().map(|ty| type_of(ty)).collect::<Result<_, _>>()?;
         let row = |row: &Vec<Json>| -> anyhow::Result<Vec<Value<'static>>> {
             anyhow::ensure!(row.len() == types.len(), "a row has another number of values");
-            let value = |(json, ty)| Ok(Value::from_json(json, ty, zone)?.into_owned());
-            row.iter().zip(&types).map(value).collect()
+            let cells = row.iter().zip(self.types.iter().zip(&types));
+            cells.map(|(json, (name, ty))| cell(json, name, ty, zone)).collect()
         };
         let rows = self.rows.iter().map(row).collect::<anyhow::Result<_>>()?;
         let columns = self.columns.into_iter().zip(types);
         let columns = columns.map(|(name, ty)| Column { name, ty }).collect();
         let stats = Stats { truncated: self.stats.truncated, ..Stats::default() };
         Ok(QueryResult { columns, rows, stats, versions: None })
+    }
+}
+
+/// The value of a cell. Of a file, a plot can use only the name, so all other members stay out, also
+/// one that a later server adds.
+fn cell(json: &Json, name: &str, ty: &Type, zone: Zone) -> anyhow::Result<Value<'static>> {
+    if name == "file" {
+        let name = json.get("name").and_then(Json::as_str);
+        return Ok(name.map_or(Value::Null, |name| Value::Str(name.to_owned().into())));
+    }
+    Ok(Value::from_json(json, ty, zone)?.into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+
+    /// A later server sends the hash of the content too.
+    #[test]
+    fn a_file_in_an_answer_has_only_its_name() {
+        let file = |hash: &str| {
+            json!({ "name": "scan.pdf", "type": "application/pdf", "size": 7_301,
+                "sha256": hash.repeat(32), "added_later": "marker" })
+        };
+        let answer = json!({
+            "columns": ["photo", "n"], "types": ["file", "int"], "stats": { "truncated": false },
+            "rows": [[file("ab"), "1"], [file("cd"), "1"], [null, "1"], [{ "size": 1 }, "1"]],
+        });
+        let rows: Rows = serde_json::from_value(answer).unwrap();
+        let rows = rows.result(Zone::UTC).unwrap().rows;
+        let names: Vec<_> = rows.iter().map(|row| row[0].clone()).collect();
+        let name = || Value::Str("scan.pdf".into());
+        // The hash does not tell two files with one name apart.
+        assert_eq!(names, [name(), name(), Value::Null, Value::Null]);
+        let text = format!("{rows:?}");
+        for hidden in ["abab", "cdcd", "marker", "7301", "application"] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
     }
 }

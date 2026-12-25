@@ -143,6 +143,7 @@ Only `lobster serve` and `lobster web` use the network. [docs/server.md](docs/se
 - **A plot has the same rights and checks as a query.** `/api/plot` takes names and settings, and looks for each name in
   the schema that this person can see. No text of a setting goes into a query. A hidden collection is the same as a
   missing one. The queries go to the database server with the token of the person, and at most 10,000 rows come back.
+  A plot cannot use a field with files. The program takes only the name of a file from an answer, and no hash of its content.
 - **The files of a chart are only downloads.** The server makes them from the numbers that the chart shows, and the page
   never opens one. A plot, a 3D view, the export dialog and a file that is not ready yet go away with the session, and an
   answer that comes later is not drawn or saved. While the page covers its data, it also covers these parts, a finished file
