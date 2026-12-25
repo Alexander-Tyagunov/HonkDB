@@ -209,12 +209,19 @@ async fn a_token_changes_the_schema_one_at_a_time() {
     let others = async {
         sleep(Duration::from_millis(500)).await;
         // The first one has the turn, and it waits for the writer.
-        let call = rpc("tools/call", &json!({ "name": "write", "arguments":
-            serde_json::from_str::<Json>(INDEX).unwrap() }));
-        let others =
-            tokio::join!(send(INDEX), server.send(Role::Write, "POST", "/mcp", &call));
-        drop(long);
-        others
+        let call = rpc(
+            "tools/call",
+            &json!({ "name": "write", "arguments":
+            serde_json::from_str::<Json>(INDEX).unwrap() }),
+        );
+        let second = async {
+            let answer = send(INDEX).await;
+            // The other one waits as long for the turn. After an error, `/mcp` waits for the writer too.
+            sleep(Duration::from_millis(500)).await;
+            drop(long);
+            answer
+        };
+        tokio::join!(second, server.send(Role::Write, "POST", "/mcp", &call))
     };
     let (first, (second, agent)) = tokio::join!(first, others);
     assert_eq!(first.0, 200, "{}", first.1);

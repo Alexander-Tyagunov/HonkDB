@@ -97,13 +97,35 @@ impl Catalog {
 /// A formula uses the stored fields of its own record, their types, and the time zone, which is not a
 /// part of a collection. A type has the choices, the currency and the target of a link. Formulas that
 /// use another record do not exist, see `own_record` in `query/formula.rs`.
+///
+/// When in doubt, the answer is `false`. The lists name each member that does not matter, so a new one
+/// does not compile before somebody decides.
 fn has_same_formulas(old: &Collection, new: &Collection) -> bool {
-    let is_same = |(old, new): (&Field, &Field)| old.name == new.name && old.ty == new.ty;
-    old.number == new.number
-        && old.checks == new.checks
-        && old.computed == new.computed
-        && old.fields.len() == new.fields.len()
-        && old.fields.iter().zip(&new.fields).all(is_same)
+    // The groups and the triggers are only for writes.
+    let Collection { number, name, fields, checks, computed, together: _, triggers: _ } = old;
+    // The position of a field is a part of a formula, so the order counts too.
+    *number == new.number
+        && *name == new.name
+        && *checks == new.checks
+        && *computed == new.computed
+        && fields.len() == new.fields.len()
+        && fields.iter().zip(&new.fields).all(|(old, new)| is_same_field(old, new))
+}
+
+fn is_same_field(old: &Field, new: &Field) -> bool {
+    let Field {
+        name,
+        ty,
+        auto,
+        // An index has the same values, and these rules read the records themselves.
+        indexed: _,
+        required: _,
+        unique: _,
+        // Only for new records.
+        default: _,
+        default_expression: _,
+    } = old;
+    *name == new.name && *ty == new.ty && *auto == new.auto
 }
 
 /// Finds the first check that a record breaks.
@@ -283,5 +305,46 @@ impl Writer<'_> {
             self.txn.use_feature(Feature::Checks)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Computed, Type};
+
+    /// Each difference that a formula could see needs a look at all records, also one that no function
+    /// of the writer can make today.
+    #[test]
+    fn only_the_same_formulas_and_fields_need_no_new_look() {
+        let fields = vec![Field::new("a", Type::Decimal), Field::new("b", Type::Decimal)];
+        let old = Collection { fields, ..Collection::empty() };
+        let with = |change: &dyn Fn(&mut Collection)| {
+            let mut new = old.clone();
+            change(&mut new);
+            has_same_formulas(&old, &new)
+        };
+        assert!(with(&|_| ()));
+        let check = Check { condition: "a > 0".into(), message: None };
+        let twice = Computed { name: "twice".into(), expression: "a * 2".into() };
+        type Other<'a> = (&'a str, &'a dyn Fn(&mut Collection));
+        let others: [Other<'_>; 11] = [
+            ("order", &|c| c.fields.reverse()),
+            ("one more", &|c| c.fields.push(Field::new("c", Type::Decimal))),
+            ("one less", &|c| c.fields.truncate(1)),
+            ("other name", &|c| c.fields[1].name = "c".into()),
+            ("other type", &|c| c.fields[1].ty = Type::Float),
+            ("currency", &|c| c.fields[1].ty = "money EUR".parse().expect("a type")),
+            ("choices", &|c| c.fields[1].ty = "choice [x, y]".parse().expect("a type")),
+            ("link", &|c| c.fields[1].ty = Type::Link("others".into())),
+            ("numbers", &|c| c.fields[1].auto = Some("A-{0000}".into())),
+            ("check", &|c| c.checks.push(check.clone())),
+            ("computed", &|c| c.computed.push(twice.clone())),
+        ];
+        for (name, change) in others {
+            assert!(!with(change), "{name}");
+        }
+        assert!(with(&|c| c.fields[0].indexed = true));
+        assert!(with(&|c| c.fields[0].required = true));
     }
 }

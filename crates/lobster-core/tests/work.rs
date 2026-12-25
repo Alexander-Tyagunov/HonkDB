@@ -261,6 +261,73 @@ fn a_change_of_many_small_records_stops_at_the_limit_for_the_memory() {
     test.db.check().unwrap();
 }
 
+/// These changes read all records and keep nothing of them, or they need a new index or many pages.
+#[test]
+fn each_other_large_change_has_the_limit_for_the_memory_too() {
+    const COUNT: usize = 20_000;
+    let test = TestDb::new("work-memory-others");
+    let create = |w: &mut Writer<'_>| {
+        w.set_history(Some(History { days: None }))?;
+        let types = [("no", Type::String), ("total", Type::Decimal), ("n", Type::Int)];
+        w.create_collection("items", types.map(|(name, ty)| Field::new(name, ty)).to_vec())?;
+        w.create_collection("notes", vec![Field::new("text", Type::String)])?;
+        for _ in 0..4 {
+            w.insert_json("notes", json!({ "text": "a" }).as_object().unwrap())?;
+        }
+        (0..COUNT).try_for_each(|n| {
+            let item = json!({ "no": format!("{:040}", n * 7919 % COUNT), "total": "1.5", "n": n });
+            w.insert_json("items", item.as_object().unwrap()).map(drop)
+        })
+    };
+    test.db.change(create).unwrap();
+    // A few states fill a page, and one of them is of the first note. So its purge changes many pages.
+    // A longer text would have its own pages, which a purge only gives back.
+    for i in 0..200 {
+        let note = json!({ "text": format!("{i:03}").repeat(250) });
+        let update = move |w: &mut Writer<'_>| {
+            (1..=4).try_for_each(|id| w.update_json("notes", id, note.as_object().unwrap()))
+        };
+        test.db.change(update).unwrap();
+    }
+    let check = Check { condition: "n >= 0".into(), message: None };
+    let twice = Computed { name: "twice".into(), expression: "n * 2".into() };
+    let small = [
+        ("checks", change(move |w| w.set_checks("items", vec![check.clone()]))),
+        ("computed", change(move |w| w.set_computed("items", vec![twice.clone()]))),
+        ("currency", change(|w| w.set_currency("items", "total", "EUR"))),
+    ];
+    let limited = |max: u64, change: &Change, w: &mut Writer<'_>| {
+        w.limit_memory(max);
+        change(w)
+    };
+    for (name, change) in small {
+        test.db
+            .change_alone(|w| limited(MIB / 2, &change, w))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    let large = [
+        ("numbers", change(|w| w.set_numbers("items", "no", Some("A-{0000}")))),
+        ("purge", change(|w| w.purge("notes", 1))),
+    ];
+    let schema = || test.db.read().unwrap().catalog().collections.clone();
+    let before = schema();
+    for (name, change) in large {
+        for error in [
+            test.db.change_alone(|w| limited(MIB / 4, &change, w)).expect_err(name),
+            test.db.dry_run(|_, w| limited(MIB / 4, &change, w)).expect_err(name),
+        ] {
+            assert!(error.to_string().contains("of memory"), "{name}: {error}");
+            assert_eq!(code(error), ErrorCode::WriteTooLarge, "{name}");
+        }
+        assert_eq!(schema(), before, "{name}");
+        assert_eq!(test.rows("notes | agg count()"), "[[4]]", "{name}");
+        test.db
+            .dry_run(|_, w| limited(64 * MIB, &change, w))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    test.db.check().unwrap();
+}
+
 /// The earlier runs of a change count too, so a change that runs again gets no new time.
 #[test]
 fn all_runs_of_a_change_have_one_limit_for_the_time() {
@@ -289,7 +356,8 @@ fn all_runs_of_a_change_have_one_limit_for_the_time() {
 }
 
 /// A check and a computed field use only the fields of their own record, the types of these fields and
-/// the time zone. Only a change of one of these reads all records again at its end.
+/// the time zone. Only a change of one of these, or of the automatic numbers, reads all records again at
+/// its end.
 #[test]
 fn the_records_are_read_again_only_when_a_formula_can_have_another_value() {
     let (test, _) = papers("work-again");
@@ -316,7 +384,7 @@ fn the_records_are_read_again_only_when_a_formula_can_have_another_value() {
         ("zone", 1, change(|w| w.set_zone(Zone::find("Europe/Berlin")?))),
         ("index", 1, change(|w| w.create_index("papers", "kind"))),
         ("together", 1, change(move |w| w.set_unique_together("papers", vec![pair.clone()]))),
-        ("numbers", 2, change(|w| w.set_numbers("papers", "no", Some("{year}/{00}")))),
+        ("numbers", 3, change(|w| w.set_numbers("papers", "no", Some("{year}/{00}")))),
         ("trigger", 0, change(move |w| w.set_triggers("papers", vec![trigger.clone()]))),
         ("schedule", 0, change(move |w| w.set_schedules(vec![schedule.clone()]))),
         ("role", 0, change(move |w| w.set_roles(vec![role.clone()]))),
