@@ -120,7 +120,7 @@ test("the page takes only a complete answer for a yes", async () => {
     await page.wait("#lost[open]");
     assert.equal(await dataOf(page), 0, text);
     const all = await page.run(() => document.body.textContent);
-    assert.match(all, /Not saved: A new record in customers/, text);
+    assert.match(all, /One change was not saved\./, text);
     assert.ok(!all.includes("Lia"), text);
     // Nothing more goes out, also when a script still asks.
     const before = page.requests.length;

@@ -61,7 +61,7 @@ test("WEB-07: a sign-out clears the other tabs at once", async () => {
   await second.type("#field-name", "Lia");
   const before = asked(second);
   await first.click("#sign-out");
-  await isEmpty(second, /signed out in another tab.*Not saved: A new record in customers/);
+  await isEmpty(second, /signed out in another tab.*One change was not saved\./);
   assert.equal(asked(second), before, "the tab needs no request");
   // Without this, the browser would ask before the page loads again.
   assert.equal(await second.run(async () => (await import("/ui.js")).unsaved.size), 0);

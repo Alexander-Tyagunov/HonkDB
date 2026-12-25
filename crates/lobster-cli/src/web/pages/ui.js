@@ -3,8 +3,11 @@
 /** The names of the edits that are not saved. An editor adds its edit, and removes it later. */
 export const unsaved = new Set();
 
-/** The names of the files that the browser did not get yet. The message at the end of a session has them. */
-export const openExports = new Set();
+/**
+ * The exports whose file the browser did not get yet: the signal of the window, and `chart` or `records`.
+ * The message at the end of a session counts them.
+ */
+export const openExports = new Map();
 
 /** Asks before an edit gets lost. Returns true when the person can go on. */
 export function mayLeave() {
@@ -87,6 +90,8 @@ export const MAYBE_SAVED = "Look at the data before you try again: the change ca
 
 /** A name in `unsaved` with this text is a change that went out. The server can have saved it. */
 export const NO_ANSWER = "its save had no answer yet";
+/** The same for an import that stopped after its first step. */
+export const HALF_SAVED = "its new collections are saved";
 
 /**
  * One change on its way to the server. The answer never reaches a page whose session ended, so the
