@@ -374,7 +374,9 @@ Only the owner can change a computed field, a list of choices, a currency or the
 records. The dry run of the owner lists these roles. Another client gets an error without the name of the role.
 
 A role permits a collection with all its fields, also the ones that somebody adds later. So a new field needs a clear yes when a
-role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. Put values that a role
+role can use the collection: the server answers `409 roles_can_use` without it, and the commands ask. The yes in a request is
+`"roles_can_use": true`. Set it only after the owner of the database agreed. The server cannot check this: it accepts it from each token that
+can change the schema. Put values that a role
 must not see in their own collection. A client without the role `admin` that adds a field does not learn the names of the roles or of a saved
 rule that stops it, only that there is one.
 
@@ -461,7 +463,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **Bytes of a deleted, changed or purged record can stay in the file**, in free pages and also in pages in use, until
   `lobster upgrade` writes a new file. Parts of a value in an index can stay there too, and a backup that you make before the upgrade
   can have them. So run `lobster upgrade`, then make a new backup and check it with `lobster check`, and then delete the older copies, including the
-  `.before-upgrade` file and older backups. But keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it.
+  `.before-upgrade` file and older backups. Do not delete them until somebody has checked the new file. But keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it.
   [Erase data](docs/after-purge.md) has the steps.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
 - **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
