@@ -664,8 +664,8 @@ impl Changes {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
             };
             let of_triggers = saved.triggers.iter().flat_map(|run| &run.changed);
-            let of_triggers = of_triggers
-                .flat_map(|(name, ids)| ids.iter().map(move |id| (name.clone(), *id)));
+            let of_triggers =
+                of_triggers.flat_map(|(name, ids)| ids.iter().map(move |id| (name.clone(), *id)));
             let touched: Vec<_> = saved.records.iter().cloned().chain(of_triggers).collect();
             let mut seen = HashSet::new();
             let mut lines = Lines::within(form.max);
@@ -846,8 +846,7 @@ impl<'a> Run<'a> {
         let is_current = change.is_current(writer).map_err(|error| at(error, i))?;
         // Without names, this forgets the ones of the change before.
         let names = change.reuse_names();
-        let allowed =
-            change.check_client(author, *is_dry).and_then(|()| writer.reuse_names(names));
+        let allowed = change.check_client(author, *is_dry).and_then(|()| writer.reuse_names(names));
         saved.renames.has_reused |= !names.is_empty();
         let result = match change {
             _ if allowed.is_err() => allowed,

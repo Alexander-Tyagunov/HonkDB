@@ -20,7 +20,9 @@ use crate::{Catalog, Collection};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
     /// The word `old` or `new` before a field in a trigger.
-    State { is_old: bool },
+    State {
+        is_old: bool,
+    },
     Collection(u32),
     /// `has(orders)`: the name of the collection selects this link.
     LinkFrom(u32, usize),
@@ -132,7 +134,8 @@ impl Resolved {
 
     /// Returns `true` when both rules have the same parts in the same order, and the same places.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
-        self.has_same_tree(other) && is_same_list(&self.uses, &other.uses, |a, b| a.place == b.place)
+        self.has_same_tree(other)
+            && is_same_list(&self.uses, &other.uses, |a, b| a.place == b.place)
     }
 
     /// The same for the same rule in two schemas, but a computed field can have another position when it

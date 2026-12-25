@@ -141,9 +141,10 @@ fn has_same_formulas(
     // The name of a computed field is not a part of its value.
     checks.iter().zip(&new.checks).all(|(old, new)| {
         old.message == new.message && is_same(FormulaKind::Check, &old.condition, &new.condition)
-    }) && computed.iter().zip(&new.computed).all(|(old, new)| {
-        is_same(FormulaKind::Calculation, &old.expression, &new.expression)
-    })
+    }) && computed
+        .iter()
+        .zip(&new.computed)
+        .all(|(old, new)| is_same(FormulaKind::Calculation, &old.expression, &new.expression))
 }
 
 /// Returns `true` when both types have the same values with the same meaning. A link has the number of
