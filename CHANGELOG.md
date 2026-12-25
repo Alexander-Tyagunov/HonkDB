@@ -28,6 +28,8 @@ New in the server, see [the API](docs/api/README.md):
 - The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 - `add_fields` adds fields to a collection that exists, in `/v1/write` and the tool `write`, with a value for the records that are there in `fill`. When a
   role can use the collection, the request needs `roles_can_use`. This is a draft. A program that keeps the fields of a collection must read them again.
+- An undo of a change that also changed the schema has `schema_kept` in its dry run and in its answer: the records have their earlier values, and a new
+  field stays. An undo that fails because of a new required field says that the schema changed.
 - A new field, computed field or collection cannot have the name `True`, `NULL` or `Not` in any letter case, and a new link cannot have the name `old` or
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.
 - `set_rules` refuses to make a field required when a trigger or a scheduled action adds records to the collection without a value for it.
@@ -35,7 +37,7 @@ New in the server, see [the API](docs/api/README.md):
 New in the commands:
 
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
-  the line `new fields`.
+  the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes.
 
 New in LobsterQuery:
 

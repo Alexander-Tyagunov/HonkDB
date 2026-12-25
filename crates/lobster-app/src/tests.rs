@@ -619,6 +619,37 @@ fn a_column_of_a_file_becomes_a_choice() {
     assert_eq!(bills.fields[0].ty.to_string(), "choice [sent, draft]");
 }
 
+#[test]
+fn a_recipe_adds_a_field_only_after_a_yes() {
+    let mut shop = Shop::new("import-fields");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        writer.create_collection("notes", vec![Field::new("title", Type::String)])?;
+        let role = |name: &str, rule: &str| lobster_core::Role {
+            name: name.into(),
+            rule: rule.into(),
+        };
+        writer.set_roles(vec![role("staff", "read notes"), role("boss", "write notes")])
+    })
+    .unwrap();
+    let file = shop.dir.join("notes.csv");
+    std::fs::write(&file, "title,phone\nCall,12 34\n").unwrap();
+    let recipe = shop.dir.join("notes.recipe");
+    std::fs::write(&recipe, "new fields phone\ninto notes\n").unwrap();
+    shop.import(file);
+    shop.import(recipe);
+    let fields = || db.read().unwrap().catalog().collection("notes").unwrap().fields.len();
+
+    assert!(shop.has("adds fields to notes: phone"));
+    assert!(shop.has("Can read them: staff, boss. Can write them: boss."));
+    shop.click("Import 1 records");
+    assert_eq!((fields(), shop.has("Imported 1 records")), (1, false));
+    shop.click(crate::import_fields::YES);
+    shop.click("Import 1 records");
+    assert!(shop.has("Imported 1 records"));
+    assert_eq!(fields(), 2);
+}
+
 /// A workbook as a small shop has it: a title above the orders, prices as text, and customers by
 /// their email.
 fn shop_workbook(path: &Path) {

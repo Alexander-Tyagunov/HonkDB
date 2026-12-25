@@ -303,8 +303,8 @@ impl Loaded {
             1 => format!("Import {about}{count} records"),
             tabs => format!("Import {about}{count} records from {tabs} tabs"),
         };
-        let is_ready = !on.is_empty() && on.iter().all(|view| view.is_ready());
-        let problem = on.iter().find(|view| !view.is_ready() && !view.is_old());
+        let is_ready = !on.is_empty() && on.iter().all(|view| view.is_ready(catalog));
+        let problem = on.iter().find(|view| !view.is_ready(catalog) && !view.is_old());
         let problem = problem.map(|view| format!("Look at the tab '{}' first", view.name));
         ui.horizontal(|ui| {
             let start = ui.add_enabled_ui(is_ready, |ui| {

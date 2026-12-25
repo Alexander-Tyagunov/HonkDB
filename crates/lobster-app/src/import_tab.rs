@@ -9,10 +9,12 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Collection, ID, Type};
 use lobster_import::{
-    DateOrder, Link, Otherwise, Plan, Source, Step, Tab, TabRecipe, Target, cell_text, column_name,
+    DateOrder, Link, NewField, Otherwise, Plan, Source, Step, Tab, TabRecipe, Target, cell_text,
+    column_name,
 };
 
 use crate::grid::{Grid, plain};
+use crate::import_fields::Consent;
 use crate::schema::{CHOICE, type_name};
 use crate::steps::StepList;
 use crate::task::{Task, finished};
@@ -48,6 +50,7 @@ pub struct TabView {
     names: Vec<String>,
     part: Part,
     preview: Option<Preview>,
+    consent: Consent,
     error: Option<String>,
     loading: Option<Task<Result<Preview, String>>>,
     is_stale: bool,
@@ -67,6 +70,8 @@ struct Preview {
     plan: Plan,
     /// The type of each column, for the table with the rows.
     types: Vec<Type>,
+    /// The fields that the import adds to a collection that exists.
+    new_fields: Vec<NewField>,
     /// The table has all rows of the file.
     is_complete: bool,
 }
@@ -94,6 +99,7 @@ impl TabView {
             names: Vec::new(),
             part: Part::Columns,
             preview: None,
+            consent: Consent::default(),
             error: None,
             loading: None,
             is_stale: true,
@@ -109,8 +115,12 @@ impl TabView {
         self.is_stale || self.loading.is_some()
     }
 
-    pub fn is_ready(&self) -> bool {
-        !self.is_old() && self.error.is_none()
+    /// The import can start: the preview is of this recipe, and the person said yes to new fields.
+    pub fn is_ready(&self, catalog: &Catalog) -> bool {
+        let fields = self.preview.as_ref().map_or(&[][..], |preview| &preview.new_fields);
+        !self.is_old()
+            && self.error.is_none()
+            && self.consent.is_given(catalog, &self.recipe.into, fields)
     }
 
     /// The number of records, and `true` when it is exact.
@@ -167,6 +177,9 @@ impl TabView {
         }
         if let Some(error) = &self.error {
             problem(ui, error);
+        }
+        if let Some(preview) = self.preview.as_ref().filter(|_| !self.is_old()) {
+            self.consent.show(ui, catalog, &self.recipe.into, &preview.new_fields);
         }
         ui.add_space(6.0);
         let narrow = is_narrow(ui) || ui.available_width() < STEPS_WIDTH * 2.3;
@@ -322,7 +335,9 @@ impl Preview {
             }
         };
         let types = plan.targets.iter().zip(&table.names).map(ty).collect();
-        Ok(Self { table, plan, types, is_complete })
+        let mut new_fields = recipe.missing_fields(&table, catalog);
+        new_fields.retain(|field| recipe.new_fields.contains(&field.name));
+        Ok(Self { table, plan, types, new_fields, is_complete })
     }
 
     /// The first values of a column.
@@ -400,6 +415,9 @@ impl ColumnLine<'_> {
             let known = existing.fields.iter().find(|field| field.name == *column);
             match known {
                 Some(field) => ui.label(type_name(&field.ty)),
+                None if recipe.new_fields.contains(column) => {
+                    ui.label(note(format!("New field '{column}'"), palette(ui)))
+                }
                 None => ui.label(note(format!("'{column}' has no field"), palette(ui))),
             };
             return;
