@@ -114,10 +114,27 @@ impl Recipe {
     pub fn run(
         &self,
         db: &Database,
+        tables: Vec<Source>,
+        progress: impl FnMut(usize) -> bool,
+    ) -> Result<Vec<Imported>> {
+        self.run_if(db, tables, |_, _| true, progress)
+    }
+
+    /// Imports all tabs like [`Recipe::run`], but only when `agrees` returns `true`.
+    ///
+    /// `agrees` gets the schema and the tables of the import before the first write. Nobody else can
+    /// change the schema until the import ends. After `false`, the error is [`Error::Stopped`].
+    pub fn run_if(
+        &self,
+        db: &Database,
         mut tables: Vec<Source>,
+        agrees: impl FnOnce(&Catalog, &[Source]) -> bool,
         mut progress: impl FnMut(usize) -> bool,
     ) -> Result<Vec<Imported>> {
         let mut writer = db.write()?;
+        if !agrees(writer.catalog(), &tables) {
+            return Err(Error::Stopped);
+        }
         writer.sign("import", None);
         let mut keys = Keys::read(db, self)?;
         let mut imported = vec![Imported::default(); self.tabs.len()];

@@ -115,10 +115,14 @@ first, because no other program can use the database until the command ends.
 | `lobster history DB COLLECTION ID` | shows the changes of one record |
 | `lobster history DB --change N` | shows the records of one change |
 | `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
-| `lobster undo DB CHANGE` | takes one change back, as a new change |
+| `lobster undo DB CHANGE` | takes one change back, as a new change. It never removes a field, and says so when the change also changed the schema |
 | `lobster purge DB COLLECTION ID` | deletes a record and all its earlier states |
 
-Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either.
+`lobster undo` also takes back a change that is [too large for the server](limits.md#a-large-undo). Stop the server first.
+
+Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either. After each
+of them, parts of removed values can remain in the file until you run `lobster upgrade`. Then make a new backup and check it with
+`lobster check`, and then delete the older copies, including the `.before-upgrade` file and older backups: see [Erase data for ever](after-purge.md).
 
 ## Files in records
 

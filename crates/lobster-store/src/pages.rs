@@ -339,6 +339,7 @@ impl<'s> Workspace<'s> {
                 start = id;
             }
             let page = Arc::make_mut(page);
+            page.clear_unused();
             page.seal(id, txid);
             run.extend_from_slice(page.bytes());
         }

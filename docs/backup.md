@@ -81,4 +81,4 @@ copy, and check your disk. To save newer data, first try `lobster export shop.lo
 collection: a collection without damage can still be read.
 
 A damaged file can refuse `lobster purge`. Then nothing was purged. If you must erase the data, purge it in the good copy, and also delete the
-damaged file and all backups that have it: see [saved answers](format.md#saved-answers).
+damaged file and all backups that have it: see [saved answers](format.md#saved-answers) and [After a purge or a deleted history](after-purge.md).

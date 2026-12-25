@@ -7,8 +7,8 @@ use std::{fs, io};
 use eframe::egui::{Align, ComboBox, Label, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
-    Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type, Value, Zone,
-    write_copy,
+    AFTER_PURGE, Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type, Value,
+    Zone, write_copy,
 };
 
 use crate::app::Action;
@@ -291,17 +291,20 @@ impl RecordPanel {
         if self.asks_delete {
             ui.horizontal(|ui| {
                 let is_delete = button(ui, icon::TRASH, "Delete record", Look::Danger).clicked();
+                let hint =
+                    format!("Also removes its history. No one can take this back. {AFTER_PURGE}");
                 let is_purge = has_history
-                    && button(ui, "", "Delete for ever", Look::Ghost)
-                        .on_hover_text("Also removes its history. No one can take this back.")
-                        .clicked();
+                    && button(ui, "", "Delete for ever", Look::Ghost).on_hover_text(hint).clicked();
                 if is_delete || is_purge {
                     self.asks_delete = false;
                     match delete(db, &self.collection, id, is_purge) {
                         Ok(()) => {
                             answer.close = true;
                             let message = format!("Deleted record {id} from {}", self.collection);
-                            answer.actions.push(Action::Changed(message));
+                            answer.actions.push(match is_purge {
+                                true => Action::Purged(format!("{message}. {AFTER_PURGE}")),
+                                false => Action::Changed(message),
+                            });
                         }
                         Err(error) => self.error = Some(error.to_string()),
                     }
