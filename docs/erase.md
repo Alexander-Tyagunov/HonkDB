@@ -9,6 +9,8 @@ backup before step 11.
 **Run `lobster upgrade` after the last purge, and make the backup only after it.** Do the same after
 `lobster history --keep none`, and after you remove or replace an attached file. Step 9 has the commands.
 
+If the file is not damaged, follow [After a purge or a deleted history](after-purge.md) instead.
+
 The examples use these names, and the record is number 7 of `customers`:
 
 | File | Name | After step 10 |
