@@ -54,7 +54,7 @@ Give an agent the smallest right that is sufficient:
 | `describe` | `collection` | collections, fields, links, rules and counts as text. A schema of more than 40,000 bytes comes as a list of names. Then ask for one collection |
 | `query` | `query`, `params`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
 | `read_file` | `collection`, `id`, `field`, `from` | a file of a record, of at most 256 KiB, as text or base64. A long one comes in parts: `next` is the `from` of the next part, or null. A picture comes [as an image](#pictures) |
-| `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source` |
+| `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source`. `cite` is the text to write after a statement from it, see [Citations](agent-docs.md#citations). For a page, `more` has the addresses of its other sections |
 | `recall` | `text`, `topic`, `about`, `space`, `pinned`, `from_others`, `limit`, `max_bytes` | notes of the [memory](#memory) |
 | `remember` | `topic` and `text`; `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `replaces`, `reason` | the id and the version of the note, and notes with a similar topic |
 | `forget` | `id` and `version`; `reason` | the note is deleted. The history keeps it |

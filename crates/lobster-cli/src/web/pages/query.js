@@ -8,6 +8,7 @@ import { askExport } from "./export.js";
 import { columnsOf, isNumber, show } from "./schema.js";
 import { Suggestions } from "./suggest.js";
 import { askPattern } from "./pattern.js";
+import { helpLink } from "./help.js";
 
 /** A person cannot read more, and each row needs memory in the tab. */
 const MAX_ROWS = 10_000;
@@ -79,6 +80,8 @@ export class Query {
     this.examples.replaceChildren(
       make("p", { textContent: "Start with a collection. Each | sends the rows to the next stage. For example:" }),
       ...list.map((text) => button({ text, look: "quiet code" }, () => this.set(text))),
+      make("p", {}, helpLink("query-guide", "Learn LobsterQuery"), " · ", helpLink("query-mistakes", "Mistakes and corrections"),
+        " · ", helpLink("query-reference#functions", "All functions")),
     );
   }
 
@@ -131,6 +134,7 @@ export class Query {
 
   #showProblem(query, error) {
     showError(this.error, error);
+    this.error.append(helpLink("query-mistakes", "Common mistakes"));
     const word = error.hint?.match(/^did you mean '(.+)'\?$/)?.[1];
     if (!word || error.start === undefined || error.end === undefined) return;
     const text = replaced(query, error.start, error.end, word);

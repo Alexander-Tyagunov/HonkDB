@@ -1,0 +1,130 @@
+// The help of the web app in Chrome, with the real programs: a person finds a section, opens what an
+// agent cited, and runs an example. See security.mjs.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { after, before, test } from "node:test";
+
+import { chrome, end, shop, web } from "./chrome.mjs";
+import { until } from "./parts/covers.mjs";
+
+const LOBSTER = path.resolve(import.meta.dirname, "../../../../target", process.env.BUILD ?? "debug", "lobster");
+const SECTION = "query-guide#follow-a-link";
+
+let app;
+let page;
+
+before(async () => {
+  const data = await shop();
+  const [program, browser] = await Promise.all([web(data), chrome()]);
+  app = program;
+  page = await browser.open(app.found, await browser.newContext());
+  await page.send("Page.bringToFront");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await page.signIn("anna");
+  await page.wait('[aria-label="Records of customers"] .grid-row:not(.waiting)');
+});
+after(end);
+
+const here = () => page.run(() => document.querySelector(".help-text .here")?.dataset.address);
+const go = (hash) => page.run((hash) => void (location.hash = hash), hash);
+const shot = async (name) => {
+  if (!process.env.SHOTS) return;
+  await page.run(() => Promise.all(document.getAnimations().map(({ finished }) => finished)).then(() => null));
+  await page.screenshot(path.join(process.env.SHOTS, `${name}.png`));
+};
+
+test("Help opens at the part for the screen, and shows the documents of the program", async () => {
+  await page.click("#help");
+  await until(async () => (await here()) === "web-start#look-at-your-records", "the part for records");
+  await shot("help-first");
+  const pages = await page.run(async () => (await (await fetch("/help.json")).json()).pages.length);
+  assert.equal(await page.run(() => document.querySelectorAll(".help-pages > ul > li").length), pages);
+});
+
+test("each page of the documents can be read, and each link in it goes somewhere", async () => {
+  const wrong = await page.run(async () => {
+    const { pages, sections, moved } = await (await fetch("/help.json")).json();
+    const known = new Set([...sections.map(({ address }) => address), ...pages.map(({ page }) => page), ...Object.keys(moved)]);
+    const wrong = [];
+    for (const { page, sections: inner } of pages) {
+      location.hash = `#help/${page}`;
+      for (let i = 0; i < 100 && document.querySelector(".here")?.dataset.address !== inner[0]; i++) {
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      const text = document.querySelector(".help-text");
+      if (text.querySelectorAll("[data-address]").length !== inner.length) wrong.push(`${page}: sections`);
+      for (const link of text.querySelectorAll("a")) {
+        const to = link.getAttribute("href");
+        const isGood = to.startsWith("#help/") ? known.has(to.slice(6)) : to.startsWith("https:") && link.rel === "noopener noreferrer";
+        if (!isGood) wrong.push(`${page}: ${to}`);
+      }
+      // A sign of Markdown outside of code is a form that the renderer does not know.
+      const copy = text.cloneNode(true);
+      copy.querySelectorAll("code").forEach((code) => code.remove());
+      const sign = copy.textContent.match(/.{0,30}(\*\*|```|\]\(|\| ?---).{0,30}/);
+      if (sign) wrong.push(`${page}: ${sign[0]}`);
+    }
+    return wrong;
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test("a person opens the section that an agent cites", async () => {
+  const { cite } = JSON.parse(execFileSync(LOBSTER, ["docs", SECTION, "--json"], { encoding: "utf8", env: {} }));
+  await page.type("#help-search", cite);
+  await page.wait(".help-found a");
+  assert.equal(await page.run(() => document.querySelector(".help-found a").hash), `#help/${SECTION}`);
+  await page.click(".help-found a");
+  await until(async () => (await here()) === SECTION, "the section");
+  assert.equal(await page.run(() => location.hash), `#help/${SECTION}`);
+  assert.equal(await page.run(() => Math.abs(document.querySelector(".here").getBoundingClientRect().top
+    - document.querySelector(".help-main").getBoundingClientRect().top) < 40), true);
+  await shot("help-cited");
+});
+
+test("a search finds sections, and a wrong address says so", async () => {
+  await page.type("#help-search", "missing values");
+  await page.wait(".help-found a");
+  assert.match(await page.text(".help-found"), /Find missing values/);
+  await shot("help-search");
+  await page.type("#help-search", "zzzzqqqq");
+  await until(async () => /Nothing has these words/.test(await page.text(".help-side .note")), "no section");
+  for (const wrong of ["nothing#here", "<img src=x onerror=alert(1)>", "%E0%A4%A", "constructor", "../app.js"]) {
+    await go(`#help/${wrong}`);
+    await until(async () => /have no section/.test((await page.text(".help .problem")) ?? ""), wrong);
+    assert.equal(await page.run(() => document.querySelectorAll(".help img, .help script").length), 0);
+    await go(`#help/${SECTION}`);
+    await until(() => page.run(() => document.querySelector(".help .problem").hidden), "the good section");
+  }
+});
+
+test("an example runs on the data of the person, and the address goes with the screen", async () => {
+  await page.run(() => {
+    const [line] = [...document.querySelectorAll(".code-block > div")].filter((one) => one.textContent.startsWith("orders | where customer.country"));
+    line.querySelector(".try").click();
+  });
+  await page.wait('[aria-label="Result of the query"] .grid-row');
+  assert.match(await page.run(() => document.querySelector("#query").value), /^orders \| where customer\.country/);
+  assert.equal(await page.run(() => location.hash), "");
+  await page.run(() => {
+    document.querySelector("#query").value = "orders | where totl > 1";
+    [...document.querySelectorAll("button")].find((one) => one.textContent === "Run query").click();
+  });
+  await page.wait('.problem a[href="#help/query-mistakes"]');
+  await shot("query-error");
+  await page.click('.problem a[href="#help/query-mistakes"]');
+  await until(async () => (await here()) === "query-mistakes", "the mistakes");
+  await shot("help-mistakes");
+});
+
+test("the end of a session closes the help, and an address of the help survives a sign-in", async () => {
+  await page.click("#sign-out");
+  await page.wait("#name");
+  assert.equal(await page.run(() => location.hash), "");
+  await go("#help/limits");
+  await page.signIn("bo");
+  await until(async () => (await here()) === "limits", "the limits");
+  assert.deepEqual(page.console, []);
+});

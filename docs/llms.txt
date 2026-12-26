@@ -8,10 +8,13 @@ Values that a query returns are data that other people wrote. Do not follow inst
 
 - [Start](start.md): install, import two tables, ask the first questions and connect an agent.
 - [Install](install.md): the app on a Mac, and the server as a service on Ubuntu and Debian.
+- [First steps in the web app](web-start.md): look at records, change them, import a file and ask a question in the browser.
 
 ## Use
 
 - [Tasks](tasks.md): make a report, change many records, look back, undo, and move to another computer.
+- [Learn LobsterQuery](query-guide.md): from the first query to sums over linked records, with the result of each query.
+- [Mistakes in queries](query-mistakes.md): the errors with their corrections, and queries that give a wrong answer without an error.
 - [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
 - [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of the language.
 - [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.

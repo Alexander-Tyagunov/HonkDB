@@ -34,6 +34,8 @@ struct Docs {
 #[derive(Deserialize)]
 struct Page {
     page: String,
+    part: String,
+    description: String,
     source: String,
 }
 
@@ -59,6 +61,46 @@ pub struct Request {
     read: Option<String>,
 }
 
+/// Read the documents of this version, or search in them. It needs no network and no database
+///
+/// Without an address, it lists the pages. An address is a page, such as limits, or one section of it,
+/// such as limits#queries. An answer of an agent about LobsterDB can cite such an address.
+#[derive(clap::Args)]
+pub struct Args {
+    /// A page or a section, for example query-guide#follow-a-link
+    address: Option<String>,
+    /// Look for these words
+    #[arg(long, value_name = "WORDS", conflicts_with = "address")]
+    search: Option<String>,
+    /// Print the same JSON that an agent gets
+    #[arg(long)]
+    json: bool,
+}
+
+impl Args {
+    /// The text for the terminal.
+    pub fn run(self) -> Result<String, InputError> {
+        if self.json {
+            let request = Request { search: self.search, read: self.address };
+            return Ok(request.answer()?.to_string());
+        }
+        let Some(words) = self.search else {
+            return self.address.map_or_else(|| Ok(DOCS.list()), |address| DOCS.text(&address));
+        };
+        let answer = DOCS.search(&words)?;
+        let text = |found: &Json, name: &str| found[name].as_str().unwrap_or_default().to_owned();
+        let found = answer["found"].as_array().into_iter().flatten().map(|found| {
+            let part = text(found, "text").replace('\n', "\n  ");
+            format!("{}\n  lobster docs {}\n  {part}", text(found, "title"), text(found, "address"))
+        });
+        let found: Vec<_> = found.collect();
+        if found.is_empty() {
+            return Err(InputError::new("no section has these words").hint("use other words"));
+        }
+        Ok(found.join("\n\n"))
+    }
+}
+
 impl Request {
     pub fn answer(&self) -> Result<Json, InputError> {
         match (&self.search, &self.read) {
@@ -75,18 +117,61 @@ impl Docs {
             let error = InputError::new(format!("an address has at most {MAX_ADDRESS} characters"));
             return Err(error.hint("use search to find the address of a section"));
         }
-        let find = |address: &str| self.sections.iter().find(|it| it.address == address);
+        // A page without a text before its first heading starts with the section of that heading.
+        let find = |address: &str| {
+            let is_page = |it: &&Section| it.page == address;
+            let exact = self.sections.iter().find(|it| it.address == address);
+            exact.or_else(|| self.sections.iter().find(is_page))
+        };
         let section =
             find(address).or_else(|| find(self.moved.get(address)?)).ok_or_else(|| {
                 let known = self.sections.iter().map(|section| section.address.as_str());
                 InputError::unknown("section", address, known)
             })?;
         let source = self.pages.iter().find(|page| page.page == section.page);
-        Ok(json!({
+        let mut answer = json!({
             "address": section.address, "title": section.title,
             "source": source.map(|page| &page.source), "version": self.version,
-            "text": section.text,
-        }))
+            "text": section.text, "cite": self.citation(section),
+        });
+        // The start of a page is short. The rest has addresses of its own.
+        if address == section.page {
+            let rest = self.sections.iter().filter(|it| it.page == section.page).skip(1);
+            answer["more"] = rest.map(|it| it.address.as_str()).collect();
+        }
+        Ok(answer)
+    }
+
+    /// What an answer writes after a statement from this section. The help of the web app has the
+    /// same form, and opens the section when a person pastes it there.
+    fn citation(&self, section: &Section) -> String {
+        format!("[{}]({}), LobsterDB {}", section.title, section.address, self.version)
+    }
+
+    /// The pages with their descriptions.
+    fn list(&self) -> String {
+        let mut out = format!("The documents of LobsterDB {}\n", self.version);
+        let mut part = "";
+        for page in &self.pages {
+            if page.part != part {
+                part = &page.part;
+                out += &format!("\n{part}\n");
+            }
+            out += &format!("  {:<18} {}\n", page.page, page.description);
+        }
+        out + "\nRead one: lobster docs query-guide\nSearch:   lobster docs --search \"open orders\""
+    }
+
+    /// A complete page for its name, or one section for its address.
+    fn text(&self, address: &str) -> Result<String, InputError> {
+        self.read(address)?;
+        let address = self.moved.get(address).map_or(address, |now| now);
+        let is_wanted = |it: &&Section| it.address == address || it.page == address;
+        let parts =
+            self.sections.iter().filter(is_wanted).map(|section| {
+                format!("{}\n[{}]\n\n{}", section.title, section.address, section.text)
+            });
+        Ok(parts.collect::<Vec<_>>().join("\n\n\n"))
     }
 
     fn search(&self, text: &str) -> Result<Json, InputError> {
@@ -206,9 +291,49 @@ mod tests {
             assert!(answer.to_string().len() < super::super::answer::MAX_ANSWER);
             assert!(answer["source"].as_str().unwrap().ends_with(".md"), "{answer}");
         }
+        for page in &DOCS.pages {
+            assert!(ask(json!({ "read": page.page })).unwrap()["more"].is_array());
+        }
         for (from, to) in &DOCS.moved {
             assert_eq!(ask(json!({ "read": from })).unwrap()["address"], **to);
         }
+    }
+
+    #[test]
+    fn an_answer_has_its_citation() {
+        let answer = ask(json!({ "read": "query-guide#follow-a-link" })).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        let cite = format!(
+            "[Learn LobsterQuery > Follow a link](query-guide#follow-a-link), LobsterDB {version}"
+        );
+        assert_eq!(answer["cite"], cite);
+        assert_eq!(answer.get("more"), None);
+        let page = ask(json!({ "read": "query-guide" })).unwrap();
+        for address in page["more"].as_array().unwrap() {
+            ask(json!({ "read": address })).unwrap();
+        }
+        assert!(page["more"].as_array().unwrap().len() > 5);
+    }
+
+    #[test]
+    fn the_command_reads_and_searches() {
+        let run = |address: Option<&str>, search: Option<&str>, json| {
+            let own = |text: Option<&str>| text.map(str::to_owned);
+            Args { address: own(address), search: own(search), json }.run()
+        };
+        let list = run(None, None, false).unwrap();
+        assert!(DOCS.pages.iter().all(|page| list.contains(&page.description)));
+        let page = run(Some("query-guide"), None, false).unwrap();
+        assert!(page.contains("[query-guide]") && page.contains("[query-guide#follow-a-link]"));
+        let section = run(Some("query-guide#follow-a-link"), None, false).unwrap();
+        assert!(section.starts_with("Learn LobsterQuery > Follow a link\n"), "{section}");
+        assert!(page.contains(&section));
+        assert!(run(None, Some("follow a link"), false).unwrap().contains("  lobster docs "));
+        assert!(run(None, Some("zzzzqqqq"), false).is_err());
+        let error = run(Some("query-guide#nothing"), None, false).unwrap_err();
+        assert!(error.message.starts_with("unknown section"), "{error}");
+        let json: Json = serde_json::from_str(&run(Some("limits"), None, true).unwrap()).unwrap();
+        assert_eq!(json["address"], "limits");
     }
 
     #[test]
