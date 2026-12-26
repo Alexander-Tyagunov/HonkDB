@@ -381,8 +381,9 @@ fn draw_histogram(
     if let Some((i, count)) = pointed.and_then(|i| Some((i, counts.get(i)?))) {
         let from = start + i as f64 * step;
         let name = format!("{} to {}", exact(from), exact(from + step));
-        let all: u32 = counts.iter().sum();
-        let share = format!("{} of the records", percent(f64::from(*count) / f64::from(all)));
+        // The server of a cloud database can send any numbers, so the sum is not a `u32`.
+        let all: f64 = counts.iter().map(|count| f64::from(*count)).sum();
+        let share = format!("{} of the records", percent(f64::from(*count) / all));
         tip(response, &name, &exact(f64::from(*count)), &share);
     }
 }

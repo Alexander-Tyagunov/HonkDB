@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use lobster_core::{
     Catalog, ChangeInfo, Choices, Collection, Column, Computed, Error, ErrorCode, Field, File,
-    FullRecord, InputError, QueryResult, RecordChange, State, Stats, Type, Value, Zone,
+    FullRecord, ID, InputError, QueryResult, RecordChange, State, Stats, Type, Value, Zone,
     ZoneSetting,
 };
 use serde_json::{Value as Json, json};
@@ -51,6 +51,15 @@ pub fn schema(json: &Json) -> Read<Schema> {
         for json in list(&part["computed"])? {
             let expression = json["expression"].as_str().unwrap_or_default().to_owned();
             collection.computed.push(Computed { name: self::name(&json["name"])?, expression });
+        }
+        // A record needs one value for each name, and a query finds a collection by its name.
+        let mut names = HashSet::from([ID]);
+        let fields = collection.fields.iter().map(|field| field.name.as_str());
+        let computed = collection.computed.iter().map(|one| one.name.as_str());
+        if !fields.chain(computed).all(|name| names.insert(name))
+            || schema.catalog.collections.iter().any(|other| other.name == name)
+        {
+            return Err(wrong("a name two times"));
         }
         collection.memory = part["memory"] == true;
         if part["access"] == "write" && role == "write" {
@@ -109,6 +118,9 @@ pub fn rows(json: &Json, known: &HashMap<&str, &Type>, catalog: &Catalog) -> Rea
     let zone = catalog.zone()?;
     let unknown = || wrong("rows");
     let names = json["columns"].as_array().ok_or_else(unknown)?;
+    if names.is_empty() {
+        return Err(unknown());
+    }
     let types = json["types"].as_array().filter(|types| types.len() == names.len());
     let rows = json["rows"].as_array().ok_or_else(unknown)?;
     let columns =
@@ -140,6 +152,50 @@ pub fn rows(json: &Json, known: &HashMap<&str, &Type>, catalog: &Catalog) -> Rea
         is_hidden: plan.is_none(),
     };
     Ok(QueryResult { columns, rows, stats, versions: None, source: None })
+}
+
+/// The records of a collection with their ids. The query asked for the id and then for `names`.
+pub fn records(
+    json: &Json,
+    collection: &Collection,
+    names: &[String],
+    catalog: &Catalog,
+) -> Read<Vec<(u64, Vec<Value<'static>>)>> {
+    let types = collection.fields.iter().map(|field| (field.name.as_str(), &field.ty)).collect();
+    let result = rows(json, &types, catalog)?;
+    let columns = result.columns.iter().map(|column| column.name.as_str());
+    if !columns.eq([ID].into_iter().chain(names.iter().map(String::as_str))) {
+        return Err(wrong("columns"));
+    }
+    let record = |row: Vec<Value<'static>>| {
+        let mut values = row.into_iter();
+        let Some(Value::Int(id)) = values.next() else { return None };
+        Some((u64::try_from(id).ok()?, values.collect()))
+    };
+    Ok(result.rows.into_iter().filter_map(record).collect())
+}
+
+/// What happened to a change.
+#[derive(Debug)]
+pub enum Written {
+    Saved(Json),
+    Refused(Error),
+    /// The change was sent and no good answer came.
+    Unknown(String),
+}
+
+/// The answer to a change. Only a clear yes or no says what happened.
+pub fn written(status: u64, body: &[u8]) -> Written {
+    let json: Json = serde_json::from_slice(body).unwrap_or_default();
+    match status {
+        200 if json["committed"] == true => Written::Saved(json),
+        200 => Written::Unknown("The server does not say that it saved the change.".into()),
+        // With these, the server says that it saved nothing.
+        400..500 | 503 | 507 if json["error"]["code"].is_string() => {
+            Written::Refused(error(status, body))
+        }
+        _ => Written::Unknown(error(status, body).to_string()),
+    }
 }
 
 /// The only list of the database with all these names. With two such lists it is a text, because a wrong
@@ -275,4 +331,94 @@ fn both(
     };
     let (before, after) = (state(&json["before"])?, state(&json["after"])?);
     Ok(RecordChange { change, collection, id, before, after })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+
+    fn collection(name: &str, fields: &[&str], computed: &[&str]) -> Json {
+        let fields: Vec<Json> =
+            fields.iter().map(|name| json!({ "name": name, "type": "string" })).collect();
+        let computed: Vec<Json> =
+            computed.iter().map(|name| json!({ "name": name, "expression": "id" })).collect();
+        json!({ "name": name, "fields": fields, "computed": computed })
+    }
+
+    fn read(collections: &[Json]) -> Read<Schema> {
+        schema(&json!({ "collections": collections }))
+    }
+
+    #[test]
+    fn a_schema_has_each_name_one_time() {
+        assert!(
+            read(&[collection("a", &["x", "y"], &["z"]), collection("b", &["x"], &[])]).is_ok()
+        );
+        for bad in [
+            vec![collection("a", &["x", "x"], &[])],
+            vec![collection("a", &["x"], &["x"])],
+            vec![collection("a", &["x"], &["y", "y"])],
+            vec![collection("a", &["id"], &[])],
+            vec![collection("a", &["x"], &[]), collection("a", &["y"], &[])],
+        ] {
+            assert!(read(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rows_need_a_column() {
+        let catalog = Catalog::default();
+        let rows = |json: &Json| rows(json, &HashMap::new(), &catalog);
+        assert!(rows(&json!({ "columns": [], "types": [], "rows": [[], []] })).is_err());
+        assert!(rows(&json!({ "columns": ["a"], "types": ["int"], "rows": [[]] })).is_err());
+        assert!(rows(&json!({ "columns": ["a"], "types": ["int"], "rows": [["1"]] })).is_ok());
+    }
+
+    #[test]
+    fn a_record_has_exactly_the_columns_of_its_query() {
+        let schema = read(&[collection("a", &["x", "y"], &[])]).unwrap();
+        let names = ["x".to_owned(), "y".to_owned()];
+        let records = |columns: &[&str]| {
+            let types: Vec<&str> =
+                columns.iter().map(|name| if *name == ID { "int" } else { "string" }).collect();
+            let row = vec!["1"; columns.len()];
+            let json = json!({ "columns": columns, "types": types, "rows": [row] });
+            records(&json, &schema.catalog.collections[0], &names, &schema.catalog)
+        };
+        let good = records(&["id", "x", "y"]).unwrap();
+        assert_eq!((good[0].0, good[0].1.len()), (1, 2));
+        for bad in [
+            &["id"][..],
+            &["id", "x"],
+            &["id", "y", "x"],
+            &["x", "y", "id"],
+            &[],
+            &["id", "x", "y", "z"],
+        ] {
+            assert!(records(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_clear_answer_says_what_happened_to_a_change() {
+        let refused = br#"{"error":{"code":"record_changed","message":"m"}}"#;
+        assert!(matches!(written(200, br#"{"committed":true}"#), Written::Saved(_)));
+        for status in [400, 401, 409, 503, 507] {
+            assert!(matches!(written(status, refused), Written::Refused(_)), "{status}");
+        }
+        for (status, body) in [
+            (200, &b""[..]),
+            (200, b"{}"),
+            (200, br#"{"committed":false}"#),
+            (400, b""),
+            (409, b"<html>"),
+            (409, br#"{"error":{"message":"m"}}"#),
+            (500, refused),
+            (502, refused),
+        ] {
+            assert!(matches!(written(status, body), Written::Unknown(_)), "{status}");
+        }
+    }
 }

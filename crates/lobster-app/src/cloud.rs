@@ -17,7 +17,7 @@ use std::thread;
 use eframe::egui::Context;
 use lobster_core::{
     ChangeInfo, Collection, Error, ErrorCode, File, ID, InputError, QueryOptions, QueryResult,
-    RecordChange, StoreError, Type, Value,
+    RecordChange, StoreError, Value,
 };
 use serde_json::{Value as Json, json};
 
@@ -27,6 +27,7 @@ mod schema;
 pub use link::{Connecting, Place, Token};
 use link::{Link, Lost, until};
 use schema::Schema;
+pub use schema::Written;
 
 type Read<T> = Result<T, Error>;
 
@@ -117,14 +118,6 @@ impl From<Lost> for Error {
     fn from(lost: Lost) -> Self {
         InputError::new(lost.text).into()
     }
-}
-
-/// What happened to a change.
-pub enum Written {
-    Saved(Json),
-    Refused(Error),
-    /// The change was sent and no good answer came.
-    Unknown(String),
 }
 
 /// Answers that a window needs again.
@@ -316,16 +309,11 @@ impl Cloud {
         );
         let body = json!({ "query": query, "max_rows": ids.len() }).to_string();
         let answer = self.ask(&json!("query"), body.as_bytes(), None)?;
-        let types: HashMap<&str, &Type> =
-            collection.fields.iter().map(|field| (field.name.as_str(), &field.ty)).collect();
         let json = serde_json::from_slice(&answer).unwrap_or_default();
-        let result = schema::rows(&json, &types, &schema.catalog)?;
-        let row = |mut values: Vec<Value<'static>>| {
-            let Value::Int(id) = values.remove(0) else { return None };
-            let row = Row { names: Arc::clone(&names), values, stored: collection.fields.len() };
-            Some((u64::try_from(id).ok()?, row))
-        };
-        Ok((result.rows.into_iter().filter_map(row).collect(), answer.len()))
+        let records = schema::records(&json, collection, &names, &schema.catalog)?;
+        let stored = collection.fields.len();
+        let row = |(id, values)| (id, Row { names: Arc::clone(&names), values, stored });
+        Ok((records.into_iter().map(row).collect(), answer.len()))
     }
 
     fn ask(&self, call: &Json, body: &[u8], stop: Option<&AtomicBool>) -> Read<Vec<u8>> {
@@ -343,14 +331,7 @@ impl Cloud {
         let written = match self.0.link.ask(&json!("write"), body.as_bytes(), until(None)) {
             Err(lost) if lost.is_unknown => Written::Unknown(lost.text),
             Err(lost) => Written::Refused(lost.into()),
-            Ok(answer) => match answer.status {
-                200 => Written::Saved(serde_json::from_slice(&answer.body).unwrap_or_default()),
-                // With these, the server says that it saved nothing.
-                400..500 | 503 | 507 => {
-                    Written::Refused(schema::error(answer.status, &answer.body))
-                }
-                status => Written::Unknown(schema::error(status, &answer.body).to_string()),
-            },
+            Ok(answer) => schema::written(answer.status, &answer.body),
         };
         if let Some(id) = id {
             // The window must not show the earlier values as the ones of now.

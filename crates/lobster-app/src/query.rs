@@ -249,11 +249,13 @@ impl QueryView {
     }
 
     /// The place of the error in the editor. It is right only while the text is the one that ran and its
-    /// answer is there: the place of an earlier error can be behind the end of a new text.
+    /// answer is there: the place of an earlier error can be behind the end of a new text. The server of a
+    /// cloud database can send any numbers, also ones inside of a letter.
     fn mark(&self) -> Option<Range<usize>> {
         match &self.answer {
             Some(Err(problem)) if self.text == self.ran && self.running.is_none() => {
-                problem.input.as_ref()?.span.clone()
+                let place = problem.input.as_ref()?.span.clone()?;
+                self.text.get(place.clone()).map(|_| place)
             }
             _ => None,
         }
@@ -382,19 +384,18 @@ impl QueryView {
         ui.horizontal_wrapped(|ui| {
             crate::ui::problem(ui, &problem.message);
             if let Some(input) = &problem.input
-                && let Some(span) = &input.span
+                && let Some(place) = self.mark()
                 && let Some(word) = correction(input)
-                && self.text == self.ran
                 && button(ui, icon::CHECK, &format!("Use {word}"), Look::Quiet).clicked()
             {
-                fix = Some((span.clone(), word.to_owned()));
+                fix = Some((place, word.to_owned()));
             }
             if problem.input.is_some() && ui.link("Common mistakes").clicked() {
                 *action = Some(Action::Help("query-mistakes"));
             }
         });
-        let Some((span, word)) = fix else { return false };
-        self.text.replace_range(span, &word);
+        let Some((place, word)) = fix else { return false };
+        self.text.replace_range(place, &word);
         true
     }
 
@@ -515,5 +516,28 @@ mod tests {
         }));
         assert_eq!(view.mark(), None);
         drop(send);
+    }
+
+    #[test]
+    #[expect(clippy::reversed_empty_ranges, reason = "a wrong server can send it")]
+    fn a_wrong_place_of_an_error_marks_nothing() {
+        for (place, is_good) in [
+            (9..11, true),
+            (10..11, false),
+            (9..10, false),
+            (9..90, false),
+            (90..99, false),
+            (5..2, false),
+        ] {
+            let mut error = InputError::new("no such field").hint("did you mean 'a'?");
+            error.span = Some(place.clone());
+            let view = QueryView {
+                text: "things | \u{e4}".into(),
+                ran: "things | \u{e4}".into(),
+                answer: Some(Err(Error::Input(error).into())),
+                ..QueryView::default()
+            };
+            assert_eq!(view.mark(), is_good.then_some(place));
+        }
     }
 }

@@ -93,10 +93,10 @@ pub fn causes(
 
 fn split(snapshot: &Snapshot, query: &str, last: i64) -> Option<Split> {
     let mut groups: Vec<(String, f64, f64)> = Vec::new();
-    for row in run(snapshot, query)?.rows {
-        let month = parse_month(&grid::text(&row[0], zone(snapshot)))?;
-        let name = grid::text(&row[1], zone(snapshot));
-        let value = row[2].as_f64().unwrap_or_default();
+    for [month, name, value] in run(snapshot, query)? {
+        let month = parse_month(&grid::text(&month, zone(snapshot)))?;
+        let name = grid::text(&name, zone(snapshot));
+        let value = value.as_f64().unwrap_or_default();
         let at = groups.iter().position(|g| g.0 == name).unwrap_or_else(|| {
             groups.push((name, 0.0, 0.0));
             groups.len() - 1
@@ -137,8 +137,8 @@ pub fn share(
         schema.name,
         agg(measure)
     );
-    let rows = run(snapshot, &query)?.rows;
-    let values: Vec<f64> = rows.iter().filter_map(|row| row[1].as_f64()).collect();
+    let rows = run(snapshot, &query)?;
+    let values: Vec<f64> = rows.iter().filter_map(|[_, value]| value.as_f64()).collect();
     let points = curve(&values)?;
     let fifth = at_part(&points, 0.2);
     if fifth < 0.3 {
@@ -209,10 +209,10 @@ pub fn weekdays(
     );
     let counts = days_between(first, last)?;
     let mut bars = DAYS.map(|name| (name.to_owned(), 0.0));
-    for row in run(snapshot, &query)?.rows {
-        let Value::Int(day) = row[0] else { return None };
-        let day = usize::try_from(day - 1).ok().filter(|day| *day < 7)?;
-        bars[day].1 = row[1].as_f64()? / f64::from(counts[day]);
+    for [day, value] in run(snapshot, &query)? {
+        let Value::Int(day @ 1..=7) = day else { return None };
+        let day = day as usize - 1;
+        bars[day].1 = value.as_f64()? / f64::from(counts[day]);
     }
     let (low, high) = bars.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v.1), b.max(v.1)));
     let sums = bars.iter().zip(counts).map(|(bar, count)| bar.1 * f64::from(count));

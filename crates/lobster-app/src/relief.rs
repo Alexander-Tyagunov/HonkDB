@@ -116,10 +116,10 @@ fn months(
     if to - first < 3 {
         return None;
     }
-    let cells = run(snapshot, &query)?.rows.into_iter().filter_map(|row| {
-        let month = parse_month(&grid::text(&row[0], Zone::UTC))?;
+    let cells = run(snapshot, &query)?.into_iter().filter_map(|[month, row, value]| {
+        let month = parse_month(&grid::text(&month, Zone::UTC))?;
         let column = usize::try_from(month - first).ok().filter(|_| month <= to)?;
-        Some((column, grid::text(&row[1], Zone::UTC), row[2].as_f64()?))
+        Some((column, grid::text(&row, Zone::UTC), value.as_f64()?))
     });
     let columns = Columns::Months { path: date.to_owned(), first };
     let what =
@@ -151,9 +151,13 @@ fn steps(
         _ => String::new(),
     };
     let query = format!("{name} | where {number} != null | select n = {number}, c = {row}{value}");
-    let rows = run(snapshot, &query)?.rows;
-    let number_of = |row: &Vec<Value<'static>>| row[0].as_f64().filter(|v| v.is_finite());
-    let mut sorted: Vec<f64> = rows.iter().filter_map(number_of).collect();
+    let rows: Vec<_> = if value.is_empty() {
+        run(snapshot, &query)?.into_iter().map(|[n, row]| (n, row, Some(1.0))).collect()
+    } else {
+        run(snapshot, &query)?.into_iter().map(|[n, row, v]| (n, row, v.as_f64())).collect()
+    };
+    let number_of = |n: &Value<'_>| n.as_f64().filter(|v| v.is_finite());
+    let mut sorted: Vec<f64> = rows.iter().filter_map(|(n, ..)| number_of(n)).collect();
     sorted.sort_by(f64::total_cmp);
     // A few very high values must not press all others into one step.
     let (low, high) = (*sorted.first()?, sorted[(sorted.len() - 1) * 99 / 100]);
@@ -166,10 +170,10 @@ fn steps(
     if count < 4 {
         return None;
     }
-    let cells = rows.iter().filter_map(|row| {
-        let column = ((number_of(row)? - start) / step) as usize;
-        let value = if value.is_empty() { 1.0 } else { row[2].as_f64()? };
-        (column < count).then(|| (column, grid::text(&row[1], Zone::UTC), value))
+    let cells = rows.iter().filter_map(|(n, row, value)| {
+        let column = ((number_of(n)? - start) / step) as usize;
+        let value = (*value)?;
+        (column < count).then(|| (column, grid::text(row, Zone::UTC), value))
     });
     let columns = Columns::Steps { path: number.to_owned(), start, step };
     let measure = if value.is_empty() { Measure::Count.name() } else { measure.name() };
@@ -539,12 +543,25 @@ mod tests {
             for column in [0, table.values[0].len() / 2, table.values[0].len() - 1] {
                 let filter = table.filter(row, column);
                 let query = format!("{} | where {filter} | agg n = {agg}", table.collection);
-                let found = run(snapshot, &query).unwrap();
-                let value = found.rows[0][0].as_f64().unwrap_or(0.0);
+                let [[value]] = run(snapshot, &query).unwrap().try_into().unwrap();
+                let value = value.as_f64().unwrap_or(0.0);
                 let shown = table.values[row][column];
                 assert!((value - shown).abs() < 0.01, "{filter}: {value} is not {shown}");
             }
         }
+    }
+
+    #[test]
+    fn rows_with_another_number_of_columns_are_no_rows() {
+        let path = std::env::temp_dir().join(format!("columns-{}.lobster", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Database::create(&path).unwrap();
+        lobster_import::demo::fill(&db).unwrap();
+        let snapshot = Snapshot::File(db.read().unwrap().into());
+        let query = "orders | select id, status";
+        assert!(run::<1>(&snapshot, query).is_none() && run::<3>(&snapshot, query).is_none());
+        assert!(run::<2>(&snapshot, query).is_some());
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
