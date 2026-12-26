@@ -487,7 +487,9 @@ fn answer(
 fn print_answer(answer: lobster_core::Result<QueryResult>) -> Result<ExitCode> {
     match answer {
         Ok(result) => {
-            term::line(format_args!("{}", result.into_json()))?;
+            // The same JSON as from the server, so that a script works with both.
+            let text = result.into_exact_json_within(usize::MAX).unwrap_or_default();
+            term::line(format_args!("{text}"))?;
             Ok(ExitCode::SUCCESS)
         }
         Err(Error::Input(error)) => {

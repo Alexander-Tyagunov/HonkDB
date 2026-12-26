@@ -217,14 +217,14 @@ one index is sufficient for all filters. The plan then starts with `count`.
 ```json
 {"columns":["id","total"],
  "types":["int","decimal"],
- "rows":[[981,1874.35],[17,1820.10]],
+ "rows":[["981","1874.35"],["17","1820.10"]],
  "stats":{"plan":"index orders.total in reverse","rows":2,"scanned":2,"truncated":false,"elapsed_us":41}}
 ```
 
 The column names occur once. This keeps large results short for an agent. `truncated` is true
-when the caller's row limit removed rows. Here, decimals are JSON numbers with all their digits.
-The [HTTP API](api/README.md#values) gives ids, whole numbers and decimals as strings, so that no program rounds them. An agent
-gets [a shorter form](mcp.md#the-answer-of-a-query) with the same strings.
+when the caller's row limit removed rows. Ids, whole numbers, decimals and money are strings, so that no program rounds them, see
+[Values](api/README.md#values). `lobster query` prints the same JSON for a file, for `ssh://HOST` and as the answer of the
+[HTTP API](api/README.md). An agent gets [a shorter form](mcp.md#the-answer-of-a-query) with the same strings.
 
 An error gives a code for programs, a message, often a hint, and the position:
 

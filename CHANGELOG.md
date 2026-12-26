@@ -12,9 +12,10 @@ New in LobsterQuery:
 
 - `matches` tests a complete text with a regular expression: `code matches "[A-Z]{2}-\d+"`. It works in queries, checks, calculated fields,
   defaults, triggers, scheduled actions and roles, see [Patterns](docs/lobsterquery.md#patterns).
-
 - A wrong text of a query has the code `invalid_query` everywhere. Before, `lobster query` with a file and `lobster mcp` said `invalid_input`.
   A wrong `--zone` or a wrong value in `--params` is an error in JSON now, with a file as with `ssh://HOST`.
+- `lobster query` with a file prints whole numbers, links, decimals and money as strings, as the server and `ssh://HOST` do: `"12.30"` and not `12.3`.
+  A script that calculates with them must change the strings to numbers, for example with `tonumber` in `jq`.
 
 New in the command and the server:
 
