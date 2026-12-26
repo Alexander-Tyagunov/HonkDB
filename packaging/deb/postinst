@@ -39,24 +39,56 @@ if ! test -d /run/systemd/system; then
     exit 0
 fi
 systemctl daemon-reload
-# systemd counts a start as good before the server opens its port. A server that cannot open it stops at once.
+# systemd counts a start as good before the server opens its port, and starts a server that failed again after two
+# seconds. So the server must run each time that this looks.
 runs() {
-    sleep 1
-    systemctl is-active --quiet lobsterdb.service
+    for look in 1 2 3 4 5; do
+        sleep 1
+        systemctl is-active --quiet lobsterdb.service || return 1
+    done
 }
+# begin start|restart
+begin() {
+    # systemd refuses more than five starts in ten seconds, and also counts those of a server that failed until now.
+    systemctl reset-failed lobsterdb.service 2>/dev/null || true
+    systemctl "$1" lobsterdb.service && runs
+}
+# The owner of the system can forbid that packages start services: 0 and 104 are "yes", and 101 is "no".
+permitted() {
+    test -x /usr/sbin/policy-rc.d || return 0
+    answer=0
+    /usr/sbin/policy-rc.d lobsterdb.service "$1" || answer=$?
+    test "$answer" -eq 0 || test "$answer" -eq 104
+}
+warn() {
+    echo "$1" >&2
+    echo "If another program has port 7600, send no token to it." >&2
+}
+problem() { warn "$1 The reason: journalctl -u lobsterdb"; }
 # An owner who masked, disabled or stopped the service keeps it so.
 case $(systemctl is-enabled lobsterdb.service 2>/dev/null || true) in masked*) start=masked ;; esac
 case $start in
 yes)
     systemctl enable lobsterdb.service
-    { systemctl start lobsterdb.service && runs; } ||
-        echo "lobsterdb does not run yet. The reason: journalctl -u lobsterdb" >&2
+    if ! permitted start; then
+        warn "lobsterdb does not run, because /usr/sbin/policy-rc.d does not permit a start."
+    elif ! begin start; then
+        problem "lobsterdb does not run yet."
+    fi
     ;;
 no)
-    if systemctl is-active --quiet lobsterdb.service; then
-        { systemctl restart lobsterdb.service && runs; } ||
-            echo "lobsterdb did not start again. The reason: journalctl -u lobsterdb" >&2
-    fi
+    case $(systemctl is-active lobsterdb.service 2>/dev/null || true) in
+    # A server that fails again and again is "activating" between two starts.
+    active | activating | reloading)
+        if ! permitted restart; then
+            warn "lobsterdb did not start again, because /usr/sbin/policy-rc.d does not permit it."
+            echo "The new version runs after: sudo systemctl restart lobsterdb" >&2
+        elif ! begin restart; then
+            problem "lobsterdb does not run after the update."
+        fi
+        ;;
+    failed) problem "lobsterdb failed before the update and is still stopped." ;;
+    esac
     ;;
 esac
 rm -f "$mark"

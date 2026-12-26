@@ -14,5 +14,8 @@ UMask=0077
 LoadCredential=backup.conf:/etc/lobster/backup.conf
 LoadCredential=backup.header:/etc/lobster/backup.header
 Environment=LOBSTER_CONF=%d
+ProtectSystem=full
+PrivateTmp=yes
+InaccessiblePaths=-/run/lobster -/srv/lobster/data -/srv/lobster/tls
 # NoNewPrivileges, and each option that includes it, can stop a program from a snap, such as the AWS CLI.
 ExecStart=/usr/local/bin/lobster-backup

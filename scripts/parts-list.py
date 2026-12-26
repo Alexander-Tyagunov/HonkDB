@@ -81,7 +81,7 @@ def write_licenses(packages):
     for package in packages:
         name = f"{package['name']} {package['version']} ({package['license']})"
         folder = pathlib.Path(package["manifest_path"]).parent
-        files = [f for f in folder.rglob("*") if f.is_file()
+        files = [f for f in sorted(folder.rglob("*")) if f.is_file()
                  and re.search(r"licen[cs]e|^(copying|copyright|notice|ofl|ufl|hack-)", f.name, re.I)
                  and f.suffix not in (".rs", ".c", ".h", ".py")]
         for file in files:
