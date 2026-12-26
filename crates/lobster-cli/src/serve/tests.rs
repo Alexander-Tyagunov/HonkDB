@@ -39,6 +39,7 @@ mod labels;
 mod load;
 mod mcp;
 mod memory;
+mod parts;
 mod pictures;
 mod planned;
 mod queries;
@@ -46,6 +47,7 @@ mod repeat;
 mod roles;
 #[cfg(unix)]
 mod socket;
+mod together;
 mod values;
 mod work;
 

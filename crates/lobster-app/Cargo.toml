@@ -21,6 +21,7 @@ egui_extras.workspace = true
 rfd.workspace = true
 
 [dev-dependencies]
+lobster-store.workspace = true
 rust_xlsxwriter.workspace = true
 egui_kittest.workspace = true
 

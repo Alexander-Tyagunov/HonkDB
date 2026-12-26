@@ -2,6 +2,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod add_field;
 mod analyze;
 mod app;
 mod charts;
@@ -40,6 +41,9 @@ mod start;
 mod steps;
 mod suggest;
 mod task;
+#[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
 #[cfg(test)]
 mod tests;
 mod theme;

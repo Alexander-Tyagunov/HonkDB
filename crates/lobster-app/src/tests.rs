@@ -16,6 +16,7 @@ use lobster_core::{AFTER_PURGE, Computed, Database, Field, File, QueryOptions, T
 use lobster_import::demo;
 use lobster_plot::cloud::Layout;
 
+use crate::add_field::AddField;
 use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
 use crate::export::ExportView;
@@ -29,6 +30,9 @@ use crate::stage;
 use crate::start::EXAMPLE;
 use crate::theme;
 use crate::workspace::View;
+
+mod add_field;
+mod edits;
 
 /// An app with the demo shop in a private directory. Drop removes the directory.
 struct Shop {
@@ -60,6 +64,7 @@ impl Shop {
             let dialog = workspace.indexes.as_ref().is_none_or(Indexes::is_ready)
                 && workspace.rules.as_ref().is_none_or(Rules::is_ready);
             let dialog = dialog && workspace.export.as_ref().is_none_or(ExportView::is_ready);
+            let dialog = dialog && workspace.add_field.as_ref().is_none_or(AddField::is_ready);
             let dialog = dialog && workspace.share.as_ref().is_none_or(ShareView::is_ready);
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),

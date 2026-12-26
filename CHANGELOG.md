@@ -100,10 +100,20 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
 - **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
+- **Add field** above the records adds fields to a collection. Before it saves, it shows the records that get a value, and that roles can read or
+  write the field. An open form keeps its texts and gets the new fields.
+- An account that can only read does not get **Import a file**.
 
 New in the desktop app:
 
 - **Ask a query**: Tab fills in the first suggestion, and Escape closes the suggestions. A hint shows when Tab does that.
+- When a record changed while a person edited it, the form saves nothing and marks each field that changed. An edited field shows the value that is
+  saved now, and each other field gets its new value. The person can save again or discard the edits. A save writes only the fields that the person changed.
+- A field that is added to a collection while a form is open appears in this form. A save of the form does not change its value.
+- An open form stays at its record when the collection or a field gets another name.
+- A record that changed after a click on **Delete** is not deleted. The app shows the new values first.
+- **New field** adds a field to a collection that exists. Before it saves, it shows the records that get a value, and the roles that can read and write
+  the field.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 
