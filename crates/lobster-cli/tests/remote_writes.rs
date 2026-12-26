@@ -135,6 +135,8 @@ fn the_other_commands_change_the_server() {
         (json!({ "op": "keep_history", "days": 1 }), "older than 1 days"),
         (json!({ "op": "remove_history" }), "removes the complete history"),
         (json!({ "op": "run", "action": "delete bills where true" }), "all records"),
+        (json!({ "op": "set_roles", "roles": [] }), "replaces all roles"),
+        (json!({ "op": "set_role", "name": "a", "rule": null, "expected": "b" }), "the role 'a'"),
     ] {
         fs::write(shop.dir.join("loss.json"), json!({ "changes": [change] }).to_string()).unwrap();
         let args = ["schema", "apply", HOST, "--file", "loss.json", "--token-file", "admin"];
@@ -271,5 +273,77 @@ fn a_change_goes_out_one_time_and_nobody_says_that_it_is_not_saved() {
         assert!(text(&output.stderr).contains(UNKNOWN), "{signal:?}: {output:?}");
         assert_eq!(count.load(Ordering::SeqCst), 1);
     }
+    shop.is_clean();
+}
+
+#[test]
+fn an_admin_sets_triggers_schedules_and_roles_as_in_a_file() {
+    let shop = Shop::new("rules", &[]);
+    fs::copy(shop.dir.join("db"), shop.dir.join("copy")).unwrap();
+    let both = |args: &[&str]| {
+        let there = good(&shop, "admin", &[&[args[0], HOST], &args[1..]].concat());
+        let here = shop.command(&[&[args[0], "copy"], &args[1..]].concat()).output().unwrap();
+        assert_eq!(there, text(&here.stdout), "{args:?}: {here:?}");
+        there
+    };
+    // Only a change on another computer asks. The old rule of a role needs a connection first.
+    let said = bad(&shop, "admin", &["role", HOST, "sales", "read orders"]);
+    assert!(said.contains("now: no role\n  new: read orders\n") && said.contains(HOST), "{said}");
+    for args in [
+        &["trigger", HOST, "orders", "x", "on insert do delete orders where true"][..],
+        &["schedule", HOST, "x", "every day at 09:00 do delete orders where true"],
+    ] {
+        let output = shop.command(args).output().unwrap();
+        let said = text(&output.stdout) + &text(&output.stderr);
+        assert!(said.contains("all records") && said.contains("--yes"), "{said}");
+        assert!(said.contains(HOST) && !shop.dir.join("words").exists(), "{said}");
+    }
+    let pay = "on update when name = \"paid\" do insert orders { name: \"receipt\" }";
+    assert_eq!(both(&["trigger", "orders", "pay", pay]), format!("orders pay: {pay}\n"));
+    both(&[
+        "schedule",
+        "all",
+        "every month on 3 at 04:05 do update orders where true set total = 1",
+        "--yes",
+    ]);
+    let run = bad(&shop, "admin", &["schedule", HOST, "all", "--run"]);
+    assert!(run.contains("all records") && run.contains("--yes"), "{run}");
+    assert_eq!(both(&["schedule", "all", "--run", "--yes"]), "all: 3 writes\n");
+    both(&["schedule", "all", "--remove"]);
+    let late = "every month on 3 at 04:05 do delete orders where id = 1";
+    let shown = both(&["schedule", "late", late]);
+    assert!(shown.starts_with(&format!("late: {late}\n  next run: ")), "{shown}");
+    assert_eq!(both(&["schedule", "late", "--run"]), "late: 1 writes\n");
+    assert_eq!(rows(&shop, "orders | agg count()"), json!([["2"]]));
+    both(&["role", "sales", "read orders", "--yes"]);
+    let shown = both(&["role", "own", "write orders where name = me()", "--yes"]);
+    assert_eq!(shown, "sales: read orders\nown: write orders where name = me()\n");
+    assert_eq!(
+        both(&["role", "sales", "--remove", "--yes"]),
+        "own: write orders where name = me()\n"
+    );
+    for list in ["trigger", "schedule", "role"] {
+        assert!(!both(&[list]).is_empty());
+    }
+
+    // Others see the triggers and scheduled actions, and cannot save them.
+    let read = good(&shop, "read", &["trigger", HOST]);
+    assert_eq!(read, format!("orders pay: {pay}\n"));
+    assert!(good(&shop, "write", &["schedule", HOST]).contains("late: "));
+    assert!(bad(&shop, "write", &["role", HOST]).contains("cannot see the roles"));
+    for args in [
+        &["trigger", HOST, "orders", "pay", "--remove"][..],
+        &["schedule", HOST, "late", "--remove"],
+        &["schedule", HOST, "late", "--run"],
+    ] {
+        assert!(bad(&shop, "write", args).contains("only the owner"), "{args:?}");
+    }
+    let remove = ["role", HOST, "own", "--remove", "--yes"];
+    assert!(bad(&shop, "write", &remove).contains("cannot see the roles"));
+    assert!(
+        bad(&shop, "admin", &["role", HOST, "x", "--remove", "--yes"])
+            .contains("there is no role 'x'")
+    );
+    assert_eq!(good(&shop, "read", &["trigger", HOST]), read);
     shop.is_clean();
 }

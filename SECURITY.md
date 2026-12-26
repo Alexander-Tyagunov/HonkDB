@@ -169,6 +169,9 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
 - **The operation `run` gives no new right.** It is for a client that can write all records. A client with a role of the database is
   refused before the server reads the action. The tools for agents and the web app do not have it. It has the limits of a scheduled
   action, is the only change of its request, and its text is in no log.
+- **Only an `admin` token saves a trigger, a scheduled action or a role, or runs a scheduled action.** The operations for one entry
+  have the rules of the ones for a complete list, and a request without a rule removes nothing. The command shows the old and the new rule of a
+  role before it saves, and the server refuses the change when the role has another rule by then. The tools for agents and the web app do not have them.
 - **The address cannot become an option or a command.** The parts have only letters, digits, dots, `-` and `_`, and start with a letter or a
   digit. No shell gets them from LobsterDB. `ssh` comes from a full path of `PATH`, and never from the current folder.
 - **Options in `~/.ssh/config` cannot weaken the connection in these points:** no shared connection, no process in the background, no
@@ -467,7 +470,7 @@ and what it can read and write. **Limit:** only a new field, an import, and the 
 The server looks at the role before it reads the body of a request. For a write with an `Idempotency-Key`, it reads the body only for its hash, so
 that a client can learn that its write is saved. It does so for a role that is gone and for one that does not work.
 
-Only the owner sees the roles and their rules in `describe`, over HTTP and in the MCP server. A client without a role of the database sees the
+Only the owner sees the roles and their rules in `describe` and `/v1/rules`, over HTTP and in the MCP server. A client without a role of the database sees the
 triggers and the scheduled actions there. A client with one does not.
 
 Only the owner can change a computed field, a list of choices, a currency or the time zone when a role uses it in a condition, because the role can then show other

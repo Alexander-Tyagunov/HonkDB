@@ -16,6 +16,10 @@
 {"kind": "operation", "name": "insert", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "yes"}
 {"kind": "operation", "name": "update", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "yes"}
 {"kind": "operation", "name": "delete", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "yes"}
+{"kind": "operation", "name": "set_trigger", "desktop": "no: it uses set_triggers", "web": "no: a stolen session must not change what others can do", "mcp": "no: it uses set_triggers", "sdk": "raw"}
+{"kind": "operation", "name": "set_schedule", "desktop": "no: it uses set_schedules", "web": "no: a stolen session must not change what others can do", "mcp": "no: it uses set_schedules", "sdk": "raw"}
+{"kind": "operation", "name": "set_role", "desktop": "no: it uses set_roles", "web": "no: a stolen session must not change what others can do", "mcp": "no: it uses set_roles", "sdk": "raw"}
+{"kind": "operation", "name": "run_schedule", "desktop": "later: only the lobster command and the API run one", "web": "no: a stolen session must not change what others can do", "mcp": "no: an agent can try one with set_schedules", "sdk": "raw"}
 {"kind": "operation", "name": "run", "desktop": "later: the query field only reads", "web": "no: only the lobster command and the API run an action", "mcp": "no: an agent uses insert, update and delete", "sdk": "raw"}
 {"kind": "operation", "name": "undo", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "purge", "desktop": "yes", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
@@ -31,6 +35,7 @@
 {"kind": "address", "name": "/v1/info", "sdk": "yes"}
 {"kind": "address", "name": "/v1/describe", "sdk": "yes"}
 {"kind": "address", "name": "/v1/schema", "sdk": "yes"}
+{"kind": "address", "name": "/v1/rules", "sdk": "no: a draft for the lobster command"}
 {"kind": "address", "name": "/v1/query", "sdk": "yes"}
 {"kind": "address", "name": "/v1/export", "sdk": "yes"}
 {"kind": "address", "name": "/v1/write", "sdk": "yes"}

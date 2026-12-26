@@ -46,6 +46,7 @@ mod links;
 mod memory;
 mod money;
 mod numbers;
+mod one_rule;
 mod pattern;
 mod pattern_rules;
 mod pattern_trial;

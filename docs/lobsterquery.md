@@ -318,7 +318,7 @@ on delete do delete notes where order = old.id; insert log { text: old.name }
   a server have 5 seconds. Over a limit, nothing is saved.
 
 Set them in the app under Rules, or with `lobster trigger shop.lobster orders pay 'on update …'`. Over the
-server, `set_triggers` needs a token with the role admin. Other clients can try a trigger with `dry_run`.
+server, `set_trigger` needs a token with the role admin. Other clients can try a trigger with `dry_run`.
 The answer of a write lists the triggers that ran.
 
 ## Change records by hand
@@ -366,5 +366,5 @@ every 15 minutes skip missed do delete sessions where ends < now()
 - The history shows each run with the name `schedule` and the name of the action.
 
 Set them in the app under Rules, or with `lobster schedule shop.lobster late 'every day at …'`. Add `--run` in
-place of the rule to run one now. Over the server, `set_schedules` needs a token with the role admin.
-Other clients can try them: with `dry_run`, each action in the list runs one time and nothing is saved.
+place of the rule to run one now. Over the server, `set_schedule` needs a token with the role admin.
+Other clients can try it: with `dry_run`, the action runs one time and nothing is saved.

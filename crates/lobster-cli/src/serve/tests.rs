@@ -40,6 +40,7 @@ mod load;
 mod mcp;
 mod memory;
 mod notes;
+mod one_rule;
 mod parts;
 mod pictures;
 mod planned;

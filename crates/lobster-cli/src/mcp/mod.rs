@@ -337,10 +337,9 @@ impl Server {
                 Some(author) => {
                     let changes = parse::<Changes>(args)?.with_text(text);
                     let changes = changes.with_memory(self.schema_memory);
-                    if changes.has_run() {
-                        let why =
-                            "the operation run is not for agents: use insert, update and delete";
-                        return Err(Failure::tool(why));
+                    if let Some(name) = changes.not_for_agents() {
+                        let why = format!("the operation {name} is not for agents: use the others");
+                        return Err(Failure::tool(&why));
                     }
                     if !changes.only_remove()
                         && let Some(reason) = self.disk.refusal(&self.db, 0)

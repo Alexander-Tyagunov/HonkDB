@@ -262,8 +262,6 @@ fn an_address_is_never_an_option_a_file_or_a_program_of_this_folder() {
         &["token", "list"],
         &["web-account", "list"],
         &["key", "remove"],
-        &["trigger"],
-        &["role"],
     ] {
         fails(&[command, &[HOST]].concat(), "needs the file of the database");
     }

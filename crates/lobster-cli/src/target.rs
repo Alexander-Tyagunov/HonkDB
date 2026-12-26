@@ -5,8 +5,9 @@
 use std::ops::Range;
 use std::path::Path;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use lobster_core::{Database, Error, Zone};
+use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::changes::Changes;
@@ -15,6 +16,7 @@ use crate::remote::client::{Access, Client};
 #[cfg(unix)]
 use crate::remote::commands;
 use crate::remote::{Place, RemoteArgs};
+use crate::serve::rules;
 use crate::values::Form;
 use crate::{error_json, owner};
 
@@ -31,6 +33,19 @@ pub struct Refusal {
     /// The part of the text of the person that is wrong.
     pub place: Option<Range<usize>>,
     pub error: anyhow::Error,
+}
+
+/// A trigger, a scheduled action or a role.
+#[derive(Deserialize)]
+pub struct Named {
+    /// Only a trigger has one.
+    pub collection: Option<String>,
+    pub name: String,
+    pub rule: String,
+    /// The next run of a scheduled action.
+    pub next: Option<String>,
+    /// Why the last run failed, or why a role does not work.
+    pub error: Option<String>,
 }
 
 /// The answer as JSON, or why there is none.
@@ -76,11 +91,40 @@ impl Target {
         }
     }
 
+    pub fn triggers(&mut self) -> Result<Vec<Named>> {
+        named(match self {
+            Self::File(db) => rules::triggers(db.read()?.catalog()),
+            #[cfg(unix)]
+            Self::Remote(client) => client.rules("triggers")?,
+        })
+    }
+
+    pub fn schedules(&mut self) -> Result<Vec<Named>> {
+        named(match self {
+            Self::File(db) => rules::schedules(&db.read()?)?,
+            #[cfg(unix)]
+            Self::Remote(client) => client.rules("schedules")?,
+        })
+    }
+
+    pub fn roles(&mut self) -> Result<Vec<Named>> {
+        named(match self {
+            Self::File(db) => rules::roles(db.read()?.catalog()),
+            #[cfg(unix)]
+            Self::Remote(client) => client.rules("roles")?,
+        })
+    }
+
     /// Makes one change, and returns the answer. A server gives it in its own form.
     pub fn send(&mut self, change: &Json, is_dry: bool, form: Form) -> Result<Json> {
         let answer = self.save(&json!({ "changes": [change], "dry_run": is_dry }), form)?;
         Ok(serde_json::from_str(&answer.map_err(|refusal| refusal.error)?)?)
     }
+}
+
+fn named(list: Json) -> Result<Vec<Named>> {
+    serde_json::from_value(list)
+        .context("this token cannot see the roles. Use a token with the role admin")
 }
 
 /// Saves changes in a file. It is open only here, so no other writer waits and there are no limits.

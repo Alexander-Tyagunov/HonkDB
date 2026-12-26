@@ -176,6 +176,31 @@ pub enum Change {
     SetSchedules {
         schedules: Vec<Schedule>,
     },
+    /// Changes one trigger and keeps the others. The rule `null` removes it.
+    SetTrigger {
+        collection: String,
+        name: String,
+        #[serde(deserialize_with = "rule_or_null")]
+        rule: Option<String>,
+    },
+    /// The same for a scheduled action. A dry run also runs it one time.
+    SetSchedule {
+        name: String,
+        #[serde(deserialize_with = "rule_or_null")]
+        rule: Option<String>,
+    },
+    /// The same for a role. `expected` is the rule that the client read, or null for a new role.
+    SetRole {
+        name: String,
+        #[serde(deserialize_with = "rule_or_null")]
+        rule: Option<String>,
+        #[serde(deserialize_with = "rule_or_null")]
+        expected: Option<String>,
+    },
+    /// Runs a scheduled action now. Its planned times stay the same.
+    RunSchedule {
+        name: String,
+    },
     /// Replaces all roles of the database.
     SetRoles {
         roles: Vec<Role>,
@@ -266,6 +291,13 @@ fn not_null<'de, D: Deserializer<'de>>(
 ) -> std::result::Result<Option<Map<String, Json>>, D::Error> {
     let values = Option::deserialize(from)?;
     values.map(Some).ok_or_else(|| D::Error::custom(NULL_EXPECTED))
+}
+
+/// Reads a rule, which must be there: a request that forgot it must not remove anything.
+fn rule_or_null<'de, D: Deserializer<'de>>(
+    from: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    Option::deserialize(from)
 }
 
 /// Reads `fill` when it is there. A client that sends `null` wanted to fill the fields with something.
@@ -560,12 +592,19 @@ impl Change {
             _ if self.is_note() => return Ok(()),
             _ if author.access.is_some() && !self.is_for_records() => return check_schema(author),
             _ if author.is_owner => return Ok(()),
-            Self::SetRoles { .. } => refuse("only the owner can set roles")
+            Self::SetRoles { .. } | Self::SetRole { .. } => refuse("only the owner can set roles")
                 .hint("use lobster role, or a token with the role admin"),
             Self::CreateMemory { .. } => refuse("only the owner can make the memory")
                 .hint("use lobster memory create, or a token with the role admin"),
             // They run later without this client, so a client can only try them.
-            Self::SetTriggers { .. } | Self::SetSchedules { .. } if !is_dry => {
+            Self::RunSchedule { .. } => refuse("only the owner can run a scheduled action")
+                .hint("use lobster schedule --run, or a token with the role admin"),
+            Self::SetTriggers { .. }
+            | Self::SetSchedules { .. }
+            | Self::SetTrigger { .. }
+            | Self::SetSchedule { .. }
+                if !is_dry =>
+            {
                 refuse("only the owner can save triggers and scheduled actions").hint(
                     "try it with dry_run, then give the owner the rule for: lobster trigger, or \
                      lobster schedule",
@@ -623,7 +662,7 @@ impl Changes {
         self.changes.iter().any(|change| !change.is_for_records() && !change.is_note())
     }
 
-    /// What these changes remove for ever or do to all records, for the question before them. A dry run
+    /// What these changes remove for ever, do to all records or permit, for the question before them. A dry run
     /// does nothing.
     #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn losses(&self) -> Vec<String> {
@@ -638,15 +677,40 @@ impl Changes {
             Change::Run { action } if is_for_all(action).unwrap_or(false) => {
                 Some(format!("- changes all records of a collection: {action}"))
             }
+            Change::SetTrigger { name, rule: Some(rule), .. }
+            | Change::SetSchedule { name, rule: Some(rule) }
+                if is_for_all(rule).unwrap_or(false) =>
+            {
+                Some(format!("- lets '{name}' change all records of a collection: {rule}"))
+            }
+            Change::SetRole { name, .. } => {
+                Some(format!("- changes what the role '{name}' permits"))
+            }
+            Change::SetRoles { .. } => Some("- replaces all roles, and what they permit".into()),
             _ => None,
         };
         let is_saved = |_: &&Change| !self.dry_run;
         self.changes.iter().filter(is_saved).filter_map(loss).collect()
     }
 
-    /// Returns `true` when one of the changes is a `run`, which can change very many records.
-    pub fn has_run(&self) -> bool {
-        self.changes.iter().any(|change| matches!(change, Change::Run { .. }))
+    /// Returns `true` when one of the changes runs an action, which can change very many records.
+    fn has_run(&self) -> bool {
+        let is_run =
+            |change: &Change| matches!(change, Change::Run { .. } | Change::RunSchedule { .. });
+        self.changes.iter().any(is_run)
+    }
+
+    /// Returns the name of an operation that is not for agents. They have others for the same work.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn not_for_agents(&self) -> Option<&'static str> {
+        self.changes.iter().find_map(|change| match change {
+            Change::Run { .. } => Some("run"),
+            Change::RunSchedule { .. } => Some("run_schedule"),
+            Change::SetTrigger { .. } => Some("set_trigger"),
+            Change::SetSchedule { .. } => Some("set_schedule"),
+            Change::SetRole { .. } => Some("set_role"),
+            _ => None,
+        })
     }
 
     /// Returns `true` when the changes need no place for new data.
@@ -818,7 +882,7 @@ impl Changes {
         }
         if self.has_run() && self.changes.len() > 1 {
             // Each run has the full limits, so several of them would have no limit together.
-            let error = InputError::new("run must be the only change of a request");
+            let error = InputError::new("an action must be the only change of a request");
             return Err(error.hint("put a ; between two actions of one run").into());
         }
         let parts = OnceCell::new();
@@ -976,6 +1040,28 @@ impl<'a> Run<'a> {
             Change::SetTriggers { collection, triggers } => {
                 writer.set_triggers(collection, triggers.clone())
             }
+            Change::SetTrigger { collection, name, rule } => {
+                writer.set_trigger(collection, name, rule.as_deref())
+            }
+            Change::SetSchedule { name, rule } => {
+                writer.set_schedule(name, rule.as_deref()).and_then(|()| {
+                    if *is_dry && rule.is_some() {
+                        writer.try_schedule(name).map(drop)
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+            Change::SetRole { name, rule, expected } => {
+                let now = writer.catalog().roles.iter().find(|role| role.name == *name);
+                if now.map(|role| &role.rule) == expected.as_ref() {
+                    writer.set_role(name, rule.as_deref())
+                } else {
+                    let error = InputError::new(format!("the role '{name}' has another rule now"));
+                    Err(error.code(ErrorCode::RecordChanged).hint("read it again").into())
+                }
+            }
+            Change::RunSchedule { name } => writer.try_schedule(name).map(drop),
             Change::AddFields { collection, fields, fill, roles_can_use, .. } => writer
                 .add_fields(collection, fields.clone(), fill)
                 .map(|fields| saved.added.push(Added::new(i, fields, *roles_can_use))),

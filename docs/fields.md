@@ -230,7 +230,8 @@ computer. In the desktop app, select the name of the database at the top left, a
 
 ## Triggers, schedules and roles
 
-Only a token with the role `admin` can save these three. Each operation replaces all that are there now.
+Only a token with the role `admin` can save these three. Each operation replaces all that are there now. To change
+[one of them](#one-trigger-schedule-or-role), there are other operations.
 
 [Triggers](lobsterquery.md#triggers) are writes that follow a write. The answer has `triggers` with what they did:
 
@@ -253,3 +254,20 @@ Only a token with the role `admin` can save these three. Each operation replaces
 
 A role can use a computed field, a list of choices or the time zone in its condition. When one of them changes, the role can show other records. Only the
 owner can make such a change, and the dry run lists these roles in `roles_changed`. It also lists a role that did not work before and works after the change.
+
+### One trigger, schedule or role
+
+These operations are a draft. They keep the other entries, so two people can change different ones at the same time:
+
+```json
+{"op": "set_trigger", "collection": "orders", "name": "pay", "rule": "on update when …"}
+{"op": "set_schedule", "name": "late", "rule": "every day at 09:00 do …"}
+{"op": "set_role", "name": "sales", "rule": "write orders where owner = me()", "expected": null}
+```
+
+- They add an entry, or change the one with this name. `"rule": null` removes it. Without `rule`, the request is an error.
+- `set_role` needs `expected`: the rule that you read, or `null` for a new role. When the role has another rule now, the answer is
+  `409 record_changed`, and nothing is saved.
+- `run_schedule` with the `name` runs a scheduled action now, and its planned times stay the same. It must be the only change of its request.
+- Only a token with the role `admin` can save them. A token with the role `write` can try a trigger or a schedule with `dry_run`.
+- `GET /v1/rules` has [the lists](api/README.md#schema-load-and-export). Agents use the three operations above.

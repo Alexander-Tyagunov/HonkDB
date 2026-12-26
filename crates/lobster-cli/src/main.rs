@@ -277,6 +277,9 @@ impl Command {
             Self::Export(args) => is_remote(&args.db),
             Self::Import(args) => is_remote(&args.db),
             Self::Write(args) => is_remote(&args.db),
+            Self::Trigger(args) => is_remote(&args.db),
+            Self::Schedule(args) => is_remote(&args.db),
+            Self::Role(args) => is_remote(&args.db),
             Self::Purge(args) => is_remote(&args.db),
             Self::Field(command) => is_remote(command.db()),
             Self::Collection(command) => is_remote(command.db()),
@@ -377,18 +380,9 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Zone { db, zone, remote } => {
             owner::zone(&mut Target::open(&db, &remote, open)?, zone.as_deref())?;
         }
-        Command::Trigger(command) => {
-            let db = open(&command.db)?;
-            command.run(&db)?;
-        }
-        Command::Schedule(command) => {
-            let db = open(&command.db)?;
-            command.run(&db)?;
-        }
-        Command::Role(command) => {
-            let db = open(&command.db)?;
-            command.run(&db)?;
-        }
+        Command::Trigger(command) => command.run(open)?,
+        Command::Schedule(command) => command.run(open)?,
+        Command::Role(command) => command.run(open)?,
         Command::Field(command) => command.run(open)?,
         Command::Collection(command) => command.run(open)?,
         Command::Schema(command) => command.run(open)?,

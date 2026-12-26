@@ -25,11 +25,13 @@ New in the command and the server:
   cloud and decide there who can open them, and the database can stay in a private network. A page shows only groups of at least 5 records, and a
   new name of a group only after you confirmed it.
 - `ssh://HOST` in the place of the database file works with a server on another computer: `lobster panel ssh://HOST` opens its database in your
-  browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo` and `file`. `ssh` makes the connection, and the token stays in the memory, see
+  browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
   [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
 - `lobster shell` and the new command `lobster write` change records with a line of LobsterQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
   [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.
+- `set_trigger`, `set_schedule` and `set_role` in `/v1/write` change one entry and keep the others, and `run_schedule` runs a scheduled action
+  now. `GET /v1/rules` lists the triggers, scheduled actions and roles. All of these are drafts, see [One trigger, schedule or role](docs/fields.md#one-trigger-schedule-or-role).
 - A web page of a chart, a live frame and a page of `lobster charts` say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
   without a word. The commands say it before you confirm. The numbers are the same as before.
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.

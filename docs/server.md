@@ -89,7 +89,7 @@ curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobste
 | `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays |
 
 For a client that must not see everything, make a role of the database. The server has the file open, so stop it first,
-or use the app or `set_roles` with an `admin` token:
+or use an `admin` token with [`ssh://HOST`](#use-it-from-your-computer-over-ssh) or with the operation `set_role`:
 
 ```bash
 lobster role shop.lobster sales 'read orders'
@@ -142,6 +142,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /v1/info` | read | | the version and the commit of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
+| `GET /v1/rules` | read | | the triggers and scheduled actions, and for `admin` the roles |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
 | `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
 | `POST /v1/recall` | read | `{"text": "refund"}`, see [the contract](api/README.md#memory) | notes of the [memory](memory.md) |
@@ -462,8 +463,10 @@ Some things to know:
 - `schema apply` has [the limits of the server](limits.md), and not the ones of the command with a file.
 - `memory forget` needs `--note-version`, the version that `memory recall` shows, because others can write at the same time.
 - `query` prints the JSON of [the server](#requests), which has whole and decimal numbers as texts, and at most 100,000 rows.
-- The commands that need the file itself, such as `backup` and `token`, run on the computer with the file. `trigger`, `schedule` and
-  `role` do too.
+- `trigger`, `schedule` and `role` need an `admin` token for a change, and `role` also for its list. They change one entry and keep the
+  others, so two people can work at the same time.
+- `role` shows the old and the new rule and asks. `trigger` and `schedule` ask when an action has `where true`. A script needs `--yes`.
+- The commands that need the file itself, such as `backup` and `token`, run on the computer with the file.
 
 ## Open it to other computers
 

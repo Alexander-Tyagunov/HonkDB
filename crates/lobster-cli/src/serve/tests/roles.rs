@@ -60,11 +60,12 @@ fn tool(name: &str, arguments: &Json) -> String {
 }
 
 /// One request for each address, and the ones that could name something of the schema.
-fn requests() -> [(&'static str, &'static str, String); 16] {
+fn requests() -> [(&'static str, &'static str, String); 17] {
     [
         ("GET", "/v1/info", String::new()),
         ("GET", "/v1/describe", String::new()),
         ("GET", "/v1/schema", String::new()),
+        ("GET", "/v1/rules", String::new()),
         ("POST", "/v1/query", QUERY.into()),
         ("POST", "/v1/query", r#"{"query": "no_such_thing"}"#.into()),
         ("POST", "/v1/export", QUERY.into()),

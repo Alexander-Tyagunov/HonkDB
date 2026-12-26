@@ -107,6 +107,26 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Schema" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/rules:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
+    get:
+      operationId: rules
+      x-read: true
+      tags: [data]
+      summary: The triggers, scheduled actions and roles
+      x-role: read
+      x-state: draft
+      responses:
+        "200":
+          description: A token with a role of the database gets 403
+          headers:
+            Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rules" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/query:
     parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
@@ -978,7 +998,8 @@ components:
       required: [op]
       properties:
         op:
-          enum: [create_collection, create_index, set_rules, set_computed, set_unique_together, set_checks, set_triggers, set_schedules, set_roles, set_numbers, set_currency, set_choices, set_time_zone, run, undo, purge, keep_history, remove_history]
+          description: set_trigger, set_schedule, set_role, run_schedule and run are drafts
+          enum: [create_collection, create_index, set_rules, set_computed, set_unique_together, set_checks, set_triggers, set_schedules, set_roles, set_numbers, set_currency, set_choices, set_time_zone, set_trigger, set_schedule, set_role, run_schedule, run, undo, purge, keep_history, remove_history]
     Written:
       type: object
       required: [committed, inserted_ids]
@@ -1382,6 +1403,42 @@ components:
             days: { type: [integer, "null"] }
         caller: { $ref: "#/components/schemas/Caller" }
         collections: { type: array, items: { $ref: "#/components/schemas/Collection" } }
+    Rules:
+      x-state: draft
+      type: object
+      required: [triggers, schedules]
+      properties:
+        triggers:
+          description: Those of a collection are in the order of their runs
+          type: array
+          items:
+            type: object
+            required: [collection, name, rule]
+            properties:
+              collection: { type: string }
+              name: { type: string }
+              rule: { type: string }
+        schedules:
+          type: array
+          items:
+            type: object
+            required: [name, rule, next, last, error]
+            properties:
+              name: { type: string }
+              rule: { type: string }
+              next: { type: [string, "null"] }
+              last: { type: [string, "null"] }
+              error: { type: [string, "null"], description: Why the last run failed }
+        roles:
+          description: Only for an admin
+          type: array
+          items:
+            type: object
+            required: [name, rule, error]
+            properties:
+              name: { type: string }
+              rule: { type: string }
+              error: { type: [string, "null"], description: Why the role does not work }
     Collection:
       type: object
       required: [name, access, is_filtered, count, fields, computed]

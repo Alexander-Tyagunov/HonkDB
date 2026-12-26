@@ -65,6 +65,9 @@ pub enum Call {
     /// The limits of the server, and the rights of the token.
     Info,
     Schema,
+    /// The triggers, scheduled actions and roles.
+    #[cfg(unix)]
+    Rules,
     /// Many records in one transaction, as lines of JSON.
     Load {
         is_dry: bool,
@@ -118,6 +121,8 @@ impl Call {
             Self::Recall => ("POST", "/v1/recall"),
             Self::Info => ("GET", "/v1/info"),
             Self::Schema => ("GET", "/v1/schema"),
+            #[cfg(unix)]
+            Self::Rules => ("GET", "/v1/rules"),
             Self::Load { .. } => ("POST", "/v1/load"),
             Self::Export => ("POST", "/v1/export"),
             // The place comes after these.

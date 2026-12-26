@@ -7,17 +7,14 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
-use lobster_core::{
-    AFTER_PURGE, Access, Database, Error, History, InputError, Role, Schedule, StoreError,
-    Timestamp, Trigger, Zone,
-};
-use serde_json::json;
+use lobster_core::{AFTER_PURGE, Access, Database, Error, History, StoreError, Zone, is_for_all};
+use serde_json::{Value as Json, json};
 
 use crate::changes::{Author, Changes};
 use crate::history::{DEFAULT_LINES, Request, setting};
 use crate::remote::host::is_remote;
 use crate::remote::{self, RemoteArgs, Task};
-use crate::target::Target;
+use crate::target::{Named, Target};
 use crate::values::Form;
 use crate::{field, names, shell, term};
 
@@ -176,38 +173,46 @@ pub struct TriggerArgs {
     /// Remove this trigger
     #[arg(long, requires = "name")]
     remove: bool,
+    /// Do not ask before a change on another computer. It is for scripts
+    #[arg(long)]
+    yes: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 impl TriggerArgs {
-    pub fn run(self, db: &Database) -> Result<()> {
-        if let (Some(collection), Some(name)) = (self.collection, self.name) {
-            anyhow::ensure!(self.remove || self.rule.is_some(), "give a rule, or --remove");
-            let rule = self.rule;
-            db.change(move |writer| {
-                writer.sign(BY, None);
-                let mut all = writer.catalog().collection(&collection)?.triggers.clone();
-                let place = all.iter().position(|trigger| trigger.name == name);
-                match (&rule, place) {
-                    (Some(rule), Some(i)) => all[i].rule.clone_from(rule),
-                    (Some(rule), None) => {
-                        all.push(Trigger { name: name.clone(), rule: rule.clone() });
-                    }
-                    (None, Some(i)) => drop(all.remove(i)),
-                    (None, None) => {
-                        let error = format!("{collection} has no trigger '{name}'");
-                        return Err(InputError::new(error).into());
-                    }
-                }
-                writer.set_triggers(&collection, all)
-            })?;
+    pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
+        let Self { db, collection, name, rule, remove, yes, remote } = self;
+        let is_change = name.is_some();
+        anyhow::ensure!(!is_change || remove || rule.is_some(), "give a rule, or --remove");
+        check_all(&db, rule.as_deref(), yes)?;
+        let mut target = Target::open(&db, &remote, open)?;
+        if is_change {
+            let change = json!({
+                "op": "set_trigger", "collection": collection, "name": name, "rule": rule,
+            });
+            target.send(&change, false, Form::EXACT)?;
         }
-        for collection in &db.read()?.catalog().collections {
-            for Trigger { name, rule } in &collection.triggers {
-                term::line(format_args!("{} {name}: {rule}", collection.name))?;
-            }
+        for Named { collection, name, rule, .. } in after(is_change, target.triggers())? {
+            let collection = collection.unwrap_or_default();
+            term::line(format_args!("{collection} {name}: {rule}"))?;
         }
         Ok(())
     }
+}
+
+/// Asks before a rule that changes all records of a collection on another computer.
+fn check_all(db: &Path, rule: Option<&str>, has_yes: bool) -> Result<()> {
+    let Some(rule) = rule.filter(|rule| is_for_all(rule).unwrap_or(false)) else { return Ok(()) };
+    let text = format!("This is for all records of a collection in {}:", db.display());
+    let text = [text, format!("  {rule}")];
+    anyhow::ensure!(is_sure(db, &text, has_yes)?, "nothing was changed");
+    Ok(())
+}
+
+/// When the list does not come after a change, the person must know that the change is saved.
+fn after<T>(is_change: bool, list: Result<T>) -> Result<T> {
+    if is_change { list.context("the change is saved, but its list did not come") } else { list }
 }
 
 /// The arguments of `lobster schedule`.
@@ -224,46 +229,44 @@ pub struct ScheduleArgs {
     /// Run this action now. Its planned times stay the same
     #[arg(long, requires = "name")]
     run: bool,
+    /// Do not ask before a change on another computer. It is for scripts
+    #[arg(long)]
+    yes: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 impl ScheduleArgs {
-    pub fn run(self, db: &Database) -> Result<()> {
-        if let Some(name) = self.name {
-            if self.run {
-                let action = name.clone();
-                let writes = db.change(move |writer| {
-                    writer.sign(BY, Some(&format!("schedule {action}")));
-                    writer.try_schedule(&action)
-                })?;
-                term::line(format_args!("{name}: {writes} writes"))?;
-                return Ok(());
-            }
-            anyhow::ensure!(self.remove || self.rule.is_some(), "give a rule, --run or --remove");
-            let rule = self.rule;
-            db.change(move |writer| {
-                writer.sign(BY, None);
-                let mut all = writer.catalog().schedules.clone();
-                let place = all.iter().position(|schedule| schedule.name == name);
-                match (&rule, place) {
-                    (Some(rule), Some(i)) => all[i].rule.clone_from(rule),
-                    (Some(rule), None) => {
-                        all.push(Schedule { name: name.clone(), rule: rule.clone() });
-                    }
-                    (None, Some(i)) => drop(all.remove(i)),
-                    (None, None) => {
-                        let error = format!("there is no scheduled action '{name}'");
-                        return Err(InputError::new(error).into());
-                    }
-                }
-                writer.set_schedules(all)
-            })?;
+    pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
+        let Self { db, name, rule, remove, run, yes, remote } = self;
+        let is_change = name.is_some();
+        anyhow::ensure!(
+            !is_change || run || remove || rule.is_some(),
+            "give a rule, --run or --remove"
+        );
+        check_all(&db, rule.as_deref(), yes)?;
+        let mut target = Target::open(&db, &remote, open)?;
+        if let Some(name) = name.as_ref().filter(|_| run) {
+            let now = target.schedules()?.into_iter().find(|schedule| schedule.name == *name);
+            check_all(&db, now.map(|schedule| schedule.rule).as_deref(), yes)?;
+            let change = json!({ "op": "run_schedule", "name": name });
+            let body = json!({ "changes": [change], "reason": format!("schedule {name}") });
+            let answer = target.save(&body, Form::EXACT)?.map_err(|refusal| refusal.error)?;
+            let answer: Json = serde_json::from_str(&answer)?;
+            let runs = answer["triggers"].as_array().into_iter().flatten();
+            let writes = runs.filter(|run| run["schedule"] == **name);
+            let writes = writes.filter_map(|run| run["writes"].as_u64()).sum::<u64>();
+            term::line(format_args!("{name}: {writes} writes"))?;
+            return Ok(());
         }
-        for state in db.read()?.schedules(Timestamp::now())? {
-            let next = state.next.map_or("never".into(), |next| next.to_string());
-            let Schedule { name, rule } = state.schedule;
+        if is_change {
+            let change = json!({ "op": "set_schedule", "name": name, "rule": rule });
+            target.send(&change, false, Form::EXACT)?;
+        }
+        for Named { name, rule, next, error, .. } in after(is_change, target.schedules())? {
             term::line(format_args!("{name}: {rule}"))?;
-            term::line(format_args!("  next run: {next}"))?;
-            if let Some(error) = state.error {
+            term::line(format_args!("  next run: {}", next.as_deref().unwrap_or("never")))?;
+            if let Some(error) = error {
                 term::line(format_args!("  the last run failed: {error}"))?;
             }
         }
@@ -282,30 +285,35 @@ pub struct RoleArgs {
     /// Remove this role. Its tokens can then do nothing
     #[arg(long, requires = "name")]
     remove: bool,
+    /// Do not ask before a change on another computer. It is for scripts
+    #[arg(long)]
+    yes: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 impl RoleArgs {
-    pub fn run(self, db: &Database) -> Result<()> {
-        if let Some(name) = self.name {
-            anyhow::ensure!(self.remove || self.rule.is_some(), "give a rule, or --remove");
-            let rule = self.rule;
-            db.change(move |writer| {
-                writer.sign(BY, None);
-                let mut all = writer.catalog().roles.clone();
-                let place = all.iter().position(|role| role.name == name);
-                match (&rule, place) {
-                    (Some(rule), Some(i)) => all[i].rule.clone_from(rule),
-                    (Some(rule), None) => all.push(Role { name: name.clone(), rule: rule.clone() }),
-                    (None, Some(i)) => drop(all.remove(i)),
-                    (None, None) => {
-                        let error = format!("there is no role '{name}'");
-                        return Err(InputError::new(error).into());
-                    }
-                }
-                writer.set_roles(all)
-            })?;
+    pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
+        let Self { db, name, rule, remove, yes, remote } = self;
+        let is_change = name.is_some();
+        anyhow::ensure!(!is_change || remove || rule.is_some(), "give a rule, or --remove");
+        let mut target = Target::open(&db, &remote, open)?;
+        if let Some(name) = &name {
+            let now = target.roles()?.into_iter().find(|role| role.name == *name);
+            let now = now.map(|role| role.rule);
+            let shown = |rule: &Option<String>| rule.clone().unwrap_or_else(|| "no role".into());
+            let text = [
+                format!("The role {name} in {}", db.display()),
+                format!("  now: {}", shown(&now)),
+                format!("  new: {}", shown(&rule)),
+            ];
+            if !is_sure(&db, &text, yes)? {
+                bail!("nothing was changed");
+            }
+            let change = json!({ "op": "set_role", "name": name, "rule": rule, "expected": now });
+            target.send(&change, false, Form::EXACT)?;
         }
-        for Role { name, rule } in &db.read()?.catalog().roles {
+        for Named { name, rule, .. } in after(is_change, target.roles())? {
             term::line(format_args!("{name}: {rule}"))?;
         }
         Ok(())

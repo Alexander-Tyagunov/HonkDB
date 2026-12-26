@@ -105,10 +105,13 @@ pub(crate) fn actions(text: &str) -> Result<Vec<Action>> {
 }
 
 /// Returns `true` when an `update` or a `delete` of the text has the condition `true`, so it is for all
-/// records.
+/// records. The text is actions, or the rule of a trigger or a scheduled action.
 pub fn is_for_all(text: &str) -> Result<bool> {
     let is_for_all = |action: &Action| matches!(&action.condition, Some(Ast { kind: ExprKind::Literal(value), .. }) if value.value == Value::Bool(true));
-    Ok(actions(text)?.iter().any(is_for_all))
+    let actions = actions(text)
+        .or_else(|_| rule(text).map(|rule| rule.actions))
+        .or_else(|_| plan(text).map(|plan| plan.actions))?;
+    Ok(actions.iter().any(is_for_all))
 }
 
 impl Parser {

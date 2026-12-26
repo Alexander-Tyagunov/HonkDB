@@ -229,6 +229,13 @@ impl Client {
         })
     }
 
+    /// A member of `/v1/rules`, or null.
+    pub fn rules(&mut self, name: &str) -> Result<Json> {
+        let mut rules: Json = serde_json::from_str(&self.get(Call::Rules, b"")?)
+            .context("the database server did not list the rules")?;
+        Ok(rules[name].take())
+    }
+
     /// Reads the content of a file.
     pub fn file(&mut self, place: &files::Place) -> Result<Bytes> {
         let work = self.upstream.file(place, &self.access.token, &self.memory, &|| true);

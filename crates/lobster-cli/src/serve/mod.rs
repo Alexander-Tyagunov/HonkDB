@@ -22,6 +22,7 @@ mod repeat;
 mod request;
 mod role_check;
 mod route;
+pub mod rules;
 mod schema;
 pub mod socket;
 #[cfg(test)]
