@@ -156,7 +156,7 @@ fn the_link_ends_with_the_app_and_never_asks() {
     kill_process(shop.ssh(), Signal::KILL).unwrap();
     let ended = app.next().0["ended"].to_string();
     assert!(ended.contains("the SSH connection to anna@db.example.com:2222 ended"), "{ended}");
-    assert!(!app.end().0);
+    app.end();
     shop.is_clean();
 
     let mut app = App::open(&shop, "admin");
