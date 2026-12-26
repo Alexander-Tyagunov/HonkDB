@@ -17,6 +17,8 @@ const ANSWER_TIME = 5000;
 const GIVE_UP = 5 * 60 * 1000;
 // A port without a program refuses a connection at once.
 const REFUSED = 1000;
+// A little less than the time of a challenge on the server.
+const CHALLENGE = 25 * 1000;
 // The server ends a session after this time without a request.
 const IDLE = 30 * 60 * 1000;
 // It ends a session after this time in all cases.
@@ -514,8 +516,11 @@ export function resume() {
   return renewal;
 }
 
-async function renew() {
+/** The server takes the answer to a challenge for 30 seconds. After a sleep of the computer between the two
+ * requests, the session can still be good, so the page then asks one more time with a new challenge. */
+async function renew(isAgain = false) {
   const session = current.signal;
+  const start = clocks();
   try {
     const { challenge, session: named } = await readNamed("/api/challenge", {}, "challenge");
     // The key in the storage can be from another person now. A request of this page must not go out again
@@ -550,6 +555,7 @@ async function renew() {
     // The person must know why the session ended when another program changed the cookies.
     const isExpected = error.status === 401 && error.code !== "cookies_changed";
     if (error instanceof Failure && !isExpected) throw error;
+    if (isExpected && !isAgain && !session.aborted && elapsed(start) > CHALLENGE) return renew(true);
     return false;
   }
 }

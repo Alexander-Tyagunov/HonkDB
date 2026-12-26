@@ -66,7 +66,8 @@ export function askFields(schema, collection, done) {
     if (change.auto) {
       lines.push(`Each new record gets the next number in ${change.field}, in the form ${change.auto}. The records that are there keep their texts, `
         + "and the numbers go on after the highest one of this form.",
-      `Nobody can write or change a number, and a record that has one cannot be deleted. Two records cannot have the same ${change.field}.`,
+      `Nobody can write or change ${change.field} any more. Every record that has a text there cannot be deleted, also the records that are there now.`,
+      `Two records cannot have the same ${change.field}.`,
       "This page cannot stop the numbers later. The owner can do that.");
     } else if (change.currency) {
       lines.push(`${change.field} becomes an amount in ${change.currency}. The numbers stay as they are.`);
