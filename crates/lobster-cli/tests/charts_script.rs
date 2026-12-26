@@ -92,6 +92,14 @@ fn the_storage_gets_only_the_pages_of_the_folder() {
     fs::remove_file(copy.0.join("cloud").join(&good)).unwrap();
     assert_eq!(copy.run(), "");
     assert!(copy.there(&good).is_some());
+    copy.settings("false", "rm \"$cloud/$1\"");
+    fs::write(copy.page(&good), empty_live_page(60).unwrap()).unwrap();
+    assert!(copy.run().contains("cannot upload"));
+    assert_eq!(copy.there(&good), None, "the old numbers stay");
+    fs::write(copy.page(&good), page("one")).unwrap();
+    copy.settings("cp \"$1\" \"$cloud/$2\"", "rm \"$cloud/$1\"");
+    assert_eq!(copy.run(), "");
+
     fs::write(copy.page(&good), page("two")).unwrap();
     copy.settings("false", "false");
     assert!(copy.run().contains("cannot upload"));
@@ -125,6 +133,7 @@ fn nothing_else_goes_out_under_the_name_of_a_page() {
         "<p>hello</p>".to_owned(),
         old_policy,
         page("<ScRipt src=//evil.example></ScRipt>"),
+        page("<META http-equiv=\"refresh\" content=\"0;url=https://evil.example\">"),
     ];
     for (sign, text) in ('4'..).zip(wrong) {
         fs::write(copy.page(&name(sign)), text).unwrap();
@@ -135,7 +144,7 @@ fn nothing_else_goes_out_under_the_name_of_a_page() {
     fs::write(copy.page(&good), page("good")).unwrap();
     copy.settings("cp \"$1\" \"$cloud/$2\"", "rm \"$cloud/$1\"");
     let errors = copy.run();
-    for sign in '1'..='7' {
+    for sign in '1'..='8' {
         assert!(errors.contains(&format!("{} is not a page", name(sign))), "{sign}: {errors}");
     }
     let there = fs::read_dir(copy.0.join("cloud")).unwrap();

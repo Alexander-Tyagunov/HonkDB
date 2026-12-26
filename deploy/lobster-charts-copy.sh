@@ -37,13 +37,17 @@ take() {
 <meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" \
 content=\"default-src 'none'; style-src 'sha256-[A-Za-z0-9+/]{43}='\">\
 <meta http-equiv=\"refresh\" content=\"[0-9]{4,7}\">" || return 1
+    # A fifth one could send readers to another address.
+    test "$(grep -oi '<meta' "$page" | wc -l)" -eq 4 || return 1
     ! grep -qi '<script' "$page"
 }
+
+is_empty() { grep -qx '<p>This chart is not available.</p>' "$page"; }
 
 # `lobster charts write` empties a page one hour after its next numbers should have come. A page that
 # is older means that this program does not run.
 is_old() {
-    ! grep -qx '<p>This chart is not available.</p>' "$page" || return 1
+    ! is_empty || return 1
     refresh=$(sed -n '6s/.*content="\([0-9]*\)".*/\1/p' "$page")
     test $(($(date +%s) - $(stat -c %Y "$PAGES/$1"))) -gt $((refresh + 4500))
 }
@@ -77,6 +81,8 @@ while read -r name; do
         mv "$page" "$state/sent/$name"
     else
         fail "cannot upload $name"
+        # No page is better than the old numbers.
+        if is_empty && grep -qxF "$name" "$state/there"; then delete "$name" </dev/null || fail "cannot delete $name"; fi
     fi
 done <"$state/here"
 

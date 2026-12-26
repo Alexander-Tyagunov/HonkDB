@@ -96,13 +96,14 @@ matters.
 
 ## When a page becomes empty
 
-The page then says only "This chart is not available."
+An empty page says only "This chart is not available."
 
 | What happened | When the page is empty |
 | --- | --- |
 | You removed the token, its role got a right to write, or the server refuses it | within about a minute |
 | The server has another certificate | within about a minute |
 | The role lost the collection or a field, or a computed field changed | within about a minute |
+| The role reads fewer records than before | not empty. The numbers change within about a minute, or after one hour at most when many charts are slow |
 | The last day ended | within some seconds. The day ends at midnight UTC |
 | The database server does not answer | after one hour. Until then, the page keeps its last numbers |
 | The page cannot be written, for example because the disk is full | the page is deleted, not empty |
@@ -151,14 +152,28 @@ sudo useradd --system --create-home lobster-charts && sudo useradd --system --cr
 sudo install -d -o lobster-charts -g lobster-charts -m 700 /var/lib/lobster-charts && sudo install -d -o lobster-charts -g lobster-charts -m 755 /srv/lobster-charts
 ```
 
-Run the commands for charts as this user, for example:
+The user `lobster-charts` must own the token and the prepared file, or `lobster charts add` cannot read them. Copy both to
+the machine over SSH, move them like this, and delete your own copies:
+
+```bash
+sudo install -o lobster-charts -g lobster-charts -m 600 chart.token lobster-frame-1767225600.json /home/lobster-charts/ && rm chart.token lobster-frame-1767225600.json
+```
+
+Run the commands for charts as this user, and `lobster charts add` in its home folder:
 
 ```bash
 sudo -u lobster-charts lobster charts list --folder /var/lib/lobster-charts
 ```
 
 Copy [lobster-charts.service](../deploy/lobster-charts.service) to `/etc/systemd/system`. **Write the address of your
-database server into `IPAddressAllow`.** The program can then reach no other address. Then start it:
+database server into `IPAddressAllow`.** The program can then reach no other address. Some systems ignore this rule. To test yours, use this command, which must show an
+error and no page:
+
+```bash
+sudo systemd-run --wait --pipe -p IPAddressDeny=any curl -sS --max-time 5 https://example.com
+```
+
+Then start the program:
 
 ```bash
 sudo systemctl enable --now lobster-charts
@@ -175,7 +190,8 @@ Each program that copies files can do this. Whatever you use, it must do four th
 
 [lobster-charts-copy.sh](../deploy/lobster-charts-copy.sh) does this each minute for each storage that has a command. It also
 refuses a file that does not start like a page of `lobster charts`, and it deletes the copy of a page that is too old because
-`lobster charts write` stopped. Copy it to `/usr/local/bin/lobster-charts-copy` and make it executable. Copy
+`lobster charts write` stopped. When it cannot send an empty page, it deletes the old one. It does not see when somebody else changes a
+page in the storage, so let nobody else write there. Copy it to `/usr/local/bin/lobster-charts-copy` and make it executable. Copy
 [its service](../deploy/lobster-charts-copy.service) and [its timer](../deploy/lobster-charts-copy.timer) to
 `/etc/systemd/system`. Then write `/etc/lobster/charts.conf`, which tells it how to reach the storage. This example is for a
 web server on the same machine, with the folder `/var/www/charts` that belongs to `lobster-copy`:
@@ -198,9 +214,11 @@ sudo systemctl enable --now lobster-charts-copy.timer
 
 LobsterDB has no part in this, so check it yourself. There are three usual ways:
 
-- **Everybody.** A web server or a load balancer shows the pages at a public address. The name of a page has 128 random
+- **Everybody.** A web server or a load balancer shows the pages at a public address. Nobody may get a list of the pages, or
+  a reader of one chart finds all others. So switch the list of a folder off, and give a load balancer only the right to read a file, and not to
+  list the storage. Open the address without the name of a page: it must show an error. The name of a page has 128 random
   bits, but do not use it as a secret: it is in the code of each website that shows the page.
-- **A private network.** The same, at an address that only your network reaches.
+- **A private network.** The same, also without a list, at an address that only your network reaches.
 - **People who sign in to your app.** The server of your app reads the page from a storage that only it can read, and sends
   it to the reader:
   - Check for each request that this person may see this chart. It is not enough that somebody is signed in.

@@ -109,10 +109,11 @@ This shows the private address of the database:
 gcloud compute instances describe lobster --zone=$ZONE --format='value(networkInterfaces[0].networkIP)'
 ```
 
-Copy the program `lobster` for Linux and the files of `deploy`:
+Copy the program `lobster` for Linux, the files of `deploy`, and the prepared file and the token of each chart. For the last two, see
+[Keep it running](charts.md#keep-it-running). The command copies them to your own folder on the machine:
 
 ```bash
-gcloud compute scp --recurse lobster deploy lobster-charts:~ --zone=$ZONE --tunnel-through-iap
+gcloud compute scp --recurse lobster deploy lobster-frame-1767225600.json chart.token lobster-charts:~ --zone=$ZONE --tunnel-through-iap
 ```
 
 On the second machine, do [Keep it running](charts.md#keep-it-running) and [Copy the pages](charts.md#copy-the-pages). Save the certificate as
@@ -151,11 +152,15 @@ gcloud compute backend-buckets create lobster-charts --gcs-bucket-name=$CHARTS -
   --custom-response-header='Strict-Transport-Security: max-age=31536000'
 ```
 
-Google now makes an identity for all load balancers of the project. It can read this bucket. **Do not give it another bucket**
-([private buckets](https://docs.cloud.google.com/load-balancing/docs/https/ext-load-balancer-backend-buckets)):
+Google now makes an identity for all load balancers of the project. Give it only the right to read a page whose name it knows, and
+**give it no other bucket**. Google's page about
+[private buckets](https://docs.cloud.google.com/load-balancing/docs/https/ext-load-balancer-backend-buckets) uses the role
+`storage.objectViewer`. This guide does not, because that role can also list the bucket
+([roles](https://docs.cloud.google.com/storage/docs/access-control/iam-roles)). Then a reader of one chart could find the names of all
+others. Nobody has tried the smaller role with a load balancer yet, so do the checks of step 6:
 
 ```bash
-gcloud storage buckets add-iam-policy-binding gs://$CHARTS --member=serviceAccount:service-$NUMBER@https-lb.iam.gserviceaccount.com --role=roles/storage.objectViewer
+gcloud storage buckets add-iam-policy-binding gs://$CHARTS --member=serviceAccount:service-$NUMBER@https-lb.iam.gserviceaccount.com --role=roles/storage.legacyObjectReader
 ```
 
 Make the address, and let the name in DNS point to it:
@@ -191,9 +196,10 @@ The certificate can need an hour after the change in DNS.
 ## 6. Check it
 
 - `gcloud storage buckets get-iam-policy gs://$CHARTS` must show only three members: the owners of the project
-  (`projectOwner`), `lobster-charts` with `objectUser`, and `https-lb` with `objectViewer`. An owner, an editor or a viewer can also
+  (`projectOwner`), `lobster-charts` with `objectUser`, and `https-lb` with `legacyObjectReader`. An owner, an editor or a viewer can also
   have a right to all buckets of the project or the organization. Look at these too.
 - `curl -sI https://$NAME/THE-PAGE.html` must show the four lines of step 5.
+- `curl -s https://$NAME/` must show an error, and no name of a page.
 - `curl -s -o /dev/null -w '%{http_code}\n' https://storage.googleapis.com/$CHARTS/THE-PAGE.html` must show 403. The bucket itself is open
   to nobody.
 - From your own computer, `curl --max-time 5 https://PUBLIC-ADDRESS-OF-THE-DATABASE:7600/readyz` must get no answer.
@@ -219,7 +225,8 @@ gcloud compute forwarding-rules delete lobster-charts --global
 
 ## Show them in your app instead
 
-Leave out step 5. Give the identity of your app the role `roles/storage.objectViewer` for this bucket, and to nobody else. The
+Leave out step 5. Give the identity of your app the role `roles/storage.legacyObjectReader` for this bucket, and to nobody else. It can
+read a file whose name it knows, and that is enough, because your app has a fixed list. The
 address of the app then needs the rules for [people who sign in](charts.md#decide-who-can-open-a-page). Do not put this address
 behind Cloud CDN with `FORCE_CACHE_ALL`, because this mode ignores `private` and `no-store`
 ([cache modes](https://docs.cloud.google.com/cdn/docs/caching)).
