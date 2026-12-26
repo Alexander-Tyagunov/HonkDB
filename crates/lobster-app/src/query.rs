@@ -63,6 +63,12 @@ struct Problem {
     input: Option<Box<InputError>>,
 }
 
+impl From<&'static str> for Problem {
+    fn from(message: &'static str) -> Self {
+        Self { message: message.to_owned(), input: None }
+    }
+}
+
 impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         match error {

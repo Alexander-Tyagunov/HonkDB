@@ -7,7 +7,7 @@ use lobster_core::{Catalog, Database};
 use crate::app::Action;
 use crate::history::BY;
 use crate::schema::{Answer, type_name};
-use crate::task::{Task, finished};
+use crate::task::{CHANGE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, dialog, problem};
 
@@ -102,7 +102,7 @@ impl Indexes {
         };
         let task =
             Task::start(ui.ctx(), move || work().map_err(|e: lobster_core::Error| e.to_string()));
-        self.running = Some((field.to_owned(), task));
+        self.running = Some((field.to_owned(), task.on_fault(CHANGE_FAULT)));
     }
 
     fn finish(&mut self) -> Option<Answer> {

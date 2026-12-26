@@ -36,6 +36,7 @@ use crate::workspace::View;
 mod add_field;
 mod delete_history;
 mod edits;
+mod faults;
 #[cfg(unix)]
 mod panel;
 mod rename;

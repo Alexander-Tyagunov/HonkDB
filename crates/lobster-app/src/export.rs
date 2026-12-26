@@ -15,7 +15,7 @@ use lobster_import::{Export, FileKind, Source, cell_text};
 use crate::app::Action;
 use crate::grid::{Grid, plain, with_separators};
 use crate::steps::StepList;
-use crate::task::{Task, finished};
+use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, dialog, problem, tabs};
 
@@ -236,7 +236,7 @@ impl ExportView {
             })
         };
         self.error = None;
-        self.run = Some(Run { task: Some(task), done, stop, name });
+        self.run = Some(Run { task: Some(task.on_fault(FILE_FAULT)), done, stop, name });
     }
 }
 

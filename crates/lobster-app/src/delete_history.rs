@@ -2,12 +2,12 @@
 
 use eframe::egui::{Key, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{AFTER_PURGE, Database, Result};
+use lobster_core::{AFTER_PURGE, Database};
 
 use crate::app::Action;
 use crate::history::BY;
 use crate::schema::Answer;
-use crate::task::{Task, finished};
+use crate::task::{CHANGE_FAULT, Task, finished};
 use crate::theme::title;
 use crate::ui::{Look, button, dialog, problem};
 
@@ -16,7 +16,7 @@ const YES: &str = "I know that nobody can undo this";
 #[derive(Default)]
 pub struct DeleteHistory {
     is_sure: bool,
-    running: Option<Task<Result<()>>>,
+    running: Option<Task<Result<(), String>>>,
     error: Option<String>,
 }
 
@@ -32,7 +32,7 @@ impl DeleteHistory {
                 let message = format!("Deleted the complete history. {AFTER_PURGE}");
                 return Answer::Created(vec![Action::Purged(message)]);
             }
-            Some(Err(error)) => self.error = Some(error.to_string()),
+            Some(Err(error)) => self.error = Some(error),
             None => {}
         }
         let mut answer = Answer::Open;
@@ -89,11 +89,13 @@ impl DeleteHistory {
     fn start(&mut self, ui: &Ui, db: &Database) {
         let db = db.clone();
         self.error = None;
-        self.running = Some(Task::start(ui.ctx(), move || {
-            db.change_alone(|writer| {
+        let task = Task::start(ui.ctx(), move || {
+            let result = db.change_alone(|writer| {
                 writer.sign(BY, None);
                 writer.set_history(None)
-            })
-        }));
+            });
+            result.map_err(|e| e.to_string())
+        });
+        self.running = Some(task.on_fault(CHANGE_FAULT));
     }
 }
