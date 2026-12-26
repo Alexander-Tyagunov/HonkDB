@@ -69,6 +69,8 @@ New in the commands:
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
+- `lobster web` lets people use a database of `lobster serve` in a browser on the same computer. `lobster web-account` adds, shows and removes these
+  people. Both commands are new.
 - A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
 - When two people change the file of a record at the same moment, only one change is saved, and the other person gets a message.
   The deletion of a record also stops when one of its files is another one now.
