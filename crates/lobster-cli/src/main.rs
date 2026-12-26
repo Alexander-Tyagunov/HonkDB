@@ -124,7 +124,7 @@ enum Command {
         #[arg(long)]
         remove: bool,
     },
-    /// Run one query and print JSON
+    /// Run one query in LobsterQuery and print JSON
     Query {
         /// The file, or <ssh://HOST> for a server on another computer
         db: PathBuf,

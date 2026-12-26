@@ -40,7 +40,7 @@ The app shows the number of rows after each stage. Click a stage to see its rows
 
 ![A query and its stages](docs/screenshots/query.png)
 
-The full language is in [docs/lobsterquery.md](docs/lobsterquery.md).
+The language is LobsterQuery. All of it is in [docs/lobsterquery.md](docs/lobsterquery.md).
 
 ## Import and analyze
 

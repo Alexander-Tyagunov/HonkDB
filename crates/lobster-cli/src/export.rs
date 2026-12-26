@@ -15,7 +15,7 @@ use crate::term;
 pub struct Args {
     /// The file, or <ssh://HOST> for a server on another computer
     pub db: PathBuf,
-    /// The name of a collection, or a query such as 'orders | where status = "paid"'
+    /// The name of a collection, or a query in LobsterQuery such as 'orders | where status = "paid"'
     query: String,
     /// Write to this file, which must not exist, and not to the standard output
     #[arg(short, long)]

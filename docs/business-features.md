@@ -206,7 +206,7 @@ orders as of "2026-12-01" | agg sum(total)
 
 ## Triggers (S), done
 
-The language is in [lobsterquery.md](lobsterquery.md#triggers).
+They are written in [LobsterQuery](lobsterquery.md#triggers).
 
 ```
 on update when status = "paid" and old.status != "paid"
@@ -225,7 +225,7 @@ do insert payments { order: id, amount: total, at: now() }
 
 ## Scheduled actions (S), done
 
-The language is in [lobsterquery.md](lobsterquery.md#scheduled-actions).
+They are written in [LobsterQuery](lobsterquery.md#scheduled-actions).
 
 ```
 every day at 09:00 "Europe/Berlin"

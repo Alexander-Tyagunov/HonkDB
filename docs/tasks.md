@@ -30,7 +30,7 @@ The three products that sold most:
 lobster query shop.lobster 'items | group product.name | agg sold = sum(quantity) | sort -sold | take 3'
 ```
 
-[LobsterQuery](lobsterquery.md) explains the language.
+These queries are in [LobsterQuery](lobsterquery.md), the query language of LobsterDB.
 
 ## Find records without a partner
 

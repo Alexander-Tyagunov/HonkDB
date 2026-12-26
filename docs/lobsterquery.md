@@ -1,5 +1,8 @@
 # LobsterQuery v0
 
+LobsterQuery is the query language of LobsterDB. The same query means the same in the command, in the web app and the desktop
+app, on the server, over `ssh://`, for an agent and in each SDK. [Only the limits are different](#where-you-can-use-it).
+
 A query starts with a collection. Each `|` sends the rows to the next stage. You read it
 from left to right, and that is also the order in which it runs. [The reference](query-reference.md) has each stage,
 operator, function, type and limit.
@@ -231,6 +234,26 @@ An error gives a code for programs, a message, often a hint, and the position:
 ```json
 {"error":{"code":"unknown_name","message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
 ```
+
+## Where you can use it
+
+A test runs the same queries on each of these paths. They give the same rows, and an error with the same code, hint and place.
+
+| Path | Rows without a limit of your own | The most rows |
+| --- | --- | --- |
+| `lobster query` with a file, `lobster export` | all | all |
+| `lobster query ssh://HOST` | 100,000 | 100,000 |
+| `lobster shell` | 100 | 100 |
+| `POST /v1/query` of the server, and each SDK | 1,000 | 100,000 |
+| the tool `query` of an agent | 100 | 1,000 |
+| **Ask a query** in the web app | 10,000 | 10,000 |
+| **Ask a query** in the desktop app | 100,000 | 100,000 |
+
+`truncated` in the result, or a line below the table, says that there are more rows. For all rows, use `lobster export`.
+
+- Only the message of an error can be different. The server does not repeat a value of the query, because programs write errors to a log. With
+  a file and for an agent, the message names the value: `'2026-02-30' is not a valid date`.
+- The web app and the desktop app have no field for [parameters](#parameters) and use the time zone of the database.
 
 ## Computed fields
 

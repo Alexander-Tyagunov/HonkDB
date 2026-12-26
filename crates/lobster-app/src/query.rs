@@ -397,7 +397,7 @@ impl QueryView {
 
     fn show_examples(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
         ui.add_space(18.0);
-        ui.label("Start with a collection. Each | sends the rows to the next stage. For example:");
+        ui.label("A query in LobsterQuery starts with a collection. Each | sends the rows to the next stage. For example:");
         for collection in snapshot.catalog().collections.iter().take(4) {
             for query in examples(collection) {
                 if ui.link(RichText::new(&query).monospace()).clicked() {

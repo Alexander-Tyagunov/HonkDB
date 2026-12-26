@@ -12,7 +12,7 @@ use crate::{describe, table, term};
 
 pub const MAX_ROWS: usize = 100;
 const HELP: &str = "\
-Write a query, for example:  orders | where total > 100 | sort -total | take 10
+Write a query in LobsterQuery, for example:  orders | where total > 100 | sort -total | take 10
 Stages: where  select  sort  take  skip  group ... | agg ...
 .schema  show the collections    .help  show this text    .quit  leave";
 

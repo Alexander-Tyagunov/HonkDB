@@ -1,6 +1,6 @@
 # LobsterQuery reference
 
-Each stage, operator, function, type and limit of the language. For the first steps, read
+Each stage, operator, function, type and limit of LobsterQuery. For the first steps, read
 [LobsterQuery](lobsterquery.md). The examples use the shop that `lobster demo shop.lobster` makes. A test runs
 each query that has its own block. We checked the short examples in the tables by hand.
 
