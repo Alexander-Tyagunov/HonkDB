@@ -17,6 +17,8 @@ const ANSWER_TIME = 5000;
 const GIVE_UP = 5 * 60 * 1000;
 // A port without a program refuses a connection at once.
 const REFUSED = 1000;
+// A little less than the time of a challenge on the server.
+const CHALLENGE = 25 * 1000;
 // The server ends a session after this time without a request.
 const IDLE = 30 * 60 * 1000;
 // It ends a session after this time in all cases.
@@ -205,6 +207,27 @@ async function readNamed(path, body, name, signal, session = current.signal) {
   }
   if (!isValue(answer?.[name]) || !isValue(answer.session)) throw lose(false);
   return answer;
+}
+
+/**
+ * Reads a file of the program that is the same for everybody. `hash` is its SHA-256, in a script that came with
+ * the page. Another program on the port gets no cookie and no proof, and nothing of its answer reaches a screen.
+ */
+export async function readFile(path, hash) {
+  if (isLost) throw new Failure(0);
+  const asked = clocks();
+  let answer;
+  try {
+    answer = await fetch(path, { cache: "no-store", redirect: "manual", credentials: "omit" });
+  } catch {
+    throw lose(elapsed(asked) < REFUSED);
+  }
+  if ([429, 503].includes(answer.status)) {
+    throw new Failure(answer.status, { error: { message: "The server is busy. Try again in a moment." } });
+  }
+  const content = answer.ok ? await answer.arrayBuffer().catch(() => null) : null;
+  if (!content || hex(await crypto.subtle.digest("SHA-256", content)) !== hash) throw lose(false);
+  return new TextDecoder().decode(content);
 }
 
 /** Sends a request of a person who is signed in. Returns the answer: "json", "text" or "blob". */
@@ -514,8 +537,11 @@ export function resume() {
   return renewal;
 }
 
-async function renew() {
+/** The server takes the answer to a challenge for 30 seconds. After a sleep of the computer between the two
+ * requests, the session can still be good, so the page then asks one more time with a new challenge. */
+async function renew(isAgain = false) {
   const session = current.signal;
+  const start = clocks();
   try {
     const { challenge, session: named } = await readNamed("/api/challenge", {}, "challenge");
     // The key in the storage can be from another person now. A request of this page must not go out again
@@ -550,6 +576,7 @@ async function renew() {
     // The person must know why the session ended when another program changed the cookies.
     const isExpected = error.status === 401 && error.code !== "cookies_changed";
     if (error instanceof Failure && !isExpected) throw error;
+    if (isExpected && !isAgain && !session.aborted && elapsed(start) > CHALLENGE) return renew(true);
     return false;
   }
 }

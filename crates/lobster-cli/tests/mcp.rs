@@ -670,6 +670,16 @@ fn it_opens_no_port() {
 }
 
 #[test]
+fn a_citation_can_be_a_link() {
+    let flags = ["--web-address", "https://localhost:7700"];
+    let mut client = Client::start(new_dir("cite"), &flags);
+    let section = client.json("docs", &json!({ "read": "limits" }));
+    let cite = section["cite"].as_str().unwrap();
+    assert!(cite.contains("](https://localhost:7700/#help/limits), LobsterDB "), "{cite}");
+    client.stop();
+}
+
+#[test]
 fn it_quotes_its_documents() {
     let mut client = Client::start(new_dir("docs"), &[]);
     let found = client.json("docs", &json!({ "search": "largest file in a record" }));

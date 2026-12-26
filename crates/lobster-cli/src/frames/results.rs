@@ -28,13 +28,15 @@ use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 
 use super::clock::{Clock, Moment};
 use super::definition::{Definition, Folder, Id};
-use super::drawn::{Drawn, Finished};
+use super::drawn::{Drawn, Finished, Wanted};
 use super::pause::{Cost, Pause};
 use super::reader::{Reader, Rights, Told};
 use super::trouble::{Costly, Trouble};
 use crate::log;
 use crate::web::builds::{Builds, Reading};
+use crate::web::identity::Server;
 use crate::web::memory::Memory;
+use crate::web::plot_data::Viewer;
 
 /// The time between two checks of a token.
 const CHECK: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 30_000 });
@@ -290,8 +292,9 @@ impl Results {
         let reader = self.reader(id, definition)?;
         let told = check(&reader, definition).await?;
         let Definition { title, shows, kept, is_rounded, .. } = definition;
-        let (finished, _, checked) =
-            Finished::read(&reader, &told, title, shows, Some(kept), *is_rounded).await?;
+        let (is_rounded, viewer) = (*is_rounded, Viewer::Others);
+        let wanted = Wanted { title, shows, kept: Some(kept), is_rounded, viewer };
+        let (finished, _, checked) = Finished::read(&reader, &told, &wanted).await?;
         // The memory for the work stays taken until it ends.
         let work = move |_held| finished.store();
         let drawn = reader.place().await?.work(work).await;
@@ -307,7 +310,8 @@ impl Results {
         let may_go = Box::new(move || is_version(&folder, &own, version));
         let reading = Reading::new(&self.builds, &self.memory);
         let clock = Arc::clone(&self.clock);
-        Reader::new(&definition.socket, token, reading, may_go, clock).map_err(Trouble::Refused)
+        let server = Server::socket(definition.socket.clone()).map_err(Trouble::Refused)?;
+        Ok(Reader::new(server, token, reading, may_go, clock))
     }
 
     fn is_current(&self, id: &Id, definition: &Definition) -> bool {

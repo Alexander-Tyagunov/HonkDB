@@ -2,6 +2,8 @@
 
 mod backup;
 mod changes;
+#[cfg(unix)]
+mod charts;
 mod describe;
 #[cfg(test)]
 mod documents;
@@ -125,6 +127,7 @@ enum Command {
         access: owner::AccessArgs,
     },
     Pattern(pattern::Args),
+    Docs(mcp::docs::Args),
     /// Show the time zone of the database, or set it, for example Europe/Berlin
     Zone {
         db: PathBuf,
@@ -177,6 +180,10 @@ enum Command {
         /// Let the agent add, change and delete records
         #[arg(long)]
         allow_writes: bool,
+        /// The address of the web app, for example <https://localhost:7700>. A citation from the documents
+        /// is then a link that opens the section there. It needs `lobster web` with --tls-cert
+        #[arg(long, value_name = "ADDRESS")]
+        web_address: Option<mcp::docs::WebAddress>,
         #[command(flatten)]
         access: owner::AccessArgs,
     },
@@ -211,6 +218,16 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         words: Vec<String>,
     },
+    /// Keep charts up to date as finished web pages in a folder, for another computer or a cloud
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Charts(charts::Command),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Charts {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
@@ -231,6 +248,7 @@ fn main() -> ExitCode {
             | Command::WebAccount(_)
             | Command::WebFile { .. }
             | Command::Frames { .. }
+            | Command::Charts { .. }
     );
     let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
     match loaded.and_then(|()| run(command)) {
@@ -278,6 +296,11 @@ fn run(command: Command) -> Result<ExitCode> {
             return print_query(&view, &query, &options);
         }
         Command::Pattern(args) => return pattern::run(args),
+        Command::Docs(args) => {
+            for line in args.run()?.lines() {
+                term::line(format_args!("{line}"))?;
+            }
+        }
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::Trigger(command) => {
             let db = open(&command.db)?;
@@ -303,8 +326,8 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Purge { db, collection, id } => owner::purge(&open(&db)?, &collection, id)?,
         Command::File(command) => command.run(open)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
-        Command::Mcp { db, allow_writes, access } => {
-            mcp::run(open(&db)?, db, allow_writes, access.access())?;
+        Command::Mcp { db, allow_writes, web_address, access } => {
+            mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;
         }
         Command::Serve(args) => {
             serve::run(args, open_with_cache)?;
@@ -321,6 +344,10 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Frames(command) => frames::run(command)?,
         #[cfg(not(unix))]
         Command::Frames { .. } => anyhow::bail!("lobster frames works only on macOS and Linux"),
+        #[cfg(unix)]
+        Command::Charts(command) => charts::run(command)?,
+        #[cfg(not(unix))]
+        Command::Charts { .. } => anyhow::bail!("lobster charts works only on macOS and Linux"),
         Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)

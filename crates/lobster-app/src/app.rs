@@ -10,7 +10,7 @@ use crate::panel::{Closed, Panel, Programs};
 use crate::share::{self, Picture};
 use crate::shot;
 use crate::start::Start;
-use crate::task::{Task, finished};
+use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{palette, shadow};
 use crate::workspace::Workspace;
 
@@ -141,6 +141,7 @@ impl App {
                         Action::Purged(message) => {
                             let until = ui.input(|i| i.time) + WARNING_TIME;
                             self.notice = Some((message, until));
+                            workspace.query.forget();
                             workspace.reload();
                         }
                         other => workspace.go(ui.ctx(), other),
@@ -167,10 +168,13 @@ impl App {
     /// Writes the picture of a chart when the window gives it.
     fn save_picture(&mut self, ui: &Ui) {
         if let Some(taken) = shot::poll(ui.ctx()) {
-            self.saving = Some(Task::start(ui.ctx(), move || {
-                let taken = taken?;
-                share::write(&taken.path, &taken.png()?)
-            }));
+            self.saving = Some(
+                Task::start(ui.ctx(), move || {
+                    let taken = taken?;
+                    share::write(&taken.path, &taken.png()?)
+                })
+                .on_fault(FILE_FAULT),
+            );
         }
         if let Some(result) = finished(&mut self.saving) {
             let message = result.unwrap_or_else(|error| error);

@@ -11,21 +11,22 @@
 //! 4. The [`page`] draws the [`results`], asks again, and clears itself when the frame stops.
 
 mod api;
-mod clock;
-mod commands;
+pub(crate) mod clock;
+pub(crate) mod commands;
 mod definition;
 mod door;
-mod drawn;
-mod kept;
+pub(crate) mod drawn;
+pub(crate) mod kept;
 mod page;
 mod passes;
-mod pause;
-mod prepared;
-mod reader;
-mod results;
+pub(crate) mod pause;
+pub(crate) mod prepared;
+pub(crate) mod reader;
+pub(crate) mod results;
+pub(crate) mod store;
 #[cfg(test)]
 mod tests;
-mod trouble;
+pub(crate) mod trouble;
 mod watch;
 mod website;
 
@@ -51,7 +52,7 @@ use definition::Folder;
 /// The time between two looks at old passes, old results and stopped frames.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 /// For the requests and answers that are in the memory at one time.
-const MEMORY: usize = 1 << 30;
+pub(crate) const MEMORY: usize = 1 << 30;
 
 #[derive(clap::Args)]
 pub struct Place {
@@ -73,7 +74,7 @@ impl Place {
     }
 }
 
-fn home() -> Result<PathBuf> {
+pub(crate) fn home() -> Result<PathBuf> {
     std::env::home_dir().context("there is no home folder. Use --folder")
 }
 

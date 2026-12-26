@@ -17,6 +17,23 @@ New in the command and the server:
 
 - `lobster pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
   The address of the server is a draft.
+- `lobster charts` keeps charts up to date as finished web pages in a folder, see [charts](docs/charts.md). You copy the pages to a website or a
+  cloud and decide there who can open them, and the database can stay in a private network. A page shows only groups of at least 5 records, and a
+  new name of a group only after you confirmed it.
+- `lobster docs` prints the documents of this version, or one section of them, and searches in them.
+- The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`
+  for the other sections of a page.
+- `--web-address` of `lobster mcp` and `lobster serve` turns these citations into links that open the section in the web app.
+
+New installers, see [Install](docs/install.md):
+
+- A disk image for a Mac with an Apple processor has the app and the command. A Debian package installs the server as a service on Ubuntu and
+  Debian. There is no public download yet: `scripts/release.sh build` makes both files.
+
+New in the web app:
+
+- **Help** shows the documents without the internet. It searches, opens the section that an agent cites, and runs an example on your data.
+  A message about a wrong query has a link to the common mistakes.
 
 Changed:
 
@@ -116,6 +133,7 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - The window for choices and currencies can also start automatic numbers in a text field that exists.
 - **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 - An account that can only read does not get **Import a file**.
+- A computer that sleeps while a page renews its session does not have to sign in again.
 - `lobster panel DB` opens a database in the browser with one command, see [the guide](docs/web.md#open-a-database-with-one-command).
 
 New in the desktop app:
@@ -131,6 +149,11 @@ New in the desktop app:
 - **Open admin panel** opens the web app for the database, and signs you in. The database is closed in the desktop app until you select **Stop**.
   An encrypted database cannot do this yet.
 - **Rename** gives a collection or a field another name. Before it saves, it shows the links and the saved rules that get the name.
+- **Delete the history** on the page **History** removes all earlier values and stops the history. It asks for a yes before, because nobody can undo
+  this. Then follow [After a purge or a deleted history](docs/after-purge.md).
+- After **Delete for ever** or **Delete the history**, the result on **Ask a query** goes away, because it can show removed values. The text of the query stays.
+- When an internal fault stops an import, an export, a query or the work of a dialog, the app says so. Before, it waited for ever. After a change, it
+  says that nobody knows if the change was saved, and what to do.
 - **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 
 New for agents, see [pictures](docs/mcp.md#pictures):

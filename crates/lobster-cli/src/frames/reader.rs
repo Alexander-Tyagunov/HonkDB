@@ -5,7 +5,6 @@
 //! uses [`Upstream`].
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
@@ -82,14 +81,13 @@ pub struct Reader {
 impl Reader {
     /// `may_go` runs directly before each request. When it returns `false`, nothing goes out.
     pub fn new(
-        socket: &Path,
+        server: Server,
         token: ServerToken,
         reading: Reading,
         may_go: MayGo,
         clock: Arc<Clock>,
-    ) -> Result<Self> {
-        let to = Upstream::new(Server::socket(socket.to_owned())?);
-        Ok(Self { to, token, reading, may_go, clock })
+    ) -> Self {
+        Self { to: Upstream::new(server), token, reading, may_go, clock }
     }
 
     pub fn now(&self) -> Moment {

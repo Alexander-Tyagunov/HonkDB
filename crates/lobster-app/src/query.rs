@@ -63,6 +63,12 @@ struct Problem {
     input: Option<Box<InputError>>,
 }
 
+impl From<&'static str> for Problem {
+    fn from(message: &'static str) -> Self {
+        Self { message: message.to_owned(), input: None }
+    }
+}
+
 impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         match error {
@@ -96,6 +102,12 @@ impl QueryView {
         if let Some(plot) = &mut self.plot {
             plot.reload();
         }
+    }
+
+    /// Removes the rows, the plot and the numbers after a purge, because they can have values that must
+    /// go away. A query that still runs loses its answer. The text stays.
+    pub fn forget(&mut self) {
+        *self = Self { text: std::mem::take(&mut self.text), ..Self::default() };
     }
 
     fn start(&mut self, ctx: &Context, db: &Database) {

@@ -18,7 +18,7 @@ use lobster_plot::{
 
 use crate::export::save_as;
 use crate::frame::FrameForm;
-use crate::task::{Task, finished};
+use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, caption, dialog, problem, tabs};
 use crate::{paint, shot, zones};
@@ -287,7 +287,7 @@ impl ShareView {
     pub fn save(&mut self, ctx: &Context, path: PathBuf) -> Outcome {
         self.error = None;
         let (picture, file, numbers) = (Arc::clone(&self.picture), self.file, self.numbers);
-        self.saving = Some(match file {
+        let task = match file {
             FileType::Png => {
                 shot::start(ctx, picture.id, path);
                 return Outcome::Closed;
@@ -303,7 +303,8 @@ impl ShareView {
             }),
             // Its form has a button of its own, which writes the file.
             FileType::Frame => return Outcome::Open,
-        });
+        };
+        self.saving = Some(task.on_fault(FILE_FAULT));
         Outcome::Open
     }
 }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the pages of LobsterDB charts each minute
+
+[Timer]
+OnBootSec=1min
+# This time starts at the end of a run.
+OnUnitInactiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
