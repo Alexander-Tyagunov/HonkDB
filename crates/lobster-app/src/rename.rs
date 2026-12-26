@@ -71,7 +71,8 @@ impl Rename {
         }
         let is_idle = !self.steps.is_running();
         let schema = snapshot.catalog().collection(&self.plan.collection);
-        if schema.is_err() && is_idle {
+        // After a fault, the new name can be there already. The person must still read what happened.
+        if schema.is_err() && is_idle && self.steps.error.is_none() {
             return Answer::Cancelled;
         }
         let mut answer = Answer::Open;

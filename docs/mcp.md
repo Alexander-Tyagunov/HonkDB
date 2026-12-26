@@ -52,9 +52,9 @@ Give an agent the smallest right that is sufficient:
 | Tool | Arguments | Answer |
 |---|---|---|
 | `describe` | `collection` | collections, fields, links, rules and counts as text. A schema of more than 40,000 bytes comes as a list of names. Then ask for one collection |
-| `query` | `query`, `params`, `max_rows`, `zone`, `text_from` | rows as JSON, see [below](#the-answer-of-a-query) |
+| `query` | `query`, `params`, `max_rows`, `zone`, `text_from`, `cite` | rows as JSON, see [below](#the-answer-of-a-query), and [citations](#cite-a-record-or-a-query) with `cite` |
 | `read_file` | `collection`, `id`, `field`, `from` | a file of a record, of at most 256 KiB, as text or base64. A long one comes in parts: `next` is the `from` of the next part, or null. A picture comes [as an image](#pictures) |
-| `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source` |
+| `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source`. `cite` is the text to write after a statement from it, see [Citations](agent-docs.md#citations). For a page, `more` has the addresses of its other sections |
 | `recall` | `text`, `topic`, `about`, `space`, `pinned`, `from_others`, `limit`, `max_bytes` | notes of the [memory](#memory) |
 | `remember` | `topic` and `text`; `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `replaces`, `reason` | the id and the version of the note, and notes with a similar topic |
 | `forget` | `id` and `version`; `reason` | the note is deleted. The history keeps it |
@@ -157,6 +157,43 @@ A text without a type is a `string`, also when it has only digits. The server th
   database does not get them, because they depend on hidden records.
 - A character that nobody can see, or that changes the direction of the text, is written as `\u200b`. The stored value does
   not change. A query does not know this form, so filter by `id`.
+
+## Cite a record or a query
+
+"Order 17 is still open, 120.00 euros." With a citation after it, a person can open order 17 and check the sentence. An agent asks for citations with
+`"cite": true` in `query`. The answer then has `cite`:
+
+| Answer | `cite` |
+|---|---|
+| At most 20 records, with `id` in the result | a list with one text for each row, in the same order |
+| Groups, totals, earlier data, more rows, or no `id` | one text with the query, its `params` and the time. `cite_help` says why |
+
+```text
+[orders 17](#record/orders/17?fields=status,total&at=2026-12-26T05:20:11.123Z)
+```
+
+- Write the text after the statement as it is. Do not change it, and do not make one without the tool.
+- The citation of a record has the collection, the id, the names of the fields and the time, and **never a value**. For a client that can read the
+  history, it also has the number of the last change. A very long list of fields is left out, and the citation is then about the complete record.
+- `not_cited` names the columns that are not a field of this record: a calculation, or a field over a link such as `customer.name`. For the second one, ask
+  for the customer itself.
+- The citation of a query is a block of text and never a link, because a query can have values in it.
+- When the citation does not fit in the answer, only `cite_help` is there.
+
+What the person does with it:
+
+| Citation | How it opens |
+|---|---|
+| A record | Paste it into **Go to** or the search of **Help**, in the web app or the desktop app. With `--web-address`, it is a link, and a click opens it in the web app, see [Citations](agent-docs.md#citations) |
+| A query | Paste it into **Ask a query**. Only the query goes into the editor, and nothing runs. In the desktop app, **Go to** takes it too. Look at it, and then select **Run query**. The names with a `$` need their values from the `params` |
+
+Both apps mark the cited fields. For an account that can read the history, they say if they changed since then. A link to another record is compared
+by its id, not by the name of the record. When the time and the number of the change in a citation do not fit together, or the time is still to come,
+the apps say that they do not know it.
+
+**A citation gives no access and proves nothing.** The person signs in and sees only what this account can see. An agent can cite the wrong record, and a text in
+a record can ask it to do so. Compare the statement with the record. With `--web-address`, the chat and the company behind it get the names of the
+collection and the fields, and the id. Without this option they get them too when the agent writes the citation, but nothing opens with a click.
 
 ## Pictures
 

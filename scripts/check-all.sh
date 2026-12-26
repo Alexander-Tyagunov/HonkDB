@@ -31,6 +31,7 @@ esac
 code() {
     scripts/docs.py check
     python3 scripts/test_docs.py
+    python3 scripts/test_site_docs.py
     cargo fmt --all --check
     cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --workspace --all-targets --locked -- -D warnings

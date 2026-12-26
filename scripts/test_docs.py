@@ -71,6 +71,8 @@ UNSAFE = [
     (PLAIN, "curl http://frames.localhost.example.com:7710"),
     (PLAIN, "curl http://frames.localhost:77100"),
     (NAME, "curl https://localhost:3000"),
+    (NAME, "curl https://localhost:77001"),
+    (NAME, "curl http://localhost:7700"),
     (NAME, "curl http://localhost:7600"),
     (PROXY, "curl http://127.0.0.1:7600/v1/describe"),
     (PROXY, "curl --noproxy db.example.com http://127.0.0.1:7600/v1/describe"),
@@ -116,6 +118,7 @@ SAFE = [
     "Use `http://` only for this computer.",
     'export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"',
     "| `a \\| b` | text |",
+    "lobster mcp shop.lobster --web-address https://localhost:7700",
     "Open http://frames.localhost:7710/frame/ID or http://localhost:3000 on this computer.",
 ]
 

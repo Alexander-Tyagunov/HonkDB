@@ -38,6 +38,7 @@ use crate::files::{self, disposition};
 use crate::history;
 use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
+use crate::mcp::docs::WebAddress;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
 use crate::{describe, log, mcp, notes, owner, pattern};
@@ -82,6 +83,7 @@ impl App {
         tokens: Tokens,
         limits: Limits,
         backup_dir: Option<PathBuf>,
+        web: Option<WebAddress>,
     ) -> Self {
         let mut disk = Disk::new(path.clone());
         if let Some(bytes) = limits.disk_reserve {
@@ -91,6 +93,7 @@ impl App {
             db: db.clone(),
             allow_writes: false,
             access: None,
+            web,
             max_memory: limits.query_memory,
             schema_memory: limits.schema_memory,
             max_time: limits.query_time,

@@ -11,7 +11,7 @@ use crate::app::Action;
 use crate::history::BY;
 use crate::retype::Retype;
 use crate::schema::Answer;
-use crate::task::{Task, finished};
+use crate::task::{CHANGE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, dialog, icon_button, problem, tabs};
 
@@ -304,7 +304,7 @@ impl Rules {
         };
         let task =
             Task::start(ui.ctx(), move || work().map_err(|e: lobster_core::Error| e.to_string()));
-        self.running = Some(task);
+        self.running = Some(task.on_fault(CHANGE_FAULT));
     }
 }
 

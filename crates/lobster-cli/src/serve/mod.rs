@@ -43,6 +43,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinSet;
 
 use crate::log;
+use crate::mcp::docs::WebAddress;
 use crate::token::Tokens;
 use api::App;
 use guard::Hosts;
@@ -98,6 +99,10 @@ pub struct Args {
     /// address of the server always works
     #[arg(long = "host", value_name = "NAME", value_parser = host)]
     hosts: Vec<String>,
+    /// The address of the web app, for example <https://localhost:7700>. A citation from the documents is
+    /// then a link that opens the section there. It needs `lobster web` with --tls-cert
+    #[arg(long, value_name = "ADDRESS")]
+    web_address: Option<WebAddress>,
     /// The requests that one token can send in a second. 0 means no limit
     #[arg(long, default_value_t = limits::RATE)]
     rate: u32,
@@ -188,7 +193,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     if public.is_some() && args.hosts.is_empty() {
         eprintln!("clients can use this server only under its address: add --host NAME for a name");
     }
-    let mut app = App::new(db, args.db, tokens, limits, args.backup_dir);
+    let mut app = App::new(db, args.db, tokens, limits, args.backup_dir, args.web_address);
     app.hosts = Hosts::new(args.hosts);
     let state = runtime.block_on(async {
         let listeners = Listeners::open(listen, args.socket.as_deref()).await?;
@@ -358,7 +363,7 @@ impl Private {
         stop: impl Future<Output = ()>,
     ) -> Result<()> {
         let runtime = new_runtime()?;
-        let app = App::new(self.db, self.path, Tokens::of(tokens), self.limits, None);
+        let app = App::new(self.db, self.path, Tokens::of(tokens), self.limits, None, None);
         let state = runtime.block_on(async {
             let listeners = Listeners::open(None, Some(dir)).await?;
             // The socket takes connections from now on.
@@ -398,7 +403,7 @@ pub async fn run_for_test(
 ) {
     let listeners = Listeners::open(None, Some(&dir)).await.unwrap();
     ready.send(()).unwrap();
-    let app = App::new(db, path.clone(), Tokens::of(&path), Limits::new(256 << 20), None);
+    let app = App::new(db, path.clone(), Tokens::of(&path), Limits::new(256 << 20), None, None);
     let _ = serve(listeners, None, app, std::future::pending()).await;
 }
 

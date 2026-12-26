@@ -46,6 +46,14 @@ impl Snapshot {
         }
     }
 
+    /// The number of the last change. `None` without a history, and for a client with a role.
+    pub fn last_change(&self) -> Result<Option<u64>> {
+        if self.limits.is_some() || self.catalog().history.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(self.log()?.last))
+    }
+
     /// Checks that the file can show the records after this change.
     pub(crate) fn known_change(&self, number: u64) -> Result<u64> {
         let log = self.log()?;

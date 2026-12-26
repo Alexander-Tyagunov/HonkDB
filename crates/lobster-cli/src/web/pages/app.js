@@ -2,6 +2,7 @@ import {
   canSignIn, clocks, cover, elapsed, endAll, isSeen, LONGEST, REPLACED, reset, resume, signIn, signOut, uncover,
   whoIsIt,
 } from "./session.js";
+import { forgetCitation, takeCitation } from "./citation.js";
 import { Scene } from "./scene.js";
 import { HALF_SAVED, make, NO_ANSWER, openExports, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
@@ -168,6 +169,7 @@ function askAgain(message) {
 }
 
 addEventListener("lobster-signed-out", ({ detail }) => {
+  forgetCitation();
   if (!workspace) return uncover();
   const { error, isByTime } = detail;
   // The data leaves the page now, so the person must know what is gone.
@@ -182,6 +184,7 @@ addEventListener("lobster-signed-out", ({ detail }) => {
 
 /** Another tab signed in or out. The data here belongs to the last session, so it goes at once. */
 addEventListener("lobster-other-tab", ({ detail }) => {
+  forgetCitation();
   // After a sign-out, the next person must not see where the last one was.
   if (detail !== "expired") earlier = null;
   if (!workspace) return uncover();
@@ -299,6 +302,7 @@ async function showHome() {
 
 /** A new password ends all sessions of the person, also this one. */
 async function startAgain(message) {
+  forgetCitation();
   earlier = null;
   clear();
   await endAll();
@@ -307,6 +311,7 @@ async function startAgain(message) {
 
 /** Signs out. The data leaves the page at once, also when the server does not confirm. */
 async function leave() {
+  forgetCitation();
   earlier = null;
   putEmpty(gate(make("p", { role: "status", textContent: "Signing out" })));
   try {
@@ -398,5 +403,9 @@ async function start(ended = "", message = ended) {
   }
 }
 
+// A click on a citation in this tab. Without a workspace, it waits for the sign-in.
+addEventListener("hashchange", () => takeCitation() && workspace?.showCitation());
+
 given = takePassword();
+takeCitation();
 await start();

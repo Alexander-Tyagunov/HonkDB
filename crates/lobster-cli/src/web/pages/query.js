@@ -8,9 +8,24 @@ import { askExport } from "./export.js";
 import { columnsOf, isNumber, show } from "./schema.js";
 import { Suggestions } from "./suggest.js";
 import { askPattern } from "./pattern.js";
+import { helpLink } from "./help.js";
 
 /** A person cannot read more, and each row needs memory in the tab. */
 const MAX_ROWS = 10_000;
+
+/** Signs that nobody can see, or that change the order of a text. A line break and a tab are not here, and
+ * U+FE0F neither, because many emoji have it. */
+const HIDDEN = /(?![\n\t\u{fe0f}])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** No answer of the tool `query` is longer. The pattern below needs a very long time for a much longer text. */
+const LONGEST_CITED = 64 * 1024;
+
+/** The query and the params in the citation of a total. The marks around them are longer than each one in them. */
+function citedQuery(text) {
+  if (text.length > LONGEST_CITED) return null;
+  const [, , query, , params] = text.match(/^Query of [^\n]*:\n(`{3,})lobsterquery\n([\s\S]*?)\n\1(\nwith the params:\n\1json\n([\s\S]*?)\n\1)?\s*$/) ?? [];
+  return query === undefined ? null : { query, params };
+}
 
 /** Queries that work for this collection. */
 function examples(collection, columns) {
@@ -29,6 +44,8 @@ function replaced(text, start, end, word) {
   return read(0, start) + word + read(end);
 }
 
+const visible = (text) => text.replace(HIDDEN, (sign) => `\\u{${sign.codePointAt(0).toString(16)}}`);
+
 export class Query {
   #request = null;
   #isStopped = false;
@@ -44,6 +61,16 @@ export class Query {
       event.preventDefault();
       this.run();
     });
+    this.input.addEventListener("paste", (event) => {
+      const cited = citedQuery(event.clipboardData?.getData("text/plain").replaceAll("\r\n", "\n") ?? "");
+      if (!cited) return;
+      event.preventDefault();
+      this.#paste(cited);
+    });
+    this.input.addEventListener("input", () => this.#showHidden());
+    this.hidden = make("p", { className: "stale", id: "hidden-signs", hidden: true });
+    this.hidden.setAttribute("role", "status");
+    this.values = make("p", { className: "stale", id: "cited-params", hidden: true });
     this.suggestions = new Suggestions(this.input, schema.collections);
     this.status = make("span", { id: "query-status", className: "note" });
     this.status.setAttribute("role", "status");
@@ -66,7 +93,7 @@ export class Query {
       () => askPattern(this.schema, { done: () => go.changed() }));
     this.element = make("section", { className: "records" },
       make("p", { className: "note", textContent: "Reads your data and never changes it." }),
-      make("div", { className: "editor" }, this.input, this.suggestions.element),
+      make("div", { className: "editor" }, this.input, this.suggestions.element), this.hidden, this.values,
       make("div", { className: "filter" }, run, plot, save, pattern, this.status), this.error, this.examples,
       this.grid.element);
   }
@@ -79,6 +106,8 @@ export class Query {
     this.examples.replaceChildren(
       make("p", { textContent: "Start with a collection. Each | sends the rows to the next stage. For example:" }),
       ...list.map((text) => button({ text, look: "quiet code" }, () => this.set(text))),
+      make("p", {}, helpLink("query-guide", "Learn LobsterQuery"), " · ", helpLink("query-mistakes", "Mistakes and corrections"),
+        " · ", helpLink("query-reference#functions", "All functions")),
     );
   }
 
@@ -87,7 +116,24 @@ export class Query {
     // The examples can come after the end of the screen, and a query for this screen comes after them.
     if (this.#isStopped) return;
     this.input.value = text;
+    this.#showHidden();
     return this.run();
+  }
+
+  /** Puts the query of a citation in the editor. Only the person runs it. */
+  #paste({ query, params }) {
+    this.input.value = query;
+    this.values.hidden = !params;
+    this.values.textContent = params ? `Write these values in place of the names with a $: ${visible(params)}` : "";
+    this.#showHidden();
+  }
+
+  /** Shows the text with the signs that nobody can see, when there are some. */
+  #showHidden() {
+    const text = this.input.value;
+    const shown = visible(text);
+    this.hidden.hidden = shown === text;
+    this.hidden.textContent = shown === text ? "" : `This text has signs that nobody can see. With their codes, it is: ${shown}`;
   }
 
   async run() {
@@ -131,6 +177,7 @@ export class Query {
 
   #showProblem(query, error) {
     showError(this.error, error);
+    this.error.append(helpLink("query-mistakes", "Common mistakes"));
     const word = error.hint?.match(/^did you mean '(.+)'\?$/)?.[1];
     if (!word || error.start === undefined || error.end === undefined) return;
     const text = replaced(query, error.start, error.end, word);
@@ -143,6 +190,6 @@ export class Query {
     this.grid.stop();
     this.suggestions.stop();
     // A query can contain a value of a record.
-    this.input.value = "";
+    this.input.value = this.hidden.textContent = this.values.textContent = "";
   }
 }

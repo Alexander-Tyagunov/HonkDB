@@ -17,6 +17,9 @@ fn examples() -> Vec<(String, String)> {
     let files = fs::read_dir(root.join("docs")).unwrap().map(|file| file.unwrap().path());
     // That one is a plan, with examples from before the features existed.
     let files = files.filter(|path| !path.ends_with("business-features.md"));
+    // A test in `lobster-cli` compares the results of these two.
+    let files = files
+        .filter(|path| !path.ends_with("query-guide.md") && !path.ends_with("query-mistakes.md"));
     let files = files.filter(|path| path.extension().is_some_and(|name| name == "md"));
     let mut lines = Vec::new();
     for path in files.chain([root.join("README.md")]) {

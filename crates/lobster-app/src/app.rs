@@ -6,11 +6,12 @@ use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, Ui, Vec2};
 use lobster_core::Database;
 use lobster_plot::Plot;
 
+use crate::cited::{Citation, CitedQuery};
 use crate::panel::{Closed, Panel, Programs};
 use crate::share::{self, Picture};
 use crate::shot;
 use crate::start::Start;
-use crate::task::{Task, finished};
+use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{palette, shadow};
 use crate::workspace::Workspace;
 
@@ -47,6 +48,12 @@ pub enum Action {
     Browse { collection: String, filter: String },
     /// Puts a query in the editor and runs it.
     Query(String),
+    /// Shows the record of a citation in the side panel.
+    Cited(Citation),
+    /// Puts the query of a citation in the editor. Only the person runs it.
+    CitedQuery(CitedQuery),
+    /// Opens a section of the documents.
+    Help(&'static str),
     /// Opens the Plot page of a collection with these settings.
     Plot(Box<Plot>),
     /// Opens the export of a collection or of a query.
@@ -141,6 +148,7 @@ impl App {
                         Action::Purged(message) => {
                             let until = ui.input(|i| i.time) + WARNING_TIME;
                             self.notice = Some((message, until));
+                            workspace.query.forget();
                             workspace.reload();
                         }
                         other => workspace.go(ui.ctx(), other),
@@ -167,10 +175,13 @@ impl App {
     /// Writes the picture of a chart when the window gives it.
     fn save_picture(&mut self, ui: &Ui) {
         if let Some(taken) = shot::poll(ui.ctx()) {
-            self.saving = Some(Task::start(ui.ctx(), move || {
-                let taken = taken?;
-                share::write(&taken.path, &taken.png()?)
-            }));
+            self.saving = Some(
+                Task::start(ui.ctx(), move || {
+                    let taken = taken?;
+                    share::write(&taken.path, &taken.png()?)
+                })
+                .on_fault(FILE_FAULT),
+            );
         }
         if let Some(result) = finished(&mut self.saving) {
             let message = result.unwrap_or_else(|error| error);

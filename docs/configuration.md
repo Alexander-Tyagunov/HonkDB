@@ -32,6 +32,7 @@ Without options, `lobster serve shop.lobster` listens only on this computer, at 
 | `--listen ADDRESS:PORT` | `127.0.0.1:7600` | for another port, or for [other computers](server.md#open-it-to-other-computers) |
 | `--socket DIR` | no socket | on Linux and macOS, for a socket that only programs of your own user can use. The server then has a port only with `--listen`, see [A socket and no port](server.md#a-socket-and-no-port) |
 | `--host NAME` | clients use the address, or a name in the certificate | for another name, or an address that a proxy or a container hides. Write only the name, without `https://` and without a port. Repeat it for more names |
+| `--web-address ADDRESS` | an agent cites a section or a record without a link | for [citations](agent-docs.md#citations) that a click opens, for example `https://localhost:7700`. `lobster web` then needs `--tls-cert`. `lobster mcp` has this option too |
 | `--rate N` | 1000 | for another number of requests that one token can send in a second. 0 means no limit |
 | `--tls-cert FILE`, `--tls-key FILE` | no TLS | for other computers. Always give both. The server takes a new certificate without a new start |
 | `--backup-dir DIR` | the server makes no backups | for a folder that exists, best on another disk |

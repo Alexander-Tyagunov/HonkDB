@@ -149,7 +149,7 @@ programs round a JSON number. When you import it into a new collection, such a f
 the recipe, one line for each field: `cast due to decimal`. The id is still read as an id.
 
 In a CSV file, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, because Excel would run it as
-a formula. Spaces before the sign, and signs of full width such as `＝`, make no difference. Phone numbers such as
+a formula. Spaces before the sign, and signs of full width such as `=` with the number U+FF1D, make no difference. Phone numbers such as
 `+46 70 123` stay as they are. An Excel file keeps all texts as they are, because it knows that they are text.
 
 **For data from other people, use an Excel file.** Some spreadsheets split a CSV file at semicolons or tabs, and not at commas. The

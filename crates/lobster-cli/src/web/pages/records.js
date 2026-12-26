@@ -14,6 +14,7 @@ import { linkedFrom } from "./links.js";
 import { askNewFields, canAdd } from "./new-fields.js";
 import { askRename, canRename } from "./rename.js";
 import { askRules } from "./rules.js";
+import { canCompare, compare, fieldsOf } from "./citation.js";
 import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
@@ -195,8 +196,8 @@ export class Records {
     }
   }
 
-  /** Shows one record at the side. */
-  async open(id) {
+  /** Shows one record at the side. With a citation, it marks the cited fields and says if they changed. */
+  async open(id, citation) {
     const requests = this.#newPanel();
     if (!requests) return;
     this.shown = id;
@@ -211,6 +212,7 @@ export class Records {
       canWrite, requests, () => this.#again(id, name)).element;
     const head = make("header", {}, title, close);
     let content;
+    let cited = null;
     const files = {};
     try {
       const { columns, select } = await plan(this.schema, this.collection, open, requests);
@@ -228,6 +230,13 @@ export class Records {
         ? make("dl", {}, ...columns.flatMap((column, i) => (isFile(column, i)
           ? [nameOf(column, "file"), make("dd", {}, file(column.name, row[i]))] : field(column, types[i].type, row))))
         : make("p", { textContent: "This record does not exist, or your role does not show it." });
+      if (row && citation) {
+        const { names } = await fieldsOf(this.schema, citation);
+        cited = new Cited(citation, names, this.schema.zone);
+        content.querySelectorAll("dt").forEach((name, i) => {
+          if (citation.fields && names.includes(columns[i].name)) name.classList.add("is-cited");
+        });
+      }
     } catch (error) {
       content = make("p", { className: "problem" });
       showError(content, error);
@@ -236,9 +245,10 @@ export class Records {
     if (content.matches("dl") && canWrite) {
       title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id, files)));
     }
-    this.panel.replaceChildren(head, content);
+    this.panel.replaceChildren(head, ...(cited ? [cited.element] : []), content);
     this.panel.hidden = false;
     // The rest can take longer, and the record does not wait for it.
+    if (cited) compare(this.schema, citation, requests).then((answer) => cited.tell(answer, canCompare(this.schema)), () => {});
     const links = await linkedFrom(this.schema, this.collection, id, this.go.browse, requests).catch(() => null);
     if (requests.signal.aborted) return;
     if (links) this.panel.append(links);
@@ -331,6 +341,24 @@ export class Records {
     this.#rows?.stop();
     this.#rows = null;
     this.grid.stop();
+  }
+}
+
+/** What the panel says about the citation that opened the record. */
+class Cited {
+  constructor({ at, fields }, names, zone) {
+    const what = fields && names.length ? `These fields were cited: ${names.join(", ")}.` : "The record was cited.";
+    this.answer = make("p", { textContent: "Comparing with that time" });
+    this.answer.setAttribute("role", "status");
+    this.element = make("div", { className: "cited" },
+      make("p", { textContent: `${what} The answer is from ${show(at, "timestamp", zone)}.` }), this.answer);
+  }
+
+  tell(answer, canCompareIt) {
+    const unknown = canCompareIt ? "The history does not say if they changed since then."
+      : "This account cannot see if they changed since then.";
+    this.answer.textContent = { same: "They have the same values now.", changed: "They changed since then." }[answer] ?? unknown;
+    if (answer === "changed") this.element.classList.add("is-changed");
   }
 }
 

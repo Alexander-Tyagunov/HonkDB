@@ -18,7 +18,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | A query | Stack overflow, full memory, endless work | Limits for the length (64 KiB), the nesting (64), the levels of an expression (100), the operators (1000), the stages (100), the memory (1 GiB by default) and, when the caller sets it, the time. |
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
-| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
+| Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `=` with the number U+FF1D. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | A pattern (regular expression) | Endless work, full memory | The search has no way back in the text. Its size, memory and time have limits: see [patterns](#patterns) |
 | An exported chart | Numbers that a person did not want to share, a file that runs code, full memory from long names | The dialog lists the fields that leave the database, and says that the rights of LobsterDB do not protect the file. For a scatter plot, the 3D view of single records and a plot of the lowest or highest values, it says for each type of file that the values of single records are in it. The points of such a file have the order of their shown values, so they do not tell the order of the records. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. A plot of one number shows all its digits, so each of its files has them. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces or invisible signs are before the sign, or when the sign has its wide form. A text with a semicolon or a tab has quotes around it, which help only in the first column, as for records. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id and no hidden axis. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. Each name in a file has at most 200 characters, with `…` in place of its end, and no invisible sign that changes the direction of a text or that no script needs. Two names that look equal, also when they differ only in invisible signs, get a number or the id of their record. A file has at most 8 MiB, and that of single records 64 MiB: the work stops there with a message. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
@@ -55,7 +55,7 @@ export. The app has no web view, does not use the network and never executes the
 
 ## The server
 
-Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/server.md](docs/server.md) has all limits.
+Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use the network. `lobster charts` listens on no port. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
@@ -133,6 +133,12 @@ Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/
   browsers. 64 more can wait in each of the two queues, in the order in which they came.
 - **Connections without a session have their own places.** They cannot take the ones of people who are signed in.
 - **The page loads nothing from another host**, and its policy permits no script in the text of a page.
+- **The help shows only the documents of the program.** The page has their SHA-256, and any other answer counts as the end of the
+  server. A link to the help can come from a stranger, so the message about a wrong one does not repeat its text.
+- **A citation of a record gives no access.** It has names, an id and a time. The page takes it out of the address, keeps it in the memory of the tab for at
+  most 10 minutes, and forgets it at each end of a session. It reads the record with the rights of the person, and builds each query only from names
+  of the schema. A hidden record and a missing one give the same text. Only an account that can read the history learns if a record changed.
+  The history of the browser can still have the first address.
 - **It checks the database server before it sends a token.** With a Unix socket, the system must say that the
   same user runs the server. With TLS, the server must have one exact certificate and its private key. There is
   no option without a check.
@@ -377,6 +383,40 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - A token with the role `write` can change the values in the records, and the frame then shows the new values.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.
+
+### Charts as files
+
+`lobster charts` writes finished pages into a folder, for a website or a cloud. [docs/charts.md](docs/charts.md) shows how
+to use it. It does not know who opens a page, so it treats each page as public.
+
+- **A reader never reaches the database or a token.** The program listens on no port. It asks `lobster serve` with the same three
+  requests as a live frame, and a page has only the text, the drawing and the table of one chart.
+- **It can only read.** The rules for the token, its role, its last day, the fields and the computed fields are the ones of
+  [live frames](#live-frames). The role and the last day must also stay the ones that the owner confirmed.
+- **Only the owner adds a chart**, at a terminal, and types its title. The command shows each name that goes out.
+- **A new name does not go out by itself.** The definition has the names that the owner confirmed. The program counts a group
+  with another name into "Other", or leaves it out, also when it is large. Periods of time, yes and no, and the choices of a field are free. It compares the names
+  before it draws, so a name cannot come back through a total or a legend.
+- **No page has single records.** Points, a histogram, the lowest or highest value, the 3D view of records, a line over plain numbers and a query
+  of a person are refused, and groups with fewer than 5 records are not shown.
+- **Another computer must have exactly the pinned certificate.** Every fault of TLS is a refusal. So is a wrong answer.
+- **A refusal empties the page.** The program checks the token every 30 seconds. Only silence of the server leaves the
+  numbers, for one hour at most. After a new start, it trusts no page of an earlier one. When it cannot write an empty page, it deletes the page.
+- **A page changes in one step.** The program writes a new file and exchanges the old one, and follows no link. It looks at the definition in the
+  same step, so a removed chart never comes back. The folder must belong to its user, and other users cannot change
+  it. It cannot be in the folder with the tokens. One program at a time writes to it.
+- **A page has no script and loads nothing**, and its policy forbids both. All text of the database is escaped. It has at
+  most 256 KiB.
+
+What it does not protect:
+
+- The owner decides who can open a page. A wrong right in the cloud can show it to everybody.
+- When the program or its machine stops, the pages stay as they are. The example script for the copy deletes old pages
+  while it runs, and only an alert from outside sees a machine that is gone.
+- Copies in caches and with readers stay after a page is gone.
+- Who counts two readings can see what a new record added. The rule of 5 counts records and not people.
+- A choice of a field needs no confirmation, so who can add a choice can put its name on a page.
+- Who takes over the machine of the program has its tokens, and can change the pages.
 
 ### Roles
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Makes the documents for agents from docs/, and checks all documents.
 
-    scripts/docs.py build    writes docs/llms.txt and docs/agent/docs.json
+    scripts/docs.py build    writes docs/llms.txt, docs/agent/docs.json and its hash for the web app
     scripts/docs.py check    fails when they are old, or when a document breaks a rule
 
 docs/README.md is the list of pages. docs/agent-docs.md has the format, and docs/writing-guide.md the rules.
 It uses only the standard library of Python 3.9 or later, and no network.
 """
 
+import hashlib
 import json
 import re
 import sys
@@ -19,6 +20,7 @@ DOCS = ROOT / "docs"
 INDEX = DOCS / "README.md"
 LLMS = DOCS / "llms.txt"
 AGENT = DOCS / "agent" / "docs.json"
+HASH = ROOT / "crates/lobster-cli/src/web/pages/help-hash.js"
 MOVED = DOCS / "agent" / "moved.json"
 # A client reads a complete section, so it must fit in one answer.
 MAX_SECTION = 8 * 1024
@@ -129,6 +131,10 @@ def sections(path, title, known):
         if not body:
             continue
         place = [title] + [above[k] for k in sorted(above) if k > 1]
+        # The change of links looks at one line, so a link with a line break in it would keep its file name.
+        broken = re.search(r"\]\([^()\s]*\.md[)#]", body)
+        if broken:
+            raise Wrong(f"{path.relative_to(ROOT)}:{number}: write the link '{broken[0]}' in one line")
         size = len(body.encode())
         if size > MAX_SECTION:
             raise Wrong(f"{path.relative_to(ROOT)}:{number}: '{name}' has {size} bytes. Divide it")
@@ -146,7 +152,7 @@ def version():
 
 
 def build():
-    """The new content of the two files, and the problems with addresses that went away."""
+    """The new content of the three files, and the problems with addresses that went away."""
     parts = pages()
     public = [(name, entries) for name, entries in parts if name != NOT_FOR_AGENTS]
     known = {path for _, entries in public for path, _, _ in entries}
@@ -183,7 +189,10 @@ def build():
     for part, entries in public:
         links = [f"- [{title}]({Path(*rel(path)).as_posix()}): {about}" for path, title, about in entries]
         llms.append(f"## {part}\n\n" + "\n".join(links))
-    return {LLMS: "\n\n".join(llms) + "\n", AGENT: agent}, problems
+    digest = hashlib.sha256(agent.encode()).hexdigest()
+    page = ("// The SHA-256 of /help.json. The page shows no other documents. `scripts/docs.py build` writes this file.\n"
+            f'export const HASH = "{digest}";\n')
+    return {LLMS: "\n\n".join(llms) + "\n", AGENT: agent, HASH: page}, problems
 
 
 def rel(path):
@@ -207,7 +216,8 @@ UNSAFE = [(re.compile(pattern, re.I), wrong) for pattern, wrong in [
     # a website in docs/frames.md has the port 3000.
     (r"http://(?!frames\\{0,2}\.localhost:7710(?!\d)|localhost:3000(?!\d))(?!127\.0\.0\.1(:(\d+|\$\w+|\$?\{\w+\}))?(?![\w@:-]|\.\w))[\w$\[{<]",
      "http:// goes only to 127.0.0.1. Use https://"),
-    (r"(?!http://localhost:3000(?!\d))https?://localhost(?![\w.-])", "use the address of the server, 127.0.0.1"),
+    # `lobster web` with a certificate has the name localhost and the port 7700.
+    (r"(?!http://localhost:3000(?!\d)|https://localhost:7700(?!\d))https?://localhost(?![\w.-])", "use the address of the server, 127.0.0.1"),
     # JSON, TOML, YAML and code. The file outside of a project gets its token from printf, with %s.
     (r"(\bAuthorization\s*[=:]\s*[\"']|[\"']Authorization[\"']\s*[=:])(?!\s*[\"']?Bearer %s)"
      r"|^\s*(-\s+)?Authorization\s*:\s*\S",

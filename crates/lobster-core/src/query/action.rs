@@ -319,6 +319,7 @@ impl Action {
             // Only the ids are necessary.
             stages: vec![filter, Stage::Project(Vec::new())],
             columns: Vec::new(),
+            shows: None,
         };
         Ok(BoundAction { target, values, records: Some(records), uses })
     }

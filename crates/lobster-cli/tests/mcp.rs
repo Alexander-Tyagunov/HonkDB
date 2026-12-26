@@ -670,6 +670,16 @@ fn it_opens_no_port() {
 }
 
 #[test]
+fn a_citation_can_be_a_link() {
+    let flags = ["--web-address", "https://localhost:7700"];
+    let mut client = Client::start(new_dir("cite"), &flags);
+    let section = client.json("docs", &json!({ "read": "limits" }));
+    let cite = section["cite"].as_str().unwrap();
+    assert!(cite.contains("](https://localhost:7700/#help/limits), LobsterDB "), "{cite}");
+    client.stop();
+}
+
+#[test]
 fn it_quotes_its_documents() {
     let mut client = Client::start(new_dir("docs"), &[]);
     let found = client.json("docs", &json!({ "search": "largest file in a record" }));
@@ -683,5 +693,101 @@ fn it_quotes_its_documents() {
     }
     let (text, is_error) = client.call("docs", &json!({ "read": "limits", "path": "/etc" }));
     assert!(is_error, "{text}");
+    client.stop();
+}
+
+/// The part of a citation between the brackets.
+fn target(cite: &Value) -> String {
+    let text = cite.as_str().unwrap();
+    text.split_once("](").unwrap().1.strip_suffix(')').unwrap().to_owned()
+}
+
+#[test]
+fn a_query_cites_its_records_only_when_the_agent_asks() {
+    let mut client = Client::with_writes("cite");
+    client.add_notes(&["first".into(), "a ``` b\n[x](https://evil.example)".into()]);
+    let mut ask = |args: Value| client.json("query", &args);
+
+    let answer = ask(json!({ "query": "notes" }));
+    assert!(answer.get("cite").is_none(), "{answer}");
+    let query = "notes | select n, id, text, twice = n * 2 | sort id";
+    let answer = ask(json!({ "query": query, "cite": true }));
+    let cite = answer["cite"].as_array().unwrap();
+    assert_eq!((cite.len(), &answer["not_cited"]), (2, &json!(["twice"])), "{answer}");
+    let link = target(&cite[1]);
+    assert!(cite[1].as_str().unwrap().starts_with("[notes 2](#record/notes/2?"), "{link}");
+    assert!(link.starts_with("#record/notes/2?fields=n,text&at=20"), "{link}");
+    assert!(link.contains("Z&change="), "{link}");
+    // No value is in a citation of a record.
+    assert!(!answer["cite"].to_string().contains("evil"), "{answer}");
+
+    // The change is the one of the answer.
+    let change = link.rsplit_once('=').unwrap().1.to_owned();
+    client
+        .write(&json!([{ "op": "update", "collection": "notes", "id": 2, "record": { "n": 9 } }]));
+    let mut ask = |args: Value| client.json("query", &args);
+    let then =
+        ask(json!({ "query": format!("notes as of change {change} | where id = 2 | select n") }));
+    assert_eq!(then["rows"], json!([["1"]]), "{then}");
+
+    for (query, help) in [
+        ("notes | agg count()", "no records"),
+        ("notes | group n | agg count()", "no records"),
+        ("notes as of today()", "no records"),
+        ("notes | select text", "add id"),
+        ("notes | where id = 99", "no record"),
+    ] {
+        let answer = ask(json!({ "query": query, "cite": true }));
+        let cite = answer["cite"].as_str().unwrap();
+        assert!(cite.starts_with("Query of 20") && cite.contains(query), "{answer}");
+        assert!(answer["cite_help"].as_str().unwrap().contains(help), "{answer}");
+        assert!(!cite.contains("]("), "{answer}");
+    }
+    let query = "notes | where text = $text | agg count()";
+    let answer = ask(json!({ "query": query, "params": { "text": "a ``` b" }, "cite": true }));
+    let cite = answer["cite"].as_str().unwrap();
+    assert!(cite.contains("\n````json\n{\"text\":\"a ``` b\"}\n````"), "{cite}");
+    // An error has no citation.
+    let (text, is_error) = client.call("query", &json!({ "query": "nothing", "cite": true }));
+    assert!(is_error && !text.contains("cite"), "{text}");
+    client.stop();
+}
+
+#[test]
+fn citations_fit_in_the_answer_and_have_the_address_of_the_owner() {
+    let address = ["--allow-writes", "--web-address", "https://localhost:7700"];
+    let mut client = Client::start(new_dir("cite-long"), &address);
+    client.add_notes(&vec!["x".repeat(1_900); 21]);
+    let answer = client.json("query", &json!({ "query": "notes", "cite": true }));
+    // The answer has room for 19 or 20 rows, or the 21 rows have one citation.
+    let shown = answer["rows"].as_array().unwrap().len();
+    match &answer["cite"] {
+        Value::Array(list) => assert_eq!(list.len(), shown),
+        Value::String(text) => assert!(text.contains("notes") && shown > 20, "{text}"),
+        other => panic!("{other}"),
+    }
+    let one = json!({ "query": "notes | where id = 3", "cite": true });
+    let answer = client.json("query", &one);
+    let link = target(&answer["cite"][0]);
+    assert!(link.starts_with("https://localhost:7700/#record/notes/3?fields=n,text&at="), "{link}");
+    // A long query has no room for its citation, and still has its rows.
+    let query = format!("notes | where text != \"{}\" | agg count()", "y".repeat(39_990));
+    let answer = client.json("query", &json!({ "query": query, "cite": true }));
+    assert_eq!(answer["rows"], json!([["21"]]), "{answer}");
+    assert!(answer["cite_help"].as_str().unwrap().contains("too long"), "{answer}");
+    client.stop();
+}
+
+#[test]
+fn a_reader_gets_no_number_of_a_change_in_a_citation() {
+    let dir = TestDir::new("mcp-cite-read");
+    let made =
+        Command::new(LOBSTER).current_dir(&dir).args(["demo", "a.lobster"]).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let mut client = Client::start(dir, &[]);
+    for query in ["orders | where id = 17 | select id, total", "orders | agg count()"] {
+        let answer = client.json("query", &json!({ "query": query, "cite": true }));
+        assert!(!answer.to_string().contains("change"), "{answer}");
+    }
     client.stop();
 }

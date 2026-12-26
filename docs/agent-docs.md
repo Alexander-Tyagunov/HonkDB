@@ -35,6 +35,42 @@ A link in `text` that goes to another page for agents has an address: `[limits](
 The pages under "For contributors" are not in the two files. Some of them are plans, and an agent could take a plan for
 a fact.
 
+## Citations
+
+An answer about LobsterDB is easy to check when each statement names the section that it comes from. The citation has the
+title, the address and the version:
+
+```text
+[Learn LobsterQuery > Follow a link](query-guide#follow-a-link), LobsterDB 0.2.0
+```
+
+| Who | What to do |
+|---|---|
+| An agent | Read the section with the tool `docs` before the answer, and write the text of `cite` after each statement from it. Do not write an address from memory. When no section has the answer, say so |
+| A person with the web app or the desktop app | Paste the citation or the address into the search of **Help**. The section opens. The button beside a heading copies its citation |
+| A person who wants to click | Start `lobster web` with a [certificate](web.md#start-it), so that its address stays the same. Then give this address to the program of the agent, as below |
+| A person with a terminal | `lobster docs query-guide#follow-a-link` prints the section |
+| A program | `docs.json` has the section in `sections`. `lobster web` gives the same file at `/help.json`, also without a sign-in, and its page shows only a file with the SHA-256 that `docs.py build` wrote |
+
+With the address of the web app, a citation is a link, and a click opens the section. You sign in first when no session is open:
+
+```bash
+lobster mcp shop.lobster --web-address https://localhost:7700
+```
+
+```text
+[Learn LobsterQuery > Follow a link](https://localhost:7700/#help/query-guide%23follow-a-link), LobsterDB 0.2.0
+```
+
+`lobster serve` has the same option. Without `--tls-cert`, `lobster web` has another secret name after each start. Do not give that
+name to an agent. For this reason the option takes only an address with `https://`. The link works on the computer where `lobster web` runs.
+
+A citation names the version, because another version can say something else. `lobster --version` shows yours. It proves only
+where a statement comes from. Read the section to see if the statement is correct.
+
+A statement about your data has another citation, of the record or of the query, see [Cite a record or a query](mcp.md#cite-a-record-or-a-query).
+The option `--web-address` works for both.
+
 ## Rules for a program that serves them
 
 - Build the file into the program. Then the text always belongs to the version that runs, and needs no network.
@@ -53,6 +89,13 @@ Other programs, answers and agents keep addresses. So an address does not change
   `"server#old-heading": "server#new-heading"`. The new address must exist.
 - `scripts/docs.py build` stops when an address went away without such a line.
 - Two headings with the same text on one page get `-1` at the end of the second one. Give them different texts.
+
+## Examples in a page
+
+A code block without a language is a query. In [query-guide.md](query-guide.md) and [query-mistakes.md](query-mistakes.md),
+the table below it is its result. A block with the language `wrong` is a query with an error, and the `text` block below
+it has the error and the hint. A test compares all of them with the program, see
+[the writing guide](writing-guide.md#check-the-examples).
 
 ## Change a document
 

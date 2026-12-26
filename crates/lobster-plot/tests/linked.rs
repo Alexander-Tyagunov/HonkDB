@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use lobster_core::{Catalog, Column, Database, Field, QueryOptions, Snapshot, Type, Value};
 use lobster_plot::{
-    Bars, Fields, GroupKind, Kind, MAX_NAME, MAX_ROWS, Numbers, Order, Plot, Shape, Source,
-    counted_query, first_query, link_names, query, shape, shape_of_large_groups,
+    Bars, Fields, GroupKind, GroupNames, Kind, MAX_NAME, MAX_ROWS, Measure, Numbers, Order, Plot,
+    Shape, Source, counted_query, first_query, link_names, query, shape, shape_of_known_groups,
+    shape_of_large_groups,
 };
 use serde_json::json;
 
@@ -107,6 +108,57 @@ fn other_people_do_not_see_the_name_of_a_small_group() {
     let columns = bars.table(Numbers::Shown).columns;
     let columns: Vec<&str> = columns.iter().map(|column| column.name.as_str()).collect();
     assert_eq!(columns, ["customer name and id", "Number of records"]);
+}
+
+#[test]
+fn a_page_for_everybody_has_only_the_names_that_the_owner_confirmed() {
+    let customers = [(Some("Zoe"), 9), (Some("Ann"), 8), (Some("Bo"), 7), (Some("Cy"), 6)];
+    let (_dir, db) = shop("known", &customers);
+    let draw = |plot: &Plot, names: Option<&GroupNames>| {
+        let snapshot = db.read().unwrap();
+        let fields = Fields::of_collection(snapshot.catalog(), "orders").unwrap();
+        let query = counted_query(plot, &fields, None).unwrap();
+        let answer = snapshot.query(&query, &QueryOptions::default()).unwrap();
+        match names {
+            Some(names) => shape_of_known_groups(plot, &fields, None, &answer, names).unwrap(),
+            None => shape_of_large_groups(plot, &fields, None, &answer).unwrap(),
+        }
+    };
+    let keys = |shape: &Shape| {
+        shape.names().map(|names| names.into_iter().map(|(key, _)| key.to_owned()).collect())
+    };
+    let rename = |id: u64, name: &str| {
+        let mut writer = db.write().unwrap();
+        let change = json!({ "name": name });
+        writer.update_json("customers", id, change.as_object().unwrap()).unwrap();
+        writer.commit().unwrap();
+    };
+
+    for kind in [Kind::Bars(Bars::Plain), Kind::Pie { donut: false }] {
+        let plot = by_customer(kind);
+        // Cy is in the others, with the order that has no customer.
+        let known: GroupNames = keys(&draw(&plot, None));
+        assert_eq!(known[0].iter().collect::<Vec<_>>(), ["1 Zoe", "2 Ann", "3 Bo"]);
+        assert_eq!(draw(&plot, Some(&known)), draw(&plot, None));
+        rename(2, "ann@example.com");
+        let shape = draw(&plot, Some(&known));
+        let mut names = labels(&shape);
+        names.sort_unstable();
+        assert_eq!(names, ["Bo", "Other (3 groups)", "Zoe"]);
+        rename(2, "Ann");
+    }
+
+    // The colors have the same rule, and yes and no need no confirmation.
+    let plot = Plot {
+        x: Some("paid".into()),
+        split: Some("customer".into()),
+        measure: Measure::Count,
+        ..by_customer(Kind::Bars(Bars::Stacked))
+    };
+    let nothing = draw(&plot, Some(&GroupNames::default()));
+    assert_eq!(labels(&nothing), ["false", "true"]);
+    let series = nothing.series.iter().map(|series| series.group.as_ref().unwrap().kind);
+    assert_eq!(series.collect::<Vec<_>>(), [GroupKind::Other { groups: 5 }]);
 }
 
 #[test]

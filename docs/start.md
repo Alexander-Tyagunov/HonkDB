@@ -20,6 +20,7 @@ cargo install --locked --path crates/lobster-cli
 ```
 
 The app needs no installation: `cargo run --release -p lobster-app`. Each step below also works in the app.
+**Help** in the app has these documents, also without the internet.
 Close the app before you use a command, because one program at a time can have the file open.
 
 ## Bring your data

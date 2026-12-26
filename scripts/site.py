@@ -3,7 +3,8 @@
 
     scripts/site.py make LOBSTER     write site/orders.bin from the demo shop
     scripts/site.py check LOBSTER    compare the page with the demo shop, and site/ with the lists in this script
-    scripts/site.py serve [PORT]     show the page on this computer, with the headers of site/_headers
+    scripts/site.py serve [PORT]     show the website on this computer, with the headers of site/_headers
+    scripts/site.py build FOLDER     write the complete website, with the documents, to a new folder
 """
 
 import functools
@@ -11,6 +12,7 @@ import gzip
 import hashlib
 import html.parser
 import http.server
+import io
 import json
 import pathlib
 import re
@@ -18,6 +20,10 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+
+# A clean checkout must stay clean, see site/README.md.
+sys.dont_write_bytecode = True
+import site_docs  # noqa: E402
 
 if not __debug__:
     sys.exit("site.py cannot check anything here: `python3 -O` and PYTHONOPTIMIZE switch off its rules")
@@ -51,7 +57,7 @@ HEADERS = {
 }
 # A visitor can load these files and no others.
 SERVED = {
-    "index.html", "style.css", "boot.js", "main.js", "scene.js", "lobster.js", "orders.bin",
+    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "lobster.js", "orders.bin",
     "fonts/LICENSE-Inter.txt", "fonts/LICENSE-JetBrainsMono.txt", "fonts/inter.woff2", "fonts/jetbrains-mono.woff2",
     "img/app-blocks.webp", "img/app-history.webp", "img/app-import.webp", "img/icon.svg", "img/lobster.svg",
     *(f"img/step-{step}-{scheme}.webp" for step in range(5) for scheme in ("dark", "light")),
@@ -62,11 +68,12 @@ HOST_FILES = {
     "_headers", "_redirects", "_routes.json", "_worker.js", "functions", "netlify", "netlify.toml", "vercel.json",
     "wrangler.json", "wrangler.jsonc", "wrangler.toml",
 }  # fmt: skip
-LINKS = {"https://rustup.rs"}
+LINKS = {"https://rustup.rs", "docs/index.html"}
 # Every file that a visitor loads needs a new SHA-256 here after a review of its change. The other checks read the page
 # with Python, and a browser can read the same page in another way. `check` compares orders.bin with the demo shop.
 HASHES = {
     "boot.js": "63c44fe38b1d45c09f5682e0f3c5f55479790da04378de54851457bd70d6ce02",
+    "docs.css": "f4305a6a706a531618e922bb1a1d0fcf6093644a2852790e8f170987e429e4a5",
     "fonts/LICENSE-Inter.txt": "40dfe0003dcd0bbde5a51ef5df205076e0e2921bd3ba190dae4ef783d74f919b",
     "fonts/LICENSE-JetBrainsMono.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
     "fonts/inter.woff2": "d3b6f532913682f824f05db7eea6be0124d2d192ccb04c12174a8ded4e2255a8",
@@ -86,7 +93,7 @@ HASHES = {
     "img/step-3-light.webp": "3c2181097520719dd276987186f1d62cbf35eb3a25bf5e6a906e25c7a6ad4752",
     "img/step-4-dark.webp": "6c28093274ec02e77ac2df77da53dadffba7fc56aa83805b338634a7026b78c0",
     "img/step-4-light.webp": "758e4862ec5ff06900162f203781ec573f37ab741f12fd54926c616ac4642cf0",
-    "index.html": "b548ea8ae7281395b03c875ae25caf6108b965696017a6c4e67c73e780033848",
+    "index.html": "123f14497ad01411a3edfdc3e78dbebe10fca299be909adc08513686161a833e",
     "lobster.js": "05a64415fc29d2feb54db7361c9307c28668d05a8ce1898e5c5828d5515935a8",
     "main.js": "92f1e31f8be83e992d99dec46d448e8db415e2b7209dab1a509e50ee07eb2fcd",
     "scene.js": "1399b07f751cff9ffa60934ce18f4cc24fddaa138d777ad951055a265d614e93",
@@ -252,14 +259,43 @@ def check(query):
     size = sum(len(gzip.compress((SITE / name).read_bytes())) for name in first)
     size += sum(font.stat().st_size for font in SITE.glob("fonts/*.woff2"))
     assert size < BUDGET, f"the first view needs {size:,} bytes"
+    site_docs.pages(START)
     print(f"site: the numbers agree with the demo shop, and the first view needs {size:,} bytes")
+
+
+def website():
+    """Each file that a visitor can load: the ones of site/, and the documents."""
+    documents = site_docs.pages(START)
+    assert not documents.keys() & SERVED, "a document has the name of another file"
+    return {name: (SITE / name).read_bytes() for name in sorted(SERVED)} | documents
+
+
+def build(folder):
+    folder = pathlib.Path(folder)
+    check_files()
+    # An old file in the folder would become public too.
+    folder.mkdir(parents=True)
+    files = website() | {"_headers": (SITE / "_headers").read_bytes()}
+    for name, data in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    print(f"site: wrote {len(files)} files to {folder}")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     """Serves the listed files. A folder, a hidden file and a link get the answer 404."""
 
+    documents = {}
+
     def send_head(self):
         name = urllib.parse.unquote(self.path.split("?")[0])[1:] or "index.html"
+        if name in self.documents:
+            data = self.documents[name]
+            self.send_response(200)
+            self.send_header("Content-Type", self.guess_type(name))
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            return io.BytesIO(data)
         if name not in SERVED or (SITE / name).resolve() != SITE / name:
             self.send_error(404)
             return None
@@ -278,9 +314,12 @@ def main():
             (SITE / "orders.bin").write_bytes(with_shop(lobster, orders))
         case ["check", lobster]:
             with_shop(lobster, check)
+        case ["build", folder]:
+            build(folder)
         case ["serve", *port]:
             address = ("127.0.0.1", int(port[0]) if port else 7611)
             print(f"http://{address[0]}:{address[1]}")
+            Handler.documents = site_docs.pages(START)
             handler = functools.partial(Handler, directory=SITE)
             http.server.ThreadingHTTPServer(address, handler).serve_forever()
         case _:

@@ -214,6 +214,38 @@ test("WEB-26: the page gets a new proof in time, also after a sleep of the compu
   await Promise.all([page.close(), other.close(), app.stop()]);
 });
 
+test("WEB-26: a sleep between a challenge and its answer costs one more challenge, and no sign-in", async () => {
+  const app = await web(data);
+  const page = await browser.open(app.found);
+  await page.signIn("anna");
+  await page.wait("#who");
+  // The server refuses each answer that comes `sleep` after its challenge, for the first `times` answers.
+  const renew = (sleep, times) => page.run(async (sleep, times) => {
+    const { resume } = await import("/session.js");
+    const [real, now] = [window.fetch, performance.now.bind(performance)];
+    const asked = [];
+    let slept = 0;
+    performance.now = () => now() + slept;
+    window.fetch = async (path, options) => {
+      if (path === "/api/challenge" || path === "/api/resume") asked.push(path.slice(5));
+      if (path !== "/api/resume" || asked.filter((one) => one === "resume").length > times) return real(path, options);
+      slept += sleep;
+      return new Response("{}", { status: 401 });
+    };
+    try {
+      return [await resume(), ...asked];
+    } finally {
+      [window.fetch, performance.now] = [real, now];
+    }
+  }, sleep, times);
+  const one = ["challenge", "resume"];
+  assert.deepEqual(await renew(31_000, 1), [true, ...one, ...one]);
+  assert.deepEqual(await renew(31_000, 9), [false, ...one, ...one]);
+  // An answer that was in time gets no second try.
+  assert.deepEqual(await renew(0, 1), [false, ...one]);
+  await Promise.all([page.close(), app.stop()]);
+});
+
 test("WEB-27: a page without its server says so, and asks for no password", async () => {
   const app = await web(data);
   const port = Number(new URL(app.found).port);

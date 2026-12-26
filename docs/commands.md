@@ -90,8 +90,8 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 | `lobster schedule DB NAME RULE` | does something at a time. Only `lobster serve` runs it. `--run` runs it now |
 | `lobster role DB NAME RULE` | permits only some collections and records |
 
-[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the
-server](server.md#tokens) those of roles.
+[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and
+[the server](server.md#tokens) those of roles.
 
 ## Memory
 
@@ -213,6 +213,17 @@ For an encrypted database, each command takes `--key-file FILE` or `--password-f
 `LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read
 it.
 
+## Read the documents
+
+| Command | Effect |
+| --- | --- |
+| `lobster docs` | lists the pages of the documents of this version |
+| `lobster docs ADDRESS` | prints a page, such as `limits`, or one section, such as `query-guide#follow-a-link` |
+| `lobster docs --search WORDS` | shows the sections with these words, and the address of each |
+
+They need no network and no database. An agent cites these addresses when it answers a question about LobsterDB, so
+you can read the section and compare. `--json` prints what the agent gets.
+
 ## Serve it
 
 | Command | Effect |
@@ -230,6 +241,8 @@ it.
 | `lobster web-account remove DB NAME` | removes the person and the token of this person |
 | `lobster frames start` | shows the published plots to the pages of a website on this computer |
 | `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
+| `lobster charts add NAME` | checks a prepared plot, shows what goes out, asks, and adds it. [Charts](charts.md) has the other commands |
+| `lobster charts write --to DIR` | keeps the pages of all charts up to date in this folder, and opens no port |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.

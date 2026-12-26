@@ -15,6 +15,7 @@ use crate::app::Action;
 use crate::command::{Command, CommandMenu};
 use crate::export::{ExportView, Outcome};
 use crate::grid::with_separators;
+use crate::help::{self, Help};
 use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
@@ -43,6 +44,8 @@ pub struct Workspace {
     pub export: Option<ExportView>,
     pub share: Option<ShareView>,
     pub history: HistoryView,
+    /// The first use makes it.
+    pub help: Option<Help>,
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
     pub add_field: Option<AddField>,
@@ -61,6 +64,7 @@ pub enum View {
     Query,
     Import,
     History,
+    Help,
 }
 
 impl View {
@@ -90,6 +94,7 @@ impl Workspace {
             export: None,
             share: None,
             history: HistoryView::default(),
+            help: None,
             record: None,
             new_collection: None,
             add_field: None,
@@ -113,6 +118,11 @@ impl Workspace {
         &self.db
     }
 
+    #[cfg(test)]
+    pub fn is_record_ready(&self) -> bool {
+        self.record.as_ref().is_none_or(RecordPanel::is_ready)
+    }
+
     /// Reads the data again after a change.
     pub fn reload(&mut self) {
         if let Some(records) = &mut self.records {
@@ -133,6 +143,15 @@ impl Workspace {
                 Some(panel) => panel.follow(collection, id),
                 None => self.record = Some(RecordPanel::new(collection, id)),
             },
+            Action::Cited(citation) => match &mut self.record {
+                Some(panel) if panel.is_editing() => panel.warn_unsaved(),
+                Some(panel) => panel.follow_citation(citation),
+                None => self.record = Some(RecordPanel::cited(citation)),
+            },
+            Action::CitedQuery(query) => {
+                self.query = QueryView::cited(query);
+                self.view = View::Query;
+            }
             Action::Browse { collection, filter } => {
                 self.records = Some(Records::new(collection, filter));
                 self.view = View::Records;
@@ -141,6 +160,7 @@ impl Workspace {
                 self.query.run(ctx, &self.db, text);
                 self.view = View::Query;
             }
+            Action::Help(address) => self.open_help(address),
             Action::Plot(plot) => {
                 self.plot = Some(PlotView::with(*plot));
                 self.view = View::Plot;
@@ -193,6 +213,10 @@ impl Workspace {
             View::Query => actions.extend(self.query.show(ui, &self.db, &snapshot)),
             View::Import => actions.extend(self.import.show(ui, &self.db, &snapshot)),
             View::History => actions.extend(self.history.show(ui, &self.db, &snapshot)),
+            View::Help => {
+                let help = self.help.get_or_insert_default();
+                actions.extend(help.show(ui, snapshot.catalog()));
+            }
         });
         if let Some(dialog) = &mut self.new_collection {
             match dialog.show(ui, &self.db, snapshot.catalog()) {
@@ -221,6 +245,17 @@ impl Workspace {
                 Answer::Created(created) => {
                     actions.extend(created);
                     self.rename = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.history.delete {
+            match dialog.show(ui, &self.db) {
+                Answer::Open => {}
+                Answer::Cancelled => self.history.delete = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    // The numbers of the open changes are gone too.
+                    self.history = HistoryView::default();
                 }
             }
         }
@@ -291,8 +326,11 @@ impl Workspace {
                 self.select(collection);
                 self.view = view;
             }
+            Command::Go(View::Help) => self.open_help(help::section_for(self.view)),
             Command::Go(view) => self.view = view,
             Command::Query(text) => return Some(Action::Query(text)),
+            Command::Cited(citation) => return Some(Action::Cited(citation)),
+            Command::CitedQuery(query) => return Some(Action::CitedQuery(query)),
             Command::NewCollection => self.new_collection = Some(NewCollection::default()),
             Command::Panel => return self.open_panel(),
             Command::Close => return Some(Action::Close),
@@ -309,6 +347,11 @@ impl Workspace {
             }
             _ => Some(Action::Panel),
         }
+    }
+
+    fn open_help(&mut self, address: &str) {
+        self.help.get_or_insert_default().open(address);
+        self.view = View::Help;
     }
 
     fn select(&mut self, collection: String) {
@@ -345,6 +388,11 @@ impl Workspace {
             let is_history = self.view == View::History;
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;
+            }
+            if nav(ui, icon::QUESTION, "Help", "", self.view == View::Help)
+                && self.view != View::Help
+            {
+                self.open_help(help::section_for(self.view));
             }
             if nav(ui, icon::BROWSER, "Open admin panel", "", false) {
                 actions.extend(self.open_panel());

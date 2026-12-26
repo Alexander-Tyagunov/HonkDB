@@ -19,7 +19,8 @@ Stop the server and the app first, because no other program can use the database
    ```
 
    Repeat this for each record. To remove the complete history in place of single records, use
-   `lobster history shop.lobster --keep none`. In the app, the button is "Delete for ever".
+   `lobster history shop.lobster --keep none`. In the app, the buttons are "Delete for ever" for a record, and
+   "Delete the history" on the page History.
 
 2. Write the file again. Until this step, older bytes can remain in the file, in free pages and in pages in use, for
    example in an index. A backup that you make before this step can have them too:

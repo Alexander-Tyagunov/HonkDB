@@ -1,6 +1,6 @@
 # The website
 
-One page that explains LobsterDB. It is plain HTML, CSS and JavaScript, with no library and no build step.
+One page that explains LobsterDB, and the documents. It is plain HTML, CSS and JavaScript, with no library.
 Nothing publishes it.
 
 ```bash
@@ -17,6 +17,11 @@ python3 scripts/site.py serve
 - `orders.bin` has the total, the status and the country of the 31,500 orders of `lobster demo`. So each block is
   a real order of the demo shop, and the volume of a tower is its revenue.
 - `_headers` has the security headers.
+- `docs.css` is for the documents. Their pages are not in this folder: `scripts/site_docs.py` makes them from
+  `docs/agent/docs.json`, so they have the text and the addresses of the help in the apps. They have no JavaScript.
+
+`python3 scripts/site.py build FOLDER` writes the complete website to a new folder. Publish that folder, because
+the links to the documents lead nowhere in `site/`. It also has `llms.txt` and `docs/docs.json` for agents.
 
 ## The host must send the headers
 

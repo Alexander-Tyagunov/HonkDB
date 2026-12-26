@@ -7,6 +7,7 @@ use super::functions::{self, Step, move_date};
 use super::names::{Place, Use};
 use super::parser::no_pattern;
 use super::past::{self, Moment};
+use super::source::{self, Source};
 use super::types::{fold, is_number, is_text, type_of, unify};
 use crate::error::{InputError, cut};
 use crate::{Catalog, Collection, Field, ID, Timestamp, Type, Value, Zone};
@@ -36,6 +37,8 @@ pub(crate) struct Bound<'c> {
     pub(crate) moment: Option<Moment>,
     pub(crate) stages: Vec<Stage>,
     pub(crate) columns: Vec<Column>,
+    /// The records that the rows show.
+    pub(crate) shows: Option<Source>,
 }
 
 pub(crate) enum Stage {
@@ -102,7 +105,8 @@ pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query, zone: Zone) -> 
     let mut stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
     binder.add_computed(&mut stages)?;
     let Binder { linked, reverse, scope: columns, .. } = binder;
-    Ok(Bound { source, linked, reverse, moment, stages, columns })
+    let shows = source::of(query, source, &columns);
+    Ok(Bound { source, linked, reverse, moment, stages, columns, shows })
 }
 
 /// What the type check does with a pattern.
@@ -654,7 +658,7 @@ fn find_aggregate(name: &str) -> Option<(&'static str, AggFunc)> {
     AGGREGATES.into_iter().find(|(known, _)| known.eq_ignore_ascii_case(name))
 }
 
-fn dotted(path: &[Name]) -> String {
+pub(super) fn dotted(path: &[Name]) -> String {
     let names: Vec<&str> = path.iter().map(|name| name.text.as_str()).collect();
     names.join(".")
 }

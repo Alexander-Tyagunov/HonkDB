@@ -50,7 +50,8 @@ async function start(command, args, find, options = {}) {
       child.once("exit", done);
       child.kill();
     });
-  for (let i = 0; i < 400; i++) {
+  // 30 seconds: on a busy computer, Chrome starts slowly.
+  for (let i = 0; i < 1200; i++) {
     const found = find(program);
     if (found) return Object.assign(program, { found });
     if (child.exitCode !== null) throw new Error(`${command} stopped: ${program.log}`);
@@ -59,13 +60,15 @@ async function start(command, args, find, options = {}) {
   throw new Error(`${command} is not ready: ${program.log}`);
 }
 
-/** Makes a database with example data and three people, one of them with a role of the database, and starts `lobster serve`. */
-export async function shop() {
+/** Makes a database with example data and three people, one of them with a role of the database, and starts `lobster serve`.
+ * `more` has more people: a name, a role, and the rule of a role that is not there yet. */
+export async function shop(more = []) {
   const dir = newDir();
   const run = (args, input = "", more = {}) => execFileSync(LOBSTER, args, { cwd: dir, env: { ...env, ...more }, input, stdio: "pipe" });
   run(["demo", "shop.lobster"]);
   run(["role", "shop.lobster", "sales", "write customers; read orders"]);
-  for (const [name, role] of [["anna", "write"], ["bo", "read"], ["cleo", "sales"]]) {
+  for (const [, role, rule] of more) if (rule) run(["role", "shop.lobster", role, rule]);
+  for (const [name, role] of [["anna", "write"], ["bo", "read"], ["cleo", "sales"], ...more]) {
     run(["web-account", "add", "shop.lobster", name, "--role", role, "--from", "-"], PASSWORD);
   }
   const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"];

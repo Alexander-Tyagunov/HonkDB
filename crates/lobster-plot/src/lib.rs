@@ -10,7 +10,8 @@
 //!    [`solid_page`] and [`Table::write_csv`] export what the plot shows.
 //!
 //! For a plot that other people see, [`counted_query`] and [`shape_of_large_groups`] take the place
-//! of 3 and 4. Then no number of a group stands for fewer than [`LEAST`] records.
+//! of 3 and 4. Then no number of a group stands for fewer than [`LEAST`] records. For a page that
+//! everybody can open, [`shape_of_known_groups`] also hides each name that the owner did not confirm.
 //!
 //! [`cloud`] is the 3D view of single records, and [`cloud_page`] exports it.
 //!
@@ -60,12 +61,12 @@ pub use fields::Fields;
 pub use grid::{Group, GroupKind, Series};
 pub use linked::{LinkNames, link_names, name_field};
 pub use name::{MAX_NAME, file_name, short_name};
-pub use page::{embed_code, page};
+pub use page::{MAX_LIVE_PAGE, embed_code, empty_live_page, live_embed_code, live_page, page};
 pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, picture};
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
 pub use prepared::{Framed, PREPARED_FORMAT, Prepared, REFRESH, prepared_name, publish_command};
 pub use query::{columns_query, counted_query, first_query, query};
-pub use shape::{Axis, Shape, shape, shape_of_large_groups};
+pub use shape::{Axis, GroupNames, Shape, shape, shape_of_known_groups, shape_of_large_groups};
 pub use small::LEAST;
 pub use solid::{
     VIEW_STYLE, cloud_data, cloud_embed_code, cloud_page, solid_data, solid_embed_code, solid_page,

@@ -61,11 +61,24 @@ impl Trouble {
     }
 }
 
-/// Returns `true` when nobody answered. A part of an answer is not silence.
+/// Returns `true` when nobody answered, or when the network broke the connection. A part of an answer
+/// is not silence, and a wrong certificate has no kind of this list.
 pub fn is_silence(error: &anyhow::Error) -> bool {
     error.downcast_ref::<tokio::time::error::Elapsed>().is_some()
         || error.downcast_ref::<io::Error>().is_some_and(|error| {
-            matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+            use io::ErrorKind as Kind;
+            matches!(
+                error.kind(),
+                Kind::NotFound
+                    | Kind::ConnectionRefused
+                    | Kind::ConnectionReset
+                    | Kind::ConnectionAborted
+                    | Kind::HostUnreachable
+                    | Kind::NetworkUnreachable
+                    | Kind::NetworkDown
+                    | Kind::TimedOut
+                    | Kind::BrokenPipe
+            )
         })
 }
 
@@ -110,7 +123,13 @@ mod tests {
         assert!(check_all(false).is_ok());
 
         let stats = Stats { truncated: true, ..Stats::default() };
-        let answer = QueryResult { columns: Vec::new(), rows: Vec::new(), stats, versions: None };
+        let answer = QueryResult {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            stats,
+            versions: None,
+            source: None,
+        };
         let plot = Plot::new(Source::Query("orders".to_owned()), Kind::Number);
         let catalog = Catalog::default();
         let fields = Fields::of_query(&catalog, Vec::new());

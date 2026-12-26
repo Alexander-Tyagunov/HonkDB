@@ -25,6 +25,7 @@ mod past;
 mod plan;
 mod positions;
 mod row_formula;
+mod source;
 mod types;
 
 use std::sync::Arc;
@@ -45,6 +46,7 @@ pub(crate) use names::{FormulaKind, Place, Resolved};
 pub use params::Params;
 pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
+pub use source::Source;
 
 use crate::database::Snapshot;
 use crate::{InputError, Result, Value, Zone, write_json_text};
@@ -101,6 +103,8 @@ pub struct QueryResult {
     /// the same, until the end of the program. They tell how much others write, so they are not for
     /// a client. `None` for a client with a role and for earlier data.
     pub versions: Option<Vec<u64>>,
+    /// The records that the rows show. `None` for groups and for earlier data.
+    pub source: Option<Source>,
 }
 
 /// What a query did. An agent can use this to write a faster query.
@@ -193,7 +197,7 @@ pub(crate) fn run(
         let all = reached.map(|c| c.number).chain([bound.source.number]).collect();
         snapshot.versions_of(&all)
     });
-    Ok(QueryResult { columns: bound.columns, rows, stats, versions })
+    Ok(QueryResult { columns: bound.columns, rows, stats, versions, source: bound.shows })
 }
 
 impl QueryResult {

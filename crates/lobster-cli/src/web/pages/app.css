@@ -268,6 +268,10 @@ button.grid-title:hover { background: none; color: var(--ink); }
 .edit .note { font-size: 12px; }
 .panel:has(.changed-form) { border-left: 3px solid var(--hot); }
 .conflict { display: grid; gap: 6px; padding: 10px 12px; border-left: 3px solid var(--hot); border-radius: 4px; background: var(--quiet); overflow-wrap: anywhere; }
+.cited { margin-top: 12px; padding: 8px 12px; border-left: 3px solid var(--live); border-radius: 8px; background: var(--quiet); }
+.cited.is-changed { border-color: var(--press); }
+.panel dt.is-cited { color: var(--live); }
+#hidden-signs, #cited-params { overflow-wrap: anywhere; white-space: pre-wrap; }
 .stale { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--quiet); }
 button.danger { justify-self: start; color: var(--press); }
 
@@ -535,6 +539,50 @@ dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; 
 .find li[role] { cursor: pointer; }
 .find li[aria-selected="true"], .find li[role]:hover { background: var(--lit); }
 
+/* The help: the pages at the side, and one page with its sections. */
+.help { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 24px; height: 100%; animation: appear 0.2s ease-out; }
+.help-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 4px 0 0 4px; }
+.help-pages { flex: 1; min-height: 0; padding-bottom: 24px; overflow: auto; }
+.help-pages h2 { padding: 16px 8px 4px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.help-pages a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.help-pages a:hover { background: var(--quiet); }
+.help-pages a[aria-current] { background: var(--lit); font-weight: 600; }
+.help-pages li ul { margin: 2px 0 6px 12px; border-left: 1px solid var(--line); }
+.help-pages li ul a { color: var(--muted); font-size: 12.5px; }
+.help-pages .deep a { padding-left: 20px; }
+.help-pages li ul span { display: block; padding: 5px 8px; color: var(--muted); font-size: 12.5px; }
+.help-found a { display: grid; gap: 2px; padding: 8px; }
+.help-found span { color: var(--muted); font-size: 12.5px; }
+.help-main { overflow: auto; padding: 0 8px 40vh 12px; }
+.help-text { max-width: 760px; font-size: 14.5px; line-height: 1.6; }
+.help-text:focus, .help-text :is(h2, h3, h4):focus { outline: none; }
+.help-text a { color: var(--live); overflow-wrap: anywhere; }
+.help-text > *, .help-text li > * { margin-bottom: 12px; }
+.help-text li > :last-child { margin-bottom: 4px; }
+.help-text ul { list-style: disc; padding-left: 22px; }
+.help-text ol { list-style: decimal; padding-left: 22px; }
+.help-text :is(h2, h3, h4) { display: flex; align-items: center; gap: 6px; scroll-margin-top: 8px; letter-spacing: -0.01em; line-height: 1.3; }
+.help-text h2 { font-size: 24px; }
+.help-text h3 { margin-top: 32px; font-size: 19px; }
+.help-text h4 { margin-top: 24px; font-size: 15.5px; }
+.help-text .here { box-shadow: -4px 0 0 var(--base), -7px 0 0 var(--hot); }
+.cite { padding: 4px; color: var(--muted); opacity: 0; }
+:is(h2, h3, h4):hover > .cite, .cite:focus-visible { opacity: 1; }
+.cite .icon { width: 15px; height: 15px; }
+.help-text code { font: 0.9em/1.55 var(--mono); font-variant-ligatures: none; }
+.help-text :not(div) > code { padding: 1px 5px; border-radius: 4px; background: var(--quiet); overflow-wrap: anywhere; }
+.code-block { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--quiet); overflow: auto; }
+.code-block > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: max-content; min-width: 100%; }
+.code-block code { white-space: pre; }
+.code-block.wrong { border-left: 3px solid var(--press); }
+.try { flex: none; position: sticky; right: 0; padding: 4px; background: var(--quiet); color: var(--live); }
+.try .icon { width: 15px; height: 15px; }
+.wide-table { overflow: auto; }
+.help-text table { border-collapse: collapse; }
+.help-text :is(th, td) { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.help-text th { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.examples a { color: var(--live); }
+
 @keyframes grow { from { transform: scaleY(0); } }
 @keyframes grow-wide { from { transform: scaleX(0); } }
 @keyframes appear { from { opacity: 0; } }
@@ -548,6 +596,8 @@ dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; 
   .side ul { flex: none; overflow: visible; }
   .stage { padding: 12px 12px 0; }
   .charts { grid-template-columns: minmax(0, 1fr); }
+  .help { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  .help-pages { max-height: 26vh; padding-bottom: 0; }
   .sheet-split { grid-template-columns: minmax(0, 1fr); }
   .split { position: relative; }
   /* A slide from the side makes the page wider than a phone, and the phone then shows all of it smaller. */
