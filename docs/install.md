@@ -132,8 +132,8 @@ keep `/var/lib/lobsterdb` too. Delete this folder yourself when you do not need 
 **Run each `lobster` command on this database as the user `lobsterdb`: `sudo -u lobsterdb lobster ...`, and never
 `sudo lobster ...`.** A file that `root` writes belongs to `root`, and the server cannot open it:
 
-- After `sudo lobster token add`, the server refuses every token with 401.
-- After `sudo lobster restore --replace`, the server cannot open the database.
+- After `token add`, the server refuses every token with 401.
+- After `restore --replace`, the server cannot open the database.
 
 If this happened, give the files back. The server then reads the tokens again by itself. After a restore, also run
 `sudo systemctl restart lobsterdb`:
