@@ -343,7 +343,8 @@ fn an_admin_sets_triggers_schedules_and_roles_as_in_a_file() {
     let read = good(&shop, "read", &["trigger", HOST]);
     assert_eq!(read, format!("orders pay: {pay}\n"));
     assert!(good(&shop, "write", &["schedule", HOST]).contains("late: "));
-    assert!(bad(&shop, "write", &["role", HOST]).contains("cannot see the roles"));
+    let said = bad(&shop, "write", &["role", HOST]);
+    assert!(said.ends_with("cannot see the roles. Use a token with the role admin\n"), "{said}");
     for args in [
         &["trigger", HOST, "orders", "pay", "--remove"][..],
         &["schedule", HOST, "late", "--remove"],
