@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import { allCharts, chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
 
@@ -253,8 +254,7 @@ test("the 3D view keeps its shape and its texts in each window size and turn", a
     await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     for (const key of ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"]) {
       await turn(key, 20);
-      await sleep(700);
-      const found = await page.run(() => {
+      const look = () => page.run(() => {
         const canvas = document.querySelector(".stage3d canvas");
         const area = canvas.getBoundingClientRect();
         const texts = [...document.querySelectorAll(".labels span:not([hidden])")];
@@ -269,7 +269,15 @@ test("the 3D view keeps its shape and its texts in each window size and turn", a
         const stretch = (canvas.width / canvas.height) / (area.width / area.height);
         return { outside: outside.map((text) => text.textContent), covered, isTrue: Math.abs(stretch - 1) < 0.01 };
       });
-      assert.deepEqual(found, { outside: [], covered: [], isTrue: true }, `${width} ${key}`);
+      const good = { outside: [], covered: [], isTrue: true };
+      let found;
+      // The picture turns for a moment, and longer on a computer without a graphics card.
+      for (let i = 0; i < 8; i++) {
+        await sleep(700);
+        found = await look();
+        if (isDeepStrictEqual(found, good)) break;
+      }
+      assert.deepEqual(found, good, `${width} ${key}`);
     }
   }
 });

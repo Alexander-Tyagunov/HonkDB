@@ -160,7 +160,7 @@ test("WEB-09: after a change of the account, the browser gets no file", async ()
 
 test("a covered page keeps the file until somebody comes back and the server says yes", async () => {
   const page = await signIn();
-  const { next, file } = await startExport(page, "/api/challenge");
+  const { held, next, file } = await startExport(page, "/api/challenge");
   await hide(page);
   await file();
   await isReady(page);
@@ -171,7 +171,11 @@ test("a covered page keeps the file until somebody comes back and the server say
   const answer = await next("/api/challenge");
   await hasNoFile(page);
   await answer();
-  await until(() => page.run(() => window.saved.length), "a file");
+  // That question can be from before the return. Then the page asks again.
+  await until(async () => {
+    if (held.length) await (await next("/api/challenge"))();
+    return page.run(() => window.saved.length);
+  }, "a file");
   assert.deepEqual(await page.run(() => [window.saved, window.addresses]), [["x.xlsx"], 1]);
 });
 

@@ -146,7 +146,13 @@ test("a person who signs in while a page starts gets this page, and the last one
       const what = `${path}, ${where}`;
       const first = await signIn();
       const [page, free] = await starting(first.context, path);
+      // This channel is newer than the one of the page, so it gets each message after the page.
+      await page.run(() => {
+        window.channel = new BroadcastChannel("lobster-session");
+        window.channel.onmessage = ({ data }) => (window.isTold ||= data === "started");
+      });
       await signInAsHugo(where === "the same tab" ? page : first);
+      if (where !== "the same tab") await until(() => page.run(() => window.isTold), `the message: ${what}`);
       // The answer for Anna comes after the sign-in of Hugo.
       await free();
       await isHugo(page, `the page of Hugo: ${what}`);
