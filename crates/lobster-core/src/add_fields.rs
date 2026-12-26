@@ -10,6 +10,7 @@ use crate::catalog::check_indexable;
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError, cut};
 use crate::record;
+use crate::rule_time::RuleTime;
 use crate::writer::check_index_text;
 use crate::{Catalog, Collection, Error, Field, Result, Type, Value, Writer, keys};
 
@@ -124,7 +125,8 @@ impl Writer<'_> {
             new.fields.push(field);
         }
         new.validate()?;
-        self.catalog.default_formulas(&new)?;
+        new.check_patterns()?;
+        self.in_time(|_| Ok(self.catalog.default_formulas(&new)?))?;
         Ok((new, second_links))
     }
 
@@ -301,8 +303,10 @@ impl Writer<'_> {
             if !field.needs_value() {
                 continue;
             }
-            let found = self.catalog.inserts_without(&collection.name, &field.name);
-            if let Some(rule) = found.map_err(|error| self.hide_rule(error.into()))? {
+            // The rules can have patterns, which need time to build.
+            let found = self
+                .in_time(|_| Ok(self.catalog.inserts_without(&collection.name, &field.name)?));
+            if let Some(rule) = found.map_err(|error| self.hide_rule(error))? {
                 let rule = if self.is_owner() { rule } else { SOME_RULE.to_owned() };
                 let (name, field) = (&collection.name, &field.name);
                 let error =
@@ -322,6 +326,10 @@ impl Writer<'_> {
     /// The error for a saved rule that does not work any more. Only the owner sees which one it is.
     pub(crate) fn hide_rule(&self, error: Error) -> Error {
         if self.is_owner() || !self.change.adds_fields || !matches!(error, Error::Input(_)) {
+            return error;
+        }
+        // It names no rule, and the rules can be good.
+        if RuleTime::is_over(&error) {
             return error;
         }
         let hint = "a query with has() can need the name of a link now. The owner can see the rule";

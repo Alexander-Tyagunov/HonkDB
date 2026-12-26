@@ -401,7 +401,7 @@ impl Loaded {
                     done.store(count, Ordering::Relaxed);
                     !stop.load(Ordering::Relaxed)
                 };
-                let tables = recipe.tables(&tabs, zone?).map_err(|e| e.to_string())?;
+                let tables = recipe.tables_until(&tabs, zone?, &stop).map_err(|e| e.to_string())?;
                 let mut asks = None;
                 // The question came from the first rows, and another program can change the roles.
                 let agrees = |catalog: &Catalog, tables: &[Source]| {

@@ -163,7 +163,8 @@ impl App {
         struct Info {
             token: Json,
         }
-        let answer = self.upstream.send(Call::Info, token, b"", &self.memory, &|| true).await;
+        let answer =
+            self.upstream.send(Call::Info, token, b"", self.memory.room(0), &|| true).await;
         let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
         let refuse = |message| Err(Reply::error(StatusCode::UNAUTHORIZED, message));
         match answer.status {

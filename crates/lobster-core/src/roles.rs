@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::validate_name;
 use crate::error::{ErrorCode, InputError};
-use crate::query::{Formula, grants};
+use crate::pattern_rules::Held;
+use crate::query::{Deadline, Formula, count_patterns, grants};
 use crate::record::Reader;
 use crate::triggers::MAX_RULE;
 use crate::writer::{Writer, no_record};
@@ -91,12 +92,18 @@ impl Limits {
     }
 
     /// Returns `true` when the client can read this record of a collection.
-    pub(crate) fn shows(&self, of: &Collection, id: u64, bytes: &[u8]) -> Result<bool> {
+    pub(crate) fn shows(
+        &self,
+        of: &Collection,
+        id: u64,
+        bytes: &[u8],
+        end: Deadline,
+    ) -> Result<bool> {
         let Some(granted) = self.grants.get(&of.number) else { return Ok(false) };
         let Some(condition) = &granted.read else { return Ok(true) };
         let mut reader = Reader::new(bytes, 0);
         let values = of.fields.iter().map(|field| Choices::decode(reader.value()?, &field.ty));
-        condition.is_true(id, &values.collect::<Result<Vec<_>>>()?)
+        condition.is_true(id, &values.collect::<Result<Vec<_>>>()?, end)
     }
 
     fn can_write(&self, name: &str) -> std::result::Result<(), InputError> {
@@ -113,11 +120,17 @@ impl Limits {
     }
 
     /// Returns `true` when the client can write a record with these values.
-    fn permits(&self, of: &Collection, id: u64, values: &[Value<'_>]) -> Result<bool> {
+    fn permits(
+        &self,
+        of: &Collection,
+        id: u64,
+        values: &[Value<'_>],
+        end: Deadline,
+    ) -> Result<bool> {
         match self.grants.get(&of.number).and_then(|granted| granted.write.as_ref()) {
             None => Ok(false),
             Some(None) => Ok(true),
-            Some(Some(condition)) => condition.is_true(id, values),
+            Some(Some(condition)) => condition.is_true(id, values, end),
         }
     }
 }
@@ -326,8 +339,9 @@ impl Writer<'_> {
     pub fn set_roles(&mut self, roles: Vec<Role>) -> Result<()> {
         let new = Catalog { roles, ..self.catalog.clone() };
         new.check_role_names()?;
+        new.check_patterns()?;
         for role in new.roles.iter().filter(|role| !self.catalog.roles.contains(role)) {
-            new.check_role(role)?;
+            self.in_time(|_| Ok(new.check_role(role)?))?;
         }
         if new.roles == self.catalog.roles {
             return Ok(());
@@ -344,6 +358,10 @@ impl Writer<'_> {
     /// Permits only what the role permits, until the end of this change. Triggers have the rights of
     /// the database.
     pub fn limit_to(&mut self, access: &Access) -> Result<()> {
+        self.change.held = Held::default();
+        let role = self.catalog.roles.iter().find(|role| role.name == access.role);
+        let patterns = role.map_or(0, |role| count_patterns(&role.rule));
+        self.change.held = self.hold_patterns(patterns)?;
         self.change.limits = Some(Arc::new(self.catalog.limits(access)?));
         Ok(())
     }
@@ -380,7 +398,7 @@ impl Writer<'_> {
             return Err(no_record(&collection.name, id).into());
         }
         if let Some(condition) = limits.condition(collection)
-            && !condition.is_true(id, old)?
+            && !self.in_time(|end| condition.is_true(id, old, end))?
         {
             return Err(no_record(&collection.name, id).into());
         }
@@ -418,7 +436,7 @@ impl Writer<'_> {
 
     fn check_write(&self, limits: &Limits, c: usize, id: u64, values: &[Value<'_>]) -> Result<()> {
         let collection = &self.catalog.collections[c];
-        if limits.permits(collection, id, values)? {
+        if self.in_time(|end| limits.permits(collection, id, values, end))? {
             return Ok(());
         }
         let (role, name) = (&limits.role, &collection.name);
@@ -471,7 +489,8 @@ impl Writer<'_> {
     pub(crate) fn is_hidden(&self, c: usize, id: u64) -> Result<bool> {
         let Some(limits) = &self.change.limits else { return Ok(false) };
         let bytes = self.stored(c, id)?;
-        let shows = |bytes| limits.shows(&self.catalog.collections[c], id, bytes);
+        let of = &self.catalog.collections[c];
+        let shows = |bytes| self.in_time(|end| limits.shows(of, id, bytes, end));
         Ok(!bytes.as_deref().map(shows).transpose()?.unwrap_or(false))
     }
 

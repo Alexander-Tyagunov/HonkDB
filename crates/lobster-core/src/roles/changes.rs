@@ -8,7 +8,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use super::SOMEBODY;
-use crate::{Catalog, Collection, Field, Role, Writer};
+use crate::{Catalog, Collection, Field, Result, Role, Writer};
 
 /// A role that works again after a change of the schema, or that stops working, although its rule is
 /// the same. It is only for the owner.
@@ -95,29 +95,41 @@ impl Writer<'_> {
     /// change after which a role stops working is not saved, so there is none of these.
     ///
     /// Only the owner may see them. For all others, the list is empty.
-    pub fn roles_changed(&self) -> Vec<RoleChange> {
+    pub fn roles_changed(&self) -> Result<Vec<RoleChange>> {
         if !self.change.schema {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut names = self.change.working_roles.clone();
-        names.extend(self.working_since_check());
+        names.extend(self.working_since_check()?);
         // A later change of the same request can remove a role or its right.
         let roles = self.catalog.roles.iter().filter(|role| names.contains(&role.name));
-        roles.map(|role| self.catalog.role_change(role)).filter(|role| role.works).collect()
+        let mut changed = Vec::new();
+        for role in roles {
+            changed.push(self.in_time(|_| Ok(self.catalog.role_change(role)))?);
+        }
+        changed.retain(|role| role.works);
+        Ok(changed)
     }
 
     /// Compares the next changes of the schema with the one of now.
-    pub(crate) fn note_checked_schema(&mut self) {
-        let names = self.working_since_check();
+    pub(crate) fn note_checked_schema(&mut self) -> Result<()> {
+        let names = self.working_since_check()?;
         self.change.working_roles.extend(names);
         self.checked_schema = Arc::new(self.catalog.clone());
+        Ok(())
     }
 
-    fn working_since_check(&self) -> BTreeSet<String> {
+    fn working_since_check(&self) -> Result<BTreeSet<String>> {
+        let mut names = BTreeSet::new();
         if !self.is_owner() || self.change.limits.is_some() {
-            return BTreeSet::new();
+            return Ok(names);
         }
-        let changed = self.checked_schema.roles_changed(&self.catalog);
-        changed.into_iter().filter(|role| role.works).map(|role| role.name).collect()
+        let (before, now) = (&self.checked_schema, &self.catalog);
+        for role in now.roles.iter().filter(|role| before.roles.contains(role)) {
+            if !self.role_works(before, role)? && self.role_works(now, role)? {
+                names.insert(role.name.clone());
+            }
+        }
+        Ok(names)
     }
 }

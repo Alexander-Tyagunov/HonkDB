@@ -55,6 +55,7 @@ would lose the last commit.
 | `roles` | which records a client can read and write |
 | `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
+| `patterns` | `matches` in a rule: a check, a default, a computed field, a trigger, a scheduled action or a role |
 | `changed_schema` | the old names of fields and collections, see [old names](#old-names) |
 
 ## Versions

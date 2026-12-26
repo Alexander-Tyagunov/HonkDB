@@ -2,33 +2,36 @@
 
 import { analyse, firstMeasure, isCategory, Measure, pathsOf, plain } from "./analysis.js";
 import { draw, hideTip, numbersOf } from "./draw.js";
+import { tableOf } from "./plot.js";
 import { isNumber } from "./schema.js";
+import { Requests } from "./session.js";
+import { askChart, shownNumbers } from "./share.js";
 import { Stage } from "./stage.js";
-import { button, make, showError } from "./ui.js";
+import { button, clear, make, showError } from "./ui.js";
 
 export const IN_3D = "The same numbers as the flat chart, seen from the side.";
+const NO_PLOT = "No kind of plot can show this chart, so you cannot open it as a plot or make a live frame from it.";
 
 /** The numbers as a table. It is made when a person opens it. */
 function numbers(chart) {
   const box = make("details", { className: "numbers" }, make("summary", { textContent: "Show the numbers" }));
   box.addEventListener("toggle", () => {
-    if (!box.open || box.children.length > 1) return;
+    // The event is a task of its own, so it can come after the chart left the page. Then nobody reads the numbers.
+    if (!box.isConnected || !box.open || box.children.length > 1) return;
     const { head, rows } = numbersOf(chart);
-    const cell = (kind, scope) => (text) => make(kind, { textContent: text, ...(scope && { scope }) });
-    box.append(make("div", { className: "scroll" }, make("table", {},
-      make("thead", {}, make("tr", {}, ...head.map(cell("th", "col")))),
-      make("tbody", {}, ...rows.map(([name, ...values]) => (
-        make("tr", {}, cell("th", "row")(name), ...values.map(cell("td")))))))));
+    box.append(tableOf({ columns: head, rows }));
   }, { once: false });
   return box;
 }
 
 export class Charts {
-  #abort = new AbortController();
+  #requests = new Requests();
+  /** The requests of one reading. Another measure starts a new one. */
+  #reading = null;
   #stage = null;
   #is3d = false;
 
-  /** `go.browse(collection, filter)` opens records, and `go.query(text)` a query. */
+  /** `go.browse(collection, filter)` opens records, `go.query(text)` a query, and `go.plot(of, settings)` a plot. */
   constructor(schema, collection, go) {
     Object.assign(this, { schema, collection, go, measure: null, split: "" });
     this.choice = make("select", { id: "measure" });
@@ -55,46 +58,97 @@ export class Charts {
   async load() {
     try {
       const columns = await this.schema.columns(this.collection);
+      this.#requests.check();
       this.measure ??= firstMeasure(columns);
       const fields = columns.filter(({ name, type }) => name !== "id" && isNumber(type));
       this.choice.replaceChildren(...[new Measure(), ...fields.map(({ name }) => new Measure(name))].map(({ field, name }) => (
         make("option", { value: field ?? "", textContent: name, selected: field === this.measure.field }))));
-      const paths = await pathsOf(this.schema, this.collection, isCategory);
+      const paths = await pathsOf(this.schema, this.collection, isCategory, this.#requests);
+      this.#requests.check();
       this.parts.replaceChildren(make("option", { value: "", textContent: "the best field" }),
         ...paths.map((path) => make("option", { value: path, textContent: plain(path), selected: path === this.split })));
     } catch (error) {
-      showError(this.error, error);
+      if (!this.#requests.signal.aborted) showError(this.error, error);
       return;
     }
     await this.#read();
   }
 
   async #read() {
-    this.#abort.abort();
-    const { signal } = (this.#abort = new AbortController());
+    this.#reading?.stop();
+    if (this.#requests.signal.aborted) return;
+    const requests = (this.#reading = new Requests());
+    const { signal } = requests;
+    let running = 1;
+    const isDone = () => {
+      running--;
+      if (!running && !signal.aborted) this.element.removeAttribute("aria-busy");
+    };
     this.element.setAttribute("aria-busy", "true");
     showError(this.error, null);
-    const { main, rest, reader } = analyse(this.schema, this.collection, this.measure, this.split, signal);
     try {
+      const { main, parts, reader, facts } = await analyse(this.schema, this.collection, this.measure, this.split, requests);
       const table = await main;
-      if (signal.aborted) return;
+      requests.check();
       this.#showMain(table);
-      const { facts, charts } = await rest;
-      if (signal.aborted) return;
-      this.facts.replaceChildren(...facts.map(({ name, value, note }) => make("div", {},
-        make("dt", { textContent: name }), make("dd", { className: "fact", textContent: value }),
-        make("dd", { className: "note", textContent: note }))));
-      const wide = charts.filter(({ kind }) => kind === "time");
-      this.rest.replaceChildren(...[...wide, ...charts.filter((chart) => !wide.includes(chart))].map((chart) => (
-        this.#frame(chart, draw(chart, (filter) => this.#browse(filter)), chart.kind === "time" ? "wide" : ""))));
-      if (!table && !charts.length && !reader.failure) this.rest.replaceChildren(this.#empty());
+      const start = (work) => {
+        running++;
+        return work().catch((error) => signal.aborted || showError(this.error, error)).finally(isDone);
+      };
+      start(async () => {
+        const list = await facts();
+        requests.check();
+        this.#showFacts(list);
+      });
+      this.#showParts(parts, start, requests, reader, Boolean(table));
       // The charts that work stay, and the person must know that some are missing.
       if (reader.failure) showError(this.error, reader.failure);
     } catch (error) {
       if (!signal.aborted) showError(this.error, error);
     } finally {
-      if (!signal.aborted) this.element.removeAttribute("aria-busy");
+      isDone();
     }
+  }
+
+  #showFacts(facts) {
+    this.facts.replaceChildren(...facts.map(({ name, value, note }) => make("div", {},
+      make("dt", { textContent: name }), make("dd", { className: "fact", textContent: value }),
+      make("dd", { className: "note", textContent: note }))));
+  }
+
+  /** Each chart has a place. It reads its numbers when the place comes near the view. */
+  #showParts(parts, start, requests, reader, hasMain) {
+    let left = parts.length;
+    let hasChart = hasMain;
+    const isLast = () => {
+      if (!left && !hasChart && !reader.failure) this.rest.replaceChildren(this.#empty());
+    };
+    const places = new Map(parts.map((part) => (
+      [make("div", { className: part.isWide ? "waiting-chart wide" : "waiting-chart" }), part])));
+    const watch = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        watch.unobserve(target);
+        const { load, isWide } = places.get(target);
+        start(async () => {
+          const chart = await load();
+          requests.check();
+          left--;
+          if (reader.failure) showError(this.error, reader.failure);
+          if (chart) {
+            hasChart = true;
+            target.replaceWith(this.#frame(chart, draw(chart, (filter) => this.#browse(filter)), isWide ? "wide" : ""));
+          } else {
+            target.remove();
+          }
+          isLast();
+        });
+      }
+    }, { root: this.element, rootMargin: "400px 0px" });
+    requests.signal.addEventListener("abort", () => watch.disconnect());
+    this.rest.replaceChildren(...places.keys());
+    for (const place of places.keys()) watch.observe(place);
+    isLast();
   }
 
   #browse(filter) {
@@ -108,15 +162,23 @@ export class Charts {
       make("p", { textContent: "Charts need a field with dates, numbers, links or categories." }));
   }
 
-  /** The answer, what it is about, the way to its query, and the picture. */
+  /** The answer, what it is about, the ways to its query, to the Plot page and to a file, and the picture. */
   #frame(chart, picture, look = "", ...tools) {
     const open = button({ name: "terminal", title: "Open as a query" }, () => {
       hideTip();
       this.go.query(chart.query);
     });
+    const save = button({ name: "export", title: "Export this chart" }, () => {
+      const view = chart.kind === "table" && this.#stage?.works ? () => this.#stage.picture() : null;
+      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#requests.signal, view, chart.plot ? "" : NO_PLOT);
+    });
+    const plot = chart.plot && button({ name: "pie", title: "Open as a plot" }, () => {
+      hideTip();
+      this.go.plot({ collection: this.collection }, chart.plot);
+    });
     return make("article", { className: look }, make("header", {},
       make("div", {}, make("h2", { textContent: chart.title }), make("p", { className: "note", textContent: chart.what })),
-      make("div", { className: "tools" }, ...tools, open)), picture, numbers(chart));
+      make("div", { className: "tools" }, ...tools, ...(plot ? [plot] : []), save, open)), picture, numbers(chart));
   }
 
   #showMain(table) {
@@ -176,8 +238,11 @@ export class Charts {
   }
 
   stop() {
-    this.#abort.abort();
+    this.#requests.stop();
+    this.#reading?.stop();
     this.#stage?.stop();
+    this.#stage = null;
+    clear(this.element);
     hideTip();
   }
 }

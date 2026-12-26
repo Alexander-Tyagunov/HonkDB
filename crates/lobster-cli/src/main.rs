@@ -8,6 +8,8 @@ mod documents;
 mod export;
 mod field;
 mod files;
+#[cfg(unix)]
+mod frames;
 mod history;
 mod image;
 mod import;
@@ -17,6 +19,7 @@ mod log;
 mod mcp;
 mod names;
 mod owner;
+mod pattern;
 mod pool;
 mod serve;
 mod shell;
@@ -91,9 +94,9 @@ enum Command {
     Upgrade {
         db: PathBuf,
     },
-    /// Show the definitions of an earlier version that this one refuses, or remove them
+    /// Show the rules of another version that this one refuses, or remove them
     ///
-    /// For a database that does not open because an expression has too many levels, and for roles
+    /// For a database that does not open because this version refuses one of its rules, and for roles
     /// that do not work.
     Repair {
         db: PathBuf,
@@ -117,6 +120,7 @@ enum Command {
         #[command(flatten)]
         access: owner::AccessArgs,
     },
+    Pattern(pattern::Args),
     /// Show the time zone of the database, or set it, for example Europe/Berlin
     Zone {
         db: PathBuf,
@@ -127,6 +131,9 @@ enum Command {
     /// Show the scheduled actions, or set, try or remove one. Only lobster serve runs them
     Schedule(owner::ScheduleArgs),
     /// Show the roles, or set or remove one. A role permits only some collections and records
+    ///
+    /// To hide records by a word in a text, use contains. In a pattern, write [\s\S]* and not .*,
+    /// which stops at the end of a line.
     Role(owner::RoleArgs),
     /// Add a field to a collection that exists, or give a field another name
     #[command(subcommand)]
@@ -178,6 +185,16 @@ enum Command {
     /// Make, show and remove the accounts for `lobster web`
     #[command(subcommand)]
     WebAccount(web::accounts::Command),
+    /// Show live charts in the pages of other websites, only on this computer
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Frames(frames::Command),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Frames {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
@@ -197,6 +214,7 @@ fn main() -> ExitCode {
             | Command::Web(_)
             | Command::WebAccount(_)
             | Command::WebFile { .. }
+            | Command::Frames { .. }
     );
     let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
     match loaded.and_then(|()| run(command)) {
@@ -243,6 +261,7 @@ fn run(command: Command) -> Result<ExitCode> {
             let options = QueryOptions { max_rows, zone, params, ..QueryOptions::default() };
             return print_query(&view, &query, &options);
         }
+        Command::Pattern(args) => return pattern::run(args),
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::Trigger(command) => {
             let db = open(&command.db)?;
@@ -277,6 +296,10 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Token(command) => token::run(command)?,
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
+        #[cfg(unix)]
+        Command::Frames(command) => frames::run(command)?,
+        #[cfg(not(unix))]
+        Command::Frames { .. } => anyhow::bail!("lobster frames works only on macOS and Linux"),
         Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)

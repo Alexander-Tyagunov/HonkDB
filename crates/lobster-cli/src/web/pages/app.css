@@ -17,6 +17,17 @@
   --on-press: light-dark(#ffffff, #1a1028);
   --hot: light-dark(#e63a1e, #ff4b2e);
   --bar: light-dark(#8f86a0, #756a8c);
+  /* The series of a plot, as in the desktop app, and the colors of a table of heat. */
+  --s0: light-dark(#2f6beb, #4f86f7);
+  --s1: light-dark(#b07a10, #b9821a);
+  --s2: light-dark(#0e8f6c, #1ba37e);
+  --s3: light-dark(#e0523a, #e8684f);
+  --s4: light-dark(#8a55e0, #a070f0);
+  --s5: light-dark(#c9417f, #d65a9a);
+  --s6: light-dark(#5f7f1e, #7e9f2e);
+  --s7: light-dark(#0f86a8, #2a9dbf);
+  --heat-low: light-dark(#f3dfb8, #4b3a7c);
+  --heat-high: light-dark(#b9853f, #f3dfb8);
   --mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
@@ -276,6 +287,7 @@ select {
 .fact { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; }
 .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; }
 .wide { grid-column: 1 / -1; }
+.waiting-chart { min-height: 300px; }
 article { min-width: 0; padding: 16px 0 24px; }
 article > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-bottom: 12px; }
 article h2 { font-size: 16px; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
@@ -332,6 +344,41 @@ article h2 { font-size: 16px; line-height: 1.3; letter-spacing: -0.01em; overflo
   pointer-events: none;
 }
 .tip strong { font-size: 16px; }
+.tip .series { display: flex; align-items: center; gap: 6px; }
+.tip .series strong { margin-left: auto; font-size: 14px; }
+.tip i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+
+/* A plot. The server lays it out, so there are only the lines and the signs here. */
+.plotting { display: flex; flex-direction: column; }
+.plotting article { display: flex; flex: 1; flex-direction: column; min-height: 340px; }
+.plotting h2 { font-size: 22px; letter-spacing: -0.02em; }
+.controls { gap: 8px 16px; }
+.controls label { display: flex; align-items: center; gap: 8px; }
+.controls select { max-width: 220px; }
+.plot-stage { flex: 1; min-height: 260px; overflow: auto; }
+.plot-box { height: 100%; }
+.plot { display: block; width: 100%; height: 100%; user-select: none; }
+.plot:focus-visible { outline: 2px solid var(--live); outline-offset: -2px; border-radius: 8px; }
+.plot text { font-family: inherit; pointer-events: none; }
+.mark-curve { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mark-slice, .mark-dot { stroke: var(--base); }
+.places { fill: transparent; }
+.outline { fill: none; stroke: var(--ink); stroke-width: 2; }
+.strip { fill: color-mix(in srgb, var(--live) 12%, transparent); }
+.said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ask.share { width: 560px; max-width: 94vw; }
+.share h3 { font-size: 13px; }
+.share .fields { overflow-wrap: anywhere; }
+.share .warning { font-weight: 600; overflow-wrap: anywhere; }
+.share .preview { max-height: 320px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--base); }
+.share .preview :is(canvas, svg) { display: block; width: 100%; height: auto; }
+.share .choice { display: flex; align-items: center; gap: 8px; }
+.share .choice input { flex: none; width: auto; }
+.share pre + .filter { margin-top: 8px; }
+.frame-form { display: grid; gap: 10px; }
+.frame-form p { margin: 0; }
+.frame-form .main { justify-self: start; }
+
 .stage3d { position: relative; height: clamp(320px, 62vh, 640px); overflow: hidden; }
 .stage3d canvas { mask-image: linear-gradient(#000 calc(100% - 44px), transparent); display: block; width: 100%; height: 100%; border-radius: 12px; cursor: grab; touch-action: pan-y; }
 .stage3d .hint { position: absolute; left: 0; bottom: 0; font-size: 11.5px; pointer-events: none; }
@@ -429,9 +476,9 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 .form pre { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .form summary { cursor: pointer; }
 .ask footer { display: flex; justify-content: flex-end; gap: 8px; }
-.wide { width: 720px; max-width: calc(100vw - 32px); }
-.wide h3 { margin-top: 8px; font-size: 13px; }
-.wide > div { display: grid; gap: 12px; }
+dialog.wide { width: 720px; max-width: calc(100vw - 32px); }
+dialog.wide h3 { margin-top: 8px; font-size: 13px; }
+dialog.wide > div { display: grid; gap: 12px; }
 /* The space keeps the frame of the focus and the bar for scrolling off the inputs. */
 .fields { display: grid; gap: 8px; max-height: 44vh; padding: 3px 14px 3px 3px; overflow: auto; }
 .fields li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
@@ -447,7 +494,7 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 .rules .fields { max-height: none; overflow: visible; }
 /* The place of the pattern button, in a field that has none. */
 .fields .gap { flex: none; width: 44px; }
-.wide > .ready { display: flex; flex-wrap: wrap; gap: 8px; }
+dialog.wide > .ready { display: flex; flex-wrap: wrap; gap: 8px; }
 #pattern-window li:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .pattern { padding: 8px 12px; border-radius: 8px; background: var(--quiet); overflow-wrap: anywhere; }
 #pattern-window li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 3px; overflow-wrap: anywhere; }
@@ -455,7 +502,7 @@ dialog::backdrop { background: rgb(10 6 18 / 0.6); }
 #pattern-window .goal { align-items: end; }
 #pattern-window mark { border-radius: 3px; background: var(--hot); color: var(--on-press); }
 #pattern-window .pattern mark { background: var(--live); }
-.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; max-height: 44vh; overflow: auto; }
+dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; max-height: 44vh; overflow: auto; }
 .editor { position: relative; }
 .suggestions {
   position: absolute;

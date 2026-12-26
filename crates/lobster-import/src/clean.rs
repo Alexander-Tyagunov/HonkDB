@@ -250,7 +250,7 @@ impl Source {
         let formula = RowFormula::new(&columns, expression, zone)?;
         let known = self.names.iter().position(|known| known == name);
         check_size(self.names.len() + usize::from(known.is_none()), self.rows.len())?;
-        let runner = formula.runner();
+        let runner = formula.runner(self.stop.clone());
         for (i, row) in self.rows.iter_mut().enumerate() {
             let value = values(row, &columns, zone).and_then(|row| Ok(runner.value(&row)?));
             let cell = to_cell(&value.map_err(|error| cannot_read(i, &error.to_string()))?);
@@ -273,7 +273,7 @@ impl Source {
     fn filter(&mut self, condition: &str, zone: Zone) -> Result<()> {
         let columns = self.typed_columns();
         let formula = RowFormula::condition(&columns, condition, zone)?;
-        let runner = formula.runner();
+        let runner = formula.runner(self.stop.clone());
         let is_kept = |row: &Vec<Json>| -> Result<bool> {
             Ok(runner.is_true(&values(row, &columns, zone)?)?)
         };

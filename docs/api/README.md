@@ -5,13 +5,13 @@ the web app, the MCP server and your own programs. If the server does something 
 defect.
 
 **State of this text.** The project is before its first release. *Fixed* means that the rule does not
-change any more. *Draft* means that the shape can still change. The [conformance tests](../../tests/conformance/README.md) show what a
-server does now.
+change any more. *Draft* means that the shape can still change. *Not built* means that this is only a plan, and
+that no server has it. The [conformance tests](../../tests/conformance/README.md) show what a server does now.
 
 | Section | State |
 | --- | --- |
 | [Connection and host](#connection-and-host) | fixed |
-| [Tokens](#tokens) | fixed, `--can` is a draft |
+| [Tokens](#tokens) | fixed, `--can` is not built |
 | [What a client cannot see](#what-a-client-cannot-see) | fixed |
 | [Errors](#errors) | fixed |
 | [Values](#values) | fixed |
@@ -108,7 +108,7 @@ a database with the first file format. The answer to the repeated write then cou
 
 | Role | Routes |
 | --- | --- |
-| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/mcp` |
+| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
 | `write` | also `POST /v1/write`, `/v1/load`, `/v1/history`; `PUT /v1/file`; queries with `as of` |
 | `admin` | also `POST /v1/backup`, `GET /metrics`, and changes of roles, triggers, schedules and the history |
 
@@ -435,6 +435,10 @@ Lobster-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4
   automatic number, and no computed field that uses one of them.
 - The field and schema docs describe all operations that change the schema, and [server.md](../server.md#requests) the others.
 
+`POST /v1/pattern` is **a draft**. It explains a pattern and tries it on texts and on a field:
+[server.md](../server.md#try-a-pattern) shows it. A client asks the server and does not use the regular expressions of its
+own language, because these can give another result.
+
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
 1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above. For an `admin`, a change with a
 [rename](#rename-a-field-or-a-collection) also has `renamed`, a list of texts such as `"renamed customers.phone to customers.mobile"`. Another token
@@ -722,8 +726,9 @@ is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one 
 ```
 
 - The server makes the collection in the transaction of the load. When the load fails, or in a dry run, there is no new collection.
-- It needs the same right as `create_collection` in `/v1/write`: the role `write` or `admin`, and with `--can` the operation `schema`. The inserts need `insert` too.
-- A token with a role of the database, and one whose `--can` does not have `schema`, get `403 not_allowed`. The server looks at this right
+- It needs the same right as `create_collection` in `/v1/write`: the role `write` or `admin`. With `--can`, which is not
+  built, it needs the operation `schema`, and the inserts need `insert` too.
+- A token with a role of the database, and later one whose `--can` does not have `schema`, get `403 not_allowed`. The server looks at this right
   before it looks at the name or the definition, so the answer does not tell if a collection with this name exists.
 - An unknown member of `create` is `400`. The check that a change of the schema shows a role nothing new is the same as in `/v1/write`.
 - A load can create one collection. The first line has at most 1 MiB, and its bytes and values count for the limits of the load.
@@ -792,6 +797,8 @@ git repository. It is only information: a client MUST NOT choose what it does by
 `request_bytes` and `load_bytes` depend on the memory of the server. `request_bytes` is 4194304, or 1048576 with less than 512 MiB. A client that
 divides its writes MUST read them here, and not use a fixed number.
 
+`can` is for [`--can`](#tokens), which is not built. Until then, it is always `null`.
+
 ## Agents: `/mcp`
 
 `POST /mcp` speaks the Model Context Protocol. The tools have the same rights and checks as `/v1`.
@@ -814,7 +821,7 @@ The [formats of values](#values) are the same.
 | --- | --- | --- |
 | A body | `request_bytes` of `/v1/info`: 4 MiB, or 1 MiB when the server has less than 512 MiB of memory; a message to `/mcp` 1 MiB (draft); a file 25 MiB; a load `load_bytes` of `/v1/info` | 413 |
 | The time for a body | 30 s; 120 s for a file; more for a [load](#schema-load-and-export). In each 10 s, 32 KiB or the end of the body must arrive | 408 |
-| An answer | 16 MiB; use an export for more | 422 `result_too_large` |
+| An answer | 16 MiB. Ask for fewer rows or fields, or use [`/v1/export`](#schema-load-and-export) | 422 `result_too_large` |
 | The work of one write | `write_work_bytes` of `/v1/info`: 128 MiB of records that its changes read and write. A record counts each time, also for `expected`, a trigger, a role and the history. No new change starts after 30 s. One change of a very large record is still possible. A load can have 64 bytes more for each byte of its body, and has no limit for the time | 422 `write_too_large`. Nothing is saved. Send fewer changes in one request |
 | The time of a query | 30 s | 422 `query_timeout` |
 | The memory of a query | depends on `--memory` | 422 `query_too_large` |

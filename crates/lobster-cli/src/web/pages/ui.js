@@ -145,3 +145,12 @@ export function makeProblem() {
   place.setAttribute("role", "alert");
   return place;
 }
+
+/**
+ * Takes a part of the page apart, for the end of a screen. A hidden page has no new frame, and the
+ * browser can then hold a removed element. Without this, the element holds all that was around it.
+ */
+export function clear(element) {
+  for (const part of element.querySelectorAll("*")) part.replaceChildren();
+  element.replaceChildren();
+}

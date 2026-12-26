@@ -135,6 +135,32 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Result" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/pattern:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
+    post:
+      operationId: tryPattern
+      x-read: true
+      tags: [data]
+      summary: Explain a pattern, and try it on texts and on a field
+      description: It changes nothing. A client with a role of the database gets only the records that it can see.
+      x-role: read
+      x-state: draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatternRequest" }
+      responses:
+        "200":
+          description: The explanation and the results
+          headers:
+            Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatternAnswer" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/export:
     parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
     post:
@@ -1019,6 +1045,71 @@ components:
           description: In place of refs, in a repeated answer to a load that had labels
           x-state: draft
           const: false
+    PatternRequest:
+      type: object
+      additionalProperties: false
+      required: [pattern]
+      properties:
+        pattern: { type: string, description: At most 1000 bytes }
+        values:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: Texts to try, with at most 64 KiB together
+        column:
+          type: object
+          additionalProperties: false
+          required: [collection, field]
+          properties:
+            collection: { type: string }
+            field: { type: string, description: A field with the type string or choice }
+    PatternAnswer:
+      type: object
+      required: [parts, values]
+      properties:
+        parts:
+          type: array
+          items:
+            type: object
+            required: [start, end, level, text]
+            properties:
+              start: { $ref: "#/components/schemas/Count" }
+              end: { $ref: "#/components/schemas/Count" }
+              level: { $ref: "#/components/schemas/Count" }
+              text: { type: string }
+          description: One line for each part. start and end are bytes of the pattern.
+        values:
+          type: array
+          items: { $ref: "#/components/schemas/PatternFit" }
+        column:
+          type: object
+          required: [fits, breaks, empty, examples, condition]
+          properties:
+            fits: { $ref: "#/components/schemas/Count" }
+            breaks: { $ref: "#/components/schemas/Count" }
+            empty: { $ref: "#/components/schemas/Count" }
+            examples:
+              type: array
+              maxItems: 20
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/PatternFit"
+                  - type: object
+                    required: [id, value, cut]
+                    properties:
+                      id: { $ref: "#/components/schemas/Id" }
+                      value: { type: string, description: At most 200 bytes }
+                      cut: { type: boolean, description: true when value is only the start }
+            condition: { type: string, description: The condition of a check with this pattern }
+    PatternFit:
+      type: object
+      required: [fits]
+      properties:
+        fits: { type: boolean }
+        stops_at:
+          type: integer
+          minimum: 0
+          description: The byte of the first character that does not fit. Without it, more must follow.
     HistoryRequest:
       type: object
       additionalProperties: false

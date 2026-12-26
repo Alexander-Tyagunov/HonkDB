@@ -40,6 +40,7 @@ mod load;
 mod mcp;
 mod memory;
 mod pictures;
+mod planned;
 mod queries;
 mod repeat;
 mod roles;

@@ -1,5 +1,6 @@
 //! Splits query text into tokens.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::ast::{Literal, Span};
@@ -56,7 +57,11 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {
             at += 1 + len;
             Token::Param(name[..len].to_owned())
         } else if c == '"' || c == '\'' {
-            let (value, len) = quoted(rest, c).ok_or_else(|| {
+            // `\d` has a meaning in a pattern, so its text keeps each backslash.
+            let is_pattern = matches!(tokens.last(), Some((Token::Word(word), _))
+                if word.eq_ignore_ascii_case("matches"));
+            let read = if is_pattern { quoted_pattern } else { quoted };
+            let (value, len) = read(rest, c).ok_or_else(|| {
                 InputError::new("the text has no closing quote").at(start..text.len())
             })?;
             at += len;
@@ -74,6 +79,20 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {
     Ok(tokens)
 }
 
+/// All words of a query or an expression: the names in it, and the words of the language. A word in
+/// quotes or in a comment is not one of them.
+///
+/// # Errors
+///
+/// Returns an error when the text has a character or an open quote that no query can have.
+pub fn words(text: &str) -> Result<BTreeSet<String>, InputError> {
+    let words = tokenize(text)?.into_iter().filter_map(|(token, _)| match token {
+        Token::Word(word) => Some(word),
+        _ => None,
+    });
+    Ok(words.collect())
+}
+
 fn number_len(text: &str) -> usize {
     let digits = |s: &str| s.bytes().take_while(|b| b.is_ascii_digit() || *b == b'_').count();
     let whole = digits(text);
@@ -88,6 +107,36 @@ fn number_len(text: &str) -> usize {
         return len;
     }
     text.len() - unsigned.len() + digits(unsigned)
+}
+
+/// The number of patterns in an expression or a rule. A text that is not valid has none.
+pub(crate) fn count_patterns(text: &str) -> usize {
+    let tokens = tokenize(text).unwrap_or_default();
+    let is_pattern = |pair: &&[(Token, Span)]| {
+        let is_matches = matches!(&pair[0].0, Token::Word(w) if w.eq_ignore_ascii_case("matches"));
+        is_matches && matches!(&pair[1].0, Token::Text(_))
+    };
+    tokens.windows(2).filter(is_pattern).count()
+}
+
+/// Reads a quoted pattern. Only a backslash before the closing kind of quote goes away.
+fn quoted_pattern(text: &str, quote: char) -> Option<(String, usize)> {
+    let mut value = String::new();
+    let mut chars = text.char_indices().skip(1);
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                let next = chars.next()?.1;
+                if next != quote {
+                    value.push('\\');
+                }
+                value.push(next);
+            }
+            c if c == quote => return Some((value, at + 1)),
+            c => value.push(c),
+        }
+    }
+    None
 }
 
 /// Reads quoted text with `\n`, `\t`, `\\` and escaped quotes. Returns the value and its length.

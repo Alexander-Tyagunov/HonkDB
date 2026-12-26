@@ -21,6 +21,7 @@ pub enum Route {
     Schema,
     Query,
     Export,
+    Pattern,
     Write,
     Load,
     History,
@@ -41,6 +42,7 @@ impl Route {
             "/v1/schema" => Self::Schema,
             "/v1/query" => Self::Query,
             "/v1/export" => Self::Export,
+            "/v1/pattern" => Self::Pattern,
             "/v1/write" => Self::Write,
             "/v1/load" => Self::Load,
             "/v1/history" => Self::History,
@@ -63,6 +65,7 @@ impl Route {
             Self::Schema => ("schema", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
             Self::Export => ("export", Method::POST, Some(Role::Read)),
+            Self::Pattern => ("pattern", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
             Self::Load => ("load", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.
@@ -80,6 +83,7 @@ impl Route {
             self,
             Self::Query
                 | Self::Export
+                | Self::Pattern
                 | Self::Write
                 | Self::Load
                 | Self::History

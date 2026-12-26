@@ -1,11 +1,10 @@
 //! Files on their way to and from the process that reads and writes them, see [`super::files`].
 
-use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::BodyExt;
@@ -24,6 +23,7 @@ use super::api::{broken, not_valid};
 use super::files::Work;
 use super::limits::Stop;
 use super::memory::Memory;
+use super::people::{self, People};
 use super::route::{Reply, Step};
 use crate::names;
 use crate::token::{hex, random};
@@ -76,12 +76,12 @@ pub struct Reads {
 pub struct Turns {
     places: Arc<Semaphore>,
     /// The people with a file on its way.
-    people: Arc<Mutex<HashSet<String>>>,
+    people: People,
 }
 
 /// The place of one person. A person has at most one, so nobody can take the places of the others.
 pub struct Turn {
-    _person: Person,
+    _person: people::Work,
     place: Option<OwnedSemaphorePermit>,
 }
 
@@ -89,18 +89,6 @@ impl Turn {
     /// Gives the place to the next person. This one still has a file on its way.
     pub fn free_place(&mut self) {
         self.place = None;
-    }
-}
-
-/// The name of a person in [`Turns::people`].
-struct Person {
-    name: String,
-    people: Arc<Mutex<HashSet<String>>>,
-}
-
-impl Drop for Person {
-    fn drop(&mut self) {
-        self.people.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.name);
     }
 }
 
@@ -190,14 +178,14 @@ impl Reads {
 
 impl Turns {
     fn new(most: usize) -> Self {
-        Self { places: Arc::new(Semaphore::new(most)), people: Arc::default() }
+        Self { places: Arc::new(Semaphore::new(most)), people: People::new(1) }
     }
 
     pub async fn enter(&self, name: &str) -> Step<Turn> {
         // The person comes first, so a second request of one person takes no place while it waits.
         let end = Instant::now() + PERSON_WAIT;
         let person = loop {
-            if let Some(person) = self.person(name) {
+            if let Some(person) = self.people.enter(name) {
                 break person;
             }
             if Instant::now() >= end {
@@ -209,12 +197,6 @@ impl Turns {
         let place = timeout(WAIT, Arc::clone(&self.places).acquire_owned()).await;
         let place = place.ok().and_then(Result::ok).ok_or_else(Reply::busy)?;
         Ok(Turn { _person: person, place: Some(place) })
-    }
-
-    fn person(&self, name: &str) -> Option<Person> {
-        let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_new = people.insert(name.to_owned());
-        is_new.then(|| Person { name: name.to_owned(), people: Arc::clone(&self.people) })
     }
 }
 

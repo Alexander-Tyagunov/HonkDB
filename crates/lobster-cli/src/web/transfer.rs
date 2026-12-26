@@ -22,7 +22,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, defect, no_server, not_valid, object};
+use super::api::{App, From, broken, defect, no_answer, no_server, not_valid, object};
 use super::chunks::Chunks;
 use super::content::Download;
 use super::errors;
@@ -228,8 +228,10 @@ impl App {
     pub async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer =
+            self.upstream.send(call, &signed.token, body, self.memory.room(0), &may_go).await;
+        let answer =
+            answer.map_err(|error| no_answer(call, &error))?.ok_or_else(Reply::signed_out)?;
         let answer = self.good(from, answer)?;
         serde_json::from_slice(&answer.body)
             .map_err(|_| broken("the database server answered in another form"))
@@ -322,7 +324,8 @@ impl App {
         let body = query.to_string();
         let opened =
             self.upstream.open(&signed.token, body.as_bytes(), &self.memory, &may_go).await;
-        match opened.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)? {
+        let opened = opened.map_err(|error| no_answer(Call::Export, &error))?;
+        match opened.ok_or_else(Reply::signed_out)? {
             Opened::Lines(lines) => Ok(lines),
             Opened::Refused(answer) => {
                 self.good(from, answer)?;

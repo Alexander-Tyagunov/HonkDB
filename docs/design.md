@@ -77,8 +77,8 @@ The sidebar is night (`#1F1730`) on both themes.
   text are always with them. So nobody must see the difference between two reds.
 - **Contrast** (WCAG 2.2, AA): text needs 4.5 to 1, and marks need 3 to 1. The lowest text is above
   4.5 on `base`, `raised`, `overlay` and `quiet`, and `mark` is above 3 on `base` and `raised`.
-- **Groups** use six colors in a fixed order: blue, amber, green, coral, violet, pink. A script
-  checked the order for color blindness on both themes.
+- **Groups** use eight colors in a fixed order: blue, amber, green, coral, violet, pink, olive, teal.
+  A script checked the order for color blindness on both themes.
 - **Points in 3D** cross each other, so each pair of colors must differ. Only the first three do.
   The 3D view gives them to the three largest groups, and gray to the others. A click on a name
   shows that group alone.
@@ -129,3 +129,58 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - More than 5,000 records open as stacks, because a cloud of them hides its inside.
 - 3D is a view of records and not a decoration of a number: each point is one record. The stacks
   are a count that you can count.
+
+## Plots and exports
+
+- The Charts page chooses its charts. On the Plot page, a person does. It starts with a suggestion,
+  and a new kind keeps the settings that fit.
+- An automatic chart has the button **Open as a plot**. It opens the Plot page with the same collection, kind, fields
+  and measure. No kind of plot can show a change, the mean of a weekday, a share of the total or a table by the steps of
+  a number. Their export dialog says so.
+- The Plot page can show such a chart a little differently: a table has all months, and a histogram has its own steps.
+- A group of a linked record has the name of this record, as in the automatic charts. The id is there only for two
+  records with the same name, for a record without a name, and when the person cannot read the linked collection. The
+  name of the axis says which of them the plot shows.
+- A plot that does not fit is not drawn. The page says why, and what to change.
+- `lobster-plot` has the rules, the places of all marks and the round numbers. The window and an SVG
+  file use the same places, so they cannot show different things.
+- Bars and areas start at zero. There is never a second scale. At most 8 series and 6 slices: the
+  rest becomes "Other", and only for a sum or a count.
+- Every chart has the button **Export this chart**: a picture (PNG), a drawing (SVG, for flat
+  charts), a web page (HTML) and the numbers (CSV). The dialog lists the fields that
+  leave the database.
+- A name from the data has at most 200 characters in each picture, table and file, and ends with `…` when
+  it was longer. Two names that become equal get a number. A file has at most 8 MiB, and that of single
+  records 64 MiB. The writer stops there, and the dialog says why. A page that turns has no number above
+  1e300, because the size of its axis could be infinite.
+- A group at the start or the end of the dates can have only a part of its days: the data starts or ends at least three
+  days inside of it. Its name says "(a part)" in the picture, the table and each file, a note below says it too, and a
+  line to it has dashes.
+- One number has its short form, and all its digits below. So its files have all digits too. When it is the lowest or the
+  highest value, the dialog says that it is the value of a single record.
+- "Other" has the same grey in each kind.
+- The PNG file of a 3D view has its title above the view, as pixels only.
+- A PNG file is the chart in the window, with the angle of a 3D view. During the picture, the chart
+  has no buttons and no hint. The app waits until its light is clean and nothing is over it. A chart
+  that is larger than the window has no picture, and the dialog says so before the choice of a name.
+- The web app gets its plots and its chart files from the web server, which uses `lobster-plot` too. The
+  browser only paints, and a PNG file comes from the same places on a canvas. The page downloads a
+  file and never opens one.
+- The Charts page of the web app reads a chart when it comes near the view, and draws it when its
+  answer is there.
+- A drawing has one form for each kind of numbers: upright bars, a line, or a table of colors. The
+  dialog shows it before the export.
+- The web page of the 3D view with blocks has one script, so that a reader can turn it. Its policy permits only
+  this script. The script is the drawing of the web app, from the same source files. Without WebGL2, the page
+  shows its table.
+- The web page of the 3D view of single records has the same rules and its own drawing. It has the rounded values
+  of each point and no id, and its points are in the order of their values. The dialog says how many records it has.
+- The web page of a flat chart has no script. It has the drawing with its rounded numbers at the pointer, a table, and
+  the date, because its numbers never change. It follows the light or dark mode of the reader.
+- A live frame is a program of its own and not a part of the web app. It has another risk: its readers
+  have no account. It uses the same layout and the same drawing, so a chart looks the same in all places.
+- An app prepares a live frame and cannot publish it. The owner sees the real numbers at the terminal
+  before anybody else does.
+- The server has no mark for a token that can only read. `lobster frames` decides it from
+  `/v1/info` and `/v1/schema`, and takes each answer that is not clear as a right to write.
+- `lobster frames` needs the socket of `lobster serve`, so it does not run on Windows.

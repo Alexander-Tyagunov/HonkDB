@@ -193,6 +193,11 @@ decimal field to this type:
 A check uses only the fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null:
 write `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
 
+To refuse a word anywhere in a text, use `contains`. In a [pattern](lobsterquery.md#patterns), write `[\s\S]*` and not
+`.*`, which stops at the end of a line: a line break in the text would get past the check.
+`contains` looks at upper and lower case. To ignore it, use `lower(note) contains "secret"`, or `(?i)` at the start
+of a pattern.
+
 ## Computed fields
 
 `computed` are fields that a query computes, and nobody can write them. The expression uses only stored fields of its

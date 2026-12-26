@@ -81,7 +81,7 @@ impl Plan {
         let fill = value.into_iter().collect();
         let added = writer.add_fields(&self.collection, vec![self.field.clone()], &fill)?;
         let (readers, writers) = writer.catalog().roles_of(&self.collection)?;
-        let (changed, before) = (writer.roles_changed(), before.catalog().clone());
+        let (changed, before) = (writer.roles_changed()?, before.catalog().clone());
         Ok(Summary { plan: self.clone(), records, added, readers, writers, changed, before })
     }
 

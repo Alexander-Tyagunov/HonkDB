@@ -69,6 +69,7 @@ fuzz_target!(|text: &str| {
         max_rows: 1000,
         max_memory: 64 << 20,
         timeout: Some(Duration::from_secs(5)),
+        started: None,
         can_read_history: true,
         zone: Some(zone),
         cancel: None,

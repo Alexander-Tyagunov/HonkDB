@@ -6,12 +6,12 @@ use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Spa
 use super::lexer::{Token, tokenize};
 use super::params::Params;
 use crate::Value;
+use crate::catalog::SQL_WORDS;
 use crate::error::{InputError, cut};
 
 type Result<T> = std::result::Result<T, InputError>;
 
 const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
-pub(crate) const TOO_DEEP: &str = "the expression is too deep";
 /// Deeper nesting could use all of the stack.
 const MAX_DEPTH: usize = 64;
 /// A chain such as `1 + 1 + 1` makes a tree with one level for each operator. The type check, the
@@ -91,7 +91,7 @@ impl Parser {
     fn query(&mut self) -> Result<Query> {
         const EXAMPLE: &str = "start with a collection: orders | where total > 100 | take 10";
         let source = match self.name() {
-            Ok(name) if !["select", "from"].contains(&name.text.to_lowercase().as_str()) => name,
+            Ok(name) if !SQL_WORDS.contains(&name.text.to_lowercase().as_str()) => name,
             Ok(name) => {
                 return Err(InputError::new("this is SQL, not LobsterQuery")
                     .hint(EXAMPLE)
@@ -246,6 +246,11 @@ impl Parser {
             };
             self.count_operator()?;
             self.at += 1;
+            if op == BinaryOp::Matches && !matches!(self.peek(), Token::Text(_) | Token::Value(_)) {
+                // The lexer keeps the backslashes only in a text directly after the word, and the
+                // limit for patterns counts only these texts.
+                return Err(no_pattern(&self.span()));
+            }
             let right = self.binary(level + 1)?;
             if matches!(op, BinaryOp::And | BinaryOp::Or) {
                 let mut all = vec![left, right];
@@ -276,7 +281,7 @@ impl Parser {
     }
 
     fn too_deep(&self) -> InputError {
-        InputError::new(TOO_DEEP).at(self.span())
+        InputError::new("the expression is too deep").by_version().at(self.span())
     }
 
     fn count_operator(&mut self) -> Result<()> {
@@ -311,6 +316,7 @@ impl Parser {
                 "and" => (BinaryOp::And, 2),
                 "contains" => (BinaryOp::Contains, 3),
                 "starts_with" => (BinaryOp::StartsWith, 3),
+                "matches" => (BinaryOp::Matches, 3),
                 _ => return None,
             },
             _ => return None,
@@ -521,6 +527,12 @@ fn number(digits: &str, span: &Span) -> Result<Value<'static>> {
         let error = InputError::new(format!("the number {} is too large", cut(digits)));
         error.public("a number is too large").at(span.clone())
     })
+}
+
+pub(super) fn no_pattern(at: &Span) -> InputError {
+    InputError::new("matches needs a pattern in quotes directly after it")
+        .hint("for example: code matches \"[A-Z]{2}\\d+\"")
+        .at(at.clone())
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use crate::workspace::View;
 /// What a person can select in the menu.
 #[derive(Clone)]
 pub enum Command {
-    /// Shows a collection as a table, charts or a 3D view.
+    /// Shows a collection as a table, charts or a plot.
     Open(String, View),
     Go(View),
     Query(String),
@@ -190,9 +190,11 @@ fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
     let mut all = Vec::new();
     for collection in &catalog.collections {
         let name = &collection.name;
-        for (icon, what, view) in
-            [(icon::TABLE, "", View::Records), (icon::CHART_LINE_UP, " as charts", View::Charts)]
-        {
+        for (icon, what, view) in [
+            (icon::TABLE, "", View::Records),
+            (icon::CHART_LINE_UP, " as charts", View::Charts),
+            (icon::CHART_PIE_SLICE, " as a plot", View::Plot),
+        ] {
             let command = Command::Open(name.clone(), view);
             all.push(entry(icon, format!("{name}{what}"), Some(command)));
         }

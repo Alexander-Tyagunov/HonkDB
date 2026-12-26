@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyper::body::Bytes;
 use hyper::{StatusCode, header::HeaderValue};
@@ -112,6 +112,8 @@ impl App {
         let app = Arc::clone(&self);
         let job = move || {
             let _held = (held, export);
+            // The patterns of a role need time to build, and this time is a part of the limit.
+            let start = Instant::now();
             match app.asked(&body, &client, None) {
                 Ok((view, text, options)) => {
                     let options = QueryOptions {
@@ -119,6 +121,7 @@ impl App {
                         max_rows: usize::MAX,
                         max_memory: app.limits.query_memory / 2,
                         timeout: Some(TIME),
+                        started: Some(start),
                         ..options
                     };
                     app.write_lines(sink, |sink| view.query_into(&text, &options, sink).map(drop));

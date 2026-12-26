@@ -159,7 +159,7 @@ impl Writer<'_> {
         self.catalog = after;
         // Each role that worked has the same places as before, see `rewritten`. A new name can be the
         // one that another role needs.
-        self.note_checked_schema();
+        self.note_checked_schema()?;
         let Renamed { collection, field, to, .. } = &renamed;
         let line = match field {
             Some(field) => format!("renamed {collection}.{field} to {collection}.{to}"),
@@ -248,12 +248,12 @@ impl Writer<'_> {
             }
         }
         for (i, one) in before.roles.iter().enumerate() {
-            if !before.role_works(one) {
+            if !self.role_works(before, one)? {
                 // Its names mean nothing, so its text stays. The owner must write this rule again, and
                 // learns it here. With a name that the rule needs, it works again: then it is in
                 // `roles_changed`.
                 self.check_broken(&after)?;
-                if self.is_owner() && !after.role_works(one) {
+                if self.is_owner() && !self.role_works(&after, one)? {
                     self.hold(one.name.len() + size_of::<String>())?;
                     changed.roles_not_changed.push(one.name.clone());
                 }
