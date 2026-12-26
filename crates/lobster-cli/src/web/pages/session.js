@@ -492,7 +492,11 @@ addEventListener("pageshow", ({ persisted }) => persisted && appear());
 // cover, so that nobody loses a key.
 const notice = () => known && (isCovered || age(known) > MOST) && comeBack();
 const touch = ({ isTrusted }) => {
-  if (isTrusted) touched = clocks();
+  if (isTrusted) {
+    // The first key or button on a page that nobody saw is a return too.
+    if (isCovered && !isSeen()) returned = clocks();
+    touched = clocks();
+  }
   notice();
 };
 addEventListener("focus", notice);
