@@ -5,6 +5,7 @@
 
 use lobster_core::{Date, Value};
 
+use crate::digits::Seen;
 use crate::svg::{add, escaped, slice_start, write_marks};
 use crate::text::Text;
 use crate::{
@@ -83,11 +84,19 @@ fn write(shape: &Shape, note: &str, minutes: Option<u32>, most: usize) -> Result
     let mut out = Text::new(most);
     head(&mut out, &title, minutes);
     add(&mut out, format_args!("<body>\n<main>\n<h1>{title}</h1>"));
-    add(&mut out, format_args!("<p>{}</p>", escaped(note)));
+    add(
+        &mut out,
+        format_args!("<p>{}</p>", with_rounding(&escaped(note), shape.rounding(Seen::Table))),
+    );
     drawing(&mut out, shape, &title);
     table(&mut out, shape);
     out.push_str("</main>\n</body>\n</html>\n");
     out.finish()
+}
+
+/// The line below the title. A reader cannot see that 18,600 is a rounded number.
+pub(crate) fn with_rounding(note: &str, rounding: Option<String>) -> String {
+    rounding.map_or_else(|| note.to_owned(), |rounding| format!("{note} {rounding}"))
 }
 
 fn head(out: &mut Text, title: &str, minutes: Option<u32>) {
@@ -118,7 +127,7 @@ pub fn live_embed_code(file: &str, title: &str) -> String {
 fn embed(address: &str, title: &str, rights: &str) -> String {
     format!(
         "<iframe src=\"{address}\" title=\"{}\" sandbox=\"{rights}\" width=\"100%\" \
-         height=\"640\"></iframe>",
+         height=\"680\"></iframe>",
         escaped(title)
     )
 }

@@ -6,6 +6,7 @@
 
 use lobster_core::{InputError, Value};
 
+use crate::digits::Digits;
 use crate::grid::{Line, named, total};
 use crate::{Amount, Group, GroupKind, Result, Shape};
 
@@ -140,13 +141,15 @@ impl Shape {
     /// Rounds all numbers to two digits, and numbers of records also to a multiple of 5. Then one
     /// more record rarely changes a number, and the change does not tell its value.
     pub fn round(&mut self, is_count: bool) {
-        let step = if is_count { LEAST } else { 0 };
+        let (step, digits) =
+            if is_count { (LEAST, Digits::TwoOfRecords) } else { (0, Digits::Two) };
+        self.digits = digits;
         self.each(|value| value.rounded(DIGITS, step));
     }
 
     /// Keeps only the digits that the picture shows, so that no other part of an answer has more.
     pub fn keep_shown_digits(&mut self) {
-        self.has_all_digits = false;
+        self.digits = Digits::Shown;
         self.each(Amount::shown);
     }
 

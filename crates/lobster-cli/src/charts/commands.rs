@@ -85,8 +85,7 @@ pub fn add(
     line(format_args!("role of the token: {}", rights.database_role))?;
     let refresh = REFRESH.iter().find(|(minutes, _)| *minutes == refresh_minutes);
     line(format_args!("new numbers: {}", refresh.map_or("", |(_, text)| *text)))?;
-    let digits = if is_rounded { "two digits" } else { "the digits that the chart shows" };
-    line(format_args!("numbers: {digits}"))?;
+    line(format_args!("digits: {}", finished.rounding_rule()))?;
     line(format_args!("last day: {} (UTC)", day(rights.last_day)))?;
     line(format_args!(
         "everybody who can open the page can read, copy and keep all this. Your network and your app \

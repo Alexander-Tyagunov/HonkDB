@@ -6,6 +6,7 @@ use lobster_core::{Date, ErrorCode, InputError, QueryResult, Type, Value};
 
 use crate::amount::numbers_too_large;
 use crate::cloud::MAX_NUMBER;
+use crate::digits::Digits;
 use crate::grid::{Grid, Line, Naming, fold, total};
 use crate::linked::Names;
 use crate::name::{short_name, shorten};
@@ -50,8 +51,7 @@ pub struct Shape {
     pub without_x: Vec<Option<Amount>>,
     /// Each number is the value of one record, and not of a group.
     pub is_of_records: bool,
-    /// Its numbers have all their digits. A frame has only those that the picture shows.
-    pub(crate) has_all_digits: bool,
+    pub(crate) digits: Digits,
 }
 
 /// What the places on the x axis are.
@@ -320,7 +320,7 @@ fn empty_shape(plot: &Plot, fields: &Fields<'_>, answer: &QueryResult) -> Result
         of: 0,
         without_x: Vec::new(),
         is_of_records: plot.is_of_records(),
-        has_all_digits: true,
+        digits: Digits::All,
     })
 }
 

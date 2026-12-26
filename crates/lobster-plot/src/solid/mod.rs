@@ -9,6 +9,8 @@ use std::fmt::Write as _;
 use lobster_core::{Date, File, InputError, encode_base64};
 
 use crate::cloud::{self, MAX_NUMBER, write_list};
+use crate::digits::Seen;
+use crate::page::with_rounding;
 use crate::svg::escaped;
 use crate::text::Text;
 use crate::{Kind, MAX_FILE, MAX_RECORDS_FILE, Result, Shape, scale};
@@ -68,7 +70,7 @@ pub fn view_script(main: &str) -> String {
 pub fn solid_page(shape: &Shape, day: Date) -> Result<String> {
     let values = values(shape, false)?;
     let data = |out: &mut Text| write_data(out, shape, &values);
-    write(Text::new(MAX_FILE), &shape.title, data, &BLOCKS, day)
+    write(Text::new(MAX_FILE), (&shape.title, shape.rounding(Seen::Blocks)), data, &BLOCKS, day)
 }
 
 /// Makes a web page with the 3D view of single records.
@@ -88,7 +90,7 @@ pub fn cloud_page(picture: &cloud::Picture, day: Date) -> Result<String> {
         return Err(too_high());
     }
     let data = |out: &mut Text| picture.write_json(out, json);
-    write(Text::new(MAX_RECORDS_FILE), picture.title(), data, &RECORDS, day)
+    write(Text::new(MAX_RECORDS_FILE), (picture.title(), picture.rounding()), data, &RECORDS, day)
 }
 
 fn too_high() -> InputError {
@@ -98,7 +100,7 @@ fn too_high() -> InputError {
 
 fn write(
     mut out: Text,
-    title: &str,
+    (title, rounding): (&str, Option<String>),
     data: impl FnOnce(&mut Text),
     parts: &[&str],
     day: Date,
@@ -106,6 +108,8 @@ fn write(
     let (script, style) = (script(parts), lines(VIEW_STYLE));
     let (script_hash, style_hash) = (hash(&script)?, hash(&style)?);
     let title = escaped(title);
+    let note = format!("Exported on {day}. The numbers here do not change.");
+    let note = with_rounding(&note, rounding);
     // The policy must be before everything that it is about.
     out.push_str(&format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
@@ -114,7 +118,7 @@ fn write(
          form-action 'none'\">\n\
          <meta name=\"viewport\" content=\"width=device-width\">\n\
          <title>{title}</title>\n<style>{style}</style>\n</head>\n<body>\n<main>\n\
-         <h1>{title}</h1>\n<p>Exported on {day}. The numbers here do not change.</p>\n\
+         <h1>{title}</h1>\n<p>{note}</p>\n\
          <noscript><p>This page shows its numbers only when scripts are on.</p></noscript>\n\
          <div id=\"view\"></div>\n\
          <details id=\"numbers\" open><summary>Show the numbers</summary></details>\n</main>\n\

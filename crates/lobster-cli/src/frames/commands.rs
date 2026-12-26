@@ -220,8 +220,7 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
             "the role reads only some of the records, so there are new numbers after one hour at most"
         ))?;
     }
-    let numbers = if is_rounded { "two digits" } else { "the digits that the chart shows" };
-    line(format_args!("numbers: {numbers}"))?;
+    line(format_args!("digits: {}", finished.rounding_rule()))?;
     line(format_args!("last day: {} (UTC)", day(rights.last_day)))?;
     line(format_args!("everybody with a pass from this website can see and copy these numbers"))?;
     if let Some(warning) = shows.warning()? {

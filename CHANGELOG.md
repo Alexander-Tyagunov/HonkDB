@@ -20,6 +20,8 @@ New in the command and the server:
 - `lobster charts` keeps charts up to date as finished web pages in a folder, see [charts](docs/charts.md). You copy the pages to a website or a
   cloud and decide there who can open them, and the database can stay in a private network. A page shows only groups of at least 5 records, and a
   new name of a group only after you confirmed it.
+- A web page of a chart, a live frame and a page of `lobster charts` say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
+  without a word. The commands say it before you confirm. The numbers are the same as before.
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.
 - The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`
   for the other sections of a page.

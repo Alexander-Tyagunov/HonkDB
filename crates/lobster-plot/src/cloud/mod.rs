@@ -255,6 +255,12 @@ impl Picture {
         self.axes.iter().enumerate().filter(|(i, _)| self.layout.has_axis(*i, &self.axes))
     }
 
+    /// The numbers on the axes, without the dates.
+    pub(crate) fn numbers(&self) -> impl Iterator<Item = f64> {
+        let axes = self.shown_axes().filter(|(_, axis)| !axis.is_date);
+        axes.flat_map(|(i, _)| self.data.values.iter().map(move |values| values[i]))
+    }
+
     /// Returns `false` when a number is too large for the size of its axis.
     pub(crate) fn fits(&self) -> bool {
         self.data.values.iter().flatten().all(|value| value.abs() <= MAX_NUMBER)
