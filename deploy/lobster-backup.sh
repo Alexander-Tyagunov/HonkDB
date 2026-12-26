@@ -25,6 +25,15 @@ if test -z "$known"; then
     exit 1
 fi
 
+# The container sees all that is in the directory of the backups. So the folder for the upload must be beside it, also
+# when the setting ends with a slash. This script deletes the backups in that folder, so it must be another one.
+dir=$(CDPATH='' cd -- "$BACKUP_DIR" && pwd -P)
+folder=${dir%/*}/upload
+if test -L "$folder" || ! test -d "$folder" || test "$folder" -ef "$dir"; then
+    echo "no backup: $folder must be a directory of its own beside the backups, and not a link" >&2
+    exit 1
+fi
+
 # curl reads the token from a file, so it is not in the list of processes.
 # It connects to the server itself, and does not read the settings of a person.
 answer=$(curl -q --noproxy '*' --globoff --proto '=http,https' --fail-with-body --silent --show-error \
@@ -37,12 +46,11 @@ test -n "$name"
 
 # Who controls the container can put a link with this name there, or change it at any time. "ln -P" takes the file
 # itself, or the link itself, to a folder that the container does not see. So the check stays true.
-folder=${BACKUP_DIR%/*}/upload
 copy=$folder/$name
 # Also the copy of a run that stopped in the middle, because it would keep its space on the disk.
 rm -f -- "$folder"/*.lobster
 trap 'rm -f -- "$copy"' EXIT
-ln -P -- "$BACKUP_DIR/$name" "$copy"
+ln -P -- "$dir/$name" "$copy"
 if test -L "$copy" || ! test -f "$copy"; then
     echo "no upload: $name is not a normal file" >&2
     exit 1
@@ -51,6 +59,6 @@ upload "$copy"
 
 # The copy is in the cloud now. Keep the three newest ones here for a fast restore.
 # The names have the time in them, so the order of the names is the order of the time.
-ls "$BACKUP_DIR" | grep -E "^${name%-*}-[0-9]{8}T[0-9]+Z\.lobster\$" | sort -r | tail -n +4 |
-    while read -r old; do rm -- "$BACKUP_DIR/$old"; done
+ls "$dir" | grep -E "^${name%-*}-[0-9]{8}T[0-9]+Z\.lobster\$" | sort -r | tail -n +4 |
+    while read -r old; do rm -- "$dir/$old"; done
 echo "uploaded $name"

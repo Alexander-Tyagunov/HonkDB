@@ -265,11 +265,13 @@ echo "== a system that forbids that packages start services"
 old=$(pid)
 answers 101
 install_with 'policy-rc.d does not permit it' "an update" /root/newer.deb
+warns
 t "the old server still runs" is "$(pid)" "$old"
 t "the package asked for a restart" grep -q -x "$unit restart" /tmp/asked
 t "a removal" dpkg -r lobsterdb
 t "it stops the server" no curl -q -s --noproxy '*' $at/readyz
 install_with 'policy-rc.d does not permit a start' "a new installation" "$deb"
+warns
 t "the server does not run now, but starts with the machine" off enabled
 t "the package asked for a start" grep -q -x "$unit start" /tmp/asked
 for answer in 0 104; do

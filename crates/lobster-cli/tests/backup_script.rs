@@ -119,16 +119,17 @@ fn the_backup_script_uploads_no_link() {
     let curl = dir.join("bin/curl");
     fs::write(&curl, format!("#!/bin/sh\necho '{{\"file\":\"{name}\"}}'\n")).unwrap();
     fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let (from, to) = (local.display(), cloud.display());
-    let text = format!("BACKUP_DIR='{from}'\nupload() {{ cp \"$1\" '{to}'; }}\n");
-    fs::write(dir.join("backup.conf"), text).unwrap();
     fs::write(dir.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
-    let run = || {
+    let run_with = |from: &str| {
+        let to = cloud.display();
+        let text = format!("BACKUP_DIR='{from}'\nupload() {{ cp \"$1\" '{to}'; }}\n");
+        fs::write(dir.join("backup.conf"), text).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
         let tools = ["sed", "cp", "ln", "ls", "grep", "sort", "tail", "rm"];
         let mut command = common::script(&script, &tools, &dir.join("bin"));
         command.env("LOBSTER_CONF", &dir).output().unwrap()
     };
+    let run = || run_with(local.to_str().unwrap());
 
     std::os::unix::fs::symlink(dir.join("backup.header"), local.join(name)).unwrap();
     let output = run();
@@ -142,17 +143,47 @@ fn the_backup_script_uploads_no_link() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(files(&cloud), [name]);
     assert!(files(&upload).is_empty());
+
+    // The container can make a folder in the backups, and a slash at the end must not lead there.
+    let inside = local.join("upload");
+    fs::create_dir(&inside).unwrap();
+    fs::write(inside.join("other.lobster"), "of the container").unwrap();
+    for end in ["/", "//", "/."] {
+        let output = run_with(&format!("{}{end}", local.display()));
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(files(&inside), ["other.lobster"]);
+    }
+
+    // The script deletes what is in "upload", so that must not be the folder of the backups.
+    let refused = |from: &Path, kept: &Path| {
+        let output = run_with(from.to_str().unwrap());
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains("must be a directory of its own"), "{error}");
+        assert!(kept.exists());
+    };
+    let backup = upload.join(name);
+    fs::write(&backup, "a backup").unwrap();
+    refused(&upload, &backup);
+    fs::remove_dir_all(&upload).unwrap();
+    refused(&local, &local.join(name));
+    std::os::unix::fs::symlink(&local, &upload).unwrap();
+    refused(&local, &local.join(name));
 }
 
 #[test]
 fn the_backup_script_uses_http_only_on_this_computer() {
     let dir = common::directory("backup-address");
-    fs::create_dir(dir.join("bin")).unwrap();
+    let local = dir.join("local");
+    for dir in [&local, &dir.join("upload"), &dir.join("bin")] {
+        fs::create_dir_all(dir).unwrap();
+    }
     fs::write(dir.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
     // `false` stands in for curl, so no address gets a connection.
     std::os::unix::fs::symlink(common::find("false"), dir.join("bin/curl")).unwrap();
     let run = |url: &str| {
-        let text = format!("BACKUP_DIR=/none\nLOBSTER_URL='{url}'\nupload() {{ false; }}\n");
+        let from = local.display();
+        let text = format!("BACKUP_DIR='{from}'\nLOBSTER_URL='{url}'\nupload() {{ false; }}\n");
         fs::write(dir.join("backup.conf"), text).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
         let mut command = common::script(&script, &[], &dir.join("bin"));

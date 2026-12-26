@@ -60,17 +60,18 @@ permitted() {
     /usr/sbin/policy-rc.d lobsterdb.service "$1" || answer=$?
     test "$answer" -eq 0 || test "$answer" -eq 104
 }
-problem() {
-    echo "$1 The reason: journalctl -u lobsterdb" >&2
+warn() {
+    echo "$1" >&2
     echo "If another program has port 7600, send no token to it." >&2
 }
+problem() { warn "$1 The reason: journalctl -u lobsterdb"; }
 # An owner who masked, disabled or stopped the service keeps it so.
 case $(systemctl is-enabled lobsterdb.service 2>/dev/null || true) in masked*) start=masked ;; esac
 case $start in
 yes)
     systemctl enable lobsterdb.service
     if ! permitted start; then
-        echo "lobsterdb does not run, because /usr/sbin/policy-rc.d does not permit a start." >&2
+        warn "lobsterdb does not run, because /usr/sbin/policy-rc.d does not permit a start."
     elif ! begin start; then
         problem "lobsterdb does not run yet."
     fi
@@ -80,7 +81,7 @@ no)
     # A server that fails again and again is "activating" between two starts.
     active | activating | reloading)
         if ! permitted restart; then
-            echo "lobsterdb did not start again, because /usr/sbin/policy-rc.d does not permit it." >&2
+            warn "lobsterdb did not start again, because /usr/sbin/policy-rc.d does not permit it."
             echo "The new version runs after: sudo systemctl restart lobsterdb" >&2
         elif ! begin restart; then
             problem "lobsterdb does not run after the update."
