@@ -116,6 +116,7 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - The window for choices and currencies can also start automatic numbers in a text field that exists.
 - **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 - An account that can only read does not get **Import a file**.
+- A computer that sleeps while a page renews its session does not have to sign in again.
 - `lobster panel DB` opens a database in the browser with one command, see [the guide](docs/web.md#open-a-database-with-one-command).
 
 New in the desktop app:
