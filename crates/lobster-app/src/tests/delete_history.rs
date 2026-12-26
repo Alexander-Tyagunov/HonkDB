@@ -82,3 +82,58 @@ fn the_dialog_stays_until_the_answer_arrives() {
     shop.settle();
     assert!(!shop.keeps_history());
 }
+
+/// Renames customer 1 and shows its earlier name on the page "Ask a query". Gives the text of the query.
+fn show_earlier_name(shop: &mut Shop) -> String {
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let last = db.read().unwrap().changes(None, 1).unwrap()[0].number;
+    let rename = |name: &'static str| {
+        db.change(move |writer| {
+            let field = writer.catalog().collection("customers")?.field("name")?;
+            writer.update("customers", 1, &[(field, Value::Str(name.into()))])
+        })
+        .unwrap();
+    };
+    rename("Zoe Earlier");
+    rename("Zoe Now");
+    let query = format!("customers as of change {} | where id = 1", last + 1);
+    shop.go(Action::Query(query.clone()));
+    assert!(shop.has("Zoe Earlier"));
+    query
+}
+
+#[test]
+fn an_earlier_result_of_a_query_goes_away_with_the_history() {
+    let mut shop = Shop::new("delete-history-query");
+    let query = show_earlier_name(&mut shop);
+    shop.click("History");
+    shop.click("Delete the history");
+    shop.click(YES);
+    shop.click(DELETE);
+    assert!(!shop.keeps_history());
+    shop.click("Ask a query");
+    assert!(!shop.has("Zoe Earlier"));
+    assert_eq!(shop.ui.state_mut().workspace().query.text(), query);
+    shop.click("Run query");
+    assert!(!shop.has("Zoe Earlier"));
+}
+
+#[test]
+fn an_earlier_result_of_a_query_goes_away_with_a_purge() {
+    let mut shop = Shop::new("purge-query");
+    show_earlier_name(&mut shop);
+    // An order would keep the customer.
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let id = db
+        .change(|writer| {
+            let customers = writer.catalog().collection("customers")?;
+            let mut values = vec![Value::Null; customers.fields.len()];
+            values[customers.field("name")?] = Value::Str("Ada".into());
+            writer.insert("customers", None, &values)
+        })
+        .unwrap();
+    shop.show("customers", id);
+    shop.click("Delete");
+    shop.click("Delete for ever");
+    assert!(shop.has(AFTER_PURGE) && !shop.has("Zoe Earlier"));
+}

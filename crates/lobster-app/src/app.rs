@@ -141,6 +141,7 @@ impl App {
                         Action::Purged(message) => {
                             let until = ui.input(|i| i.time) + WARNING_TIME;
                             self.notice = Some((message, until));
+                            workspace.query.forget();
                             workspace.reload();
                         }
                         other => workspace.go(ui.ctx(), other),

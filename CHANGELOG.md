@@ -133,6 +133,7 @@ New in the desktop app:
 - **Rename** gives a collection or a field another name. Before it saves, it shows the links and the saved rules that get the name.
 - **Delete the history** on the page **History** removes all earlier values and stops the history. It asks for a yes before, because nobody can undo
   this. Then follow [After a purge or a deleted history](docs/after-purge.md).
+- After **Delete for ever** or **Delete the history**, the result on **Ask a query** goes away, because it can show removed values. The text of the query stays.
 - **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 
 New for agents, see [pictures](docs/mcp.md#pictures):

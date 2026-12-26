@@ -98,6 +98,12 @@ impl QueryView {
         }
     }
 
+    /// Removes the rows, the plot and the numbers after a purge, because they can have values that must
+    /// go away. A query that still runs loses its answer. The text stays.
+    pub fn forget(&mut self) {
+        *self = Self { text: std::mem::take(&mut self.text), ..Self::default() };
+    }
+
     fn start(&mut self, ctx: &Context, db: &Database) {
         self.ran = self.text.clone();
         self.stages = stages(&self.ran).unwrap_or_default();
