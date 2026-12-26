@@ -57,7 +57,7 @@ sudo groupadd --gid 65532 lobster && sudo useradd --uid 65532 --gid 65532 --crea
 ```
 
 ```bash
-sudo install -d -o 65532 -g 65532 -m 700 /srv/lobster/data /srv/lobster/backups
+sudo install -d -o 65532 -g 65532 -m 700 /srv/lobster/data /srv/lobster/backups /srv/lobster/upload
 ```
 
 Make an empty database, or use `demo` and not `new` for one with the data of a shop:
@@ -170,6 +170,18 @@ sudo systemctl daemon-reload
 ```bash
 sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
 ```
+
+The service takes each backup through `/srv/lobster/upload`. The container does not see this folder, so a program in the
+container cannot make the service upload another file. If the command line tool of your cloud is not from a snap, you can
+limit the service more with `sudo systemctl edit lobster-backup`:
+
+```ini
+[Service]
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+```
+
+A tool from a snap can fail with these lines, and it probably leaves the other limits of the service.
 
 When it says `uploaded main-….lobster`, look for the file in the storage of the cloud. Then start the timer:
 
@@ -296,7 +308,7 @@ upload: one hour with the timer as it is.
 | The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
 | Step 8 | Ran in Docker on an ARM computer: the script for the key, `key set`, the server after a stop by force, an encrypted backup, and a restore of a backup from before. **Did not run:** the command that makes the key, and the last two parts, which delete the old copies and the key |
 | The token over SSH in step 3, a new token for the backup, the last check of step 6 | **Did not run** in this form |
-| The systemd units | **Did not run** as the user `lobster`, also not with the command line tool of a cloud |
+| The systemd units | **Did not run** as the user `lobster` or with their limits, also not with the command line tool of a cloud |
 | TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
 | The commands of a cloud, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
 

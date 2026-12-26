@@ -27,8 +27,9 @@ fn files(dir: &Path) -> Vec<String> {
 #[test]
 fn the_backup_script_uploads_and_keeps_three_copies() {
     let dir = common::directory("backup-script");
-    let [conf, local, cloud] = ["conf", "local", "cloud"].map(|name| dir.join(name));
-    for dir in [&conf, &local, &cloud] {
+    let [conf, local, upload, cloud] =
+        ["conf", "local", "upload", "cloud"].map(|name| dir.join(name));
+    for dir in [&conf, &local, &upload, &cloud] {
         fs::create_dir_all(dir).unwrap();
     }
     let db = dir.join("main.lobster");
@@ -59,13 +60,15 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     fs::write(conf.join("backup.header"), format!("Authorization: Bearer {token}")).unwrap();
     let run_with = |variables: &[(&str, &str)]| -> Output {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
-        let tools = ["curl", "sed", "cp", "ls", "grep", "sort", "tail", "rm", "false"];
+        let tools = ["curl", "sed", "cp", "ln", "ls", "grep", "sort", "tail", "rm", "false"];
         let mut command = common::script(&script, &tools, &dir.join("bin"));
         command.env("LOBSTER_CONF", &conf).envs(variables.iter().copied()).output().unwrap()
     };
     let run = || run_with(&[]);
 
     fs::write(local.join("notes.txt"), "not a backup").unwrap();
+    // A run that stopped in the middle left this.
+    fs::write(upload.join("main-20260101T000000Z.lobster"), "old").unwrap();
     settings(&format!("cp \"$1\" '{}'", cloud.display()));
     for _ in 0..5 {
         let output = run();
@@ -93,6 +96,7 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     settings("false");
     assert!(!run().status.success());
     assert_eq!(files(&local).len(), 5);
+    assert!(files(&upload).is_empty());
     // So is a token that is not valid.
     fs::write(conf.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
     let output = run();
@@ -101,6 +105,43 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
 
     server.kill().unwrap();
     server.wait().unwrap();
+}
+
+#[test]
+fn the_backup_script_uploads_no_link() {
+    let dir = common::directory("backup-link");
+    let [local, upload, cloud] = ["local", "upload", "cloud"].map(|name| dir.join(name));
+    for dir in [&local, &upload, &cloud, &dir.join("bin")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    // This stands in for curl and a server whose container somebody else controls.
+    let name = "main-20260101T000000Z.lobster";
+    let curl = dir.join("bin/curl");
+    fs::write(&curl, format!("#!/bin/sh\necho '{{\"file\":\"{name}\"}}'\n")).unwrap();
+    fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (from, to) = (local.display(), cloud.display());
+    let text = format!("BACKUP_DIR='{from}'\nupload() {{ cp \"$1\" '{to}'; }}\n");
+    fs::write(dir.join("backup.conf"), text).unwrap();
+    fs::write(dir.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
+    let run = || {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
+        let tools = ["sed", "cp", "ln", "ls", "grep", "sort", "tail", "rm"];
+        let mut command = common::script(&script, &tools, &dir.join("bin"));
+        command.env("LOBSTER_CONF", &dir).output().unwrap()
+    };
+
+    std::os::unix::fs::symlink(dir.join("backup.header"), local.join(name)).unwrap();
+    let output = run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("is not a normal file"));
+    assert!(files(&cloud).is_empty() && files(&upload).is_empty());
+
+    fs::remove_file(local.join(name)).unwrap();
+    fs::write(local.join(name), "a backup").unwrap();
+    let output = run();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(files(&cloud), [name]);
+    assert!(files(&upload).is_empty());
 }
 
 #[test]

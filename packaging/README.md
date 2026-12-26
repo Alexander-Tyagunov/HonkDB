@@ -6,7 +6,7 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 | Package | State |
 | --- | --- |
 | `macos/`: a disk image with the app and the command | built, and tested on one Mac |
-| `deb/`: a Debian package with the server as a service | built for arm64 and amd64, not tested yet |
+| `deb/`: a Debian package with the server as a service | built for arm64 and amd64, tested only in containers |
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
@@ -21,8 +21,9 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 
 ## Tests of the Debian package
 
-None ran yet. Each needs a new container or machine, with systemd if the test does not say otherwise, and example data
-only:
+Tests 1 to 17 passed at commit `1bdbf914`, in containers: those with systemd on Ubuntu 24.04 for ARM, and those without it
+on Ubuntu 22.04 for ARM and on Debian 12 for both platforms. **The package changed after that, and tests 18 to 20 are new.**
+Each test needs a new container or machine, with systemd if the test does not say otherwise, and example data only:
 
 1. A new installation on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. The program starts, and the package has the licenses.
 2. The rights: the folder is `lobsterdb:lobsterdb 700`, and the database and the tokens file are `600`. Another user
@@ -37,7 +38,7 @@ only:
    starts the server.
 7. The folder exists already with another owner, with other rights, or as a link: the installation stops, says why, and
    changes nothing in it.
-8. Another program has port 7600: the installation ends, and the message names the log.
+8. Another program has port 7600: the installation ends. The message names the log, and says to send no token there.
 9. The tests 1, 5, 6 and 7 with another system language, such as `de_DE.UTF-8`.
 10. The owner disabled or masked the service. After an update, and after a removal and a new installation, it is still
    off, and no script ends with an error. A service that was enabled starts again after a new installation.
@@ -50,6 +51,11 @@ only:
 16. `/var/lib/lobsterdb.enabled` is there only between a removal and the next installation, and not after a purge.
 17. After a purge and a new installation, the old token and the changes from `systemctl edit` work again, as the guide
     says. A service that was disabled before the purge runs, and one that was masked stays off.
+18. The server stops with an error three seconds after its start: the installation says that it does not run.
+19. An update while the server fails again and again, and one after it failed and stopped: both say so.
+20. `/usr/sbin/policy-rc.d` answers 101: an installation starts nothing, and an update leaves the old server running. Both
+    say why. With the answers 0 and 104, the server starts. The image of Ubuntu has such a file, so the other tests with
+    systemd need a container without it.
 
 ## Tests of the disk image
 

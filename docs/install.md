@@ -73,8 +73,8 @@ database that the older version refuses.
 
 ## Ubuntu and Debian
 
-Nobody has installed this package yet. It needs Ubuntu 22.04, Debian 12 or a later version, on ARM (`arm64`) or on Intel
-and AMD (`amd64`):
+This package was tested only in containers, and not on a real machine yet. It needs Ubuntu 22.04, Debian 12 or a later
+version, on ARM (`arm64`) or on Intel and AMD (`amd64`):
 
 ```bash
 sudo apt install ./lobsterdb_VERSION_arm64.deb
@@ -114,6 +114,13 @@ options with `sudo systemctl edit lobsterdb`.
 | See the state | `systemctl status lobsterdb` |
 | Read the log | `journalctl -u lobsterdb` |
 | Stop it, to use a command that opens the file | `sudo systemctl stop lobsterdb` |
+
+**If the installation says that the server does not run, another program can have port 7600. Send no token to this port
+before `systemctl status lobsterdb` shows that the server runs.**
+
+The file `/usr/sbin/policy-rc.d` can forbid that packages start services. Then the installation does not start the
+server, and an update leaves the old version running. Both say so. Start the server yourself with
+`sudo systemctl restart lobsterdb`.
 
 The package does not start [the web app](web.md).
 
