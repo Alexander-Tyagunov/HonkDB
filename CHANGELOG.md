@@ -33,7 +33,7 @@ New in the command and the server:
 - `set_trigger`, `set_schedule` and `set_role` in `/v1/write` change one entry and keep the others, and `run_schedule` runs a scheduled action
   now. `GET /v1/rules` lists the triggers, scheduled actions and roles. All of these are drafts, see [One trigger, schedule or role](docs/fields.md#one-trigger-schedule-or-role).
 - The desktop app opens a database on another computer over SSH, on macOS and Linux: **Connect to a cloud database**. It reads
-  records, charts, plots, queries and the history, and exports them. It cannot change them yet, see
+  records, charts, plots, queries and the history, and exports them. It adds, changes and deletes records, see
   [In the desktop app](docs/server.md#in-the-desktop-app).
 - A web page of a chart, a live frame and a page of `lobster charts` say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
   without a word. The commands say it before you confirm. The numbers are the same as before.

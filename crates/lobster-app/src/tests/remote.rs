@@ -3,6 +3,8 @@
 
 use std::env;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::process::Command;
 
 use super::*;
@@ -66,6 +68,37 @@ impl Remote {
 
     fn far_value(&self, query: &str) -> String {
         self.same.query(query, &QueryOptions::default()).unwrap().rows[0][0].to_string()
+    }
+
+    /// What another program does with the server.
+    fn elsewhere(&self, path: &str, body: &str) -> String {
+        let mut stream = TcpStream::connect(&self.far.address).unwrap();
+        let (host, token) = (&self.far.address, self.token("write"));
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: \
+             application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        answer
+    }
+
+    /// Whether the server has a record like this.
+    fn has_saved(&self, query: &str) -> bool {
+        let body = serde_json::json!({ "query": query }).to_string();
+        self.elsewhere("/v1/query", &body).contains("\"rows\":[[")
+    }
+
+    fn change(&mut self, label: &str, text: &str) {
+        self.shop.ui.get_by_label_contains(label).focus();
+        self.shop.ui.run_steps(2);
+        self.shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        self.shop.ui.run_steps(2);
+        self.shop.ui.get_by_label_contains(label).type_text(text);
+        self.shop.ui.run_steps(2);
     }
 
     fn write(&mut self, label: &str, text: &str) {
@@ -198,6 +231,88 @@ fn a_connection_that_does_not_open_says_why() {
     remote.wait("Create a demo shop");
 }
 
+#[test]
+fn a_change_reaches_the_other_computer_and_never_replaces_another_one() {
+    let mut remote = Remote::new("app-write");
+    remote.connect("write");
+    remote.shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
+    remote.shop.show("customers", 1);
+    remote.wait("More for this record");
+    assert!(!remote.shop.has("More for this collection"));
+    remote.click("Edit");
+    remote.change("name  (", "Ada of the app");
+    remote.click("Save changes");
+    remote.wait("Saved record 1 in customers");
+    assert!(remote.has_saved("customers | where id = 1 and name = \"Ada of the app\" | select id"));
+
+    // Somebody else changes the record while the form is open.
+    remote.wait("Edit");
+    remote.click("Edit");
+    remote.elsewhere(
+        "/v1/write",
+        r#"{"changes":[{"op":"update","collection":"customers","id":"1","record":{"country":"Peru"}}]}"#,
+    );
+    remote.change("name  (", "Ada again");
+    remote.click("Save changes");
+    remote.wait("Nothing was saved: this record changed");
+    remote.wait("Changed while you edited");
+    assert!(!remote.has_saved("customers | where name = \"Ada again\" | select id"));
+    remote.click("Save changes");
+    remote.wait("Saved record 1 in customers");
+    let both = "customers | where name = \"Ada again\" and country = \"Peru\" | select id";
+    assert!(remote.has_saved(both));
+
+    // The question names the computer. A record that is different now stays.
+    remote.wait("More for this record");
+    remote.click("More for this record");
+    remote.click("Delete");
+    remote.wait("Delete this record from the database on anna@db.example.com?");
+    assert!(!remote.shop.has("Delete for ever"));
+    remote.elsewhere(
+        "/v1/write",
+        r#"{"changes":[{"op":"update","collection":"customers","id":"1","record":{"country":"Chad"}}]}"#,
+    );
+    remote.click("Delete record");
+    remote.wait("Nothing was deleted");
+    remote.wait("Chad");
+
+    remote.click("Close");
+    remote.click("Add record");
+    remote.change("name  (", "New here");
+    remote.click("Save record");
+    remote.wait("Saved record 5001 in customers");
+    remote.wait("More for this record");
+    remote.click("More for this record");
+    remote.click("Delete");
+    remote.click("Delete record");
+    remote.wait("Deleted record 5001 from customers");
+    assert!(!remote.has_saved("customers | where name = \"New here\" | select id"));
+}
+
+#[test]
+fn a_change_without_an_answer_is_not_sent_again() {
+    use rustix::process::{Signal, kill_process};
+    let mut remote = Remote::new("app-unknown");
+    remote.connect("write");
+    remote.shop.show("customers", 1);
+    remote.wait("More for this record");
+    remote.click("Edit");
+    remote.change("name  (", "Perhaps");
+    kill_process(remote.far.server(), Signal::STOP).unwrap();
+    remote.click("Save changes");
+    remote.wait("Waiting for anna@db.example.com");
+    assert!(remote.shop.ui.query_by_label("Save changes").is_none());
+    kill_process(remote.far.ssh(), Signal::KILL).unwrap();
+    remote.wait("nobody knows if this change was saved");
+    kill_process(remote.far.server(), Signal::CONT).unwrap();
+    // Without the record of now, there is no second try.
+    assert!(remote.shop.ui.query_by_label("Save changes").is_none());
+    remote.click("Load the record again");
+    remote.wait("The record cannot be read now");
+    assert!(remote.shop.ui.query_by_label("Save changes").is_none());
+    assert!(remote.shop.has("Drop my edits and connect again"));
+}
+
 /// Writes the pictures of a connected app into `target/screenshots`.
 #[test]
 #[ignore = "it writes pictures"]
@@ -209,7 +324,7 @@ fn take_remote_screenshots() {
     remote.write("Computer", PLACE);
     picture(&mut remote.shop.ui, false, &folder.join("cloud-connect.png"));
     remote.click("Cancel");
-    remote.connect("read");
+    remote.connect("write");
     let filter = "total > 100".into();
     remote.shop.go(Action::Browse { collection: "orders".into(), filter });
     remote.shop.show("orders", 7);
@@ -222,4 +337,11 @@ fn take_remote_screenshots() {
     remote.shop.settle();
     remote.wait("Open as a query");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-charts.png"));
+    remote.click("More for this record");
+    remote.click("Delete");
+    picture(&mut remote.shop.ui, false, &folder.join("cloud-delete.png"));
+    remote.click("Keep it");
+    remote.click("Edit");
+    remote.change("note  (", "Call before the delivery");
+    picture(&mut remote.shop.ui, false, &folder.join("cloud-edit.png"));
 }

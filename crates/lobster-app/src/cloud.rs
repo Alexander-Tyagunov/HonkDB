@@ -119,6 +119,14 @@ impl From<Lost> for Error {
     }
 }
 
+/// What happened to a change.
+pub enum Written {
+    Saved(Json),
+    Refused(Error),
+    /// The change was sent and no good answer came.
+    Unknown(String),
+}
+
 /// Answers that a window needs again.
 struct Kept<K, T> {
     all: HashMap<K, Entry<T>>,
@@ -153,6 +161,10 @@ impl<K: Eq + Hash, T: Clone> Kept<K, T> {
         if let Some(entry) = self.all.get_mut(key) {
             entry.generation = generation;
         }
+    }
+
+    fn forget(&mut self, key: &K) {
+        self.size -= self.all.remove(key).map_or(0, |entry| entry.size);
     }
 
     fn put(&mut self, key: &K, generation: u64, value: Result<T, Fault>, size: usize) {
@@ -323,6 +335,28 @@ impl Cloud {
         } else {
             Err(schema::error(answer.status, &answer.body))
         }
+    }
+
+    /// Sends one change of a record, and never sends it again. The record is its name and its id.
+    pub fn write(&self, (name, id): (&str, Option<u64>), change: &Json) -> Written {
+        let body = json!({ "changes": [change] }).to_string();
+        let written = match self.0.link.ask(&json!("write"), body.as_bytes(), until(None)) {
+            Err(lost) if lost.is_unknown => Written::Unknown(lost.text),
+            Err(lost) => Written::Refused(lost.into()),
+            Ok(answer) => match answer.status {
+                200 => Written::Saved(serde_json::from_slice(&answer.body).unwrap_or_default()),
+                // With these, the server says that it saved nothing.
+                400..500 | 503 | 507 => {
+                    Written::Refused(schema::error(answer.status, &answer.body))
+                }
+                status => Written::Unknown(schema::error(status, &answer.body).to_string()),
+            },
+        };
+        if let Some(id) = id {
+            // The window must not show the earlier values as the ones of now.
+            self.state().records.forget(&(name.to_owned(), id));
+        }
+        written
     }
 
     /// Reads all data again. The windows keep the earlier data until the new one is there.

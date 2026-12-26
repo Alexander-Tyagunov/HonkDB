@@ -97,6 +97,14 @@ impl Snapshot {
         }
     }
 
+    /// Whether the person can add, change and delete records of this collection.
+    pub fn can_write(&self, collection: &str) -> bool {
+        match self {
+            Self::File(_) => true,
+            Self::Cloud(view) => view.schema().writable.contains(collection),
+        }
+    }
+
     pub fn can_read_history(&self) -> bool {
         match self {
             Self::File(_) => true,

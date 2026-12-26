@@ -201,6 +201,11 @@ The desktop app uses the same connection. It has no code for a network, and star
   for example of the clipboard. An `admin` token does not work.
 - **Texts of `ssh` and of the server are plain text.** They have no link and no format, and a sign that nobody can see gets a code.
 - **The address of the other computer is always in the window.** When it is too long, its start goes away and never its end.
+- **A change never replaces the one of another person without a question.** It sends the values that the person saw, and the server
+  compares them in the transaction of the change. **Limit:** the server cannot compare `json` fields. The question before a delete says so. A
+  collection with only such fields cannot be changed in the app.
+- **A change goes out one time.** Without an answer, the app says that nobody knows if it was saved, and the button for a save is gone until
+  the person looked at the data of now. The question before a delete names the other computer.
 - **A file from the server goes only to the place that the person selects.** The SHA-256 of a file in a record must fit.
 - **`lobster app-link` and `ssh` end with the app**, also after `kill -9`.
 

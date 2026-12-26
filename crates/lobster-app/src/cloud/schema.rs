@@ -3,7 +3,7 @@
 //! The server can be a wrong one. So a name must have the form of a name in LobsterDB, and what does not
 //! fit is an error or is not there.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use lobster_core::{
@@ -21,6 +21,8 @@ type Read<T> = Result<T, Error>;
 #[derive(Default)]
 pub struct Schema {
     pub catalog: Catalog,
+    /// The collections in which the token can change records.
+    pub writable: HashSet<String>,
     /// The collections of which the server gives the number of records.
     pub counts: HashMap<String, u64>,
     /// Without this right, the server does not show the history.
@@ -51,6 +53,9 @@ pub fn schema(json: &Json) -> Read<Schema> {
             collection.computed.push(Computed { name: self::name(&json["name"])?, expression });
         }
         collection.memory = part["memory"] == true;
+        if part["access"] == "write" && role == "write" {
+            schema.writable.insert(name.clone());
+        }
         if let Some(count) = part["count"].as_u64() {
             schema.counts.insert(name, count);
         }

@@ -480,14 +480,19 @@ start page. It asks for these values:
 | Token | a [token](#tokens) with the role `read` or `write`, or a private file with it. The app refuses the role `admin` |
 | Certificate | the certificate of a server that uses TLS. No other server gets the token |
 
-You can read records, charts, plots, queries and the history, and export them to a file on your computer. The app cannot
-change a cloud database yet: use `lobster panel ssh://HOST` for that. Some things are different from a file:
+You can read records, charts, plots, queries and the history, and export them to a file on your computer. With the role `write`, you
+can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
+`lobster panel ssh://HOST`. Some things are different from a file:
 
 - The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
   a terminal first, so that your computer knows the key of the other one.
 - The name of the other computer and a cloud are always at the top left.
 - The app does not see when another program changes the data. **Refresh** reads it again.
 - A list shows at most 100,000 records. Use a filter to see others.
+- A save and a delete compare the values that you saw with the ones on the server. When somebody changed them, nothing is saved, and the form
+  marks the new values. The server cannot compare fields with JSON.
+- When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
+  record again before you try once more.
 - When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
 - An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
   full path.

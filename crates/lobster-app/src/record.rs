@@ -20,6 +20,7 @@ use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{CONTROL, Look, button, caption, icon_button, menu, nav, no_data, picker, problem};
 
+mod remote;
 mod save;
 
 use save::{Saved, Start, delete, is_edited, replace_with, save};
@@ -57,6 +58,10 @@ pub struct RecordPanel {
     wanted: Option<(String, File)>,
     /// The file on its way to the disk.
     saving: Option<Task<Result<String, String>>>,
+    /// A change on its way to another computer.
+    sending: Option<remote::Sending>,
+    /// Nobody knows if the last change was saved.
+    is_unknown: bool,
     /// The values that the user saw at the click on "Delete", until the answer.
     asks_delete: Option<Vec<Value<'static>>>,
     error: Option<String>,
@@ -85,6 +90,8 @@ impl RecordPanel {
             files: HashMap::new(),
             wanted: None,
             saving: None,
+            sending: None,
+            is_unknown: false,
             asks_delete: None,
             error: None,
             undo_error: None,
@@ -105,7 +112,9 @@ impl RecordPanel {
 
     #[cfg(test)]
     pub fn is_ready(&self) -> bool {
-        self.saving.is_none() && self.cited.as_ref().is_none_or(Cited::is_ready)
+        self.saving.is_none()
+            && self.sending.is_none()
+            && self.cited.as_ref().is_none_or(Cited::is_ready)
     }
 
     /// Starts a new record. Its fields have their default values.
@@ -140,7 +149,7 @@ impl RecordPanel {
 
     /// Returns `true` while there are changes that are not saved.
     pub fn is_editing(&self) -> bool {
-        self.draft.is_some()
+        self.draft.is_some() || self.sending.is_some()
     }
 
     /// Starts an edit with the values that the user sees.
@@ -205,17 +214,26 @@ impl RecordPanel {
 
     /// Tells the user why another record does not open.
     pub fn warn_unsaved(&mut self) {
-        self.error = Some("Save or discard these changes first.".into());
+        let is_sending = self.sending.is_some();
+        let text = if is_sending {
+            "Wait for the answer."
+        } else {
+            "Save or discard these changes first."
+        };
+        self.error = Some(text.into());
     }
 
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> PanelAnswer {
         let mut answer = PanelAnswer::default();
-        self.follow_new_name(snapshot);
+        if db.file().is_some() {
+            self.follow_new_name(snapshot);
+        }
+        self.take_answer(ui, snapshot, &mut answer);
         let Ok(schema) = snapshot.catalog().collection(&self.collection) else {
             answer.close = true;
             return answer;
         };
-        let ask = self.show_head(ui, db, snapshot, &mut answer);
+        let ask = self.show_head(ui, snapshot, &mut answer);
         ui.add_space(6.0);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.draft.is_some() {
@@ -237,7 +255,14 @@ impl RecordPanel {
                             }
                             None => {}
                         }
-                        self.show_delete(ui, db, snapshot, id, &mut answer);
+                        match db {
+                            Database::File(file) => {
+                                self.show_delete(ui, file, snapshot, id, &mut answer);
+                            }
+                            Database::Cloud(cloud) => {
+                                self.show_remote_delete(ui, cloud, snapshot.catalog(), id);
+                            }
+                        }
                         if let Some(cited) = &mut self.cited {
                             cited.show(ui, db, snapshot, &self.collection);
                         }
@@ -268,7 +293,6 @@ impl RecordPanel {
     fn show_head(
         &mut self,
         ui: &mut Ui,
-        db: &Database,
         snapshot: &Snapshot,
         answer: &mut PanelAnswer,
     ) -> Option<Ask> {
@@ -285,8 +309,11 @@ impl RecordPanel {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                answer.close = icon_button(ui, icon::X, "Close").clicked();
-                if self.id.is_some() && self.draft.is_none() && db.file().is_some() {
+                // An answer that is on its way needs its place.
+                answer.close |=
+                    icon_button(ui, icon::X, "Close").clicked() && self.sending.is_none();
+                let can_write = snapshot.can_write(&self.collection);
+                if self.id.is_some() && !self.is_editing() && can_write {
                     let more = icon_button(ui, icon::DOTS_THREE, "More for this record");
                     ask = menu(&more, |ui| {
                         nav(ui, icon::TRASH, "Delete", "", false).then_some(Ask::Delete)
@@ -452,12 +479,12 @@ impl RecordPanel {
     fn show_delete(
         &mut self,
         ui: &mut Ui,
-        db: &Database,
+        db: &lobster_core::Database,
         snapshot: &Snapshot,
         id: u64,
         answer: &mut PanelAnswer,
     ) {
-        let (Some(seen), Some(file)) = (self.asks_delete.take(), db.file()) else { return };
+        let Some(seen) = self.asks_delete.take() else { return };
         let has_history = snapshot.catalog().history.is_some();
         ui.label(if has_history {
             "Delete this record? You can take it back in the history."
@@ -472,7 +499,7 @@ impl RecordPanel {
                 && button(ui, "", "Delete for ever", Look::Ghost).on_hover_text(hint).clicked();
             let is_kept = button(ui, "", "Keep it", Look::Quiet).clicked();
             if is_delete || is_purge {
-                match delete(file, snapshot.catalog(), &self.collection, id, &seen, is_purge) {
+                match delete(db, snapshot.catalog(), &self.collection, id, &seen, is_purge) {
                     Ok(true) => {
                         answer.close = true;
                         let message = format!("Deleted record {id} from {}", self.collection);
@@ -501,7 +528,7 @@ impl RecordPanel {
         answer: &mut PanelAnswer,
     ) {
         let p = palette(ui);
-        let (Some(draft), Some(file)) = (&mut self.draft, db.file()) else { return };
+        let Some(draft) = &mut self.draft else { return };
         for (f, (field, text)) in schema.fields.iter().zip(draft.iter_mut()).enumerate() {
             ui.add_space(5.0);
             let needed = if field.required { ", required" } else { "" };
@@ -523,6 +550,10 @@ impl RecordPanel {
             if field.auto.is_some() {
                 let number = if text.is_empty() { "Gets the next number" } else { text.as_str() };
                 ui.label(number).labelled_by(label.id);
+                continue;
+            }
+            if field.ty == Type::File && db.file().is_none() {
+                remote::show_file(ui, text);
                 continue;
             }
             if field.ty == Type::File {
@@ -565,6 +596,10 @@ impl RecordPanel {
             }
         }
         ui.add_space(14.0);
+        let file = match db {
+            Database::File(file) => file,
+            Database::Cloud(cloud) => return self.show_remote_buttons(ui, cloud, schema, answer),
+        };
         let draft = draft.clone();
         ui.horizontal(|ui| {
             let text = if self.id.is_some() { "Save changes" } else { "Save record" };
@@ -584,6 +619,7 @@ impl RecordPanel {
                         self.error = Some(CHANGED.into());
                     }
                     Ok(Saved::Gone) => self.error = Some(GONE.into()),
+                    Ok(Saved::Refused(why) | Saved::Unknown(why)) => self.error = Some(why),
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }

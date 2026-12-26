@@ -339,7 +339,9 @@ impl Workspace {
             return;
         };
         problem(ui, &format!("There is no connection to {} now. {why}", self.file_name));
-        if button(ui, icon::PLUGS, "Connect again", Look::Main).clicked() {
+        let is_editing = self.record.as_ref().is_some_and(RecordPanel::is_editing);
+        let text = if is_editing { "Drop my edits and connect again" } else { "Connect again" };
+        if button(ui, icon::PLUGS, text, Look::Main).clicked() {
             actions.push(Action::Reconnect(cloud.place().clone()));
         }
         ui.add_space(8.0);
@@ -496,7 +498,7 @@ impl Workspace {
             tabs(ui, "views", &views, &mut self.view);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let Ok(schema) = schema else { return };
-                if snapshot.file().is_none() {
+                if !snapshot.can_write(&schema.name) {
                     return;
                 }
                 let is_editing = self.record.as_ref().is_some_and(RecordPanel::is_editing);
@@ -510,6 +512,9 @@ impl Workspace {
                         self.record = Some(RecordPanel::add(schema, snapshot));
                     }
                 });
+                if snapshot.file().is_none() {
+                    return;
+                }
                 let more = icon_button(ui, icon::DOTS_THREE, "More for this collection");
                 command = menu(&more, |ui| {
                     let mut chosen = None;
