@@ -177,6 +177,15 @@ fn a_cloud_database_is_open_like_a_file() {
     let rows = lobster_import::read_tabs(&path).unwrap()[0].source(1).unwrap().rows.len();
     let count = remote.far_value("orders | where status = \"paid\" | agg count()");
     assert_eq!(rows.to_string(), count);
+    // The file of another program stays, and a good export leaves only its own file.
+    let part = remote.shop.dir.join("paid.xlsx.part");
+    assert!(!part.exists());
+    fs::write(&part, "of another program").unwrap();
+    remote.shop.go(Action::Export("orders | where status = \"paid\"".into()));
+    remote.shop.ui.state_mut().workspace().export_to(&ctx, path.clone());
+    remote.wait("Cannot create");
+    assert_eq!(fs::read_to_string(&part).unwrap(), "of another program");
+    remote.shop.ui.state_mut().workspace().export = None;
 
     remote.shop.ui.state_mut().workspace().view = View::History;
     remote.wait("This token cannot read the history");
